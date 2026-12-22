@@ -178,3 +178,12 @@ def test_verify_rendered_xrefs_catches_cross_volume_hijack_and_tex_leaks(tmp_pat
     leaked_texts = {item[3] for item in leaked}
     assert "The C^3 Taxonomy" in leaked_texts
     assert r"The \DifferentiabilityClass^2 stop" in leaked_texts
+
+
+def test_title_survives_a_computed_value_in_the_caption(tmp_path):
+    """Captions print values with `{python} ...`, whose brace must not end the attributes."""
+    chapter = tmp_path / "vol1" / "01_intro" / "01_intro.qmd"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_text('::: {#fig-power fig-cap="**The Power Path**: Draws `{python} Rack.power_str` at peak."}\n:::\n')
+    _, titles = rcr.build_qmd_mapping([(tmp_path / "vol1", tmp_path)])
+    assert titles["fig-power"] == "The Power Path"

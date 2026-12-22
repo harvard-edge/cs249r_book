@@ -1,6 +1,5 @@
 ---
 number-offset: [11]
-quiz: ops_scale_quizzes.json
 concepts: ops_scale_concepts.yml
 engine: jupyter
 notation-local: [\AcceleratorEffectiveHourlyPrice, \AcceleratorSecondsPerQuery, \AcceleratorTargetQueryRate, \AlertFalsePositiveRate, \AllowedViolationFraction, \AnnualQueryVolume, \AvailabilityObjective, \BaselineConversionRate, \BaselineTrainingDuration, \CanaryStageDuration, \CanaryTrafficFraction, \ComparedPeriodAccuracy, \ControlConversionRate, \ControlSampleSize, \CostAnomalyScore, \CurrentPeriodCost, \CurrentWallClockTime, \DataEgressCost, \DataPipelineProcessingCost, \EgressPrice, \ElectricityPrice, \EngineerHourlyCost, \ExperimentCount, \ExposedUnitCount, \FailureOverheadFraction, \FalseDiscoveryRateTarget, \FeatureCount, \FeatureFreshnessLatency, \FeatureRetentionWindow, \FeatureUpdateInterval, \FeatureUpdateLag, \FeatureUpdateTimestamp, \FreshnessObjective, \IntraClusterCorrelation, \IterationCost, \LatencyObjective, \MeanClusterSize, \MonitoredMetric, \MonitoredMetricMean, \MonitoredMetricStandardDeviation, \MonthlyOptimizationSavings, \ObservedViolationFraction, \OptimizationBreakevenTime, \OptimizationImplementationCost, \OrderedTestRank, \PerExperimentComputeCost, \PerExperimentEngineeringCost, \PerTestSignificanceLevel, \PlatformResourceCapacity, \PlatformResourceIndex, \PlatformTotalCost, \PlatformUtilization, \PooledConversionRate, \PreviousPeriodCost, \ProcessedDataVolume, \ProcessingPrice, \ProductionModelCount, \ProductionOnlyFailureCount, \QualityObjective, \ResourceUtilization, \SavedEngineeringTime, \ShadowOnlyFailureCount, \SloVector, \SourceEventTime, \StoragePrice, \TestFamilySize, \TransferredDataVolume, \TreatmentConversionRate, \TreatmentSampleSize, \VersionSkewBound]
@@ -108,6 +107,21 @@ Shared dependencies make local operational choices fleet-wide concerns. An upstr
 The organizational response is platform thinking. Rather than treating each model as an independent system with its own infrastructure, a platform provides shared services that amortize operational costs across the entire model portfolio. At the data layer, feature stores[^fn-feature-store-skew] share feature definitions and values under the contract that training and serving use compatible feature meanings, with historical training values restricted to information available at the prediction time. On the release and operations path, unified deployment pipelines enforce consistent rollout practices while centralized monitoring aggregates signals across models to detect system-wide issues and guide capacity planning. Designing, implementing, and operating these services so they scale with the portfolio rather than against it exercises the C³ coordination axis at its widest, because whereas the Fleet Law charges synchronization within one distributed step, fleet operations pays the coordination cost of every release, rollback, and shared dependency across the whole portfolio.
 
 [^fn-feature-store-skew]: **Feature store**\index{Feature store!definition}: A centralized repository that manages the computation, storage, and serving of ML features. The core systems problem it solves is training-serving skew\index{Training-serving skew!platform invariant}; @sec-ml-operations-scale-feature-store-operations-2a36 develops that failure mode and the platform invariant that contains it.
+
+::: {.quiz type="mcq" answer="D"}
+Fleet operations works on the C³ coordination axis. Which coordination cost does it pay that the Fleet Law's synchronization term does not?
+
+a. Barrier waits among workers inside one distributed training step
+b. Gradient bytes exchanged between workers on every training step
+c. Arithmetic time each accelerator spends on its own shard
+d. Releases and rollbacks of models sharing dependencies
+
+::: {.answer}
+The Fleet Law charges synchronization within one distributed step; fleet operations pays coordination for every release, rollback, and shared dependency across many models. Barrier waits inside a step are coordination too, but the Fleet Law already counts them.
+
+*Learning Objective*: Distinguish portfolio coordination from per-step synchronization cost.
+:::
+:::
 
 ## The N-Models Problem {#sec-ml-operations-scale-nmodels-problem-fcff}
 
@@ -960,6 +974,7 @@ class DebtPriority:
     pipeline_resolution_cost = 3
 
     remediation_weeks = 6
+    monitoring_weeks = 8
     eliminated_delay_fraction = 0.35
     config_hours_per_deploy = 12
     deploys_per_year = 80
@@ -1006,6 +1021,7 @@ class DebtPriority:
     annual_hours_saved_str = fmt_count(annual_hours_saved, precision=0, commas=False, label="engineer-hour")
     config_savings_usd_str = fmt_usd(config_savings, scale='K', precision=0, commas=False)
     remediation_weeks_str = fmt_time(remediation_weeks, 'week', precision=0, commas=False, style='word')
+    monitoring_weeks_str = fmt_int(monitoring_weeks)
     eliminated_delay_pct_str = fmt_percent(eliminated_delay_fraction, precision=0, commas=False, style='prose')
     config_hours_per_deploy_str = fmt_count(config_hours_per_deploy, precision=0, commas=False, label="engineer-hour")
     deploys_per_year_str = fmt_count(deploys_per_year, precision=0, commas=False, label="deployment")
@@ -1013,11 +1029,11 @@ class DebtPriority:
     payback_months_str = fmt_time(payback_months, 'month', precision=1, commas=False, style='word')
 ```
 
-| **Debt category** | **Impact** | **Frequency** | **Resolution cost** |               **Total score**                | **Priority** |
-|:------------------|:----------:|:-------------:|:-------------------:|:--------------------------------------------:|:------------:|
-| **Configuration** |  3 (High)  |   3 (Daily)   | 2 (Medium: 6 weeks) |   `{python} DebtPriority.config_score_str`   |   **1st**    |
-| **Monitoring**    |  3 (High)  |   2 (Weekly)  | 2 (Medium: 8 weeks) | `{python} DebtPriority.monitoring_score_str` |   **2nd**    |
-| **Pipeline Glue** | 2 (Medium) |   2 (Weekly)  |  3 (High: 16 weeks) |  `{python} DebtPriority.pipeline_score_str`  |   **3rd**    |
+| **Debt category** | **Impact** | **Frequency** |                      **Resolution cost**                       |               **Total score**                | **Priority** |
+|:------------------|:----------:|:-------------:|:--------------------------------------------------------------:|:--------------------------------------------:|:------------:|
+| **Configuration** |  3 (High)  |   3 (Daily)   |                      2 (Medium: 6 weeks)                       |   `{python} DebtPriority.config_score_str`   |   **1st**    |
+| **Monitoring**    |  3 (High)  |   2 (Weekly)  | 2 (Medium: `{python} DebtPriority.monitoring_weeks_str` weeks) | `{python} DebtPriority.monitoring_score_str` |   **2nd**    |
+| **Pipeline Glue** | 2 (Medium) |   2 (Weekly)  |                       3 (High: 16 weeks)                       |  `{python} DebtPriority.pipeline_score_str`  |   **3rd**    |
 
 : **Debt Prioritization Scoring**: Three-criterion scoring (impact severity, frequency, and resolution cost) applied to three observed debt categories. Scores use $\text{Impact} \times \text{Frequency} / \text{Resolution Cost}$, so slower or more expensive fixes are penalized. Configuration debt scores highest, justifying first-priority remediation. {#tbl-debt-prioritization-scoring}
 
@@ -1103,6 +1119,71 @@ The savings of shared capacity and the benefit-cost ratio point to three potenti
 The qualitative case follows from the same fragmentation cost. Shared ownership gives telemetry, rollback capability, and runbook documentation a common acceptance process, but those standards protect the fleet only when deployment gates enforce them. A centralized platform team also gives product teams access to operational expertise and provides dedicated roles for engineers focused on machine learning systems and reliability. Platform-level lineage and policy controls support governance review by preserving evidence of which versions ran, what checks passed, and who authorized the release.
 
 While the economic justification for platform operations becomes clear at scale, the technical implementation begins with a harder problem, preventing independent models from colliding through shared state. Multi-model management requires untangling the hidden dependencies that emerge when hundreds of models share the same data, infrastructure, and user experiences.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE N-MODELS PROBLEM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The N-Models Problem".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The equations the answers below print.
+# │ How: Reuse the values this section already computed.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_math, fmt_word
+
+class SelfCheckTheNModels:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    config_weeks = DebtPriority.remediation_weeks
+    monitoring_weeks = DebtPriority.monitoring_weeks
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    extra_weeks = monitoring_weeks - config_weeks
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(extra_weeks > 0, "Self-check: monitoring repairs take longer")
+    check(DebtPriority.config_resolution_cost == DebtPriority.monitoring_resolution_cost, "Self-check: both repairs fall in the same cost band")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    config_weeks_word_str = fmt_word(config_weeks)
+    monitoring_weeks_word_str = fmt_word(monitoring_weeks)
+    configuration_priority_score_math = fmt_math(
+        rf"{DebtPriority.config_impact_str} \times {DebtPriority.config_frequency_str}/{DebtPriority.config_cost_str} = {DebtPriority.config_score_str}"
+    )
+    monitoring_priority_score_math = fmt_math(
+        rf"{DebtPriority.monitoring_impact_str} \times {DebtPriority.monitoring_frequency_str}/{DebtPriority.monitoring_cost_str} = {DebtPriority.monitoring_score_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+Model A consumes features built from Model C's embeddings. Model C ships a new embedding layer. Why can A's accuracy fall although A never changed?
+
+a. C's new embeddings shift the features A learned from
+b. C's rollout contends with A's replicas for shared GPU memory
+c. C's new alerts drown out the signals A's owners watch
+d. C's slower embedding lookups push A past its latency budget
+
+::: {.answer}
+A depends on C through the feature pipeline, so C's new representations change A's inputs while A's weights stay fixed. GPU memory contention during concurrent rollouts is a real hazard, but it costs capacity or latency, not accuracy.
+
+*Learning Objective*: Explain how an upstream model change degrades an unchanged consumer.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Monitoring debt carries a larger estimated annual cost than configuration debt, yet the impact × frequency / resolution-cost score ranks configuration first. Why?
+
+a. Monitoring repairs take `{python} SelfCheckTheNModels.monitoring_weeks_word_str` weeks, configuration repairs only `{python} SelfCheckTheNModels.config_weeks_word_str`
+b. Configuration problems recur daily, while monitoring problems recur weekly
+c. Monitoring incidents cost less per occurrence than configuration delays
+d. Infrastructure debt carries a lower impact score than configuration
+
+::: {.answer}
+Both score impact `{python} DebtPriority.config_impact_str` and resolution cost `{python} DebtPriority.config_cost_str`, so frequency decides: `{python} SelfCheckTheNModels.configuration_priority_score_math` versus `{python} SelfCheckTheNModels.monitoring_priority_score_math`. The `{python} SelfCheckTheNModels.monitoring_weeks_word_str`-week versus `{python} SelfCheckTheNModels.config_weeks_word_str`-week difference does not matter because both fall in the same ordinal cost band.
+
+*Learning Objective*: Apply the ordinal paydown score to rank competing technical debts.
+:::
+:::
 
 ## Governance of State and Change {#sec-ml-operations-scale-multimodel-management-d8ac}
 
@@ -1304,6 +1385,31 @@ The resulting graph has five tiers, and its shape decides what a change costs. U
 :::
 
 Because the embedding bus in @fig-ecommerce-graph branches directly to both mid-tier consumers, a change can affect candidate retrieval and price sensitivity before propagating through ranking and business rules. The platform therefore evaluates both direct embedding compatibility and downstream recommendation quality. If old consumers cannot accept the new embeddings, the release can retain both versions and route each consumer to the version it validated while migration proceeds. The rollback plan must preserve that compatible state as well. Because these models share features in addition to embeddings, the release must also pin versioned feature definitions and carry their guarantees of point-in-time correctness and freshness, the contracts that complete the state a release pipeline must validate.
+
+::: {.quiz type="mcq" answer="B"}
+Embedding model E is updated. Registry traversal flags retrieval, three rankers, and an ensemble, but not fraud model F. What does this establish about F?
+
+a. F's inputs are unaffected by E's new embeddings
+b. F has no recorded dependency on E
+c. F passed re-evaluation against E's new version
+d. F can roll back independently of E's release
+
+::: {.answer}
+Traversal follows only recorded edges, so the impact set is only as complete as the registry. If F consumes E's outputs through an unrecorded edge, that silent risk escapes the traversal, and F's inputs may still change.
+
+*Learning Objective*: Interpret what a registry impact-set traversal does and does not prove.
+:::
+:::
+
+::: {.quiz type="short"}
+Why is updating every producer before its consumers not enough to release a changed embedding model safely?
+
+::: {.answer}
+Producer-first order creates intermediate states where existing consumers receive new outputs. If they cannot accept them, the release needs compatible consumers or both versions running, and rollback may span the pipeline. Check that you named intermediate-state compatibility.
+
+*Learning Objective*: Explain why topological release order cannot guarantee consumer compatibility.
+:::
+:::
 
 ## Feature Store Operations {#sec-ml-operations-scale-feature-store-operations-2a36}
 
@@ -1958,6 +2064,31 @@ class FreshnessMonitoring:
 Freshness monitoring applies the same aggregation rule to time. For `{python} FreshnessMonitoring.freshness_feature_count_str` updated at different frequencies, checking every feature value can consume substantial capacity. Sampling `{python} FreshnessMonitoring.freshness_sample_pct_str` of representative entities reduces that work, but the sample still grows with the entity population and must cover the relevant sources and partitions. Pipeline-level aggregation can reduce checks further when one pipeline updates `{python} FreshnessMonitoring.pipeline_feature_count_str` and its source-progress watermark covers the group. A recent successful update alone cannot rule out a stalled partition or missing entities. With a bounded number of checks per feature, monitoring can maintain $\mathcal{O}(\FeatureCount)$ overhead, but that bound trades exhaustive coverage for aggregate or sampled evidence. Critical features need checks whose coverage and detection delay match their failure consequences.
 
 Feature definitions, historical availability, and freshness now belong to the same governed state as model artifacts. A release pipeline must validate that state as a unit, retain a compatible rollback target, and limit live exposure while evidence accumulates.
+
+::: {.quiz type="mcq" answer="C"}
+A feature value arrives late, well after its source event. Which timestamp must a point-in-time join filter on so earlier training examples exclude it?
+
+a. When the source event behind the value occurred
+b. When the batch job last rewrote the table
+c. When the value became available to serving
+d. When the training job requested the feature row
+
+::: {.answer}
+Filtering on availability time admits only values the predictor could have read at that moment. Source event time lets late arrivals or later backfills pass the filter even though serving never saw them at prediction time.
+
+*Learning Objective*: Identify the timestamp a leakage-free point-in-time join must use.
+:::
+:::
+
+::: {.quiz type="short"}
+A streaming job rewrites an old source value, so the feature's update timestamp is seconds old. Why can the feature still violate its freshness SLO?
+
+::: {.answer}
+Refresh age counts time since the last write, not event-to-availability delay. Rewriting old information makes the timestamp recent but not fresh, so monitors need source progress or watermarks. Check that you separated refresh age from freshness latency.
+
+*Learning Objective*: Distinguish refresh age from feature freshness latency.
+:::
+:::
 
 ## CI/CD for ML at Scale {#sec-ml-operations-scale-cicd-ml-scale-730a}
 
@@ -2973,6 +3104,102 @@ Edge fleets, absent from the table, apply the same contract to weeks-long rollou
 
 Whether a model runs in a data center or on a phone, a CI/CD pipeline promotes candidates supported by evidence within a specified operating envelope. Production can move outside that envelope as data, traffic, and dependencies change. Monitoring must therefore preserve the release contract after promotion, detect when its evidence no longer applies, and return the affected model to evaluation or recovery.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CI/CD FOR ML AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "CI/CD for ML at Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word
+
+class SelfCheckMlOperationsScale:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    baseline_samples = AbSampleSize.n_per_variant
+    canary = CanaryDuration
+    smaller_lift = 0.0025  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    lift_ratio = AbSampleSize.delta / smaller_lift
+    sample_factor = lift_ratio**2
+    samples = baseline_samples * sample_factor
+    reversed_square = baseline_samples / sample_factor
+    reversed_linear = baseline_samples / lift_ratio
+    linear_samples = baseline_samples * lift_ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(sample_factor == 4, "Halving the detectable lift quadruples the required sample")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    lift_points_str = fmt(100 * AbSampleSize.delta, precision=1)
+    baseline_pct_str = fmt_int(100 * AbSampleSize.p_baseline)
+    smaller_lift_points_str = fmt(100 * smaller_lift, precision=2)
+    sample_factor_word_str = fmt_word(sample_factor)
+    canary_rate_millions_str = fmt_int(canary.request_rate_per_h / 1_000_000)
+    canary_share_pct_str = fmt_int(100 * canary.p_5pct)
+    reversed_square_str = fmt_int(reversed_square)
+    reversed_linear_str = fmt_int(reversed_linear)
+    linear_samples_str = fmt_int(linear_samples)
+    canary_samples_str = fmt_int(canary.samples_needed)
+    canary_rate_str = fmt_int(canary.request_rate_per_h)
+    canary_share_str = fmt(canary.p_5pct, precision=2)
+    samples_str = fmt_int(samples)
+    sample_factor_str = fmt_int(sample_factor)
+```
+
+::: {.quiz type="mcq" answer="D"}
+Which question about a candidate model can shadow deployment never answer?
+
+a. Whether it leaks memory under full production load
+b. Whether its p99 latency stays within the SLO
+c. How often its outputs disagree with production's
+d. How users would respond to its outputs
+
+::: {.answer}
+Shadow mode copies requests but never returns the candidate's outputs, so no user reacts to them; interleaving or A/B tests supply that evidence. Memory growth under full load is exactly what a full-load shadow run measures.
+
+*Learning Objective*: Identify the evidence shadow deployment cannot provide.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Detecting a `{python} SelfCheckMlOperationsScale.lift_points_str`-point lift on a `{python} SelfCheckMlOperationsScale.baseline_pct_str` percent CTR needs about `{python} AbSampleSize.samples_per_variant_str` samples per variant. With other inputs fixed, about how many does a `{python} SelfCheckMlOperationsScale.smaller_lift_points_str`-point lift need?
+
+a. `{python} SelfCheckMlOperationsScale.reversed_square_str`
+b. `{python} SelfCheckMlOperationsScale.reversed_linear_str`
+c. `{python} SelfCheckMlOperationsScale.linear_samples_str`
+d. `{python} SelfCheckMlOperationsScale.samples_str`
+
+::: {.answer}
+Sample size scales as one over the squared detectable effect, so halving that effect multiplies it by `{python} SelfCheckMlOperationsScale.sample_factor_word_str`: `{python} AbSampleSize.samples_per_variant_str` × `{python} SelfCheckMlOperationsScale.sample_factor_str` = `{python} SelfCheckMlOperationsScale.samples_str` per variant. The `{python} SelfCheckMlOperationsScale.linear_samples_str` choice scales with one over the effect instead of one over its square.
+
+*Learning Objective*: Predict how required sample size scales with detectable effect.
+:::
+:::
+
+::: {.quiz type="fill"}
+A service handles `{python} SelfCheckMlOperationsScale.canary_rate_millions_str` million requests per hour. A canary stage needs `{python} SelfCheckMlOperationsScale.canary_samples_str` samples. At `{python} SelfCheckMlOperationsScale.canary_share_pct_str` percent canary traffic, the stage lasts at least ____ minutes.
+
+::: {.answer}
+`{python} CanaryDuration.second_minutes_str`\. Duration is samples / (rate × share): `{python} SelfCheckMlOperationsScale.canary_samples_str` / (`{python} SelfCheckMlOperationsScale.canary_rate_str`/h × `{python} SelfCheckMlOperationsScale.canary_share_str`) = `{python} CanaryDuration.second_hours_str` h; delayed outcomes extend it.
+
+*Learning Objective*: Calculate a canary stage's minimum duration from sample needs.
+:::
+:::
+
+::: {.quiz type="short"}
+A candidate's offline accuracy, latency benchmark, and A/B test ran under different conditions, and no rollback was tested. Why is the release unverified?
+
+::: {.answer}
+The checks never evaluated the same release state: different workloads and no recovery evidence. An evaluation contract binds all evidence to one versioned candidate, with owners and invalidation rules. Check that you named the single versioned record.
+
+*Learning Objective*: Explain why release evidence must bind to one versioned contract.
+:::
+:::
+
 ## Monitoring at Scale {#sec-ml-operations-scale-monitoring-scale-73c5}
 
 Preserving a release contract after promotion requires knowing whether a production regression comes from shifting data, an upstream dependency, or the hardware underneath the model. Because application-layer drift and latency checks depend on a healthy physical substrate, where a degraded NVLink connection or a thermally throttling GPU can masquerade as a software timeout, fleet monitoring starts bottom-up with hardware telemetry and climbs through alert aggregation, model-quality signals, and dashboards so operators can route each symptom to the layer that can repair it.
@@ -3540,6 +3767,82 @@ Sampling metrics, logs, and traces keeps telemetry storage bounded, yet a single
 
 The same views carry cost as one more monitored dimension: the portfolio and model views surface spend beside quality and latency, and @sec-ml-operations-scale-cost-monitoring-anomaly-detection-1976 develops the anomaly detection that watches that spend. Even a well-instrumented fleet does not prevent failures. The monitoring hierarchy detects them; what remains is the response, which must classify the symptom, contain its impact, and route it to an owner with the authority to act.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MONITORING AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Monitoring at Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckMonitoringAtScale:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    budget = BudgetConsumption
+    fleet = FalseAlarmTax
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    worst = max(budget.fractions)
+    fpr_pct = 100 * fleet.fpr
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(worst == budget.freshness > 1 and budget.mean < 1, "Self-check: the mean hides the freshness overrun")
+    check(max(budget.availability, budget.latency, budget.quality) <= 1, "Self-check: only freshness is over budget")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    availability_str = fmt(budget.availability, precision=2)
+    latency_str = fmt(budget.latency, precision=2)
+    freshness_str = fmt(budget.freshness, precision=2)
+    quality_str = fmt(budget.quality, precision=2)
+    models_str = fmt_int(fleet.n_models)
+    metrics_str = fmt_int(fleet.n_metrics)
+    interval_min_value_str = fmt_int(fleet.check_interval_min)
+    fpr_pct_str = fmt(fpr_pct, precision=1)
+```
+
+::: {.quiz type="mcq" answer="B"}
+Budget consumption reads availability `{python} SelfCheckMonitoringAtScale.availability_str`, latency `{python} SelfCheckMonitoringAtScale.latency_str`, freshness `{python} SelfCheckMonitoringAtScale.freshness_str`, and model quality `{python} SelfCheckMonitoringAtScale.quality_str`. What should the release policy do?
+
+a. Promote, since mean consumption of `{python} BudgetConsumption.mean_str` is under budget
+b. Halt promotion until the data owner restores freshness
+c. Promote, since the serving-owned dimensions are within budget
+d. Halt promotion until the model owner retrains the model
+
+::: {.answer}
+The maximum consumption governs, and freshness at `{python} SelfCheckMonitoringAtScale.freshness_str` exceeds its budget, so promotion stops; the data owner carries that consequence. Averaging to `{python} BudgetConsumption.mean_str` would hide the overspent dimension behind healthy ones.
+
+*Learning Objective*: Apply the maximum rule to a reliability budget vector.
+:::
+:::
+
+::: {.quiz type="fill"}
+A fleet monitors `{python} SelfCheckMonitoringAtScale.models_str` models with `{python} SelfCheckMonitoringAtScale.metrics_str` metrics each, checked every `{python} SelfCheckMonitoringAtScale.interval_min_value_str` minutes, at a `{python} SelfCheckMonitoringAtScale.fpr_pct_str` percent false-positive rate per check. Expect about ____ false crossings per day.
+
+::: {.answer}
+`{python} FalseAlarmTax.daily_alerts_str`\. `{python} FalseAlarmTax.n_monitors_str` monitors × `{python} FalseAlarmTax.checks_per_day_str` checks/day = `{python} FalseAlarmTax.fleet_checks_str` checks, and `{python} FalseAlarmTax.fleet_checks_str` × `{python} FalseAlarmTax.fpr_str` ≈ `{python} FalseAlarmTax.daily_alerts_str` crossings before grouping.
+
+*Learning Objective*: Calculate daily false alarms from monitors, cadence, and rate.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+At one timestamp, 60 of 100 models cross their control limits. What should the fleet monitor do first?
+
+a. Page each of the 60 model owners to roll back
+b. Retrain the 60 models on recent production data
+c. Raise each model's control limits to cut false alarms
+d. Group them as one incident and check shared inputs
+
+::: {.answer}
+Simultaneous anomalies across many models make a shared pipeline or infrastructure cause the leading hypothesis, so the monitor groups them and checks common dependencies. Paging 60 owners separately floods on-call without pointing anyone at the root cause.
+
+*Learning Objective*: Diagnose a correlated fleet anomaly as a likely shared cause.
+:::
+:::
+
 ## Production Debugging and Incident Response {#sec-ml-operations-scale-production-debugging-incident-response-9449}
 
 At 3:00 AM, the paging system alerts the on-call engineer that revenue from the core recommendation system has dropped 15 percent in the last hour. The servers are healthy, the latency is normal, and there are no exception logs. Conventional software can also return incorrect results silently, but machine learning adds failures rooted in data and statistical behavior while ordinary service-health signals remain normal. Debugging production ML systems therefore requires investigative frameworks that reach beyond code and infrastructure.
@@ -3723,6 +4026,31 @@ Common ML toil accumulates at the model-platform boundary in tasks such as resta
 
 Structured triage, sustainable on-call rotations, and targeted toil automation keep incident response manageable within one team, yet local scripts and runbooks protect only the models that team operates. Extending those safeguards across a growing fleet requires shared platform ownership of the operational controls every model depends on.
 
+::: {.quiz type="mcq" answer="C"}
+Every recommendation model degrades at once while latency and error rates stay normal. Where should attribution look first?
+
+a. Each ranker's most recent model checkpoint
+b. The GPU serving containers for each model
+c. The shared feature store and its freshness
+d. The load balancer's regional routing rules
+
+::: {.answer}
+Correlated degradation across one model family points to a shared dependency, and normal latency and errors argue against a serving or routing fault. Checking each model's checkpoint treats a common cause as many independent model problems.
+
+*Learning Objective*: Apply cross-model failure patterns to prioritize attribution.
+:::
+:::
+
+::: {.quiz type="short"}
+A post-incident review closes with "the Kafka broker's disk filled up." What is the review missing?
+
+::: {.answer}
+It names a symptom, not the missing control. It should ask which signal would have caught the stall sooner, such as a freshness gate, and give that control an owner and deadline. Check that you named a control and owner.
+
+*Learning Objective*: Evaluate whether a post-incident review produces a platform control.
+:::
+:::
+
 ## Platform Engineering {#sec-ml-operations-scale-platform-engineering-17be}
 
 Organizations where every data science team independently provisions GPU clusters, configures model registries, and wires up alerting dashboards duplicate infrastructure work across the fleet. **Platform engineering**\index{Platform engineering!definition} addresses this by treating the ML infrastructure itself as an internal product, providing supported paths that absorb recurring operational complexity while exposing the controls model teams need. Product teams still own model behavior and workload-specific decisions, while the platform balances self-service capabilities that accelerate development against governance requirements that enforce common release and reliability policies.
@@ -3842,6 +4170,16 @@ The platform's added obligations are hierarchy and attribution. A typical design
 :::
 
 Isolation makes sharing safe, but it does not make sharing pay. Cost isolation meters each tenant's consumption; whether the shared fleet is worth its capital, how its spend reaches the teams that caused it, and when a workload's cost justifies optimization are economic questions that the platform must answer with the same rigor it applies to releases.
+
+::: {.quiz type="short"}
+Why does a high signup count not show that an internal ML platform is succeeding?
+
+::: {.answer}
+Signups show nominal adoption; success means removing recurring work. If teams still maintain custom shadow pipelines, the fit is weak. Better evidence is the share of models on supported paths. Check that you tied success to work removed.
+
+*Learning Objective*: Explain why platform success is measured by removed work.
+:::
+:::
 
 ## Fleet Economics and Utilization {#sec-ops-scale-fleet-economics}
 
@@ -6342,6 +6680,80 @@ Efficiency metrics should be reviewed alongside model quality to identify spendi
 
 Taken together, the three economic levels and the FinOps controls make platform investment accountable to measured lifecycle outcomes. Platform return decides whether shared tooling pays, fleet utilization decides whether capacity pays, workload TCO decides where optimization pays, and attribution with anomaly detection keeps each team answerable for its share. A technically sound shared service still needs an owner for its budget, compatibility promises, and retirement decisions. Organizational design determines whether those responsibilities support model teams or leave every cross-team change waiting in a central queue.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FLEET ECONOMICS AND UTILIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fleet Economics and Utilization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_word
+
+class SelfCheckFleetEconomics:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cloud_rate = FleetPriceReference.cloud_rate
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    node_pct = TcoScenario.breakeven
+    large_cluster_pct = 100 * TenKGpuClusterTco.breakeven_utilization
+    reference_cluster_pct = 100 * BuildVsBuyFigureScenario.lifecycle_breakeven_util
+
+    reduction_pct = 100 * OptimizationBreakeven.infer_reduction
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(OptimizationBreakeven.infer_breakeven_months == 0.5, "Self-check: inference payback is half a month")
+    check(node_pct < large_cluster_pct < reference_cluster_pct, "The rental thresholds must remain distinct")
+    check(
+        cloud_rate == TcoScenario.cloud_h100_hourly == TenKGpuClusterTco.cloud_gpu_hour_usd == BuildVsBuyFigureScenario.cloud_gpu_hour_usd,
+        "All cases use the same cloud rate",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    reduction_pct_str = fmt_int(reduction_pct)
+    cloud_rate_str = fmt_int(cloud_rate)
+    node_pct_str = fmt_int(node_pct)
+    large_cluster_pct_str = fmt_int(large_cluster_pct)
+    reference_cluster_pct_str = fmt_int(reference_cluster_pct)
+```
+
+::: {.quiz type="mcq" answer="A"}
+Three build-vs.-buy analyses use the same \$`{python} SelfCheckFleetEconomics.cloud_rate_str`/GPU-hour cloud rate but break even at `{python} SelfCheckFleetEconomics.node_pct_str`, `{python} SelfCheckFleetEconomics.large_cluster_pct_str`, and `{python} SelfCheckFleetEconomics.reference_cluster_pct_str` percent utilization. What explains the spread?
+
+a. Each draws a different boundary around owned costs
+b. Each assumes a different reserved discount on cloud capacity
+c. Each counts a different fraction of idle rental time
+d. Each prices a different accelerator generation's efficiency
+
+::: {.answer}
+The single-node case counts only node purchase and electricity, while the cluster cases add network, facility, and operating costs, which raises the utilization needed to repay ownership. The cloud side is identical in all three.
+
+*Learning Objective*: Explain why break-even utilization depends on the cost boundary.
+:::
+:::
+
+::: {.quiz type="fill"}
+A \$`{python} OptimizationBreakeven.infer_bill_amount_str`/month inference bill can be cut `{python} SelfCheckFleetEconomics.reduction_pct_str` percent by INT8 quantization costing \$`{python} OptimizationBreakeven.impl_amount_str` to implement. Payback takes about ____ weeks.
+
+::: {.answer}
+`{python} OptimizationBreakeven.infer_weeks_str` (half a month). Monthly savings are \$`{python} OptimizationBreakeven.infer_bill_amount_str` × `{python} OptimizationBreakeven.infer_reduction_str` = \$`{python} OptimizationBreakeven.infer_savings_amount_str`, so \$`{python} OptimizationBreakeven.impl_amount_str` / \$`{python} OptimizationBreakeven.infer_savings_amount_str` = `{python} OptimizationBreakeven.infer_months_str` months.
+
+*Learning Objective*: Calculate optimization payback from implementation cost and savings.
+:::
+:::
+
+::: {.quiz type="short"}
+A planned 1,024-GPU allocation arrives one quarter late for a model launch. Why is this a reliability failure, not only a procurement delay?
+
+::: {.answer}
+The launch window loses headroom for fine-tuning, shadow traffic, canary expansion, and rollback-safe serving, so releases may lack the capacity to be validated or reversed safely. Check that you linked late capacity to lost release headroom.
+
+*Learning Objective*: Analyze how late capacity undermines release safety.
+:::
+:::
+
 ## Organizational Operation and Learning {#sec-ml-operations-scale-organizational-patterns-e2e8}
 
 A shared feature change may pass platform checks yet still require approval from several model owners. The control plane becomes durable only when those technical interfaces align with organizational authority. Team structure determines who can approve the change, stop a rollout, or fund the repair when a shared dependency fails.
@@ -6391,6 +6803,21 @@ The infrastructure-maturity row can look inverted, because a young organization 
 The selection logic becomes clearer in a concrete scenario. A technology company with 50 ML engineers across 8 teams operates 80 production models across recommendation, fraud, search, and ads. Each team maintains its own deployment and monitoring, creating duplicated work and inconsistent integration practices. That duplication motivates evaluating a shared platform; the model count alone does not establish its return. Domain diversity also motivates retaining expertise close to each workload rather than expecting one central team to make every modeling and operational decision.
 
 One candidate design is hybrid. In this scenario, a central platform team of roughly 12--15 engineers owns core infrastructure, while domain-specific platform leads remain embedded with the largest model teams. That staffing assumption must be tested against the platform's scope, support burden, and service commitments. A community of practice coordinates standards, and a shared contribution model lets domain teams upstream reusable components instead of maintaining permanent forks. The same platform engineering, feature management, and governance trade-offs become more concrete in the hyper-scale systems built by large technology companies.
+
+::: {.quiz type="mcq" answer="A"}
+Immature infrastructure favors a centralized ML platform team over embedded engineers. Why?
+
+a. No shared substrate exists yet, so one team builds it once
+b. Early portfolios mix many model types that need one stack
+c. Few early models leave a central team with spare capacity
+d. A central team responds faster to each model team's local needs
+
+::: {.answer}
+Early on, a central team is the cheapest way to build one deployment and monitoring path before every team writes its own. Fast response to local needs is the embedded pattern's strength, not the central queue's.
+
+*Learning Objective*: Explain why immature infrastructure favors a centralized platform team.
+:::
+:::
 
 ## Case Studies {#sec-ml-operations-scale-case-studies-8bfd}
 
@@ -6492,6 +6919,79 @@ The premise overlooks the accumulating cost of recurring work. @Sec-ml-operation
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_usd
+
+class SelfCheckMlOperationsScale2:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    models = 30  # scenario assumption: quiz premise
+    platform = PlatformRoiThreshold
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    benefit_ratio = models * platform.savings_per_model / platform.platform_cost_a
+    inverse_ratio = 1 / benefit_ratio
+    decimal_left = benefit_ratio / 10
+    decimal_right = benefit_ratio * 10
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(models < platform.showcase_models, "Self-check: the proposed threshold is still ahead")
+    check(benefit_ratio > 1, "The firm has passed platform break-even")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    target_models_str = fmt_int(platform.showcase_models)
+    models_str = fmt_int(models)
+    savings_str = fmt_usd(platform.savings_per_model, scale="K")
+    cost_str = fmt_usd(platform.platform_cost_a, scale="M")
+    decimal_left_str = fmt(decimal_left, precision=2)
+    decimal_right_str = fmt_int(decimal_right)
+    benefit_ratio_str = fmt(benefit_ratio, precision=1)
+    inverse_ratio_str = fmt(inverse_ratio, precision=2)
+```
+
+::: {.quiz type="tf"}
+True or False: As a fleet's dependency graph densifies, adding operations staff in proportion to model count keeps pace with operational load.
+
+::: {.answer}
+False. Per-model alerts and toil grow linearly, but that is only the floor; shared dependencies add pairwise conflicts that outrun proportional staffing.
+
+*Learning Objective*: Explain why proportional staffing falls behind a densifying dependency graph.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A firm with `{python} SelfCheckMlOperationsScale2.models_str` models plans to wait for `{python} SelfCheckMlOperationsScale2.target_models_str` before funding a `{python} SelfCheckMlOperationsScale2.cost_str`/year platform. Each model yields `{python} SelfCheckMlOperationsScale2.savings_str`/year of recovered capacity. Evaluate the plan.
+
+a. Wait; the benefit-cost ratio is only `{python} SelfCheckMlOperationsScale2.decimal_left_str`
+b. Wait; the benefit-cost ratio is only `{python} SelfCheckMlOperationsScale2.inverse_ratio_str`
+c. Build now; the benefit-cost ratio is already `{python} SelfCheckMlOperationsScale2.benefit_ratio_str`
+d. Build now; the benefit-cost ratio is already `{python} SelfCheckMlOperationsScale2.decimal_right_str`
+
+::: {.answer}
+The ratio is `{python} SelfCheckMlOperationsScale2.models_str` × `{python} SelfCheckMlOperationsScale2.savings_str` / `{python} SelfCheckMlOperationsScale2.cost_str` = `{python} SelfCheckMlOperationsScale2.benefit_ratio_str`, past break-even at `{python} PlatformRoiThreshold.breakeven_a_str` models, so the threshold is recovered capacity over platform cost, not a model count. The `{python} SelfCheckMlOperationsScale2.inverse_ratio_str` choice inverts the ratio.
+
+*Learning Objective*: Evaluate a platform-timing decision with the benefit-cost ratio.
+:::
+:::
+
+::: {.quiz type="short"}
+A recommender defaults every feature to hourly batch for simplicity, though real-time over hourly features is assumed worth \$10M a year. Evaluate the default.
+
+::: {.answer}
+Weak: batch fits only when its delay fits the feature contract, and this default silently forgoes the assumed \$10M value. The choice belongs in a break-even against streaming's incremental cost. Check that you weighed cost against value.
+
+*Learning Objective*: Evaluate a blanket batch-feature policy against freshness value.
+:::
+:::
+
 ## Summary {#sec-ml-operations-scale-summary-4d70}
 
 Practices built for one model collapse across hundreds because shared dependencies create work that model count alone cannot predict. When models share features, pipelines, accelerator pools, or alerts, a local change can affect several teams. An upstream embedding update can degrade consumers that have not changed, concurrent rollouts contend for the same headroom, and one stalled pipeline appears as many unrelated model alerts. Per-model validation, dashboards, and rollback treat each model in isolation, so they miss those dependencies. Fleet operations therefore makes shared model and feature state, release evidence, resource commitments, and recovery authority governable across the portfolio.
@@ -6524,62 +7024,6 @@ Fleet efficiency, serving at scale, edge intelligence, and ML operations complet
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: ops_scale_quizzes.json (HTML self-checks).
-# │ Goal:    Give the quizzes the values this chapter computed.
-# │ Show:    Sample counts, rental thresholds, and platform returns.
-# │ How:     Reuse the chapter scenarios and resolve the quiz references.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import check, fmt, fmt_int
-
-class OpsScaleQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    models = 30  # scenario assumption: quiz premise
-    smaller_lift = 0.0025  # scenario assumption: quiz premise
-    platform = PlatformRoiThreshold
-    cloud_rate = FleetPriceReference.cloud_rate
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    sample_factor = (AbSampleSize.delta / smaller_lift) ** 2
-    samples = AbSampleSize.n_per_variant * sample_factor
-    benefit_ratio = models * platform.savings_per_model / platform.platform_cost_a
-    inverse_ratio = 1 / benefit_ratio
-    node_pct = TcoScenario.breakeven
-    large_cluster_pct = 100 * TenKGpuClusterTco.breakeven_utilization
-    reference_cluster_pct = 100 * BuildVsBuyFigureScenario.lifecycle_breakeven_util
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(sample_factor == 4, "Halving the detectable lift quadruples the required sample")
-    check(benefit_ratio > 1, "The firm has passed platform break-even")
-    check(node_pct < large_cluster_pct < reference_cluster_pct, "The rental thresholds must remain distinct")
-    check(
-        cloud_rate == TcoScenario.cloud_h100_hourly == TenKGpuClusterTco.cloud_gpu_hour_usd == BuildVsBuyFigureScenario.cloud_gpu_hour_usd,
-        "All cases use the same cloud rate",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    models_str = fmt_int(models)
-    samples_str = fmt_int(samples)
-    sample_factor_str = fmt_int(sample_factor)
-    benefit_ratio_str = fmt(benefit_ratio, precision=1)
-    inverse_ratio_str = fmt(inverse_ratio, precision=2)
-    cloud_rate_str = fmt_int(cloud_rate)
-    node_pct_str = fmt_int(node_pct)
-    large_cluster_pct_str = fmt_int(large_cluster_pct)
-    reference_cluster_pct_str = fmt_int(reference_cluster_pct)
-
-emit_quiz("vol2/12_ops_scale/ops_scale_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:vol2_responsible}

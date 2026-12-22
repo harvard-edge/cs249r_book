@@ -24,7 +24,7 @@ finding:
                    chapter's ``notation-local`` list)
 
 Where math is read: body math (``$...$``, ``$$...$$``, exactly as Pandoc
-finds it), figure/table/listing captions in div attributes, quiz JSON strings,
+finds it), figure/table/listing captions in div attributes,
 and the LaTeX strings passed to ``fmt_math(...)`` in Python cells.
 
 The module never guesses about its inputs: if mlsysim cannot be imported it
@@ -171,7 +171,7 @@ class MathSpan:
     col: int
     text: str
     display: bool
-    source: str = "body"     # body | caption | quiz | fmt_math
+    source: str = "body"     # body | caption | fmt_math
     section: str = ""
 
 
@@ -378,25 +378,6 @@ def extract_pseudocode_math(source: str) -> List[MathSpan]:
             continue
         for _, col, body, disp in _scan_dollars(line, line):
             out.append(MathSpan(idx + 1, col, body, disp, "pseudocode", section))
-    return out
-
-
-def extract_quiz_math(json_text: str) -> List[MathSpan]:
-    """Math in every string of a quiz JSON file."""
-    out: List[MathSpan] = []
-
-    def walk(node, path):
-        if isinstance(node, dict):
-            for k, v in node.items():
-                walk(v, path + [str(k)])
-        elif isinstance(node, list):
-            for i, v in enumerate(node):
-                walk(v, path + [str(i)])
-        elif isinstance(node, str) and "$" in node:
-            for _, col, body, disp in _scan_dollars(node, node):
-                out.append(MathSpan(0, col, body, disp, "quiz", section="/".join(path)))
-
-    walk(json.loads(json_text), [])
     return out
 
 
@@ -811,8 +792,6 @@ def scan_spans(spans: Iterable[MathSpan], rel: str, registry: Registry,
 def scan_path(path: Path, repo: Path, registry: Registry, scoped: bool = True) -> List[Violation]:
     rel = str(path.resolve().relative_to(repo))
     text = path.read_text(encoding="utf-8", errors="replace")
-    if path.suffix == ".json":
-        return scan_spans(extract_quiz_math(text), rel, registry)
     scope = None
     vol = volume_of(rel)
     if scoped and vol and not rel.endswith("frontmatter/notation.qmd"):
@@ -1096,17 +1075,10 @@ def glyph_collisions(source: str, registry: Registry, level: int = 2) -> List[Di
         h2_at.append(current)
 
     first: Dict[Tuple[str, str], Dict[str, int]] = collections.defaultdict(dict)
-    is_json = source.lstrip().startswith("{")
-    spans = (extract_quiz_math(source) if is_json
-             else extract_math(source) + extract_fmt_math(source) + extract_pseudocode_math(source))
-    for span in spans:
-        if not is_json and span.source not in ("body", "caption", "fmt_math", "pseudocode"):
+    for span in extract_math(source) + extract_fmt_math(source) + extract_pseudocode_math(source):
+        if span.source not in ("body", "caption", "fmt_math", "pseudocode"):
             continue
-        if is_json:
-            parts = span.section.split("/")
-            section = "/".join(parts[:2]) if len(parts) >= 2 else span.section
-        else:
-            section = h2_at[span.line - 1] if span.line - 1 < len(h2_at) else ""
+        section = h2_at[span.line - 1] if span.line - 1 < len(h2_at) else ""
         for m in re.finditer(r"\\([A-Za-z]+)(?![A-Za-z])", span.text):
             name = m.group(1)
             if not registry.is_macro(name) or name == "Glyph":

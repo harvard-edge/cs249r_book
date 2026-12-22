@@ -1,6 +1,5 @@
 ---
 number-offset: [9]
-quiz: inference_quizzes.json
 concepts: inference_concepts.yml
 engine: jupyter
 notation-local: [\ActiveParameterCount, \ActivePrefillRequestSet, \AdapterIndex, \AdapterScalingFactor, \AutoscalingDecisionTime, \AutoscalingDetectionTime, \AutoscalingResponseTime, \BatchMaxOutputLength, \BatchMaximumDeviationMultiple, \BatchMeanOutputLength, \BlockRangeMaximum, \BlockRangeMinimum, \CoordinationLatency, \DecodeBatchSize, \DecodeRequestSet, \DeploymentDuration, \DraftModelDistribution, \DraftedToken, \EffectiveWasteFraction, \HashRingServer, \HashRingServerCount, \HashRingServerSet, \HighOccupancyBinCount, \HybridIterationTime, \InputCaptureTime, \IterationTokenBudget, \KvCacheHandoffTime, \MaxBatchingWindow, \ModelLifetimeCost, \OccupancyThreshold, \OutputLengthStandardDeviation, \PaddingWasteFraction, \PerDeviceWeightReadTime, \PrefillAllocatedTokenCount, \PrefillArithmeticIntensity, \PrefillChunkSize, \PrefillRequestIndex, \PromptLength, \ReplicaColdStartTime, \ReplicaModelLoadTime, \ReplicaProvisioningTime, \ReplicaWarmupTime, \RequestOutputLength, \ResampledReplacementToken, \ResultActionTime, \RoundEmittedTokenCount, \SequenceIterationOperations, \SerializationLatency, \ServerIndex, \ServerRoutingWeight, \ServingCostPerQuery, \StaticBatchingOperations, \StreamingEndToEndLatency, \TargetBatchSize, \TargetModelDistribution, \TbtLatencySlo, \TensorParallelLayerTime, \WorkloadMeanOutputLength]
@@ -403,6 +402,21 @@ Distribution adds placement and coordination decisions to the local serving prob
 
 Provisioning for that shifting demand places training and serving costs on different timelines. A model version's training expense can be amortized over its deployment, while serving capacity must follow recurring demand. An e-commerce recommendation service, for example, must accommodate peak shopping traffic without paying for an unnecessarily large idle fleet during quiet periods. Both training efficiency and serving efficiency matter, but the serving decision must also account for when requests arrive and how long they can wait. Building such a service requires three linked decisions: when distribution becomes necessary, how the architecture meets latency targets under varying load, and how resource utilization stays high enough that serving cost does not erode the value the model creates. The worked scenarios that follow size these decisions using reference hardware and model specifications (@sec-appdx-fleet-system-assumptions) alongside labeled scenario assumptions for traffic, prices, and latency budgets, starting with the physical limits that force a service beyond a single machine.
 
+::: {.quiz type="mcq" answer="B"}
+In a streaming language model request, which delay is charged to the TPOT budget rather than to TTFT?
+
+a. Queueing for a busy replica before prefill starts
+b. Contention from other work during the decode loop
+c. Tokenizing the prompt on the host CPU
+d. The prefill pass that builds the prompt's cache
+
+::: {.answer}
+TTFT ends when the first token reaches the client, so queueing, tokenization, and prefill all spend it. Decode contention stretches the gaps between later tokens, which TPOT averages. Prefill runs on the GPU but finishes before the first token.
+
+*Learning Objective*: Classify serving delays by the latency budget they consume.
+:::
+:::
+
 ## Limits of Single-Machine Serving {#sec-inference-scale-singlemachine-serving-insufficient-3f13}
 
 A single accelerator fails a production endpoint in three ways: its memory fills before the model weights or caches fit, its throughput saturates below the arriving query rate, or its forward pass runs longer than a request's latency budget. Overcoming those limits requires distributing work across several devices within one machine or across machines over the network. @Tbl-distribution-triggers categorizes these three triggers and their matching distribution strategies, whose necessity depends on the permitted precision, placement, and service contract.
@@ -436,6 +450,56 @@ Verify your understanding of when to move from single-machine to distributed inf
 - [ ] **Mandatory sharding**: explain why a 175B model requires multiple `{python} InferenceSetup.h100_mem_gb_str` GPUs when all FP16 weights must remain accelerator-resident, regardless of request volume.
 - [ ] **Latency trigger**: identify when a latency target forces model sharding and when added communication and synchronization overhead can erase the benefit.
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LIMITS OF SINGLE-MACHINE SERVING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Limits of Single-Machine Serving".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from math import ceil
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
+
+class SelfCheckSinglemachineServingInsufficient:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    deadline_ms = 10  # scenario assumption: quiz premise
+    demand, peak = 100_000, 10_000  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    replicas = ceil(demand / peak)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(BYTES_INT8.to("byte").magnitude == 1, "INT8 stores one byte per element")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    deadline_ms_value_str = fmt_int(deadline_ms)
+    demand_str = fmt_int(demand)
+    peak_str = fmt_int(peak)
+    demand_tex_str = MarkdownStr(demand_str.replace(",", "{,}"))
+    peak_tex_str = MarkdownStr(peak_str.replace(",", "{,}"))
+    replicas_str = fmt_int(replicas)
+    replicas_word_str = fmt_word(replicas)
+    required_replicas_math = fmt_math(rf"{demand_tex_str}/{peak_tex_str} = {replicas_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A recommendation model fits on one machine and meets its `{python} SelfCheckSinglemachineServingInsufficient.deadline_ms_value_str` ms deadline with little margin, but peaks at `{python} SelfCheckSinglemachineServingInsufficient.peak_str` QPS. Demand is `{python} SelfCheckSinglemachineServingInsufficient.demand_str` QPS. Which strategy multiplies throughput without adding communication to each request?
+
+a. Shard each layer across `{python} SelfCheckSinglemachineServingInsufficient.replicas_word_str` machines with tensor parallelism
+b. Replicate the full model across `{python} SelfCheckSinglemachineServingInsufficient.replicas_word_str` machines
+c. Split the layers into `{python} SelfCheckSinglemachineServingInsufficient.replicas_word_str` pipeline stages
+d. Quantize the weights to shrink the memory footprint
+
+::: {.answer}
+The model fits and one request meets its deadline, so the trigger is throughput, which independent replicas multiply: `{python} SelfCheckSinglemachineServingInsufficient.required_replicas_math`. Sharding answers memory or per-request latency triggers and adds communication instead.
+
+*Learning Objective*: Match a throughput trigger to horizontal replication.
+:::
 :::
 
 ## SLO Goodput and the Serving Tax {#sec-inference-scale-serving-tax-overhead-distribution-5ef3}
@@ -532,6 +596,66 @@ The serving tax\index{Serving tax!latency breakdown} must be measured on the sam
 $$\EndToEndRequestLatency= \InferenceLatency+ \NetworkLatency+ \SerializationLatency+ \CoordinationLatency+ \QueueingLatency$$ {#eq-serving-tax}
 
 In the `{python} ServingTaxBudget.target_ms_str` request budget above, the four sequential exchanges alone can claim up to `{python} ServingTaxBudget.exchanges_high_ms_str` of the `{python} ServingTaxBudget.outside_ms_str` non-compute slack before any request waits for a busy replica. The measured contribution determines the intervention: co-location removes a network hop, fewer dependent exchanges reduce startup costs, and a faster link shortens large transfers, whereas queueing requires controlling admitted work or increasing usable capacity. Each choice spends resources to recover latency budget, connecting the request-level diagnosis to lifetime serving cost.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SLO GOODPUT AND THE SERVING TAX
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "SLO Goodput and the Serving Tax".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckServingTaxOverhead:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    x_rate, x_miss_pct, y_rate = 1_000, 30, 800  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    on_time = 1 - x_miss_pct / 100
+    x_goodput = x_rate * on_time
+    y_with_x_misses = y_rate * on_time
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(x_goodput < y_rate < x_rate, "Y wins on goodput despite lower throughput")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    x_rate_str = fmt_int(x_rate)
+    x_rate_tex_str = MarkdownStr(x_rate_str.replace(",", "{,}"))
+    miss_pct_str = fmt_int(x_miss_pct)
+    on_time_str = fmt(on_time, precision=1)
+    goodput_str = fmt_int(x_goodput)
+    y_with_x_misses_str = fmt_int(y_with_x_misses)
+    y_rate_str = fmt_int(y_rate)
+    on_time_goodput_math = fmt_math(rf"{x_rate_tex_str} \times {on_time_str} = {goodput_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+With the same request mix, config X completes `{python} SelfCheckServingTaxOverhead.x_rate_str` requests/s but `{python} SelfCheckServingTaxOverhead.miss_pct_str` percent miss the latency target; config Y completes `{python} SelfCheckServingTaxOverhead.y_rate_str`/s, all on time. Which delivers more SLO goodput?
+
+a. Y, with `{python} SelfCheckServingTaxOverhead.y_with_x_misses_str` qualifying requests per second
+b. X, with `{python} SelfCheckServingTaxOverhead.goodput_str` qualifying requests per second
+c. Y, with `{python} SelfCheckServingTaxOverhead.y_rate_str` qualifying requests per second
+d. X, with `{python} SelfCheckServingTaxOverhead.x_rate_str` qualifying requests per second
+
+::: {.answer}
+SLO goodput counts only completions that meet the contract: X yields `{python} SelfCheckServingTaxOverhead.on_time_goodput_math`/s, below Y's `{python} SelfCheckServingTaxOverhead.y_rate_str`/s. Counting all of X's completions credits late responses that consumed capacity without useful output.
+
+*Learning Objective*: Calculate SLO goodput from completions and deadline misses.
+:::
+:::
+
+::: {.quiz type="short"}
+A request has a `{python} ServingTaxBudget.target_ms_str` target and `{python} ServingTaxBudget.model_ms_str` of model execution. Traces show queueing consumes most of the remaining `{python} ServingTaxBudget.outside_ms_str`. How much would a faster network link help?
+
+::: {.answer}
+Very little: a faster link shortens only network transfer, while queueing consumes most of the `{python} ServingTaxBudget.outside_ms_str`. Reduce admitted work or add usable capacity instead. Check that you matched the fix to the measured serving-tax term.
+
+*Learning Objective*: Match a serving-tax intervention to the dominant latency term.
+:::
+:::
 
 ## Serving Cost Dominance in Production {#sec-inference-scale-serving-cost-dominates-training-cost-576a}
 
@@ -1044,6 +1168,43 @@ plt.show()
 plt.close()
 ```
 
+:::
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SERVING COST DOMINANCE IN PRODUCTION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Serving Cost Dominance in Production".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckServingCostDominates:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cost = ServingCostSimple
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    requests_b_str = fmt(cost.annual_reqs_b, precision=2)
+    request_cost_str = fmt(cost.cost_per_request, precision=3)
+    rounded_ratio_str = fmt_int(cost.serving_training_ratio)
+    precise_ratio_str = fmt(cost.serving_training_ratio, precision=3)
+    total_serving_cost_math = fmt_math(rf"{requests_b_str} \times 10^{{9}} \times {request_cost_str}")
+    serving_training_cost_ratio_math = fmt_math(
+        rf"{ServingCostSimple.serving_millions_str}/{ServingCostSimple.training_millions_str} \approx {ServingCostSimple.ratio_str}"
+    )
+```
+
+::: {.quiz type="fill"}
+A model cost \$`{python} ServingCostSimple.training_millions_str`M to train and serves `{python} SelfCheckServingCostDominates.requests_b_str` billion requests per year at \$`{python} SelfCheckServingCostDominates.request_cost_str` each. First-year serving costs about ____ times the training cost (one decimal).
+
+::: {.answer}
+`{python} ServingCostSimple.ratio_str` (accept `{python} SelfCheckServingCostDominates.rounded_ratio_str` or `{python} SelfCheckServingCostDominates.precise_ratio_str`). Serving costs `{python} SelfCheckServingCostDominates.total_serving_cost_math` = \$`{python} ServingCostSimple.serving_millions_str`M a year; `{python} SelfCheckServingCostDominates.serving_training_cost_ratio_math`. Serving recurs, training does not.
+
+*Learning Objective*: Calculate the first-year serving-to-training cost ratio.
+:::
 :::
 
 ## Serving Workloads and the Serving Hierarchy {#sec-inference-scale-serving-hierarchy-fe8c}
@@ -3302,6 +3463,118 @@ Each resulting strategy has a typical batch range, a constraint that binds it, a
 
 Batching policy and memory admission are coupled. In a full-attention deployment that retains active KV state on the GPU, every admitted sequence consumes cache capacity as its context grows. A schedule with room for more decode work can therefore run out of memory before it reaches its execution limit. Managing that state is the next step in determining useful concurrency.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: BATCHING STRATEGIES AT SCALE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Batching Strategies at Scale".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_magnitude, fmt_math, fmt_word
+
+class SelfCheckBatchingStrategiesScale:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    arrivals, residence_ms = 2_000, 150  # scenario assumption: quiz premise
+    decode = BatchingEfficiency.llm
+    batch = BatchingWorkedExample
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    residence = residence_ms * ms
+    residence_s = residence.to(second).magnitude
+    in_flight = arrivals * residence_s
+    fixed_ms = decode.fixed_time.to("ms").magnitude
+    marginal_ms = decode.per_request_time.to("ms").magnitude
+    cost_product = fixed_ms * marginal_ms
+    sequences_per_ms = 1 / marginal_ms
+    idle = 1 - batch.useful_seq_iters / batch.total_seq_iters
+    idle_pct = idle * 100
+    useful_pct = batch.waste_ratio * 100
+    r3_only_pct = (1 - batch.output_lengths[2] / batch.max_output) * 100
+    r1_only_pct = (1 - batch.output_lengths[0] / batch.max_output) * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < idle_pct < useful_pct < 100, "Useful slots outnumber idle slots")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    requests_word_str = fmt_word(batch.n_requests)
+    fixed_str = fmt_int(fixed_ms)
+    marginal_str = fmt(marginal_ms, precision=1)
+    product_str = fmt_int(cost_product)
+    sequences_per_ms_str = fmt_int(sequences_per_ms)
+    arrivals_str = fmt_int(arrivals)
+    arrivals_tex_str = MarkdownStr(arrivals_str.replace(",", "{,}"))
+    residence_ms_value_str = fmt_int(residence_ms)
+    residence_s_str = fmt_magnitude(residence, second, precision=2)
+    in_flight_str = fmt_int(in_flight)
+    idle_str = fmt(idle, precision=3)
+    idle_pct_str = fmt(idle_pct, precision=1)
+    useful_pct_str = fmt(useful_pct, precision=1)
+    r3_only_str = fmt_int(r3_only_pct)
+    r1_only_str = fmt_int(r1_only_pct)
+    mean_str = fmt_int(batch.mean_output)
+    batching_knee_math = fmt_math(rf"{fixed_str}/{marginal_str} = {BatchingEfficiency.bec_llm_knee_str}")
+    inflight_requests_math = fmt_math(rf"{arrivals_tex_str}/\text{{s}} \times {residence_s_str}\text{{ s}} = {in_flight_str}")
+    batch_idle_fraction_math = fmt_math(rf"1 - {mean_str}/{BatchingWorkedExample.total_iterations_str} = {idle_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+An LLM decode step has a fixed cost of `{python} BatchingEfficiency.llm_fixed_ms_str` for streaming weights and adds `{python} BatchingEfficiency.marginal_ms_str` per sequence. Near what batch size is the efficiency knee?
+
+a. About `{python} SelfCheckBatchingStrategiesScale.sequences_per_ms_str` sequences
+b. About `{python} SelfCheckBatchingStrategiesScale.product_str` sequences
+c. About `{python} SelfCheckBatchingStrategiesScale.fixed_str` sequences
+d. About `{python} BatchingEfficiency.bec_llm_knee_str` sequences
+
+::: {.answer}
+The knee sits where the batch's total per-sequence cost matches fixed cost: `{python} SelfCheckBatchingStrategiesScale.batching_knee_math`. Multiplying the two costs gives `{python} SelfCheckBatchingStrategiesScale.product_str`, which is not a batch size; past `{python} BatchingEfficiency.bec_llm_knee_str`, each added sequence buys less throughput.
+
+*Learning Objective*: Locate the batching knee from fixed and per-request costs.
+:::
+:::
+
+::: {.quiz type="fill"}
+A service receives `{python} SelfCheckBatchingStrategiesScale.arrivals_str` requests/s and each spends `{python} SelfCheckBatchingStrategiesScale.residence_ms_value_str` ms in the system on average. By Little's law, mean in-flight requests number ____.
+
+::: {.answer}
+`{python} SelfCheckBatchingStrategiesScale.in_flight_str`\. In-flight work equals arrival rate times mean time in system: `{python} SelfCheckBatchingStrategiesScale.inflight_requests_math`. It sizes concurrency but bounds neither peak capacity nor tail latency.
+
+*Learning Objective*: Apply Little's law to size mean concurrency.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A replica caps batch formation at 10 ms. Near service capacity, mean latency climbs far past 10 ms of added delay. What explains the extra delay?
+
+a. Faster arrivals fill each batch sooner, shrinking formation delay
+b. Ready batches queue behind passes still running
+c. Larger batches share weight reads, raising per-replica throughput
+d. In-flight work equals arrival rate times mean latency
+
+::: {.answer}
+The cap bounds only the wait to form a batch; ready batches still queue for the busy replica, and that queue grows near capacity. Faster filling is real but shortens formation, so it cannot explain the climb.
+
+*Learning Objective*: Distinguish batch-formation delay from queueing near saturation.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A fixed-membership batch holds `{python} SelfCheckBatchingStrategiesScale.requests_word_str` requests with output lengths of `{python} BatchingRequestTotals.r1_output_str`, `{python} BatchingRequestTotals.r2_output_str`, `{python} BatchingRequestTotals.r3_output_str`, and `{python} BatchingRequestTotals.r4_output_str` tokens. What fraction of its slot-iterations sits idle?
+
+a. `{python} SelfCheckBatchingStrategiesScale.idle_pct_str` percent
+b. `{python} SelfCheckBatchingStrategiesScale.r3_only_str` percent
+c. `{python} SelfCheckBatchingStrategiesScale.useful_pct_str` percent
+d. `{python} SelfCheckBatchingStrategiesScale.r1_only_str` percent
+
+::: {.answer}
+Waste is one minus mean over maximum length: `{python} SelfCheckBatchingStrategiesScale.batch_idle_fraction_math`. The `{python} SelfCheckBatchingStrategiesScale.useful_pct_str` percent figure is the useful fraction. Continuous admission can hand those idle slots to waiting requests.
+
+*Learning Objective*: Calculate fixed-membership slot waste from output lengths.
+:::
+:::
+
 ## Memory and Decode-Time Management {#sec-inference-scale-kv-cache-management-04ed}
 
 As a full-attention LLM generates a 2,000-word essay, each new token attends to representations of earlier tokens. The KV cache\index{KV cache!memory footprint} retains the keys and values needed for that attention, with a per-request footprint that grows as generation proceeds. Large contiguous reservations can leave HBM reserved but unused or create gaps too small for another reservation. Admission can then fail even though the stored attention state occupies less than the available capacity.
@@ -4613,6 +4886,84 @@ Which collective that is depends on the base layer's split. When the base layer 
 
 KV pages and adapter deltas share HBM with the base weights, so every byte freed in one allocation can admit work in another. When a request claims that memory, and how fast it then uses it, depends on the phase it is in: prefill builds a request's cache in one pass, while decode extends it one token at a time.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MEMORY AND DECODE-TIME MANAGEMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Memory and Decode-Time Management".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckKvCacheManagement:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    kv = KVCacheCapacityEstimator
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    single_mb = kv.kv_mb_per_token_display / 2
+    one_layer_mb = kv.kv_mb_per_token_display / kv.n_layers
+    key_elements_as_mb = single_mb / kv.bytes_per_elem
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    layers_str = fmt_int(kv.n_layers)
+    dimension_str = fmt_int(kv.d_head)
+    element_str = fmt_int(kv.bytes_per_elem)
+    token_bytes_str = MarkdownStr(fmt_int(kv.kv_bytes_per_token).replace(",", "{,}"))
+    token_mb_str = fmt(kv.kv_mb_per_token_display, precision=2)
+    single_mb_str = fmt(single_mb, precision=2)
+    one_layer_mb_value_str = fmt(one_layer_mb, precision=3)
+    key_elements_as_mb_value_str = fmt(key_elements_as_mb, precision=2)
+    kv_bytes_per_token_math = fmt_math(
+        rf"2 \times {layers_str} \times {KVCacheCapacityEstimator.heads_str} \times {dimension_str} \times {element_str} = {token_bytes_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+A server reserves contiguous KV memory for each request's maximum output length. What does switching to PagedAttention change?
+
+a. Waste shrinks to each sequence's partial last block
+b. Each cached token stores fewer bytes per layer
+c. Each decode step streams the model weights fewer times
+d. Attention arithmetic for each new token runs faster
+
+::: {.answer}
+Paging allocates fixed-size blocks on demand through a block table, so reserved but unused space falls to the final partial block. Fewer bytes per token comes from KV quantization or GQA; paging leaves per-token cost unchanged.
+
+*Learning Objective*: Explain what paged KV allocation recovers.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A GQA model has `{python} SelfCheckKvCacheManagement.layers_str` layers, `{python} KVCacheCapacityEstimator.heads_str` KV heads of dimension `{python} SelfCheckKvCacheManagement.dimension_str`, and an FP16 cache. About how much memory does each cached token occupy?
+
+a. About `{python} SelfCheckKvCacheManagement.one_layer_mb_value_str` MB
+b. About `{python} SelfCheckKvCacheManagement.key_elements_as_mb_value_str` MB
+c. About `{python} SelfCheckKvCacheManagement.single_mb_str` MB
+d. About `{python} SelfCheckKvCacheManagement.token_mb_str` MB
+
+::: {.answer}
+Every layer stores a key vector and a value vector per KV head at `{python} SelfCheckKvCacheManagement.element_str` bytes per element: `{python} SelfCheckKvCacheManagement.kv_bytes_per_token_math` bytes, about `{python} SelfCheckKvCacheManagement.token_mb_str` MB. Omitting the key-value factor halves this to `{python} SelfCheckKvCacheManagement.single_mb_str` MB.
+
+*Learning Objective*: Calculate per-token KV-cache bytes from attention dimensions.
+:::
+:::
+
+::: {.quiz type="short"}
+Speculative decoding cut TPOT on a lightly loaded replica. At high concurrency, the same draft configuration slows decoding. Explain why.
+
+::: {.answer}
+Verification is cheap only while decode leaves compute idle. A large batch already uses that headroom, so verifying drafts costs real time, and draft state shrinks KV admission. Check that you tied the gain to spare compute.
+
+*Learning Objective*: Explain why speculative decoding loses value at large batch.
+:::
+:::
+
 ## Prefill and Decode {#sec-inference-scale-prefill-decode}
 
 Admitting a 4,096-token prompt onto a worker that is already streaming replies to thirty users saturates the GPU's Tensor Cores for hundreds of milliseconds and freezes every active token stream until the prompt finishes. A language-model request is two workloads in sequence. Prefill reads the whole prompt in one forward pass and writes its keys and values into the cache sized in @sec-inference-scale-kv-cache-wall, while decode extends that cache one token per step until the response ends. When long-prompt prefill and small-batch decode run the same weights on opposite sides of the roofline ridge, their asymmetry determines which optimization helps which phase, how a replica schedules them when they share a worker, and whether they should share one at all.
@@ -5103,6 +5454,72 @@ where $\MessageStartupLatency$ includes transfer setup and queueing for the oper
 
 Whether the phases share a worker or split into pools, the base weights remain the largest fixed claim on each device's memory and, for decode, the largest share of the bytes streamed per step. Weight quantization addresses that part of the budget, with numerical quality and execution cost determining how much of the storage saving becomes useful serving capacity.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PREFILL AND DECODE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Prefill and Decode".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
+
+class SelfCheckPrefillDecode:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    kv = KVCacheCapacityEstimator
+    users = 30  # scenario assumption: quiz premise
+    chunking = ChunkedPrefillIterations
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    context_k, remainder = divmod(kv.context_tokens, 1024)
+    handoff_gb = round(kv.kv_gb_per_request_display)
+    link = InferenceSetup.nvlink_per_dir.to("GB/s").magnitude
+    transfer_ms = 1000 * handoff_gb / link
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(remainder == 0, "Self-check: Context must be a whole number of K tokens")
+    check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    users_str = fmt_int(users)
+    context_k_value_str = fmt_int(context_k)
+    prompt_str = fmt_int(chunking.prompt_tokens)
+    prompt_tex_str = MarkdownStr(chunking._prompt_tex)
+    chunk_str = fmt_int(chunking.chunk_tokens)
+    handoff_str = fmt_int(handoff_gb)
+    link_str = fmt_int(link)
+    transfer_str = fmt_int(transfer_ms)
+    prefill_iterations_math = fmt_math(rf"\lceil {prompt_tex_str}/{chunk_str} \rceil = {ChunkedPrefillIterations.iterations_str}")
+    handoff_transfer_time_math = fmt_math(rf"{handoff_str}/{link_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A worker streaming to `{python} SelfCheckPrefillDecode.users_str` users admits a `{python} SelfCheckPrefillDecode.prompt_str`-token prompt. What does `{python} SelfCheckPrefillDecode.chunk_str`-token chunked prefill change compared with running the prompt whole?
+
+a. The prompt skips prefill for tokens a prefix cache holds
+b. Streams see shorter token gaps while the prompt's TTFT grows
+c. Total prefill arithmetic falls because chunks share cached keys
+d. Streams see longer token gaps while the prompt's TTFT shrinks
+
+::: {.answer}
+Chunking spreads the prompt over at least `{python} SelfCheckPrefillDecode.prefill_iterations_math` iterations, so each stream's next token waits for one chunk, not the whole prompt. The reverse trade inverts this: the prompt's first token arrives later.
+
+*Learning Objective*: Explain the TBT-versus-TTFT trade of chunked prefill.
+:::
+:::
+
+::: {.quiz type="short"}
+A team splits prefill and decode into separate pools. Each `{python} SelfCheckPrefillDecode.context_k_value_str`K-token prompt leaves about `{python} SelfCheckPrefillDecode.handoff_str` GB of KV state to move over a `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` link. What per-request cost does the split add?
+
+::: {.answer}
+A KV handoff: startup latency plus `{python} SelfCheckPrefillDecode.handoff_transfer_time_math` s, about `{python} SelfCheckPrefillDecode.transfer_str` ms of transfer, charged to TTFT when the first token waits for it. The split pays only if removing interference raises SLO goodput. Check that you charged the transfer to TTFT.
+
+*Learning Objective*: Estimate the KV handoff cost that disaggregation must repay.
+:::
+:::
+
 ## Weight Quantization for Serving {#sec-inference-scale-weight-quantization-serving-097b}
 
 ```{python}
@@ -5487,6 +5904,39 @@ class QuantizationServingCost:
 The illustrated `{python} QuantizationServingCost.cost_mult_str` cost reduction follows from the assumed device-count reduction at unchanged useful throughput. If the smaller replica completes fewer qualifying tokens per second, cost per token falls by less and can increase. A deployment comparison must therefore combine billed replica cost with measured SLO-compliant output under the same quality contract.
 
 Precision moves the capacity wall without removing it. A `{python} QuantizedServingCapacity.gpt3_billions_str`-billion-parameter model still needs about `{python} QuantizedServingCapacity.gpt3_int4_gb_str` for its 4-bit weight payload alone, more than one `{python} InferenceSetup.h100_mem_gb_str` H100 holds before KV state and runtime allocations. Offloading weights to host memory is one alternative, yet its host-to-device transfers must fit the latency budget. Keeping the representation accelerator-resident instead requires distributing it across devices.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WEIGHT QUANTIZATION FOR SERVING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Weight Quantization for Serving".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_int, fmt_math
+
+class SelfCheckWeightQuantizationServing:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    int8_ratio_str = fmt_int(W8A8Ceilings.int8_compute_ratio)
+    integer_compute_gain_math = fmt_math(rf"{int8_ratio_str}\times")
+```
+
+::: {.quiz type="mcq" answer="D"}
+Long-prompt prefill on an H100 is compute-bound. Which precision change can raise the ceiling that binds it?
+
+a. W4A16 weights dequantized to FP16 inside the GEMM
+b. An INT8 KV cache storing one byte per element
+c. Smaller quantization blocks giving each group its scale
+d. W8A8 matrix multiplication on INT8 Tensor Cores
+
+::: {.answer}
+Quantizing activations as well as weights moves the arithmetic onto INT8 units, raising the compute ceiling up to `{python} SelfCheckWeightQuantizationServing.integer_compute_gain_math`. Weight-only W4A16 still computes in FP16, so it cuts bytes streamed but leaves prefill's ceiling unchanged.
+
+*Learning Objective*: Select a precision format by the roofline regime that binds.
+:::
+:::
 
 ## Model Sharding for Inference {#sec-inference-scale-model-sharding-inference-82b3}
 
@@ -6393,6 +6843,16 @@ Strategy selection starts from the deployment bottleneck. Tensor parallelism is 
 
 Once a replica's memory footprint and execution capacity are established, demand determines how many replicas the service needs. The next decision is where to send each arriving request. Routing must account for work already in progress and reusable state, so that replica capacity becomes useful fleet capacity.
 
+::: {.quiz type="short"}
+A team stretches an 8-way tensor-parallel group across two nodes over InfiniBand to cut decode latency. Decode gets slower. Explain why.
+
+::: {.answer}
+Every token pays two AllReduces per layer, and decode's small per-layer compute cannot hide their fixed per-message latency, which is far higher on InfiniBand than NVLink. Check that you blamed collective latency, not bandwidth.
+
+*Learning Objective*: Explain why decode keeps tensor parallelism inside one NVLink domain.
+:::
+:::
+
 ## Load Balancing and Request Routing {#sec-inference-scale-load-balancing-request-routing-4997}
 
 Suppose ten model replicas are serving traffic when a request for a 5,000-word document summary arrives. Assigning it to an overloaded replica adds waiting and can increase interference for work already admitted there. The effect depends on admission, batching, and priority policies. Round-robin assignment does not inspect those differences in remaining work. A state-aware router uses memory and queue information to choose a feasible destination, while limiting the cost and staleness of its observations.
@@ -7011,6 +7471,69 @@ These options change latency, resource use, or model behavior in different ways.
 
 Routing relies on estimates of replica capacity, but shared hardware can make that capacity change when another workload becomes active. Critical production models may share a cluster or device with experimental models and developer endpoints. Protecting the serving contract under that interference requires multi-tenant isolation in addition to routing.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LOAD BALANCING AND REQUEST ROUTING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Load Balancing and Request Routing".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckLoadBalancingRequest:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    tail = FanoutTailBudget
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    leaf_pct = tail.leaf_slow_prob * 100
+    all_fast_pct = tail.fanout.all_up * 100
+    sum_leaf_pct = tail.leaves * leaf_pct
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tail.leaf_slow_prob < tail.request_slow_prob < sum_leaf_pct / 100, "Adding leaf probabilities double-counts overlapping delays")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    leaf_pct_str = fmt_int(leaf_pct)
+    all_fast_pct_str = fmt_int(all_fast_pct)
+    sum_leaf_pct_str = fmt_int(sum_leaf_pct)
+    fast_str = fmt(tail.fanout.availability, precision=2)
+    slow_str = fmt(tail.request_slow_prob, precision=2)
+    fanout_tail_probability_math = fmt_math(rf"1 - {fast_str}^{{{FanoutTailBudget.leaves_str}}} \approx {slow_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A power-of-two-choices router probes two replicas in an LLM fleet. Which signal should it compare to pick the less loaded one?
+
+a. Estimated remaining decode tokens on each replica
+b. Number of open requests on each replica
+c. Latency of each replica's recently completed requests
+d. Share of incoming requests each replica received
+
+::: {.answer}
+LLM replies vary widely in length, so remaining decode work tracks a replica's load better than counts. Open-request counts treat a short reply and a long essay as equal load.
+
+*Learning Objective*: Choose a routing signal that tracks remaining LLM work.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A request fans out to `{python} FanoutTailBudget.leaves_str` leaves, each independently slow `{python} SelfCheckLoadBalancingRequest.leaf_pct_str` percent of the time. About what fraction of requests wait on at least one slow leaf?
+
+a. About `{python} SelfCheckLoadBalancingRequest.leaf_pct_str` percent
+b. About `{python} SelfCheckLoadBalancingRequest.all_fast_pct_str` percent
+c. About `{python} FanoutTailBudget.request_slow_pct_str`
+d. About `{python} SelfCheckLoadBalancingRequest.sum_leaf_pct_str` percent
+
+::: {.answer}
+The request waits for its slowest leaf: `{python} SelfCheckLoadBalancingRequest.fanout_tail_probability_math`. The `{python} SelfCheckLoadBalancingRequest.all_fast_pct_str` percent figure is the chance that every leaf is fast; adding `{python} SelfCheckLoadBalancingRequest.leaf_pct_str` percent per leaf ignores overlap.
+
+*Learning Objective*: Calculate the composed tail probability of a fan-out request.
+:::
+:::
+
 ## Multi-Tenancy and Isolation {#sec-inference-scale-multitenancy-isolation-688c}
 
 Consider a critical customer-support chatbot running on the same GPU server as an experimental computer vision script. If the experimental workload monopolizes the PCIe bus or memory bandwidth, the chatbot can miss its latency target. Sharing saves capacity only when the resulting interference remains within each service's contract. Fleet quotas, fair-share hierarchies, and priority preemption decide how much of the cluster a serving system receives; the problem here is controlling contention among the tenants who share that allocation, request by request.
@@ -7235,6 +7758,51 @@ Deployment-level bulkheads cost pooling efficiency and the operational overhead 
 :::
 
 Multi-tenant isolation limits the blast radius of excess demand, but it does not create capacity. Once protected queues approach their latency budgets, the service needs a control loop that can add replicas before admission begins to fail.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MULTI-TENANCY AND ISOLATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Multi-Tenancy and Isolation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math, fmt_word
+
+class SelfCheckMultitenancyIsolation:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    allocation = TokenAllocation
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    smaller = (allocation.first, allocation.second_demand)
+    tenants = len(smaller) + 1
+    small_total = sum(smaller)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(max(smaller) <= allocation.pool / tenants, "Self-check: Smaller demands fit an equal share")
+    check(allocation.last == allocation.pool - small_total, "Self-check: Largest tenant gets the remainder")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tenants_word_str = fmt_word(tenants, capitalize=True)
+    smaller_word_str = fmt_word(len(smaller))
+    third_str = fmt_int(allocation.third)
+    pool_str = fmt_int(allocation.pool)
+    pool_tex_str = MarkdownStr(pool_str.replace(",", "{,}"))
+    small_total_tex_str = MarkdownStr(fmt_int(small_total).replace(",", "{,}"))
+    largest_tenant_allocation_math = fmt_math(rf"{pool_tex_str} - {small_total_tex_str}")
+```
+
+::: {.quiz type="fill"}
+`{python} SelfCheckMultitenancyIsolation.tenants_word_str` tenants demand `{python} TokenAllocation.first_str`, `{python} TokenAllocation.second_str`, and `{python} SelfCheckMultitenancyIsolation.third_str` output tokens/s from a `{python} SelfCheckMultitenancyIsolation.pool_str`-token/s pool. Under max-min fairness, the largest tenant receives ____ tokens/s.
+
+::: {.answer}
+`{python} TokenAllocation.last_str`\. The `{python} SelfCheckMultitenancyIsolation.smaller_word_str` smaller demands fit under an equal share and are met in full; the largest tenant receives the remaining `{python} SelfCheckMultitenancyIsolation.largest_tenant_allocation_math`.
+
+*Learning Objective*: Apply max-min fairness to token-denominated tenant demand.
+:::
+:::
 
 ## Autoscaling and Capacity Control {#sec-inference-scale-autoscaling-capacity-control}
 
@@ -7842,6 +8410,16 @@ Replica-level draining protects in-flight requests only if the upstream router a
 :::
 
 Savings under this split depend on provisioned GPU-hours, discounts, retries, and reserve capacity rather than on the traffic share, and spot capacity changes none of the fault-tolerance requirements of the SLO-critical path.
+
+::: {.quiz type="short"}
+A decode-heavy LLM fleet shows growing queues and deadline misses while average accelerator utilization reads 45 percent. Why does a utilization-triggered autoscaler fail here?
+
+::: {.answer}
+Decode can saturate memory bandwidth while arithmetic units look idle, so utilization understates load. Scaling should track outstanding work against phase-specific service rates. Check that you named the bandwidth-bound decode phase.
+
+*Learning Objective*: Explain why utilization misleads autoscaling for decode.
+:::
+:::
 
 ## Global Inference Infrastructure {#sec-inference-scale-global-inference-infrastructure-df52}
 
@@ -8732,6 +9310,16 @@ def route_batch_request(request):
 
 Time-of-day routing can reduce batch cost when regional price differences exceed data-transfer and coordination costs. Savings require a workload-specific calculation, and interactive traffic must retain its own latency budget. Regional placement completes the serving hierarchy, from one request's batch slot to a fleet that spans continents. The design cases that follow show how these techniques combine when a service must meet specific cost and latency targets.
 
+::: {.quiz type="tf"}
+True or False: Measured network latency is the first filter a global load balancer applies when choosing a region.
+
+::: {.answer}
+False. It first excludes regions failing data-placement, artifact-version, readiness, or capacity checks; measured latency then chooses among the eligible remainder.
+
+*Learning Objective*: Explain why region eligibility precedes latency-based choice.
+:::
+:::
+
 ## Case Studies {#sec-inference-scale-case-studies-9689}
 
 Individual serving optimizations such as quantization, continuous batching, sharding, or caching can look decisive in isolation yet still leave a production endpoint missing its latency, memory, or cost contract when combined under real traffic. The five design cases below are illustrative composites rather than descriptions of named companies' internal deployments, and their request rates, latency budgets, hardware allocations, and update cadences follow the chapter's scenario convention. Each case is governed by a different constraint: one replica's decode step, embedding scale, variable-length generation, cascade cost, or multimodal freshness. Orca and vLLM supply the previously cited scheduling and memory-management mechanisms; the scenarios combine those ideas with precision, routing, sharding, and admission control.
@@ -9284,6 +9872,78 @@ Adding experts to an MoE model\index{MoE!expert count pitfall} raises total para
 
 These fallacies and pitfalls identify what a serving evaluation must test: traffic variance, cost per completed request within the SLO, output quality beside throughput, and interference across tenants. Correct technique selection must be followed by measurement under the intended load and failure conditions.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fleet = TrafficHeadroom
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    headroom = fleet.limit - fleet.base
+    headroom_pct = headroom * 100
+    traffic_factor = fleet.limit / fleet.base
+    saturated = fleet.base * traffic_factor
+    multiplied_by_base_pct = headroom_pct * fleet.base
+    total_traffic_pct = traffic_factor * 100
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(headroom < fleet.growth, "Traffic growth exceeds the unused fraction")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    headroom_str = fmt_int(headroom_pct)
+    multiplied_by_base_str = fmt_int(multiplied_by_base_pct)
+    total_traffic_str = fmt_int(total_traffic_pct)
+    base_str = fmt(fleet.base, precision=1)
+    factor_str = fmt(traffic_factor, precision=2)
+    saturated_str = MarkdownStr(f"{saturated:.1f}")
+    saturated_utilization_math = fmt_math(rf"{base_str} \times {factor_str} = {saturated_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+A fleet at `{python} TrafficHeadroom.base_pct_str` utilization appears to have `{python} SelfCheckFallaciesPitfalls.headroom_str` percent headroom. With unchanged work per request and capacity, what traffic increase reaches `{python} TrafficHeadroom.limit_pct_str`?
+
+a. `{python} SelfCheckFallaciesPitfalls.multiplied_by_base_str` percent
+b. `{python} SelfCheckFallaciesPitfalls.headroom_str` percent
+c. `{python} TrafficHeadroom.growth_pct_str`
+d. `{python} SelfCheckFallaciesPitfalls.total_traffic_str` percent
+
+::: {.answer}
+Utilization scales with traffic: `{python} SelfCheckFallaciesPitfalls.saturated_utilization_math`, so a `{python} TrafficHeadroom.growth_pct_str` rise erases the headroom. Reading `{python} SelfCheckFallaciesPitfalls.headroom_str` points of headroom as `{python} SelfCheckFallaciesPitfalls.headroom_str` percent more traffic ignores that growth multiplies current load.
+
+*Learning Objective*: Calculate how much traffic growth erases utilization headroom.
+:::
+:::
+
+::: {.quiz type="short"}
+A feed-ranking team adopts paged KV caching and continuous batching from LLM serving, yet ranking p99 does not improve. Diagnose the mismatch.
+
+::: {.answer}
+Those techniques manage variable-length decode and per-sequence KV memory, which ranking does not have. Ranking calls for feature-parallel batching and embedding sharding instead. Check that you named the workload mismatch.
+
+*Learning Objective*: Diagnose a technique mismatch between LLM and ranking serving.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A held-out perplexity change under 1 percent is enough evidence that an INT4 format preserves answer quality.
+
+::: {.answer}
+False. A small overall change can hide failures on edge cases, rare languages, or reasoning. Evaluate task quality beside throughput before claiming capacity gains.
+
+*Learning Objective*: Evaluate whether perplexity alone justifies an INT4 quality claim.
+:::
+:::
+
 ## Summary {#sec-inference-scale-summary-bb6a}
 
 Training is paid once for each model version; serving is paid on every request throughout that version's deployment. At high traffic, the recurring expense can therefore exceed the one-time training cost by orders of magnitude. The useful capacity of the fleet is the work it completes within its service contract, not the work its accelerators execute in isolation. Routing, serialization, coordination, and queueing all spend from the same latency budget as model execution, so a model that runs fast on an idle replica can still miss its target under load.
@@ -9317,123 +9977,3 @@ The serving designs developed here coordinate accelerator replicas under data-ce
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: inference_quizzes.json (HTML self-checks).
-# │ Goal:    Keep the serving calculations consistent with the chapter.
-# │ Show:    Quiz premises, answers, and intermediate values.
-# │ How:     Resolve the quiz references after the chapter cells have run.
-# └─────────────────────────────────────────────────────────────────────────────
-from math import ceil
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_magnitude
-
-class InferenceQuiz:
-    '''Serving self-checks and their intermediate calculations.'''
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    demand, peak = 100_000, 10_000  # scenario assumption: quiz premise
-    x_rate, x_miss_pct, y_rate = 1_000, 30, 800  # scenario assumption: quiz premise
-    arrivals, residence_ms = 2_000, 150  # scenario assumption: quiz premise
-    cost = ServingCostSimple
-    decode = BatchingEfficiency.llm
-    batch = BatchingWorkedExample
-    kv = KVCacheCapacityEstimator
-    chunking = ChunkedPrefillIterations
-    tail = FanoutTailBudget
-    allocation = TokenAllocation
-    fleet = TrafficHeadroom
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    replicas = ceil(demand / peak)
-    on_time = 1 - x_miss_pct / 100
-    x_goodput = x_rate * on_time
-    residence = residence_ms * ms
-    residence_s = residence.to(second).magnitude
-    in_flight = arrivals * residence_s
-    fixed_ms = decode.fixed_time.to("ms").magnitude
-    marginal_ms = decode.per_request_time.to("ms").magnitude
-    cost_product = fixed_ms * marginal_ms
-    idle = 1 - batch.useful_seq_iters / batch.total_seq_iters
-    single_mb = kv.kv_mb_per_token_display / 2
-    idle_pct = idle * 100
-    useful_pct = batch.waste_ratio * 100
-    leaf_pct = tail.leaf_slow_prob * 100
-    handoff_gb = round(kv.kv_gb_per_request_display)
-    link = InferenceSetup.nvlink_per_dir.to("GB/s").magnitude
-    transfer_ms = 1000 * handoff_gb / link
-    small_total = allocation.first + allocation.second_demand
-    headroom = fleet.limit - fleet.base
-    headroom_pct = headroom * 100
-    traffic_factor = fleet.limit / fleet.base
-    saturated = fleet.base * traffic_factor
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(x_goodput < y_rate < x_rate, "Y wins on goodput despite lower throughput")
-    check(BYTES_INT8.to("byte").magnitude == 1, "INT8 stores one byte per element")
-    check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
-    check(headroom < fleet.growth, "Traffic growth exceeds the unused fraction")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    demand_str = fmt_int(demand)
-    peak_str = fmt_int(peak)
-    demand_tex_str = MarkdownStr(demand_str.replace(",", "{,}"))
-    peak_tex_str = MarkdownStr(peak_str.replace(",", "{,}"))
-    replicas_str = fmt_int(replicas)
-    x_rate_str = fmt_int(x_rate)
-    x_rate_tex_str = MarkdownStr(x_rate_str.replace(",", "{,}"))
-    miss_pct_str = fmt_int(x_miss_pct)
-    on_time_str = fmt(on_time, precision=1)
-    goodput_str = fmt_int(x_goodput)
-    y_rate_str = fmt_int(y_rate)
-    requests_b_str = fmt(cost.annual_reqs_b, precision=2)
-    request_cost_str = fmt(cost.cost_per_request, precision=3)
-    rounded_ratio_str = fmt_int(cost.serving_training_ratio)
-    precise_ratio_str = fmt(cost.serving_training_ratio, precision=3)
-    fixed_str = fmt_int(fixed_ms)
-    marginal_str = fmt(marginal_ms, precision=1)
-    product_str = fmt_int(cost_product)
-    arrivals_str = fmt_int(arrivals)
-    arrivals_tex_str = MarkdownStr(arrivals_str.replace(",", "{,}"))
-    residence_ms_str = fmt_int(residence_ms)
-    residence_s_str = fmt_magnitude(residence, second, precision=2)
-    in_flight_str = fmt_int(in_flight)
-    idle_str = fmt(idle, precision=3)
-    idle_pct_str = fmt(idle_pct, precision=1)
-    useful_pct_str = fmt(useful_pct, precision=1)
-    mean_str = fmt_int(batch.mean_output)
-    layers_str = fmt_int(kv.n_layers)
-    dimension_str = fmt_int(kv.d_head)
-    element_str = fmt_int(kv.bytes_per_elem)
-    token_bytes_str = MarkdownStr(fmt_int(kv.kv_bytes_per_token).replace(",", "{,}"))
-    token_mb_str = fmt(kv.kv_mb_per_token_display, precision=2)
-    single_mb_str = fmt(single_mb, precision=2)
-    prompt_str = fmt_int(chunking.prompt_tokens)
-    prompt_tex_str = MarkdownStr(chunking._prompt_tex)
-    chunk_str = fmt_int(chunking.chunk_tokens)
-    handoff_str = fmt_int(handoff_gb)
-    link_str = fmt_int(link)
-    transfer_str = fmt_int(transfer_ms)
-    int8_ratio_str = fmt_int(W8A8Ceilings.int8_compute_ratio)
-    leaf_pct_str = fmt_int(leaf_pct)
-    fast_str = fmt(tail.fanout.availability, precision=2)
-    slow_str = fmt(tail.request_slow_prob, precision=2)
-    third_str = fmt_int(allocation.third)
-    pool_str = fmt_int(allocation.pool)
-    pool_tex_str = MarkdownStr(pool_str.replace(",", "{,}"))
-    small_total_tex_str = MarkdownStr(fmt_int(small_total).replace(",", "{,}"))
-    headroom_str = fmt_int(headroom_pct)
-    base_str = fmt(fleet.base, precision=1)
-    factor_str = fmt(traffic_factor, precision=2)
-    saturated_str = MarkdownStr(f"{saturated:.1f}")
-
-emit_quiz("vol2/10_inference/inference_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::

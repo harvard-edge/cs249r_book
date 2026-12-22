@@ -1,6 +1,5 @@
 ---
 number-offset: [2]
-quiz: network_fabrics_quizzes.json
 concepts: network_fabrics_concepts.yml
 engine: jupyter
 notation-local: [\BufferDependencyEdgeSet, \BufferDependencyGraph, \BufferDependencyVertexSet, \BufferOverflowTime, \CommunicationSlowdownFactor, \CommunicationTimeFraction, \DragonflyGlobalChannelCount, \DragonflyGroupRouterCount, \DragonflyTerminalPortCount, \EgressArrivalRate, \EgressBufferCapacity, \EgressPortUtilization, \EgressQueueOccupancy, \EgressServiceRate, \FatTreeHostCount, \PacketBuffer, \PfcWatchdogTimeout]
@@ -97,9 +96,16 @@ class NetworkRunningExampleCluster:
     _scn = Scenarios.DenseLLMPretrainingReference
     n_gpus = _scn.system.total_accelerators
     params = _scn.workload.parameters
+    tensor_ways = _scn.system.node.accelerators_per_node
+    pipeline_stages = 8  # scenario assumption: pipeline stages across nodes in the reference layout
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     grad_bytes = _scn.workload.size_in_bytes(BYTES_FP16)
+    # Reference layout: each replica spans 8 GPUs (tensor) x 8 nodes (pipeline).
+    replica_gpus = tensor_ways * pipeline_stages
+    data_replicas = n_gpus // replica_gpus
+    gpu_grad = grad_bytes / replica_gpus
+    ring_chunk = gpu_grad / data_replicas
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Guard the 175B FP16 gradient volume (350 GB) used in the running example.
@@ -107,6 +113,11 @@ class NetworkRunningExampleCluster:
     check(200 <= (grad_bytes / n_gpus).to(MB).magnitude < 600, "Prose: a few hundred megabytes")
     check(params.to("param").magnitude == 175e9, "Prose: running model has 175B parameters")
     check(BYTES_FP16.to("byte").magnitude == 2, "Prose: two bytes per FP16 parameter")
+    check(
+        (tensor_ways, data_replicas) == (8, 16) and replica_gpus * data_replicas == n_gpus,
+        "Prose: 8-way tensor parallelism and 16 replicas fill the cluster",
+    )
+    check(abs(ring_chunk / (grad_bytes / n_gpus) - 1) < 1e-12, "Prose: a ring chunk equals a flat share across all ranks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_str = fmt_params(params)
@@ -115,6 +126,12 @@ class NetworkRunningExampleCluster:
     peer_gpus_str = fmt(n_gpus - 1, precision=0, commas=True)
     grad_gb_str = fmt_memory(grad_bytes, unit=GB, precision=0, commas=False)
     fp16_bytes_word_str = fmt_word(BYTES_FP16.to("byte").magnitude)
+    tensor_ways_str = fmt_int(tensor_ways)
+    pipeline_stages_str = fmt_int(pipeline_stages)
+    data_replicas_str = fmt_int(data_replicas)
+    replica_gpus_str = fmt_int(replica_gpus)
+    gpu_grad_gb_str = fmt_memory(gpu_grad, unit=GB, precision=1)
+    ring_chunk_mb_str = fmt_memory(round(ring_chunk.to(MB).magnitude) * MB, unit=MB, precision=0)
 ```
 
 ::: {.column-margin}
@@ -125,7 +142,7 @@ class NetworkRunningExampleCluster:
 
 At the node boundary, each GPU's NVLink bandwidth narrows to a single external network port, the inter-node tier of the bandwidth hierarchy traced in @sec-compute-infrastructure. How much that narrowing costs depends on what the training job must push through the port, and how often. Consider the running instance of Archetype A (GPT-4/Llama-3), a `{python} NetworkRunningExampleCluster.params_str`-parameter GPT-3-class dense transformer partitioned across the `{python} NetworkRunningExampleCluster.n_gpus_str` of the reference cluster. Each training step must combine gradient contributions so that corresponding model replicas apply the same update. This operation, called AllReduce, returns the combined result to every participating worker.
 
-The model has `{python} NetworkRunningExampleCluster.grad_gb_str` of gradient data at `{python} NetworkRunningExampleCluster.fp16_bytes_word_str` bytes per parameter, the 16-bit gradients of mixed-precision training that this chapter assumes throughout (FP32 gradients would double the figure). That model-wide figure is not what any one GPU sends. In the reference cluster's layout (8-way tensor parallelism within a node, 8 pipeline stages across nodes, and 16 data-parallel replicas), each GPU in a 64-GPU replica holds 1/64 of the `{python} NetworkRunningExampleCluster.grad_gb_str` gradient, or about 5.5 GB. A 16-peer data-parallel ring divides that slice into 16 chunks of roughly 342 MB, the same 1/`{python} NetworkRunningExampleCluster.n_gpus_value_str` share as a flat partition across all `{python} NetworkRunningExampleCluster.n_gpus_value_str` ranks (the numbered workers of the job). The transport examples below round that share to one assumed gradient-shard size; other choices of tensor, pipeline, and data-parallel split (@sec-distributed-training-systems) change each GPU's actual payload. Worked examples that switch to another model, precision, or payload state their parameters explicitly.
+The model has `{python} NetworkRunningExampleCluster.grad_gb_str` of gradient data at `{python} NetworkRunningExampleCluster.fp16_bytes_word_str` bytes per parameter, the 16-bit gradients of mixed-precision training that this chapter assumes throughout (FP32 gradients would double the figure). That model-wide figure is not what any one GPU sends. In the reference cluster's layout (`{python} NetworkRunningExampleCluster.tensor_ways_str`-way tensor parallelism within a node, `{python} NetworkRunningExampleCluster.pipeline_stages_str` pipeline stages across nodes, and `{python} NetworkRunningExampleCluster.data_replicas_str` data-parallel replicas), each GPU in a `{python} NetworkRunningExampleCluster.replica_gpus_str`-GPU replica holds 1/`{python} NetworkRunningExampleCluster.replica_gpus_str` of the `{python} NetworkRunningExampleCluster.grad_gb_str` gradient, or about `{python} NetworkRunningExampleCluster.gpu_grad_gb_str`. A `{python} NetworkRunningExampleCluster.data_replicas_str`-peer data-parallel ring divides that slice into `{python} NetworkRunningExampleCluster.data_replicas_str` chunks of roughly `{python} NetworkRunningExampleCluster.ring_chunk_mb_str`, the same 1/`{python} NetworkRunningExampleCluster.n_gpus_value_str` share as a flat partition across all `{python} NetworkRunningExampleCluster.n_gpus_value_str` ranks (the numbered workers of the job). The transport examples below round that share to one assumed gradient-shard size; other choices of tensor, pipeline, and data-parallel split (@sec-distributed-training-systems) change each GPU's actual payload. Worked examples that switch to another model, precision, or payload state their parameters explicitly.
 
 Because all 16 data-parallel replicas synchronize at the same step boundary, a delayed transfer on the critical path still leaves the other `{python} NetworkRunningExampleCluster.peer_gpus_str` GPUs waiting. The fabric's contribution to training time therefore depends on which transfers the next computation needs and how much of their cost remains exposed. In that role the fabric is not auxiliary infrastructure; it is the synchronization backbone that decides whether the cluster trains as one machine.
 
@@ -459,6 +476,73 @@ When traffic does cross the node boundary, any exposed communication leaves gaps
 
 In Fleet Law terms, the widened red block is the part of $\CommunicationTime(\DeviceCount)$ that no $\OverlappedTime$ has hidden. In the inter-node schedule it is `{python} CliffSchedules.remote_ms_str` of every `{python} CliffSchedules.axis_str` ms step, about `{python} CliffSchedules.comm_pct_str`, and that share applies to every accelerator-hour the cluster spends for the life of the run. Network fabric design therefore belongs at the center of distributed-training design rather than at its edge, and keeping that exposed window small requires rethinking the traffic assumptions that govern conventional data-center fabrics.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE SYNCHRONIZATION BACKBONE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Synchronization Backbone".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BITS_PER_BYTE
+from mlsysim.fmt import check, fmt_int, fmt_multiple
+
+class SelfCheckIntroduction:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    total = NetworkFabricsContextScenario.nvlink_h100_raw
+    one_way = NetworkFabricsContextScenario.nvlink_h100_perdir
+    port = NetworkFabricsContextScenario.ib_ndr_raw
+    ratio = NetworkFabricsContextScenario.nvlink_to_ib_ratio_val
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    directions = (total / one_way).to("").magnitude
+    mixed_ratio = (total / port).to("").magnitude
+    skipped_conversion = ratio / BITS_PER_BYTE
+    double_conversion = ratio * BITS_PER_BYTE
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(skipped_conversion < ratio < double_conversion, "Unit errors bracket the bandwidth ratio")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    bits_per_byte_str = fmt_int(BITS_PER_BYTE)
+    directions_str = fmt_int(directions)
+    skipped_mult_str = fmt_multiple(skipped_conversion, precision=1)
+    double_mult_str = fmt_multiple(double_conversion, precision=0)
+    mixed_ratio_mult_str = fmt_multiple(mixed_ratio, precision=0, commas=False)
+```
+
+::: {.quiz type="mcq" answer="A"}
+In the Fleet Law, which portion of communication lengthens each training step?
+
+a. Transfer time not hidden behind independent computation
+b. Transfer time that runs during backward computation
+c. Total gradient bytes each rank sends per step
+d. NVLink transfer time inside each node's fast domain
+
+::: {.answer}
+The Fleet Law charges only the nonoverlapped term, communication time minus overlapped time, to the step. Transfer time that runs during backward computation is exactly what the overlap term credits, so it does not lengthen the step.
+
+*Learning Objective*: Identify which communication time the Fleet Law charges to a step.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+An H100's NVLink provides `{python} NetworkFabricsContextScenario.nvlink_h100_gb_per_s_str` bidirectional, and its NDR port carries `{python} NetworkFabricsContextScenario.ib_ndr_gbit_per_s_str` per direction. How large is the per-direction bandwidth cliff at the node boundary?
+
+a. `{python} SelfCheckIntroduction.skipped_mult_str`
+b. `{python} NetworkFabricsContextScenario.nvlink_to_ib_ratio_mult_str`
+c. `{python} SelfCheckIntroduction.mixed_ratio_mult_str`
+d. `{python} SelfCheckIntroduction.double_mult_str`
+
+::: {.answer}
+Compare like with like: `{python} NetworkFabricsContextScenario.nvlink_h100_gb_per_s_str` / `{python} SelfCheckIntroduction.directions_str` = `{python} NetworkFabricsContextScenario.nvlink_h100_perdir_gb_per_s_str` per direction, and `{python} NetworkFabricsContextScenario.ib_ndr_gbit_per_s_str` / `{python} SelfCheckIntroduction.bits_per_byte_str` = `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str`, so `{python} NetworkFabricsContextScenario.per_direction_str` / `{python} NetworkFabricsContextScenario.port_rate_str` = `{python} NetworkFabricsContextScenario.nvlink_to_ib_ratio_mult_str`. The `{python} SelfCheckIntroduction.mixed_ratio_mult_str` choice divides the bidirectional NVLink total by a one-way port rate.
+
+*Learning Objective*: Calculate the per-direction bandwidth cliff at the node boundary.
+:::
+:::
+
 ## How ML Networking Inverts Data-Center Assumptions {#sec-network-workload-inversion}
 
 A conventional cloud network built for millions of independent web requests breaks down when a training job releases its gradient exchanges in lockstep at the end of a backward pass. Statistical multiplexing relies on traffic peaks not all coinciding, whereas synchronized workers demand the same switch paths at the same microsecond. Web services also have dependency chains and tail-latency requirements, but a bulk-synchronous training job ties every participating worker to a single shared completion boundary.
@@ -607,6 +691,46 @@ The traffic pattern determines which fabric metric matters. A global reduction s
 : **Traffic Patterns Determine Fabric Metrics**: Workload semantics translate into different physical bottlenecks, so no single link-rate benchmark predicts training performance. The table is a map of what follows; the mechanisms in its right two columns (transport offload, adaptive routing, virtual lanes, and the rest) are developed at Levels 2 through 5. {#tbl-network-fabrics-traffic-metrics tbl-colwidths="[20,27,28,25]"}
 
 Mapping workload semantics to physical constraints shows that the workload sets the requirements at every level, while each level rests on the physical channel beneath it. No transport protocol, switch topology, or congestion controller can outrun the signaling and reach limits of the link between two ports.
+
+::: {.quiz type="mcq" answer="D"}
+Under ECMP, why does a hot spot from a few gradient elephant flows persist through the collective?
+
+a. Synchronized workers wait at a barrier for the slowest transfer
+b. Oversubscribed uplinks carry less capacity than the downlinks
+c. Lost packets force resending from the missing sequence point
+d. Each flow keeps the single path its static hash chose
+
+::: {.answer}
+ECMP hashes each flow onto one equal-cost path, so elephant flows hashed together share a link for their lifetime while other links idle. Oversubscription shrinks a tier's capacity, but it does not pin flows together.
+
+*Learning Objective*: Explain why static ECMP hashing creates persistent hot spots.
+:::
+:::
+
+::: {.quiz type="short"}
+Why does tail latency, rather than average transfer time, decide when a bulk-synchronous training step ends?
+
+::: {.answer}
+Under BSP every worker waits at a barrier for the last required transfer, so the slowest completion sets step time while others idle. An average hides that late transfer. Check that you linked the barrier to its slowest participant.
+
+*Learning Objective*: Explain why the BSP barrier makes tail latency govern step time.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Which metric best predicts the cost of a pipeline stage's point-to-point activation handoff?
+
+a. Delivered bisection bandwidth across the cluster cut
+b. Path diversity and egress balance across worker pairs
+c. Startup latency plus size over bandwidth
+d. Isolation of its traffic from synchronization flows
+
+::: {.answer}
+A pipeline handoff is one point-to-point transfer on the critical path, so startup cost, size over bandwidth, and hop count set its time. Bisection bandwidth instead predicts a global reduction that loads a whole cluster cut.
+
+*Learning Objective*: Match a pipeline handoff to the fabric metric that predicts it.
+:::
+:::
 
 ## Level 1 Wire and Link {#sec-network-fabrics-wire-link}
 
@@ -898,6 +1022,65 @@ class LinkBudgetScenario:
 
 Much of that SerDes power goes into overcoming channel attenuation, and the **link budget**\index{Link budget!definition} allocates the signal loss a path can tolerate while meeting its error target. Losses are counted in decibels (dB), a logarithmic power ratio in which every 10 dB is a further tenfold attenuation (3 dB is roughly a halving), so the losses of cables and connectors in series add directly. In this simplified accounting, a lane has a `{python} LinkBudgetScenario.budget_db_str` allowance. A `{python} LinkBudgetScenario.cable_m_str` DAC cable\index{DAC!signal attenuation loss} contributing `{python} LinkBudgetScenario.cable_loss_db_str` of loss and connectors contributing `{python} LinkBudgetScenario.connector_loss_db_str` leave `{python} LinkBudgetScenario.margin_db_str` of margin. Higher signaling frequencies increase copper loss, so preserving reach can require more signal conditioning, a different cable, or optics\index{Pluggable optics!rack exit requirement}. Aggregate port speed alone does not determine cable reach; lane rate, channel construction, and active components matter. The design must meet both the signal-quality target and the power budget before the transport layer can rely on the link.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEVEL 1 WIRE AND LINK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Level 1 Wire and Link".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_word
+
+class SelfCheckWireLink:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    hops = FECLatency.three_hops
+    round_trip_high = FECLatency.round_trip_high
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    links = hops - 1
+    links_low = links * FECLatency.ns_low
+    links_high = links * FECLatency.ns_high
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(hops == 3, "Self-check: the route has two leaves and one spine")
+    check(links_high < FECLatency.three_hop_high, "Counting only links understates the upper FEC bound")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    links_word_str = fmt_word(links)
+    links_low_str = fmt_int(links_low.to(nanosecond).magnitude)
+    links_high_str = fmt_time(links_high, nanosecond, precision=0, commas=False)
+    round_trip_low_str = fmt_int(FECLatency.round_trip_low.to(nanosecond).magnitude)
+    round_trip_high_str = fmt_time(round_trip_high, nanosecond, precision=0, commas=True)
+```
+
+::: {.quiz type="short"}
+Why do cluster architects pack accelerators into racks as densely as rack power allows?
+
+::: {.answer}
+Passive copper is the cheapest, lowest-latency medium but spans only a few meters, and that reach shrinks as lane rates rise. Longer links need active cables or optics that cost more and burn power. Check that you tied density to copper reach.
+
+*Learning Objective*: Explain how copper reach drives dense rack packing.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Assume `{python} FECLatency.low_str` to `{python} FECLatency.high_str` ns of FEC latency per switch. What one-way FEC latency does a leaf-spine-leaf route between two leaves add?
+
+a. `{python} FECLatency.low_str`–`{python} FECLatency.high_str` ns
+b. `{python} SelfCheckWireLink.links_low_str`–`{python} SelfCheckWireLink.links_high_str`
+c. `{python} FECLatency.path_low_str`–`{python} FECLatency.three_hop_high_ns_str`
+d. `{python} SelfCheckWireLink.round_trip_low_str`–`{python} SelfCheckWireLink.round_trip_high_str`
+
+::: {.answer}
+Each switch decodes and re-encodes, so FEC accumulates per traversal: `{python} FECLatency.hops_str` switches × `{python} FECLatency.low_str`–`{python} FECLatency.high_str` ns = `{python} FECLatency.path_low_str`–`{python} FECLatency.three_hop_high_ns_str`. The `{python} SelfCheckWireLink.links_low_str`–`{python} SelfCheckWireLink.links_high_str` choice counts the `{python} SelfCheckWireLink.links_word_str` inter-switch links instead of the `{python} FECLatency.hops_word_str` switches traversed.
+
+*Learning Objective*: Calculate FEC latency accumulated across a multi-switch path.
+:::
+:::
+
 ## Level 2 Transport and the Performance Model {#sec-network-fabrics-transport}
 
 ```{python}
@@ -1021,6 +1204,8 @@ class GoBackNWindow:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.GoBackNResendNdr  # NDR line rate, 5 μs loss-detection round trip
     line_rate = scenario.link_bandwidth  # 50 GB/s per direction
+    drop_offset = 900 * MB  # scenario assumption: where the drop falls
+    transfer = 1 * GB  # scenario assumption: the transfer it falls in
     detect_delay = scenario.delay  # same 5 μs feedback round trip as the incast analysis
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1030,13 +1215,15 @@ class GoBackNWindow:
     check(abs((resent / (line_rate * detect_delay)).to("").magnitude - 1) < 1e-9, "The resend window spans one detection delay")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    drop_offset_mb_str = fmt_memory(drop_offset, unit=MB, precision=0, commas=False)
+    transfer_gb_str = fmt_memory(transfer, unit=GB, precision=0, commas=False)
     delay_str = fmt_int(detect_delay.to(microsecond).magnitude)
     line_rate_gb_per_s_str = fmt_bandwidth(line_rate, unit=GB / second, precision=0, commas=False)
     detect_delay_us_str = fmt_time(detect_delay, microsecond, precision=0, commas=False)
     resent_kb_str = fmt_memory(resent, unit=KB, precision=0, commas=False)
 ```
 
-Recovery granularity therefore matters. On an RNIC with **Go-Back-N**\index{Go-Back-N!definition}-style recovery and no out-of-order retention, a lost packet invalidates every packet that arrives after it, and the sender must retransmit from the missing sequence point. The penalty is everything the sender transmitted between the lost packet and the moment it learned of the loss. That span is the resent window, and it is at most link rate times detection delay. If the receiver's negative acknowledgment (its message reporting the gap) reaches the sender after one `{python} GoBackNWindow.detect_delay_us_str` round trip, a sender at `{python} GoBackNWindow.line_rate_gb_per_s_str` has meanwhile sent `{python} GoBackNWindow.resent_kb_str`, all of which it must send again; a drop 900 MB into a 1 GB transfer wastes that window, not the 900 MB already delivered. The transfer stalls until the resent window arrives.
+Recovery granularity therefore matters. On an RNIC with **Go-Back-N**\index{Go-Back-N!definition}-style recovery and no out-of-order retention, a lost packet invalidates every packet that arrives after it, and the sender must retransmit from the missing sequence point. The penalty is everything the sender transmitted between the lost packet and the moment it learned of the loss. That span is the resent window, and it is at most link rate times detection delay. If the receiver's negative acknowledgment (its message reporting the gap) reaches the sender after one `{python} GoBackNWindow.detect_delay_us_str` round trip, a sender at `{python} GoBackNWindow.line_rate_gb_per_s_str` has meanwhile sent `{python} GoBackNWindow.resent_kb_str`, all of which it must send again; a drop `{python} GoBackNWindow.drop_offset_mb_str` into a `{python} GoBackNWindow.transfer_gb_str` transfer wastes that window, not the `{python} GoBackNWindow.drop_offset_mb_str` already delivered. The transfer stalls until the resent window arrives.
 
 When loss detection instead waits for the sender's own retransmission timeout, that stall grows with the timeout, although the resent window stops growing once the sender reaches its cap on data sent but not yet acknowledged. Resending at line rate takes at most one more detection delay, because the window is at most link rate times that delay. Below that cap, a faster link therefore resends more bytes per drop without shortening the stall.
 
@@ -1452,6 +1639,86 @@ class NetworkTransportBridgeRecap:
 ```
 
 The $\MessageStartupLatency$-$\LinkBandwidth$ model quantifies the speed of a single link, but the `{python} NetworkRunningExampleCluster.params_str`-parameter model requires `{python} NetworkTransportBridgeRecap.n_gpus_str` working in concert. Scaling these transport primitives from a pair of nodes to a warehouse-scale supercomputer demands a **network topology**\index{Network topology!definition}: the pattern of links and switches that connects the endpoints, which fixes the $\BisectionBandwidth$, hop count, and cabling cost that global collective operations inherit.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEVEL 2 TRANSPORT AND THE PERFORMANCE MODEL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Level 2 Transport and the Performance Model".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BITS_PER_BYTE, Systems
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
+
+class SelfCheckTransport:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    startup = Systems.SwitchFabric.AlphaNdr
+    offset = GoBackNWindow.drop_offset
+    transfer = GoBackNWindow.transfer
+    crossover = NetworkAlphaBeta.n_cross_ib
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    remaining = transfer - offset
+    misconverted = crossover / BITS_PER_BYTE
+    decimal_shift = crossover / 10
+    treated_bits_as_bytes = crossover * BITS_PER_BYTE
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < offset and remaining >= GoBackNWindow.resent, "Self-check: the full resend window must fit after the drop")
+    check(startup == NetworkAlphaBeta.alpha_ib, "The chapter's latency model uses NDR startup")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    startup_str = fmt(startup.to(microsecond).magnitude, precision=1, commas=False)
+    bits_per_byte_str = fmt_int(BITS_PER_BYTE)
+    offset_mb_str = fmt_memory(offset, unit=MB, precision=0, commas=False)
+    transfer_gb_str = fmt_memory(transfer, unit=GB, precision=0, commas=False)
+    misconverted_kb_str = fmt_memory(misconverted, unit=KB, precision=1, commas=False)
+    decimal_shift_kb_str = fmt_memory(decimal_shift, unit=KB, precision=1, commas=False)
+    bits_as_bytes_kb_str = fmt_memory(treated_bits_as_bytes, unit=KB, precision=0, commas=False)
+```
+
+::: {.quiz type="mcq" answer="A"}
+How does an InfiniBand link keep switch buffers from overflowing?
+
+a. Senders transmit only into buffer space the receiver advertised
+b. A filling port sends PAUSE frames to stop its upstream neighbor
+c. Switches mark packets so senders slow before queues fill
+d. Endpoints retransmit only the missing packets after a drop
+
+::: {.answer}
+InfiniBand uses credit-based flow control, so a sender waits for credits instead of overrunning a buffer, and losslessness is native to the link. PAUSE frames and ECN marking are how RoCE assembles that behavior on Ethernet.
+
+*Learning Objective*: Identify the mechanism that makes InfiniBand links lossless.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A modeled NDR path has `{python} NetworkAlphaBeta.startup_str` µs startup latency and `{python} NetworkAlphaBeta.ib_beta_gb_per_s_str` bandwidth. Near what message size do startup and transmission costs become equal?
+
+a. `{python} SelfCheckTransport.decimal_shift_kb_str`
+b. `{python} SelfCheckTransport.misconverted_kb_str`
+c. `{python} NetworkAlphaBeta.n_cross_ib_kb_str`
+d. `{python} SelfCheckTransport.bits_as_bytes_kb_str`
+
+::: {.answer}
+The crossover is where startup equals transmission time: `{python} SelfCheckTransport.startup_str` µs × `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str` = `{python} NetworkAlphaBeta.n_cross_ib_kb_str`. The `{python} SelfCheckTransport.misconverted_kb_str` choice divides by `{python} SelfCheckTransport.bits_per_byte_str` as if `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str` were gigabits per second.
+
+*Learning Objective*: Calculate the alpha-beta crossover message size.
+:::
+:::
+
+::: {.quiz type="short"}
+A Go-Back-N RNIC at `{python} GoBackNWindow.line_rate_gb_per_s_str` drops one packet `{python} SelfCheckTransport.offset_mb_str` into a `{python} SelfCheckTransport.transfer_gb_str` transfer. Loss detection takes one `{python} GoBackNWindow.delay_str` µs round trip. Roughly how much does it resend?
+
+::: {.answer}
+About `{python} GoBackNWindow.resent_kb_str`, at most `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str` × `{python} GoBackNWindow.delay_str` µs. It resends from the lost packet onward, everything sent before it learned of the loss, not the `{python} SelfCheckTransport.offset_mb_str` already delivered. Check that you bounded the resend by detection delay.
+
+*Learning Objective*: Calculate the Go-Back-N resend window after a packet loss.
+:::
+:::
 
 ## Level 3 Switch and Topology {#sec-network-fabrics-topology}
 
@@ -1900,7 +2167,6 @@ class BisectionThroughputStep:
     check(abs(loss - BisectionScaling.throughput_loss) < 1e-12, "Step must reproduce the notebook's throughput loss")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    loss_whole_str = fmt_percent(round(loss, 2), precision=0, commas=False, style="symbol")
     compute_share_str = fmt(compute_share, precision=2, commas=False)
     comm_share_str = fmt(f, precision=2, commas=False)
     duration_str = fmt(denom, precision=2, commas=False)
@@ -2468,6 +2734,78 @@ class NetworkFabricBridgeRecap:
 
 Whether cabled statically or reconfigured optically per job, a topology provisions the paths and cross-sectional capacity connecting the `{python} NetworkFabricBridgeRecap.n_gpus_str`, not how traffic shares those paths dynamically. Sustaining the `{python} NetworkRunningExampleCluster.grad_gb_str` gradient exchange across those switches requires managing **fabric behavior**\index{Fabric behavior!definition} through flow control, congestion control, and routing.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEVEL 3 SWITCH AND TOPOLOGY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Level 3 Switch and Topology".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
+
+class SelfCheckTopology:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    share = BisectionThroughputStep.f
+    ratio = BisectionThroughputStep.r
+    loss = BisectionThroughputStep.loss
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    loss_pct = round(loss, 2) * 100
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(ratio == 4, "Self-check: the answer says communication quadruples")
+    check(0 < loss_pct < 100, "Oversubscription reduces throughput without stopping it")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    share_str = fmt_percent(share, precision=0, commas=False, style="prose")
+    ratio_str = fmt_int(ratio)
+    stretch_mult_str = fmt_multiple(ratio, precision=0, commas=False)
+    loss_value_str = fmt_int(loss_pct)
+```
+
+::: {.quiz type="mcq" answer="D"}
+In a rail-optimized fabric, which traffic stays on a single rail's switch network?
+
+a. Tensor-parallel activations between GPUs inside one node
+b. Expert routing between GPUs in different local slots
+c. Pipeline handoffs that cross between local slot positions
+d. Data-parallel gradients between same-slot GPUs across nodes
+
+::: {.answer}
+Rails cable each GPU slot to its own switch network, and data-parallel replicas hold the same shard in the same slot, so their gradients stay on one rail. Tensor-parallel activations never reach the rails; they stay on the node's NVSwitch.
+
+*Learning Objective*: Identify which traffic a rail-optimized topology isolates.
+:::
+:::
+
+::: {.quiz type="short"}
+A workload spends `{python} SelfCheckTopology.share_str` of each step communicating across a cut. A `{python} SelfCheckTopology.ratio_str`:1 oversubscribed spine stretches that communication `{python} SelfCheckTopology.stretch_mult_str`. What fraction of cluster throughput is lost?
+
+::: {.answer}
+About `{python} SelfCheckTopology.loss_value_str`%. Relative throughput = 1 / (`{python} BisectionThroughputStep.compute_share_str` + `{python} BisectionThroughputStep.comm_share_str` × `{python} BisectionScaling.bbs_oversubscription_ratio_str`) = 1 / `{python} BisectionThroughputStep.duration_str` ≈ `{python} BisectionThroughputStep.relative_str`, because computation stays fixed while communication quadruples. Check that you stretched only the communication share, not the whole step.
+
+*Learning Objective*: Calculate the throughput loss from an oversubscribed spine.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Which traffic is most likely to be limited by a 3D torus's narrow bisection?
+
+a. A ring AllReduce scheduled along each torus dimension
+b. Tensor-parallel exchanges inside one node's NVLink domain
+c. A pipeline handoff between neighboring stages on the grid
+d. An MoE AllToAll among widely separated expert ranks
+
+::: {.answer}
+An AllToAll sends much of its traffic between distant endpoints, driving it into the torus's narrow cut. A ring along each dimension moves data only between neighbors, so it leans little on the bisection.
+
+*Learning Objective*: Analyze which traffic pattern a torus's bisection limits.
+:::
+:::
+
 ## Level 4 Fabric Behavior, Congestion, and Routing {#sec-network-fabrics-behavior}
 
 A collective can finish late even when the topology provides full bisection bandwidth. Levels 1 through 3 determine how long a transfer takes on an unloaded path; fabric behavior determines how much longer it takes once the job's own synchronized traffic loads that path. Competing flows can concentrate on one output path, and the BSP barrier introduced in @sec-network-workload-inversion exposes any delay that extends the last required transfer. The relevant paths are those used by the participating workers; a congested link elsewhere in the fleet need not affect the job. In the Fleet Law (@eq-fleet-law), measured transfer durations contribute to $\CommunicationTime(\DeviceCount)$, while residual waiting at synchronization contributes to $\SynchronizationTime(\DeviceCount)$, the point where the communication axis of C³ hands its cost to the coordination axis. A timeline must assign each interval consistently so the same congestion delay is not counted twice.
@@ -2860,6 +3198,78 @@ Synchronized ML traffic is susceptible to both true fan-in and shared-egress hot
 
 These mitigations spread the burst in time, space, and priority, but they do not eliminate congestion or tail latency. A production cluster must therefore deliver predictable step times with that residual congestion in place.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LEVEL 4 FABRIC BEHAVIOR, CONGESTION, AND ROUTING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Level 4 Fabric Behavior, Congestion, and Routing".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BITS_PER_BYTE
+from mlsysim.fmt import check, fmt_bandwidth, fmt_int
+
+class SelfCheckIncast:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fill = IncastBurst.overflow
+    drain = IncastBurst.buffer_hold
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    # Reading byte rates as bit rates stretches both times.
+    slow_fill = fill * BITS_PER_BYTE
+    slow_drain = drain * BITS_PER_BYTE
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(fill < slow_fill < drain < slow_drain, "The unit error lengthens both incast times")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    egress_gb_per_s_str = fmt_bandwidth(IncastBurst.egress_port, unit=GB / second, precision=0, commas=False)
+    slow_fill_value_str = fmt_int(slow_fill.to(microsecond).magnitude)
+    slow_drain_value_str = fmt_int(round(slow_drain.to(microsecond).magnitude, -2))
+```
+
+::: {.quiz type="short"}
+PFC keeps a full port from dropping packets. Why can it still stall flows that never touch that port?
+
+::: {.answer}
+A PAUSE can move the queue upstream: a paused switch that fills pauses its own senders, so backpressure can climb tier by tier and stall unrelated flows on the paused links. Check that you traced the pause propagating upstream.
+
+*Learning Objective*: Explain how PFC backpressure spreads congestion to unrelated flows.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Traffic injection has stopped and every receiver has recovered, yet a lossless class stays frozen until a watchdog drops packets. Which failure is this?
+
+a. A PFC storm sustained by one slow-draining receiver
+b. An ECMP hash collision pinning flows to one link
+c. A cyclic buffer dependency among full switch queues
+d. An incast burst overflowing a single egress buffer
+
+::: {.answer}
+In a cyclic dependency each full queue waits on its paused successor, so no queue drains even after injection stops. A PFC storm differs because it ends when the slow drainer recovers.
+
+*Learning Objective*: Distinguish a buffer-dependency deadlock from a PFC storm.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+`{python} IncastCascadeFigure.n_senders_str` senders each inject `{python} IncastCascadeFigure.sender_bw_gb_per_s_str` toward one `{python} SelfCheckIncast.egress_gb_per_s_str` egress port with a `{python} IncastCascadeFigure.buffer_mb_str` buffer. Roughly how soon does the buffer overflow?
+
+a. `{python} IncastBurst.overflow_value_str` µs
+b. `{python} SelfCheckIncast.slow_fill_value_str` µs
+c. `{python} IncastBurst.hold_value_str` µs
+d. `{python} SelfCheckIncast.slow_drain_value_str` µs
+
+::: {.answer}
+The queue grows at arrivals minus service: `{python} IncastCascadeFigure.buffer_mb_str` / (`{python} IncastBurst.offered_tb_per_s_str` − `{python} IncastBurst.egress_tb_per_s_str`) ≈ `{python} IncastBurst.overflow_value_str` µs. The `{python} IncastBurst.hold_value_str` µs choice divides by the egress rate alone, which is how long a full buffer takes to drain.
+
+*Learning Objective*: Calculate incast buffer overflow time from arrival and service rates.
+:::
+:::
+
 ## Level 5 Cluster Design and Case Studies {#sec-network-fabrics-cluster}
 
 Cluster design\index{Cluster design!gradient bus integration} reduces to concrete engineering decisions: which cables to buy, how to wire the racks, which protocol to deploy, and how to validate that the resulting fabric delivers the bandwidth the training job expects. At this final level of the stack, wires, transport, topology, and congestion control combine into a coherent system, an end-to-end gradient bus that makes thousands of distributed GPUs feel like a single machine. Two representative large-scale architectures, one built on InfiniBand and one on Ethernet, illuminate the trade-offs that define ML infrastructure [@nvidia2023dgxSuperpodH100; @meta2024genaiInfrastructure; @gangidi2024rdma].
@@ -2953,6 +3363,16 @@ Meta's RoCE study shows how Level 4 choices affect the complete fabric. It descr
 
 These case studies close the five-level stack by showing how the physical wire, transport protocol, topology, and congestion controls become one production fabric. The remaining operational problem is not how to build a single fast cluster, but how to share that expensive substrate across teams and workloads without sacrificing the predictable performance that training demands.
 
+::: {.quiz type="short"}
+Meta accepted RoCE's congestion-tuning burden for its Grand Teton cluster. What did building on Ethernet buy it?
+
+::: {.answer}
+Multi-vendor switch supply and reuse of its front-end fleet's optics and management tooling, avoiding a separate InfiniBand island. Check that you named an operational benefit, not a speed advantage.
+
+*Learning Objective*: Explain why Meta built its Grand Teton cluster on Ethernet.
+:::
+:::
+
 ## Network Virtualization {#sec-network-fabrics-virtualization}
 
 ```{python}
@@ -3040,6 +3460,42 @@ Per-VF rate caps bound what each tenant injects at the NIC, but traffic from dif
 InfiniBand isolates traffic through virtual lanes (VLs)\index{Virtual lane!traffic isolation}, which maintain separate credit and buffer state within a physical link across up to 16 virtual lanes (one of them reserved for subnet management) [@infiniband2000spec]. If a storage burst exhausts the credits of its own lane, a gradient lane with available credits can continue transmitting, even though both lanes still share link bandwidth and arbitration. Ethernet and RoCE fabrics achieve a similar separation through device-dependent **traffic class**\index{Traffic class!definition} mappings and queue policies. Within those mappings, **enhanced transmission selection**\index{Enhanced transmission selection!definition} allocates a share of link bandwidth to each traffic class, and switches may also partition buffer and forwarding resources into **network slices**\index{Network slice!definition}. Across both stacks, these mechanisms reduce interference only when classification, resource allocation, and scheduling agree along the entire path, because shared priorities or buffer pools can still couple tenants.
 
 Virtualization solves the sharing problem but makes performance diagnosis harder. When a training job slows down on a multi-tenant cluster, the cause could be a physical link degradation, a noisy neighbor exceeding its bandwidth allocation, or a misconfigured QoS policy. Distinguishing these cases requires systematic monitoring.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NETWORK VIRTUALIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Network Virtualization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_bandwidth
+
+class SelfCheckVirtualization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cap = VirtualizationIdleCost.vf_rate
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    headroom = VirtualizationIdleCost.nic_bw - cap
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(headroom > 0 * Gbps, "Self-check: the VF cap must be below line rate")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    cap_gbit_per_s_str = fmt_bandwidth(cap, unit=Gbps, precision=0, commas=False)
+```
+
+::: {.quiz type="tf"}
+True or False: A training job whose SR-IOV virtual function is capped at `{python} SelfCheckVirtualization.cap_gbit_per_s_str` on a `{python} VirtualizationIdleCost.nic_rate_str` NIC can burst to line rate when other VFs sit idle.
+
+::: {.answer}
+False. A configured VF limit is a hard ceiling: it keeps the job from bursting past its slice even when its neighbors are idle.
+
+*Learning Objective*: Explain why a configured VF bandwidth slice caps peak throughput.
+:::
+:::
 
 ## Monitoring and Debugging {#sec-network-fabrics-monitoring}
 
@@ -3267,6 +3723,37 @@ Your `{python} NetworkRunningExampleCluster.params_str` model training job has b
 
 Correlating application throughput, transport counters, and physical link state keeps a deployed fabric honest by catching silent degradation and contention before they burn thousands of GPU-hours. Even a healthy, well-monitored fabric, however, cannot exceed the physical limits of its hardware generation.
 
+::: {.quiz type="mcq" answer="B"}
+A link silently trained at HDR instead of NDR, halving its bandwidth. Which telemetry identifies that cause directly?
+
+a. Symbol-error counts read from the switch port counters
+b. Negotiated link rate compared with the deployment baseline
+c. PFC pause-frame counts on switches along the path
+d. Link-down event counts on both ends of the link
+
+::: {.answer}
+The link stays up at HDR, so only its negotiated rate, checked against the NDR baseline, exposes the halving. Symbol errors signal a degrading wire, but they do not report the rate the link trained to.
+
+*Learning Objective*: Identify the telemetry that reveals a link trained at reduced rate.
+:::
+:::
+
+::: {.quiz type="order"}
+Order the triage steps for a training job running slower than expected:
+
+(1) Check PFC and ECN counters on the path
+(2) Check GPU utilization against the step timeline
+(3) Check symbol errors and CRC counts
+(4) Run pairwise `ib_write_bw` tests between nodes
+(5) Inspect collective-library debug logs
+
+::: {.answer}
+The correct order is: (2) GPU utilization, (5) collective-library logs, (4) pairwise `ib_write_bw` tests, (1) PFC and ECN counters, (3) symbol and CRC errors. The search moves top down from application symptoms through transport to the physical wire, narrowing suspects before replacing hardware.
+
+*Learning Objective*: Sequence the top-down fabric triage workflow.
+:::
+:::
+
 ## Network Technologies That Move the Ceiling {#sec-network-fabrics-emerging}
 
 Scaling a training fleet toward 100,000 GPUs pushes passive copper past its reach budget at higher lane rates, burns megawatts across multi-tier optical transceivers, and strands memory or compute inside fixed server boundaries. New fabric technologies earn attention only when they move one of those physical bounds. Across generations, the durable design variables are power per bit, reach, and the ratio of compute to memory to network capacity, not the product names attached to a particular roadmap.
@@ -3377,6 +3864,44 @@ As the gap between package-level and rack-level interconnects narrows, architect
 
 A composed node therefore needs a new traffic budget. The $\MessageStartupLatency$-$\LinkBandwidth$ distinction between startup and transfer cost remains useful, but each path requires its own parameters and access model. Remote memory traffic can compete with other transfers, and fine-grained dependent accesses can expose latency that a bulk-bandwidth estimate hides. Disaggregation improves resource flexibility only when these added costs fit the workload's execution budget. Composition relocates the synchronization backbone onto new paths rather than eliminating it.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NETWORK TECHNOLOGIES THAT MOVE THE CEILING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Network Technologies That Move the Ceiling".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_word
+
+class SelfCheckEmerging:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    ratio = NextGenLinkDensity.port_ratio_val
+    radix = FatTreeScaling.fat_tree_k
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    divisor = radix**2 / FatTreeScaling.fat_tree_two_tier_hosts_val
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(ratio > 1, "Self-check: slower ports must increase radix")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ratio_word_str = fmt_word(ratio)
+    divisor_word_str = fmt_word(divisor)
+```
+
+::: {.quiz type="fill"}
+Spending a `{python} NextGenLinkDensity.switch_capacity_tbit_per_s_str` switch ASIC on `{python} SelfCheckEmerging.ratio_word_str` times as many `{python} NextGenLinkDensity.eth_base_str`G ports, rather than faster ports, raises its ____, which can remove a fat-tree tier.
+
+::: {.answer}
+radix. Two-tier fat-tree host count grows as radix squared over `{python} SelfCheckEmerging.divisor_word_str`, so more ports per switch let fewer tiers suffice. Also accepted: port count.
+
+*Learning Objective*: Identify how spending switch capacity on ports flattens topology.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-network-fabrics-fallacies}
 
 Because every architecture from a copper rack to a composed pod remains bound by that synchronization backbone, judging an ML fabric by a single layer or by traditional data-center networking habits routinely stalls training and degrades cluster productivity. Seven fallacies and pitfalls capture the most common errors across the five-level stack.
@@ -3476,7 +4001,6 @@ class BandwidthFallacy:
     ndr_transfer_str = fmt(ndr_transfer.to(microsecond).magnitude, precision=1, commas=False)
     hdr_total_str = fmt(t_hdr.to(microsecond).magnitude, precision=1, commas=False)
     ndr_total_str = fmt(t_ndr.to(microsecond).magnitude, precision=1, commas=False)
-    drop_str = fmt_percent(speedup_pct / 100, precision=1, commas=False, style="symbol")
     from mlsysim.fmt import fmt, fmt_bandwidth, fmt_time
 
     msg_kb_str = fmt_memory(msg, unit=KB, precision=0, commas=False)
@@ -3583,6 +4107,82 @@ Without discard counters and PFC pause durations, queue pressure and recovery ac
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BITS_PER_BYTE, Systems
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
+
+class SelfCheckFallacies:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    startup = Systems.SwitchFabric.AlphaNdr
+    rates = BandwidthFallacy.scenario.bandwidths
+    hdr = BandwidthFallacy.hdr_transfer
+    ndr = BandwidthFallacy.ndr_transfer
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    bandwidth_drop = 1 - (rates["HDR"] / rates["NDR"]).to("").magnitude
+    # Treat the message size as kilobits instead of kilobytes.
+    small_hdr = startup + hdr / BITS_PER_BYTE
+    small_ndr = startup + ndr / BITS_PER_BYTE
+    small_drop = 1 - (small_ndr / small_hdr).to("").magnitude
+    hdr_share = (hdr / BandwidthFallacy.t_hdr).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(startup == NetworkAlphaBeta.alpha_ib == BandwidthFallacy.alpha, "Both quiz paths use NDR startup")
+    check(bandwidth_drop * 100 > BandwidthFallacy.speedup_pct, "Ignoring startup overstates the time saved")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    startup_str = fmt(startup.to(microsecond).magnitude, precision=1, commas=False)
+    message_kb_str = fmt_memory(BandwidthFallacy.msg, unit=KB, precision=0, commas=False)
+    small_drop_value_str = fmt_int(small_drop * 100)
+    drop_value_str = fmt(BandwidthFallacy.speedup_pct, precision=1, commas=False)
+    hdr_share_value_str = fmt_int(hdr_share * 100)
+    bandwidth_drop_value_str = fmt_int(bandwidth_drop * 100)
+```
+
+::: {.quiz type="mcq" answer="B"}
+A `{python} SelfCheckFallacies.message_kb_str` control message runs on a path with `{python} SelfCheckFallacies.startup_str` µs startup latency. Upgrading from HDR (`{python} IbHdrReference.ib_hdr_gbit_per_s_str`) to NDR (`{python} NetworkFabricsContextScenario.ib_ndr_gbit_per_s_str`), how much does its transfer time drop?
+
+a. About `{python} SelfCheckFallacies.small_drop_value_str`%
+b. About `{python} SelfCheckFallacies.drop_value_str`%
+c. About `{python} SelfCheckFallacies.hdr_share_value_str`%
+d. About `{python} SelfCheckFallacies.bandwidth_drop_value_str`%
+
+::: {.answer}
+Time falls from `{python} BandwidthFallacy.hdr_alpha_str` + `{python} BandwidthFallacy.hdr_transfer_str` = `{python} BandwidthFallacy.hdr_total_str` µs to `{python} BandwidthFallacy.ndr_alpha_str` + `{python} BandwidthFallacy.ndr_transfer_str` = `{python} BandwidthFallacy.ndr_total_str` µs, about `{python} SelfCheckFallacies.drop_value_str`%, because startup latency dominates. The `{python} SelfCheckFallacies.bandwidth_drop_value_str`% choice assumes time scales inversely with bandwidth, which holds only far above the crossover.
+
+*Learning Objective*: Calculate the payoff of a bandwidth upgrade for a latency-bound message.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A high iperf TCP throughput result validates a fabric's readiness for an RDMA training job.
+
+::: {.answer}
+False. The iperf tool exercises the kernel TCP path, not the RDMA data path the job uses; validation needs RDMA tools such as perftest plus collective tests.
+
+*Learning Objective*: Evaluate whether TCP benchmarks can validate an RDMA fabric.
+:::
+:::
+
+::: {.quiz type="short"}
+A 1,024-GPU job spans two spine groups, and its collective sends more crossing traffic than the links between them carry. Why can adaptive routing alone not restore collective time?
+
+::: {.answer}
+Adaptive routing only spreads traffic across existing paths; it adds no capacity. When crossing traffic exceeds the group-to-group capacity, balancing alone cannot restore the collective time; placement that reduces crossing traffic, or more links, can. Check that you separated imbalance from capacity.
+
+*Learning Objective*: Analyze why adaptive routing cannot fix an oversubscribed cut.
+:::
+:::
+
 ## Summary {#sec-network-fabrics-summary}
 
 The network connecting accelerators can matter more than the accelerators themselves because synchronous training makes every accelerator wait for the exchanges its next computation needs. A delayed transfer on the step's critical path can leave other accelerators waiting at the barrier, and when that delay recurs each step, the idle time accumulates over the entire run. In the reference cluster, bandwidth narrows at the node boundary, where one GPU's NVLink bandwidth exceeds its own external port's per-direction bandwidth by `{python} NetworkFabricsContextScenario.nvlink_to_ib_ratio_mult_str`. In the Fleet Law, transfer time contributes to $\CommunicationTime(\DeviceCount)$ and residual synchronization waiting to $\SynchronizationTime(\DeviceCount)$; the distinction between communication and coordination in C³ keeps the same delay from being counted twice. A fabric must therefore provide both enough capacity for the workload's traffic and predictable completion at its synchronization boundaries.
@@ -3609,58 +4209,4 @@ At fleet scale, the interconnect is part of the computer. A fabric decision ther
 
 A fabric that completes every collective on time still leaves two flows of bytes unaccounted for. Each step needs its next input batch in place before the accelerators ask for it, and the fleet's training state must outlive the next hardware failure, which at this scale means writing multi-terabyte checkpoints on a schedule. Those checkpoint bursts are the traffic class this chapter isolated from the synchronization path, and for text pretraining they can outweigh the training corpus itself. @Sec-data-storage treats storage as the fleet's fuel line, sizing the tiers and pipelines that deliver inputs ahead of demand and persist model state without stalling the step.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ NETWORK FABRICS QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-chapter questions.
-# │ Goal:    Compare path costs and link rates.
-# │ Show:    Unit conversions and the costs of incorrect assumptions.
-# │ How:     Use the chapter scenarios for both answers and distractors.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim import BITS_PER_BYTE, Systems
-from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_percent, fmt_time, fmt_word
-
-class NetworkFabricsQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    startup = Systems.SwitchFabric.AlphaNdr
-    total = NetworkFabricsContextScenario.nvlink_h100_raw
-    one_way = NetworkFabricsContextScenario.nvlink_h100_perdir
-    port = NetworkFabricsContextScenario.ib_ndr_raw
-    rates = BandwidthFallacy.scenario.bandwidths
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    directions = (total / one_way).to("").magnitude
-    mixed_ratio = (total / port).to("").magnitude
-    links = FECLatency.three_hops - 1
-    links_low = links * FECLatency.ns_low
-    links_high = links * FECLatency.ns_high
-    misconverted = NetworkAlphaBeta.n_cross_ib / BITS_PER_BYTE
-    bandwidth_drop = 1 - (rates["HDR"] / rates["NDR"]).to("").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(links_high < FECLatency.three_hop_high, "Counting only links understates the upper FEC bound")
-    check(startup == NetworkAlphaBeta.alpha_ib == BandwidthFallacy.alpha, "Both quiz paths use NDR startup")
-    check(bandwidth_drop * 100 > BandwidthFallacy.speedup_pct, "Ignoring startup overstates the time saved")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    startup_str = fmt(startup.to(microsecond).magnitude, precision=1, commas=False)
-    bits_per_byte_str = fmt_int(BITS_PER_BYTE)
-    directions_str = fmt_int(directions)
-    mixed_ratio_mult_str = fmt_multiple(mixed_ratio, precision=0, commas=False)
-    links_word_str = fmt_word(links)
-    links_low_str = fmt_int(links_low.to(nanosecond).magnitude)
-    links_high_str = fmt_time(links_high, nanosecond, precision=0, commas=False)
-    misconverted_kb_str = fmt_memory(misconverted, unit=KB, precision=1, commas=False)
-    bandwidth_drop_str = fmt_percent(bandwidth_drop, precision=0, commas=False, style="symbol")
-
-emit_quiz("vol2/03_network_fabrics/network_fabrics_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

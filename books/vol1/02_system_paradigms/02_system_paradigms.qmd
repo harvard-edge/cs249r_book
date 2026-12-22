@@ -1,6 +1,5 @@
 ---
 number-offset: [1]
-quiz: system_paradigms_quizzes.json
 concepts: system_paradigms_concepts.yml
 engine: jupyter
 notation-local: [\CloudOffloadEnergy, \FiberPropagationSpeed, \LocalInferenceEnergy, \LocalPathTime, \MinimumRoundTripLatency, \RemoteHardwareEfficiency, \RemotePathTime, \RemotePeakRate, \TransmissionEnergyPerByte]
@@ -414,6 +413,21 @@ At every tier, the hardware offers a **silicon contract**\index{Silicon contract
 
 The hardware itself spans a continuum, but three physical limits each take over in a different part of that range: the speed of light, thermal dissipation, and memory signaling, the time and energy needed to move data between memory and the processor. Those shifting limits are why deployment paradigms exist as distinct engineering regimes rather than arbitrary points on a continuous slider.
 
+::: {.quiz type="mcq" answer="C"}
+In a tier's silicon contract, what role does memory capacity play?
+
+a. It sets the data-movement term of execution time
+b. It sets the fixed overhead each request pays
+c. It decides whether the workload fits on the tier
+d. It caps how often a battery-powered tier can run
+
+::: {.answer}
+Capacity is not a term of execution time but a precondition: if the workload does not fit in memory, no time term matters. Data-movement time comes from memory bandwidth, not capacity.
+
+*Learning Objective*: Distinguish memory capacity's feasibility role from the contract's time terms.
+:::
+:::
+
 ## Physical Constraints on Deployment {#sec-ml-systems-deployment-spectrum-71be}
 
 A safety system with a 10 ms reaction budget cannot wait for a cross-country round trip, and a billion-parameter model cannot be squeezed into a microcontroller by better code alone. Both follow directly from the physical laws governing the speed of light\index{Physical constraints!speed of light}, power thermodynamics\index{Physical constraints!thermodynamics}, and memory signaling\index{Physical constraints!memory signaling}. The light barrier limits remote responsiveness, the power wall restricts sustained throughput, and the memory wall caps data transfer. Where a system runs therefore changes the terms of its silicon contract, and with them what the hardware can offer the model\index{Silicon contract!physical constraints}.
@@ -734,6 +748,94 @@ Deployment choices are governed by physics, not just preference. Check your unde
 
 These physical laws explain the trade-offs behind the four paradigms. Physical limits decide which designs can work at all; privacy regulation, economic incentives, and data sovereignty requirements further restrict the choices within those limits. No regulation can make the speed of light faster, and no economic model can repeal thermodynamics. The walls also act together, and in practice an ML system is limited by whichever wall it reaches first, which is the wall on the resource the workload exhausts fastest relative to the tier's supply. Evaluating these limits quantitatively requires analytical tools: the iron law to decompose execution time into its components, the bottleneck principle to identify the rate-limiting stage, and workload archetypes to classify the model's resource demands.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PHYSICAL CONSTRAINTS ON DEPLOYMENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Physical Constraints on Deployment".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+from mlsysim.core.units import ureg
+
+class SelfCheckDeploymentSpectrum:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    frequency_factor = 2  # scenario assumption: quiz premise
+    path = LightLatency.path
+    vacuum_speed = ureg.speed_of_light
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    power_factor = frequency_factor**3
+    one_way_ms = LightLatency.min_latency_ms / 2
+    vacuum_one_way_ms = (path.distance / vacuum_speed).to("ms").magnitude
+    vacuum_round_trip_ms = 2 * vacuum_one_way_ms
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(frequency_factor == 2, "Self-check: doubling requires twice the clock frequency.")
+    check(power_factor == 8, "Self-check: eightfold requires a power factor of eight.")
+    check(Scenarios.AlwaysOnObjectDetectorPhone.runtime.to("hour").magnitude < HOURS_PER_DAY / 2, "Detector runtime must fall well short of a day.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    round_trip_s_value_str = fmt(path.round_trip.to("s").magnitude, precision=3, commas=False)
+    round_trip_ms_value_str = fmt_int(LightLatency.min_latency_ms, commas=False)
+    vacuum_one_way_ms_value_str = fmt_int(round(vacuum_one_way_ms), commas=False)
+    vacuum_round_trip_ms_value_str = fmt_int(round(vacuum_round_trip_ms), commas=False)
+    one_way_ms_value_str = fmt_int(one_way_ms, commas=False)
+    frequency_factor_str = fmt_int(frequency_factor, commas=False)
+    power_factor_str = fmt_int(power_factor, commas=False)
+    distance_tex_str = MarkdownStr(fmt_int(path.distance.to("km").magnitude).replace(",", "{,}"))
+    power_growth_factor_math = fmt_math(rf"{frequency_factor_str}^3 = {power_factor_str}")
+    fiber_round_trip_math = fmt_math(
+        rf"2 \times {distance_tex_str}\text{{ km}} / {LightLatency.fiber_speed_tex_str}\text{{ km/s}} = {round_trip_s_value_str}\text{{ s}} = {round_trip_ms_value_str}\text{{ ms}}"
+    )
+    compute_growth_factor_math = fmt_math(rf"{MemoryWallTrends.compute_factor_str}\times")
+    bandwidth_growth_factor_math = fmt_math(rf"{MemoryWallTrends.bandwidth_factor_str}\times")
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why can doubling a processor's clock frequency raise dynamic power roughly eightfold?
+
+a. Doubling frequency doubles the switched capacitance on every cycle
+b. Cooling the faster chip's extra heat consumes eightfold more power
+c. Higher frequency needs higher voltage, and power grows with voltage squared
+d. Memory traffic grows eightfold to keep the faster core supplied with data
+
+::: {.answer}
+Dynamic power scales with capacitance times voltage squared times frequency; if voltage rises in proportion to frequency, power grows as `{python} SelfCheckDeploymentSpectrum.power_growth_factor_math`. Heat is the result of that power, not its source, and capacitance belongs to the circuit.
+
+*Learning Objective*: Explain why raising clock frequency raises dynamic power cubically.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A sensor in California sends data to a data center `{python} LightLatency.distance_km_str` away. With light in fiber near `{python} LightLatency.fiber_speed_str` km/s, what is the minimum round-trip time?
+
+a. `{python} SelfCheckDeploymentSpectrum.vacuum_one_way_ms_value_str` ms
+b. `{python} SelfCheckDeploymentSpectrum.one_way_ms_value_str` ms
+c. `{python} SelfCheckDeploymentSpectrum.vacuum_round_trip_ms_value_str` ms
+d. `{python} LightLatency.min_latency_ms_str`
+
+::: {.answer}
+`{python} SelfCheckDeploymentSpectrum.fiber_round_trip_math`. The `{python} SelfCheckDeploymentSpectrum.one_way_ms_value_str` ms figure counts only the one-way trip and drops the return path.
+
+*Learning Objective*: Calculate the light-barrier floor on a remote round trip.
+:::
+:::
+
+::: {.quiz type="short"}
+Compute grows about `{python} SelfCheckDeploymentSpectrum.compute_growth_factor_math` per year and memory bandwidth about `{python} SelfCheckDeploymentSpectrum.bandwidth_growth_factor_math`. Why does data movement take a growing share of execution time?
+
+::: {.answer}
+Their ratio, about `{python} MemoryWallTrends.growth_ratio_str`, exceeds 1, so compute outpaces the memory that feeds it. Unless locality or operations per byte rise, data-movement time falls more slowly. Check that you linked the growth gap to data movement's share.
+
+*Learning Objective*: Explain how unequal growth rates create the memory wall.
+:::
+:::
+
 ## Analyzing Workloads {#sec-ml-systems-analyzing-workloads-cbb8}
 
 Which of the three physical walls a system hits first is not a fixed property of a model family. A vision network that saturates accelerator compute units during batched training can stall on memory bandwidth when serving one image at a time, and a model that runs effortlessly in a data center can overheat a phone in under a minute. Turning those physical limits into a quantitative diagnosis for any pairing of workload and target hardware requires the iron law of ML systems\index{Iron law of ML systems!deployment analysis}\index{Silicon contract!iron law} from @sec-introduction-iron-law-ml-systems-c32a, restated here in the same notation because every tier in this chapter is analyzed through it. For a serialized execution path, @eq-iron-law adds three costs:
@@ -1037,6 +1139,31 @@ plt.close()
 :::
 
 Even on one microcontroller, tightening the deadline turns latency from a passing check into the limiting constraint, and across the full lighthouse set the resource demands diverge far more sharply. A keyword spotter operates with roughly `{python} LighthouseModels.kws_mflop_str` per inference and about `{python} LighthouseModels.kws_size_kb_str` of INT8 weights, whereas ResNet-50 requires about `{python} LighthouseModels.resnet_gflop_str` per image and roughly `{python} LighthouseModels.resnet_fp32_mb_str` of FP32 weights. The reference DLRM example already reaches `{python} LighthouseModels.dlrm_embedding_gb_str`, and Meta has demonstrated scaling recommendation models to 100 TB using embedding offloading [@park2024offloading], while language models stream billions of parameters repeatedly from memory during autoregressive inference. Whether each of these demands passes its capacity and timing checks depends on the compute, bandwidth, and memory a given platform supplies.
+
+::: {.quiz type="mcq" answer="A"}
+A pipelined server overlaps weight loading with compute and is bandwidth-bound. What happens to steady-state throughput if the accelerator becomes twice as fast?
+
+a. It stays the same, since memory transfer still sets the interval
+b. It roughly doubles, since compute time per batch halves
+c. It rises modestly, by the compute share of the summed time
+d. It falls, since the faster accelerator waits longer for data
+
+::: {.answer}
+In an overlapped stream the slowest stage sets the interval between completions, and here that is memory transfer. Summed-time reasoning applies to one serialized request, whose latency does shrink.
+
+*Learning Objective*: Predict how speeding a nonlimiting stage affects pipelined throughput.
+:::
+:::
+
+::: {.quiz type="short"}
+ResNet-50 is compute-bound in batched training yet can be bandwidth-bound serving one image at a time. What does this show about workload archetypes?
+
+::: {.answer}
+An archetype names an operating regime, not a model property: batch size and hardware decide which wall the same model hits first. Check that you tied the class to execution conditions.
+
+*Learning Objective*: Explain why a workload archetype depends on execution conditions.
+:::
+:::
 
 ## System Balance and Hardware {#sec-ml-systems-system-balance-hardware-96ab}
 
@@ -1646,6 +1773,63 @@ Moving to battery-powered devices adds an implicit energy term, whose battery an
 
 Each paradigm is therefore an operating envelope with different resource budgets, and moving from warehouse data centers down to microcontrollers traces a physical gradient that trades raw compute throughput for energy and memory efficiency. The four sections that follow walk that gradient one tier at a time. Each asks the same four questions, which the constraint map in each section draws as four branches: which constraint limits the tier, how the system responds, where the paradigm fails, and which workloads fit. Because that structure is shared, each section concentrates on what is distinctive about its tier and on the one or two calculations that decide whether a workload belongs there.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SYSTEM BALANCE AND HARDWARE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "System Balance and Hardware".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckSystemBalanceHardware:
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    resnet_gops = ResnetMobile.m.inference_flops.to("flop").magnitude / 1e9
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    resnet_gops_str = fmt(resnet_gops, precision=1, commas=False)
+    memory_ms_value_str = fmt(ResnetMobile.mobile_memory_ms_display, precision=2, commas=False)
+    compute_ms_value_str = fmt(ResnetMobile.mobile_compute_ms_display, precision=2, commas=False)
+    peak_tops_str = fmt_int(ResnetMobile.h.compute.peak_flops.to("TOPS").magnitude, commas=False)
+    bandwidth_gb_s_value_str = fmt(ResnetMobile.h.memory.bandwidth.to("GB/s").magnitude, precision=1, commas=False)
+    traffic_mb_str = fmt(ResnetMobile.mobile_traffic_bytes.to("MB").magnitude, precision=1, commas=False)
+    memory_time_math = fmt_math(rf"{traffic_mb_str}\text{{ MB}} / {bandwidth_gb_s_value_str}\text{{ GB/s}} \approx {memory_ms_value_str}\text{{ ms}}")
+    compute_time_math = fmt_math(rf"{resnet_gops_str}\text{{ G}} / {peak_tops_str}\text{{ T}} \approx {compute_ms_value_str}\text{{ ms}}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A service has a 100 ms latency budget, and a 200 ms cross-region call sits on its critical path. What follows?
+
+a. The budget can be met by speeding up model inference
+b. The budget holds if the call overlaps with model compute
+c. The system meets the budget at a lower request rate
+d. The system fails the budget however fast other stages run
+
+::: {.answer}
+The critical path is the longest chain of dependent steps, and this call alone exceeds the budget. Faster inference trims other stages but cannot shorten the 200 ms call.
+
+*Learning Objective*: Apply the critical-path rule to reject an infeasible design.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A mobile NPU offers `{python} ResnetMobile.mobile_tops_str` and `{python} ResnetMobile.mobile_bw_gb_per_s_str`. Batch-one ResNet-50 needs `{python} SelfCheckSystemBalanceHardware.resnet_gops_str` G operations and moves `{python} ResnetMobile.mobile_traffic_str`. Which change most shortens its inference?
+
+a. Doubling the NPU's peak operations per second
+b. Halving the operations per inference
+c. Halving the bytes moved per inference
+d. Raising the NPU clock frequency by half
+
+::: {.answer}
+Memory time is `{python} SelfCheckSystemBalanceHardware.memory_time_math`, compute `{python} SelfCheckSystemBalanceHardware.compute_time_math`, so it is bandwidth-bound. Halving operations, like more peak compute, shrinks only the smaller term.
+
+*Learning Objective*: Diagnose the limiting iron-law term from platform and workload numbers.
+:::
+:::
+
 ## Cloud ML: Computational Power {#sec-ml-systems-cloud-ml-maximizing-computational-power-a338}
 
 ```{python}
@@ -2168,6 +2352,71 @@ At `{python} CloudEdgeTCO.requests_str` inferences/day, the gap is `{python} Clo
 :::
 
 Network dependency, the last of the three costs, creates an availability hazard: any connectivity disruption between clients and the data center immediately degrades or halts service. Proprietary cloud APIs compound the dependency with vendor lock-in\index{Vendor lock-in!cloud deployment}, making it harder to move workloads from one provider to another. Even so, centralized infrastructure remains uniquely suited to consumer-scale services\index{Cloud ML!consumer-scale applications} that require elastic capacity, such as voice assistants and recommendation engines. These applications trade latency for scale, accepting remote-path delay in exchange for computational resources that cannot be supplied locally. The trade fails when a latency budget drops below what the remote path permits or when data volumes exceed what networks can carry, and computation must then move closer to the data source.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CLOUD ML: COMPUTATIONAL POWER
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Cloud ML: Computational Power".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class SelfCheckCloudMlMaximizing:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fleet = CloudEdgeTCO
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    request_exponent = math.log10(fleet.requests_per_day)
+    inference_s = fleet.inference_ms / 1000
+    double_count_instances_pct = 100 * fleet.gpu_utilization / fleet.gpu_instances
+    decimal_shift_pct = 1000 * fleet.gpu_utilization
+    single_gpu_pct = 100 * fleet.gpu_busy_hours_per_day / HOURS_PER_DAY
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(request_exponent.is_integer(), "Daily traffic must be a power of ten.")
+    check(fleet.gpu_instances > 1, "Self-check: the single-GPU distractor requires multiple instances.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    instances_word_str = fmt_word(fleet.gpu_instances)
+    double_count_instances_pct_str = fmt(double_count_instances_pct, precision=1, commas=False)
+    decimal_shift_pct_str = fmt_int(round(decimal_shift_pct), commas=False)
+    single_gpu_pct_str = fmt(single_gpu_pct, precision=1, commas=False)
+    day_hours_str = fmt_int(HOURS_PER_DAY, commas=False)
+    request_exponent_str = fmt_int(request_exponent, commas=False)
+    inference_s_value_str = fmt(inference_s, precision=2, commas=False)
+    gpu_busy_hours_math = fmt_math(rf"10^{request_exponent_str} \times {inference_s_value_str}\text{{ s}} \approx {CloudEdgeTCO.gpu_busy_hours_str}")
+    gpu_provisioned_hours_math = fmt_math(rf"{CloudEdgeTCO.gpu_instances_str} \times {day_hours_str} = {CloudEdgeTCO.gpu_provisioned_hours_str}")
+```
+
+::: {.quiz type="short"}
+Why does a growing dataset eventually pull computation to where the data lives?
+
+::: {.answer}
+Over a fixed link, transfer time grows with data volume, while shipping the model and code costs the same however much data waits. Past some volume, moving computation wins. Check that you contrasted growing data transfer with the fixed cost of moving the model and code.
+
+*Learning Objective*: Explain why data gravity favors moving computation to data.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A cloud vision service keeps `{python} CloudEdgeTCO.gpu_instances_str` GPU instances running around the clock. It serves `{python} CloudEdgeTCO.requests_str` requests a day at `{python} CloudEdgeTCO.inference_ms_str` each. About what fraction of provisioned GPU-hours does traffic use?
+
+a. About `{python} SelfCheckCloudMlMaximizing.double_count_instances_pct_str` percent
+b. About `{python} CloudEdgeTCO.gpu_utilization_pct_str`
+c. About `{python} SelfCheckCloudMlMaximizing.single_gpu_pct_str` percent
+d. About `{python} SelfCheckCloudMlMaximizing.decimal_shift_pct_str` percent
+
+::: {.answer}
+Traffic needs `{python} SelfCheckCloudMlMaximizing.gpu_busy_hours_math` GPU-hours of `{python} SelfCheckCloudMlMaximizing.gpu_provisioned_hours_math` provisioned, about `{python} CloudEdgeTCO.gpu_utilization_pct_str`. The `{python} SelfCheckCloudMlMaximizing.single_gpu_pct_str` percent figure forgets the `{python} SelfCheckCloudMlMaximizing.instances_word_str` instances. Idle provisioned capacity is what hourly rates hide.
+
+*Learning Objective*: Calculate provisioned-capacity utilization behind a cloud budget.
+:::
+:::
 
 ## Edge ML: Latency and Privacy {#sec-ml-systems-edge-ml-reducing-latency-privacy-risk-2625}
 
@@ -3294,6 +3543,65 @@ Many industrial and retail edge systems are stationary and connected to site pow
 
 [^fn-predictive-maint-edge]: **Predictive maintenance**\index{Predictive maintenance!edge duty cycle}: The use of sensor data such as vibration and temperature to estimate equipment condition and failure risk. Continuous monitoring makes sensing cadence, duty cycle, power, and local storage first-class constraints. Battery-powered monitoring nodes may require sub-watt average operation, whereas mains-powered industrial gateways can use a much larger envelope.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: EDGE ML: LATENCY AND PRIVACY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Edge ML: Latency and Privacy".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_math
+
+class SelfCheckEdgeMlReducing:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    drone = DataLocalityInvariant
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    transmission_s = drone.tx_time.to("s").magnitude
+    accepted_seconds = round(transmission_s)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(drone.tx_time > 10 * drone.frame_budget, "Transmission must far exceed the deadline.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    transmission_s_value_str = fmt(transmission_s, precision=2, commas=False)
+    frame_mb_str = fmt(drone.frame_size.to("MB").magnitude, precision=1, commas=False)
+    uplink_mbps_str = fmt_int(drone.net_bw.to("Mbit/s").magnitude, commas=False)
+    accepted_seconds_str = fmt_int(accepted_seconds, commas=False)
+    accepted_decimal_str = MarkdownStr(f"{accepted_seconds:.1f}")
+    frame_transmission_time_math = fmt_math(
+        rf"{frame_mb_str}\text{{ MB}} \times {DataLocalityInvariant.bits_per_byte_str}\text{{ bits/byte}} / {uplink_mbps_str}\text{{ Mb/s}} \approx {transmission_s_value_str}\text{{ s}}"
+    )
+```
+
+::: {.quiz type="mcq" answer="B"}
+Sending one input to a remote server already takes longer than the deadline. Why can a faster remote accelerator not rescue this path?
+
+a. Faster remote hardware raises the fixed overhead of each request
+b. Transmission and propagation time do not shrink with remote compute
+c. Remote accelerators throttle under load and lose their peak rate
+d. Faster remote hardware needs larger inputs to stay fully utilized
+
+::: {.answer}
+The remote path's time is at least network time plus remote compute; once transmission alone exceeds the deadline, even zero compute time fails. Throttling only slows remote compute, which is not the term that breaks the deadline.
+
+*Learning Objective*: Explain why the locality invariant rejects a remote path.
+:::
+:::
+
+::: {.quiz type="fill"}
+A drone sends a `{python} DataLocalityInvariant.frame_mb_str` frame over a `{python} DataLocalityInvariant.net_bw_mbit_per_s_str` cellular uplink. Transmission alone takes about ____ s, against a `{python} DataLocalityInvariant.frame_budget_ms_str` deadline.
+
+::: {.answer}
+`{python} SelfCheckEdgeMlReducing.transmission_s_value_str`\. `{python} SelfCheckEdgeMlReducing.frame_transmission_time_math`, far beyond `{python} DataLocalityInvariant.frame_budget_ms_str`, so offload fails. Accept `{python} SelfCheckEdgeMlReducing.accepted_seconds_str` or `{python} SelfCheckEdgeMlReducing.accepted_decimal_str`.
+
+*Learning Objective*: Calculate transmission time to test a remote path against a deadline.
+:::
+:::
+
 ## Mobile ML: Offline Intelligence {#sec-ml-systems-mobile-ml-personal-offline-intelligence-0983}
 
 Carrying edge-style locality into a user's pocket changes which budget runs out first. A phone must deliver responsive, private inference all day from a pocket-sized battery\index{Mobile ML!battery constraints}, inside a thin chassis with no fan to carry heat away. Mobile ML integrates machine learning directly into smartphones and tablets to meet that envelope. It fits workloads where data locality, offline operation, and immediate response matter more than computational scale, such as voice recognition, computational photography,[^fn-computational-photo-ml] health monitoring, and navigation or translation that must keep working without a network. Its battery and thermal envelope\index{Mobile ML!thermal envelope} suit frequent, short-duration inference rather than sustained heavy computation.
@@ -3900,6 +4208,52 @@ class MobileTinyMemoryGap:
 
 Mobile ML shows that useful intelligence fits within a `{python} MobileResourceRecap.mobile_tdp_range_str` thermal envelope on battery power. A smartphone still costs hundreds of dollars, carries gigabytes of memory, and needs a daily recharge, and no amount of mobile optimization closes the roughly `{python} MobileTinyMemoryGap.ram_gap_str`-fold memory gap to a device that must cost dollars and run unattended for years. That regime needs a different class of hardware and algorithms.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MOBILE ML: OFFLINE INTELLIGENCE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Mobile ML: Offline Intelligence".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt, fmt_int, fmt_math
+
+class SelfCheckMobileMlPersonal:
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    runtime_h_str = fmt(BatteryTax.runtime_h, precision=2, commas=False)
+    battery_wh_value_str = fmt(BatteryTax.battery_wh.to("Wh").magnitude, precision=1, commas=False)
+    detector_w_str = fmt_int(BatteryTax.power_draw.to("W").magnitude, commas=False)
+    day_hours_str = fmt_int(HOURS_PER_DAY, commas=False)
+    battery_runtime_math = fmt_math(rf"{battery_wh_value_str}\text{{ Wh}} / {detector_w_str}\text{{ W}} = {runtime_h_str}\text{{ h}}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A plugged-in tablet runs ML inference for an hour and still throttles. Which limit is it hitting?
+
+a. The passive-cooling ceiling on sustained power
+b. The battery budget, since charging cannot match the drain
+c. The memory capacity precondition for the model's weights
+d. The light-barrier floor on any remote round trip
+
+::: {.answer}
+Every watt becomes heat, and a passive chassis sheds only a few watts, so throttling follows regardless of charge. The battery budget limits total energy, which wall power supplies.
+
+*Learning Objective*: Distinguish the thermal ceiling from the battery energy budget.
+:::
+:::
+
+::: {.quiz type="fill"}
+A background detector draws `{python} BatteryTax.pwr_w_str` continuously from a `{python} BatteryTax.batt_wh_str` phone battery. Running alone, it drains the battery in ____ hours.
+
+::: {.answer}
+`{python} SelfCheckMobileMlPersonal.runtime_h_str`\. `{python} SelfCheckMobileMlPersonal.battery_runtime_math`, far short of a `{python} SelfCheckMobileMlPersonal.day_hours_str`-hour day, so duty cycling or a lighter model is needed.
+
+*Learning Objective*: Calculate battery runtime under a continuous ML load.
+:::
+:::
+
 ## TinyML: Ubiquitous Sensing {#sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b}
 
 Instrumenting every pallet in a warehouse, every cable on a suspension bridge, or every beehive in an apiary means putting "eyes and ears" on tens of thousands to millions of physical objects. At that count, each device must cost dollars rather than hundreds of dollars and measure millimeters rather than centimeters. Smartphones are far too expensive and too large for the role; ubiquitous sensing\index{TinyML!ubiquitous sensing} at this scale requires unit costs under `{python} HardwareSpectrumSetup.tiny_price_word_str` dollars\index{TinyML!cost efficiency}.
@@ -4189,6 +4543,31 @@ Wildlife conservation\index{Wildlife conservation!TinyML monitoring} shows the u
 All four paradigms sit on one continuum bounded by the speed of light, heat dissipation, and memory signaling, and a real feature usually presses against several of those bounds at once. Choosing among the paradigms therefore means mapping an application's constraints against all of them together.
 
 [^fn-wearable-always-on]: **Always-on wake-word detection**\index{Wake-word detection!always-on power budget}: A small model that listens continuously for the acoustic signature of a wake phrase. The acceptable detector budget depends on the platform, but spending even a few extra milliwatts continuously can materially shorten battery life, and the architecture succeeds only when the always-on path consumes far less average power than the components it prevents from waking.
+
+::: {.quiz type="short"}
+Once a TinyML model fits in memory, why does energy per inference become its key design metric?
+
+::: {.answer}
+Each inference is paid from a small battery or harvested supply, so energy per inference times inference rate helps decide whether the device keeps sensing for months or years. Check that you linked energy per inference to device lifetime.
+
+*Learning Objective*: Explain why TinyML optimizes energy per inference.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A microcontroller model's weights fill only `{python} DoorbellScorecard.flash_util_pct_str` of flash, yet it runs out of memory at runtime. What most likely overflowed?
+
+a. The weights stored in on-chip flash
+b. A swap file in external virtual memory
+c. Peak intermediate activations in on-chip SRAM
+d. Weights copied into SRAM at startup
+
+::: {.answer}
+Weights and code stay in flash, while activations and runtime state must fit the far smaller SRAM, so a flash check is only a first screen. Flash, mostly free, did not overflow.
+
+*Learning Objective*: Diagnose a TinyML memory failure using the flash-SRAM split.
+:::
+:::
 
 ## Choosing a Deployment Paradigm {#sec-ml-systems-comparative-analysis-paradigm-selection-bf66}
 
@@ -4683,6 +5062,37 @@ First justify the learned system against simpler baselines; then screen its depl
 :::
 
 The decision framework screens candidate tiers for physical feasibility and then compares their operational costs. If no single tier meets the requirements of the whole pipeline, the next question is which stages can run separately, and what must cross the boundaries between them.
+
+::: {.quiz type="order"}
+Order the deployment screening steps from first to last:
+
+(1) Privacy check on moving the data
+(2) Cost comparison among surviving candidates
+(3) Check that ML beats a simpler baseline
+(4) Resource check against memory and quality
+(5) Latency check against the deadline
+
+::: {.answer}
+The correct order is: (3), (1), (5), (4), (2). The complexity tax comes first; a legal ban removes options before measurement; latency and resource checks need numbers; cost compares only survivors.
+
+*Learning Objective*: Sequence the deployment screening checks.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Edge designs X and Y both pass privacy, a `{python} DeploymentDecision.deadline_str` deadline, memory, and power. X: `{python} DeploymentDecision.a_latency_str`, `{python} DeploymentDecision.a_annual_usd_str`/year. Y: `{python} DeploymentDecision.b_latency_str`, `{python} DeploymentDecision.b_annual_usd_str`/year. Which should be chosen?
+
+a. Y, because its `{python} DeploymentDecision.b_latency_str` response leaves more margin under load
+b. Y, because its faster response is worth the added cost
+c. Either, since cost matters only when deadlines are missed
+d. X, because it is the cheaper of two feasible designs
+
+::: {.answer}
+Cost is compared among candidates that pass every check, and both do. Y's faster response supplies no required benefit at a `{python} DeploymentDecision.deadline_str` deadline; a tighter deadline could change the choice.
+
+*Learning Objective*: Apply the cost check to select among feasible candidates.
+:::
+:::
 
 ## Hybrid Architectures {#sec-ml-systems-hybrid-architectures-combining-paradigms-7cdd}
 
@@ -5225,6 +5635,31 @@ Hybrid architectures work when partitioning work across tiers, not when copying 
 
 Partitioning a workload across tiers works because each stage still answers to the same physical laws and software abstractions. Whether a stage executes on a coin-cell microcontroller or a megawatt cloud pod, it is governed by the same iron-law terms and maintained through the same engineering foundations.
 
+::: {.quiz type="mcq" answer="A"}
+A sensor network produces more raw data than its uplink can carry and needs both instant local alarms and fleet-wide trends. Which integration pattern fits?
+
+a. Hierarchical processing
+b. Train-serve split
+c. Progressive deployment
+d. Federated learning
+
+::: {.answer}
+Hierarchical processing filters and summarizes data tier by tier, matching traffic to link bandwidth while local tiers act fast. A train-serve split places training centrally but does not summarize the stream tier by tier.
+
+*Learning Objective*: Select the integration pattern for an uplink-limited sensor network.
+:::
+:::
+
+::: {.quiz type="short"}
+A phone's audio preprocessor changes its normalization constants, but the cloud model still expects the old scaling. Why does the hybrid pipeline fail?
+
+::: {.answer}
+The cloud model now receives inputs prepared differently from its training data, a mismatch at the tier boundary that raises no alarm. Tiers must keep preprocessing, features, and model versions synchronized. Check that you named the unsynchronized state.
+
+*Learning Objective*: Explain why hybrid tiers must synchronize preprocessing state.
+:::
+:::
+
 ## What Every Tier Shares {#sec-ml-systems-hybrid-approaches-work-4bb8}
 
 Quantizing weights from 32-bit floats to 8-bit integers cuts the bytes read from flash and SRAM on a milliwatt microcontroller for the exact same physical reason that it cuts HBM traffic during autoregressive decoding in a megawatt cloud cluster. Although the four deployment tiers differ by orders of magnitude in available energy, memory capacity, and compute throughput, they rest on shared systems foundations: every tier moves data through a pipeline, manages a fixed budget of compute, memory, energy, and network capacity, and maps models onto hardware through a software architecture. On those three shared foundations rest the same cross-cutting concerns of efficiency, monitoring, and trustworthy engineering (@fig-ml-systems-convergence).
@@ -5545,6 +5980,21 @@ This convergence lets one set of techniques serve every tier, and every stage of
 
 The shared systems foundation extends through data engineering, model compression, and operational lifecycles. The same vulnerabilities therefore recur at every tier, namely data distribution drift, model staleness, and telemetry degradation, and they call for uniform monitoring wherever the model runs. Drift needs the closest watch, because it is the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a (@eq-degradation)\index{Degradation equation!distribution shift}, which raises no infrastructure alarm; @sec-ml-operations develops the monitoring and retraining that respond to it. Treating either these shared operational vulnerabilities or the physical boundaries between tiers as secondary details produces a recurring set of deployment failures.
 
+::: {.quiz type="mcq" answer="A"}
+Why does INT8 quantization help both a milliwatt microcontroller and a cloud cluster decoding text token by token?
+
+a. It cuts the bytes stored and moved per weight
+b. It raises arithmetic throughput on every kind of datapath
+c. It lowers the propagation delay of each remote request
+d. It removes the need for any memory capacity check
+
+::: {.answer}
+Both tiers pay the memory wall's data-movement cost, and fewer bytes per weight cut it everywhere. Arithmetic throughput rises only where the datapath has a matching low-precision path.
+
+*Learning Objective*: Explain why byte-reducing techniques transfer across deployment tiers.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-ml-systems-fallacies-pitfalls-3dfe}
 
 Most deployment misconceptions share one root. Each treats a physical envelope as a software detail that a later optimization can fix. Data movement, thermal dissipation, and hardware balance can invalidate otherwise reasonable optimization choices, and each fallacy and pitfall below records a system mismatched to its operating envelope.
@@ -5792,6 +6242,76 @@ Teams frequently compile a single model artifact and deploy it uniformly across 
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_word
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    camera = AmdahlCameraCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    interval_ms = camera.cam_bottleneck_after.to("ms").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(camera.cam_bottleneck_after == camera.cam_isp, "Image processing must set the frame interval.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    stages_word_str = fmt_word(len(camera.pipeline.stages))
+    speedup_value_str = fmt_int(camera.cam_ml_speedup)
+    classifier_ms_value_str = fmt_int(camera.cam_ml_optimized.to("ms").magnitude, commas=False)
+    isp_ms_value_str = fmt_int(camera.cam_isp.to("ms").magnitude, commas=False)
+    interval_ms_value_str = fmt_int(interval_ms, commas=False)
+    post_ms_value_str = fmt_int(camera.cam_post.to("ms").magnitude, commas=False)
+    pipeline_frame_interval_math = fmt_math(
+        rf"\max({isp_ms_value_str}, {classifier_ms_value_str}, {post_ms_value_str}) = {interval_ms_value_str}\text{{ ms}}"
+    )
+    sequential_frame_latency_math = fmt_math(rf"{isp_ms_value_str} + {classifier_ms_value_str} + {post_ms_value_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A camera pipeline overlaps `{python} SelfCheckFallaciesPitfalls.stages_word_str` stages: `{python} AmdahlCameraCalc.cam_isp_ms_str` image processing, `{python} AmdahlCameraCalc.cam_ml_ms_str` ML classification, `{python} AmdahlCameraCalc.cam_post_ms_str` tone mapping. If the classifier gets `{python} SelfCheckFallaciesPitfalls.speedup_value_str` times faster, what is the steady-state frame interval?
+
+a. `{python} AmdahlCameraCalc.cam_ml_opt_ms_str`
+b. `{python} AmdahlCameraCalc.cam_bottleneck_after_ms_str`
+c. `{python} AmdahlCameraCalc.cam_total_opt_ms_str`
+d. `{python} AmdahlCameraCalc.cam_total_ms_str`
+
+::: {.answer}
+In an overlapped stream the slowest stage sets the interval: `{python} SelfCheckFallaciesPitfalls.pipeline_frame_interval_math`, still `{python} AmdahlCameraCalc.cam_bottleneck_after_fps_str`. The `{python} AmdahlCameraCalc.cam_total_opt_ms_str` figure is one serialized shot, `{python} SelfCheckFallaciesPitfalls.sequential_frame_latency_math`.
+
+*Learning Objective*: Predict steady-state throughput after optimizing a nonlimiting stage.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Quantizing a mobile model from FP32 to INT8 is usually enough to run it on the smallest microcontrollers.
+
+::: {.answer}
+False. Microcontrollers hold roughly `{python} MobileTinyMemoryGap.ram_gap_str` times less RAM than phones, and some offer only 64 KB of SRAM for all working memory, forcing algorithmic redesign.
+
+*Learning Objective*: Reject the view that TinyML is scaled-down mobile ML.
+:::
+:::
+
+::: {.quiz type="short"}
+Edge hardware amortizes to `{python} TcoPitfallCalc.edge_hw_usd_str` versus `{python} TcoPitfallCalc.cloud_compute_usd_str` of cloud compute, so a team chooses a distributed edge fleet. Evaluate that reasoning.
+
+::: {.answer}
+It compares unmatched costs. In the chapter's scenario, network engineering, maintenance, and reliability work bring the edge fleet to `{python} TcoPitfallCalc.edge_total_usd_str`, while the cloud figure counts compute alone. Compare matched lifecycle costs. Check that you counted fleet operating labor.
+
+*Learning Objective*: Evaluate a deployment choice made on hardware cost alone.
+:::
+:::
+
 ## Summary {#sec-ml-systems-summary-d75c}
 
 The same model demands different engineering on a phone and in a data center because each deployment target offers the model different hardware terms. Those terms form the tier's silicon contract (a compute rate, a memory bandwidth, and an execution overhead), and they set the three terms of the iron law of ML systems ($\Time= \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$). Physical limits determine the contract on each tier. Propagation delay sets a floor on every remote round trip, the power wall caps the compute rate a chip can sustain within its thermal budget, and the memory wall names the widening gap between how fast a processor computes and how fast memory delivers its data. Deployment paradigms are therefore operating regimes shaped by physical constraints rather than product categories.
@@ -5817,80 +6337,4 @@ Placement under a deadline also refines data gravity (principle \ref{pri-data-gr
 
 The decision framework in @sec-ml-systems-decision-framework-241f identifies where an ML system can execute, but the team must use those constraints throughout development. Knowing where a model can run helps little if the team learns it too late, because constraints discovered at launch invalidate months of earlier decisions. @Sec-ml-workflow traces exactly that failure, a deployment memory budget discovered only after five months of work, and shows how such constraints must travel backward to the first design meeting. It introduces the machine learning lifecycle, the iterative engineering process that carries a system from problem definition through deployment, monitoring, and maintenance, and the workflow that carries constraints around it.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SYSTEM PARADIGMS QUIZ
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-chapter questions.
-# │ Goal:    Reproduce the arithmetic in the answer explanations.
-# │ Show:    Timing, power, traffic and utilization at quiz precision.
-# │ How:     Use the same scenarios as the worked examples.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int
-
-class SystemParadigmsQuiz:
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    frequency_factor = 2  # scenario assumption: quiz premise
-    path = LightLatency.path
-    fleet = CloudEdgeTCO
-    drone = DataLocalityInvariant
-    camera = AmdahlCameraCalc
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    power_factor = frequency_factor**3
-    one_way_ms = LightLatency.min_latency_ms / 2
-    resnet_gops = ResnetMobile.m.inference_flops.to("flop").magnitude / 1e9
-    request_exponent = math.log10(fleet.requests_per_day)
-    inference_s = fleet.inference_ms / 1000
-    single_gpu_pct = 100 * fleet.gpu_busy_hours_per_day / HOURS_PER_DAY
-    transmission_s = drone.tx_time.to("s").magnitude
-    accepted_seconds = round(transmission_s)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(request_exponent.is_integer(), "Daily traffic must be a power of ten.")
-    check(fleet.gpu_instances == 4, "The utilization distractor ignores four instances.")
-    check(drone.tx_time > 10 * drone.frame_budget, "Transmission must far exceed the deadline.")
-    check(BatteryTax.runtime_h < HOURS_PER_DAY / 2, "Detector runtime must fall well short of a day.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    round_trip_s_value_str = fmt(path.round_trip.to("s").magnitude, precision=3, commas=False)
-    round_trip_ms_str = fmt_int(LightLatency.min_latency_ms, commas=False)
-    one_way_ms_str = fmt_int(one_way_ms, commas=False)
-    resnet_gops_str = fmt(resnet_gops, precision=1, commas=False)
-    memory_ms_value_str = fmt(ResnetMobile.mobile_memory_ms_display, precision=2, commas=False)
-    compute_ms_value_str = fmt(ResnetMobile.mobile_compute_ms_display, precision=2, commas=False)
-    single_gpu_pct_str = fmt(single_gpu_pct, precision=1, commas=False)
-    transmission_s_value_str = fmt(transmission_s, precision=2, commas=False)
-    runtime_h_str = fmt(BatteryTax.runtime_h, precision=2, commas=False)
-    classifier_ms_str = fmt_int(camera.cam_ml_optimized.to("ms").magnitude, commas=False)
-    isp_ms_str = fmt_int(camera.cam_isp.to("ms").magnitude, commas=False)
-    interval_ms_str = fmt_int(camera.cam_bottleneck_after.to("ms").magnitude, commas=False)
-    post_ms_str = fmt_int(camera.cam_post.to("ms").magnitude, commas=False)
-    peak_tops_str = fmt_int(ResnetMobile.h.compute.peak_flops.to("TOPS").magnitude, commas=False)
-    bandwidth_gb_s_value_str = fmt(ResnetMobile.h.memory.bandwidth.to("GB/s").magnitude, precision=1, commas=False)
-    traffic_mb_str = fmt(ResnetMobile.mobile_traffic_bytes.to("MB").magnitude, precision=1, commas=False)
-    battery_wh_value_str = fmt(BatteryTax.battery_wh.to("Wh").magnitude, precision=1, commas=False)
-    detector_w_str = fmt_int(BatteryTax.power_draw.to("W").magnitude, commas=False)
-    day_hours_str = fmt_int(HOURS_PER_DAY, commas=False)
-    frequency_factor_str = fmt_int(frequency_factor, commas=False)
-    power_factor_str = fmt_int(power_factor, commas=False)
-    distance_tex_str = MarkdownStr(fmt_int(path.distance.to("km").magnitude).replace(",", "{,}"))
-    request_exponent_str = fmt_int(request_exponent, commas=False)
-    inference_s_value_str = fmt(inference_s, precision=2, commas=False)
-    frame_mb_str = fmt(drone.frame_size.to("MB").magnitude, precision=1, commas=False)
-    uplink_mbps_str = fmt_int(drone.net_bw.to("Mbit/s").magnitude, commas=False)
-    accepted_seconds_str = fmt_int(accepted_seconds, commas=False)
-    accepted_decimal_str = MarkdownStr(f"{accepted_seconds:.1f}")
-
-emit_quiz("vol1/02_system_paradigms/system_paradigms_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

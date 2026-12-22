@@ -280,7 +280,7 @@ its source. A rendered-output check also needs HTML from the same revision.
 ```bash
 ./binder/binder check code --scope exec --path books/vol3/10_agent_harness/10_agent_harness.qmd
 ./binder/binder check code --scope lego-dead-code --vol2
-./binder/binder check json books/vol1/01_introduction/introduction_quizzes.json --json
+./binder/binder check json books/datapackage.json --json
 ./binder/binder check code --all-scopes
 ```
 

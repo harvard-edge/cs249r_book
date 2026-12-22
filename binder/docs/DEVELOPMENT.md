@@ -230,7 +230,6 @@ quarto check        # Validate Quarto configuration
 📊 Project Structure:
   QMD files: 45
   Bibliography files: 20
-  Quiz files: 18
 
 🗂️ Git Status:
   Repository is clean
@@ -249,8 +248,7 @@ book/contents/
 ├── core/                    # Main content chapters
 │   ├── introduction/
 │   │   ├── introduction.qmd
-│   │   ├── introduction.bib
-│   │   └── introduction_quizzes.json
+│   │   └── introduction.bib
 │   └── ...
 ├── frontmatter/            # Preface, about, etc.
 ├── backmatter/             # References, appendices
@@ -376,7 +374,6 @@ tools/scripts/
 ├── testing/         # Test and validation scripts
 ├── utilities/       # General utility scripts
 ├── docs/            # Script documentation
-├── quizzes/         # Quiz generation pipeline
 ├── cross_refs/      # Cross-reference management
 ├── quarto_publish/  # Publishing workflows
 └── ai_menu/         # AI menu tools

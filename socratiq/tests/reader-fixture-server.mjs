@@ -32,7 +32,7 @@ createServer(async (request, response) => {
   if (awardChapter || /^\/vol[1-4]\/(progress\/)?$/.test(pathname)) {
     const volume = pathname.split('/')[1];
     const chapter = awardChapter || pathname.endsWith('/progress/');
-    // Mirrors the HTML produced by inject_quizzes.lua and the Quarto callout filter.
+    // Mirrors the HTML produced by quizzes.lua and the Quarto callout filter.
     response.setHeader('Content-Type', 'text/html');
     response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1"><title>Model Serving</title>
@@ -51,7 +51,7 @@ createServer(async (request, response) => {
       <section class="level2" id="sec-inversion"><h2 class="anchored">The Serving Inversion</h2>
       <p>Online serving keeps spare capacity to absorb unexpected bursts of requests.</p>
       <div id="quiz-question-sec-inversion" class="callout callout-quiz-question">
-      <details class="callout-quiz-question fbx-simplebox"><summary><strong>Self-Check: Question</strong></summary><div>
+      <details class="callout-quiz-question fbx-simplebox"><summary><strong>Self-Check</strong></summary><div>
       <ol type="1"><li><div class="quiz-item" data-key="2"><p>What operating target replaces maximum utilization?</p>
       <ol type="a"><li>Largest batch size</li><li>Headroom</li><li>Peak arithmetic rate</li><li>Smallest memory footprint</li></ol>
       <details class="quiz-reveal"><summary>Answer</summary><div class="quiz-reveal-body">

@@ -1,6 +1,5 @@
 ---
 number-offset: [10]
-quiz: hw_acceleration_quizzes.json
 concepts: hw_acceleration_concepts.yml
 engine: jupyter
 notation-local: [\AttentionOutputMatrix, \GemmLeftOperandElement, \GemmOutputElement, \GemmReductionIndex, \GemmRightOperandElement, \GemmTileColumnDimension, \GemmTileInnerDimension, \GemmTileRowDimension, \ImageChannelIndex, \ImageColumnIndex, \ImageRowIndex, \ImageTensorElement, \LeakageCurrent, \LeakagePower, \LoopNestDepth, \LoopOrderCount, \LoopParallelizationChoiceCount, \MatrixMultiplyDestination, \MemoryHierarchyLevelCount, \ParallelLoopCount, \RequiredMemoryBandwidth, \SwitchingActivityFactor, \SystolicArrayDimension, \TargetComputeRate, \TileColumnIndex, \TileRowIndex, \TotalChipPower, \VacuumLightSpeed]
@@ -560,6 +559,71 @@ The chapter builds the machine from the bottom up (@tbl-hw-acceleration-chapter-
 
 The anatomy rests on a prior case, that specialized silicon for tensor math is worth building at all when general-purpose processors can already run the same operations.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ANATOMY OF AN ACCELERATOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Anatomy of an Accelerator".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckAiHardwareAcceleration:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    decode = Scenarios.Gpt2DecodeH100OverServerCpu
+    fraction = decode.fraction
+    path_gain = 20  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    serial = 1 - fraction
+    relative_time = serial + fraction / path_gain
+    speedup = 1 / relative_time
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < speedup < path_gain, "Self-check: The serial portion limits the overall speedup.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    speedup_str = fmt(speedup, precision=1, commas=False)
+    serial_pct_str = fmt_percent(serial, precision=0, commas=False, style='prose')
+    serial_str = fmt(serial, precision=1, commas=False)
+    fraction_str = fmt(fraction, precision=1, commas=False)
+    path_gain_str = fmt_int(round(path_gain), commas=False)
+    path_gain_mult_str = MarkdownStr(fmt_multiple(path_gain, precision=0).replace("×", r"$\times$"))
+    relative_time_str = fmt(relative_time, precision=2, commas=False)
+    ceiling_str = fmt_int(round(decode.ceiling), commas=False)
+    fraction_pct_str = fmt_int(round(fraction * 100))
+    overall_speedup_math = fmt_math(rf"1/({serial_str} + {fraction_str}/{path_gain_str}) = 1/{relative_time_str} \approx {speedup_str}")
+    speedup_ceiling_math = fmt_math(rf"1/{serial_str} = {ceiling_str}\times")
+```
+
+::: {.quiz type="mcq" answer="B"}
+In the accelerator anatomy, what job do the on-chip memory tiers and the wide HBM path serve?
+
+a. Linking the accelerator to its host processor
+b. Keeping the arithmetic units supplied with operands
+c. Approximating transcendental functions such as exponentials
+d. Executing element-wise arithmetic on vector units
+
+::: {.answer}
+The arithmetic units are the easy part; the memory tiers stage operands near them so they do not stall. Linking to the host processor is the host interface's job, not the memory tiers'.
+
+*Learning Objective*: Explain why operand supply is the purpose of an accelerator's memory tiers.
+:::
+:::
+
+::: {.quiz type="fill"}
+Under Amdahl's law, an upgrade speeds `{python} SelfCheckAiHardwareAcceleration.fraction_pct_str` percent of baseline time by `{python} SelfCheckAiHardwareAcceleration.path_gain_mult_str`, while data loading, the other `{python} SelfCheckAiHardwareAcceleration.serial_pct_str`, is unchanged. End-to-end speedup is about ____$\times$.
+
+::: {.answer}
+`{python} SelfCheckAiHardwareAcceleration.speedup_str`\. `{python} SelfCheckAiHardwareAcceleration.overall_speedup_math`; the unchanged `{python} SelfCheckAiHardwareAcceleration.serial_pct_str` alone caps speedup at `{python} SelfCheckAiHardwareAcceleration.speedup_ceiling_math`, however fast the path.
+
+*Learning Objective*: Calculate end-to-end speedup from an accelerated fraction and path gain.
+:::
+:::
+
 ## Hardware Specialization {#sec-hardware-acceleration-evolution-hardware-specialization-fdb7}
 
 General-purpose processors dedicate substantial silicon area and power to instruction fetch, branch prediction, out-of-order scheduling, and cache coherence, machinery built for arbitrary control flow that yields poor arithmetic density on regular, dense linear algebra. When Google deployed its first Tensor Processing Unit (TPU v1) into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away that general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control hardware with dense arithmetic arrays and software-managed data movement.
@@ -576,7 +640,8 @@ General-purpose processors dedicate substantial silicon area and power to instru
 # │ How:     Read the hardware and training registries and the cited trend.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Literature
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+from mlsysim.core.units import MiB
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_memory_capacity, fmt_word
 
 class AcceleratorHistory:
     """Identify the hardware behind the historical examples."""
@@ -609,6 +674,7 @@ class AcceleratorHistory:
     later_doubling_months_str = fmt_int(later_doubling_months)
     array_math = fmt_math(rf"{dim}{{\times}}{dim}")
     array_open_math = fmt_math(rf"{dim} \times {dim}")
+    unified_buffer_str = fmt_memory_capacity(tpu.memory.sram_capacity, unit=MiB, precision=0)
 ```
 
 ::: {#exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock .callout-example title="The TPU v1 vs. K80 efficiency gap"}
@@ -1017,7 +1083,7 @@ Packing thousands of multiply-accumulate units onto a die buys nothing if those 
 
 Neural-network kernels make this integration bottleneck tractable because their arithmetic, dataflow, and numerical requirements reinforce one another. Large matrix multiplications and convolutions expose abundant data parallelism that dense processing-element arrays can execute concurrently. Because static or compiled tensor graphs move those operands along predictable paths, compilers can tile and stage transfers into local scratchpads[^fn-scratchpad-sram-memory] instead of relying exclusively on hardware-managed caches. Those staged operands also tolerate reduced precision\index{Quantization!reduced precision tolerance}, allowing supported 8-bit or 4-bit paths to pack more values into each scratchpad and multiply them more densely [@dally2021; @dally2023]. Workloads dominated by dynamic control flow, large embedding tables, small tensors, variable shapes, or strict precision requirements break these assumptions and remain bound by memory latency and irregular access.
 
-[^fn-scratchpad-sram-memory]: **Scratchpad memory**\index{Scratchpad memory!ML advantage}: When a compiler can determine a tensor kernel's access pattern, it can explicitly stage tiles in fast, software-controlled local memory. This avoids some tag, replacement, and coherence machinery, but transfers, synchronization, banking, and capacity must be scheduled correctly. Scratchpads complement rather than universally replace caches because irregular or shared data may still benefit from hardware management. Google's TPU v1, for example, used a 24 MB software-managed Unified Buffer for intermediate activations, while weights and instructions used other paths [@jouppi2017].
+[^fn-scratchpad-sram-memory]: **Scratchpad memory**\index{Scratchpad memory!ML advantage}: When a compiler can determine a tensor kernel's access pattern, it can explicitly stage tiles in fast, software-controlled local memory. This avoids some tag, replacement, and coherence machinery, but transfers, synchronization, banking, and capacity must be scheduled correctly. Scratchpads complement rather than universally replace caches because irregular or shared data may still benefit from hardware management. Google's TPU v1, for example, used a `{python} AcceleratorHistory.unified_buffer_str` software-managed Unified Buffer for intermediate activations, while weights and instructions used other paths [@jouppi2017].
 
 ```{python}
 #| echo: false
@@ -1063,6 +1129,72 @@ Because off-chip DRAM transfers\index{DRAM!energy cost} carry that `{python} Ene
 [^fn-hbm-bandwidth-cost]: **HBM**\index{HBM!bandwidth-cost trade-off}: The A100 and H100 generations provide `{python} HbmVsGddr.hbm_bw_range_str` of device-memory bandwidth through stacked memory and wide interfaces, compared with `{python} HbmVsGddr.gddr6x_bw_str` for the GDDR6X reference used here [@NVIDIA2020; @choquette2023]. Raising the bandwidth ceiling can move some kernels toward the compute-bound side of the roofline, but only if their access pattern and arithmetic intensity can use it. HBM also increases packaging and system cost, so its value depends on the workload's bandwidth demand.
 
 The specialization evident in processing elements, vector pipelines, and tiered scratchpads reflects the computational profile of neural networks, which repeatedly invoke a compact set of linear-algebraic and element-wise primitives. Within the D·A·M framework, an algorithmic change produces a wall-clock speedup only when its computational structure and memory access pattern map onto these primitives; one that cuts theoretical operations without aligning with the hardware's data paths leaves compute units starved. Designing or targeting specialized silicon therefore begins with the mathematical primitives those units are built to retire, starting from the multiply-accumulate that carries nearly all of ResNet-50's arithmetic.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HARDWARE SPECIALIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hardware Specialization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckEvolutionHardwareSpecialization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    energy = EnergyGapAnchor
+    node = Hardware.Tech.Op.FlopFp32.process_node
+    accept_min = 70  # scenario assumption: quiz premise
+    accept_max = 75  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    multiply_pj = energy.fp32_mul.to("pJ/flop").magnitude
+    dram_step = energy.dram_access.to("pJ").magnitude + multiply_pj
+    sram_step = energy.sram_read.to("pJ").magnitude + multiply_pj
+    step_ratio = dram_step / sram_step
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(accept_min <= step_ratio <= accept_max and step_ratio < energy.dram_vs_sram, "The multiply narrows the gap into the accepted range.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    node_nm_value_str = fmt_int(node.to("nm").magnitude)
+    accept_min_str = fmt_int(accept_min)
+    accept_max_str = fmt_int(accept_max)
+    step_ratio_str = fmt_int(round(step_ratio), commas=False)
+    dram_step_str = fmt(dram_step, precision=1, commas=False)
+    sram_step_str = fmt(sram_step, precision=1, commas=False)
+    int8_bits_str = fmt_int(round(BYTES_INT8.to("bit").magnitude), commas=False)
+    read_step_ratio_math = fmt_math(
+        rf"({EnergyGapAnchor.dram_read_str} + {EnergyGapAnchor.multiply_str})/({EnergyGapAnchor.sram_read_str} + {EnergyGapAnchor.multiply_str}) = {dram_step_str}/{sram_step_str} \approx {step_ratio_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+On Google's inference workloads, TPU v1 delivered 30 to 80$\times$ better performance per watt than contemporary CPUs and GPUs. What mainly produced that gain?
+
+a. Out-of-order scheduling extracted more parallelism per core
+b. Hardware caches replaced the software-managed on-chip buffers
+c. Wider FP32 multipliers raised the precision of arithmetic
+d. Control logic gave way to a dense matrix array
+
+::: {.answer}
+TPU v1 dropped general-purpose control machinery for a `{python} AcceleratorHistory.array_math` `{python} SelfCheckEvolutionHardwareSpecialization.int8_bits_str`-bit systolic array with software-managed buffers. Out-of-order scheduling belongs to the control machinery it removed, so it cannot explain the gain.
+
+*Learning Objective*: Explain how trading control logic for arithmetic raised TPU efficiency.
+:::
+:::
+
+::: {.quiz type="fill"}
+At `{python} SelfCheckEvolutionHardwareSpecialization.node_nm_value_str` nm, each step is one operand read plus one FP32 multiply (`{python} EnergyGapAnchor.fp32_mul_pj_str`). Serving that read from SRAM (`{python} EnergyGapAnchor.sram_read_str` pJ) instead of DRAM (`{python} EnergyGapAnchor.dram_pj_str`) cuts the step's energy by about ____$\times$.
+
+::: {.answer}
+`{python} SelfCheckEvolutionHardwareSpecialization.step_ratio_str`\. `{python} SelfCheckEvolutionHardwareSpecialization.read_step_ratio_math`; accept `{python} SelfCheckEvolutionHardwareSpecialization.accept_min_str` to `{python} SelfCheckEvolutionHardwareSpecialization.accept_max_str`. It is below the `{python} EnergyGapAnchor.sram_multiple_str` read-only gap because the multiply's energy remains.
+
+*Learning Objective*: Calculate the energy saved by reading operands from SRAM, not DRAM.
+:::
+:::
 
 ## Compute Primitives {#sec-hardware-acceleration-ai-compute-primitives-2c99}
 
@@ -1417,6 +1549,31 @@ check(Datasets.ImageNet.num_classes == 1000, "The prose and quiz describe a thou
 The two lighthouses use this path differently. ResNet-50 barely touches it because its only activation is ReLU, a simple comparison. At inference its BatchNorm layers use frozen statistics, so a compiler can fold them into the weights of the preceding convolution (@sec-model-compression-operator-fusion-ac1d), leaving no reciprocal square root to run per image. The only exponentials are the thousand in the final softmax, one per ImageNet class. GPT-2 XL leans on it at every step, because each attention head applies softmax across the whole context and each feed-forward block applies GELU, so its special-function work grows with sequence length while ResNet-50's stays fixed.
 
 Vector operations, matrix operations, and special-function paths establish the foundational arithmetic primitives of ML accelerators, but functional units alone do not dictate sustained throughput. These primitives govern *what* the silicon computes; the execution model and memory hierarchy govern *how* data feeds the datapath. A matrix unit rated for hundreds of teraFLOP/s will idle if memory bandwidth cannot sustain operand delivery, if tile dimensions mismatch register blocking, or if thread synchronization serializes execution. Peak assumes operands are always ready; the execution model decides how much of it a real workload achieves.
+
+::: {.quiz type="mcq" answer="A"}
+During training, computing batch normalization's per-feature mean and variance follows which execution pattern?
+
+a. A reduction that merges partial results across elements
+b. Independent per-element work across vector lanes
+c. A dense matrix multiply on the matrix unit
+d. A transcendental approximation on the special-function unit
+
+::: {.answer}
+Each statistic combines many elements, so partial results must merge before normalization can begin, which suits reduction trees. Only the later reciprocal square root typically uses a special-function instruction; the mean and variance are averages.
+
+*Learning Objective*: Classify a layer's operations by their execution dependency pattern.
+:::
+:::
+
+::: {.quiz type="short"}
+At inference, ResNet-50 runs few special-function operations per image, while GPT-2 XL needs more as its context grows. Explain the difference.
+
+::: {.answer}
+ResNet-50 uses ReLU, a simple compare, and folds frozen BatchNorm into its convolution weights, leaving about a thousand softmax exponentials. GPT-2 XL applies softmax across the whole context in every attention head. Check that you tied exponentials to context length.
+
+*Learning Objective*: Explain why special-function demand differs between ResNet-50 and GPT-2 XL.
+:::
+:::
 
 ## Compute Units {#sec-hardware-acceleration-compute-units-execution-models-f406}
 
@@ -1894,7 +2051,7 @@ class SystolicOpsCalc:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     a100_sms = Hardware.Cloud.A100.compute.sm_count
     tpuv4 = Hardware.Cloud.TPUv4  # each matrix unit is a 128 x 128 systolic array
-    tpu_v4_cores_per_chip = 2  # Google Cloud TPU v4 documentation, TensorCores per chip
+    tpu_v4_cores_per_chip = tpuv4.compute.core_count
     systolic_dim_value = tpuv4.compute.systolic_array_dim
     tpuv4_bw = tpuv4.memory.bandwidth
 
@@ -2501,6 +2658,31 @@ class ResnetArithmeticFloor:
 ```
 
 Dividing a model's total operation count by peak arithmetic throughput produces an idealized lower bound on execution time, not a realistic inference latency. On the H100's INT8 tensor path, dividing ResNet-50's `{python} ResnetArithmeticFloor.resnet_gflop_str` per inference by the `{python} ResnetArithmeticFloor.h100_int8_tops_str` peak yields a floor of about `{python} ResnetArithmeticFloor.floor_int8_us_str`, against `{python} ResnetArithmeticFloor.floor_fp16_us_str` at the FP16 peak. Real single-image ResNet-50 inference takes far longer than either floor. Part of that gap is kernel launch, synchronization, and host overhead that no roofline captures; part is memory traffic in low-intensity layers, because bandwidth has improved more slowly than tensor arithmetic throughput. That imbalance decides whether the advertised INT8 peak delivers high sustained utilization or sits largely idle on a given workload [@horowitz2014; @gholami2024].
+
+::: {.quiz type="tf"}
+True or False: When threads in one warp take different sides of an if-else, SIMT hardware runs both paths at once at full lane utilization.
+
+::: {.answer}
+False. A warp issues one instruction in lockstep, so divergent paths run one after another with inactive lanes masked off, which lowers useful lane utilization.
+
+*Learning Objective*: Identify the execution cost of warp divergence under SIMT.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A model stores weights in INT8, but its kernel converts them to FP16 before a dense FP16 matrix multiply. What does the INT8 storage buy?
+
+a. Smaller weight traffic at the INT8 arithmetic rate
+b. Half the multiplies, since zero weights are skipped
+c. Smaller multipliers that pack more units per area
+d. Smaller weight traffic at the FP16 arithmetic rate
+
+::: {.answer}
+Narrow storage shrinks weight traffic, but faster arithmetic needs a kernel that runs on the INT8 datapath. This kernel unpacks to FP16, so it never reaches the INT8 rate.
+
+*Learning Objective*: Distinguish storage savings from datapath speedups for reduced precision.
+:::
+:::
 
 ## Memory Systems {#sec-hardware-acceleration-ai-memory-systems-0057}
 
@@ -3333,6 +3515,63 @@ Transformers such as GPT-2 stress both capacity and bandwidth, differently in ea
 Two other lighthouses stress memory in other ways. DLRM's sparse embedding lookups stress random-access bandwidth rather than dense compute, and MobileNetV2's depthwise convolutions trade arithmetic intensity for a smaller parameter footprint, so on an H100 both reappear as memory-bound rows in the roofline operations table (@tbl-roofline-operations); on the phone NPU it was built for, MobileNetV2 is compute bound (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb). Accelerators answer these divergent demands with the tiered hierarchy\index{Accelerator!design, workload-specific memory}. On-chip SRAM captures high-reuse activations and tiled matrix blocks at tens of terabytes per second, HBM stages large weight tensors and sequence state, and NVLink-class links carry tensors between accelerators when a model exceeds one device, avoiding the narrower host PCIe bus. @Sec-hardware-acceleration-applying-mapping-strategies-neural-networks-3110 later pairs each family's memory profile with the mapping that answers it.
 
 A reference off-chip DRAM access costs far more energy per event than arithmetic (@fig-energy-hierarchy), so reducing repeated external accesses improves efficiency. Deciding whether a given kernel is limited by compute throughput or by memory bandwidth, however, requires an analytical boundary. The Roofline Model supplies that boundary by comparing operational intensity against hardware performance limits, so that optimization effort targets the resource that actually limits performance.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MEMORY SYSTEMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Memory Systems".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckAiMemorySystems:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    h100 = Hardware.Cloud.H100
+    int8_map = Scenarios.ResNet50Stage2MapInt8ReadOnce.tensor_bytes
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fp16_map = int8_map * BYTES_FP16 / BYTES_INT8
+    shared = h100.memory.shared_memory_per_sm
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        int8_map < shared < fp16_map < h100.memory.l2_cache < h100.memory.capacity,
+        "Only the smaller activation fits in shared memory, and either fits in L2 and HBM.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    shared_kib_str = fmt_int(round(shared.to("KiB").magnitude), commas=False)
+    l2_mib_str = fmt_int(round(h100.memory.l2_cache.to("MiB").magnitude), commas=False)
+    int8_kb_str = fmt_int(round(int8_map.to("KB").magnitude), commas=False)
+    fp16_kb_str = fmt_int(round(fp16_map.to("KB").magnitude), commas=False)
+```
+
+::: {.quiz type="mcq" answer="A"}
+An H100 SM has `{python} SelfCheckAiMemorySystems.shared_kib_str` KB of shared memory, and the chip has `{python} SelfCheckAiMemorySystems.l2_mib_str` MB of L2. Which tier holds a `{python} SelfCheckAiMemorySystems.int8_kb_str` KB INT8 activation map but not its `{python} SelfCheckAiMemorySystems.fp16_kb_str` KB FP16 version?
+
+a. One SM's shared memory
+b. Off-chip HBM
+c. The shared L2 cache
+d. Neither on-chip tier
+
+::: {.answer}
+`{python} SelfCheckAiMemorySystems.int8_kb_str` KB fits under `{python} SelfCheckAiMemorySystems.shared_kib_str` KB but `{python} SelfCheckAiMemorySystems.fp16_kb_str` KB does not, so INT8 changes which tier can stage the whole map. L2 and HBM hold either version, so precision does not change their role.
+
+*Learning Objective*: Determine which memory tier can hold a tensor at a given precision.
+:::
+:::
+
+::: {.quiz type="short"}
+An embedding-lookup kernel shows long memory stalls while HBM traffic stays well below its bandwidth ceiling. Explain why more bandwidth would not help.
+
+::: {.answer}
+Each lookup fetches an index before it knows the payload address, so dependent requests limit how many are in flight and bandwidth sits unused. More independent requests in flight help instead. Check that you named the dependency, not capacity.
+
+*Learning Objective*: Diagnose a latency-bound irregular-access kernel from stall and traffic evidence.
+:::
+:::
 
 ## Performance Bounds {#sec-hardware-acceleration-roofline-model-42ff}
 
@@ -5026,6 +5265,80 @@ The first half of the chapter has assembled the accelerator and its two ceilings
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PERFORMANCE BOUNDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Performance Bounds".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckRooflineModel:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    h100 = Hardware.Cloud.H100
+    a100 = Hardware.Cloud.A100
+    crossing = ResNet50Int8Crossing
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    int8_ridge = round(crossing.r8)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(crossing.ridge_ratio, 2, rel_tol=1e-3), "Self-check: INT8 doubles the arithmetic ceiling at fixed bandwidth.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    int8_ridge_str = fmt_int(int8_ridge, commas=False)
+    a100_peak_str = fmt_int(round(a100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
+    a100_bw_str = fmt(a100.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
+    h100_peak_str = fmt_int(round(h100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
+    h100_bw_str = fmt(h100.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
+    ampere_ridge_point_math = fmt_math(rf"{a100_peak_str}/{a100_bw_str} \approx {RooflineGap.a100_ridge_value_str}")
+    hopper_ridge_point_math = fmt_math(rf"{h100_peak_str}/{h100_bw_str} \approx {RooflineGap.h100_ridge_value_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A kernel sits on the bandwidth slope of the H100 roofline. Which change can raise its attainable throughput?
+
+a. Doubling the accelerator's peak tensor arithmetic rate
+b. Tuning thread-block occupancy on Tensor Cores
+c. Raising the clock frequency of the matrix units
+d. Fusing with neighbors to cut HBM traffic
+
+::: {.answer}
+On the slope, attainable rate is bandwidth times arithmetic intensity, so on a given chip only fewer bytes per operation raise it. A higher compute peak lifts the flat roof, which this kernel never reaches.
+
+*Learning Objective*: Choose the optimization that raises a bandwidth-bound kernel's ceiling.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A kernel at `{python} RooflineGap.legacy_ai_str` FLOP/byte runs unchanged on an A100 (`{python} RooflineGap.a100_fp16_tflop_per_s_str`, `{python} RooflineGap.a100_bw_tb_per_s_str`) and an H100 (`{python} RooflineGap.h100_fp16_tflop_per_s_str`, `{python} RooflineGap.h100_bw_tb_per_s_str`). Which ceiling binds on each?
+
+a. Compute on both devices
+b. Bandwidth on both devices
+c. Bandwidth on the A100, compute on the H100
+d. Compute on the A100, bandwidth on the H100
+
+::: {.answer}
+Ridge points are `{python} SelfCheckRooflineModel.ampere_ridge_point_math` and `{python} SelfCheckRooflineModel.hopper_ridge_point_math` FLOP/byte, and `{python} RooflineGap.legacy_ai_str` lies between them. The reversed pairing assumes the newer chip has the lower ridge, but its compute grew faster than its bandwidth.
+
+*Learning Objective*: Calculate ridge points to classify one kernel on two accelerators.
+:::
+:::
+
+::: {.quiz type="short"}
+ResNet-50's stage-3 convolution moves about `{python} ResNet50Int8Crossing.s3_activation_mb_str` of activations and `{python} ResNet50Int8Crossing.s3_weight_mb_str` of weights at FP16. Explain why INT8 weights alone leave it below the INT8 ridge.
+
+::: {.answer}
+INT8 doubles the arithmetic ceiling but not bandwidth, raising the ridge from `{python} RooflineGap.h100_ridge_value_str` to `{python} SelfCheckRooflineModel.int8_ridge_str` FLOP/byte. Halving the small weight bytes barely shrinks total traffic, so intensity rises only to `{python} ResNet50Int8Crossing.s3_mixed_str`. Check that you compared activation and weight bytes.
+
+*Learning Objective*: Analyze why a layer falls below the ridge after quantization.
+:::
+:::
+
 ## Hardware Mapping {#sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9}
 
 Consider one of ResNet-50's `{python} Conv2dAnalysisCalc.kernel_math` convolutions running on an accelerator tile. The mathematical operation is fixed, but the execution plan is not. One schedule can keep a filter in local registers while many output pixels stream past it; another can advance pixel by pixel and reload the same filter values repeatedly from a slower memory tier. Both schedules compute the same tensor. Only one turns the reuse in the convolution into real bandwidth savings.
@@ -5798,6 +6111,88 @@ Hybrid mapping addresses this heterogeneity by allowing the accelerator to switc
 
 TPU-style systolic arrays, NVIDIA GPUs, and tile-based accelerator designs expose different combinations of local memory, tensor layouts, fusion, and scheduling controls. Compilers and runtimes can therefore choose layer-specific strategies rather than one global dataflow for the whole model [@jouppi2023; @NVIDIA2020; @chen2018tvm].
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HARDWARE MAPPING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hardware Mapping".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckHardwareMappingFundamentals:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    columns = 136  # scenario assumption: quiz premise
+    tile_width = 128  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    tiles = math.ceil(columns / tile_width)
+    capacity = tiles * tile_width
+    idle = capacity - columns
+    utilization = 100 * columns / capacity
+    last_tile_utilization = 100 * (tile_width - idle) / tile_width
+    last_tile_idle = 100 * idle / tile_width
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(tiles == 2 and utilization > 50, "The fringe needs two tiles and leaves a minority of columns idle.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tiles_str = fmt_word(tiles)
+    columns_str = fmt_int(round(columns), commas=False)
+    tile_width_str = fmt_int(round(tile_width), commas=False)
+    capacity_str = fmt_int(round(capacity), commas=False)
+    utilization_str = fmt_int(round(utilization), commas=False)
+    last_tile_utilization_str = fmt_int(round(last_tile_utilization), commas=False)
+    last_tile_idle_str = fmt_int(round(last_tile_idle), commas=False)
+    idle_pct_str = fmt_int(round(100 - utilization), commas=False)
+    idle_str = fmt_int(round(idle), commas=False)
+    tile_utilization_math = fmt_math(rf"{columns_str}/{capacity_str} \approx {utilization_str}")
+    tile_idle_fraction_math = fmt_math(rf"{idle_str}/{capacity_str}")
+```
+
+::: {.quiz type="mcq" answer="C"}
+A compiler picks weight stationary for one operator and output stationary for the next. What makes the switch worthwhile?
+
+a. Exhaustive search over loop orders is intractable
+b. Weight stationary is the canonical TPU dataflow
+c. The operators' shapes favor different reused operands
+d. Both loop orders compute the same output tensor
+
+::: {.answer}
+The operand worth holding has the most reuse for the storage it occupies, which depends on layer dimensions and batch size. Identical outputs make switching legal, not worthwhile.
+
+*Learning Objective*: Explain why compilers choose a stationary dataflow per layer.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A layer's output dimension is `{python} SelfCheckHardwareMappingFundamentals.columns_str` on a `{python} SelfCheckHardwareMappingFundamentals.tile_width_str`-wide systolic array, with other dimensions aligned. About what utilization does that axis achieve?
+
+a. About `{python} SelfCheckHardwareMappingFundamentals.last_tile_utilization_str` percent
+b. About `{python} SelfCheckHardwareMappingFundamentals.idle_pct_str` percent
+c. About `{python} SelfCheckHardwareMappingFundamentals.utilization_str` percent
+d. About `{python} SelfCheckHardwareMappingFundamentals.last_tile_idle_str` percent
+
+::: {.answer}
+`{python} SelfCheckHardwareMappingFundamentals.columns_str` columns need `{python} SelfCheckHardwareMappingFundamentals.tiles_str` `{python} SelfCheckHardwareMappingFundamentals.tile_width_str`-wide tiles, so utilization is `{python} SelfCheckHardwareMappingFundamentals.tile_utilization_math` percent. The `{python} SelfCheckHardwareMappingFundamentals.idle_pct_str` percent choice is the idle share, `{python} SelfCheckHardwareMappingFundamentals.tile_idle_fraction_math`, not the useful share.
+
+*Learning Objective*: Calculate the fringe penalty when a dimension misses the tile size.
+:::
+:::
+
+::: {.quiz type="short"}
+A compiler fuses many elementwise operators into one kernel, yet the fused kernel runs slower than the separate ones. Explain the likely cause.
+
+::: {.answer}
+Every value a later operator still needs holds a register, so a large fused kernel can raise registers per thread. Excess registers spill to device-memory-backed local memory or cut occupancy below what hides memory latency, giving back the saved time. Check that you linked registers to spills or occupancy.
+
+*Learning Objective*: Analyze how register pressure limits the benefit of kernel fusion.
+:::
+:::
+
 ## Compilers and Runtimes {#sec-hardware-acceleration-compiler-support-172e}
 
 The roofline gives each ResNet-50 layer a ceiling, and hardware mapping showed which schedules can approach it, but neither reaches the silicon by itself. Every layer needs a tiling, a stationary operand, a tensor layout, a precision for the activations it reads and writes, and a fusion boundary. The resulting plan must then run on a device whose input shapes, free memory, and clock rate change while it serves. Across a whole model these choices number in the thousands, which is why compilers and runtimes, not engineers, make them. Graph capture and dispatch overhead, which decide how a model reaches a compiler, belong to @sec-ml-frameworks, and the choice of a deployment runtime for a service belongs to @sec-model-serving-inference-runtime-selection-5eef. What remains here is lowering, the path from a captured graph to the accelerator's units, and the runtime that executes the result.
@@ -5985,7 +6380,7 @@ class RuntimeProductionTdp:
     """A100 SXM maximum Thermal Design Power for form-factor comparison."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    a100_pcie_80gb_tdp_w = 300  # NVIDIA A100 specifications, PCIe 80 GB maximum TDP
+    a100_pcie_80gb_tdp_w = Hardware.Cloud.A100_PCIe.tdp.to(watt).magnitude
     # The SXM output reads Hardware.Cloud.A100.tdp directly.
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -6037,6 +6432,63 @@ The discriminating evidence is the timeline together with traffic and stall obse
 
 Compilation and runtime dispatch push execution toward a single accelerator's ceiling by lowering layers into fused, layout-aligned kernels, planning buffer lifetimes, and keeping hardware queues fed. Even an ideal software stack, however, stops at the physical boundary of one device.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COMPILERS AND RUNTIMES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Compilers and Runtimes".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckCompilerSupport:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    crossing = ResNet50Int8Crossing
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    kernel = round(crossing.stage3.kernel)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(crossing.ridge_ratio, 2, rel_tol=1e-3), "Self-check: The doubled ceiling assumes twice the FP16 arithmetic rate.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    kernel_str = fmt_int(kernel, commas=False)
+    convolution_kernel_shape_math = fmt_math(rf"{kernel_str}{{\times}}{kernel_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+A compiled FP16 ResNet-50 engine takes `{python} CompilerSpeedupCalc.optimized_inference_ms_str` per image at batch one, against an arithmetic floor near `{python} ResnetArithmeticFloor.floor_fp16_us_str`. Why does INT8 barely change that latency?
+
+a. Launch and host overhead dominate the pass
+b. INT8 doubles the H100's tensor arithmetic ceiling
+c. Its `{python} SelfCheckCompilerSupport.convolution_kernel_shape_math` convolutions sit near the FP16 ridge
+d. INT8 halves weight bytes but not activation bytes
+
+::: {.answer}
+Halving a few microseconds of arithmetic barely moves a `{python} CompilerSpeedupCalc.optimized_inference_ms_str` pass dominated by kernel launches. A doubled arithmetic ceiling helps only when arithmetic sets the time, which it does not at batch one.
+
+*Learning Objective*: Explain why batch-one latency sits on the overhead floor.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+In a static memory plan, tensor A lives from operation 1 to 3, B from 2 to 5, and C from 4 to 6. Which pair can share one buffer?
+
+a. A and B
+b. A and C
+c. B and C
+d. No pair, since all three overlap
+
+::: {.answer}
+A's last use at operation 3 ends before C is produced at 4, so their liveness intervals are disjoint. B overlaps A during operations 2 to 3 and C during 4 to 5.
+
+*Learning Objective*: Apply liveness intervals to decide which tensors can share memory.
+:::
+:::
+
 ## Beyond One Accelerator {#sec-hardware-acceleration-multichip-scaling-c649}
 
 A single accelerator holds the chapter's ResNet-50 workload and GPT-2 XL decoding comfortably in on-package memory, but larger workloads outgrow one device either because their arithmetic would take too long on it or because their weights and runtime state do not fit in its HBM. Multi-chip scaling\index{Multi-chip scaling!beyond single accelerator} still depends on an efficient per-device dataflow, since each accelerator must feed its own execution units, but communication adds further boundaries to the memory hierarchy. Moving data through on-chip storage, HBM, an intra-node link, and a network fabric generally lowers bandwidth and raises latency and energy at each step, so scaling is not merely a question of adding chips.
@@ -6046,6 +6498,47 @@ Each step outward moves the communication boundary and changes the dominant trad
 At the node, a multi-accelerator server joins several chips, each with its own memory, through board- or server-level interconnects such as NVLink. A workload then splits through data parallelism\index{Data parallelism!multi-accelerator scaling} (each accelerator processes different batches) or model parallelism\index{Model parallelism!multi-accelerator scaling} (different accelerators hold different layers, or individual matrix multiplications are sliced across devices). When a model's weights and runtime state exceed one device's HBM, that split becomes a placement requirement rather than a speed choice. How training uses the accelerators of one machine, including how they synchronize gradients, is developed in @sec-model-training-singlenode-multigpu-training-c87f. Within a server, the engineering test compares the computation or device-memory capacity that partitioning saves with the communication it exposes, accounting for overlap and the actual directional link bandwidth. Splitting a layer's matrix multiplication across two accelerators, for example, halves each device's arithmetic but pays off only if exchanging the partial results over the link takes less time than the arithmetic it removed.
 
 Beyond the node, the network interface card\index{Network interface card!node interconnect} links each machine to the others over Ethernet or InfiniBand\index{InfiniBand!node-to-node link}. It is the narrowest, highest-latency step of the bandwidth taper measured in @sec-hardware-acceleration-nodelevel-interconnect-topology-b45b, and traffic that must cross it leaves single-node reasoning behind. Work that spans several machines lies beyond this book's one-machine scope. Scaling out across identical data-center accelerators is one way a system combines multiple engines; at the opposite end of the power spectrum, mobile and embedded systems integrate several *different* engines onto a single silicon die.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: BEYOND ONE ACCELERATOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Beyond One Accelerator".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckMultichipScaling:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    saved_ms = 2  # scenario assumption: quiz premise
+    exchange_ms = 3  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    net_ms = saved_ms - exchange_ms
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(net_ms < 0, "Exposed exchange makes partitioning slower.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    slowdown_ms_value_str = fmt_int(round(-net_ms), commas=False)
+    saved_ms_value_str = fmt_int(round(saved_ms), commas=False)
+    exchange_ms_value_str = fmt_int(round(exchange_ms), commas=False)
+    net_ms_str = fmt_int(round(net_ms), commas=False)
+    net_time_saved_math = fmt_math(rf"{saved_ms_value_str} - {exchange_ms_value_str} = {net_ms_str}")
+```
+
+::: {.quiz type="short"}
+Splitting a layer's matrix multiply across two accelerators would save `{python} SelfCheckMultichipScaling.saved_ms_value_str` ms of arithmetic but expose `{python} SelfCheckMultichipScaling.exchange_ms_value_str` ms of partial-result exchange over NVLink. Predict the outcome.
+
+::: {.answer}
+The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` ms slower, since `{python} SelfCheckMultichipScaling.net_time_saved_math` ms. Partitioning pays only when the saved compute exceeds the communication left exposed after overlap. Check that you compared saved time with exposed time.
+
+*Learning Objective*: Predict whether partitioning a layer pays after exposed communication.
+:::
+:::
 
 ## Heterogeneous SoC Design {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
 
@@ -6112,6 +6605,45 @@ Shared memory also requires explicit cache management. The CPU holds recently wr
 Runtimes navigate this scheduling complexity using ahead-of-time compilation, empirical profile databases, and dynamic dispatch heuristics. Device telemetry (monitoring frame completion times, core temperatures, and battery drain) informs runtime decisions to throttle clock frequencies or swap execution delegates. However, dynamic adaptation cannot replace deterministic graph lowering for latency-sensitive applications; deployment requires validating the compiled, lowered partition on physical target silicon under worst-case thermal and memory contention.
 
 On an SoC, speed comes from keeping work and data on the right engine, not from how many engines the chip has. In the D·A·M taxonomy, an SoC represents a composite Machine layer whose components have different memory hierarchies, arithmetic strengths, and thermal envelopes. The iron law's data term and the energy cost of moving operands (principle \ref{pri-energy-movement}) together make data movement the governor of both runtime and energy. When software coordination fails to maintain tensor locality or induces frequent cross-engine fallbacks, energy dissipation is dominated by interconnect and DRAM traffic rather than arithmetic. Maximizing performance on heterogeneous SoCs requires minimizing data movement across domain boundaries while matching each algorithmic operation to the specialized datapath architected to accelerate it.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HETEROGENEOUS SOC DESIGN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Heterogeneous SoC Design".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckHeterogeneousSocAi:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    clock_fraction = 0.5  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    clock_ratio = 1 / clock_fraction
+    power_ratio = clock_ratio**3
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(clock_ratio == 2 and power_ratio > clock_ratio, "Halving frequency cuts power faster than throughput.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    clock_ratio_str = fmt_int(round(clock_ratio), commas=False)
+    power_ratio_str = fmt_int(round(power_ratio), commas=False)
+    clock_power_ratio_math = fmt_math(rf"{clock_ratio_str}^3 = {power_ratio_str}")
+```
+
+::: {.quiz type="fill"}
+Under the cubic approximation, halving an NPU's clock frequency cuts its dynamic power by a factor of about ____ while throughput only halves.
+
+::: {.answer}
+`{python} SelfCheckHeterogeneousSocAi.power_ratio_str`\. Voltage falls roughly with frequency, so dynamic power scales as frequency cubed: `{python} SelfCheckHeterogeneousSocAi.clock_power_ratio_math`. Power falls faster than throughput.
+
+*Learning Objective*: Calculate the dynamic power change from a DVFS frequency step.
+:::
+:::
 
 ## Choosing an Accelerator {#sec-hardware-acceleration-choosing-accelerator-6b2d}
 
@@ -6303,6 +6835,62 @@ class CarbonRoiCalc:
 :::
 
 Energy per request completes the selection rule that the lighthouse table began. Hardware selection is not determined by peak speed alone. Energy per useful result and total cost of ownership belong beside latency, throughput, and memory capacity, and each is measured against the resource the workload actually exhausts.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CHOOSING AN ACCELERATOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Choosing an Accelerator".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckChoosingAccelerator:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    power_a = 400  # scenario assumption: quiz premise
+    rate_a = 200  # scenario assumption: quiz premise
+    power_b = 150  # scenario assumption: quiz premise
+    rate_b = 50  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    joules_a = power_a / rate_a
+    joules_b = power_b / rate_b
+    requests_per_joule_a = rate_a / power_a
+    requests_per_joule_b = rate_b / power_b
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(power_a > power_b and joules_a < joules_b, "Server A uses more power but less energy per request.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    power_a_str = fmt_int(round(power_a), commas=False)
+    rate_a_str = fmt_int(round(rate_a), commas=False)
+    joules_a_str = fmt_int(round(joules_a), commas=False)
+    power_b_str = fmt_int(round(power_b), commas=False)
+    rate_b_str = fmt_int(round(rate_b), commas=False)
+    joules_b_str = fmt_int(round(joules_b), commas=False)
+    requests_per_joule_a_str = fmt(requests_per_joule_a, precision=1, commas=False)
+    requests_per_joule_b_str = fmt(requests_per_joule_b, precision=2, commas=False)
+    device_a_joules_math = fmt_math(rf"{power_a_str}/{rate_a_str} = {joules_a_str}")
+    device_b_joules_math = fmt_math(rf"{power_b_str}/{rate_b_str} = {joules_b_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+Two servers meet the same quality and latency target. Server A serves `{python} SelfCheckChoosingAccelerator.rate_a_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_a_str` W; server B serves `{python} SelfCheckChoosingAccelerator.rate_b_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_b_str` W. Which uses less energy per request?
+
+a. Server B, since it draws less wall power
+b. Server A, at `{python} SelfCheckChoosingAccelerator.joules_a_str` J versus `{python} SelfCheckChoosingAccelerator.joules_b_str` J
+c. Server B, at `{python} SelfCheckChoosingAccelerator.requests_per_joule_b_str` J versus `{python} SelfCheckChoosingAccelerator.requests_per_joule_a_str` J
+d. They tie, since power tracks throughput
+
+::: {.answer}
+Energy per request is wall power over served throughput: `{python} SelfCheckChoosingAccelerator.device_a_joules_math` J and `{python} SelfCheckChoosingAccelerator.device_b_joules_math` J. Lower wall power does not win when throughput falls faster than power.
+
+*Learning Objective*: Calculate energy per request from wall power and throughput.
+:::
+:::
 
 ## Fallacies and Pitfalls {#sec-hardware-acceleration-fallacies-pitfalls-dc1f}
 
@@ -6703,6 +7291,76 @@ Before procuring hardware, validate each physical constraint. These failure mode
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    h100 = Hardware.Cloud.H100
+    t4 = Hardware.Cloud.T4
+    batch = FpSmallBatchCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    price_advantage = 100 * (batch.roof_ratio_b1 / batch.cost_ratio - 1)
+    fp32_peak = h100.compute.precision_flops["fp32"]
+    tensor_ratio = (h100.compute.peak_flops / fp32_peak).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < price_advantage < 10, "The A100 has a small throughput per dollar advantage.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    a100_roof_value_str = fmt(batch.a100_roof_b1.to(TFLOP / second).magnitude, precision=2, commas=False)
+    cost_ratio_mult_str = MarkdownStr(fmt_multiple(batch.cost_ratio, precision=0).replace("×", r"$\times$"))
+    price_advantage_str = fmt_int(round(price_advantage), commas=False)
+    roof_ratio_mult_str = MarkdownStr(fmt_multiple(batch.roof_ratio_b1, precision=1).replace("×", r"$\times$"))
+    tensor_ratio_mult_str = MarkdownStr(fmt_multiple(round(tensor_ratio), precision=0).replace("×", r"$\times$"))
+    t4_bw_str = fmt(t4.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
+    fp32_peak_str = fmt_int(round(fp32_peak.to("TFLOP/s").magnitude), commas=False)
+    batch_ai_str = fmt_int(round(batch.ai_b1), commas=False)
+```
+
+::: {.quiz type="short"}
+An A100 (`{python} RooflineGap.a100_bw_tb_per_s_str`) costs `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` as much as a T4 (`{python} SelfCheckFallaciesPitfalls.t4_bw_str` TB/s). For batch-one dense inference at `{python} SelfCheckFallaciesPitfalls.batch_ai_str` FLOP/byte, evaluate which offers more throughput per dollar.
+
+::: {.answer}
+About the same; the A100 wins by only about `{python} SelfCheckFallaciesPitfalls.price_advantage_str` percent. Bandwidth sets both ceilings, `{python} SelfCheckFallaciesPitfalls.a100_roof_value_str` versus `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str`, a `{python} SelfCheckFallaciesPitfalls.roof_ratio_mult_str` gap against a `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` price gap; the extra compute adds nothing. Check that you used bandwidth, not peak.
+
+*Learning Objective*: Evaluate accelerator value per dollar for bandwidth-bound inference.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A team divides its measured BF16 model FLOP/s on an H100 by the `{python} SelfCheckFallaciesPitfalls.fp32_peak_str` TFLOP/s FP32 peak and reports high utilization. What is wrong?
+
+a. It should count model FLOPs, not hardware FLOPs
+b. It should report device busy time instead
+c. It should divide by the BF16 tensor peak
+d. It should use the INT8 peak as the ceiling
+
+::: {.answer}
+Utilization must use the peak of the path that ran the work, and the BF16 tensor peak is about `{python} SelfCheckFallaciesPitfalls.tensor_ratio_mult_str` the FP32 peak. Busy time is a different metric that also counts transfers and fallback work.
+
+*Learning Objective*: Diagnose a utilization figure inflated by a precision mismatch.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Adding a second accelerator over NVLink doubles training throughput as long as each device processes half of the batch.
+
+::: {.answer}
+False. Each step must also exchange gradients over the link, and exchange not overlapped with backward compute adds time, so throughput rises less than 2$\times$.
+
+*Learning Objective*: Explain why adding accelerators within a node scales sublinearly.
+:::
+:::
+
 ## Summary {#sec-hardware-acceleration-summary-a5f8}
 
 Moving data costs more than computing it because an off-chip operand must cross the whole memory access path, not merely a few millimeters of wire. That path makes a dependent DRAM access take many processor cycles, pin and power limits cap how fast independent accesses can stream, and in the reference energy model a DRAM access costs about `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` the energy of an FP32 multiply (@fig-energy-hierarchy). Accelerators reduce this cost by keeping operands close to the arithmetic units and reusing them across operations. The reuse they capture depends on the mapping and on how much of each tile fits on chip.
@@ -6763,127 +7421,4 @@ An accelerator is not a uniformly faster computer, so the diagnosis follows an o
 
 Data selection, model compression, and hardware acceleration each end with a favorable local number, a prediction made for one stage in isolation. @Sec-benchmarking tests those predictions on a real device under real load, beginning with this chapter's ResNet-50 workload, whose predicted roofline position becomes the first claim a measurement must confirm. It asks which local gains survive deployment-representative conditions, and it supplies the measurement scope, standardized suites, and statistical protocols that let different systems be compared on the same terms.
 
-:::
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ HARDWARE ACCELERATION QUIZ CALCULATIONS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: End-of-section questions.
-# │ Goal:    Compute the premises and solutions used by the quiz.
-# │ How:     Combine chapter values with question-specific assumptions.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-
-class HwAccelerationQuiz:
-    """Hardware acceleration quiz calculations."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    h100 = Hardware.Cloud.H100
-    a100 = Hardware.Cloud.A100
-    t4 = Hardware.Cloud.T4
-    int8_map = Scenarios.ResNet50Stage2MapInt8ReadOnce.tensor_bytes
-    fraction = AmdahlH100.p_gpt2
-    energy = EnergyGapAnchor
-    batch = FpSmallBatchCalc
-    path_gain = 20  # scenario assumption: quiz premise
-    columns = 136  # scenario assumption: quiz premise
-    tile_width = 128  # scenario assumption: quiz premise
-    power_a = 400  # scenario assumption: quiz premise
-    rate_a = 200  # scenario assumption: quiz premise
-    power_b = 150  # scenario assumption: quiz premise
-    rate_b = 50  # scenario assumption: quiz premise
-    saved_ms = 2  # scenario assumption: quiz premise
-    exchange_ms = 3  # scenario assumption: quiz premise
-    clock_fraction = 0.5  # scenario assumption: quiz premise
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    fp16_map = int8_map * BYTES_FP16 / BYTES_INT8
-    shared = h100.memory.shared_memory_per_sm
-    multiply_pj = energy.fp32_mul.to("pJ/flop").magnitude
-    dram_step = energy.dram_access.to("pJ").magnitude + multiply_pj
-    sram_step = energy.sram_read.to("pJ").magnitude + multiply_pj
-    step_ratio = dram_step / sram_step
-    price_advantage = 100 * (batch.roof_ratio_b1 / batch.cost_ratio - 1)
-    fp32_peak = h100.compute.precision_flops["fp32"]
-    tensor_ratio = (h100.compute.peak_flops / fp32_peak).to("").magnitude
-    serial = 1 - fraction
-    relative_time = serial + fraction / path_gain
-    speedup = 1 / relative_time
-    tiles = math.ceil(columns / tile_width)
-    capacity = tiles * tile_width
-    idle = capacity - columns
-    utilization = 100 * columns / capacity
-    joules_a = power_a / rate_a
-    joules_b = power_b / rate_b
-    net_ms = saved_ms - exchange_ms
-    clock_ratio = 1 / clock_fraction
-    power_ratio = clock_ratio**3
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        int8_map < shared < fp16_map < h100.memory.l2_cache < h100.memory.capacity,
-        "Only the smaller activation fits in shared memory, and either fits in L2 and HBM.",
-    )
-    check(70 <= step_ratio <= 75 and step_ratio < energy.dram_vs_sram, "The multiply narrows the gap into the accepted range.")
-    check(0 < price_advantage < 10, "The A100 has a small throughput per dollar advantage.")
-    check(power_a > power_b and joules_a < joules_b, "Server A uses more power but less energy per request.")
-    check(net_ms < 0, "Exposed exchange makes partitioning slower.")
-    check(clock_ratio == 2 and power_ratio > clock_ratio, "Halving frequency cuts power faster than throughput.")
-    check(tiles == 2 and utilization > 50, "The fringe needs two tiles and leaves a minority of columns idle.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    shared_kib_str = fmt_int(round(shared.to("KiB").magnitude), commas=False)
-    l2_mib_str = fmt_int(round(h100.memory.l2_cache.to("MiB").magnitude), commas=False)
-    step_ratio_str = fmt_int(round(step_ratio), commas=False)
-    dram_step_str = fmt(dram_step, precision=1, commas=False)
-    sram_step_str = fmt(sram_step, precision=1, commas=False)
-    int8_ridge_str = fmt_int(round(ResNet50Int8Crossing.r8), commas=False)
-    cost_ratio_str = fmt_int(round(batch.cost_ratio), commas=False)
-    price_advantage_str = fmt_int(round(price_advantage), commas=False)
-    roof_ratio_str = fmt(batch.roof_ratio_b1, precision=1, commas=False)
-    tensor_ratio_str = fmt_int(round(tensor_ratio), commas=False)
-    int8_kb_str = fmt_int(round(int8_map.to("KB").magnitude), commas=False)
-    fp16_kb_str = fmt_int(round(fp16_map.to("KB").magnitude), commas=False)
-    int8_bits_str = fmt_int(round(BYTES_INT8.to("bit").magnitude), commas=False)
-    a100_peak_str = fmt_int(round(a100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
-    a100_bw_str = fmt(a100.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
-    h100_peak_str = fmt_int(round(h100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
-    h100_bw_str = fmt(h100.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
-    t4_bw_str = fmt(t4.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
-    fp32_peak_str = fmt_int(round(fp32_peak.to("TFLOP/s").magnitude), commas=False)
-    batch_ai_str = fmt_int(round(batch.ai_b1), commas=False)
-    kernel_str = fmt_int(round(ResNet50Int8Crossing.stage3.kernel), commas=False)
-    clock_ratio_str = fmt_int(round(clock_ratio), commas=False)
-    power_ratio_str = fmt_int(round(power_ratio), commas=False)
-    speedup_str = fmt(speedup, precision=1, commas=False)
-    serial_str = fmt(serial, precision=1, commas=False)
-    fraction_str = fmt(fraction, precision=1, commas=False)
-    path_gain_str = fmt_int(round(path_gain), commas=False)
-    relative_time_str = fmt(relative_time, precision=2, commas=False)
-    ceiling_str = fmt_int(round(AmdahlH100.ceiling_gpt2), commas=False)
-    columns_str = fmt_int(round(columns), commas=False)
-    tile_width_str = fmt_int(round(tile_width), commas=False)
-    capacity_str = fmt_int(round(capacity), commas=False)
-    utilization_str = fmt_int(round(utilization), commas=False)
-    idle_pct_str = fmt_int(round(100 - utilization), commas=False)
-    idle_str = fmt_int(round(idle), commas=False)
-    power_a_str = fmt_int(round(power_a), commas=False)
-    rate_a_str = fmt_int(round(rate_a), commas=False)
-    joules_a_str = fmt_int(round(joules_a), commas=False)
-    power_b_str = fmt_int(round(power_b), commas=False)
-    rate_b_str = fmt_int(round(rate_b), commas=False)
-    joules_b_str = fmt_int(round(joules_b), commas=False)
-    slowdown_ms_str = fmt_int(round(-net_ms), commas=False)
-    saved_ms_str = fmt_int(round(saved_ms), commas=False)
-    exchange_ms_str = fmt_int(round(exchange_ms), commas=False)
-    net_ms_str = fmt_int(round(net_ms), commas=False)
-    fraction_pct_str = fmt_int(round(fraction * 100))
-
-emit_quiz("vol1/11_hw_acceleration/hw_acceleration_quizzes.json", globals())
-```
-
-::: { .quiz-end }
 :::

@@ -67,6 +67,7 @@ class Nodes(Registry):
         nvswitch_count=4,
         nvlink_links_per_accelerator=18,
         mass=130.45 * ureg.kilogram,
+        rack_units=8,
         metadata=Metadata(
             provenance=pc.DGX_H100_SYSTEM_SPEC,
             description="Official NVIDIA DGX H100 server: 8x H100 80GB SXM5, Dual Intel Xeon 8480C (112 cores).",

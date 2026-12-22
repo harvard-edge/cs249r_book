@@ -1,6 +1,5 @@
 ---
 number-offset: [7]
-quiz: fleet_orchestration_quizzes.json
 concepts: fleet_orchestration_concepts.yml
 engine: jupyter
 notation-local: [\AssignedJobGpu, \BilledAllocationTime, \ContendingApplicationCount, \DepartmentQuotaLimit, \DominantShare, \EffectiveAdmissionCeiling, \EffectiveSpotTrainingCost, \ElasticMaximumWorkerCount, \ElasticMinimumWorkerCount, \FairShareStabilizingConstant, \FleetResourceCapacity, \GpuTopologicalDistance, \IsolatedJobRunTime, \JobIndex, \JobSlowdown, \LocalityPenaltyFunction, \PerWorkerBatchSize, \PlacementLocalityPenalty, \PreemptionFanoutCount, \RecentUsageShare, \ResourceTypeIndex, \RetainedProductiveTime, \RigidGangJob, \ScalingCurveWorkerCount, \ServiceTimeStandardDeviation, \ServiceTimeVariationCoefficient, \SiblingTeamAllocation, \SpotHourlyPrice, \TargetFairShare, \TeamQuotaCap, \TenantIndex, \TenantResourceAllocation]
@@ -375,6 +374,58 @@ Beyond those spatial and hardware constraints, job durations are also uncertain:
 
 The interaction between these challenges creates combinatorial complexity. A scheduler must simultaneously handle gang scheduling constraints (atomic allocation), heterogeneous resources (capability matching), topology requirements (NVLink locality for tensor parallelism), priority and fairness policies (organizational equity), preemption decisions (which running jobs to interrupt), and cost optimization (spot vs. on-demand placement). Each dimension constrains the others. A topology-optimal placement may violate fairness policies, a cost-optimal spot placement may violate reliability requirements, and a fairness-driven allocation may fragment resources in ways that prevent gang scheduling. The scheduler therefore does more than pack jobs onto GPUs. It must maintain a consistent, economically useful view of a failing, heterogeneous fleet. At that scale, placement stops being only an optimization problem and becomes a distributed systems problem of keeping state coherent across thousands of machines.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE SCHEDULING PROBLEM
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Scheduling Problem".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_math
+
+class SelfCheckIntroduction:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cluster = ClusterEconomicsContext
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    multiplied_by_baseline = cluster.productive_gpu_gain * cluster.util_low
+    used_high_util = cluster.productive_gpu_gain / cluster.util_high
+    util_gain = cluster.util_high - cluster.util_low
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(cluster.util_low == 0.5, "Self-check: Each added GPU supplies half a productive GPU")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    multiplied_by_baseline_str = fmt(multiplied_by_baseline, precision=0)
+    used_high_util_str = fmt(used_high_util, precision=0)
+    cluster_tex_str = MarkdownStr(cluster.cluster_size_str.replace(",", "{,}"))
+    productive_tex_str = MarkdownStr(cluster.productive_gpu_gain_str.replace(",", "{,}"))
+    raw_gain_tex_str = MarkdownStr(cluster.raw_gpu_equivalent_gain_str.replace(",", "{,}"))
+    baseline_pct_str = fmt(100 * cluster.util_low, precision=0)
+    baseline_str = fmt(cluster.util_low, precision=1)
+    util_gain_str = fmt(util_gain, precision=2)
+    productive_capacity_gain_math = fmt_math(rf"{cluster_tex_str} \times {util_gain_str} = {productive_tex_str}")
+    equivalent_raw_capacity_math = fmt_math(rf"{productive_tex_str}/{baseline_str} = {raw_gain_tex_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} ClusterEconomicsContext.cluster_size_str`-GPU cluster raises utilization from `{python} SelfCheckIntroduction.baseline_pct_str` to `{python} ClusterEconomicsContext.util_high_pct_str`. How many new GPUs, run at the old `{python} ClusterEconomicsContext.util_low_pct_str` utilization, would add the same productive work?
+
+a. `{python} SelfCheckIntroduction.multiplied_by_baseline_str` GPUs
+b. `{python} ClusterEconomicsContext.productive_gpu_gain_str` GPUs
+c. `{python} SelfCheckIntroduction.used_high_util_str` GPUs
+d. `{python} ClusterEconomicsContext.raw_gpu_equivalent_gain_str` GPUs
+
+::: {.answer}
+The gain is `{python} SelfCheckIntroduction.productive_capacity_gain_math` fully active GPU-equivalents, and each new GPU at `{python} ClusterEconomicsContext.util_low_pct_str` delivers half a GPU: `{python} SelfCheckIntroduction.equivalent_raw_capacity_math`. Choosing `{python} ClusterEconomicsContext.productive_gpu_gain_str` counts the added work, not the hardware it replaces.
+
+*Learning Objective*: Convert a utilization gain into equivalent procured GPUs.
+:::
+:::
+
 ## Distributed Scheduling Complexity {#sec-fleet-orchestration-distributed-scheduling}
 
 A single-machine scheduler works inside one operating-system boundary, where three properties hold closely enough to design around: it observes resource state directly and consistently, its allocation decisions take effect atomically, and failures are nearly binary (the machine is up or it is down). Device faults and delayed cleanup still occur, but they do not hide behind a network. A cluster scheduler surrenders all three properties. It coordinates independent nodes through delayed messages and uncertain observations, so an authoritative allocation decision does not establish that every node has received or completed it. Several distributed systems problems emerge from that gap.
@@ -452,6 +503,31 @@ These requirements connect the scheduler directly to checkpoint and recovery inf
 
 ::: {.column-margin .margin-pointer}
 ↩ Failure detection, recovery procedures, and spare pools are established in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54.
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A granted allocation never starts because one node agent failed to launch its worker. Which control-plane stage detects and repairs this?
+
+a. Admission control
+b. Placement
+c. Optimistic concurrency validation
+d. Reconciliation
+
+::: {.answer}
+Reconciliation compares desired allocations with observed node and job state, then starts, retries, evicts, or fences work until they agree. Placement already succeeded here; the failure lies between the decision and its effect.
+
+*Learning Objective*: Identify which control-plane stage repairs an unrealized allocation.
+:::
+:::
+
+::: {.quiz type="short"}
+Heartbeats from four nodes time out during a network partition. Why does the timeout alone not make their GPUs safe to reassign?
+
+::: {.answer}
+A timeout does not prove the old work stopped; it may still run and write outputs. Reuse needs confirmed cleanup or enforced revocation, such as a new allocation generation that agents and storage check. Check that you named fencing.
+
+*Learning Objective*: Explain why reusing partitioned GPUs requires revocation or fencing.
+:::
 :::
 
 ## Scheduling Objectives and Their Conflicts {#sec-fleet-orchestration-objectives}
@@ -635,6 +711,72 @@ At `{python} QueuingTheory.rho_math`, the utilization factor is `{python} Queuin
 
 Throughput, tail latency, fairness, and cost efficiency therefore pull the cluster in competing directions even before multi-resource packing or network topology enter the picture. Before a scheduler can balance those competing objectives, however, it must enforce the hard feasibility constraints that determine whether an allocated job can execute at all.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SCHEDULING OBJECTIVES AND THEIR CONFLICTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Scheduling Objectives and Their Conflicts".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckObjectives:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    queue_h = 6  # scenario assumption: quiz premise
+    runtime_h = 2  # scenario assumption: quiz premise
+    queue = QueuingTheory
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    slowdown = (queue_h + runtime_h) / runtime_h
+    linear_wait = queue.util_factor * (1 + queue.cs_ml) / 2
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(linear_wait < queue.wq_ml, "Omitting the square understates the wait")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    queue_h_str = fmt_int(queue_h)
+    runtime_h_str = fmt_int(runtime_h)
+    slowdown_str = fmt(slowdown, precision=0)
+    mixed_wait_str = fmt(queue.wq_ml, precision=0)
+    load_str = fmt(queue.rho, precision=1)
+    service_cv_str = fmt_int(queue.cs_ml)
+    load_factor_str = fmt(queue.util_factor, precision=0)
+    variability_str = fmt(queue.var_ml, precision=0)
+    linear_wait_str = fmt(linear_wait, precision=0)
+    job_slowdown_math = fmt_math(rf"({queue_h_str} + {runtime_h_str})/{runtime_h_str} = {slowdown_str}")
+    queue_load_factor_math = fmt_math(rf"{load_str}/(1-{load_str}) = {load_factor_str}")
+    service_variability_factor_math = fmt_math(rf"(1+{service_cv_str}^2)/2 = {variability_str}")
+    service_cv_squared_math = fmt_math(rf"{service_cv_str}^2")
+```
+
+::: {.quiz type="fill"}
+A job with a `{python} SelfCheckObjectives.runtime_h_str`-hour isolated runtime waits `{python} SelfCheckObjectives.queue_h_str` hours in the queue, then runs unchanged. Its slowdown is ____.
+
+::: {.answer}
+`{python} SelfCheckObjectives.slowdown_str`\. Slowdown is queue wait plus runtime over isolated runtime: `{python} SelfCheckObjectives.job_slowdown_math`.
+
+*Learning Objective*: Calculate job slowdown from queue wait and isolated runtime.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A fleet modeled as an M/G/1 queue runs at `{python} QueuingTheory.rho_pct_str` offered load, and job durations have a coefficient of variation of `{python} SelfCheckObjectives.service_cv_str`. Mean wait equals how many average job durations?
+
+a. `{python} SelfCheckObjectives.load_factor_str` job durations
+b. `{python} SelfCheckObjectives.variability_str` job durations
+c. `{python} SelfCheckObjectives.linear_wait_str` job durations
+d. `{python} SelfCheckObjectives.mixed_wait_str` job durations
+
+::: {.answer}
+The load factor `{python} SelfCheckObjectives.queue_load_factor_math` multiplies the variability factor `{python} SelfCheckObjectives.service_variability_factor_math`, giving `{python} SelfCheckObjectives.mixed_wait_str`. Using `{python} SelfCheckObjectives.service_cv_str` instead of `{python} SelfCheckObjectives.service_cv_squared_math` gives `{python} SelfCheckObjectives.linear_wait_str`; dropping either factor gives `{python} SelfCheckObjectives.load_factor_str` or `{python} SelfCheckObjectives.variability_str`.
+
+*Learning Objective*: Apply the load and variability factors to predict queue wait.
+:::
+:::
+
 ## Core Allocation Constraints {#sec-fleet-orchestration-core-allocation}
 
 Awarding the `{python} PreemptionTax.gpus_str`-GPU fine-tuning run its fair share of the cluster delivers zero progress if those GPUs sit on nodes with exhausted host memory, lack the interconnect its parallel layout requires, or arrive only 32 at a time. A scheduling objective can choose only among allocations that a job can actually run. Fairness must be computed across every resource a tenant consumes, a request must fit every dimension of the node that receives it, a rigid group must arrive whole, and the resources each job holds must not block one another. Each of these constraints narrows the feasible set before any objective selects within it.
@@ -693,7 +835,7 @@ class DrfAllocation:
     check(alloc_a["memory_gb"] != alloc_b["memory_gb"], "Prose: memory allocations differ")
     check(abs(shares_a["accelerators"] - dom_a) < 1e-9, "Prose: GPU fraction gives A dominant step")
     check(abs(shares_b["accelerators"] - dom_b) < 1e-9, "Prose: GPU fraction gives B dominant step")
-    check(1.5 < count_a / count_b < 2.5, "Prose: roughly two A replicas per B worker")
+    check(count_a == 2 * count_b, "Prose and self-check: two A replicas per B worker")
     check(alloc_b["accelerators"] == 4, "Prose: four GPUs in the B gang")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cap_gpu_str = fmt(cap["accelerators"], precision=0)
@@ -1086,6 +1228,93 @@ Heterogeneous gang scheduling\index{Gang scheduling!heterogeneous workloads} ext
 
 Homogeneous and heterogeneous jobs share an allocation requirement: the scheduler must assemble a viable group before expecting progress. Backfill can use capacity while that group waits, provided runtime estimates or preemption contracts protect the reservation. Enforcing these policies requires a control plane that represents ownership and reconciles allocations after failures.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: CORE ALLOCATION CONSTRAINTS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Core Allocation Constraints".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckCoreAllocation:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    drf = DrfAllocation
+    small_gpus = 128  # scenario assumption: quiz premise
+    long_gpus = 256  # scenario assumption: quiz premise
+    oversized_gpus = 960  # scenario assumption: quiz premise
+    small_h = 2  # scenario assumption: quiz premise
+    long_h = 4  # scenario assumption: quiz premise
+    oversized_h = 1  # scenario assumption: quiz premise
+    hold_h = 3  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    available = ClusterEconomicsContext.gang_held_gpus
+    small_fits = small_gpus <= available and small_h < hold_h
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(small_fits, "The enforced small job fits both limits")
+    check(long_gpus <= available < oversized_gpus, "Only the oversized job exceeds capacity")
+    check(oversized_h < hold_h < long_h, "Only the long job exceeds the window")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    small_gpus_value_str = fmt_int(small_gpus)
+    long_gpus_value_str = fmt_int(long_gpus)
+    oversized_gpus_value_str = fmt_int(oversized_gpus)
+    small_h_value_str = fmt_int(small_h)
+    long_h_value_str = fmt_int(long_h)
+    oversized_h_value_str = fmt_int(oversized_h)
+    replicas_word_str = drf.replicas_word_str
+    b_step_math = drf.b_step_math
+    a_step_math = drf.a_step_math
+    gang_size_str = fmt_int(drf.alloc_b["accelerators"])
+    dominant_share_str = fmt(drf.dom_b, precision=2)
+    hold_h_value_str = fmt_int(hold_h)
+```
+
+::: {.quiz type="mcq" answer="B"}
+In the worked DRF example, why does progressive filling grant about `{python} SelfCheckCoreAllocation.replicas_word_str` Tenant A replicas for each Tenant B worker?
+
+a. GPUs and the network saturate before CPU and memory do
+b. Each B worker raises B's dominant share twice as much
+c. Each A replica raises A's dominant share twice as much
+d. Tenant B's CPU and memory shares stay below its dominant share
+
+::: {.answer}
+Progressive filling gives the next bundle to the tenant with the smaller dominant share; a B worker adds `{python} SelfCheckCoreAllocation.b_step_math` and an A replica `{python} SelfCheckCoreAllocation.a_step_math`, so `{python} SelfCheckCoreAllocation.replicas_word_str` replicas match one worker. Reversing the increments would favor B, not A.
+
+*Learning Objective*: Explain how dominant shares set the progressive-filling ratio.
+:::
+:::
+
+::: {.quiz type="short"}
+Progressive filling gives Tenant B a `{python} SelfCheckCoreAllocation.dominant_share_str` dominant share, but its `{python} SelfCheckCoreAllocation.gang_size_str`-GPU gang needs one NVLink domain and the free GPUs sit on different nodes. What should the scheduler do?
+
+::: {.answer}
+It must not report the `{python} SelfCheckCoreAllocation.dominant_share_str` share as delivered service. It first filters bundles that satisfy gang, topology, and capability constraints, applies DRF only among those, and reports the blocking constraint. Check that you put feasibility before fairness.
+
+*Learning Objective*: Apply feasibility-before-fairness to an infeasible fair-share allocation.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} ClusterEconomicsContext.gang_job_gpus_str`-GPU gang reserves `{python} ClusterEconomicsContext.gang_held_gpus_str` free GPUs; the other `{python} ClusterEconomicsContext.gang_missing_gpus_str` it needs free up in `{python} SelfCheckCoreAllocation.hold_h_value_str` hours. Which job can backfill without delaying the gang?
+
+a. A `{python} SelfCheckCoreAllocation.small_gpus_value_str`-GPU job enforced to release within `{python} SelfCheckCoreAllocation.small_h_value_str` hours, cleanup included
+b. A `{python} SelfCheckCoreAllocation.small_gpus_value_str`-GPU job estimated at `{python} SelfCheckCoreAllocation.small_h_value_str` hours, with no enforced release
+c. A `{python} SelfCheckCoreAllocation.long_gpus_value_str`-GPU job enforced to release within `{python} SelfCheckCoreAllocation.long_h_value_str` hours, cleanup included
+d. A `{python} SelfCheckCoreAllocation.oversized_gpus_value_str`-GPU job enforced to release within `{python} SelfCheckCoreAllocation.oversized_h_value_str` hour, cleanup included
+
+::: {.answer}
+Backfill may use reserved GPUs only if the job releases them, checkpoint and cleanup included, before the gang starts. An unenforced `{python} SelfCheckCoreAllocation.small_h_value_str`-hour estimate can overrun and delay the gang.
+
+*Learning Objective*: Select a backfill job that protects a gang reservation.
+:::
+:::
+
 ## Orchestration Paradigms {#sec-fleet-orchestration-paradigms}
 
 Granting `{python} ClusterEconomicsContext.gang_job_gpus_str` GPUs atomically to a multi-week pretraining run and keeping dozens of inference replicas healthy across rolling updates ask a cluster manager to govern two distinct execution patterns. Production ML fleets draw on two orchestration lineages built around those patterns: Slurm, shaped by HPC batch systems, and Kubernetes, shaped by cloud-native service management. Choosing between them is not a comparison of product checklists, but a choice of which control model matches the workload mix, failure behavior, and operational culture of the fleet.
@@ -1361,6 +1590,36 @@ Before the chapter turns to topology-aware placement, review the core trade-offs
 :::
 
 A control plane can now represent, admit, and reconcile an allocation, yet it still counts accelerators as if any group of the requested size were interchangeable. Two allocations of the same size can meet very different communication budgets depending on where the devices sit in the cluster fabric. The next layer of the scheduler must therefore weigh physical location alongside resource count.
+
+::: {.quiz type="mcq" answer="D"}
+Kubernetes' default scheduler places a `{python} PodShortfall.requested_str`-pod training job's pods one at a time; `{python} PodShortfall.placed_str` fit and `{python} PodShortfall.waiting_str` wait. Which mechanism prevents this stranding?
+
+a. A priority class
+b. A Deployment
+c. A training operator
+d. A PodGroup
+
+::: {.answer}
+With a PodGroup, a gang-aware scheduler reserves placements tentatively and binds no pod until the declared minimum membership is placed, releasing all on failure. A priority class can preempt to make room, but pods would still be placed one at a time.
+
+*Learning Objective*: Identify group admission as Kubernetes' fix for partial gang placement.
+:::
+:::
+
+::: {.quiz type="order"}
+Order the steps Slurm takes to preempt a requeue-eligible job that keeps running under PreemptMode=REQUEUE:
+
+(1) Waits the configured GraceTime
+(2) Kills the job with SIGKILL
+(3) Signals the selected job with SIGTERM
+(4) Requeues the job to run later
+
+::: {.answer}
+The correct order is: (3), (1), (2), (4). Slurm signals, waits the grace period, kills, then requeues. None of these steps saves model state; the application must publish a checkpoint within GraceTime or replay lost work.
+
+*Learning Objective*: Sequence Slurm's preemption steps.
+:::
+:::
 
 ## Topology-Aware Scheduling {#sec-fleet-orchestration-topology-aware}
 
@@ -1809,6 +2068,59 @@ The general scheduling idea is quarantine: when runtime evidence says a node, ra
 Quarantining degraded nodes or links protects placement quality for new arrivals, but it also changes the healthy capacity pool while jobs are already running. Adapting to those capacity shifts alongside fluctuating queue demand requires relaxing the assumption that a job's resource allocation stays fixed for its entire lifetime.
 
 [^fn-taint-toleration-rule]: **Taints and tolerations**\index{Taints and tolerations!GPU isolation}: Node taints can block scheduling of pods without matching tolerations. A toleration permits consideration of a node but neither requires placement there nor reserves it exclusively for training. Dedicated GPU pools also need controlled toleration assignment and placement constraints; removing existing workloads requires an eviction or drain policy appropriate to the taint's effect.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: TOPOLOGY-AWARE SCHEDULING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Topology-Aware Scheduling".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_magnitude, fmt_math
+
+class SelfCheckTopologyAware:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    migration = MigrationPayback
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    degraded = 1 - migration.loss_removed
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < degraded < 1, "Self-check: The job progresses more slowly before migration")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    loss_pct_str = migration.loss_pct_str
+    payback_min_value_str = fmt_magnitude(migration.payback, unit=minute, precision=0)
+    cost_min_value_str = fmt_magnitude(migration.cost, unit=minute, precision=0)
+    degraded_str = fmt(degraded, precision=1)
+    loss_str = fmt(migration.loss_removed, precision=1)
+    degraded_work_completed_math = fmt_math(rf"{degraded_str}\TimeInstant")
+    migrated_work_completed_math = fmt_math(rf"\TimeInstant - {cost_min_value_str}")
+    migration_payback_time_math = fmt_math(rf"\TimeInstant = {cost_min_value_str}/{loss_str} = {payback_min_value_str}")
+```
+
+::: {.quiz type="short"}
+Why does hierarchical placement confine tensor-parallel groups to an NVLink-connected node before placing pipeline stages and data-parallel replicas?
+
+::: {.answer}
+Tensor parallelism exchanges activations at every layer, so splitting a group onto the slower inter-node fabric slows every exchange of every step. Pipeline stages and data-parallel replicas communicate less often. Check that you linked exchange frequency to tier bandwidth.
+
+*Learning Objective*: Explain why tensor parallelism receives the fastest interconnect tier.
+:::
+:::
+
+::: {.quiz type="fill"}
+A checkpoint-and-restart migration pauses a job for `{python} SelfCheckTopologyAware.cost_min_value_str` minutes and removes a sustained `{python} SelfCheckTopologyAware.loss_pct_str` throughput loss. The move breaks even ____ minutes after the pause begins.
+
+::: {.answer}
+`{python} SelfCheckTopologyAware.payback_min_value_str`\. Degraded progress `{python} SelfCheckTopologyAware.degraded_work_completed_math` equals migrated progress `{python} SelfCheckTopologyAware.migrated_work_completed_math` when `{python} SelfCheckTopologyAware.migration_payback_time_math` minutes.
+
+*Learning Objective*: Calculate when a migration repays its transition cost.
+:::
+:::
 
 ## Elastic Scheduling {#sec-fleet-orchestration-elastic-training}
 
@@ -2341,6 +2653,78 @@ The elastic strategy completes nearly `{python} ElasticScaling.es_vs_imm_factor_
 
 Placement and elasticity determine which allocations are feasible and how much useful progress they produce across competing jobs. Fleet economics adds the price of those choices. Every placement, preemption, and reservation consumes capacity that could serve another workload, so the scheduler must compare both useful progress and opportunity cost.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ELASTIC SCHEDULING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Elastic Scheduling".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_math
+
+class SelfCheckElasticTraining:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    job = ElasticVsRigid
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    stayed_at_min_h = job.rigid_total_h - job.frac_min * job.wait_h
+    skipped_phase2_h = job.rigid_total_h - job.work_phase1
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(job.elastic_total_h < stayed_at_min_h < skipped_phase2_h < job.rigid_total_h, "Ignoring part of the early work delays completion")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    full_gpus_value_str = job.full_gpus_str
+    wait_h_value_str = job.wait_h_str
+    full_run_h_value_str = job.full_run_h_str
+    step_up_h_value_str = job.step_up_h_str
+    min_gpus_value_str = job.min_gpus_str
+    phase2_h_value_str = job.phase2_h_str
+    mid_gpus_value_str = job.mid_gpus_str
+    stayed_at_min_str = MarkdownStr(f"{stayed_at_min_h:.1f}")
+    skipped_phase2_str = fmt(skipped_phase2_h, precision=1)
+    min_fraction_str = fmt(ElasticVsRigid.frac_min, precision=2)
+    mid_fraction_str = fmt(ElasticVsRigid.frac_mid, precision=1)
+    rigid_hours_str = MarkdownStr(f"{job.rigid_total_h:.1f}")
+    work_during_wait_math = fmt_math(
+        rf"{min_fraction_str} \times {step_up_h_value_str} + {mid_fraction_str} \times {phase2_h_value_str} = {ElasticVsRigid.work_during_wait_str}"
+    )
+    elastic_completion_time_math = fmt_math(rf"{wait_h_value_str} + {ElasticVsRigid.remaining_h_str} = {ElasticVsRigid.elastic_total_h_str}")
+```
+
+::: {.quiz type="mcq" answer="A"}
+Which elastic-contract parameter tells the scheduler whether giving idle GPUs to this job beats holding them for an assembling gang?
+
+a. The scaling-efficiency curve
+b. The elastic range
+c. The transition cost
+d. The valid allocation increments
+
+::: {.answer}
+The curve gives each added worker's marginal throughput, which the scheduler compares with holding GPUs for a waiting gang. Transition cost also enters the decision, but it does not show how much work the added GPUs would do.
+
+*Learning Objective*: Identify the contract parameter that values extra workers.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A `{python} SelfCheckElasticTraining.full_gpus_value_str`-GPU job would wait `{python} SelfCheckElasticTraining.wait_h_value_str` hours, then train `{python} SelfCheckElasticTraining.full_run_h_value_str` hours. Elastically, it runs `{python} SelfCheckElasticTraining.step_up_h_value_str` hours on `{python} SelfCheckElasticTraining.min_gpus_value_str` GPUs, `{python} SelfCheckElasticTraining.phase2_h_value_str` on `{python} SelfCheckElasticTraining.mid_gpus_value_str`, then `{python} SelfCheckElasticTraining.full_gpus_value_str`. Assuming linear scaling and free resizes, when does it finish?
+
+a. `{python} ElasticVsRigid.elastic_total_h_str` hours
+b. `{python} SelfCheckElasticTraining.stayed_at_min_str` hours
+c. `{python} SelfCheckElasticTraining.skipped_phase2_str` hours
+d. `{python} SelfCheckElasticTraining.rigid_hours_str` hours
+
+::: {.answer}
+Work during the wait is `{python} SelfCheckElasticTraining.work_during_wait_math` full-scale hours, leaving `{python} ElasticVsRigid.remaining_h_str` hours after hour `{python} SelfCheckElasticTraining.wait_h_value_str`, so `{python} SelfCheckElasticTraining.elastic_completion_time_math`. Choosing `{python} SelfCheckElasticTraining.rigid_hours_str` ignores progress made while queued.
+
+*Learning Objective*: Calculate elastic completion time from partial-scale progress.
+:::
+:::
+
 ## Cost Optimization {#sec-fleet-orchestration-cost-optimization}
 
 An idle accelerator in an enterprise fleet incurs operational costs every hour whether computing or blocked in a queue, turning placement and preemption decisions into direct financial trade-offs. The orchestrator translates this utilization-to-dollars relationship from @sec-fleet-orchestration-introduction into an online scheduling signal, balancing resource prices, reservation commitments, interruption risk, checkpoint cost, and job deadlines to decide whether to admit, delay, preempt, or resize work. Capital planning, portfolio return, cost attribution, and lifecycle total cost of ownership are larger, slower decisions developed in @sec-ops-scale-fleet-economics; the scheduler consumes their outcomes as prices and constraints.
@@ -2750,6 +3134,76 @@ Before moving to ML-specific schedulers, review how the cost-optimization mechan
 
 Spot pricing and reservation strategy reduce the cost of capacity, but they do not determine which competing job should receive the next available accelerators. Resolving runtime uncertainty, interruption cost, and unequal completion delays requires signals drawn from the workload itself.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COST OPTIMIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Cost Optimization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word, fmt_math
+
+class SelfCheckCostOptimization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fanout = 3  # scenario assumption: quiz premise
+    levels = 2  # scenario assumption: quiz premise
+    spot = SpotTrainingEconomics
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    billed_ratio = spot.spot_total_hours / spot.run_hours
+    inverted_rate = spot.spot_rate / billed_ratio
+    interruptions = 0
+    for depth in range(1, levels + 1):
+        interruptions += fanout**depth
+    effective_rate = spot.spot_rate * billed_ratio
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(levels == 2, "Self-check: The cascade includes direct evictions and their children")
+    check(effective_rate > spot.spot_rate, "Lost time raises cost per retained hour")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    inverted_rate_str = fmt(inverted_rate, precision=2)
+    billed_ratio_str = fmt(billed_ratio, precision=2)
+    interruptions_str = fmt_int(interruptions)
+    fanout_str = fmt_int(fanout)
+    levels_word_str = fmt_word(levels, capitalize=True)
+    levels_lower_str = fmt_word(levels)
+    spot_rate_str = fmt(spot.spot_rate, precision=2)
+    billed_hours_str = fmt(spot.spot_total_hours, precision=1)
+    retained_hours_str = fmt(spot.run_hours, precision=0)
+    effective_rate_str = fmt(effective_rate, precision=2)
+    preemption_cascade_count_math = fmt_math(rf"{fanout_str} + {fanout_str}^{levels} = {interruptions_str}")
+    effective_spot_rate_math = fmt_math(rf"{spot_rate_str} \times {billed_hours_str}/{retained_hours_str} \approx {effective_rate_str}")
+```
+
+::: {.quiz type="fill"}
+An urgent job evicts `{python} SelfCheckCostOptimization.fanout_str` medium-priority jobs, and each evicted job reschedules by evicting `{python} SelfCheckCostOptimization.fanout_str` lower-priority jobs. After `{python} SelfCheckCostOptimization.levels_lower_str` levels, ____ jobs have been interrupted.
+
+::: {.answer}
+`{python} SelfCheckCostOptimization.interruptions_str`\. `{python} SelfCheckCostOptimization.levels_word_str` levels interrupt `{python} SelfCheckCostOptimization.preemption_cascade_count_math` jobs; requeuing evicted jobs without preemption caps it at `{python} SelfCheckCostOptimization.fanout_str`.
+
+*Learning Objective*: Calculate the interruptions caused by a two-level preemption cascade.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Spot capacity costs \$`{python} SelfCheckCostOptimization.spot_rate_str` per GPU-hour. With checkpointing and restarts, the job bills `{python} SpotTrainingEconomics.spot_total_hours_str` to retain `{python} SelfCheckCostOptimization.retained_hours_str` hours of training progress. What is the effective cost per retained GPU-hour?
+
+a. \$`{python} SelfCheckCostOptimization.inverted_rate_str`
+b. \$`{python} SelfCheckCostOptimization.spot_rate_str`
+c. \$`{python} SelfCheckCostOptimization.effective_rate_str`
+d. \$`{python} SelfCheckCostOptimization.billed_ratio_str`
+
+::: {.answer}
+Effective cost scales the spot price by billed over retained time: `{python} SelfCheckCostOptimization.effective_spot_rate_math` dollars. Inverting the ratio gives \$`{python} SelfCheckCostOptimization.inverted_rate_str`, which would make overhead lower the cost.
+
+*Learning Objective*: Calculate effective spot cost per retained training hour.
+:::
+:::
+
 ## Custom ML Schedulers {#sec-fleet-orchestration-custom-schedulers}
 
 A short experiment waiting behind a long training run can suffer even when every running job has an efficient placement. To handle such contention, custom ML schedulers use four signals: consumed service can prioritize jobs without runtime estimates, iteration boundaries can make preemption cheaper, normalized finish time can expose unfair delay, and measured goodput can guide joint resource and batch-size changes. The first three signals improve completion time, utilization, or fairness without predicting convergence; only the fourth requires a model of learning progress.
@@ -2852,6 +3306,21 @@ Consider the trade-offs between the four research schedulers:
 :::
 
 The training policies just compared balance completion time, fairness, utilization, and learning progress. Serving adds a different deadline: capacity must be ready before an arriving request exhausts its latency budget. That requirement makes provisioning delay and burst headroom central to how the fleet allocates capacity to serving.
+
+::: {.quiz type="mcq" answer="B"}
+A platform has accurate resource accounting but no hooks into the training loop. Which scheduler can cut average completion time without runtime estimates?
+
+a. Gandiva
+b. Tiresias
+c. Themis
+d. Pollux
+
+::: {.answer}
+Tiresias ranks jobs by attained service, which accounting records supply, and under heavy-tailed durations low service predicts a short job. Gandiva also skips estimates but needs runtime profiling of iteration timing.
+
+*Learning Objective*: Select the scheduler whose signal matches the available observations.
+:::
+:::
 
 ## Serving Capacity in the Shared Fleet {#sec-fleet-orchestration-serving}
 
@@ -3374,6 +3843,31 @@ plt.close()
 
 Moving capacity between pools on that diurnal schedule requires both a measured interference budget and an enforceable right to reclaim capacity. Isolation mechanisms address the first requirement; they do not decide which team owns a device or when a borrower must release it. That second requirement is an allocation contract across teams, and it applies to every pool the orchestrator manages, serving and training alike.
 
+::: {.quiz type="mcq" answer="C"}
+Two teams' latency-sensitive inference models must share each A100 with predictable performance. Which sharing mechanism fits best?
+
+a. Time-slicing, rotating processes over the whole device
+b. MPS, running several processes' kernels concurrently
+c. MIG, splitting each device into fixed-size instances
+d. Full passthrough, assigning each device to one job
+
+::: {.answer}
+MIG dedicates memory, cache, and compute to each instance, closing those interference channels between tenants. MPS raises utilization, but its clients still compete for execution and memory-system resources.
+
+*Learning Objective*: Choose a GPU sharing mechanism for predictable shared serving.
+:::
+:::
+
+::: {.quiz type="short"}
+Reclaiming a training GPU for serving takes minutes, but a request burst can arrive within seconds. What protects serving latency against such bursts?
+
+::: {.answer}
+Ready surge headroom: loaded, warm serving replicas. Saving training state, releasing, launching, loading weights, and warming finish after requests miss deadlines; forecasts move capacity ahead of predictable demand. Check that you linked reclaim time to ready headroom.
+
+*Learning Objective*: Explain why serving headroom must be ready before bursts arrive.
+:::
+:::
+
 ## Multi-Tenancy and Quotas {#sec-fleet-orchestration-multi-tenancy}
 
 When the computer vision team hoards 500 GPUs for a week while the natural language processing team sits blocked trying to push a critical bug fix to production, shared clusters devolve into a tragedy of the commons. Teams with the most aggressive job submission rates, the largest jobs, or the most persistent resubmission scripts consume disproportionate resources, while teams with more modest or intermittent needs find the cluster perpetually occupied. The result is organizational friction and underinvestment in slower-moving but potentially higher-value projects whose teams cannot compete for capacity on submission volume alone. A static serving reservation faces the same pressure from the other direction, since a training team that sees idle serving devices will want them.
@@ -3517,6 +4011,59 @@ Consider a 2,000-GPU cluster shared between a research team (60 percent allocati
 :::
 
 Together, isolation boundaries, lending rules, and periodic quota reviews align organizational entitlements with physical capacity. Even a well-governed quota hierarchy, however, can leave a fleet reporting low aggregate utilization beside a backlogged queue whenever top-level metrics hide which constraint is actually blocking pending work.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: MULTI-TENANCY AND QUOTAS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Multi-Tenancy and Quotas".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
+
+class SelfCheckMultiTenancy:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    guarantee = 64  # scenario assumption: quiz premise
+    department_limit = 1000  # scenario assumption: quiz premise
+    sibling_gpus = 800  # scenario assumption: quiz premise
+    burst_cap = 256  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    remaining = department_limit - sibling_gpus
+    double_counted_guarantee = remaining + guarantee
+    ceiling = min(burst_cap, remaining)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < ceiling < burst_cap, "Sibling allocations limit the team's burst")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    guarantee_str = fmt_int(guarantee)
+    double_counted_guarantee_str = fmt_int(double_counted_guarantee)
+    department_str = fmt_int(department_limit)
+    department_tex_str = MarkdownStr(department_str.replace(",", "{,}"))
+    siblings_str = fmt_int(sibling_gpus)
+    burst_cap_str = fmt_int(burst_cap)
+    ceiling_str = fmt_int(ceiling)
+    department_capacity_ceiling_math = fmt_math(rf"\min({burst_cap_str},\ {department_tex_str} - {siblings_str}) = {ceiling_str}")
+```
+
+::: {.quiz type="mcq" answer="B"}
+A department's limit is `{python} SelfCheckMultiTenancy.department_str` GPUs and sibling teams hold `{python} SelfCheckMultiTenancy.siblings_str`. A team has a `{python} SelfCheckMultiTenancy.guarantee_str`-GPU guarantee and a `{python} SelfCheckMultiTenancy.burst_cap_str`-GPU burst cap. What is its admission ceiling?
+
+a. `{python} SelfCheckMultiTenancy.guarantee_str` GPUs
+b. `{python} SelfCheckMultiTenancy.ceiling_str` GPUs
+c. `{python} SelfCheckMultiTenancy.burst_cap_str` GPUs
+d. `{python} SelfCheckMultiTenancy.double_counted_guarantee_str` GPUs
+
+::: {.answer}
+The ceiling is `{python} SelfCheckMultiTenancy.department_capacity_ceiling_math` GPUs. The `{python} SelfCheckMultiTenancy.burst_cap_str`-GPU cap binds only when siblings leave more room, and the `{python} SelfCheckMultiTenancy.guarantee_str`-GPU guarantee is a promise, not a ceiling.
+
+*Learning Objective*: Calculate a team's admission ceiling under hierarchical quotas.
+:::
+:::
 
 ## Debugging Cluster Utilization {#sec-fleet-orchestration-debugging}
 
@@ -3889,6 +4436,48 @@ On the serving side, memory fragmentation\index{Cluster utilization!memory fragm
 
 The debugging example connects scheduling mechanics to fleet governance. Technical policies (GPU type matching, gang scheduling timeouts, preemption grace periods) interact with organizational policies (team quotas, priority hierarchies, cost allocation) and human behavior (job template reuse, resource request habits, queue submission patterns). Effective fleet orchestration requires attending to all three layers simultaneously, because the most expensive scheduling bug is often not a software defect but a policy that was correct for the old infrastructure and was never updated for the new one.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: DEBUGGING CLUSTER UTILIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Debugging Cluster Utilization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_percent
+
+class SelfCheckDebugging:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    fleet = DebugValueCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    activity = round(fleet.debug_util_before, 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 <= activity <= 1, "Self-check: Fleet activity must be a fraction")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    fleet_size_str = fmt_int(fleet.debug_cluster)
+    activity_pct_str = fmt_percent(activity, precision=0, style="prose")
+```
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} SelfCheckDebugging.fleet_size_str`-GPU fleet is about `{python} SelfCheckDebugging.activity_pct_str` active with `{python} DebugValueCalc.pending_jobs_str` jobs queued. A100-40 GB nodes and the V100 pool sit idle while `{python} DebugValueCalc.large_job_peak_memory_str` jobs wait for A100-80 GB nodes. What is the likely root cause?
+
+a. The packing algorithm cannot find feasible gang placements
+b. The fleet lacks enough total GPU capacity for demand
+c. Job templates request hardware the jobs do not need
+d. Queueing delay climbs steeply as load nears capacity
+
+::: {.answer}
+A `{python} DebugValueCalc.large_job_peak_memory_str` job fits the idle `{python} DebugValueCalc.a100_40_memory_str` nodes, yet templates copied for A100-80 GB pile demand onto one pool. The scheduler enforces stale policy correctly, so a new packing algorithm would not change the requests.
+
+*Learning Objective*: Diagnose a policy-infrastructure mismatch from pool-level evidence.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-fleet-orchestration-fallacies}
 
 Those policy-infrastructure mismatches recur as a small set of misconceptions that can make an apparently healthy scheduler waste expensive fleet capacity. A cluster running at 98 percent utilization can look healthy while researchers have stopped submitting jobs because wait times have stretched into weeks. Each misconception below follows the same pattern, in which optimizing one visible metric degrades the outcome the fleet exists to deliver.
@@ -4074,6 +4663,74 @@ A high allocated-GPU percentage does not establish that the cluster has enough h
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_math
+
+class SelfCheckFallacies:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    snapshot = UtilizationSnapshotPitfall
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ignored_incomplete = snapshot.assigned - snapshot.input_wait
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(snapshot.executing < ignored_incomplete < snapshot.assigned, "Incomplete gangs cannot execute")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ignored_incomplete_str = fmt(100 * ignored_incomplete, precision=0)
+    assigned_str = fmt(100 * snapshot.assigned, precision=0)
+    incomplete_str = fmt(100 * snapshot.incomplete, precision=0)
+    complete_str = fmt(100 * snapshot.complete, precision=0)
+    input_wait_str = fmt(100 * snapshot.input_wait, precision=0)
+    executing_str = fmt(100 * snapshot.executing, precision=0)
+    complete_gang_capacity_math = fmt_math(rf"{assigned_str} - {incomplete_str} = {complete_str}")
+    executing_capacity_math = fmt_math(rf"{complete_str} - {input_wait_str} = {executing_str}")
+```
+
+::: {.quiz type="tf"}
+True or False: Once a training job supports elastic resizing, the scheduler no longer needs gang scheduling for it.
+
+::: {.answer}
+False. With a fixed 8-way tensor-parallel layout, each group still needs eight workers at once; elasticity moves between viable groups, each admitted atomically.
+
+*Learning Objective*: Explain why elastic jobs still need atomic group admission.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A snapshot shows `{python} UtilizationSnapshotPitfall.assigned_pct_str` of fleet capacity assigned, `{python} UtilizationSnapshotPitfall.incomplete_pct_str` in gangs awaiting members, and `{python} UtilizationSnapshotPitfall.input_wait_pct_str` waiting for input. At most what share executes useful training?
+
+a. `{python} SelfCheckFallacies.executing_str` percent
+b. `{python} SelfCheckFallacies.complete_str` percent
+c. `{python} SelfCheckFallacies.ignored_incomplete_str` percent
+d. `{python} SelfCheckFallacies.assigned_str` percent
+
+::: {.answer}
+Complete groups hold `{python} SelfCheckFallacies.complete_gang_capacity_math` percent, and input waits leave at most `{python} SelfCheckFallacies.executing_capacity_math` percent executing. Choosing `{python} UtilizationSnapshotPitfall.complete_pct_str` stops at the allocated tier without checking activity.
+
+*Learning Objective*: Analyze a utilization snapshot by allocated and executing tiers.
+:::
+:::
+
+::: {.quiz type="short"}
+A platform lead cites 98 percent utilization as proof that a shared training cluster is healthy. Evaluate that claim.
+
+::: {.answer}
+The claim is weak. A busy percentage is not offered load and shows no headroom; waits can stretch to weeks while the dashboard looks healthy. Health needs measured queue delay against an objective. Check that you named queue delay.
+
+*Learning Objective*: Evaluate high utilization as evidence of cluster health.
+:::
+:::
+
 ## Summary {#sec-fleet-orchestration-summary}
 
 Jobs wait while accelerators sit idle because a free device is useful only as part of an allocation that a waiting job can run. A rigid training gang needs every member at once, inside the interconnect domain its parallelism requires, and on nodes with available capacity in every resource dimension. Free GPUs scattered in remnants across partially occupied nodes cannot form that allocation, and a reservation for the gang at the head of the queue can leave devices idle unless smaller jobs can release them in time. Other capacity is deliberately held idle. Forecasts let the scheduler reclaim training capacity ahead of predictable demand, but bursts that arrive faster than a replica can start require ready serving headroom.
@@ -4107,105 +4764,6 @@ Collective communication, workload partitioning, fault tolerance, and multi-tena
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-#| label: lego-fleet-orchestration-quiz
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: fleet_orchestration_quizzes.json (HTML self-checks).
-# │ Goal:    Keep question premises and explanations consistent.
-# │ Show:    Scheduling outcomes and intermediate calculations.
-# │ How:     Combine chapter scenarios with quiz-specific assumptions.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_magnitude, fmt_percent, fmt_word
-
-class FleetOrchestrationQuiz:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    queue_h = 6  # scenario assumption: quiz premise
-    runtime_h = 2  # scenario assumption: quiz premise
-    hold_h = 3  # scenario assumption: quiz premise
-    fanout = 3  # scenario assumption: quiz premise
-    levels = 2  # scenario assumption: quiz premise
-    department_limit = 1000  # scenario assumption: quiz premise
-    sibling_gpus = 800  # scenario assumption: quiz premise
-    burst_cap = 256  # scenario assumption: quiz premise
-    cluster = ClusterEconomicsContext
-    queue = QueuingTheory
-    migration = MigrationPayback
-    spot = SpotTrainingEconomics
-    snapshot = UtilizationSnapshotPitfall
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    util_gain = cluster.util_high - cluster.util_low
-    slowdown = (queue_h + runtime_h) / runtime_h
-    linear_wait = queue.util_factor * (1 + queue.cs_ml) / 2
-    degraded = 1 - migration.loss_removed
-    interruptions = 0
-    for depth in range(1, levels + 1):
-        interruptions += fanout**depth
-    effective_rate = spot.spot_rate * spot.spot_total_hours / spot.run_hours
-    ceiling = min(burst_cap, department_limit - sibling_gpus)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(cluster.util_low == 0.5, "Each added GPU supplies half a productive GPU")
-    check(DrfAllocation.count_a == 2 * DrfAllocation.count_b, "The B worker raises its share twice as much")
-    check(levels == 2, "The cascade includes direct evictions and their children")
-    check(0 < ceiling < burst_cap, "Sibling allocations limit the team's burst")
-    check(effective_rate > spot.spot_rate, "Lost time raises cost per retained hour")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    cluster_tex_str = MarkdownStr(cluster.cluster_size_str.replace(",", "{,}"))
-    productive_tex_str = MarkdownStr(cluster.productive_gpu_gain_str.replace(",", "{,}"))
-    raw_gain_tex_str = MarkdownStr(cluster.raw_gpu_equivalent_gain_str.replace(",", "{,}"))
-    baseline_pct_str = fmt(100 * cluster.util_low, precision=0)
-    baseline_str = fmt(cluster.util_low, precision=1)
-    util_gain_str = fmt(util_gain, precision=2)
-    queue_h_str = fmt_int(queue_h)
-    runtime_h_str = fmt_int(runtime_h)
-    slowdown_str = fmt(slowdown, precision=0)
-    mixed_wait_str = fmt(queue.wq_ml, precision=0)
-    load_str = fmt(queue.rho, precision=1)
-    service_cv_str = fmt_int(queue.cs_ml)
-    load_factor_str = fmt(queue.util_factor, precision=0)
-    variability_str = fmt(queue.var_ml, precision=0)
-    linear_wait_str = fmt(linear_wait, precision=0)
-    dominant_share_str = fmt(DrfAllocation.dom_b, precision=2)
-    hold_h_str = fmt_int(hold_h)
-    payback_min_str = fmt_magnitude(migration.payback, unit=minute, precision=0)
-    cost_min_str = fmt_magnitude(migration.cost, unit=minute, precision=0)
-    degraded_str = fmt(degraded, precision=1)
-    loss_str = fmt(migration.loss_removed, precision=1)
-    min_fraction_str = fmt(ElasticVsRigid.frac_min, precision=2)
-    mid_fraction_str = fmt(ElasticVsRigid.frac_mid, precision=1)
-    rigid_hours_str = MarkdownStr(f"{ElasticVsRigid.rigid_total_h:.1f}")
-    interruptions_str = fmt_int(interruptions)
-    fanout_str = fmt_int(fanout)
-    levels_word_str = MarkdownStr(fmt_word(levels).capitalize())
-    spot_rate_str = fmt(spot.spot_rate, precision=2)
-    billed_hours_str = fmt(spot.spot_total_hours, precision=1)
-    retained_hours_str = fmt(spot.run_hours, precision=0)
-    effective_rate_str = fmt(effective_rate, precision=2)
-    department_str = fmt_int(department_limit)
-    department_tex_str = MarkdownStr(department_str.replace(",", "{,}"))
-    siblings_str = fmt_int(sibling_gpus)
-    burst_cap_str = fmt_int(burst_cap)
-    ceiling_str = fmt_int(ceiling)
-    activity_pct_str = fmt_percent(round(DebugValueCalc.debug_util_before, 2), precision=0, style="prose")
-    assigned_str = fmt(100 * snapshot.assigned, precision=0)
-    incomplete_str = fmt(100 * snapshot.incomplete, precision=0)
-    complete_str = fmt(100 * snapshot.complete, precision=0)
-    input_wait_str = fmt(100 * snapshot.input_wait, precision=0)
-    executing_str = fmt(100 * snapshot.executing, precision=0)
-
-emit_quiz("vol2/08_fleet_orchestration/fleet_orchestration_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:vol2_deployment}

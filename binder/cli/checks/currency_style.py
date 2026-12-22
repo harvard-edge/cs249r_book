@@ -7,7 +7,7 @@ Policy:
     dollar-denominated costs are U.S. dollars unless noted otherwise.
 
 The checker scans source files that can render visible text in the book:
-QMD prose/cells, quiz JSON, and SVG labels. It can also scan rendered HTML
+QMD prose/cells and SVG labels. It can also scan rendered HTML
 artifacts for currency/LaTeX collisions that source checks cannot see.
 """
 
@@ -67,7 +67,7 @@ class Violation:
 # 2026-09-12: a local render leaves .quarto/idx/*.json caches under books/;
 # scanning them reported 264 false USD literals. Skip generated trees.
 # 2026-11-13: books/datapackage.json is a machine-readable Frictionless Tabular
-# Data Package manifest (not reader-facing quiz JSON) where ISO 4217 USD is the
+# Data Package manifest (not reader-facing text) where ISO 4217 USD is the
 # canonical unit token in column schemas.
 GENERATED_DIRS = frozenset({".quarto", "_build", "__pycache__", ".venv", "venv", "node_modules"})
 NON_READER_JSON_FILES = frozenset({"datapackage.json"})

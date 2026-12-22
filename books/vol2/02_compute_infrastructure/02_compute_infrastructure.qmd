@@ -1,6 +1,5 @@
 ---
 number-offset: [1]
-quiz: compute_infrastructure_quizzes.json
 concepts: compute_infrastructure_concepts.yml
 engine: jupyter
 notation-local: [\IronLawMemoryTime]
@@ -220,6 +219,31 @@ For the reliability wall at the top of that progression, quantifying the fleet i
 :::
 
 The chapter climbs the same physical scale ladder from accelerator and node through rack to pod and fleet, though the four walls interleave rather than arriving strictly in the figure's left-to-right order. The memory wall begins at the accelerator and is developed in @sec-compute-memory-wall. The communication wall first appears inside the node, where @sec-compute-bandwidth-hierarchy measures the cliff between local and inter-node links, and returns at pod scale in @sec-compute-pod. The power wall limits density at the rack (@sec-compute-power-wall), and the reliability wall accumulates from node health (@sec-compute-infrastructure-node-health-reliability-56a6) through facility controls to the fleet-scale failure interval of @sec-compute-fleet.
+
+::: {.quiz type="mcq" answer="C"}
+A node design doubles its power draw. Which next-level design input changes directly?
+
+a. The physical layout of the pod
+b. The memory capacity of each accelerator
+c. The heat the rack must remove
+d. The failure interval of each GPU
+
+::: {.answer}
+Each level's limit becomes the next level's input, and the rack sits directly above the node, so node power sets the heat the rack must cool. The pod's layout responds to rack density, one level further up.
+
+*Learning Objective*: Predict how a node's limit becomes the rack's design input.
+:::
+:::
+
+::: {.quiz type="short"}
+Why is a single GPU's reliability figure an MTTF, while a node's or fleet's figure is an MTBF?
+
+::: {.answer}
+A failed GPU is replaced rather than repaired, so its figure is time to failure. Nodes and fleets keep running through repeated failures and replacements, so theirs is the interval between failures. Check that you linked MTTF to replacement.
+
+*Learning Objective*: Distinguish MTTF from MTBF by how the unit handles failures.
+:::
+:::
 
 ## The Accelerator {#sec-compute-accelerator-spectrum}
 
@@ -496,7 +520,7 @@ class ReticleLimitRecap:
     reticle = Hardware.Tech.Lithography.ReticleField
     reticle_width = reticle.width
     reticle_height = reticle.height
-    b200_dies = 2  # @nvidia2024blackwell: B200 joins two reticle-limited dies over NV-HBI
+    b200_dies = Hardware.Cloud.B200.compute_die_count  # joined over NV-HBI (@nvidia2024blackwell)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     reticle_limit = reticle_width * reticle_height
@@ -1544,6 +1568,81 @@ For our `{python} InfraSetup.frontier_params_b_str` model, compiler and kernel s
 
 For the `{python} InfraSetup.frontier_params_b_str` running model, choosing among the columns of @tbl-accelerator-comparison is not purely about peak FLOP/s. A research lab experimenting with novel architectures weekly can justify the GPU's generality tax by its flexibility. An organization deploying a fixed Transformer at scale for years may find that the TPU's dataflow efficiency or a custom ASIC's power advantage dominates total cost. The accelerator spectrum is ultimately an economic question of *how much flexibility can be surrendered, given the stability of the workload*. Even when the H100's arithmetic engine reaches `{python} H100PerformanceScenario.h100_fp8_tflop_per_s_str` in its advertised low-precision mode, eligible operations approach that throughput only when data reaches the compute units fast enough. Accelerator selection therefore requires a second comparison, between the workload's data demand and the memory system that feeds the arithmetic.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE ACCELERATOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Accelerator".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckAcceleratorSpectrum:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    perf = H100PerformanceScenario
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    corrected_twice = perf.eff_gain_fp16 / perf.precision_gain
+    reversed_correction = perf.eff_gain_fp8 * perf.precision_gain
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(perf.precision_gain - 2) < 0.05, "Self-check: FP8 doubles the advertised peak")
+    check(corrected_twice < perf.eff_gain_fp16 < perf.eff_gain_fp8 < reversed_correction, "Precision correction lowers the gain")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    fp8_gain_str = fmt(H100PerformanceScenario.eff_gain_fp8, precision=1)
+    h100_peak_value_str = fmt_magnitude(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
+    precision_ratio_str = fmt_int(perf.precision_gain)
+    precision_word_str = fmt_word(round(perf.precision_gain))
+    fp16_gain_str = fmt(H100PerformanceScenario.eff_gain_fp16, precision=1)
+    fixed_precision_gain_math = fmt_math(rf"{fp8_gain_str} / {precision_ratio_str} = {fp16_gain_str}\times")
+    corrected_twice_mult_str = fmt_multiple(corrected_twice, precision=1)
+    reversed_mult_str = fmt_multiple(reversed_correction, precision=1)
+```
+
+::: {.quiz type="mcq" answer="C"}
+Why can a TPU devote a larger share of its die to arithmetic than a CPU?
+
+a. Its inter-chip links route collectives without touching the host CPU
+b. Its optical circuit switch reconfigures the pod topology per workload
+c. Its systolic array replaces per-operation instruction fetch with operand reuse
+d. Its SparseCore units accelerate embedding lookups outside the matrix units
+
+::: {.answer}
+Operands pass between neighboring multiply-accumulate cells on a fixed schedule, so less die area goes to fetch, decode, and control, the generality tax. Inter-chip links speed collectives between chips but leave each die's arithmetic share unchanged.
+
+*Learning Objective*: Explain how specialization reduces the generality tax on accelerator silicon.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+The H100's FP8 peak per watt is `{python} H100PerformanceScenario.eff_gain_fp8_mult_str` the V100's FP16 peak per watt. What is the gain at equal FP16 precision?
+
+a. `{python} SelfCheckAcceleratorSpectrum.corrected_twice_mult_str`
+b. `{python} H100PerformanceScenario.eff_gain_fp16_mult_str`
+c. `{python} H100PerformanceScenario.eff_gain_fp8_mult_str`
+d. `{python} SelfCheckAcceleratorSpectrum.reversed_mult_str`
+
+::: {.answer}
+FP8 doubles the advertised peak, so a factor of `{python} SelfCheckAcceleratorSpectrum.precision_word_str` is precision, not silicon: `{python} SelfCheckAcceleratorSpectrum.fixed_precision_gain_math` (`{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str`/`{python} H100PerformanceScenario.h100_w_str` versus `{python} H100PerformanceScenario.v100_peak_str`/`{python} H100PerformanceScenario.v100_w_str` TFLOP/s per watt). Reading `{python} H100PerformanceScenario.eff_gain_fp8_mult_str` as the hardware gain counts the precision change.
+
+*Learning Objective*: Calculate a generation's efficiency gain at fixed precision.
+:::
+:::
+
+::: {.quiz type="short"}
+A team designs a custom ASIC around today's dominant model operators. What risk does its fixed dataflow carry over the chip's service life?
+
+::: {.answer}
+A shift in dominant operators, tensor shapes, or memory demands can map poorly onto the hardwired dataflow and strand its efficiency, as Transformers displaced CNNs within a few design cycles. Check that you named workload stability as the bet.
+
+*Learning Objective*: Explain why custom silicon is a bet on workload stability.
+:::
+:::
+
 ## The Memory Wall {#sec-compute-memory-wall}
 
 ```{python}
@@ -1908,6 +2007,7 @@ Within the data center tiers, HBM moves memory onto the accelerator package, buy
 from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory_capacity
 
 from mlsysim.fmt import fmt_flop_rate
+from mlsysim.physics import calc_interface_bandwidth
 
 class MemoryBandwidthCacheRecap:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1920,6 +2020,9 @@ class MemoryBandwidthCacheRecap:
     sram_8kb_pj_per_bit = mem.SRAM_8KB.energy_per_access.to(pJ).magnitude / 32
     sram_32kb_pj_per_bit = mem.SRAM_32KB.energy_per_access.to(pJ).magnitude / 32
     hbm2_pj_per_bit = mem.HBM2_AccessEnergy2017.energy_per_byte.to(pJ / byte).magnitude / 8
+    # HBM-origin footnote: per-stack bandwidth is interface width x per-pin rate.
+    hbm1_stack_bw = calc_interface_bandwidth(mem.HBM1_Stack.interface_width, mem.HBM1_Stack.pin_data_rate)
+    hbm3e_stack_bw = calc_interface_bandwidth(mem.HBM3E_Stack.interface_width, mem.HBM3E_Stack.pin_data_rate)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(hbm2_pj_per_bit / sram_32kb_pj_per_bit > 10, "Footnote: HBM2 per bit costs an order of magnitude more than SRAM.")
@@ -1935,6 +2038,8 @@ class MemoryBandwidthCacheRecap:
     sram_8kb_pj_per_bit_str = fmt(sram_8kb_pj_per_bit, precision=2, commas=False)
     sram_32kb_pj_per_bit_str = fmt(sram_32kb_pj_per_bit, precision=2, commas=False)
     hbm2_pj_per_bit_str = fmt_int(round(hbm2_pj_per_bit))
+    hbm1_stack_bw_str = fmt_bandwidth(hbm1_stack_bw, unit=GB / second, precision=0)
+    hbm3e_stack_bw_str = fmt_bandwidth(hbm3e_stack_bw, unit=TB / second, precision=1)
 ```
 
 ```{python}
@@ -2077,7 +2182,7 @@ The bandwidth gap between registers and HBM is approximately 100$\times$, but th
 ↪ Arithmetic intensity and the boundary it draws between memory-bound and compute-bound work are collected for reference in @sec-appdx-dam-taxonomy-arithmetic-intensity-boundary.
 :::
 
-[^fn-hbm-memory-origin]: **HBM origin**\index{HBM!origin}: Standardized by JEDEC in 2013 as a joint development between AMD and SK Hynix, originally for graphics cards. ML accelerators adopted HBM because neural networks share the same bandwidth-hungry, capacity-moderate access pattern as high-end rendering. Each HBM generation has roughly doubled bandwidth (128 GB/s in HBM1 to 1.2 TB/s per stack in HBM3e), yet the gap between memory bandwidth and arithmetic throughput continues to widen, which makes HBM a necessary but never sufficient response to the memory wall.
+[^fn-hbm-memory-origin]: **HBM origin**\index{HBM!origin}: Standardized by JEDEC in 2013 as a joint development between AMD and SK Hynix, originally for graphics cards. ML accelerators adopted HBM because neural networks share the same bandwidth-hungry, capacity-moderate access pattern as high-end rendering. Each HBM generation has roughly doubled bandwidth (`{python} MemoryBandwidthCacheRecap.hbm1_stack_bw_str` in HBM1 to `{python} MemoryBandwidthCacheRecap.hbm3e_stack_bw_str` per stack in HBM3e), yet the gap between memory bandwidth and arithmetic throughput continues to widen, which makes HBM a necessary but never sufficient response to the memory wall.
 
 ```{python}
 #| echo: false
@@ -2316,7 +2421,7 @@ class HbmPackagingAreaRecap:
     interposer_area = 1000 * millimeter**2  # scenario assumption: large-interposer package illustration
     hbm_stack_area = 100 * millimeter**2  # scenario assumption: approximate HBM stack footprint
     hbm2_to_hbm3e_width_bits = MemoryBandwidthPitfallRecap.hbm_width.to(bit).magnitude
-    hbm4_width_bits = 2048  # JEDEC JESD270-4, per stack
+    hbm4_width_bits = Hardware.Tech.Memory.HBM4_Stack.interface_width.to(bit).magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the two scenario areas directly.
@@ -3359,6 +3464,93 @@ A team is serving a 13B-parameter model at batch size 1 on an H100 and observing
 
 For the running model, the two ends of the landscape give opposite hardware answers. Memory capacity and bandwidth screen out infeasible accelerator choices, while for the candidates that remain, fleet sizing also needs a sustained compute rate at a precision the workload can use, within the node's memory budget, the interconnect, and the facility power envelope.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE MEMORY WALL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Memory Wall".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from mlsysim.fmt import fmt_math
+
+class SelfCheckMemoryWall:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    b200 = Hardware.Cloud.B200
+    token = TokenLatencyScenario
+    roof = RooflineLandscapeMath
+    peak_pct = 100  # distractor: no calculation behind it
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    b200_tb_s = b200.memory.bandwidth.to("TB/s").magnitude
+    # Divide whole bytes by bytes per millisecond so a halfway case stays exact.
+    weight_bytes = round(token.weight_vol.to("byte").magnitude)
+    bytes_per_ms = round(b200.memory.bandwidth.to("byte/ms").magnitude)
+    floor_ms = Decimal(weight_bytes) / Decimal(bytes_per_ms)
+    even_ms = floor_ms.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
+    up_ms = floor_ms.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    batch_pct = round(BatchReuseRecap.frac_batch * 100)
+    double_counted_pct = roof.decode_ops * batch_pct  # Count decode FLOPs again after rounding.
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < batch_pct < peak_pct, "Batch decode stays below peak")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    b200_ms_value_str = fmt(float(even_ms), precision=1)
+    accepted_ms_value_str = fmt(float(up_ms), precision=1)
+    h100_ms_value_str = fmt_magnitude(token.t_mem, unit=millisecond, precision=1)
+    single_pct_str = fmt(BatchReuseRecap.frac_b1 * 100, precision=2)
+    batch_pct_str = fmt_int(batch_pct)
+    b200_tb_s_value_str = fmt_int(b200_tb_s)
+    intensity_str = fmt_int(BatchReuseRecap.batch_intensity.to("flop/byte").magnitude)
+    bandwidth_throughput_limit_math = fmt_math(rf"{intensity_str} \times {InfraSetup.hbm_tb_s_value_str}")
+    double_counted_pct_str = fmt_int(double_counted_pct)
+    peak_pct_str = fmt_int(peak_pct)
+```
+
+::: {.quiz type="mcq" answer="D"}
+For batch-1 decode of a dense large language model, which single upgrade most lowers the per-token latency floor?
+
+a. More peak FLOP/s, which raises the compute roof
+b. More HBM capacity, which lets larger models fit
+c. More inter-device bandwidth, which speeds exchanges
+d. More HBM bandwidth, which raises the memory slope
+
+::: {.answer}
+Each token streams every weight from HBM, so the floor is weight bytes over bandwidth; the H200's `{python} H200Comparison.bw_gain_mult_str` bandwidth gives about `{python} H200Comparison.speedup_mult_str` in the modeled case. More FLOP/s barely moves an estimate that is `{python} TokenLatencyScenario.dominance_pct_str` memory time.
+
+*Learning Objective*: Identify which hardware resource sets the batch-1 decode latency floor.
+:::
+:::
+
+::: {.quiz type="fill"}
+Streaming `{python} TokenLatencyScenario.weight_gb_str` of FP16 weights through one B200-class HBM path at `{python} SelfCheckMemoryWall.b200_tb_s_value_str` TB/s sets a batch-1 floor of about ____ ms per token.
+
+::: {.answer}
+`{python} SelfCheckMemoryWall.b200_ms_value_str` (`{python} SelfCheckMemoryWall.accepted_ms_value_str` accepted). Floor is weight bytes over bandwidth: `{python} TokenLatencyScenario.weight_gb_str` / `{python} SelfCheckMemoryWall.b200_tb_s_value_str` TB/s ≈ `{python} SelfCheckMemoryWall.b200_ms_value_str` ms, against `{python} SelfCheckMemoryWall.h100_ms_value_str` ms at `{python} InfraSetup.hbm_tb_s_value_str` TB/s.
+
+*Learning Objective*: Calculate a batch-1 decode latency floor from weights and bandwidth.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Under the weight-traffic model, batch-1 decode on an H100 is bounded at `{python} SelfCheckMemoryWall.single_pct_str`% of FP16 peak. What bound does batch `{python} BatchReuseRecap.batch_str` give?
+
+a. `{python} SelfCheckMemoryWall.batch_pct_str`% of peak
+b. `{python} SelfCheckMemoryWall.double_counted_pct_str`% of peak
+c. `{python} BatchReuseRecap.batch_str`% of peak
+d. `{python} SelfCheckMemoryWall.peak_pct_str`% of peak
+
+::: {.answer}
+Each weight read now serves `{python} BatchReuseRecap.batch_str` requests, so intensity is `{python} BatchReuseRecap.batch_intensity_str`: `{python} SelfCheckMemoryWall.bandwidth_throughput_limit_math` TB/s / `{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str` TFLOP/s ≈ `{python} SelfCheckMemoryWall.batch_pct_str`%. Reaching `{python} SelfCheckMemoryWall.peak_pct_str` percent would need intensity at or above the `{python} RooflineLandscapeMath.ridge_str` ridge point.
+
+*Learning Objective*: Calculate how batching raises the roofline utilization bound for decode.
+:::
+:::
+
 ## Sustained Compute and Precision {#sec-compute-tensor-cores}
 
 A fleet sized from advertised matrix throughput can miss its training deadline when operations cannot use the advertised precision or keep the matrix units of @sec-compute-matrix-units busy. Sizing a fleet therefore requires knowing both which matrix operations are eligible for the advertised rate and how much throughput those operations sustain across the complete workload.
@@ -3548,6 +3740,60 @@ class InfraFrontierTdpTransitionRecap:
 ```
 
 The accelerator's physics establish a concrete problem. Our `{python} InfraFrontierTdpTransitionRecap.frontier_params_b_str` model requires `{python} InfraFrontierTdpTransitionRecap.weights_fp16_gb_str` of memory for its weights alone in FP16, and Adam-style training state raises the requirement to multiple terabytes once optimizer moments, gradients, and activations are included. A single H100 provides `{python} InfraFrontierTdpTransitionRecap.h100_hbm_gb_str` of HBM. No single accelerator can hold this model, an instance of the memory capacity gap (principle \ref{pri-memory-capacity-gap}), in which frontier memory requirements outgrow single-accelerator HBM. The system must expand to the next physical level: the node.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SUSTAINED COMPUTE AND PRECISION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Sustained Compute and Precision".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckTensorCores:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    budget = PeakSustainedBudget.scenario
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    wrong_budget = budget.planned_device_hours * budget.sustained_fraction
+    added_utilization = budget.planned_device_hours + wrong_budget
+    divided_by_idle = budget.planned_device_hours / (1 - budget.sustained_fraction)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(wrong_budget < budget.planned_device_hours < added_utilization, "Multiplying by utilization shortens the estimate")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    utilization_str = fmt(budget.sustained_fraction, precision=2)
+    wrong_budget_str = fmt_int(wrong_budget)
+    added_utilization_str = fmt_int(added_utilization)
+    divided_by_idle_str = fmt_int(round(divided_by_idle))
+```
+
+::: {.quiz type="mcq" answer="D"}
+A run estimated at `{python} PeakSustainedBudget.planned_str` GPU-hours from peak FLOP/s sustains `{python} PeakSustainedBudget.sustained_pct_str` of peak. How many GPU-hours should be planned?
+
+a. `{python} SelfCheckTensorCores.wrong_budget_str` GPU-hours
+b. `{python} SelfCheckTensorCores.added_utilization_str` GPU-hours
+c. `{python} SelfCheckTensorCores.divided_by_idle_str` GPU-hours
+d. `{python} PeakSustainedBudget.required_str` GPU-hours
+
+::: {.answer}
+Planned time scales as $1/\EfficiencyHw$: `{python} PeakSustainedBudget.planned_str` / `{python} SelfCheckTensorCores.utilization_str` = `{python} PeakSustainedBudget.required_str` GPU-hours. Multiplying by `{python} SelfCheckTensorCores.utilization_str` gives `{python} SelfCheckTensorCores.wrong_budget_str`, which treats utilization as a speedup instead of a shortfall.
+
+*Learning Objective*: Calculate planned GPU-hours from a peak estimate and measured utilization.
+:::
+:::
+
+::: {.quiz type="short"}
+One accelerator in a synchronous training group sustains a clock 2.5 percent below its peers. Why can every step slow by about 2.5 percent?
+
+::: {.answer}
+Synchronous training waits for all participants at each collective, so the late device's dependent work sets the step for its whole process group. Moving persistent underperformers to unsynchronized pools removes that drag. Check that you named waiting at collectives.
+
+*Learning Objective*: Explain how one slow device slows a synchronous training group.
+:::
+:::
 
 ## The Node {#sec-compute-node}
 
@@ -4051,7 +4297,7 @@ class RackPowerRackRecap:
     cluster_gpus = Scenarios.DenseLLMPretrainingReference.system.total_accelerators
     traditional_rack = Infrastructure.Racks.Traditional.power_kw * kilowatt
     rack_height_u = 42  # assumption: standard enclosure in the rack example
-    dgx_height_u = 8  # NVIDIA DGX H100 User Guide, system dimensions in rack units
+    dgx_height_u = Systems.Nodes.DGX_H100.rack_units
     liquid_rack = Infrastructure.Racks.AI_High.power_kw * kilowatt
     node_price = Infrastructure.Pricing.Capital.DgxH100NodeUsd.rate
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -5179,6 +5425,80 @@ class H100TdpRackRecap:
     tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=False)
 ```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE NODE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Node".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckNode:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    state = TrainingStateReconcile.persistent_state
+    layout = NodeCapacityTrainMemRecap
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    replica_state = state / layout.replica_gpus
+    node_state = state / layout.gpus_per_node
+    moments_only = layout.optimizer / layout.replica_gpus
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(replica_state < layout.gpu_hbm < node_state, "The replica split fits but the node split does not")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    node_gb_value_str = fmt_int(node_state.to("GB").magnitude)
+    run_hr_str = fmt_int(NodeReliabilityScenario.run_hours)
+    math_mtbf_str = MarkdownStr(fmt_int(NodeReliabilityScenario.composite_node_mtbf_hours).replace(",", "{,}"))
+    model_state_bytes_math = fmt_math(
+        rf"{InfraFrontierNodeBudgetRecap.frontier_params_b_value_str} \times 10^{{9}} \times {TrainingStateReconcile.bytes_per_param_str}"
+    )
+    expected_node_failures_math = fmt_math(
+        rf"{NodeReliabilityScenario.nodes_str} \times {run_hr_str} / {math_mtbf_str} \approx {NodeReliabilityScenario.expected_failures_str}"
+    )
+    weights_only_gb_value_str = fmt(layout.weights_per_gpu.to("GB").magnitude, precision=1)
+    moments_only_gb_value_str = fmt(moments_only.to("GB").magnitude, precision=1)
+```
+
+::: {.quiz type="short"}
+Data parallelism moves the largest exchange of the three strategies, yet it can cross the slow InfiniBand tier. Why?
+
+::: {.answer}
+It exchanges gradients once per step and can overlap that exchange with the backward pass, whereas tensor parallelism's exchanges recur inside every layer on the critical path. Size alone does not decide placement. Check that you cited frequency and overlap.
+
+*Learning Objective*: Explain why gradient exchange tolerates the slow inter-node tier.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A `{python} InfraSetup.frontier_params_b_str` model's persistent training state is `{python} TrainingStateReconcile.bytes_per_param_str` bytes per parameter. Split across one `{python} NodeCapacityTrainMemRecap.replica_gpus_str`-GPU replica, how much lands on each GPU?
+
+a. `{python} SelfCheckNode.weights_only_gb_value_str` GB
+b. `{python} SelfCheckNode.moments_only_gb_value_str` GB
+c. `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str`
+d. `{python} SelfCheckNode.node_gb_value_str` GB
+
+::: {.answer}
+Total state is `{python} SelfCheckNode.model_state_bytes_math` B = `{python} TrainingStateReconcile.persistent_tb_str`, and `{python} NodeCapacityTrainMemRecap.persistent_gb_str` / `{python} NodeCapacityTrainMemRecap.replica_gpus_str` ≈ `{python} NodeCapacityTrainMemRecap.state_per_gpu_gb_str`, which fits an `{python} InfraSetup.hbm_label_str` GB H100. Dividing by one node's `{python} InfraSetup.dgx_gpus_str` GPUs gives `{python} SelfCheckNode.node_gb_value_str` GB, which does not.
+
+*Learning Objective*: Calculate per-GPU training state for a partitioned model replica.
+:::
+:::
+
+::: {.quiz type="fill"}
+With a composite node MTBF of `{python} NodeReliabilityScenario.node_mtbf_hours_str`, `{python} NodeReliabilityScenario.nodes_str` nodes running a `{python} SelfCheckNode.run_hr_str`-hour job expect about ____ node failures.
+
+::: {.answer}
+`{python} NodeReliabilityScenario.expected_failures_str`\. Expected failures: `{python} SelfCheckNode.expected_node_failures_math`; counting GPUs alone at `{python} InfraSetup.gpu_mttf_str` hours gives only `{python} NodeReliabilityScenario.gpu_only_outages_str`.
+
+*Learning Objective*: Estimate node failures over a training run from composite MTBF.
+:::
+:::
 
 ## The Rack {#sec-compute-rack}
 
@@ -6464,6 +6784,88 @@ A team is planning to deploy `{python} StragglerFailureCost.research_gpus_str` H
 
 The rack concentrates power, cooling, and environmental protection into a physical volume where thermodynamics and facility engineering set the limits. Even a full `{python} InfraSetup.rack_nodes_word_str`-node rack of `{python} InfraSetup.rack_gpus_str` GPUs, however, supplies only a fraction of the compute needed to finish our `{python} InfraSetup.frontier_params_b_str` training run on a practical schedule, so the next step up the hierarchy must join many racks into a single coordinated cluster.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE RACK
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Rack".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckRack:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rail = PdnDroopEstimate
+    distractor_mv = 38  # distractor: no calculation behind it
+    cooling = Scenarios.Nvl72WaterCooling
+    rise_divisor = 2  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    inverted = rail.droop_slow / rail.rise_ratio
+    reduced_rise = cooling.temperature_rise / rise_divisor
+    flow_ratio = (cooling.temperature_rise / reduced_rise).to("").magnitude
+    flow = cooling.variant(temperature_rise=reduced_rise).result.volume_flow.to("L/min").magnitude
+    droop_ratio = (rail.droop_fast / rail.droop_slow).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(droop_ratio, rail.rise_ratio), "Self-check: droop scales inversely with rise time")
+    check(flow_ratio == 2 and math.isclose(flow, flow_ratio * FutureTdpScenario.coolant_l_per_min), "Self-check: halving the rise doubles flow")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    current_a_str = fmt_int(rail.delta_i.to("A").magnitude)
+    fast_mv_str = fmt_int(round(rail.droop_fast.to("mV").magnitude, -1))
+    flow_str = fmt_int(round(flow, -1))
+    reduced_rise_str = fmt_int(reduced_rise.to("K").magnitude)
+    loop_ph_str = fmt_int(rail.l_loop.to("pH").magnitude)
+    fast_ns_str = fmt_int(rail.rise_fast.to("ns").magnitude)
+    inverted_mv_str = fmt(inverted.to("mV").magnitude, precision=1)
+    flow_ratio_str = fmt_int(flow_ratio)
+    transient_voltage_droop_math = fmt_math(
+        rf"\FiniteChange \SupplyVoltage = \ParasiticLoopInductance \, d\AcceleratorSupplyCurrent/d\TimeInstant = {loop_ph_str}\text{{ pH}} \times {current_a_str}\text{{ A}} / {fast_ns_str}\text{{ ns}} \approx {fast_mv_str}"
+    )
+    required_coolant_flow_math = fmt_math(rf"{flow_ratio_str} \times {FutureTdpScenario.coolant_l_per_min_str} = {flow_str}")
+    distractor_mv_value_str = fmt_int(distractor_mv)
+    change_fold_str = MarkdownStr(f"{fmt_word(rail.rise_ratio)}fold")
+```
+
+::: {.quiz type="short"}
+Why can a facility run out of usable capacity while more accelerators remain available to buy?
+
+::: {.answer}
+Every joule drawn ends as heat, so power delivery and heat removal cap installable compute; this power wall binds on watts per rack and floor area, not on available FLOP/s. Check that you named delivery and heat removal.
+
+*Learning Objective*: Explain why power delivery and heat removal bound installable compute.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} PdnDroopEstimate.delta_i_str` core-current step crosses a `{python} PdnDroopEstimate.l_loop_str` loop. Over `{python} PdnDroopEstimate.rise_slow_str` it causes about `{python} PdnDroopEstimate.droop_slow_str` of droop. Over `{python} PdnDroopEstimate.rise_fast_str`, the droop is about:
+
+a. `{python} SelfCheckRack.inverted_mv_str` mV
+b. `{python} PdnDroopEstimate.droop_slow_str`
+c. `{python} SelfCheckRack.distractor_mv_value_str` mV
+d. `{python} PdnDroopEstimate.droop_fast_str`
+
+::: {.answer}
+`{python} SelfCheckRack.transient_voltage_droop_math` mV, about `{python} PdnDroopEstimate.droop_fast_pct_str` of a `{python} PdnDroopEstimate.v_core_str` rail. A `{python} SelfCheckRack.change_fold_str` faster edge gives `{python} SelfCheckRack.change_fold_str` droop, not the `{python} SelfCheckRack.inverted_mv_str` mV of inverting the ratio.
+
+*Learning Objective*: Calculate how current rise time sets voltage droop.
+:::
+:::
+
+::: {.quiz type="fill"}
+A `{python} FutureTdpScenario.gb200_nvl72_rack_kw_str` rack needs about `{python} FutureTdpScenario.coolant_l_per_min_str` L/min of water at a `{python} FutureTdpScenario.coolant_rise_k_str` °C temperature rise. At a `{python} SelfCheckRack.reduced_rise_str` °C rise it needs about ____ L/min.
+
+::: {.answer}
+`{python} SelfCheckRack.flow_str`\. At fixed heat load, $\CoolantHeatLoad = \CoolantMassFlowRate \SpecificHeatCapacity \FiniteChange\CoolantTemperature$, so halving $\FiniteChange\CoolantTemperature$ doubles the flow: `{python} SelfCheckRack.required_coolant_flow_math` L/min.
+
+*Learning Objective*: Apply the heat-removal equation to size coolant flow.
+:::
+:::
+
 ## The Pod {#sec-compute-pod}
 
 Training our `{python} InfraSetup.frontier_params_b_str` model on a single DGX H100 node (`{python} H100NvlinkNodeRecap.gpus_per_node_str` GPUs, `{python} SingleNodeTrainingTime.node_peak_16bit_tflop_per_s_str` of aggregate dense FP16 peak) would take about `{python} SingleNodeTrainingTime.node_years_str` years at the efficiency assumed below, even if the model state could fit. Roughly `{python} SingleNodeTrainingTime.nodes_for_target_str` nodes bring the compute-only time down to two weeks, and about `{python} SingleNodeTrainingTime.nodes_for_one_day_str` nodes bring it to a single day, before any communication or recovery overhead. A pod is the cluster-scale unit that makes this possible: many racks under one high-speed fabric, power envelope, and cooling design. The term names that organization rather than a fixed size, so the pods in this chapter range from the `{python} InfraSetup.ref_gpus_str`-GPU reference cluster to the larger configurations worked below. The engineering challenge\index{Pod!interconnect scaling} is wiring those nodes together into a network fast enough to keep gradient synchronization from becoming the bottleneck, so that the fabric serves the role a system bus serves within a single machine. Pod design is the first point where topology, power, and failure domains become shared infrastructure rather than per-rack concerns.
@@ -6910,6 +7312,72 @@ The physical design supplies constraints, not an operating policy; later chapter
 ↪ The ownership decision, in which sustained fleet utilization sets the build-versus-buy threshold, is developed in @sec-ml-operations-scale-build-vs-buy.
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE POD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The Pod".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckPod:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    training = TrainingTime175B
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    wrong_hr = training.t_physics_hr * training.scaling_eff
+    interval_hr = WscThroughput.wsc_mtbf.to("hour").magnitude
+    extra_zero_hr = interval_hr / 10
+    missing_zero_hr = interval_hr * 10
+    added_loss_hr = training.t_physics_hr * (1 + (1 - training.scaling_eff))
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(wrong_hr < training.t_physics_hr < training.t_comm_hr, "Multiplication incorrectly shortens the run")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    training_interval_str = fmt_int(interval_hr)
+    fleet_interval_str = MarkdownStr(f"{fmt_word(WscThroughput.fleet_interval).capitalize()} hours")
+    baseline_hr_str = fmt(PodTrainingMath.t_compute_hr, precision=1)
+    physics_hr_str = fmt(training.t_physics_hr, precision=1)
+    wrong_hr_str = fmt(wrong_hr, precision=1)
+    extra_zero_hr_value_str = fmt(extra_zero_hr, precision=1)
+    fleet_hr_value_str = fmt_int(WscThroughput.fleet_interval)
+    missing_zero_hr_value_str = fmt_int(missing_zero_hr)
+    added_loss_hr_value_str = fmt(added_loss_hr, precision=1)
+```
+
+::: {.quiz type="mcq" answer="C"}
+With independent GPU failures and a per-GPU MTTF of `{python} InfraSetup.gpu_mttf_str` hours, what is the mean interval between failures in a `{python} WscThroughput.n_gpus_str`-GPU pod?
+
+a. `{python} SelfCheckPod.extra_zero_hr_value_str` hours
+b. `{python} SelfCheckPod.fleet_hr_value_str` hours
+c. `{python} SelfCheckPod.training_interval_str` hours
+d. `{python} SelfCheckPod.missing_zero_hr_value_str` hours
+
+::: {.answer}
+The mean interval is per-GPU MTTF divided by GPU count: `{python} InfraSetup.gpu_mttf_str` / `{python} WscThroughput.n_gpus_str` = `{python} SelfCheckPod.training_interval_str` hours. `{python} SelfCheckPod.fleet_interval_str` is the `{python} InfraSetup.fleet_gpus_k_str`-GPU fleet; recovery and checkpoint storage must plan for this routine failure rate.
+
+*Learning Objective*: Calculate a pod's mean failure interval from per-GPU MTTF.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A `{python} InfraSetup.frontier_params_b_str` run has a `{python} SelfCheckPod.baseline_hr_str`-hour compute-only baseline. Scaling efficiency `{python} TrainingTime175B.scaling_eff_str` charges communication and pipeline bubbles. What run time results, before operational losses?
+
+a. `{python} SelfCheckPod.wrong_hr_str` hours
+b. `{python} SelfCheckPod.baseline_hr_str` hours
+c. `{python} SelfCheckPod.added_loss_hr_value_str` hours
+d. `{python} TrainingTime175B.t_comm_hr_str`
+
+::: {.answer}
+Scaling efficiency divides the baseline: `{python} SelfCheckPod.physics_hr_str` / `{python} TrainingTime175B.scaling_eff_str` ≈ `{python} TrainingTime175B.t_comm_hr_str`, before checkpoint, failure, and maintenance multipliers. Multiplying instead gives `{python} SelfCheckPod.wrong_hr_str` hours, which wrongly shortens the run.
+
+*Learning Objective*: Apply scaling efficiency to a compute-only training baseline.
+:::
+:::
+
 ## Accelerator Selection for Fleet Workloads {#sec-compute-accelerator-selection}
 
 The same H100 that sustains `{python} WscThroughput.mfu_range_str` of peak throughput during well-tuned large-batch training may achieve less than 5 percent utilization during single-request inference, because the limiting constraint shifts from arithmetic to memory bandwidth. An accelerator's compute throughput, memory bandwidth, memory capacity, and power consumption are meaningful only in relation to the workload running on it. Selecting the right accelerator\index{Accelerator!selection} therefore requires mapping each workload archetype to its position on the roofline plot and identifying which physical resource dominates its performance.
@@ -7279,6 +7747,70 @@ An engineering team needs to deploy a 70B-parameter model for both training and 
 
 Each of these selections prices sustained work against today's package, node, and rack boundaries. Over a multi-year deployment, emerging interconnects, packaging, and optical fabrics can shift where those memory, communication, and power limits sit.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ACCELERATOR SELECTION FOR FLEET WORKLOADS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Accelerator Selection for Fleet Workloads".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckAcceleratorSelection:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    quant = InfraFrontierStragglerRecap3
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    capacity_gib = quant.gpu_hbm.to("GiB").magnitude
+    int8_ratio = (quant.weights_int8 / quant.gpu_hbm).to("").magnitude
+    fp32_devices = math.ceil((quant.model.size_in_bytes(BYTES_FP32) / quant.gpu_hbm).to("").magnitude)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.ceil(int8_ratio) == quant.gpus_int8, "Round the INT8 capacity requirement up to whole devices")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    int8_devices_str = fmt_int(quant.gpus_int8)
+    int4_label_str = MarkdownStr(f"{quant.gpus_int4_word_str.capitalize()} GPUs")
+    fp16_label_str = MarkdownStr(f"{quant.gpus_fp16_word_str} the FP16")
+    int8_ratio_str = fmt(int8_ratio, precision=2)
+    int8_bytes_str = fmt_int(BYTES_INT8.to("byte").magnitude)
+    capacity_gib_str = fmt_int(capacity_gib)
+    int4_devices_str = fmt_int(quant.gpus_int4)
+    fp16_devices_str = fmt_int(quant.gpus_fp16)
+    fp32_devices_str = fmt_int(fp32_devices)
+```
+
+::: {.quiz type="mcq" answer="B"}
+Recommendation training must hold terabyte-scale embedding tables beyond any accelerator's HBM, while its dense layers are small. Which metric should drive the hardware purchase?
+
+a. Peak TFLOP/s per dollar
+b. Memory capacity (GB) per dollar
+c. Memory bandwidth (GB/s) per dollar
+d. Interconnect bandwidth per accelerator
+
+::: {.answer}
+Holding the tables binds first, so they go in host CPU DRAM priced per GB, with the small dense layers on GPUs. Bandwidth per dollar suits batch-1 decode, where weights fit and delivery rate binds.
+
+*Learning Objective*: Select the procurement metric for a capacity-bound recommendation workload.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+At minimum, how many `{python} InfraSetup.hbm_label_str` GB H100s hold the `{python} InfraSetup.frontier_params_b_str` model's weights in INT8?
+
+a. `{python} SelfCheckAcceleratorSelection.int4_devices_str` GPUs
+b. `{python} SelfCheckAcceleratorSelection.int8_devices_str` GPUs
+c. `{python} SelfCheckAcceleratorSelection.fp16_devices_str` GPUs
+d. `{python} SelfCheckAcceleratorSelection.fp32_devices_str` GPUs
+
+::: {.answer}
+INT8 uses `{python} SelfCheckAcceleratorSelection.int8_bytes_str` byte per parameter, and an `{python} SelfCheckAcceleratorSelection.capacity_gib_str` GB H100 holds `{python} NodeCapacityTrainMemRecap.gpu_hbm_decimal_gb_str` in decimal units: `{python} InfraFrontierStragglerRecap3.weights_int8_gb_str` / `{python} NodeCapacityTrainMemRecap.gpu_hbm_decimal_gb_str` ≈ `{python} SelfCheckAcceleratorSelection.int8_ratio_str`, so `{python} SelfCheckAcceleratorSelection.int8_devices_str` GPUs. `{python} SelfCheckAcceleratorSelection.int4_label_str` hold the INT4 payload and `{python} SelfCheckAcceleratorSelection.fp16_label_str` payload; all are weight-only bounds before attention state and workspace.
+
+*Learning Objective*: Calculate the weight-only device count after quantization.
+:::
+:::
+
 ## Infrastructure Technologies That Move the Walls {#sec-compute-emerging}
 
 ```{python}
@@ -7362,6 +7894,21 @@ The lesson for infrastructure planners is not that wafer-scale systems replace G
 Beyond the package, optical circuit switching (OCS) moves the fabric topology and power boundary. Micro-electro-mechanical systems (MEMS) mirror arrays steer light between fiber ports without converting it to electrical form. A pod's physical topology can therefore be rewired for each job and around failed hardware, as in Google's TPU v4 pods. Millisecond-scale reconfiguration, however, limits OCS to job-level allocation rather than per-message routing. @Sec-network-fabrics-ocs develops the mechanism, the TPU v4 deployment, and its fault-isolation limits.
 
 The common theme is relocation rather than elimination. CXL pushes capacity outward into a fabric where PCIe bandwidth becomes the limiting discipline, whereas wafer-scale integration pulls communication inward onto silicon where on-wafer capacity and yield take over. In the same way, advanced packaging\index{Advanced packaging!reticle limit}, with 2.5D interposers\index{2.5D interposer!CoWoS} such as TSMC's CoWoS and 3D stacking\index{Packaging!3D SoIC} such as SoIC, compresses die-to-die distance past the reticle limit. It leaves the rack to absorb the resulting power density, which must be checked against the package and cooling budgets. Optical circuit switching, in turn, removes the optical-electrical-optical conversion inside the switch only to make reconfiguration latency the new boundary. Infrastructure planning therefore still begins by identifying where the next byte moves, how quickly it must arrive, and what physical system must be built so that movement does not dominate the workload.
+
+::: {.quiz type="mcq" answer="A"}
+A CXL path over PCIe Gen5 x16 offers `{python} EmergingInfrastructureRecap.cxl_bw_gb_per_s_str`, about `{python} EmergingInfrastructureRecap.cxl_vs_hbm_gap_mult_str` below H100 HBM. Which training state best suits a CXL pool?
+
+a. Adam optimizer moments
+b. Weights for the forward pass
+c. Activations for the backward pass
+d. The active matrix-multiply working set
+
+::: {.answer}
+CXL is a capacity tier, so it suits state touched only during the parameter update. Weights and activations feed the forward and backward passes every step and would expose the `{python} EmergingInfrastructureRecap.cxl_vs_hbm_gap_mult_str` bandwidth gap.
+
+*Learning Objective*: Identify which training state fits a CXL capacity tier.
+:::
+:::
 
 ## Fallacies and Pitfalls {#sec-compute-fallacies-pitfalls}
 
@@ -7753,6 +8300,81 @@ The A100's `{python} A100UniformFleetRecap.mem_bw_tb_per_s_str` and the H100's `
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    b200 = Hardware.Cloud.B200
+    step = NetworkUpgradeStepTime
+    model_billions = 7  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    b200_tb_s = b200.memory.bandwidth.to("TB/s").magnitude
+    weights = memory_from_params(model_billions * BILLION * param, BYTES_FP16 / param)
+    bandwidth_gain = (step.ib_ndr / step.ib_hdr).to("").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(weights <= min(b200.memory.capacity, Hardware.Cloud.H100.memory.capacity), "Self-check: weights fit on either GPU")
+    check(bandwidth_gain == 2, "Self-check: the proposal doubles bandwidth")
+    check(step.total_after > step.compute_s, "Communication still takes time after the upgrade")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    b200_tb_s_value_str = fmt_int(b200_tb_s)
+    model_billions_str = fmt_int(model_billions)
+    bandwidth_gain_str = fmt_int(bandwidth_gain)
+    compute_s_value_str = fmt_int(step.compute_s)
+    comm_s_value_str = fmt_int(step.comm_s)
+    improved_step_time_math = fmt_math(rf"{compute_s_value_str} + {comm_s_value_str}/{bandwidth_gain_str} = {NetworkUpgradeStepTime.total_after_str}")
+    step_time_reduction_math = fmt_math(
+        rf"({NetworkUpgradeStepTime.total_before_str} - {NetworkUpgradeStepTime.total_after_str})/{NetworkUpgradeStepTime.total_before_str} \approx {NetworkUpgradeStepTime.improvement_pct_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+Why can cooling sized for a training cluster's average power draw fail in production?
+
+a. Synchronized compute phases push many devices toward full power together
+b. Thermal interface material can crack under repeated heat cycling
+c. Power capping trades some throughput for lower per-device draw
+d. Air carries far less heat per unit volume than water
+
+::: {.answer}
+Barriers align compute phases, so many devices approach the sustained envelope at once, and thermal design must use that target. Cracked interface material is an aging fault that raises temperature at any sizing, not an averaging error.
+
+*Learning Objective*: Explain why cooling design must use the sustained power envelope.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Because a B200's FP8 peak is about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` an H100's FP16 peak, batch-1 decode of a `{python} SelfCheckFallaciesPitfalls.model_billions_str`B model stored in FP16 should run about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` faster.
+
+::: {.answer}
+False. At about `{python} RooflineLandscapeMath.decode_intensity_str`, decode is bandwidth-bound, so the floor tracks the `{python} SelfCheckFallaciesPitfalls.b200_tb_s_value_str` / `{python} InfraSetup.hbm_tb_s_value_str` ≈ `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str` bandwidth ratio, not the arithmetic ratio.
+
+*Learning Objective*: Analyze an upgrade claim using the workload's arithmetic intensity.
+:::
+:::
+
+::: {.quiz type="short"}
+A step spends `{python} SelfCheckFallaciesPitfalls.compute_s_value_str` s computing and `{python} SelfCheckFallaciesPitfalls.comm_s_value_str` s in unoverlapped communication. Evaluate a proposal to double InfiniBand bandwidth to speed up training.
+
+::: {.answer}
+Only the `{python} SelfCheckFallaciesPitfalls.comm_s_value_str` s communication term shrinks, at best halving if it is bandwidth bound: `{python} SelfCheckFallaciesPitfalls.improved_step_time_math` s, so the step improves by `{python} SelfCheckFallaciesPitfalls.step_time_reduction_math` percent. Compute dominates, so profile before buying bandwidth. Check that you computed the step-level gain.
+
+*Learning Objective*: Evaluate a network upgrade by its effect on step time.
+:::
+:::
+
 ## Summary {#sec-compute-summary}
 
 ```{python}
@@ -7839,99 +8461,3 @@ Physical infrastructure spans from Tensor Core transistors to megawatt data-cent
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
-
-```{python}
-#| echo: false
-#| output: asis
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK VALUES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: compute_infrastructure_quizzes.json (HTML self-checks).
-# │ Goal:    Give the quizzes the values this chapter computed.
-# │ Show:    Answers, distractors, and bare numbers used inside quiz math.
-# │ How:     Reuse the chapter's cells; emit_quiz fills in the quiz file.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.quizzes import emit_quiz
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
-
-class ComputeInfrastructureQuiz:
-    """Bare quantities and alternative calculations for the self-checks."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    b200 = Hardware.Cloud.B200
-    token = TokenLatencyScenario
-    state = TrainingStateReconcile.persistent_state
-    layout = NodeCapacityTrainMemRecap
-    rail = PdnDroopEstimate
-    cooling = Scenarios.Nvl72WaterCooling
-    rise_divisor = 2  # scenario assumption: quiz premise
-    budget = PeakSustainedBudget.scenario
-    training = TrainingTime175B
-    quant = InfraFrontierStragglerRecap3
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    b200_tb_s = b200.memory.bandwidth.to("TB/s").magnitude
-    # Divide whole bytes by bytes per millisecond so a halfway case stays exact.
-    weight_bytes = round(token.weight_vol.to("byte").magnitude)
-    bytes_per_ms = round(b200.memory.bandwidth.to("byte/ms").magnitude)
-    floor_ms = Decimal(weight_bytes) / Decimal(bytes_per_ms)
-    even_ms = floor_ms.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN)
-    up_ms = floor_ms.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-    replica_state = state / layout.replica_gpus
-    node_state = state / layout.gpus_per_node
-    inverted = rail.droop_slow / rail.rise_ratio
-    reduced_rise = cooling.temperature_rise / rise_divisor
-    flow_ratio = (cooling.temperature_rise / reduced_rise).to("").magnitude
-    flow = cooling.variant(temperature_rise=reduced_rise).result.volume_flow.to("L/min").magnitude
-    capacity_gib = quant.gpu_hbm.to("GiB").magnitude
-    int8_ratio = (quant.weights_int8 / quant.gpu_hbm).to("").magnitude
-    wrong_hr = training.t_physics_hr * training.scaling_eff
-    wrong_budget = budget.planned_device_hours * budget.sustained_fraction
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(replica_state < layout.gpu_hbm < node_state, "The replica split fits but the node split does not")
-    check(flow_ratio == 2 and math.isclose(flow, flow_ratio * FutureTdpScenario.coolant_l_per_min), "Halving the rise doubles flow")
-    check(wrong_hr < training.t_physics_hr < training.t_comm_hr, "Multiplication incorrectly shortens the run")
-    check(math.ceil(int8_ratio) == quant.gpus_int8, "Round the INT8 capacity requirement up to whole devices")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    fp8_gain_str = fmt(H100PerformanceScenario.eff_gain_fp8, precision=1)
-    precision_ratio_str = fmt_int(H100PerformanceScenario.precision_gain)
-    fp16_gain_str = fmt(H100PerformanceScenario.eff_gain_fp16, precision=1)
-    b200_ms_value_str = fmt(float(even_ms), precision=1)
-    accepted_ms_value_str = fmt(float(up_ms), precision=1)
-    h100_ms_value_str = fmt_magnitude(token.t_mem, unit=millisecond, precision=1)
-    single_pct_str = fmt(BatchReuseRecap.frac_b1 * 100, precision=2)
-    batch_pct_str = fmt_int(BatchReuseRecap.frac_batch * 100)
-    node_gb_str = fmt_int(node_state.to("GB").magnitude)
-    current_a_str = fmt_int(rail.delta_i.to("A").magnitude)
-    fast_mv_str = fmt_int(round(rail.droop_fast.to("mV").magnitude, -1))
-    flow_str = fmt_int(round(flow, -1))
-    training_interval_str = fmt_int(WscThroughput.wsc_mtbf.to("hour").magnitude)
-    fleet_interval_str = MarkdownStr(f"{fmt_word(WscThroughput.fleet_interval).capitalize()} hours")
-    baseline_hr_str = fmt(PodTrainingMath.t_compute_hr, precision=1)
-    int8_devices_str = fmt_int(quant.gpus_int8)
-    int4_label_str = MarkdownStr(f"{quant.gpus_int4_word_str.capitalize()} GPUs")
-    fp16_label_str = MarkdownStr(f"{quant.gpus_fp16_word_str} the FP16")
-    run_hr_str = fmt_int(NodeReliabilityScenario.run_hours)
-    int8_ratio_str = fmt(int8_ratio, precision=2)
-    b200_tb_s_str = fmt_int(b200_tb_s)
-    intensity_str = fmt_int(BatchReuseRecap.batch_intensity.to("flop/byte").magnitude)
-    math_mtbf_str = MarkdownStr(fmt_int(NodeReliabilityScenario.composite_node_mtbf_hours).replace(",", "{,}"))
-    reduced_rise_str = fmt_int(reduced_rise.to("K").magnitude)
-    int8_bytes_str = fmt_int(BYTES_INT8.to("byte").magnitude)
-    capacity_gib_str = fmt_int(capacity_gib)
-    loop_ph_str = fmt_int(rail.l_loop.to("pH").magnitude)
-    fast_ns_str = fmt_int(rail.rise_fast.to("ns").magnitude)
-    inverted_mv_str = fmt(inverted.to("mV").magnitude, precision=1)
-    flow_ratio_str = fmt_int(flow_ratio)
-    physics_hr_str = fmt(training.t_physics_hr, precision=1)
-    wrong_hr_str = fmt(wrong_hr, precision=1)
-    utilization_str = fmt(budget.sustained_fraction, precision=2)
-    wrong_budget_str = fmt_int(wrong_budget)
-
-emit_quiz("vol2/02_compute_infrastructure/compute_infrastructure_quizzes.json", globals())
-```
-
-::: { .quiz-end }
-:::
