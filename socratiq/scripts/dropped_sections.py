@@ -24,7 +24,7 @@ def git(*args):
 
 
 def sections(revision, volume):
-    listing = git("grep", "-E", "^##[[:space:]].*[{].*#sec-", revision, "--", f":/books/{volume}/[0-9]*/*.qmd")
+    listing = git("grep", "--full-name", "-E", "^##[[:space:]].*[{].*#sec-", revision, "--", f":/books/{volume}/[0-9]*/*.qmd")
     found = set()
     for line in listing.splitlines():
         match = SECTION.match(line.removeprefix(revision + ":"))
