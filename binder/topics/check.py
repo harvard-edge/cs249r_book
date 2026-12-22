@@ -33,9 +33,11 @@ class Page:
 
     @property
     def root(self) -> Path:
-        """The folder that ``path`` starts from: ``books/``."""
+        """The folder that ``path`` starts from: ``books/``, or a file's own folder outside it."""
         if self.file is None:
             raise ValueError(f"{self.path} was not read from disk")
+        if Path(self.path).is_absolute():
+            return self.file.parent
         return self.file.parents[len(Path(self.path).parts) - 1]
 
 
