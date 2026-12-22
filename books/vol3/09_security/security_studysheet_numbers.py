@@ -11,7 +11,7 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-from mlsysim import Scenarios as SC
+from mlsysim import RULE_OF_THREE_NUMERATOR, Scenarios as SC
 from mlsysim.core.units import ms
 
 
@@ -39,7 +39,7 @@ def exposure(q, n):
 
 def numbers() -> dict:
     n = {}
-    n.update(one="1", three="3")                                     # formula constants printed in answers
+    n.update(one="1", three=fx(RULE_OF_THREE_NUMERATOR, 0))                                     # formula constants printed in answers
 
     # ---- Front: exposure card and curve (chapter: InjectionExposure, Scenarios.InjectionExposureByReadVolume)
     ie = SC.InjectionExposureByReadVolume
@@ -119,7 +119,7 @@ def numbers() -> dict:
     zero_ub = 1 - alpha ** (1 / zero_n)
     near(zero_ub, zs.result.rate_upper_exact, 1e-12)
     n.update(conf=pct(conf), alpha=fx(alpha, 2), zeron=f"{zero_n}", zeroub=pct(zero_ub, 1),
-             zerorule=pct(3 / zero_n, 1))
+             zerorule=pct(RULE_OF_THREE_NUMERATOR / zero_n, 1))
 
     # ---- Check yourself
     # Q1 ASSUMED: an on-call agent reads 30 alerts and log lines at a 0.5 percent payload rate;
@@ -137,10 +137,10 @@ def numbers() -> dict:
     ub4 = 1 - alpha ** (1 / q4n)
     need_exact = math.ceil(math.log(alpha) / math.log(1 - q4target))
     assert 1 - alpha ** (1 / need_exact) <= q4target < 1 - alpha ** (1 / (need_exact - 1))
-    need_rule = 3 / q4target
+    need_rule = RULE_OF_THREE_NUMERATOR / q4target
     assert ub4 > q4target
     restored = q4drop / (q4n + q4drop)
-    n.update(qtrials=f"{q4n}", qtarget=pct(q4target), qbound=pct(ub4, 1), qrule=pct(3 / q4n, 1),
+    n.update(qtrials=f"{q4n}", qtarget=pct(q4target), qbound=pct(ub4, 1), qrule=pct(RULE_OF_THREE_NUMERATOR / q4n, 1),
              qneed=f"{need_exact}", qneedrule=fx(need_rule, 0), qdropped=f"{q4drop}",
              qrestoredn=f"{q4n + q4drop}", qrestored=pct(restored, 1))
     return n

@@ -53,6 +53,7 @@ def numbers() -> dict:
     near(hours_change, ex.accelerator_hours_change(ex.factor), 0.001)
     n.update(
         refgpus=f"{ex.n_devices:,}", expgpus=f"{ex.expanded_devices:,.0f}", factor=f"{ex.factor:.0f}",
+        refgpusraw=f"{ex.n_devices:.0f}", expgpusraw=f"{ex.expanded_devices:.0f}",
         mttf=f"{mttf:,.0f}", writes=fx(t_write, 1), ckpttb=fx(ckpt_tb, 2),
         bytesperparam=f"{ex.checkpoint.bytes_per_param.magnitude:.0f}",
         params=f"{ex.checkpoint.workload.parameters.to('param').magnitude / 1e9:.0f}",
@@ -80,7 +81,8 @@ def numbers() -> dict:
     k4 = k.variant(resource_multiple=4.0)
     four_factor = k_factor_ ** 2                                     # two doublings, from the printed factor
     near(four_factor, k4.multiple_factor, 0.001)
-    n.update(quadfactor=f"{q.factor:.0f}", quadgpus=f"{q.expanded_devices:,.0f}", quadmtbf=fx(q_mtbf_, 1),
+    n.update(quadgpusraw=f"{q.expanded_devices:.0f}",
+             quadfactor=f"{q.factor:.0f}", quadgpus=f"{q.expanded_devices:,.0f}", quadmtbf=fx(q_mtbf_, 1),
              quadmtbfsec=f"{q_mtbf_ * SECONDS_PER_HOUR:,.0f}", quadover=pct(q_o_), quadovergrowth=fx(q.overhead_growth, 0),
              quadkeep=fx(1 - q_o_, 3), quadbreakeven=fx(q_be, 3), quadhoursup=pct(q_be - 1),
              fourdoublings=f"{math.log2(k4.resource_multiple):.0f}", fourlossfactor=fx(four_factor, 3), fourlosscut=pct(1 - four_factor))

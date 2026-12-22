@@ -87,6 +87,7 @@ Offers like this one recur, because the price of a fixed capability falls quickl
 # │       price on release date per threshold series in
 # │       data/epoch_lowest_price_at_capability.csv.
 # └─────────────────────────────────────────────────────────────────────────────
+from decimal import Decimal, ROUND_HALF_DOWN
 import datetime as dt
 import numpy as np
 from mlsysim import load_series
@@ -114,6 +115,8 @@ class PriceAtCapability:
         sorted(group, key=lambda r: r["release_date"])
         for group in (_grouped["MMLU", "GPT-3"], _grouped["GPQA Diamond", "GPT-4-0314"], _grouped["MMLU", "GPT-4-0314"])
     )
+    # Round a half-cent tie toward the lower whole cent.
+    blue_cents = (Decimal(str(_blue[-1]["usd_per_mtok"])) * 100).to_integral_value(rounding=ROUND_HALF_DOWN)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(rate_lo > 5 and rate_hi > 500, "Prose says every series fell at least ~10x per year, the fastest by hundreds")
@@ -126,7 +129,6 @@ class PriceAtCapability:
     check(_violet[0]["release_date"].startswith("2023-"), "Prose: violet start window")
     check(abs(100 * _violet[-1]["usd_per_mtok"] - 12) <= 0.5, "Prose: violet endpoint in cents (inclusive half-cent tolerance)")
     check("2024-09" <= _violet[-1]["release_date"] < "2025", "Prose: violet final release window")
-    check(abs(100 * _blue[-1]["usd_per_mtok"] - 17) <= 0.5, "Prose: blue endpoint in cents (inclusive half-cent tolerance)")
     check("2025-01" <= _blue[-1]["release_date"] < "2025-06", "Prose: blue final release window")
     check(
         (_blue[0]["release_date"], _blue[0]["usd_per_mtok"]) == (_violet[0]["release_date"], _violet[0]["usd_per_mtok"]),
@@ -147,13 +149,14 @@ class PriceAtCapability:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    blue_cents_str = fmt_int(int(blue_cents))
     n_series_str = fmt_int(len(series))
     rate_lo_mult_str = fmt_multiple(round(rate_lo), precision=0)
     rate_med_mult_str = fmt_multiple(round(rate_med), precision=0)
     rate_hi_mult_str = fmt_multiple(round(rate_hi, -1), precision=0)
 ```
 
-::: {#fig-vol3-price-at-fixed-capability fig-env="figure" fig-pos="htb" fig-cap="**The Price of a Fixed Capability Falls Fast**: Lowest price, in dollars per million tokens on a logarithmic axis, of any model that reaches a fixed benchmark score, plotted at each new low. Each line holds the capability threshold constant and tracks the lowest qualifying price, and the legend gives each series' fitted decline per year. Prices are the source's 3:1 blend of input and output rates; the series end in early 2025. Data from @epochai2025inferenceprices." fig-alt="Step chart on a logarithmic price axis from 2 cents to 200 dollars per million tokens against release dates from 2021 to 2025. A gray line starts near 60 dollars in late 2021 and steps down to about 7 cents by late 2024. A violet line starts near 37 dollars in 2023 and falls to about 12 cents by late 2024. A blue line starts at the same point and falls more slowly, reaching about 17 cents in early 2025. Model names label the first and last point of each line."}
+::: {#fig-vol3-price-at-fixed-capability fig-env="figure" fig-pos="htb" fig-cap="**The Price of a Fixed Capability Falls Fast**: Lowest price, in dollars per million tokens on a logarithmic axis, of any model that reaches a fixed benchmark score, plotted at each new low. Each line holds the capability threshold constant and tracks the lowest qualifying price, and the legend gives each series' fitted decline per year. Prices are the source's 3:1 blend of input and output rates; the series end in early 2025. Data from @epochai2025inferenceprices." fig-alt="Step chart on a logarithmic price axis from 2 cents to 200 dollars per million tokens against release dates from 2021 to 2025. A gray line starts near 60 dollars in late 2021 and steps down to about 7 cents by late 2024. A violet line starts near 37 dollars in 2023 and falls to about 12 cents by late 2024. A blue line starts at the same point and falls more slowly, reaching about `{python} PriceAtCapability.blue_cents_str` cents in early 2025. Model names label the first and last point of each line."}
 
 ```{python}
 #| echo: false
@@ -297,8 +300,38 @@ $$\CostPerAcceptedTask=\AcceptedTaskMeanCost+\frac{1-\AcceptanceFraction}{\Accep
 
 The cohort fraction $\AcceptanceFraction$ records the share of tasks accepted. The per-attempt acceptance probability $\AcceptanceProbability$ of @eq-vol3-cost-per-accepted-task applies to individual attempts. When every task gets exactly one attempt, $\AcceptanceFraction$ estimates $\AcceptanceProbability$. When a task may retry, $\AcceptanceFraction$ estimates task-level coverage, the probability that some attempt on the task is accepted, while the per-attempt planning form stays $\mathbb{E}[\AttemptCost]/\AcceptanceProbability$. @Sec-vol3-agent-economics-reasoning-retry-budgets connects the two for sequential retry.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REJECTIONS PER ACCEPTED REPAIR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The acceptance curve and the repair cohort comparison.
+# │ Goal:    Compare rejection burdens at different acceptance rates.
+# │ Show:    Rejected attempts per accepted repair.
+# │ How:     Use the rejection ratios from the cohort results.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt
+
+class RepairRejections:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    comparison = Scenarios.RepairCohortTokenPriceComparison
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    result = comparison.result
+    a_fail_per_acc = result.baseline.rejected_per_accepted
+    b_fail_per_acc = result.alternative.rejected_per_accepted
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(b_fail_per_acc) == 3, "vol3_economics_rejected_per_accepted_margin.svg draws the low acceptance rejection marker")
+    check(round(a_fail_per_acc, 2) == 0.33, "vol3_economics_rejected_per_accepted_margin.svg draws the high acceptance rejection marker")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    a_fail_per_acc_str, b_fail_per_acc_str = fmt(a_fail_per_acc, precision=2), fmt(b_fail_per_acc, precision=0)
+```
+
 ::: {.column-margin}
-![](images/svg/vol3_economics_rejected_per_accepted_margin.svg){width="100%" fig-alt="Curve of rejected tasks per accepted task falling steeply as acceptance rises. A red dot at low acceptance is labeled 3 and a green dot at high acceptance is labeled 0.33."}
+![](images/svg/vol3_economics_rejected_per_accepted_margin.svg){width="100%" fig-alt="Curve of rejected tasks per accepted task falling steeply as acceptance rises. A red dot at low acceptance is labeled `{python} RepairRejections.b_fail_per_acc_str` and a green dot at high acceptance is labeled `{python} RepairRejections.a_fail_per_acc_str`."}
 
 *Each accepted task carries the rejected ones, and that load explodes as acceptance falls.*
 :::
@@ -331,7 +364,7 @@ from mlsysim.fmt import check, fmt, fmt_usd, fmt_int, fmt_multiple, fmt_percent
 
 class TokenPriceFallacy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    comparison = Scenarios.RepairCohortTokenPriceComparison
+    comparison = RepairRejections.comparison
     _a, _b = comparison.baseline, comparison.alternative
     tickets = _a.tasks
     a_accepted, b_accepted = _a.accepted, _b.accepted
@@ -345,7 +378,7 @@ class TokenPriceFallacy:
     c_human = _a.triage_per_rejected.to("USD").magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    _r = comparison.result
+    _r = RepairRejections.result
     _ra, _rb = _r.baseline, _r.alternative
     a_model, b_model = _ra.model_cost, _rb.model_cost
     a_attempt, b_attempt = _ra.attempt_cost, _rb.attempt_cost
@@ -355,7 +388,6 @@ class TokenPriceFallacy:
     a_eff, b_eff = _ra.cost_per_accepted, _rb.cost_per_accepted
     a_eff_h, b_eff_h = _ra.cost_per_accepted_with_triage, _rb.cost_per_accepted_with_triage
     eff_ratio, eff_h_ratio = _r.cost_ratio, _r.cost_ratio_with_triage
-    a_fail_per_acc, b_fail_per_acc = _ra.rejected_per_accepted, _rb.rejected_per_accepted
     model_cut = _r.model_cut  # token-charge reduction per attempt
     attempt_cut = _r.attempt_cut  # all-in reduction per attempt
     needed_cut = _r.acceptance_cut  # attempt cut that would tie per accepted task
@@ -372,8 +404,6 @@ class TokenPriceFallacy:
     check(_a.assessment_per_attempt == _b.assessment_per_attempt, "Prose: same assessment fee")
     check(_a.triage_per_rejected == _b.triage_per_rejected, "Prose: same rejection fee")
     check(b_turns > a_turns, "Prose: alternative runs more turns")
-    check(round(b_fail_per_acc) == 3, "Prose: low acceptance rejection marker")
-    check(round(a_fail_per_acc, 2) == 0.33, "Prose: high acceptance rejection marker")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tickets_str = fmt_int(tickets)
@@ -394,7 +424,6 @@ class TokenPriceFallacy:
     a_eff_h_str, b_eff_h_str = fmt_usd(a_eff_h, precision=2), fmt_usd(b_eff_h, precision=2)
     eff_ratio_mult_str = fmt_multiple(eff_ratio, precision=1)
     eff_h_ratio_mult_str = fmt_multiple(eff_h_ratio, precision=1)
-    a_fail_per_acc_str, b_fail_per_acc_str = fmt(a_fail_per_acc, precision=2), fmt(b_fail_per_acc, precision=0)
     model_cut_pct_str = fmt_percent(model_cut, precision=1, style="prose")
     attempt_cut_pct_str = fmt_percent(attempt_cut, precision=1, style="prose")
     needed_cut_pct_str = fmt_percent(needed_cut, precision=1, style="prose")
@@ -419,7 +448,7 @@ class TokenPriceFallacy:
 
 Now expand both accounting boundaries to include `{python} TokenPriceFallacy.c_human_usd_str` of engineer triage for each rejected attempt. The frontier configuration has `{python} TokenPriceFallacy.a_rejected_str` rejected tickets and the other has `{python} TokenPriceFallacy.b_rejected_str`. Total costs become `{python} TokenPriceFallacy.a_total_h_str` and `{python} TokenPriceFallacy.b_total_h_str`; costs per accepted task become `{python} TokenPriceFallacy.a_eff_h_str` and `{python} TokenPriceFallacy.b_eff_h_str`, a ratio of `{python} TokenPriceFallacy.eff_h_ratio_mult_str`. Triage adds no accepted repairs; if engineers also completed tickets, that combined service would need its own named account.
 
-**Systems insight:** With one attempt per ticket, a cheaper configuration wins only if its attempt cost falls by more than its acceptance does. Here acceptance falls by `{python} TokenPriceFallacy.needed_cut_pct_str`, so the low-price configuration needed attempts at least that much cheaper. Its token charges fall by `{python} TokenPriceFallacy.model_cut_pct_str`, but its all-in attempt cost falls by only `{python} TokenPriceFallacy.attempt_cut_pct_str`, because its extra turns each pay the environment charge. Each of its accepted repairs also carries `{python} TokenPriceFallacy.b_fail_per_acc_str` rejected attempts, against `{python} TokenPriceFallacy.a_fail_per_acc_str` for the frontier configuration, so every charge that scales with rejections, such as triage, widens the gap.
+**Systems insight:** With one attempt per ticket, a cheaper configuration wins only if its attempt cost falls by more than its acceptance does. Here acceptance falls by `{python} TokenPriceFallacy.needed_cut_pct_str`, so the low-price configuration needed attempts at least that much cheaper. Its token charges fall by `{python} TokenPriceFallacy.model_cut_pct_str`, but its all-in attempt cost falls by only `{python} TokenPriceFallacy.attempt_cut_pct_str`, because its extra turns each pay the environment charge. Each of its accepted repairs also carries `{python} RepairRejections.b_fail_per_acc_str` rejected attempts, against `{python} RepairRejections.a_fail_per_acc_str` for the frontier configuration, so every charge that scales with rejections, such as triage, widens the gap.
 
 :::
 
@@ -724,7 +753,7 @@ Applying that critical-path rule to model serving shows why, when sandbox setup 
 # │          limiting_speedup from this class.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, second
-from mlsysim.fmt import fmt_qty, fmt_percent, fmt_multiple, check
+from mlsysim.fmt import fmt_qty, fmt_percent, fmt_multiple, check, fmt_word
 
 class CriticalPath:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -769,6 +798,7 @@ class CriticalPath:
     runtime_status_str = fmt_qty(runtime_status_s * second, second, precision=2)
     total_str = fmt_qty(total_s * second, second, precision=2)
     fraction_pct_str = fmt_percent(model_fraction, precision=1, style="prose")
+    model_speedup_word_str = fmt_word(model_speedup)
     model_speedup_mult_str = fmt_multiple(model_speedup, precision=0)
     changed_str = fmt_qty(changed_s * second, second, precision=2)
     saving_str = fmt_qty(saving_s * second, second, precision=2)
@@ -905,7 +935,7 @@ On the critical path, speculative decoding shortens only the decode portion of e
 
 Consider a concrete deployment scenario where the draft model proposes `{python} SpecComposition.gamma_str` tokens per round at a relative cost of `{python} SpecComposition.r_str` per token. The break-even threshold requires the mean accepted draft count to exceed `{python} SpecComposition.breakeven_str` draft tokens per round. If the draft model aligns well with the agent's prompt distribution and achieves `{python} SpecComposition.m_high_str` accepted tokens per round, @eq-vol3-spec-speedup yields a decode-stream speedup of `{python} SpecComposition.s_high_mult_str`. Applying this factor to the decode subtotal under the zero-nondecode approximation within the serial episode of @tbl-vol3-trace-critical-path reduces total elapsed time from `{python} CriticalPath.total_str` to `{python} SpecComposition.t_high_str`, a modest `{python} SpecComposition.traj_high_mult_str` speedup for the overall episode. Conversely, if a complex reasoning task drops acceptance to `{python} SpecComposition.m_low_str` tokens per round, the system drops below break-even. Decode-stream performance then degrades to `{python} SpecComposition.s_low_mult_str` of baseline speed, expanding total episode duration to `{python} SpecComposition.t_low_str`. Drawn to scale, required tests and sandbox lifecycle operations form a non-model floor that no model acceleration crosses, so even instantaneous inference shortens this episode by less than a tenth (@fig-vol3-critical-path-waterfall).
 
-::: {#fig-vol3-critical-path-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Faster Model Calls, a Barely Shorter Episode**: The serial repair episode of @tbl-vol3-trace-critical-path drawn to scale, each bar partitioned into disjoint category sums rather than a chronological trace. Required tests and sandbox lifecycle form a non-model floor that no model acceleration crosses. A `{python} CriticalPath.model_speedup_mult_str` model speedup and a `{python} SpecComposition.s_high_mult_str` speculative decode speedup under the negligible-nondecode approximation each shorten the episode by less than a tenth, and even instant model calls stop at the floor. The runtime-status interval is too short to draw at this scale." fig-alt="Four horizontal stacked bars on a shared elapsed-time axis, each labeled above. Every bar has a long required-tests segment and a hatched sandbox segment, which end at a dashed red line marking the non-model floor, followed by a model-calls segment with the end time and speedup labeled at the right. The model segment is widest in the baseline bar, narrower for model calls four times faster and for speculative decoding, and absent for instant model calls; a dashed outline marks the model time each faster variant removes, and a dashed gray line marks the baseline end."}
+::: {#fig-vol3-critical-path-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Faster Model Calls, a Barely Shorter Episode**: The serial repair episode of @tbl-vol3-trace-critical-path drawn to scale, each bar partitioned into disjoint category sums rather than a chronological trace. Required tests and sandbox lifecycle form a non-model floor that no model acceleration crosses. A `{python} CriticalPath.model_speedup_mult_str` model speedup and a `{python} SpecComposition.s_high_mult_str` speculative decode speedup under the negligible-nondecode approximation each shorten the episode by less than a tenth, and even instant model calls stop at the floor. The runtime-status interval is too short to draw at this scale." fig-alt="Four horizontal stacked bars on a shared elapsed-time axis, each labeled above. Every bar has a long required-tests segment and a hatched sandbox segment, which end at a dashed red line marking the non-model floor, followed by a model-calls segment with the end time and speedup labeled at the right. The model segment is widest in the baseline bar, narrower for model calls `{python} CriticalPath.model_speedup_word_str` times faster and for speculative decoding, and absent for instant model calls; a dashed outline marks the model time each faster variant removes, and a dashed gray line marks the baseline end."}
 ![](images/svg/fig-vol3-critical-path-waterfall.svg)
 :::
 
@@ -1102,7 +1132,7 @@ The planning metric of cost per accepted task is $\mathbb{E}[\CascadeTaskCost]/\
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Scenarios, ureg
-from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_percent, fmt_text, fmt_time, fmt_usd
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_percent, fmt_text, fmt_time, fmt_usd, fmt_word
 from mlsysim.core.units import second
 
 class CascadeCost:
@@ -1118,6 +1148,7 @@ class CascadeCost:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _r = cascade.result
+    tier_count = len(calls)
     reached = tuple(_r.reached)
     conditional, reaches = _r.conditional_acceptance, _r.reach_shares
     spend = _r.spend
@@ -1140,11 +1171,12 @@ class CascadeCost:
     check(math.isclose(per_initiated, expected_cost), "cost accounting matches expectation")
     check(per_accepted < direct_per_accepted, "stipulated cost comparison")
     check(all_tiers_seconds > direct_seconds and lower_tier_toll < calls[-1], "escalation costs time more than money")
-    check(tasks == 100000, "Prose: diagram count for tasks")
-    check(reached[1] == 40000, "Prose: diagram count for reached[1]")
-    check(reached[2] == 12000, "Prose: diagram count for reached[2]")
-    check(accepted == 99400, "Prose: diagram count for accepted")
-    check(unresolved == 600, "Prose: diagram count for unresolved")
+    check(tier_count == 3, "multi_agent_token_cascade_routing_v2.svg draws three tiers")
+    check(tasks == 100000, "multi_agent_token_cascade_routing_v2.svg draws the count for tasks")
+    check(reached[1] == 40000, "multi_agent_token_cascade_routing_v2.svg draws the count for reached[1]")
+    check(reached[2] == 12000, "multi_agent_token_cascade_routing_v2.svg draws the count for reached[2]")
+    check(accepted == 99400, "multi_agent_token_cascade_routing_v2.svg draws the count for accepted")
+    check(unresolved == 600, "multi_agent_token_cascade_routing_v2.svg draws the count for unresolved")
     check(accepted > direct_accepted, "Prose: cascade resolves more tickets")
     check(mean_seconds < direct_seconds, "Prose: cascade is faster on average")
     check(sum(call_seconds[:2]) + 2 * gate_seconds <= direct_seconds, "Prose: second exit no slower than direct")
@@ -1157,6 +1189,8 @@ class CascadeCost:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tier_count_word_str = fmt_word(tier_count)
+    tier_count_title_str = MarkdownStr(tier_count_word_str.capitalize())
     tasks_str = fmt_int(tasks)
     call_costs_str = fmt_text(", ".join(fmt_usd(c, precision=4) for c in calls))
     call_times_str = ", ".join(fmt_time(t, second, precision=2) for t in call_seconds)
@@ -1203,7 +1237,7 @@ Under these deterministic execution times, the cascade averages `{python} Cascad
 
 The saving comes from the shape of the filter rather than from any one tier's price. Reach falls tier by tier because accepted results exit where they are produced, while every reached gate charges its assessment whether or not its candidate passes (@fig-vol3-model-cascade-flowchart). The same structure explains the latency penalty, since a task that escalates through every tier pays every gate's duration in series.
 
-::: {#fig-vol3-model-cascade-flowchart fig-env="figure" fig-pos="htb" fig-cap="**A Gated Three-Tier Cascade**: Every tier's candidate faces the same acceptance contract, and every gate charges its assessment whether or not the candidate passes, including the final gate. Accepted results exit at the tier that produced them and only the rejected remainder escalates, so reach falls from `{python} CascadeCost.tasks_str` tasks to `{python} CascadeCost.third_reached_str`. The two bars at the bottom compare cost per accepted result, which charges every rejected attempt to the accepted outcomes, with the separately stipulated direct frontier baseline." fig-alt="Filter diagram of three tiers stacked vertically, each listing its call cost and the same gate cost beside a gate post. Each tier's reach is a bar whose width is proportional to its task count, split at the gate into a rejected part and a passed part. Passed parts exit right along green arrows to an accepted column with each tier's acceptance rate and a total of 99,400 accepted. Rejected parts drop as bands of the same width into the next tier, shrinking from 100,000 initiated tasks to 40,000 and then 12,000; the third tier's thin rejected sliver leads to 600 unresolved in red. Below, two bars compare cost per accepted result, with the cascade bar much shorter than the direct frontier bar, and each lists its total cost."}
+::: {#fig-vol3-model-cascade-flowchart fig-env="figure" fig-pos="htb" fig-cap="**A Gated `{python} CascadeCost.tier_count_title_str`-Tier Cascade**: Every tier's candidate faces the same acceptance contract, and every gate charges its assessment whether or not the candidate passes, including the final gate. Accepted results exit at the tier that produced them and only the rejected remainder escalates, so reach falls from `{python} CascadeCost.tasks_str` tasks to `{python} CascadeCost.third_reached_str`. The two bars at the bottom compare cost per accepted result, which charges every rejected attempt to the accepted outcomes, with the separately stipulated direct frontier baseline." fig-alt="Filter diagram of `{python} CascadeCost.tier_count_word_str` tiers stacked vertically, each listing its call cost and the same gate cost beside a gate post. Each tier's reach is a bar whose width is proportional to its task count, split at the gate into a rejected part and a passed part. Passed parts exit right along green arrows to an accepted column with each tier's acceptance rate and a total of `{python} CascadeCost.accepted_str` accepted. Rejected parts drop as bands of the same width into the next tier, shrinking from `{python} CascadeCost.tasks_str` initiated tasks to `{python} CascadeCost.second_reached_str` and then `{python} CascadeCost.third_reached_str`; the third tier's thin rejected sliver leads to `{python} CascadeCost.unresolved_str` unresolved in red. Below, two bars compare cost per accepted result, with the cascade bar much shorter than the direct frontier bar, and each lists its total cost."}
 ![](images/svg/multi_agent_token_cascade_routing_v2.svg)
 :::
 
@@ -1422,10 +1456,10 @@ class QueuePrice:
     check(0 < rho_low < rho_high < 1, "Both modeled queues are stable")
     check(holding_dollars_per_second >= 0 and wait_high > wait_low, "Nonnegative holding cost")
     check(wait_ratio > 1 + 5 * throughput_gain, "Wait grows much faster than throughput near saturation")
-    check(round(100 * rho_low) == 70, "Prose: low utilization marker")
-    check(round(wait_low.to(second).magnitude) == 7, "Prose: low wait marker in seconds")
-    check(round(100 * rho_high) == 90, "Prose: high utilization marker")
-    check(round(wait_high.to(second).magnitude) == 27, "Prose: high wait marker in seconds")
+    check(round(100 * rho_low) == 70, "vol3_economics_queue_wait_margin.svg draws the low utilization marker")
+    check(round(wait_low.to(second).magnitude) == 7, "vol3_economics_queue_wait_margin.svg draws the low wait marker in seconds")
+    check(round(100 * rho_high) == 90, "vol3_economics_queue_wait_margin.svg draws the high utilization marker")
+    check(round(wait_high.to(second).magnitude) == 27, "vol3_economics_queue_wait_margin.svg draws the high wait marker in seconds")
     check(round(holding_high, 3) > round(holding_low, 3), "Prose: displayed holding charge increases")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1454,7 +1488,7 @@ $$\mathbb{E}[\RequestQueueTime] \approx \frac{\InterarrivalVariationCoefficient^
 [^fn-kingman-heavy-traffic]: **Heavy Traffic**: Kingman's 1961 note showed that as load approaches saturation ($\ServingUtilization \to 1$), the steady-state waiting-time distribution of the single-server queue, appropriately normalized, converges to an exponential distribution [@kingman1961single]. This property extends beyond the mean: near saturation, each fixed tail percentile of the waiting time grows in proportion to $\ServingUtilization/(1-\ServingUtilization)$, so percentile-based latency targets degrade just as rapidly as the mean.
 
 ::: {.column-margin}
-![](images/svg/vol3_economics_queue_wait_margin.svg){width="100%" fig-alt="Curve of mean wait against utilization that stays low and then rises steeply. A blue dot at 70 percent utilization is labeled 7 seconds and a red dot at 90 percent is labeled 27 seconds."}
+![](images/svg/vol3_economics_queue_wait_margin.svg){width="100%" fig-alt="Curve of mean wait against utilization that stays low and then rises steeply. A blue dot at `{python} QueuePrice.rho_low_pct_str` utilization is labeled `{python} QueuePrice.wait_low_str` and a red dot at `{python} QueuePrice.rho_high_pct_str` is labeled `{python} QueuePrice.wait_high_str`."}
 
 *Near saturation, a little more utilization buys a lot more waiting.*
 :::
@@ -1505,7 +1539,8 @@ class TailCompounding:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < p_tail < 1 and n_calls >= 1, "Valid tail probability and call count")
     check(p_tail < p_hit < n_calls * p_tail, "Compounding exceeds one call and stays below the union bound")
-    check(n_calls == 30, "Prose: marked serial horizon")
+    check(n_calls == 30, "vol3_economics_tail_compounding_margin.svg draws 30 calls")
+    check(round(p_hit, 2) == 0.26, "vol3_economics_tail_compounding_margin.svg draws a tail probability of 0.26")
     check(
         math.isclose(p_hit, 1 - (1 - p_tail) ** n_calls, rel_tol=1e-9),
         "Tail probability must match independent serial calls",
@@ -1520,7 +1555,7 @@ class TailCompounding:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol3_economics_tail_compounding_margin.svg){width="100%" fig-alt="Rising curve of the probability of meeting at least one per-call tail delay against the number of serial calls, approaching a dashed line labeled certain. A red dot at 30 calls is labeled 0.26."}
+![](images/svg/vol3_economics_tail_compounding_margin.svg){width="100%" fig-alt="Rising curve of the probability of meeting at least one per-call tail delay against the number of serial calls, approaching a dashed line labeled certain. A red dot at `{python} TailCompounding.n_calls_str` calls is labeled `{python} TailCompounding.p_hit_str`."}
 
 *A one-in-a-hundred delay per call becomes routine across a long trajectory.*
 :::
@@ -2148,7 +2183,7 @@ An adaptation is therefore priced like any other architecture change on the task
 # │       data/vercel_gateway_open_weight_share.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_multiple, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent
 
 class GatewayWorkloadSpend:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2180,6 +2215,7 @@ class GatewayWorkloadSpend:
     closed_spend = 1.0 - open_spend
     closed_vs_open = (closed_spend / closed_tok) / (open_spend / open_tok)
     _indices = [r["cost_share_pct"] / r["token_share_pct"] for r in use_cases]
+    min_idx, max_idx = min(_indices), max(_indices)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(
@@ -2203,11 +2239,11 @@ class GatewayWorkloadSpend:
     )
     check(cheapest == "AI Coding Agents", "Coding agents spend least per token of the eight classes")
     check(open_tok > 0.7 and closed_spend > 0.75, "Open-weight models serve >70% of tokens while closed-weight models take >75% of spend")
-    check(round(min(_indices), 2) == 0.59, "Prose: minimum printed spend multiplier")
-    check(round(max(_indices), 2) == 2.31, "Prose: maximum printed spend multiplier")
-    check(_indices.count(min(_indices)) == 1, "Prose: unique cheapest workload")
+    check(_indices.count(min_idx) == 1, "Prose: unique cheapest workload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_idx_str = fmt(min_idx, precision=2)
+    max_idx_str = fmt(max_idx, precision=2)
     assistant_tok_pct_str = fmt_percent(assistant_tok, precision=1, style="prose")
     assistant_cost_pct_str = fmt_percent(assistant_cost, precision=1, style="prose")
     assistant_idx_mult_str = fmt_multiple(assistant_idx, precision=2)
@@ -2227,7 +2263,7 @@ class GatewayWorkloadSpend:
 
 Even within the model-inference bill alone, token volume and dollar spend diverge sharply across production deployments. In September 2026 on the multi-provider gateway introduced in @sec-vol3-intro-evolution [@vercel2026aigateway], open-weight models served `{python} GatewayWorkloadSpend.open_tok_pct_str` of all tokens while accounting for `{python} GatewayWorkloadSpend.open_spend_pct_str` of inference expenditure, whereas closed-weight models carried the remaining `{python} GatewayWorkloadSpend.closed_tok_pct_str` of tokens and `{python} GatewayWorkloadSpend.closed_spend_pct_str` of spend (`{python} GatewayWorkloadSpend.closed_vs_open_mult_str` higher average spend per token). In the gateway's earlier breakdown by workload, reported through May 2026, @fig-vol3-gateway-use-case-volume-vs-spend compares token volume and dollar spend across eight workload classes.
 
-::: {#fig-vol3-gateway-use-case-volume-vs-spend fig-env="figure" fig-pos="htb" fig-cap="**Token Volume and Spend Diverge Across Agent Workloads**: Share of total token volume and share of total inference spend across eight production workload classes on a multi-provider inference gateway (breakdown reported through May 2026), ordered by token share and annotated with each class's spend-to-token ratio relative to the gateway average. Wherever the hatched spend bar extends past the solid volume bar, average spend per token exceeds the gateway average; a shorter spend bar indicates a lower average spend per token. Data from [@vercel2026aigateway]." fig-alt="Paired horizontal bar chart comparing share of token volume in solid blue and share of total spend in hatched orange across eight production workload classes ordered from highest to lowest token share. Personal assistants lead token volume with a much smaller share of spend, coding agents come second in tokens with the lowest spend per token, and back-office automation and recruiting outreach draw more than twice their token share in spend. Multipliers beside each pair give relative spend per token from 0.59 times to 2.31 times the gateway average."}
+::: {#fig-vol3-gateway-use-case-volume-vs-spend fig-env="figure" fig-pos="htb" fig-cap="**Token Volume and Spend Diverge Across Agent Workloads**: Share of total token volume and share of total inference spend across eight production workload classes on a multi-provider inference gateway (breakdown reported through May 2026), ordered by token share and annotated with each class's spend-to-token ratio relative to the gateway average. Wherever the hatched spend bar extends past the solid volume bar, average spend per token exceeds the gateway average; a shorter spend bar indicates a lower average spend per token. Data from [@vercel2026aigateway]." fig-alt="Paired horizontal bar chart comparing share of token volume in solid blue and share of total spend in hatched orange across eight production workload classes ordered from highest to lowest token share. Personal assistants lead token volume with a much smaller share of spend, coding agents come second in tokens with the lowest spend per token, and back-office automation and recruiting outreach draw more than twice their token share in spend. Multipliers beside each pair give relative spend per token from `{python} GatewayWorkloadSpend.min_idx_str` times to `{python} GatewayWorkloadSpend.max_idx_str` times the gateway average."}
 
 ```{python}
 #| echo: false

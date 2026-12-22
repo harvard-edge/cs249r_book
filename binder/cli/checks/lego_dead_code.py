@@ -30,6 +30,8 @@ LOAD_HEADER = re.compile(r"^\s*#.*\b1\.\s*LOAD\b", re.MULTILINE)
 OUTPUT_HEADER = re.compile(r"#.*\b4\.\s*OUTPUT\b")
 SECTION_HEADER = re.compile(r"^\s*#.*\b\d+\.\s+[A-Z]")
 ASSIGN = re.compile(r"^\s*([A-Za-z_]\w*)\s*=")
+QUIZ_META = re.compile(r"^quiz:\s*[\"']?([^\s\"']+)", re.MULTILINE)
+QUIZ_REF = re.compile(r"`\{python\}\s*([^`]*?)\s*`")
 
 
 @dataclass(frozen=True)
@@ -70,11 +72,49 @@ def _python_cells(lines: list[str]) -> Iterable[tuple[int, list[tuple[int, str]]
             cell.append((lineno, line))
 
 
+def _quiz_references(path: Path, text: str) -> tuple[Path | None, list[str]]:
+    """Return the chapter's quiz file and the chapter values its text refers to."""
+    meta = QUIZ_META.search(text)
+    quiz = path.parent / meta.group(1) if meta else None
+    if quiz is None or not quiz.is_file():
+        return None, []
+    return quiz, QUIZ_REF.findall(quiz.read_text(encoding="utf-8"))
+
+
+def _quiz_violations(quiz: Path, refs: list[str], text: str) -> list[Violation]:
+    """Report quiz references that the chapter's cells cannot fill in."""
+    out: list[Violation] = []
+
+    def report(message: str) -> None:
+        out.append(Violation(file=str(quiz), line=0, code="lego_quiz_reference", message=message))
+
+    if refs and "emit_quiz(" not in text:
+        report("Quiz refers to chapter values, but the chapter has no `emit_quiz` cell.")
+    exports: dict[str, set[str]] = {}
+    for _start, cell in _python_cells(text.splitlines()):
+        name = None
+        for _lineno, line in cell:
+            class_match = CLASS_DEF.match(line)
+            assign_match = ASSIGN.match(line)
+            if class_match:
+                name = class_match.group(1)
+                exports.setdefault(name, set())
+            elif name and assign_match:
+                exports[name].add(assign_match.group(1))
+    for ref in sorted(set(refs)):
+        class_name, _, var = ref.partition(".")
+        if var not in exports.get(class_name, set()):
+            report(f"Quiz reference `{ref}` is not defined in the chapter.")
+    return out
+
+
 def audit_file(path: Path) -> list[Violation]:
-    """Return dead-code / structure violations for one QMD file."""
+    """Return dead-code / structure violations for one QMD file and its quiz."""
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
-    out: list[Violation] = []
+    quiz, quiz_refs = _quiz_references(path, text)
+    out: list[Violation] = _quiz_violations(quiz, quiz_refs, text) if quiz else []
+    used_in_quiz = set(quiz_refs)
 
     for start_line, cell in _python_cells(lines):
         cell_text = "\n".join(line for _, line in cell)
@@ -131,7 +171,7 @@ def audit_file(path: Path) -> list[Violation]:
                 continue
 
             full_ref = f"{class_name}.{var}"
-            if full_ref in text:
+            if full_ref in text or full_ref in used_in_quiz:
                 continue
 
             alias_pattern = re.compile(r"\b[A-Za-z0-9_]+\." + re.escape(var) + r"\b")

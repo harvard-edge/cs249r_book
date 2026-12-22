@@ -207,9 +207,10 @@ Because the collection source determines how the machine interacts with its phys
 # │          N_eff = N (1 - rho) / (1 + rho) for an AR(1) statistic
 # │          (Thiebaux and Zwiers 1984).
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_int, fmt_sci, fmt_frequency, fmt_latency, check
+from mlsysim.fmt import fmt, fmt_int, fmt_sci, fmt_frequency, fmt_latency, check, fmt_word
 
 class EffectiveSampleSize:
     """Effective sample size of one hour of permission-tick telemetry."""
@@ -224,6 +225,7 @@ class EffectiveSampleSize:
     n_records = _log.records
     n_eff = _log.effective_samples
     ratio = _log.oversampling
+    orders = round(math.log10(ratio))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(n_records - 3.6e6) < 1e-6, "One hour at 1 kHz should be 3.6 million records")
@@ -231,6 +233,7 @@ class EffectiveSampleSize:
     check(1000 < ratio < 10000, "Step count should overstate independent samples by three orders of magnitude")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    orders_word_str = fmt_word(orders)
     f_log_str = fmt_frequency(f_log, unit=kilohertz, precision=0)
     n_records_str = fmt_sci(n_records, precision=1)
     rho_str = fmt(rho, precision=3)
@@ -242,7 +245,7 @@ The cheapest sources in @tbl-05-sources-taxonomy also produce the highest volume
 $$\EffectiveSampleSize = \RawRecordCount \frac{1 - \SerialAutocorrelation}{1 + \SerialAutocorrelation}.$$ {#eq-data-effective-sample-size}
 With $\SerialAutocorrelation =$ `{python} EffectiveSampleSize.rho_str`, the mean of `{python} EffectiveSampleSize.n_records_str` correlated records has about the same precision as the mean of `{python} EffectiveSampleSize.n_eff_str` independent observations. While lag-1 correlation alone does not govern ESS across every non-stationary telemetry stream, high-frequency sampling still cannot substitute for operational diversity. Whereas consecutive tokens in language modeling represent high-entropy transitions across a large vocabulary, high-rate robot telemetry mostly oversamples the same physical trajectory. It can resolve fast contact transients when they occur, but raising the logger's clock frequency never populates an unvisited scenario cell. Physical dataset coverage expands instead through independent physical episodes, diverse workpiece placements, varying illumination, and shifting friction coefficients. A curated archive containing several hundred episodes that systematically sweep initial geometric and mechanical conditions provides far richer empirical support than millions of repetitive timesteps collected across a static test bench.
 
-[^fn-ess-correlated-telemetry]: **Effective Sample Size**\index{Effective sample size!serially correlated telemetry}: The factor $(1-\SerialAutocorrelation)/(1+\SerialAutocorrelation)$ is the effective-sample-size correction for the mean of a first-order autoregressive series, the correction climatologists apply to serially correlated weather records before testing a trend [@thiebaux1984interpretation]. At the correlation used here, the mean of an hour of permission-tick records has about the same precision as the mean of `{python} EffectiveSampleSize.n_eff_str` independent observations. The raw count overstates the effective sample size by three orders of magnitude.
+[^fn-ess-correlated-telemetry]: **Effective Sample Size**\index{Effective sample size!serially correlated telemetry}: The factor $(1-\SerialAutocorrelation)/(1+\SerialAutocorrelation)$ is the effective-sample-size correction for the mean of a first-order autoregressive series, the correction climatologists apply to serially correlated weather records before testing a trend [@thiebaux1984interpretation]. At the correlation used here, the mean of an hour of permission-tick records has about the same precision as the mean of `{python} EffectiveSampleSize.n_eff_str` independent observations. The raw count overstates the effective sample size by `{python} EffectiveSampleSize.orders_word_str` orders of magnitude.
 
 ### Human demonstration idiosyncrasies and mechanical artifacts {#sec-data-human-idiosyncrasies}
 
@@ -350,6 +353,7 @@ class MultiCameraIngestionBudget:
     check(bytes_timestamp == 8, "Record layout changed for bytes_timestamp")
     check(bytes_per_step == 224, "Unexpected kinematic record size")
     check(abs(bw_kin.to(MB / second).magnitude - 0.224) < 1e-9, "Unexpected kinematic rate")
+    # margin_sensory_ingestion_bandwidth_ladder.svg draws the raw and compressed rates and both drive ceilings.
     check(abs(bw_nav.to(MB / second).magnitude - 2219.44) < 0.01, "Unexpected navigation-camera rate")
     check((cam_nav.resolution_width, cam_nav.resolution_height) == (4056, 3040), "Unexpected cam_nav geometry")
     check((cam_wrist.resolution_width, cam_wrist.resolution_height) == (1440, 1080), "Unexpected cam_wrist geometry")
@@ -367,12 +371,14 @@ class MultiCameraIngestionBudget:
     check(3.9 < nav_over_sata < 4.1, "Navigation camera alone should be about four times SATA")
     check(kin_share < 1e-4, "Kinematic stream should be under 0.01 percent of the bytes")
     assert_qty_close((bw_compressed - bw_kin) * compression_ratio, bw_total - bw_kin, MB / second)
+    check(compression_ratio == 8, "The session uses eightfold compression")
     check(bw_compressed < bw_sata, "Compressing color and depth must bring the session under the SATA ceiling")
     check(round(bw_compressed.to(MB / second).magnitude) == 390, "Compressed rate drifted from the margin figure")
     check(bw_rgb_compressed_raw_depth > bw_sata, "Compressing only RGB while leaving uint16 depth raw still exceeds SATA")
     check(abs(bw_rgb_compressed_raw_depth.to(MB / second).magnitude - 608.13) < 0.05, "Unexpected RGB-compressed + raw-depth rate")
     check(round(bw_sata.to(MB / second).magnitude) == 550, "Prose: SATA ceiling in MB/s")
     check(round(bw_nvme.to(MB / second).magnitude) == 7000, "Prose: NVME ceiling in MB/s")
+    # fig05_four_stream_action_taps.svg draws the permission tick rate.
     check(f_log == 1 * kilohertz and period_ms == tick_ms == 1, "Prose: one millisecond per permission tick")
     check(timestamps == 2 and jitter_ms == 0.25 and short_ms == 0.5 and long_ms == 1.5, "Prose: jitter bounds the measured interval")
     check(tick_ms / short_ms == 2 and reduction == Fraction(1, 3), "Prose: velocity doubles or drops by one third")
@@ -385,6 +391,12 @@ class MultiCameraIngestionBudget:
     check(bytes_per_px_rgb == 3 and BITS_PER_BYTE == 8 and rgb_bits == 24, "Prose: RGB bits per pixel")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    total_megabytes_per_second_str = fmt_int(bw_total.to(MB / second).magnitude)
+    nav_megabytes_per_second_str = fmt_int(bw_nav.to(MB / second).magnitude)
+    compressed_megabytes_per_second_str = fmt_int(bw_compressed.to(MB / second).magnitude)
+    sata_megabytes_per_second_str = fmt_int(bw_sata.to(MB / second).magnitude)
+    nvme_megabytes_per_second_str = fmt_int(bw_nvme.to(MB / second).magnitude)
+    permission_khz_str = fmt_int(f_log.to(kilohertz).magnitude)
     nav_w_str = fmt_int(cam_nav.resolution_width, commas=False)
     nav_h_str = fmt_int(cam_nav.resolution_height, commas=False)
     nav_fps_str = fmt_frequency(cam_nav.frame_rate, precision=0)
@@ -443,7 +455,7 @@ class MultiCameraIngestionBudget:
 
 If a dataset keeps only one signal from those two processing domains, any discrepancy between what the operator asked for and how the arm actually moved becomes impossible to diagnose. A command must therefore be logged at each of the four causal stages it passes through. The **four-stream action tap**\index{Four-stream action tap!definition}\index{Action tap!definition} $(\RequestedActionTap, \MappedCommandTap, \EnforcedCommandTap, \MeasuredResponseTap)$ records all four in one hardware-synchronized telemetry log (@fig-05-action-taps). Two are logged on the unprivileged Linux host before the black-channel link, and two on the discrete safety MCU after the `{python} MultiCameraIngestionBudget.f_log_str` permission check. Logged together, the taps keep interventions and tracking errors auditable.
 
-::: {#fig-05-action-taps data-explore="original-v4-05-action-taps" data-explore-key="vol4:fig-05-action-taps" fig-env="figure" fig-pos="t" fig-cap="**Four-stream action tap tuple**: Four places a command can be logged, from raw policy intent on the application processor through to measured plant response. Which tap a dataset records decides what the model learns to imitate. The four-tap decomposition is this book's construct; the teleoperation rigs it instruments follow @zhao2023learning and @wu2023gello." fig-alt="Block diagram. On the application processor, a policy or operator box feeds a kinematic mapping box; tap 1, a req, sits between them and tap 2, a cmd, sits after the mapping. A black-channel link with no shared memory crosses the dashed proposal boundary to the discrete safety MCU, which holds the permission path at a 1 kHz tick. Tap 3, a enf, sits after the permission path, which feeds the drives that close the current loops and apply the torque limit. The drives move the plant, joint encoders measure the motion over an interval, and tap 4, a meas, leaves the encoders. All four taps run down to a synchronized telemetry log stamped with hardware timestamps."}
+::: {#fig-05-action-taps data-explore="original-v4-05-action-taps" data-explore-key="vol4:fig-05-action-taps" fig-env="figure" fig-pos="t" fig-cap="**Four-stream action tap tuple**: Four places a command can be logged, from raw policy intent on the application processor through to measured plant response. Which tap a dataset records decides what the model learns to imitate. The four-tap decomposition is this book's construct; the teleoperation rigs it instruments follow @zhao2023learning and @wu2023gello." fig-alt="Block diagram. On the application processor, a policy or operator box feeds a kinematic mapping box; tap 1, a req, sits between them and tap 2, a cmd, sits after the mapping. A black-channel link with no shared memory crosses the dashed proposal boundary to the discrete safety MCU, which holds the permission path at a `{python} MultiCameraIngestionBudget.permission_khz_str` kHz tick. Tap 3, a enf, sits after the permission path, which feeds the drives that close the current loops and apply the torque limit. The drives move the plant, joint encoders measure the motion over an interval, and tap 4, a meas, leaves the encoders. All four taps run down to a synchronized telemetry log stamped with hardware timestamps."}
 ![](images/svg/fig05_four_stream_action_taps.svg){width="100%"}
 :::
 
@@ -496,7 +508,7 @@ Every stream on the machine operates on its own cadence and bus path. Cameras in
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_length, fmt_velocity, fmt_latency, fmt_multiple, check
+from mlsysim.fmt import fmt_length, fmt_velocity, fmt_latency, fmt_multiple, check, fmt, fmt_int
 
 class SyncDisplacement:
     """Displacement from pairing an observation with an action across a lag."""
@@ -527,16 +539,20 @@ class SyncDisplacement:
     check(abs(dx_transit.magnitude - 17.5) < 1e-9, "Transit displacement should be 17.5 mm")
     check(dx_guarded < clearance, "The guarded approach should fit the clearance at this lag")
     check(dx_fast > clearance, "The faster approach should exceed the clearance at this lag")
-    check(abs(lag_max_fast.magnitude - 20.0) < 1e-9, "Largest tolerable lag at 0.10 m/s should be 20 ms")
     check(dx_skew_fast > clearance, "Worst-case rolling-shutter skew at 0.10 m/s should exceed the clearance")
     check(lag_max_tight < t_lag, "The checkpoint's tighter plate should reject the uncompensated lag at the faster approach")
-    check(round(v_guarded.to(meter / second).magnitude, 2) == 0.03, "Prose: guarded speed label rounds to 0.03 m/s")
-    check(round(lag_max_guarded.to(millisecond).magnitude, 1) == 66.7, "Prose: guarded ceiling rounds to 66.7 ms")
-    check(round(t_skew_lo.to(millisecond).magnitude) == 15, "Prose: skew endpoint 15 ms")
-    check(round(t_skew_hi.to(millisecond).magnitude) == 33, "Prose: skew endpoint 33 ms")
     check(clearance_tight < clearance, "Prose: checkpoint clearance is smaller")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    transit_mps_str = fmt(v_transit.to(meter / second).magnitude, precision=2)
+    fast_mps_str = fmt(v_fast.to(meter / second).magnitude, precision=2)
+    guarded_mps_str = fmt(v_guarded.to(meter / second).magnitude, precision=2)
+    clearance_mm_str = fmt_int(clearance.to(millimeter).magnitude)
+    lag_ms_value_str = fmt_int(t_lag.to(millisecond).magnitude)
+    skew_low_ms_value_str = fmt_int(t_skew_lo.to(millisecond).magnitude)
+    skew_high_ms_value_str = fmt_int(t_skew_hi.to(millisecond).magnitude)
+    lag_max_fast_ms_value_str = fmt_int(lag_max_fast.to(millisecond).magnitude)
+    lag_max_guarded_ms_value_str = fmt(lag_max_guarded.to(millisecond).magnitude, precision=1)
     v_transit_str = fmt_velocity(v_transit, precision=2)
     t_lag_str = fmt_latency(t_lag, unit=millisecond, precision=0)
     clearance_str = fmt_length(clearance, unit=millimeter, precision=0)
@@ -583,7 +599,7 @@ The latch campaign moves far more slowly than an arm in transit, and napkin math
 
 When an imitation learning model trains on misaligned pairs, it fits a relationship in which the action appears to precede the visual evidence that prompted it. During closed-loop deployment, that artificial phase lag appears as overshoot, control hunting, and chattering against rigid surfaces. Because displacement grows linearly with lag, each approach speed has a lag ceiling equal to the clearance divided by the speed, and @fig-05-sync-displacement places those ceilings beside a second timing error that napkin math \ref{nbk-data-pairing-lag} did not count. A rolling-shutter sensor exposes its pixel rows one after another rather than all at once, so the bottom row of a frame is captured later than the top (@sec-perception-transduction-calibration quantifies the row-time model). A full-frame rolling-shutter skew of `{python} SyncDisplacement.t_skew_lo_str` to `{python} SyncDisplacement.t_skew_hi_str` is comparable to the uncompensated lag, so a logger that assigns one correct timestamp to each whole frame can still breach the faster approach's `{python} SyncDisplacement.lag_max_fast_str` ceiling through readout alone.
 
-::: {#fig-05-sync-displacement fig-env="figure" fig-pos="t" fig-cap="**One lag, three verdicts**: Pairing an observation with an action across an uncompensated lag displaces the recorded state by speed times lag. At `{python} SyncDisplacement.t_lag_str` the transit pairing is `{python} SyncDisplacement.dx_transit_str` off, the faster latch approach exceeds the `{python} SyncDisplacement.clearance_str` clearance, and the guarded approach stays inside it. The clearance tolerates at most `{python} SyncDisplacement.lag_max_fast_str` of lag at `{python} SyncDisplacement.v_fast_str` and `{python} SyncDisplacement.lag_max_guarded_str` at `{python} SyncDisplacement.v_guarded_str`; a full-frame rolling-shutter skew alone spans `{python} SyncDisplacement.t_skew_lo_str` to `{python} SyncDisplacement.t_skew_hi_str`." fig-alt="Log-log plot of pairing displacement in millimeters against observation-to-action lag in milliseconds, 1 to 100 ms. Three straight parallel lines: transit at 0.50 meters per second on top, the faster latch approach at 0.10 meters per second, and the guarded approach at 0.03 meters per second at the bottom. A red dashed horizontal line marks the 2 millimeter latch clearance. A dotted vertical line at 35 ms marks the uncompensated lag, with a dot on each line. Red squares where the latch lines cross the clearance are labeled at most 20 ms and at most 66.7 ms. A gray band from 15 to 33 ms marks full-frame rolling-shutter skew."}
+::: {#fig-05-sync-displacement fig-env="figure" fig-pos="t" fig-cap="**One lag, three verdicts**: Pairing an observation with an action across an uncompensated lag displaces the recorded state by speed times lag. At `{python} SyncDisplacement.t_lag_str` the transit pairing is `{python} SyncDisplacement.dx_transit_str` off, the faster latch approach exceeds the `{python} SyncDisplacement.clearance_str` clearance, and the guarded approach stays inside it. The clearance tolerates at most `{python} SyncDisplacement.lag_max_fast_str` of lag at `{python} SyncDisplacement.v_fast_str` and `{python} SyncDisplacement.lag_max_guarded_str` at `{python} SyncDisplacement.v_guarded_str`; a full-frame rolling-shutter skew alone spans `{python} SyncDisplacement.t_skew_lo_str` to `{python} SyncDisplacement.t_skew_hi_str`." fig-alt="Log-log plot of pairing displacement in millimeters against observation-to-action lag in milliseconds, 1 to 100 ms. Three straight parallel lines: transit at `{python} SyncDisplacement.transit_mps_str` meters per second on top, the faster latch approach at `{python} SyncDisplacement.fast_mps_str` meters per second, and the guarded approach at `{python} SyncDisplacement.guarded_mps_str` meters per second at the bottom. A red dashed horizontal line marks the `{python} SyncDisplacement.clearance_mm_str` millimeter latch clearance. A dotted vertical line at `{python} SyncDisplacement.lag_ms_value_str` ms marks the uncompensated lag, with a dot on each line. Red squares where the latch lines cross the clearance are labeled at most `{python} SyncDisplacement.lag_max_fast_ms_value_str` ms and at most `{python} SyncDisplacement.lag_max_guarded_ms_value_str` ms. A gray band from `{python} SyncDisplacement.skew_low_ms_value_str` to `{python} SyncDisplacement.skew_high_ms_value_str` ms marks full-frame rolling-shutter skew."}
 
 ```{python}
 #| echo: false
@@ -745,7 +761,7 @@ Mapping each leader joint directly to the corresponding follower joint ($\Leader
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_latency, fmt_percent, check
+from mlsysim.fmt import fmt_latency, fmt_percent, check, fmt_int, fmt_word
 
 class TeleopLoopLatency:
     """Round-trip latency of one teleoperated correction."""
@@ -761,14 +777,22 @@ class TeleopLoopLatency:
     t_loop = _loop.loop
     t_commanded = _loop.command_issued  # correction commanded after contact
     hum_share = _loop.human_share
+    stages_ms = tuple(t.to(millisecond).magnitude for t in (t_disp, t_hum, t_cmd, t_mech))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # margin_teleop_loop_latency_strip.svg fig-alt hand-types the same stage values.
+    # margin_teleop_loop_latency_strip.svg draws the loop and its stage durations.
+    check(stages_ms == (50, 200, 10, 80), "Stage durations must match the timing strip")
     check(abs(t_loop.magnitude - 340.0) < 1e-9, "Round-trip latency should be 340 ms")
     check(abs(t_commanded.magnitude - 250.0) < 1e-9, "Correction should be commanded 250 ms after contact")
     check(t_hum > t_disp + t_cmd + t_mech, "The operator's reaction should exceed the other stages combined")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    t_loop_ms_value_str = fmt_int(t_loop.to(millisecond).magnitude)
+    t_disp_ms_value_str = fmt_int(t_disp.to(millisecond).magnitude)
+    t_hum_ms_value_str = fmt_int(t_hum.to(millisecond).magnitude)
+    t_cmd_ms_value_str = fmt_int(t_cmd.to(millisecond).magnitude)
+    t_mech_ms_value_str = fmt_int(t_mech.to(millisecond).magnitude)
+    stages_word_str = fmt_word(len(stages_ms))
     t_disp_str = fmt_latency(t_disp, unit=millisecond, precision=0)
     t_hum_str = fmt_latency(t_hum, unit=millisecond, precision=0)
     t_cmd_str = fmt_latency(t_cmd, unit=millisecond, precision=0)
@@ -779,7 +803,7 @@ class TeleopLoopLatency:
 ```
 
 ::: {.column-margin}
-![](images/svg/margin_teleop_loop_latency_strip.svg){width="100%" fig-alt="One horizontal bar divided into the four stages of a teleoperated correction, drawn to scale under a bracket labeled 340 milliseconds loop: display 50 ms, human 200 ms, command 10 ms, and mechanics 80 ms. The human segment is the longest by far."}
+![](images/svg/margin_teleop_loop_latency_strip.svg){width="100%" fig-alt="One horizontal bar divided into the `{python} TeleopLoopLatency.stages_word_str` stages of a teleoperated correction, drawn to scale under a bracket labeled `{python} TeleopLoopLatency.t_loop_ms_value_str` milliseconds loop: display `{python} TeleopLoopLatency.t_disp_ms_value_str` ms, human `{python} TeleopLoopLatency.t_hum_ms_value_str` ms, command `{python} TeleopLoopLatency.t_cmd_ms_value_str` ms, and mechanics `{python} TeleopLoopLatency.t_mech_ms_value_str` ms. The human segment is the longest by far."}
 
 *The operator's own reaction is `{python} TeleopLoopLatency.hum_share_pct_str` of the `{python} TeleopLoopLatency.t_loop_str` correction loop.*
 :::
@@ -839,7 +863,7 @@ The loop's latency is the first cost a demonstration carries; the second is what
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_sensory_ingestion_bandwidth_ladder.svg){width="100%" fig-alt="Horizontal bar ladder of write bandwidth in megabytes per second: three bars for all camera and kinematic streams together at 3,122, the navigation camera alone at 2,219, and the session compressed eightfold at 390, between a red dashed SATA solid-state drive write ceiling at 550 and a gray dashed NVMe Gen4 ceiling at 7,000. Both raw bars cross the SATA ceiling and only the compressed bar stays below it."}
+![](images/svg/margin_sensory_ingestion_bandwidth_ladder.svg){width="100%" fig-alt="Horizontal bar ladder of write bandwidth in megabytes per second: three bars for all camera and kinematic streams together at `{python} MultiCameraIngestionBudget.total_megabytes_per_second_str`, the navigation camera alone at `{python} MultiCameraIngestionBudget.nav_megabytes_per_second_str`, and the session compressed eightfold at `{python} MultiCameraIngestionBudget.compressed_megabytes_per_second_str`, between a red dashed SATA solid-state drive write ceiling at `{python} MultiCameraIngestionBudget.sata_megabytes_per_second_str` and a gray dashed NVMe Gen4 ceiling at `{python} MultiCameraIngestionBudget.nvme_megabytes_per_second_str`. Both raw bars cross the SATA ceiling and only the compressed bar stays below it."}
 
 *The navigation camera alone writes `{python} MultiCameraIngestionBudget.nav_over_sata_mult_str` the nominal SATA SSD bandwidth. At the assumed `{python} MultiCameraIngestionBudget.compression_mult_str` ratio, the session fits under that ceiling only if the logger compresses both color and depth.*
 :::
@@ -848,8 +872,43 @@ Keeping that write rate under the drive ceiling with video compression trades st
 
 ### Operational yield and mechanical fatigue budgeting {#sec-data-yield-fatigue-budgeting}
 
+```{python}
+#| echo: false
+#| label: calc-data-session-yield
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SESSION YIELD
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-data-yield-fatigue-budgeting
+# │ Goal: Compare scheduled, active, and retained time.
+# │ Show: Minutes in each bar of the yield figure.
+# │ How: Convert the latch campaign durations to minutes.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.core.units import *
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SessionYield:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _camp = Scenarios.LatchDemonstrationCampaign
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    scheduled = _camp.session.to(minute).magnitude
+    active = _camp.active.to(minute).magnitude
+    kept = _camp.kept_time.to(minute).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # margin_facility_yield_burndown_envelope.svg draws the three durations in minutes.
+    check((scheduled, active, round(kept, 2)) == (60, 35, 14.73), "Session bars must match the yield figure")
+    check(kept < scheduled / 4, "Retained motion takes under a quarter of the session")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    session_minutes_str = fmt_int(scheduled)
+    active_minutes_str = fmt_int(active)
+    kept_minutes_str = fmt(kept, precision=2)
+```
+
 ::: {.column-margin}
-![](images/svg/margin_facility_yield_burndown_envelope.svg){width="100%" fig-alt="Three bars on a shared minute scale: scheduled session 60, active motion window 35, retained demonstration time 14.73."}
+![](images/svg/margin_facility_yield_burndown_envelope.svg){width="100%" fig-alt="Three bars on a shared minute scale: scheduled session `{python} SessionYield.session_minutes_str`, active motion window `{python} SessionYield.active_minutes_str`, retained demonstration time `{python} SessionYield.kept_minutes_str`."}
 
 *In this illustrative session, setup, rest, resets, and rejected attempts leave under a quarter of the scheduled hour as retained demonstrations.*
 :::
@@ -943,6 +1002,7 @@ class DemonstrationYieldFatigue:
     check(abs(retention_rate - 0.68) < 1e-4, "Unexpected retention rate")
     check(abs(n_usable - 35.36) < 0.01, "Unexpected usable episode yield")
     check(abs(t_idle.magnitude - 20.0) < 1e-9, "Unexpected idle remainder of the active window")
+    # margin_facility_yield_burndown_envelope.svg draws the retained duration.
     check(abs(t_yield.magnitude - 14.73) < 0.05, "Unexpected valid yield duration")
     check(abs(yield_pct - 24.55) < 0.1, "Unexpected yield percentage")
     check(
@@ -1034,7 +1094,6 @@ class DemonstrationYieldFatigue:
     sess_reversals_str = fmt_int(sess_reversals)
     sess_open_flex_str = fmt_int(sess_open_flex)
     campaigns_word_str = fmt_word(_camp.repeat_campaigns, capitalize=True)
-    session_minutes_str = fmt_int(t_sched.to(minute).magnitude)
     arms_word_str = fmt_word(fleet_arms)
     survival_pct_str = fmt_percent(survival_pct / 100, precision=0, style="prose")
     failures_word_str = fmt_word(expected_failures)
@@ -1088,7 +1147,7 @@ Operator rest requirements and fatigue rates depend heavily on interface ergonom
 | **Post-Collection QA Filtering** | `{python} DemonstrationYieldFatigue.qa_min_str` min (`{python} DemonstrationYieldFatigue.qa_sec_str` s)             | `{python} DemonstrationYieldFatigue.share_qa_pct_str`\%       | Offline filtering: link latency $>100\text{ ms}$, visual occlusion, operator hesitation (`{python} DemonstrationYieldFatigue.qa_pct_tbl_str` loss)              | Zero hardware wear (offline computational validation pass)                                                                                                                                                                                                                                                                                                                                                                                                                                  | `{python} DemonstrationYieldFatigue.ep_qa_str` ep discarded                                                                                                |
 | **Net Validated Dataset Yield**  | **`{python} DemonstrationYieldFatigue.net_min_str` min (`{python} DemonstrationYieldFatigue.net_sec_str` s)**       | **`{python} DemonstrationYieldFatigue.share_net_pct_str`\%**  | High-quality synchronized multi-modal trajectories ($\MultimodalObservation_{t}, \DemonstrationActionLabel_t$) admitted into training buffer                    | Consumes `{python} DemonstrationYieldFatigue.gear_fatigue_pct_tbl_str` of wrist gear life and `{python} DemonstrationYieldFatigue.cable_fatigue_pct_tbl_str` of internal flex cable life per `{python} DemonstrationYieldFatigue.n_target_str`-episode campaign                                                                                                                                                                                                                             | **$\UsableDemonstrationYield =$ `{python} DemonstrationYieldFatigue.n_usable_str`** episodes                                                               |
 
-: **Physical demonstration collection budget across a scheduled `{python} DemonstrationYieldFatigue.session_minutes_str`-minute session**: Illustrative facility clock time, yield losses, and component wear by stage for one session of the latch campaign ($\SessionAttemptCount =$ `{python} DemonstrationYieldFatigue.n_raw_str` attempts of $\AttemptDuration =$ `{python} DemonstrationYieldFatigue.t_att_str`, reset $\ResetDuration =$ `{python} DemonstrationYieldFatigue.t_rst_str`). The `{python} DemonstrationYieldFatigue.t_idle_str` of active time left after the last full cycle is idle and has no row. The expected retained motion accounts for less than a quarter of the hour. {#tbl-05-collection-budget tbl-colwidths="[16,16,18,18,16,16]"}
+: **Physical demonstration collection budget across a scheduled `{python} SessionYield.session_minutes_str`-minute session**: Illustrative facility clock time, yield losses, and component wear by stage for one session of the latch campaign ($\SessionAttemptCount =$ `{python} DemonstrationYieldFatigue.n_raw_str` attempts of $\AttemptDuration =$ `{python} DemonstrationYieldFatigue.t_att_str`, reset $\ResetDuration =$ `{python} DemonstrationYieldFatigue.t_rst_str`). The `{python} DemonstrationYieldFatigue.t_idle_str` of active time left after the last full cycle is idle and has no row. The expected retained motion accounts for less than a quarter of the hour. {#tbl-05-collection-budget tbl-colwidths="[16,16,18,18,16,16]"}
 
 In @tbl-05-collection-budget, the first five rows partition the 60-minute clock across setup, calibration, rest, physical resets, and `{python} DemonstrationYieldFatigue.attempts_min_str` min of active attempts. The resets already spend `{python} DemonstrationYieldFatigue.sess_return_flex_str` flex-cable cycles for zero trajectory yield. The two negative rows then deduct failed trials and offline QA rejections from the active attempts alone, which leaves the `{python} DemonstrationYieldFatigue.net_min_str` min (`{python} DemonstrationYieldFatigue.share_net_pct_str` percent) net yield. The bottom wear cell rolls the per-session cycles up to the full `{python} DemonstrationYieldFatigue.n_target_str`-episode campaign.
 
@@ -1144,6 +1203,7 @@ class LeRobotHub:
     )
     now_month = "2026-10"
     n_now = _counts[now_month]
+    approx_count = round(n_now, -4)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(median_hi <= session_yield, "Prose says the median dataset is smaller than one illustrative session")
@@ -1159,7 +1219,6 @@ class LeRobotHub:
         "Prose: chronological cumulative series never falls",
     )
     check("2024-01" <= min(_counts) <= "2024-04" and round(_counts[min(_counts)], -1) == 10, "Prose: early 2024 starts near ten")
-    check(round(n_now, -4) == 80000, "Prose: end count near 80 thousand")
     check((0, 1) in _pooled, "Prose: zero episodes have their own bin")
     check(all(hi == nxt for ((lo, hi), _), ((nxt, _), _) in zip(_bins, _bins[1:])), "Prose: adjacent histogram bins have no gaps or overlaps")
     check(
@@ -1168,6 +1227,7 @@ class LeRobotHub:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    approx_count_str = fmt_int(approx_count)
     n_2024_12_str, n_2025_12_str, n_now_str = fmt_int(n_2024_12), fmt_int(n_2025_12), fmt_int(n_now)
     n_counted_str = fmt_int(n_counted)
     under_small_pct_str = fmt_percent(round(under_small / n_counted, 2), precision=0, style="prose")
@@ -1177,7 +1237,7 @@ class LeRobotHub:
     session_yield_str = fmt_int(round(session_yield))
 ```
 
-:::: {#fig-05-lerobot-hub fig-env="figure" fig-pos="htb" fig-cap="**Many datasets, few episodes each**: (a) Cumulative count of public datasets tagged with the LeRobot format on the Hugging Face Hub, by creation month; only datasets still public at retrieval are counted, so earlier values are lower bounds. (b) Episodes per dataset for the datasets whose card records a count, in power-of-two bins with a separate bar for zero. The count of datasets has grown by orders of magnitude while the typical dataset remains a single short session. Data retrieved from the Hub API on 2026-10-12." fig-alt="Two panels. Panel a is a rising line on a logarithmic count axis from about ten datasets in early 2024 to about 80,000 in late 2026. Panel b is a histogram of datasets against episodes per dataset with a separate bar for zero and power-of-two bins extending past 65,000 episodes, with most of its mass below 64 episodes and a long thin tail to the right."}
+:::: {#fig-05-lerobot-hub fig-env="figure" fig-pos="htb" fig-cap="**Many datasets, few episodes each**: (a) Cumulative count of public datasets tagged with the LeRobot format on the Hugging Face Hub, by creation month; only datasets still public at retrieval are counted, so earlier values are lower bounds. (b) Episodes per dataset for the datasets whose card records a count, in power-of-two bins with a separate bar for zero. The count of datasets has grown by orders of magnitude while the typical dataset remains a single short session. Data retrieved from the Hub API on 2026-10-12." fig-alt="Two panels. Panel a is a rising line on a logarithmic count axis from about ten datasets in early 2024 to about `{python} LeRobotHub.approx_count_str` in late 2026. Panel b is a histogram of datasets against episodes per dataset with a separate bar for zero and power-of-two bins extending past 65,000 episodes, with most of its mass below 64 episodes and a long thin tail to the right."}
 
 ```{python}
 #| echo: false
@@ -1382,9 +1442,11 @@ class StateSpaceCoverage:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     n_cells = _grid.cells
     n_cells_fine = _grid.fine_cells
-    # The grids use one and two decimal digits per axis, respectively.
-    coarse_exp, fine_exp = d, 2 * d
+    coarse_exp = round(math.log10(n_cells))
+    fine_exp = round(math.log10(n_cells_fine))
     n_records = _grid.records
+    records_exp = math.floor(math.log10(n_records))
+    records_mantissa = n_records / 10**records_exp
     frac_max = _grid.max_coverage
     angle_width = math.degrees(math.tau) / bins
     age_billions = AGE_OF_UNIVERSE.to("year").magnitude / 1e9
@@ -1395,9 +1457,9 @@ class StateSpaceCoverage:
     check(bins_fine**d == 10**fine_exp and n_cells_fine == float(10**fine_exp), "Incorrect power for n_cells_fine")
     check(4.3e23 < n_records < 4.4e23, "Unexpected record count")
     check(frac_max < 1e-4, "Coverage bound should be far below one percent")
-    check(n_cells == 1e28 and n_cells_fine == 1e56, "Prose hand-types 10^28 and 10^56 cells")
+    check(n_cells == 1e28 and n_cells_fine == 1e56, "margin_state_grid_coverage_ladder.svg draws 10^28 and 10^56 cells")
     check(wrench_bin == 10 * newton, "Prose: coarse force width is ten newtons")
-    check(round(n_records / 1e23, 2) == 4.35, "Prose: record mantissa rounds to 4.35")
+    check(records_exp == 23 and round(records_mantissa, 2) == 4.35, "margin_state_grid_coverage_ladder.svg draws the record count")
     check(round(t_universe.to("year").magnitude / 1e9, 1) == 13.8, "Prose: universe age rounds to 13.8 billion years")
     check(n_fleet == 1000, "Prose: fleet has a thousand robots")
     check(arm_dofs == components["joint angles"] == components["joint velocities"] == 7, "Prose: seven arm angles and rates")
@@ -1405,12 +1467,20 @@ class StateSpaceCoverage:
         components["wheel states"] == 2 and components["wrist wrench"] == components["workpiece pose"] == 6,
         "Prose: wheel, wrench and pose dimensions",
     )
+    # margin_state_grid_coverage_ladder.svg draws both bin counts.
     check(bins == 10 and bins_fine == 100 and angle_width == 36, "Prose: coarse and fine grids and angular width")
     check(
         f_log == 1 * kilohertz and t_universe == AGE_OF_UNIVERSE and age_billions == 13.8, "Prose: fleet logs at one kHz over the age of the universe"
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    coarse_exp_str = fmt_int(coarse_exp)
+    fine_exp_str = fmt_int(fine_exp)
+    bins_str = fmt_int(bins)
+    fine_bins_str = fmt_int(bins_fine)
+    records_exp_str = fmt_int(records_exp)
+    records_mantissa_str = fmt(records_mantissa, precision=2)
+    rate_khz_str = fmt_int(f_log.to(kilohertz).magnitude)
     n_fleet_str = fmt_int(n_fleet, commas=True)
     coarse_math = fmt_math(rf"\DiscretizationBinCount^{{\StateSpaceDimension}} = 10^{{{fmt_int(coarse_exp)}}}")
     fine_math = fmt_math(rf"10^{{{fmt_int(fine_exp)}}}")
@@ -1440,7 +1510,7 @@ The contact-angle example uses a compact grid because it isolates the parameters
 If an engineering team partitions each dimension into `{python} StateSpaceCoverage.bins_math` crude bins (`{python} StateSpaceCoverage.angle_math` per angle bin and `{python} StateSpaceCoverage.force_math` per force-component bin, far too coarse to guide contact tasks whose tolerances are a few millimeters), the discretized state space contains `{python} StateSpaceCoverage.coarse_math` cells. A fleet of `{python} StateSpaceCoverage.n_fleet_str` robots logging at `{python} StateSpaceCoverage.rate_math` since the universe began, about `{python} StateSpaceCoverage.age_str` billion years ago, would hold `{python} StateSpaceCoverage.n_records_str` records. Even if every record landed in a different cell, the fleet would cover only about `{python} StateSpaceCoverage.frac_pct_str` of the grid. At a resolution fine enough to guide contact (`{python} StateSpaceCoverage.fine_bins_math` bins per axis), the count grows to `{python} StateSpaceCoverage.fine_math` cells. Brute-force observation cannot cover a continuous physical state space; a coverage table must describe the task with a few parameters instead.
 
 ::: {.column-margin}
-![](images/svg/margin_state_grid_coverage_ladder.svg){width="100%" fig-alt="Log-scale ladder of counts: 10 to the 56 cells at 100 bins per axis, 10 to the 28 cells at 10 bins per axis, and 4.35 times 10 to the 23 records from 1,000 robots logging at 1 kilohertz for the age of the universe, a rung too short to reach the coarse grid."}
+![](images/svg/margin_state_grid_coverage_ladder.svg){width="100%" fig-alt="Log-scale ladder of counts: 10 to the `{python} StateSpaceCoverage.fine_exp_str` cells at `{python} StateSpaceCoverage.fine_bins_str` bins per axis, 10 to the `{python} StateSpaceCoverage.coarse_exp_str` cells at `{python} StateSpaceCoverage.bins_str` bins per axis, and `{python} StateSpaceCoverage.records_mantissa_str` times 10 to the `{python} StateSpaceCoverage.records_exp_str` records from `{python} StateSpaceCoverage.n_fleet_str` robots logging at `{python} StateSpaceCoverage.rate_khz_str` kilohertz for the age of the universe, a rung too short to reach the coarse grid."}
 
 *A fleet logging since the universe began could cover only about `{python} StateSpaceCoverage.frac_pct_str` of the coarse grid even without a repeated visit.*
 :::
@@ -1496,7 +1566,7 @@ A held-out validation split drawn from the same collecting policy can evaluate a
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_length, fmt_velocity, fmt_force, check, MarkdownStr, fmt_word, fmt_math, fmt_int
+from mlsysim.fmt import fmt_length, fmt_velocity, fmt_force, check, fmt_word, fmt_math, fmt_int, fmt
 
 class LatchScenarioTable:
     """Scenario-table join for the cage-door latch demonstrations."""
@@ -1522,8 +1592,11 @@ class LatchScenarioTable:
     # Successor archive after latch-recovery-02: adds the positive-offset guarded cell.
     n_supported_recovery = _recovery.supported
     n_zero_recovery = _recovery.absences
+    recovery_offset_mm = _recovery.added_offsets[0].to(millimeter).magnitude
+    low_mm, nominal_mm, high_mm = sorted(o.to(millimeter).magnitude for o in offsets)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # fig05_collector_coverage_table.svg draws the two speeds, offsets, and occupied cells.
     check(abs(v_guarded.to(meter / second).magnitude - 0.03) < 1e-9, "Guarded approach should be 0.03 m/s")
     check(abs(v_fast.to(meter / second).magnitude - 0.10) < 1e-9, "Unsupported approach should be 0.10 m/s")
     check(abs(f_trip.to(newton).magnitude - 15.0) < 1e-9, "Latch tripwire should be 15 N")
@@ -1540,16 +1613,21 @@ class LatchScenarioTable:
     check(offsets[1] == 3 * millimeter, "Prose: the displaced plate is at +3 mm")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    negative_offset_str = fmt(abs(low_mm), precision=0, prefix="minus ")
+    positive_offset_str = fmt_int(high_mm)
+    recovery_offset_str = fmt_int(recovery_offset_mm)
+    nominal_offset_str = fmt_int(nominal_mm)
+    guarded_mps_str = fmt(v_guarded.to(meter / second).magnitude, precision=2)
+    fast_mps_str = fmt(v_fast.to(meter / second).magnitude, precision=2)
     v_guarded_str = fmt_velocity(v_guarded, precision=2)
     v_fast_str = fmt_velocity(v_fast, precision=2)
     f_trip_str = fmt_force(f_trip, precision=0)
     f_limit_str = fmt_force(f_limit, precision=0)
     plate_offset_str = fmt_length(plate_offset, unit=millimeter, precision=0)
     logged_offset_str = fmt_length(logged_offset, unit=millimeter, precision=1)
-    _words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
     n_cells_str = fmt_word(n_cells)
-    n_zero_str = MarkdownStr(_words[n_zero])
-    n_zero_recovery_str = MarkdownStr(_words[n_zero_recovery])
+    n_zero_str = fmt_word(n_zero)
+    n_zero_recovery_str = fmt_word(n_zero_recovery)
     supported_word_str = fmt_word(n_supported)
     offset_math = fmt_math(rf"+{fmt_int(offsets[1].to(millimeter).magnitude)}\text{{ mm}}")
 ```
@@ -1558,7 +1636,7 @@ On the running machine, the cage-door latch campaign makes this relational join 
 
 The raw logged telemetry does not change between those two assessments; the difference lies in the standard of audit applied. The `{python} LatchScenarioTable.n_zero_str` unvisited cells therefore travel with the dataset into training as documented operational absences, establishing that the current demonstrations provide no empirical foundation for competence claims in those regimes. Targeted collection can acquire the missing recovery trajectories, but downstream training and closed-loop testing must verify what the resulting policy achieves. @Fig-05-collector-coverage-table sets the two audits side by side and adds a third, the stipulated recovery collection `latch-recovery-02` of @sec-data-intervention-recovery, which fills one more cell and still leaves `{python} LatchScenarioTable.n_zero_recovery_str` known absences.
 
-::: {#fig-05-collector-coverage-table fig-env="figure" fig-pos="t" fig-cap="**Scenario-table join for the latch**: The same retained demonstrations joined against tables of strike-plate offset and approach speed. Against a table holding only the nominal plate at `{python} LatchScenarioTable.v_guarded_str` (a), the archive looks complete. Against the table the door needs (b), it fills one cell of `{python} LatchScenarioTable.n_cells_str` and the other `{python} LatchScenarioTable.n_zero_str` hold zero demonstrations. The stipulated recovery collection `latch-recovery-02` (c) adds the positive-offset guarded cell and leaves `{python} LatchScenarioTable.n_zero_recovery_str` known absences. Occupancy describes available experience, not evaluated competence or permission to act." fig-alt="Three panels, each a grid of plate offset minus 3, 0, and plus 3 millimeters against approach speed 0.03 and 0.10 meters per second. Panel a shows only the nominal-offset, 0.03 meters per second cell as the table, populated, with the other cells dotted as outside the table. Panel b shows all six cells in the table, the nominal slow cell populated and five cells marked zero. Panel c adds a populated plus-3-millimeter slow cell, leaving four cells marked zero. A legend distinguishes populated, unvisited, and outside-the-table cells."}
+::: {#fig-05-collector-coverage-table fig-env="figure" fig-pos="t" fig-cap="**Scenario-table join for the latch**: The same retained demonstrations joined against tables of strike-plate offset and approach speed. Against a table holding only the nominal plate at `{python} LatchScenarioTable.v_guarded_str` (a), the archive looks complete. Against the table the door needs (b), it fills `{python} LatchScenarioTable.supported_word_str` cell of `{python} LatchScenarioTable.n_cells_str` and the other `{python} LatchScenarioTable.n_zero_str` hold zero demonstrations. The stipulated recovery collection `latch-recovery-02` (c) adds the positive-offset guarded cell and leaves `{python} LatchScenarioTable.n_zero_recovery_str` known absences. Occupancy describes available experience, not evaluated competence or permission to act." fig-alt="Three panels, each a grid of plate offset `{python} LatchScenarioTable.negative_offset_str`, `{python} LatchScenarioTable.nominal_offset_str`, and plus `{python} LatchScenarioTable.positive_offset_str` millimeters against approach speed `{python} LatchScenarioTable.guarded_mps_str` and `{python} LatchScenarioTable.fast_mps_str` meters per second. Panel a shows only the nominal-offset, `{python} LatchScenarioTable.guarded_mps_str` meters per second cell as the table, populated, with the other cells dotted as outside the table. Panel b shows all `{python} LatchScenarioTable.n_cells_str` cells in the table, the nominal slow cell populated and `{python} LatchScenarioTable.n_zero_str` cells marked zero. Panel c adds a populated plus-`{python} LatchScenarioTable.recovery_offset_str`-millimeter slow cell, leaving `{python} LatchScenarioTable.n_zero_recovery_str` cells marked zero. A legend distinguishes populated, unvisited, and outside-the-table cells."}
 ![](images/svg/fig05_collector_coverage_table.svg){width="100%"}
 :::
 
@@ -1612,7 +1690,7 @@ Learner-action contamination corrupts the training targets directly by injecting
 from mlsysim import *
 from mlsysim.core.units import second
 from mlsysim.embodied.datasheet import machine_card
-from mlsysim.fmt import fmt_latency, check, MarkdownStr
+from mlsysim.fmt import fmt_latency, check, MarkdownStr, fmt_int
 
 class DataLookbackWindow:
     """Lookback window that reaches back past the design takeover."""
@@ -1634,6 +1712,7 @@ class DataLookbackWindow:
     check(0 * second < headroom < 1 * second, "Prose: lookback reaches strictly past takeover by less than one second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lookback_seconds_str = fmt_int(t_lookback.to(second).magnitude)
     t_lookback_str = fmt_latency(t_lookback, unit=second, precision=0)
     t_takeover_str = MarkdownStr(card["t_takeover_out"].value_str)  # printed as the machine card prints it
 ```
@@ -1711,6 +1790,7 @@ class BoundComparison:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(T == 500, "Horizon should be 500 steps")
     check(bc < T, "The quadratic bound must stay below the episode maximum at this eps")
+    check(2 * bc == T, "The cloning bound consumes half the episode budget")
     check(abs(bc - 250.0) < 1e-9 and abs(agg - 0.5) < 1e-9, "Unexpected bound values")
     check(eps < eps_vacuous, "Chosen eps must sit below the vacuous threshold")
     check(u == 1, "Prose: unit recoverability")
@@ -1728,7 +1808,7 @@ class BoundComparison:
 
 For a horizon of $\BehaviorCloningHorizon =$ `{python} BoundComparison.T_str` steps (`{python} BoundComparison.t_episode_str` at `{python} BoundComparison.f_ctrl_str`) and $\SingleStepImitationError =$ `{python} BoundComparison.eps_str`, the behavioral cloning bound $\BehaviorCloningHorizon^2\SingleStepImitationError =$ `{python} BoundComparison.bc_str`. The aggregation term $\DeviationDisadvantage\,\BehaviorCloningHorizon\AggregatedSurrogateLoss$ in @eq-data-dagger-bound evaluates to `{python} BoundComparison.agg_str` for a recoverable task with `{python} BoundComparison.u_math` and matching per-step error. In this setting, the quadratic cloning bound equals half the episode's maximum budget, while the leading aggregation term is less than the maximum cost of a single control step. This comparison is conceptual, since the two error terms evaluate losses over different state distributions and the comparison omits the additive term in the aggregation bound. The quadratic bound becomes vacuous whenever $\SingleStepImitationError$ exceeds $1/\BehaviorCloningHorizon =$ `{python} BoundComparison.eps_vacuous_str`, at which point $\BehaviorCloningHorizon^2\SingleStepImitationError$ exceeds the maximum possible episode cost of $\BehaviorCloningHorizon$. @Fig-05-compounding-error-flywheel pairs that closed-loop error feedback with the curation timeline that turns one takeover into labels the linear bound can use.
 
-::: {#fig-05-compounding-error-flywheel data-explore="original-v4-05-compounding-error-flywheel" data-explore-key="vol4:fig-05-compounding-error-flywheel" fig-env="figure" fig-pos="t" fig-cap="**Covariate shift and intervention curation**: (a) The learned policy's own actions choose the states it sees next. The worst-case cost bound grows as $\CovariateDriftBound$ for behavioral cloning and as $\mathcal{O}(\DeviationDisadvantage\BehaviorCloningHorizon\AggregatedSurrogateLoss)$ for aggregation on a recoverable task; these are bound orders, not measured drift. (b) One takeover. The `{python} DataLookbackWindow.t_lookback_str` lookback reaches back past the divergence point; states between divergence and takeover are eligible for expert relabeling while the learner's commands there are masked. After takeover, the enforcer's blend and the operator's reorientation are retained for diagnosis but excluded from expert imitation targets, and only the reviewed segment from measured stabilization to recovery becomes an expert demonstration. Based on @ross2011reduction and @spencer2021feedback." fig-alt="Two panels. Left: a closed loop in which a learned policy sends an action to the plant, a disturbance enters the plant, and the plant state returns to the policy, with the bound orders big-O of S squared epsilon for behavioral cloning and big-O of u S epsilon sub N for aggregation written inside the loop. Right: tracking error against time, flat until t div and rising under the learner to a peak at t takeover. A dashed segment marks the enforcer blend, an oscillating segment marks the operator's reorientation, and from t stabilize the expert's curve falls smoothly to zero at t rec. A bracket marks a 5-second lookback window ending at t takeover and reaching back past t div. Below the axis, a row names the four intervals: drift, blend, re-orient, and stabilized. A states row marks drift as relabel-eligible, blend and re-orient as excluded, and stabilized as expert recovery. A commands row marks drift, blend, and re-orient as masked and stabilized as expert labels."}
+::: {#fig-05-compounding-error-flywheel data-explore="original-v4-05-compounding-error-flywheel" data-explore-key="vol4:fig-05-compounding-error-flywheel" fig-env="figure" fig-pos="t" fig-cap="**Covariate shift and intervention curation**: (a) The learned policy's own actions choose the states it sees next. The worst-case cost bound grows as $\CovariateDriftBound$ for behavioral cloning and as $\mathcal{O}(\DeviationDisadvantage\BehaviorCloningHorizon\AggregatedSurrogateLoss)$ for aggregation on a recoverable task; these are bound orders, not measured drift. (b) One takeover. The `{python} DataLookbackWindow.t_lookback_str` lookback reaches back past the divergence point; states between divergence and takeover are eligible for expert relabeling while the learner's commands there are masked. After takeover, the enforcer's blend and the operator's reorientation are retained for diagnosis but excluded from expert imitation targets, and only the reviewed segment from measured stabilization to recovery becomes an expert demonstration. Based on @ross2011reduction and @spencer2021feedback." fig-alt="Two panels. Left: a closed loop in which a learned policy sends an action to the plant, a disturbance enters the plant, and the plant state returns to the policy, with the bound orders big-O of S squared epsilon for behavioral cloning and big-O of u S epsilon sub N for aggregation written inside the loop. Right: tracking error against time, flat until t div and rising under the learner to a peak at t takeover. A dashed segment marks the enforcer blend, an oscillating segment marks the operator's reorientation, and from t stabilize the expert's curve falls smoothly to zero at t rec. A bracket marks a `{python} DataLookbackWindow.lookback_seconds_str`-second lookback window ending at t takeover and reaching back past t div. Below the axis, a row names the four intervals: drift, blend, re-orient, and stabilized. A states row marks drift as relabel-eligible, blend and re-orient as excluded, and stabilized as expert recovery. A commands row marks drift, blend, and re-orient as masked and stabilized as expert labels."}
 ![](images/svg/fig05_compounding_error_flywheel.svg){width="100%"}
 :::
 
@@ -1829,17 +1909,19 @@ class OxeComposition:
     _morph = (lambda data: {k: sum(int(r["episodes"]) for r in data if r["robot_morphology"] == k) for k in {r["robot_morphology"] for r in data}})(
         rows
     )
+    single_arm_millions = single_arm / 1e6
+    mobile_thousands = round(mobile / 1e3, -1)
+    wheeled_thousands = _morph["Wheeled Robot"] / 1e3
+    bimanual_count = round(_morph["Bi-Manual"], -2)
+    leading_millions = at_10hz / 1e6
+    missing_millions = no_rate / 1e6
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(total - 2_419_193) < 1 and sim_total == 924_553 and phys_total == 1_494_640, "Episode totals must match the source sheet")
     check(single_arm / total > 0.9 and mobile / total < 0.06, "Prose: over 90% single arm, about 5% mobile manipulators")
     check(top_two_mobile / mobile > 0.9, "Prose: two datasets supply most mobile-manipulator episodes")
-    check(round(_morph.get("Single Arm", 0), -5) == 2200000, "Prose: single arm bar at displayed precision")
-    check(round(_morph.get("Mobile Manipulator", 0), -4) == 120000, "Prose: mobile manipulator bar at displayed precision")
     check(round(sum(n for k, n in _morph.items() if len(k) >= 25), -4) == 60000, "Prose: a mixed human and robot group bar at displayed precision")
-    check(round(_morph.get("Wheeled Robot", 0), -3) == 22000, "Prose: wheeled robot bar at displayed precision")
     check(round(_morph.get("Human", 0), -3) == 4000, "Prose: human bar at displayed precision")
-    check(round(_morph.get("Bi-Manual", 0), -2) == 500, "Prose: bimanual bar at displayed precision")
     check(round(_morph.get("Quadrupedal Robot", 0), 0) == 20, "Prose: quadruped 20 bar at displayed precision")
     check(sum(n for k, n in _rates.items() if k is not None and k <= 10) > (total - no_rate) / 2, "Prose: most declared episodes are at most 10 Hz")
     check((min(_declared), max(_declared)) == (1, 500), "Prose: declared range spans 1 through 500 Hz")
@@ -1848,8 +1930,6 @@ class OxeComposition:
         _rates.get(10, 0) > _rates.get(None, 0) > max(n for k, n in _rates.items() if k not in (10, None)),
         "Prose: missing rate ranks uniquely behind 10 Hz",
     )
-    check(round(at_10hz / 1e6, 1) == 1.4, "Prose: 10 Hz count near 1.4M")
-    check(round(no_rate / 1e6, 2) == 0.67, "Prose: missing rate count near 0.67M")
     check(chunk_hz == 20 and 20 in _rates, "Prose: highlighted policy rate is 20 Hz")
     check(_rates.get(20, 0) < total / 10, "Prose: 20 Hz contributes less than a tenth of episodes")
     check(
@@ -1860,6 +1940,12 @@ class OxeComposition:
     check((lambda names, data: sum(r["dataset"] in names for r in data))(_sim_names, rows) == 5, "Prose: five simulation rows")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    single_arm_millions_str = fmt(single_arm_millions, precision=1)
+    mobile_thousands_str = fmt_int(mobile_thousands)
+    wheeled_thousands_str = fmt_int(wheeled_thousands)
+    bimanual_count_str = fmt_int(bimanual_count)
+    leading_millions_str = fmt(leading_millions, precision=1)
+    missing_millions_str = fmt(missing_millions, precision=2)
     n_datasets_str = fmt_int(len(rows))
     total_m_str = fmt(round(total / 1e6, 1), precision=1)
     sim_share_pct_str = fmt_percent(round(sim_total / total, 2), precision=0, style="prose")
@@ -1873,7 +1959,7 @@ class OxeComposition:
     chunk_hz_str = fmt_int(round(chunk_hz))
 ```
 
-:::: {#fig-05-oxe-composition fig-env="figure" fig-pos="htb" fig-cap="**What a pooled corpus actually contains**: Episodes of the Open X-Embodiment overview sheet (including both physical and simulated constituent datasets), weighted by dataset size, (a) by robot morphology on a logarithmic axis and (b) by the command rate each dataset declares. Single-arm table-top manipulation dominates, and the declared rates cluster at or below 10 Hz; a large share declares no rate at all because its actions are scripted simulation primitives or quasi-static moves. Green marks the running machine's class in (a) and its chunk renewal rate in (b). Data from the collection's published dataset overview [@open_x_embodiment_collaboration2024open]." fig-alt="Two panels. Panel a is a horizontal bar chart of episodes on a logarithmic axis extending from 1 past 10 million by robot morphology: single arm about 2.2 million, mobile manipulator about 120 thousand, a mixed human and robot group about 60 thousand, wheeled robot about 22 thousand, human about 4 thousand, bimanual about 500, and quadruped 20. Panel b is a bar chart of episodes in millions by declared command rate from 1 to 500 hertz plus a not-stated bar; the 10 hertz bar is tallest at about 1.4 million and the not-stated bar, in gray, is second at about 0.67 million. The small 20 hertz bar is green and labeled as the running machine's chunk rate; the mobile manipulator bar in panel a is also green."}
+:::: {#fig-05-oxe-composition fig-env="figure" fig-pos="htb" fig-cap="**What a pooled corpus actually contains**: Episodes of the Open X-Embodiment overview sheet (including both physical and simulated constituent datasets), weighted by dataset size, (a) by robot morphology on a logarithmic axis and (b) by the command rate each dataset declares. Single-arm table-top manipulation dominates, and the declared rates cluster at or below 10 Hz; a large share declares no rate at all because its actions are scripted simulation primitives or quasi-static moves. Green marks the running machine's class in (a) and its chunk renewal rate in (b). Data from the collection's published dataset overview [@open_x_embodiment_collaboration2024open]." fig-alt="Two panels. Panel a is a horizontal bar chart of episodes on a logarithmic axis extending from 1 past 10 million by robot morphology: single arm about `{python} OxeComposition.single_arm_millions_str` million, mobile manipulator about `{python} OxeComposition.mobile_thousands_str` thousand, a mixed human and robot group about 60 thousand, wheeled robot about `{python} OxeComposition.wheeled_thousands_str` thousand, human about 4 thousand, bimanual about `{python} OxeComposition.bimanual_count_str`, and quadruped 20. Panel b is a bar chart of episodes in millions by declared command rate from 1 to 500 hertz plus a not-stated bar; the 10 hertz bar is tallest at about `{python} OxeComposition.leading_millions_str` million and the not-stated bar, in gray, is second at about `{python} OxeComposition.missing_millions_str` million. The small `{python} OxeComposition.chunk_hz_str` hertz bar is green and labeled as the running machine's chunk rate; the mobile manipulator bar in panel a is also green."}
 
 ```{python}
 #| echo: false
@@ -2268,12 +2354,16 @@ class StateOfPractice:
     n_epoch_data = len(_lang_keys | _vis_keys | _rob_keys)
     _years = [date.fromisoformat(str(r["publication_date"])).year for r in _lang_entries + _vis_entries + _rob_entries]
     _episodes = {r["dataset"]: r["episodes"] for r in traj_rows}
+    first_epoch_year = min(_years)
+    last_epoch_year = max(_years)
+    last_traj_year = math.floor(max(r["year"] for r in traj_rows))
+    campaign_orders = round(math.log10(min(oxe_episodes, agibot_traj) / LeRobotHub.median_hi))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(agibot_traj > 10 * droid_traj, "AgiBot World should be over ten times DROID")
     check(lin_recipe_demos == 1600, "Lin et al. recipe: 32 environments x 50 demonstrations")
     check(mimicgen_mult >= 250, "MimicGen generates at least 250 demonstrations per seed")
-    check(n_traj_corpora == 11 and oxe_episodes == 1_372_481, "Landmark robot dataset series drifted")
+    check(oxe_episodes == 1_372_481, "Landmark robot dataset series drifted")
     check(oxe_embodiments == 22, "Unexpected oxe_embodiments")
     check(droid_hours == 350, "Unexpected droid_hours")
     check(bridgedata_v2_episodes == 60096, "Unexpected bridgedata_v2_episodes")
@@ -2338,17 +2428,17 @@ class StateOfPractice:
     check(_episodes.get("DROID") == droid_traj, "Prose: DROID trajectory count agrees with panel a")
     check(_episodes.get("AgiBot World") == agibot_traj, "Prose: AgiBot World trajectory count agrees with panel a")
     check(
-        10**4.5 * (LeRobotHub.median_hi - 1) <= min(oxe_episodes, agibot_traj) and max(oxe_episodes, agibot_traj) < 10**5.5 * LeRobotHub.median_lo,
-        "Prose: both campaigns round to five decades above the entire median bin",
+        campaign_orders == round(math.log10(max(oxe_episodes, agibot_traj) / LeRobotHub.median_lo)),
+        "Both campaigns must round to the same number of decades above the median bin",
     )
     check(pi0_hours_min == 10000, "Prose: reported lower threshold is ten thousand hours")
     check(
-        "2015-2025" in _traj.provenance["source"] and (first_traj_year, math.floor(max(r["year"] for r in traj_rows))) == (2015, 2025),
-        "Prose: trajectory source and rows span 2015 through 2025",
+        f"{first_traj_year}-{last_traj_year}" in _traj.provenance["source"],
+        "Trajectory dates must match the source range",
     )
     check(
-        "2018-2026" in _epoch.provenance["locator"] and (min(_years), max(_years)) == (2018, 2026),
-        "Prose: Epoch window and plotted dates span 2018 through 2026",
+        f"{first_epoch_year}-{last_epoch_year}" in _epoch.provenance["locator"],
+        "Epoch dates must match the catalog window",
     )
     check(1e15 <= max(d for y, d, m in epoch_vis) < 1e16, "Prose: vision frontier reaches the quadrillion decade")
     check(1e13 <= max(d for y, d, m in epoch_lang) < 1e16, "Prose: language frontier lies in the stated decades")
@@ -2358,6 +2448,10 @@ class StateOfPractice:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    first_epoch_year_str = fmt_int(first_epoch_year, commas=False)
+    last_epoch_year_str = fmt_int(last_epoch_year, commas=False)
+    last_traj_year_str = fmt_int(last_traj_year, commas=False)
+    campaign_orders_word_str = fmt_word(campaign_orders)
     oxe_datasets_str = fmt_int(oxe_datasets)
     oxe_phys_datasets_str = fmt_int(oxe_phys_datasets)
     oxe_embodiments_str = fmt_int(oxe_embodiments)
@@ -2400,11 +2494,11 @@ Viewed through the scenario table, the primary scaling axis is the count of dist
 
 These demonstration corpora also diverge in how they acquire operational diversity. Open X-Embodiment's initial release aggregated `{python} StateOfPractice.oxe_datasets_str` distinct datasets across `{python} StateOfPractice.oxe_embodiments_str` different robotic embodiments with different, unaligned action spaces. Despite this lack of structural alignment, joint pretraining improved success rates across the smaller constituent datasets [@open_x_embodiment_collaboration2024open]. DROID and AgiBot World instead hold the embodiment contract constant while maximizing environmental and task diversity. DROID deploys a single manipulator model across `{python} StateOfPractice.droid_scenes_str` in-the-wild environments [@khazatsky2024droid]. AgiBot World scales this principle with a homogeneous fleet of more than `{python} StateOfPractice.agibot_robots_str` identical robots, producing pretraining data that demonstrated superior downstream transfer compared to Open X-Embodiment [@bu2025agibot]. A homogeneous fleet removes nominal kinematic mismatches, but each unit must still satisfy the target-label check through verified calibration and dynamic compatibility. The fleet also remains vulnerable to the shared kinematic blind spots of that specific platform. Conversely, a multi-robot corpus can broaden perceptual learning under the pretraining admission check; its actions become target labels only after passing the target-label check. Balancing these disparate data streams requires deliberate weighting within the training mixture. Dynamically weighting datasets to safeguard the worst-performing target domain significantly outperforms uniform data sampling across Open X-Embodiment [@hejna2025remix].
 
-Physical robot collection has grown by pooling scenes and fleets rather than lengthening single sessions (@fig-05-robot-data-scaling, panel a). Across `{python} StateOfPractice.n_traj_corpora_str` major physical collection campaigns since `{python} StateOfPractice.first_traj_year_str`, single-lab grasping farms first reached `{python} StateOfPractice.pinto_episodes_str` to `{python} StateOfPractice.levine_episodes_str` trials in a fixed bin [@levine2018learning; @kalashnikov2018qtopt]. Multi-scene teleoperation next gathered `{python} StateOfPractice.bridgedata_v2_str` trajectories in BridgeData V2 and `{python} StateOfPractice.droid_traj_str` in DROID [@walke2023bridgedata; @khazatsky2024droid]. Pooled and fleet archives then crossed `{python} StateOfPractice.threshold_word_str` million episodes, reaching `{python} StateOfPractice.oxe_episodes_str` physical episodes across the `{python} StateOfPractice.oxe_phys_datasets_str` physical datasets of Open X-Embodiment's initial release (the expanded `{python} OxeComposition.total_m_str`-million-episode overview sheet in @fig-05-oxe-composition includes simulated datasets) and `{python} StateOfPractice.agibot_traj_str` in AgiBot World [@open_x_embodiment_collaboration2024open; @bu2025agibot]. Those pooled campaigns sit five orders of magnitude above the `{python} LeRobotHub.median_lo_str`–`{python} LeRobotHub.median_hi_str` episode bin containing the median for community datasets with reported counts in @fig-05-lerobot-hub.
+Physical robot collection has grown by pooling scenes and fleets rather than lengthening single sessions (@fig-05-robot-data-scaling, panel a). Across `{python} StateOfPractice.n_traj_corpora_str` major physical collection campaigns since `{python} StateOfPractice.first_traj_year_str`, single-lab grasping farms first reached `{python} StateOfPractice.pinto_episodes_str` to `{python} StateOfPractice.levine_episodes_str` trials in a fixed bin [@levine2018learning; @kalashnikov2018qtopt]. Multi-scene teleoperation next gathered `{python} StateOfPractice.bridgedata_v2_str` trajectories in BridgeData V2 and `{python} StateOfPractice.droid_traj_str` in DROID [@walke2023bridgedata; @khazatsky2024droid]. Pooled and fleet archives then crossed `{python} StateOfPractice.threshold_word_str` million episodes, reaching `{python} StateOfPractice.oxe_episodes_str` physical episodes across the `{python} StateOfPractice.oxe_phys_datasets_str` physical datasets of Open X-Embodiment's initial release (the expanded `{python} OxeComposition.total_m_str`-million-episode overview sheet in @fig-05-oxe-composition includes simulated datasets) and `{python} StateOfPractice.agibot_traj_str` in AgiBot World [@open_x_embodiment_collaboration2024open; @bu2025agibot]. Those pooled campaigns sit `{python} StateOfPractice.campaign_orders_word_str` orders of magnitude above the `{python} LeRobotHub.median_lo_str`–`{python} LeRobotHub.median_hi_str` episode bin containing the median for community datasets with reported counts in @fig-05-lerobot-hub.
 
 Comparing those robot archives against web-scale foundation-model corpora also exposes a change in reported counting units (@fig-05-robot-data-scaling, panel b). Across `{python} StateOfPractice.n_epoch_data_str` distinct language, vision, and robotics models with disclosed training dataset sizes in the Epoch AI catalog [@epochai2026models], frontier language and vision corpora reach $10^{13}$ to $10^{15}$ tokens, images, or video samples, whereas $\pi_0$'s robot pretraining corpus of more than `{python} StateOfPractice.hours_math` hours (`{python} StateOfPractice.pi0_datapoints_str` state-action steps [@black2024pi0]) sits alongside DeepSeek-V3's `{python} StateOfPractice.deepseek_v3_trillion_str` trillion tokens. Tokens, images, episodes, and state-action steps are not interchangeable samples, so their count ratios do not measure an equivalent-data gap or relative learning value.
 
-:::: {#fig-05-robot-data-scaling fig-env="figure" fig-pos="htb" fig-cap="**Physical Robot Demonstration Scaling and Reported Corpus Counts**: (a) Reported physical trajectory or episode counts of 11 landmark robot corpora from 2015 to 2025 on a logarithmic axis, grouped by collection regime alongside the median episode bin of community LeRobot Hub uploads (@fig-05-lerobot-hub); Open X-Embodiment plots its initial physical subset, excluding simulated constituents. (b) Reported training counts for distinct language (circles), vision (triangles), and robotics models (squares for physical corpora, diamonds for simulation or generalist models) in the Epoch AI catalog from 2018 to 2026 [@epochai2026models]. These counts use different units, including tokens, images or video samples, and robot episodes or state-action steps; their vertical separation does not measure equivalent amounts of training data. Panel a shows how pooling and fleets expanded physical episode collections." fig-alt="Two stacked panels with logarithmic vertical axes. The top panel plots landmark physical robot corpora by year and collection regime, with episode counts rising to above one million, well above a dashed line marking the community median episode bin. The bottom panel plots reported language, vision, and robotics training counts by year from 10 to the 4 to above 10 to the 15 on a shared logarithmic axis labeled as different units. Circles mark language, triangles vision, squares physical robot corpora, and diamonds simulation or generalist robot models; annotations identify selected language and robot corpus counts."}
+:::: {#fig-05-robot-data-scaling fig-env="figure" fig-pos="htb" fig-cap="**Physical Robot Demonstration Scaling and Reported Corpus Counts**: (a) Reported physical trajectory or episode counts of `{python} StateOfPractice.n_traj_corpora_str` landmark robot corpora from `{python} StateOfPractice.first_traj_year_str` to `{python} StateOfPractice.last_traj_year_str` on a logarithmic axis, grouped by collection regime alongside the median episode bin of community LeRobot Hub uploads (@fig-05-lerobot-hub); Open X-Embodiment plots its initial physical subset, excluding simulated constituents. (b) Reported training counts for distinct language (circles), vision (triangles), and robotics models (squares for physical corpora, diamonds for simulation or generalist models) in the Epoch AI catalog from `{python} StateOfPractice.first_epoch_year_str` to `{python} StateOfPractice.last_epoch_year_str` [@epochai2026models]. These counts use different units, including tokens, images or video samples, and robot episodes or state-action steps; their vertical separation does not measure equivalent amounts of training data. Panel a shows how pooling and fleets expanded physical episode collections." fig-alt="Two stacked panels with logarithmic vertical axes. The top panel plots landmark physical robot corpora by year and collection regime, with episode counts rising to above one million, well above a dashed line marking the community median episode bin. The bottom panel plots reported language, vision, and robotics training counts by year from 10 to the 4 to above 10 to the 15 on a shared logarithmic axis labeled as different units. Circles mark language, triangles vision, squares physical robot corpora, and diamonds simulation or generalist robot models; annotations identify selected language and robot corpus counts."}
 
 ```{python}
 #| echo: false

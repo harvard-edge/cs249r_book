@@ -120,6 +120,10 @@ def numbers() -> dict:
     ridge = peak * 1e12 / (bw * 1e9)
     near(ridge, er.ridge.magnitude, 1e-9)
     near(2 / b, er.intensity.magnitude, 1e-12)
+    filtered_log = math.log10(es.filtered_vectors)
+    full_log = math.log10(es.vectors)
+    n.update(filtlog=f"{filtered_log:g}", scanlog=f"{full_log:g}",
+             filtx=f"{30 + 40 * (filtered_log - 3):g}", scanx=f"{30 + 40 * (full_log - 3):g}")
     n.update(scanvec=ints(es.vectors), scandim=ints(es.dimension), scanb=f"{b:g}", hostbw=f"{bw:g}",
              vecbytes=ints(per_vec), scangb=fx(scan_gb, 2), scanfloor=fx(floor_ms, 1),
              filtvec=ints(es.filtered_vectors), filtfloor=fx(filt_ms, 2), scanbudget=f"{budget_ms:g}",

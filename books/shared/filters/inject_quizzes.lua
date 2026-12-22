@@ -13,6 +13,11 @@
 -- next `##`, at an H1, or at the chapter's `::: {.quiz-end}` marker, which is
 -- dropped from the output.
 --
+-- Quiz text may refer to a chapter value as `{python} Class.value_str`. The
+-- chapter's last cell resolves those (binder/tools/quizzes.py) and leaves the
+-- finished JSON in a `.quiz-data` div, which this filter reads in place of the
+-- file and drops from the page.
+--
 -- The filter reads question_type, question, choices, answer, and
 -- learning_objective. Other fields in the JSON (prerequisites, metadata) are
 -- for tooling and never reach the page.
@@ -22,6 +27,23 @@ local utils = pandoc.utils
 
 -- section_id ("#sec-...") -> list of questions, from the chapter's quiz file
 local quiz_sections = {}
+local quiz_path = nil
+local has_references = false   -- the file on disk still holds `{python}` text
+
+local function load_quiz_json(content, path)
+  local ok, data = pcall(json.decode, content)
+  if not ok or type(data) ~= "table" or type(data.sections) ~= "table" then
+    io.stderr:write("❌ [QUIZ] Failed to parse JSON from file: " .. path .. "\n")
+    return
+  end
+  quiz_sections = {}
+  for _, s in ipairs(data.sections) do
+    local qd = s.quiz_data
+    if qd and qd.quiz_needed and qd.questions then
+      quiz_sections[s.section_id] = qd.questions
+    end
+  end
+end
 
 local function load_quiz_file(path)
   local f, err = io.open(path, "r")
@@ -32,17 +54,9 @@ local function load_quiz_file(path)
   local content = f:read("*all")
   f:close()
 
-  local ok, data = pcall(json.decode, content)
-  if not ok or type(data) ~= "table" or type(data.sections) ~= "table" then
-    io.stderr:write("❌ [QUIZ] Failed to parse JSON from file: " .. path .. "\n")
-    return
-  end
-  for _, s in ipairs(data.sections) do
-    local qd = s.quiz_data
-    if qd and qd.quiz_needed and qd.questions then
-      quiz_sections[s.section_id] = qd.questions
-    end
-  end
+  quiz_path = path
+  has_references = content:find("{python}", 1, true) ~= nil
+  load_quiz_json(content, path)
 end
 
 -- Parse each field in isolation. List markers and emphasis inside a prompt
@@ -81,7 +95,9 @@ local function quiz_item(q)
   local blocks = question_blocks(q)
   blocks:insert(pandoc.RawBlock("html",
     '<details class="quiz-reveal"><summary>Answer</summary><div class="quiz-reveal-body">'))
-  blocks:extend(markdown(q.answer))
+  -- An answer such as "16. Scores grow ..." opens with its value, not a list marker.
+  local answer = (q.answer or ""):gsub("^(%d+)([.)])(%s)", "%1\\%2%3")
+  blocks:extend(markdown(answer))
   if q.learning_objective then
     blocks:extend(markdown("*Learning Objective*: " .. q.learning_objective))
   end
@@ -113,7 +129,26 @@ local function handle_meta(meta)
   return meta
 end
 
+-- Take the resolved quiz out of the document, if the chapter emitted one.
+local function take_quiz_data(doc)
+  local resolved = nil
+  doc = doc:walk({
+    Div = function(div)
+      if not div.classes:includes("quiz-data") then return nil end
+      div:walk({ CodeBlock = function(code) resolved = code.text end })
+      return {}
+    end
+  })
+  if resolved then
+    load_quiz_json(resolved, quiz_path or "quiz-data")
+  elseif has_references then
+    error("[QUIZ] " .. quiz_path .. " refers to chapter values, but the chapter has no emit_quiz cell")
+  end
+  return doc
+end
+
 local function insert_quizzes(doc)
+  doc = take_quiz_data(doc)
   if not next(quiz_sections) then return doc end
 
   local out = {}

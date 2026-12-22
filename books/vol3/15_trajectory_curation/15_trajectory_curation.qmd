@@ -450,12 +450,6 @@ This function forms an S-shaped selection curve whose steep region sits near $(1
 
 [^fn-lsh-origin-curation]: **Locality-Sensitive Hashing**: A hashing scheme in which the collision probability increases with item similarity, built for sublinear approximate nearest-neighbor search in high dimensions [@indyk1998approximate]. Banding MinHash signatures adapts LSH to Jaccard similarity. Engineers choose $\SignatureBandCount$ and $\LshRowsPerBand$ to match candidate volume to downstream review capacity, since large collision buckets can still make pair-review work grow rapidly with corpus size. \index{Locality-sensitive hashing!origin}
 
-::: {.column-margin}
-![](images/svg/vol3_trajectory_curation_margin_002.svg){width="100%" fig-alt="S-shaped curve of candidate probability against Jaccard similarity from zero to one for 32 bands of 4 rows. The curve stays near zero below 0.2, rises steeply between 0.3 and 0.6, and reaches nearly one by 0.8. Dots mark 87 percent at 0.5 and nearly 100 percent at 0.8."}
-
-*Banding transforms candidate retrieval into an S-shaped probability curve governed by the number of bands and rows.*
-:::
-
 ```{python}
 #| echo: false
 #| label: lego-14-split-screening-budget
@@ -490,15 +484,20 @@ class SplitScreeningBudget:
         scenario.candidate_probability(similarities[1]),
     )
 
+    lower_candidate_rounded = round(candidate_probabilities[0], 2)
+    higher_candidate_rounded = round(candidate_probabilities[1], 2)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Design consistency and numerical scales.
     check(bands * rows == k, "Complete band partition")
     check(abs(max_standard_error - 0.0441941738) < 1e-9, "Ideal maximum standard error")
     check(signature_bytes.to(byte).magnitude == 512, "Raw bytes per signature")
     check(abs(matrix_bytes.to(MB).magnitude - 51.2) < 1e-9, "Decimal raw matrix size")
+    # vol3_trajectory_curation_margin_002.svg draws the band geometry and both candidate probes.
+    check((bands, rows) == (32, 4), "Band and row labels match the curve")
+    check(similarities[0] == 0.5, "Lower probe lies at the midpoint")
     check(0.873 < candidate_probabilities[0] < 0.874, "Candidate probability at J=0.5")
     check(candidate_probabilities[1] > 0.9999999, "Candidate probability at J=0.8")
-    check(round(similarities[1], 1) == 0.8, "Prose: Upper plotted probe must remain at J = 0.8")
+    check(round(similarities[1], 1) == 0.8, "Upper plotted probe must remain at J = 0.8")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All exports are consumed below.
@@ -511,7 +510,15 @@ class SplitScreeningBudget:
     bands_str, rows_str = fmt_int(bands), fmt_int(rows)
     lower_j_str, higher_j_str = [fmt(j, precision=1) for j in similarities]
     candidate_pct_str = fmt_percent(candidate_probabilities[0], precision=1, style="prose")
+    lower_candidate_whole_pct_str = fmt_percent(lower_candidate_rounded, precision=0, style="prose")
+    higher_candidate_whole_pct_str = fmt_percent(higher_candidate_rounded, precision=0, style="prose")
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_trajectory_curation_margin_002.svg){width="100%" fig-alt="S-shaped curve of candidate probability against Jaccard similarity from zero to one for `{python} SplitScreeningBudget.bands_str` bands of `{python} SplitScreeningBudget.rows_str` rows. The curve stays near zero below 0.2, rises steeply between 0.3 and 0.6, and reaches nearly one by `{python} SplitScreeningBudget.higher_j_str`. Dots mark `{python} SplitScreeningBudget.lower_candidate_whole_pct_str` at `{python} SplitScreeningBudget.lower_j_str` and nearly `{python} SplitScreeningBudget.higher_candidate_whole_pct_str` at `{python} SplitScreeningBudget.higher_j_str`."}
+
+*Banding transforms candidate retrieval into an S-shaped probability curve governed by the number of bands and rows.*
+:::
 
 With $\MinHashPermutationCount =$ `{python} SplitScreeningBudget.k_str` independent ideal components, the variance $\JaccardSimilarity(1-\JaccardSimilarity)/\MinHashPermutationCount$ peaks at $\JaccardSimilarity = 0.5$, so the standard error is at most $0.5/\sqrt{\MinHashPermutationCount}$, or `{python} SplitScreeningBudget.se_str` on the Jaccard scale. Storing each component in `{python} SplitScreeningBudget.width_str` requires `{python} SplitScreeningBudget.signature_str` per signature and `{python} SplitScreeningBudget.matrix_str` for `{python} SplitScreeningBudget.n_str` records. While this raw matrix excludes the feature inverted index, metadata storage, and candidate staging buffers, it shows that signature storage is small even for large corpora.
 
@@ -945,18 +952,6 @@ Engineering teams must also separate tasks meant to teach autonomous repair from
 
 Because a recovery trajectory includes diagnostic cycles, failed attempts, and error observations, it is much longer than a direct-success run, yet only the corrected responses carry supervised loss. As a result, the share of recovery trajectories in a corpus matches neither their share of stored tokens on disk nor their share of active target tokens during training. Curation accounting starts from a retained pool of trajectories and draws subsets for specific training artifacts. One retained trace may supply conditioning context and target spans to an imitation corpus while also entering a preference pair, yet it remains a single task execution in the pool.
 
-::: {.column-margin}
-![](images/svg/vol3_trajectory_curation_margin_003.svg){width="100%" fig-alt="Three horizontal bars showing the recovery class's share of the hypothetical pool under three denominators: 25 percent of records, 45 percent of stored tokens, and 39 percent of selected target tokens."}
-
-*One recovery class, three shares: records, stored tokens, targets.*
-:::
-
-For a trajectory category $\TrajectoryCategoryIndex$, let $\CategoryRecordCount_j$ denote the number of retained records, $\MeanStoredTokensPerRecord^{(\TrajectoryCategoryIndex)}$ denote the average stored tokens per record under the active tokenizer, and $\MeanTargetTokensPerRecord_j$ denote the average selected target tokens per record admitted into a specific imitation fine-tuning artifact. The total stored token volume $\StoredTokenVolume_j$ and total target token volume $\TargetTokenVolume_j$ are:
-
-$$\StoredTokenVolume_j=\CategoryRecordCount_j\MeanStoredTokensPerRecord^{(\TrajectoryCategoryIndex)},\qquad \TargetTokenVolume_j=\CategoryRecordCount_j\MeanTargetTokensPerRecord_j.$$
-
-The stored token share measures $\StoredTokenVolume_j$ against the total tokens in the repository, whereas the target token share measures $\TargetTokenVolume_j$ against the active supervised tokens in the training dataset. Confusing the two breaks capacity planning. Processed tokens (context plus targets) drive attention compute and memory traffic during forward and backward passes. Selected target tokens, by contrast, decide which positions contribute direct loss terms (whose gradients still flow back through the conditioning context). Specifying a dataset mixture by record count while budgeting accelerators by target tokens, or vice versa, creates scheduling surprises, especially when multi-turn conversations are unrolled without prefix sharing.
-
 ```{python}
 #| echo: false
 #| label: lego-14-sizing-and-token-budget-allocation
@@ -1005,6 +1000,8 @@ class MixedCurationTokenBudgetAllocation:
     ctx_per_target_direct = pool.context_per_target["direct"]
     ctx_per_target_recover = pool.context_per_target["recovery"]
 
+    stored_share_rounded = round(stored_share, 2)
+    target_share_rounded = round(target_share, 2)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Named denominators, logical-token totals, and target bounds.
     check(n_total == 50_000 and n_demo == 45_000, "Separate retained and demo counts")
@@ -1012,6 +1009,7 @@ class MixedCurationTokenBudgetAllocation:
     check(v_demo.to(token).magnitude == 465_250_000, "Demo logical tokens")
     check(u_total.to(token).magnitude == 64_000_000, "Selected target tokens")
     check(0 < u_direct <= l_direct and 0 < u_recover <= l_recover, "Targets within records")
+    # vol3_trajectory_curation_margin_003.svg draws the record, stored-token, and target shares.
     check(abs(count_share - 0.25) < 1e-12, "Count share")
     check(abs(stored_share - 0.4496840058) < 1e-9, "Stored share")
     check(abs(demo_context_share - 0.4970445997) < 1e-9, "Demo context share")
@@ -1033,6 +1031,8 @@ class MixedCurationTokenBudgetAllocation:
     stored_share_pct_str = fmt_percent(stored_share, precision=2, style="prose")
     demo_context_share_pct_str = fmt_percent(demo_context_share, precision=2, style="prose")
     target_share_pct_str = fmt_percent(target_share, precision=2, style="prose")
+    stored_share_whole_pct_str = fmt_percent(stored_share_rounded, precision=0, style="prose")
+    target_share_whole_pct_str = fmt_percent(target_share_rounded, precision=0, style="prose")
     v_direct_str = fmt_int(v_direct.to(token).magnitude)
     v_recover_str = fmt_int(v_recover.to(token).magnitude)
     v_negative_str = fmt_int(v_negative.to(token).magnitude)
@@ -1041,6 +1041,18 @@ class MixedCurationTokenBudgetAllocation:
     ctx_direct_str = fmt(ctx_per_target_direct, precision=0)
     ctx_recover_str = fmt(ctx_per_target_recover, precision=2)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_trajectory_curation_margin_003.svg){width="100%" fig-alt="Three horizontal bars showing the recovery class's share of the hypothetical pool under three denominators: `{python} MixedCurationTokenBudgetAllocation.count_share_pct_str` of records, `{python} MixedCurationTokenBudgetAllocation.stored_share_whole_pct_str` of stored tokens, and `{python} MixedCurationTokenBudgetAllocation.target_share_whole_pct_str` of selected target tokens."}
+
+*One recovery class, three shares: records, stored tokens, targets.*
+:::
+
+For a trajectory category $\TrajectoryCategoryIndex$, let $\CategoryRecordCount_j$ denote the number of retained records, $\MeanStoredTokensPerRecord^{(\TrajectoryCategoryIndex)}$ denote the average stored tokens per record under the active tokenizer, and $\MeanTargetTokensPerRecord_j$ denote the average selected target tokens per record admitted into a specific imitation fine-tuning artifact. The total stored token volume $\StoredTokenVolume_j$ and total target token volume $\TargetTokenVolume_j$ are:
+
+$$\StoredTokenVolume_j=\CategoryRecordCount_j\MeanStoredTokensPerRecord^{(\TrajectoryCategoryIndex)},\qquad \TargetTokenVolume_j=\CategoryRecordCount_j\MeanTargetTokensPerRecord_j.$$
+
+The stored token share measures $\StoredTokenVolume_j$ against the total tokens in the repository, whereas the target token share measures $\TargetTokenVolume_j$ against the active supervised tokens in the training dataset. Confusing the two breaks capacity planning. Processed tokens (context plus targets) drive attention compute and memory traffic during forward and backward passes. Selected target tokens, by contrast, decide which positions contribute direct loss terms (whose gradients still flow back through the conditioning context). Specifying a dataset mixture by record count while budgeting accelerators by target tokens, or vice versa, creates scheduling surprises, especially when multi-turn conversations are unrolled without prefix sharing.
 
 ::: {#nbk-14-sizing-and-token-budget-allocation .callout-notebook title="One pool, three different token allocations"}
 
@@ -1107,7 +1119,7 @@ $$\GroupContrastProbability(\IndependentAttemptCount,\AttemptPassProbability)=1-
 # │ Note: Pass rates are illustrative, not measured fixture difficulties.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_percent, fmt_word
 
 class InformativeTaskFraction:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1118,6 +1130,7 @@ class InformativeTaskFraction:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # At least one success, then at least one of each outcome.
+    low_percent = 100 * p_low
     yield_low = scenario.success_yield(p_low)
     yield_mid = scenario.success_yield(p_mid)
     yield_high = scenario.success_yield(p_high)
@@ -1129,6 +1142,9 @@ class InformativeTaskFraction:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Symmetry of the mixed fraction and the displayed scales.
     check(abs(mixed_low - mixed_high) < 1e-12, "Mixed fraction is symmetric in p and 1-p")
+    # vol3_trajectory_curation_margin_004.svg draws the symmetric probes and their shared label.
+    check((p_low, p_mid, p_high) == (0.05, 0.5, 0.95), "Pass rates match the plotted positions")
+    check(round(mixed_low, 2) == 0.34, "Mixed fraction matches the plotted label")
     check(0.33 < mixed_low < 0.34, "Low pass-rate mixed fraction")
     check(mixed_mid > 0.99, "Mid pass-rate mixed fraction")
     check(yield_high > 0.999, "High pass-rate yield is near one")
@@ -1137,6 +1153,9 @@ class InformativeTaskFraction:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed in the paragraph below.
     k_str = fmt_int(k)
+    attempts_word_str = fmt_word(k)
+    mid_rate_str = fmt(p_mid, precision=1)
+    low_percent_number_str = fmt(low_percent, precision=0)
     low_pct_str = fmt_percent(p_low, precision=0, style="prose")
     mid_pct_str = fmt_percent(p_mid, precision=0, style="prose")
     high_pct_str = fmt_percent(p_high, precision=0, style="prose")
@@ -1150,7 +1169,7 @@ class InformativeTaskFraction:
 With `{python} InformativeTaskFraction.k_str` attempts, a fixture the policy solves `{python} InformativeTaskFraction.low_pct_str` of the time yields a success with probability only `{python} InformativeTaskFraction.low_yield_str`, requiring an average of about `{python} InformativeTaskFraction.attempts_low_str` attempts to harvest a single successful trajectory. That same fixture forms a mixed group of successes and failures with probability `{python} InformativeTaskFraction.low_mixed_str`. At `{python} InformativeTaskFraction.mid_pct_str`, where the task is moderately difficult, the mixed fraction reaches `{python} InformativeTaskFraction.mid_mixed_str`, providing abundant pairwise contrast. When the pass rate reaches `{python} InformativeTaskFraction.high_pct_str`, nearly every fixture yields a success, but the mixed fraction drops back to `{python} InformativeTaskFraction.high_mixed_str` because batches rarely include a failing attempt. @Eq-vol3-trajectory-curation-informative measures contrast rather than general utility. All-success groups remain valid demonstrations for imitation learning. By contrast, @sec-vol3-rlvr-grpo-zero-variance applies the $\AttemptPassProbability^{\IndependentAttemptCount}$ and $(1-\AttemptPassProbability)^{\IndependentAttemptCount}$ terms to isolate groups whose uniform rewards offer zero reward gradient in group-relative optimization.
 
 ::: {.column-margin}
-![](images/svg/vol3_trajectory_curation_margin_004.svg){width="100%" fig-alt="Two curves against per-attempt pass rate from zero to one for eight attempts. The vertical axis runs from 0 to 1. A thin blue success-yield curve rises quickly toward one, tracing the thick purple informative-task curve below a pass rate of 0.5. The purple curve is a symmetric plateau that falls to zero at both ends, with dots at 0.34 for pass rates of 5 and 95 percent."}
+![](images/svg/vol3_trajectory_curation_margin_004.svg){width="100%" fig-alt="Two curves against per-attempt pass rate from zero to one for `{python} InformativeTaskFraction.attempts_word_str` attempts. The vertical axis runs from 0 to 1. A thin blue success-yield curve rises quickly toward one, tracing the thick purple informative-task curve below a pass rate of `{python} InformativeTaskFraction.mid_rate_str`. The purple curve is a symmetric plateau that falls to zero at both ends, with dots at `{python} InformativeTaskFraction.low_mixed_str` for pass rates of `{python} InformativeTaskFraction.low_percent_number_str` and `{python} InformativeTaskFraction.high_pct_str`."}
 
 *Easy fixtures yield successes most often; mid-difficulty fixtures yield contrast most often.*
 :::

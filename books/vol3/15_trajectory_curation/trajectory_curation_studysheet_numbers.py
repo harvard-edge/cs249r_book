@@ -163,6 +163,8 @@ def numbers() -> dict:
     es = SC.EightAttemptRunSplit
     fch, kch = es.train_fraction, es.attempts
     near(1 - fch ** kch - (1 - fch) ** kch, es.result.straddle, 1e-12)
+    # Match the horizontal tick positions in the straddle plot.
+    n["chpointx"] = str(30 + (kch - 1) * 25)
     n.update(chf=fx(fch, 1), chk=f"{kch}", chstraddle=pct(es.result.straddle, 0))
 
     # ---- Check yourself

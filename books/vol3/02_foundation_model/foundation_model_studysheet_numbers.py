@@ -10,6 +10,8 @@ against the unrounded model value.
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.core.units import PRECISION_MAP
+from mlsysim.fmt import fmt_int, fmt_word
 
 
 def near(a, b, tol):
@@ -26,6 +28,7 @@ def numbers() -> dict:
 
     # ---- Per-token floors (chapter: CallPrice, Scenarios.Llama3_70B_Int8DecodeH100)
     floors = SC.Llama3_70B_Int8DecodeH100
+    n["weightbytes"] = fmt_int(PRECISION_MAP[floors.precision].to("byte").magnitude)
     fr = floors.result
     params_b = floors.workload.parameters.to("param").magnitude / 1e9
     peak = floors.hardware.compute.precision_flops["fp8"].to("TFLOP/s").magnitude
@@ -90,6 +93,7 @@ def numbers() -> dict:
     def fresh(h):
         return s0 + (h - 1) * delta
     h30, h60 = r30.turns, r60.turns
+    assert h30 == 30  # Study sheet TikZ uses this final tick and 29 intervals.
     assert sent(h30) == r30.result.resent_tokens and fresh(h30) == r30.result.reused_prefix_tokens
     assert sent(h60) == r60.result.resent_tokens and fresh(h60) == r60.result.reused_prefix_tokens
     pre_sent60, pre_fresh60 = sent(h60) * t_pre_ / 1e6, fresh(h60) * t_pre_ / 1e6
@@ -119,6 +123,8 @@ def numbers() -> dict:
     ceil_half = win - half
     last_half = (ceil_half - s0) // delta + 1
     assert s0 + (last_half - 1) * delta <= ceil_half < s0 + last_half * delta
+    assert last_half - last == 1  # Singular turn in the answer.
+    n["qgain"] = fmt_word(last_half - last)
     n.update(qwin=c(win), qres=c(res), qceil=c(ceil), qlast=f"{last}", qlastprompt=c(s0 + (last - 1) * delta),
              qnext=f"{last + 1}", qnextprompt=c(s0 + last * delta), qhalf=c(half), qceilhalf=c(ceil_half),
              qlasthalf=f"{last_half}", qnexthalf=f"{last_half + 1}", qturns=f"{hq}", qsent=c(sent(hq)), qfresh=c(fresh(hq)),
@@ -132,7 +138,8 @@ def numbers() -> dict:
         cum += q
         if cum >= topp - 1e-12:
             break
-    assert len(keep) == 3
+    assert len(keep) == 3  # Answer lists the first three renormalized probabilities.
+    n["qnucleuscount"] = fmt_word(len(keep))
     mass = sum(keep)
     n.update(qpa=f"{probs[0]:.2f}", qpb=f"{probs[1]:.2f}", qpc=f"{probs[2]:.2f}", qpd=f"{probs[3]:.2f}",
              qtopp=f"{topp:.2f}", qtwo=f"{probs[0] + probs[1]:.2f}", qmass=f"{mass:.2f}",

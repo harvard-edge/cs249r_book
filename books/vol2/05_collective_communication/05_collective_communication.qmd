@@ -117,15 +117,13 @@ class GradSyncSignificance:
     # Bandwidth-only ring AllReduce estimate: T ~ 2M / beta.
     ring_bytes = ring_factor * gradient
     ring_time = (ring_bytes / beta).to(second)
+    param_coefficient = m.parameters.to(param).magnitude / 1e10
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(m.parameters.to(param).magnitude == 70e9, "Both BF16 examples use the 70B model")
     check(ring_factor == 2, "The large-ring estimate moves twice the gradient")
     check(bf16.to("byte").magnitude == 2, "Prose: BF16 gradients use two bytes per parameter")
     check(abs(value_ratio - 100) < 1e-10 and 1 - keep_fraction == 0.99, "Prose: retaining one percent cuts value bytes by a factor of 100")
-    check(gradient.to(GB).magnitude == 140, "The BF16 gradient operand is 140 GB")
-    check(beta.to(GB / second).magnitude == 50, "The NDR link rate is 50 GB/s")
-    check(abs(ring_time.to(second).magnitude - 5.6) < 0.1, "Ring AllReduce time should be ~5.6 s")
     check((cluster_size - 1) / cluster_size >= 0.95, "Prose: ring sends nearly twice its buffer (within 5%)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -139,10 +137,12 @@ class GradSyncSignificance:
     ring_time_s_str = fmt_time(ring_time, second, precision=1, commas=False)
     n_gpus_str = fmt_count(cluster_size, commas=True, label="GPU")
     # "2 x 140 / 50" operand span for the bandwidth-only ring estimate.
-    _grad_gb = fmt(gradient.to(GB).magnitude, precision=0, commas=False)
+    gradient_value_str = fmt_int(gradient.to(GB).magnitude)
+    param_coefficient_str = fmt_int(param_coefficient)
+    ring_seconds_str = fmt(ring_time.to(second).magnitude, precision=1)
     _beta_gbs = fmt(beta.to(GB / second).magnitude, precision=0, commas=False)
-    _factor = fmt_int(ring_factor)
-    ring_operands_math = fmt_math(rf"{_factor} \times {_grad_gb}/{_beta_gbs}")
+    ring_factor_str = fmt_int(ring_factor)
+    ring_operands_math = fmt_math(rf"{ring_factor_str} \times {gradient_value_str}/{_beta_gbs}")
 ```
 
 For the initial gradient budget, consider a ring schedule: each worker passes tensor chunks to a neighbor, first accumulating their sums and then circulating the completed chunks. Each phase moves nearly one tensor's worth of data per worker, so the bandwidth budget is approximately twice the gradient size divided by link bandwidth. @Sec-communication-collective-operations-collective-operations-ring-allreduce-ffce derives the detailed round count once the transfer model is established.
@@ -1027,7 +1027,7 @@ For collectives, the parameters must describe the effective path. Latency ($\Mes
 # │          k·n/beta.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_memory, fmt_multiple, fmt_time
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_multiple, fmt_time
 
 class MessageFusion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1042,6 +1042,7 @@ class MessageFusion:
     fused_msg = scenario.fused_message
     t_separate = scenario.separate_time.to(microsecond)
     t_fused = scenario.fused_time.to(microsecond)
+    transfer = (fused_msg / beta).to(microsecond)
     speedup = scenario.speedup
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -1050,6 +1051,11 @@ class MessageFusion:
     check(n_msgs == 100, "Prose math writes the separate-message cost as 100α")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    startup_value_str = fmt(alpha.to(microsecond).magnitude, precision=1)
+    transfer_value_str = fmt_int(transfer.magnitude)
+    separate_value_str = fmt_int(t_separate.magnitude)
+    fused_value_str = fmt(t_fused.magnitude, precision=1)
+    accepted_us_str = fmt_int(t_fused.magnitude)
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     n_star_kb_str = fmt_memory(n_star, unit=KB, precision=0, commas=False)
@@ -1243,7 +1249,7 @@ class CriticalMsgSize:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import KB, MB, ms, second
-from mlsysim.fmt import check, fmt, fmt_memory, fmt_time
+from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_int, fmt_memory, fmt_time
 
 class ChunkRegime:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1261,7 +1267,11 @@ class ChunkRegime:
     ring_large = _r.ring_time[n_large].to(ms)
     bytes_small = _r.ring_byte_time[n_small].to(ms)
     bytes_large = _r.ring_byte_time[n_large].to(ms)
+    sent_large = (bytes_large * beta).to(MB)
+    startup_large = ring_large - bytes_large
+    doubled_link_time = startup_large + bytes_large / 2
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(startup_large > bytes_large, "Startup dominates the large ring even before doubling bandwidth")
     check(bucket == 25 * MB, "Prose: the gradient bucket holds 25 MB")
     check(chunk_small > n_star, "64-rank chunk should sit above n*")
     check(chunk_large < n_star, "1,024-rank chunk should sit below n*")
@@ -1271,6 +1281,12 @@ class ChunkRegime:
     check(alpha * beta == n_star, "Prose: worked knee equals the problem link product")
     check(200 * n_star <= bucket < 1000 * n_star, "Prose: hundreds of single-transfer knees")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sent_mb_str = fmt_int(sent_large, unit=MB, suffix=" MB")
+    rounded_chunk_kb_str = fmt_int(chunk_large.magnitude)
+    startup_ms_str = fmt_time(startup_large, ms, precision=1)
+    doubled_link_ms_str = fmt_time(doubled_link_time, ms, precision=1)
+    alpha_value_str = fmt(alpha.to("us").magnitude, precision=1)
+    beta_str = fmt_bandwidth(beta, unit="GB/s", precision=0)
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
     n_small_str = fmt(n_small, precision=0, commas=False)
     n_large_str = fmt(n_large, precision=0, commas=True)
@@ -1937,14 +1953,15 @@ The ideal bandwidth term approaches $2\CollectivePayloadSize/\LinkBandwidth$ whi
 # │
 # │ Goal:    Locate where the modeled Ring and simple Tree AllReduce costs meet
 # │          for the figure's 256-GPU group on 200 Gbps HDR with alpha = 1 us.
-# │ Show:    The crossover message size, about 1 MB (exact 0.88 MB).
+# │ Show:    The analytical crossover and its first sample on the plot.
 # │ How:     Both costs are linear in M: evaluate calc_ring_allreduce_time and
 # │          calc_tree_allreduce_time at 0 and 1 byte, then solve for equal cost.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Systems
 from mlsysim.core.units import MB, byte, microsecond, second
 from mlsysim.physics import calc_ring_allreduce_time, calc_tree_allreduce_time
-from mlsysim.fmt import check, fmt_memory
+import numpy as np
+from mlsysim.fmt import check, fmt_int, fmt_memory
 
 class AllReduceCrossover256:
     """Ring vs simple-Tree crossover size for the @fig-allreduce-crossover configuration."""
@@ -1961,13 +1978,18 @@ class AllReduceCrossover256:
     _tree1 = calc_tree_allreduce_time(1 * byte, n_gpus, bandwidth, alpha).to(second)
     crossover = ((_ring0 - _tree0) / ((_tree1 - _tree0) - (_ring1 - _ring0)) * byte).to(MB)
 
+    samples = np.logspace(3, 10, 100)
+    marker_mb = samples[np.searchsorted(samples, crossover.to(byte).magnitude, side="right")] / 1e6
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(marker_mb) == round(crossover.to(MB).magnitude), "Plot marker and analytical crossover should round together")
     check(0.5 < crossover.to(MB).magnitude < 1.5, f"Prose and caption place the Ring/Tree crossover near 1 MB, got {crossover}")
     check(n_gpus == 256, "Prose: 256-GPU plot")
     check(round(bandwidth.to("Gbps").magnitude) == 200, "Prose: 200 Gbps plot")
     check(alpha == 1 * microsecond, "Prose: plot uses 1 μs startup")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    marker_mb_str = fmt_int(marker_mb)
     crossover_mb_str = fmt_memory(round(crossover.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)  # "near"/"about"
 ```
 
@@ -1982,7 +2004,7 @@ Comparing the analytical cost models across these candidate schedules turns thei
 
 : **AllReduce Algorithm Comparison**: Each algorithm occupies a different point in the latency-bandwidth trade-off space. Ring and Butterfly achieve bandwidth optimality with different latency characteristics, while Double Binary Tree combines logarithmic depth with a near-optimal byte term. The Tree row refers to the simple full-message model, not every tree implementation. {#tbl-allreduce-comparison}
 
-::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about `{python} AllReduceCrossover256.crossover_mb_str` the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about 1 MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
+::: {#fig-allreduce-crossover fig-env="figure" fig-pos="htb" fig-cap="**Algorithm Crossover in Collective Communication**: Below about `{python} AllReduceCrossover256.crossover_mb_str` the simple tree's fewer startup rounds make it faster than the ring; above that size the ring's smaller byte volume wins, and the double binary tree tracks the faster of the two across most sizes. The curves are modeled AllReduce times for a 256-GPU group on a 200 Gbps interconnect with $\MessageStartupLatency = 1\\ \MicroUnitPrefix\text{s}$, over messages from 1 KB to 10 GB. The double binary tree curve applies modest latency and bandwidth overhead factors (1.2$\times$ and 1.05$\times$) to its ideal cost, so it illustrates the model rather than a measured library result." fig-alt="Log-log plot of AllReduce time against message size from 1 KB to 10 GB, with directly labeled curves for Ring, Tree, and Double binary tree. A dotted vertical line and an open marker at about `{python} AllReduceCrossover256.marker_mb_str` MB mark where Ring and Tree cross. The region left of the crossover is tinted green and labeled Tree beats Ring; the region to the right is tinted violet and labeled Ring beats Tree, comparing only those two curves."}
 
 ```{python}
 #| echo: false
@@ -2023,7 +2045,7 @@ hdr_bw = Systems.Fabrics.InfiniBand_HDR.bandwidth
 bandwidth_bytes_sec = hdr_bw.to("byte/s").magnitude
 latency = 1e-6 * second
 
-message_sizes = np.logspace(3, 10, 100)
+message_sizes = AllReduceCrossover256.samples
 
 t_ring = np.array(
     [calc_ring_allreduce_time(size * byte, N, bandwidth_bytes_sec * byte / second, latency).to(second).magnitude for size in message_sizes]
@@ -2057,6 +2079,7 @@ fig, ax, COLORS, plt = viz.setup_plot(figsize=(6.8, 4.3))
 # Ring/Tree crossover, located from the modeled curves themselves.
 cross_i = int(np.argmax(t_ring_ms < t_tree_ms))
 cross_x = message_sizes[cross_i]
+check(cross_x / 1e6 == AllReduceCrossover256.marker_mb, "Alt text must describe the plotted sample")
 
 # Regimes: each side of the Ring/Tree crossover is tinted with the hue of
 # whichever of those two (Ring vs simple Tree) is faster there; DBT is not ranked.
@@ -2165,7 +2188,7 @@ The log-aware crossover formula\index{Critical message size!algorithm crossover}
 import math
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, MB, microsecond, second
-from mlsysim.fmt import check, fmt, fmt_bandwidth, fmt_math, fmt_memory, fmt_time
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_bandwidth, fmt_math, fmt_int, fmt_memory, fmt_time
 
 class CrossoverReference:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -2176,21 +2199,24 @@ class CrossoverReference:
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     log2n = int(math.log2(n_ranks))
     crossover = scenario.result.crossover_estimate[n_ranks].to(MB)
+    numerator = (n_ranks * alpha * beta).to(MB)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(n_ranks == 1024, f"Reference cluster should be 1,024 GPUs, got {n_ranks}")
     check(2**log2n == n_ranks, "Reference rank count should be a power of two")
-    check(abs(crossover.to(MB).magnitude - 7.68) < 0.01, f"Crossover = {crossover}")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    numerator_mb_str = fmt_memory(numerator, unit=MB, precision=1)
+    log_ranks_str = fmt_int(log2n)
+    alpha_value_str = fmt(alpha.to(microsecond).magnitude, precision=1)
     n_ranks_str = fmt(n_ranks, precision=0, commas=True)
     alpha_us_str = fmt_time(alpha, microsecond, precision=1, commas=False)
     beta_gb_per_s_str = fmt_bandwidth(beta, unit=GB / second, precision=0, commas=False)
     crossover_mb_str = fmt_memory(crossover, unit=MB, precision=1, commas=False)
     # Substitution span: N alpha beta / log2 N with the LOAD operands.
-    _n_tex = f"{n_ranks:,}".replace(",", "{,}")
+    ranks_tex_str = MarkdownStr(f"{n_ranks:,}".replace(",", "{,}"))
     _a_us = alpha.to(microsecond).magnitude
     _b_gbs = int(beta.to(GB / second).magnitude)
     crossover_sub_math = fmt_math(
-        rf"\frac{{{_n_tex} \times {_a_us:.1f}\ \MicroUnitPrefix\text{{s}} \times {_b_gbs}\ \text{{GB/s}}}}{{\log_2 {_n_tex}}} = \frac{{{_n_tex} \times {_a_us:.1f}\ \MicroUnitPrefix\text{{s}} \times {_b_gbs}\ \text{{GB/s}}}}{{{log2n}}}"
+        rf"\frac{{{ranks_tex_str} \times {_a_us:.1f}\ \MicroUnitPrefix\text{{s}} \times {_b_gbs}\ \text{{GB/s}}}}{{\log_2 {ranks_tex_str}}} = \frac{{{ranks_tex_str} \times {_a_us:.1f}\ \MicroUnitPrefix\text{{s}} \times {_b_gbs}\ \text{{GB/s}}}}{{{log2n}}}"
     )
 ```
 
@@ -2786,7 +2812,7 @@ Hierarchy fits a fabric whose tiers differ in speed. A torus, the direct-connect
 # │      the prose on the figure's grid.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_multiple, fmt_word
 from mlsysim.physics import calc_ring_allreduce_latency_steps
 
 class TorusRoundCounts:
@@ -2800,16 +2826,29 @@ class TorusRoundCounts:
     torus_rounds = x_rounds + y_rounds
     flat_rounds = calc_ring_allreduce_latency_steps(n_ranks)
     reduction = flat_rounds / torus_rounds
+    x_phases = x_rounds // (x_ranks - 1)
+    y_phases = y_rounds // (y_ranks - 1)
+    payloads = x_rounds / x_ranks + y_rounds / y_ranks
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check((x_ranks, y_ranks) == (4, 4), "@fig-torus-reduction draws a 4 x 4 grid; redraw the SVG before changing it")
-    check(torus_rounds == 12 and flat_rounds == 30, "Round counts must match the figure's 12 and 30 blocks")
+    check(x_rounds == y_rounds == 6, "torus-reduction.svg draws six blocks per axis")
+    check((x_ranks, y_ranks) == (4, 4), "torus-reduction.svg draws a 4 x 4 grid")
+    check(torus_rounds == 12 and flat_rounds == 30, "torus-reduction.svg draws 12 and 30 blocks")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    caption_grid_math = fmt_math(rf"{x_ranks} \times {y_ranks}")
+    x_rings_word_str = fmt_word(y_ranks)
+    y_rings_word_str = fmt_word(x_ranks)
+    x_rounds_word_str = fmt_word(x_rounds)
+    y_rounds_word_str = fmt_word(y_rounds)
+    torus_rounds_str = fmt_int(torus_rounds)
+    flat_rounds_str = fmt_int(flat_rounds)
+    reduction_math = fmt_math(rf"{reduction:.1f}\times")
+    bandwidth_math = fmt_math(rf"{payloads:g}\CollectivePayloadSize/\LinkBandwidth")
     grid_math = fmt_math(rf"{x_ranks}{{\times}}{y_ranks}")
     n_ranks_str = fmt(n_ranks, precision=0, commas=False)
     x_ranks_str = fmt(x_ranks, precision=0, commas=False)
     y_ranks_str = fmt(y_ranks, precision=0, commas=False)
-    x_rounds_math = fmt_math(rf"2(\TorusFirstAxisChipCount-1) = {x_rounds}")
-    y_rounds_math = fmt_math(rf"2(\TorusSecondAxisChipCount-1) = {y_rounds}")
+    x_rounds_math = fmt_math(rf"{x_phases}(\TorusFirstAxisChipCount-1) = {x_rounds}")
+    y_rounds_math = fmt_math(rf"{y_phases}(\TorusSecondAxisChipCount-1) = {y_rounds}")
     flat_rounds_math = fmt_math(rf"2(\DeviceCount-1) = {flat_rounds}")
     torus_rounds_math = fmt_math(rf"2(\TorusFirstAxisChipCount-1) + 2(\TorusSecondAxisChipCount-1) = {torus_rounds}")
     reduction_mult_str = fmt_multiple(reduction, precision=1, commas=False)
@@ -2817,7 +2856,7 @@ class TorusRoundCounts:
 
 On a `{python} TorusRoundCounts.grid_math` 2D torus grid of `{python} TorusRoundCounts.n_ranks_str` ranks, the dimension-ordered schedule runs in two phases (@fig-torus-reduction)\index{Torus topology!dimension-ordered reduction}. In Phase 1 (orange solid paths), each row executes an independent `{python} TorusRoundCounts.x_ranks_str`-rank Ring AllReduce across the horizontal X dimension using dashed wrap-around boundary links to close the ring (`{python} TorusRoundCounts.x_rounds_math` steps). Once row partial sums are established, Phase 2 (slate solid paths) executes orthogonal `{python} TorusRoundCounts.y_ranks_str`-rank vertical Ring AllReduces down the Y dimension (`{python} TorusRoundCounts.y_rounds_math` steps). These phases use direct nearest-neighbor links without multi-hop routing within a logical ring edge. They reduce the startup count from `{python} TorusRoundCounts.flat_rounds_math` rounds on a flat `{python} TorusRoundCounts.n_ranks_str`-rank ring to `{python} TorusRoundCounts.torus_rounds_math` rounds, a `{python} TorusRoundCounts.reduction_mult_str` reduction in the modeled startup term. In this simple form each axis still processes the full message, so the round-count saving comes at a byte cost that the partitioned dimension-wise schedule removes.
 
-::: {#fig-torus-reduction fig-env="figure" fig-pos="htb" fig-cap="**Dimension-Ordered Reduction on a Torus Topology**: In a 2D torus mesh ($4 \times 4$ node grid representing a simplified TPU pod slice), AllReduce proceeds sequentially along orthogonal dimensions. Phase 1 (orange) executes four parallel horizontal rings across the X dimension ($2(\TorusFirstAxisChipCount-1) = 6$ steps). Phase 2 (slate) then executes four parallel vertical rings across the Y dimension ($2(\TorusSecondAxisChipCount-1) = 6$ steps) on the row-aggregated partial sums. Dashed stubs mark the torus wrap-around links, each leaving one edge of the grid and re-entering at the opposite edge. This dimension-ordered decomposition needs 12 startup rounds against 30 for a 16-rank 1D global ring, a $2.5\times$ reduction, but each axis processes the full message, so its bandwidth time is $3\CollectivePayloadSize/\LinkBandwidth$ for this grid." fig-alt="Two 4 by 4 grids of nodes with x and y indices 0 to 3. Panel a, Phase 1: horizontal links in each row are amber arrows with dashed wrap-around stubs at both row ends, vertical links are light gray, and every node is a quarter-filled row partial sum. Panel b, Phase 2: vertical links in each column are slate arrows with dashed wrap-around stubs, horizontal links are light gray, and every node is green. Below, a strip of 12 blocks, six amber and six slate, labeled 12 startup rounds for the 2D torus sits above a strip of 30 gray blocks for a 1D ring, drawn to the same scale."}
+::: {#fig-torus-reduction fig-env="figure" fig-pos="htb" fig-cap="**Dimension-Ordered Reduction on a Torus Topology**: In a 2D torus mesh (`{python} TorusRoundCounts.caption_grid_math` node grid representing a simplified TPU pod slice), AllReduce proceeds sequentially along orthogonal dimensions. Phase 1 (orange) executes `{python} TorusRoundCounts.x_rings_word_str` parallel horizontal rings across the X dimension (`{python} TorusRoundCounts.x_rounds_math` steps). Phase 2 (slate) then executes `{python} TorusRoundCounts.y_rings_word_str` parallel vertical rings across the Y dimension (`{python} TorusRoundCounts.y_rounds_math` steps) on the row-aggregated partial sums. Dashed stubs mark the torus wrap-around links, each leaving one edge of the grid and re-entering at the opposite edge. This dimension-ordered decomposition needs `{python} TorusRoundCounts.torus_rounds_str` startup rounds against `{python} TorusRoundCounts.flat_rounds_str` for a `{python} TorusRoundCounts.n_ranks_str`-rank 1D global ring, a `{python} TorusRoundCounts.reduction_math` reduction, but each axis processes the full message, so its bandwidth time is `{python} TorusRoundCounts.bandwidth_math` for this grid." fig-alt="Two `{python} TorusRoundCounts.x_ranks_str` by `{python} TorusRoundCounts.y_ranks_str` grids of nodes with x and y indices 0 to 3. Panel a, Phase 1: horizontal links in each row are amber arrows with dashed wrap-around stubs at both row ends, vertical links are light gray, and every node is a quarter-filled row partial sum. Panel b, Phase 2: vertical links in each column are slate arrows with dashed wrap-around stubs, horizontal links are light gray, and every node is green. Below, a strip of `{python} TorusRoundCounts.torus_rounds_str` blocks, `{python} TorusRoundCounts.x_rounds_word_str` amber and `{python} TorusRoundCounts.y_rounds_word_str` slate, labeled `{python} TorusRoundCounts.torus_rounds_str` startup rounds for the 2D torus sits above a strip of `{python} TorusRoundCounts.flat_rounds_str` gray blocks for a 1D ring, drawn to the same scale."}
 ![](images/svg/torus-reduction.svg){width=85%}
 
 <!--
@@ -3432,7 +3471,7 @@ Dispatch cannot finish faster than the larger of those reception and bisection b
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import MB, microsecond
-from mlsysim.fmt import check, fmt, fmt_memory, fmt_multiple, fmt_time
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_multiple, fmt_time
 
 class MoeSkew:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -3450,12 +3489,14 @@ class MoeSkew:
     hot_bound = _d.hot_receive_bound.to(microsecond)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(uniform_remote_tokens == 448, f"Uniform remote tokens = {uniform_remote_tokens}")
-    check(hot_remote_tokens == 672, f"Hot remote tokens = {hot_remote_tokens}")
     check(
         abs(uniform_rx.to(MB).magnitude - MoeAllToAll.total_sent.to(MB).magnitude) < 1e-9,
         "Uniform receive must equal the notebook's symmetric send volume",
     )
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    hot_time_value_str = fmt(hot_bound.to(microsecond).magnitude, precision=1)
+    accepted_us_str = fmt_int(hot_bound.to(microsecond).magnitude)
+    token_bytes_str = fmt_int(bytes_per_token.to("byte").magnitude)
     cap_str = fmt(cap, precision=1, commas=False)
     uniform_tokens_str = fmt(uniform_remote_tokens, precision=0, commas=False)
     hot_tokens_str = fmt(hot_remote_tokens, precision=0, commas=False)
@@ -4466,6 +4507,8 @@ class MeasuredAllReduce:
         lambda rs, fl, bw: [r["oop_time_us"] / (fl + r["size_bytes"] / (bw * 1000)) for r in rs if 2**20 <= r["size_bytes"] <= 2**30]
     )(rows, floor_us, bw_gbps)
     window_ratio = max(_window_ratios)
+    normalized_bw = bw_gbps * bus_factor
+    summed_bw = 2 * bw_gbps  # Send and receive directions
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(largest == 16 * 2**30 * byte, "The final tick represents 16 GiB")
@@ -4473,27 +4516,21 @@ class MeasuredAllReduce:
     check(2e6 <= knee_b <= 6e6, f"Prose says the model knee sits at a few MB, got {knee_b / 1e6:.1f} MB.")
     check(min(r["size_bytes"] for r in rows) == 8, "Prose: sweep starts at 8 bytes")
     check(max(r["size_bytes"] for r in rows) * byte == largest, "Prose: fit endpoint is the largest size")
-    check(math.isclose(floor_us, 17.04, rel_tol=1e-9), "NCCL small-message median changed")
     check(
         (lambda rs, cut, fl: sum(r["oop_time_us"] > 2 * fl for r in rs if r["size_bytes"] <= cut))(rows, _cut, floor_us) == 1,
         "Prose: one early outlier above twice the floor",
     )
-    check(math.isclose(knee_b, 4672879.2, rel_tol=1e-9), "NCCL model knee changed")
     check(min(_window_ratios) > 1, "Prose: all midrange points above model")
-    check(math.isclose(window_ratio, 1.743450715168178, rel_tol=1e-9), "NCCL maximum time ratio changed across 1 MiB to 1 GiB")
     check(ranks == node.accelerators_per_node == 8, "NCCL sample uses one rank per H100 on an eight-GPU node")
     check(ring_factor == 2, "NCCL normalization counts both ring phases")
-    check(bus_factor == 1.75, "NCCL ring normalization for eight ranks")
     check(max(bus_errors) <= (1 + bus_factor) * half_step, "NCCL bus bandwidth agrees with algorithm bandwidth within CSV precision")
     check(endpoint_busbw_gbps * GB / second > nvlink_h100_perdir, "Prose: normalized endpoint exceeds one-way NVLink")
     check(max(r["oop_time_us"] for r in rows) == 62648, "NCCL slowest time changed")
     check(min(r["oop_time_us"] for r in rows) == 13, "NCCL shortest time changed")
-    check(nvlink_h100_perdir.to(GB / second).magnitude == 450, "H100 NVLink bandwidth per direction changed")
     check(
         abs(rows[-1]["oop_time_us"] / (floor_us + largest.to(byte).magnitude / (1000 * bw_gbps)) - 1) < 0.05,
         "Prose: largest measured time within 5% of fitted line",
     )
-    check(bw_gbps == 274.23, "NCCL algorithm bandwidth matches the last CSV row")
     check(peak_busbw_gbps == 480.16, "NCCL peak matches the CSV")
     check(endpoint_busbw_gbps == 479.90, "NCCL endpoint matches the last CSV row")
     check(
@@ -4502,6 +4539,11 @@ class MeasuredAllReduce:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    largest_gb_str = fmt_int(largest.to(GB).magnitude)
+    window_ratio_str = fmt(window_ratio, precision=1)
+    algorithm_gbps_str = fmt_int(bw_gbps)
+    normalized_gbps_str = fmt_int(normalized_bw)
+    summed_gbps_str = fmt_int(summed_bw)
     ranks_word_str = fmt_word(ranks)
     _ranks = fmt_int(ranks)
     _bus = fmt(bus_factor, precision=2, commas=False)
@@ -4521,7 +4563,7 @@ The benchmark multiplies that algorithm bandwidth by `{python} MeasuredAllReduce
 
 Between the two extremes, the model places this fitted collective's knee near `{python} MeasuredAllReduce.knee_mb_str` MB, far above the `{python} MessageFusion.n_star_kb_str` crossover of a single NDR path, but the measured time runs up to about `{python} MeasuredAllReduce.window_ratio_mult_str` the model's prediction for messages between roughly 1 MB and 1 GB. Across that middle range, chunks are not yet large enough to fill every parallel NVLink channel and amortize per-round protocol overhead, so delivered bandwidth is still ramping toward its peak. The model is therefore close at the two ends and optimistic in the middle, and that middle range is where the gradient buckets of data-parallel training often fall.
 
-::: {#fig-nccl-allreduce-measured fig-env="figure" fig-pos="htb" fig-cap="**Measured AllReduce Time against the Two-Parameter Model**: NCCL AllReduce time on one node of eight H100 GPUs over NVLink for message sizes on logarithmic axes (points), with the two-parameter model built from the measured small-message floor and the largest message's delivered bandwidth (solid line) and its two asymptotes (dotted). The horizontal axis uses binary prefixes. The largest message is approximately `{python} MeasuredAllReduce.largest_str` in decimal units. The model is close at both ends; between roughly 1 MB and 1 GB the measurement runs above it. One early small-message point is a timing outlier. Data from @nvidia2026exemplarnccl; whether NVLink SHARP was enabled for this run is not stated." fig-alt="Log-log plot of AllReduce time in microseconds from about 10 to 60,000 against message size from 8 bytes to about 17 gigabytes. Apart from one outlier, the smallest messages take about 17 microseconds. Time rises gradually at first, then grows in proportion to message size. A solid model line follows the flat floor, bends near 5 megabytes, and joins the linear asymptote; between about 1 megabyte and 1 gigabyte the measured points sit above the line by up to about 1.7 times. Dotted lines mark the floor and the bandwidth asymptote."}
+::: {#fig-nccl-allreduce-measured fig-env="figure" fig-pos="htb" fig-cap="**Measured AllReduce Time against the Two-Parameter Model**: NCCL AllReduce time on one node of `{python} MeasuredAllReduce.ranks_word_str` H100 GPUs over NVLink for message sizes on logarithmic axes (points), with the two-parameter model built from the measured small-message floor and the largest message's delivered bandwidth (solid line) and its two asymptotes (dotted). The horizontal axis uses binary prefixes. The largest message is approximately `{python} MeasuredAllReduce.largest_str` in decimal units. The model is close at both ends; between roughly 1 MB and 1 GB the measurement runs above it. One early small-message point is a timing outlier. Data from @nvidia2026exemplarnccl; whether NVLink SHARP was enabled for this run is not stated." fig-alt="Log-log plot of AllReduce time in microseconds from about 10 to 60,000 against message size from 8 bytes to about `{python} MeasuredAllReduce.largest_gb_str` gigabytes. Apart from one outlier, the smallest messages take about `{python} MeasuredAllReduce.floor_us_str` microseconds. Time rises gradually at first, then grows in proportion to message size. A solid model line follows the flat floor, bends near `{python} MeasuredAllReduce.knee_mb_str` megabytes, and joins the linear asymptote; between about 1 megabyte and 1 gigabyte the measured points sit above the line by up to about `{python} MeasuredAllReduce.window_ratio_str` times. Dotted lines mark the floor and the bandwidth asymptote."}
 
 ```{python}
 #| echo: false
@@ -4690,6 +4732,63 @@ The fleet now has its traffic patterns and a price for each of them: a startup l
 [^fn-zerocopy-rdma-bypass]: **Zero-copy communication**\index{Zero-copy communication!RDMA}: GPUDirect RDMA lets the NIC read gradients directly from accelerator memory, so a `{python} GradSyncSignificance.gradient_gb_str` gradient never passes through host DRAM, whereas a staged path writes and then rereads it there (`{python} GradSyncSignificance.gradient_2x_gb_str` of host-memory traffic per send).
 
 [^fn-speed-of-light]: **The speed-of-light constraint**\index{Speed of light!latency bound}: Light travels through optical fiber at approximately `{python} FiberDelay.v_fiber_km_s_str`, or `{python} FiberDelay.meters_per_us_str` meters per microsecond. For a rack-to-rack fiber path of `{python} FiberDelay.cable_m_str` meters, propagation alone contributes approximately `{python} FiberDelay.delay_ns_str` in one direction. Faster switches can reduce other latency components, but reducing this propagation delay requires a shorter path or a different propagation medium.
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COLLECTIVE COMMUNICATION QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Ring traffic and compressed training in the review questions.
+# │ Goal:    Price the stated per-rank traffic and compare time to target.
+# │ Show:    Fleet energy, step counts, step times and elapsed times.
+# │ How:     Scale bytes by ranks and compare step count times step cost.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.core.units import GB, ms, second
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple
+
+class CollectiveCommunicationQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    send = 2 * GB  # scenario assumption: quiz premise
+    base_steps = 100_000  # scenario assumption: quiz premise
+    compute = 300 * ms  # scenario assumption: quiz premise
+    communication = 30 * ms  # scenario assumption: quiz premise
+    extra_pct = 10  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    energy = RingReductionEnergy.n_ranks * send * RingReductionEnergy.energy_per_bit
+    ratio = CompressionPayload.full / CompressionPayload.quant
+    extra_steps = base_steps * extra_pct / 100
+    compressed_steps = base_steps + extra_steps
+    base_step = compute + communication
+    compressed_step = compute + communication / ratio
+    base_time = base_steps * base_step
+    compressed_time = compressed_steps * compressed_step
+    longer_pct = 100 * ((compressed_time / base_time).to("").magnitude - 1)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(compressed_step < base_step and longer_pct > 0, "Faster steps still take longer to reach the target")
+    check(round(100 * (1 - (compressed_step / base_step).to("").magnitude)) == 7, "The distractor prices only the step savings")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    send_gb_str = fmt_int(send.to(GB).magnitude)
+    energy_j_str = fmt_int(energy.to("J").magnitude)
+    compute_str = fmt_int(compute.to(ms).magnitude)
+    communication_str = fmt_int(communication.to(ms).magnitude)
+    compression_mult_str = fmt_multiple(ratio, precision=0)
+    extra_pct_str = fmt_int(extra_pct)
+    base_steps_str = fmt_int(base_steps)
+    compressed_steps_str = fmt_int(compressed_steps)
+    extra_steps_str = fmt_int(extra_steps)
+    base_step_str = fmt_int(base_step.to(ms).magnitude)
+    compressed_step_str = fmt(compressed_step.to(ms).magnitude, precision=1)
+    base_time_str = fmt_int(base_time.to(second).magnitude)
+    compressed_time_str = fmt_int(compressed_time.to(second).magnitude)
+    longer_pct_str = fmt(longer_pct, precision=1)
+
+emit_quiz("vol2/05_collective_communication/collective_communication_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

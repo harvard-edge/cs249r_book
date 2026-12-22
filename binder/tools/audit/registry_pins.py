@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Registry pins: hand-typed numbers in static text, tied to the computation behind them.
 
-Quiz JSON, figure alt text, study-sheet ``.tex`` and app code cannot run inline
-``{python}``, so a number there is typed by hand even when MLSysIM or a chapter's
-LEGO cell computes it. Each pin records where such a number appears and how to
+SVG labels, plot data files, TikZ and app code cannot run inline ``{python}``, so
+a number there is typed by hand even when MLSysIM or a chapter's LEGO cell
+computes it. Prose, captions, alt text, equations, quizzes and study sheets print
+computed values instead and need no pin (binder/docs/LEGO_CELLS.md). Each pin records where such a number appears and how to
 recompute it. Pins live beside the content they check, one ``<unit>_pins.yml``
 per chapter folder (``books/vol1/13_model_serving/model_serving_pins.yml``), per
 volume ``frontmatter``, ``backmatter`` or ``parts`` folder, per TinyTorch module

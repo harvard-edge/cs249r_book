@@ -109,9 +109,12 @@ class FleetReliabilityRates:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     gpu_mttf_h = float(Systems.Reliability.Gpu.mttf_hours)
     fleet_gpus = Systems.Clusters.Training_10K.total_accelerators
+    single_gpu = 1  # scenario assumption: ladder baseline
+    ladder_gpus = Scenarios.GpuFailureLadder.sizes[3]
     failed_gpus = 1  # scenario assumption: one failed AllReduce participant
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    ladder_hours = gpu_mttf_h / ladder_gpus
     lambda_gpu = 1 / gpu_mttf_h  # per-GPU failure rate (per hour)
     waiting_gpus = fleet_gpus - failed_gpus
     gpu_fit = BILLION / gpu_mttf_h  # failures per 10^9 device-hours
@@ -123,11 +126,14 @@ class FleetReliabilityRates:
     check(abs(gpu_fit * gpu_mttf_h - BILLION) < 1, "FIT definition: FIT x MTTF must equal 10^9")
     check(abs(hours_between * fleet_rate_per_h - 1) < 1e-9, "interval must be reciprocal of fleet rate")
     check(0 < fleet_rate_per_h < fleet_gpus, "fleet failure rate must be positive and below the GPU count")
-    check(gpu_mttf_h == 50_000, "Prose: ladder single GPU hours")
-    check(fleet_gpus == 10_000, "Prose: ladder fleet size")
+    check(gpu_mttf_h == 50_000, "fault_tolerance_mtbf_ladder.svg draws 50K h for one GPU")
+    check(single_gpu == 1 and ladder_gpus == 1_000 and fleet_gpus == 10_000, "fault_tolerance_mtbf_ladder.svg draws 1, 1K and 10K GPUs")
     check(failed_gpus == 1 and waiting_gpus == 9_999, "Prose: one failed GPU leaves 9,999 waiting")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    single_gpu_str = fmt_count(single_gpu, label="GPU")
+    ladder_gpus_str = fmt_count(ladder_gpus, label="GPU")
+    ladder_hours_str = fmt_time(ladder_hours, "hour", precision=0, style="word")
     _fleet_tex = fmt(fleet_gpus, precision=0).replace(",", "{,}")
     _mttf_tex = fmt(gpu_mttf_h, precision=0).replace(",", "{,}")
     _fit_tex = fmt(gpu_fit, precision=0).replace(",", "{,}")
@@ -235,7 +241,7 @@ Because failures cannot be eliminated at this scale, fault-tolerant systems veri
 ```{=latex}
 \vspace*{6mm}
 ```
-![](images/svg/fault_tolerance_mtbf_ladder.svg){width="100%" fig-alt="Time ladder showing system mean time between failures collapsing as fleet size grows: 1 GPU at 50,000 hours, 1,000 GPUs at 50 hours, 10,000 GPUs at 5 hours."}
+![](images/svg/fault_tolerance_mtbf_ladder.svg){width="100%" fig-alt="Time ladder showing system mean time between failures collapsing as fleet size grows: `{python} FleetReliabilityRates.single_gpu_str` at `{python} FleetReliabilityRates.gpu_mttf_str`, `{python} FleetReliabilityRates.ladder_gpus_str` at `{python} FleetReliabilityRates.ladder_hours_str`, `{python} FleetReliabilityRates.fleet_gpus_str` at `{python} FleetReliabilityRates.hours_between_str`."}
 
 *Fleet mean time between failures (MTBF) collapses from `{python} FleetReliabilityRates.gpu_mttf_sym_str` to `{python} FleetReliabilityRates.hours_between_sym_str` as GPUs multiply.*
 :::
@@ -606,14 +612,20 @@ class ClusterMtbfScaling:
         failures_per_day.append(scn.failures_per_day[_n])
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "1,000-GPU MTBF must be 50h and 10,000-GPU MTBF must be 5h")
+    check(abs(cluster_mtbf_h[3] - 50.0) < 1e-9 and abs(cluster_mtbf_h[5] - 5.0) < 1e-9, "fault_tolerance_mtbf_ladder.svg draws 50 h and 5 h")
     check(abs(failures_per_day[5] - 4.8) < 0.01, "10,000-GPU failure rate must be 4.8 failures/day")
     check(sizes[0] == 8, "Prose: first row is the eight-GPU job")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_mttf_hrs_str = fmt_time(round(gpu_mttf_h) * hour, hour, precision=0, commas=True, style="word")
     n0_word_str = fmt_word(sizes[0])
-    n0_str, n1_str, n2_str, n3_str, n4_str, n5_str, n6_str = [fmt_int(_n) for _n in sizes]
+    n0_str = fmt_int(sizes[0])
+    n1_str = fmt_int(sizes[1])
+    n2_str = fmt_int(sizes[2])
+    n3_str = fmt_int(sizes[3])
+    n4_str = fmt_int(sizes[4])
+    n5_str = fmt_int(sizes[5])
+    n6_str = fmt_int(sizes[6])
     mtbf0_str, mtbf1_str, mtbf2_str, mtbf3_str, mtbf4_str, mtbf5_str, mtbf6_str = [_mtbf_cell(_v) for _v in cluster_mtbf_h]
     fpd0_str, fpd1_str, fpd2_str, fpd3_str, fpd4_str, fpd5_str, fpd6_str = [_fpd_cell(_v) for _v in failures_per_day]
 ```
@@ -663,14 +675,13 @@ class PublishedFailureRates:
         abs(16384.0 - llama_gpus) < 1, "Kokolis projection and Llama 3 run must share a job size"
     )  # Kokolis et al. (2025), Revisiting Reliability in Large-Scale Machin...
     check(1.5 < kokolis_16k_mttf_h < 2.0 and 2.5 < llama_mttf_h < 3.5, "prose brackets the cadence at 'roughly two to three hours'")
-    check(round(kokolis_16k_mttf_h, 1) == 1.8, "Prose: Kokolis band starts at 1.8 hours")
-    check(round(llama_mttf_h, 1) == 3.1, "Prose: Llama band ends at 3.1 hours")
-    check(llama_mttf_h >= 50_000 / llama_gpus, "Prose: Llama measurement not below the stated 50000 h per N curve")
-    check(abs(llama_mttf_h * llama_gpus / 50_000 - 1) < 0.10, "Prose: close to plotted line within ten percent")
+    check(llama_mttf_h >= FleetReliabilityRates.gpu_mttf_h / llama_gpus, "Prose: Llama measurement not below the theoretical curve")
+    check(abs(llama_mttf_h * llama_gpus / FleetReliabilityRates.gpu_mttf_h - 1) < 0.10, "Prose: close to plotted line within ten percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kokolis_16k_mttf_attr_str = fmt_time(kokolis_16k_mttf_h, "hour", precision=1, style="word", attributive=True)
     llama_mttf_attr_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word", attributive=True)
+    kokolis_hours_str = fmt(kokolis_16k_mttf_h, precision=1)
     llama_mttf_str = fmt_time(llama_mttf_h, "hour", precision=1, style="word")
     llama_gpus_str = fmt(llama_gpus, precision=0)
     llama_interruptions_str = fmt(llama_interruptions, precision=0)
@@ -681,7 +692,7 @@ Production measurements confirm the $1/\AcceleratorCount$ trend of @tbl-cluster-
 
 Together, the measured Llama run and Kokolis projection put `{python} PublishedFailureRates.llama_gpus_str`-GPU training on a failure cadence of roughly two to three hours, bracketed by the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement. This evidence turns the idealized $1/\AcceleratorCount$ relation into an engineering constraint that determines checkpoint frequency, recovery architecture, and infrastructure investment.
 
-::: {#fig-published-failure-rates fig-env="figure" fig-pos="htb" fig-cap="**Published Failure Rates from Production Clusters**: Measured MTTF values and fitted projections from Meta's RSC clusters [@kokolis2025] plotted with Llama 3 training measurements [@dubey2024llama] against the theoretical $1/\AcceleratorCount$ curve. At 16,384 GPUs, the Kokolis projection and the Llama 3 empirical measurement bracket a failure cadence of roughly two to three hours (the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement), confirming that fault tolerance is a mathematical necessity, not an edge case. Data sources: Kokolis et al., arXiv:2410.21680; Meta, arXiv:2407.21783." fig-alt="Log-log scatter plot of mean time to failure in hours versus GPU count with a dashed theoretical 50,000 hours over N line. Filled blue dots mark measured Meta RSC values at 8 and 1,024 GPUs, hollow blue dots mark projections at 16,384 and 131K GPUs, and a dark diamond marks the Llama 3 measurement of 3.1 hours. A short light red band at 16,384 GPUs spans 1.8 to 3.1 hours, labeled failure every 2 to 3 h. Dotted gray reference lines mark 1 day, 1 week, and 3 months."}
+::: {#fig-published-failure-rates fig-env="figure" fig-pos="htb" fig-cap="**Published Failure Rates from Production Clusters**: Measured MTTF values and fitted projections from Meta's RSC clusters [@kokolis2025] plotted with Llama 3 training measurements [@dubey2024llama] against the theoretical $1/\AcceleratorCount$ curve. At `{python} PublishedFailureRates.llama_gpus_str` GPUs, the Kokolis projection and the Llama 3 empirical measurement bracket a failure cadence of roughly two to three hours (the `{python} PublishedFailureRates.kokolis_16k_mttf_attr_str` projection and the `{python} PublishedFailureRates.llama_mttf_attr_str` measurement), confirming that fault tolerance is a mathematical necessity, not an edge case. Data sources: Kokolis et al., arXiv:2410.21680; Meta, arXiv:2407.21783." fig-alt="Log-log scatter plot of mean time to failure in hours versus GPU count with a dashed theoretical `{python} FleetReliabilityRates.gpu_mttf_str` over N line. Filled blue dots mark measured Meta RSC values at 8 and 1,024 GPUs, hollow blue dots mark projections at `{python} PublishedFailureRates.llama_gpus_str` and 131K GPUs, and a dark diamond marks the Llama 3 measurement of `{python} PublishedFailureRates.llama_mttf_str`. A short light red band at `{python} PublishedFailureRates.llama_gpus_str` GPUs spans `{python} PublishedFailureRates.kokolis_hours_str` to `{python} PublishedFailureRates.llama_mttf_str`, labeled failure every 2 to 3 h. Dotted gray reference lines mark 1 day, 1 week, and 3 months."}
 
 ```{python}
 #| echo: false
@@ -1230,7 +1241,7 @@ As components age, they enter the wear-out\index{Bathtub curve!wear-out} phase, 
 
 The practical implication for ML systems is that fleet-wide failure rates can depend on age distribution. Under the bathtub model, a new cohort passes through elevated early-life risk, a relatively stable period, and eventual wear-out. Screening, operating conditions, and replacement policy determine how much of that pattern appears in field data. Mixed-age fleets combine cohorts at different stages, so their aggregate hazard need not follow the curve of a single cohort.
 
-::: {#fig-bathtub-curve fig-env="figure" fig-pos="htb" fig-cap="**The Bathtub Curve**: Hardware failure rates $\ComponentHazardRate(\TimeInstant)$ vary over time. (1) Infant mortality: high failure rate initially due to manufacturing defects. (2) Useful life: constant, low failure rate where random failures dominate. (3) Wear-out: increasing failure rate as components age. Burn-in testing aims to filter out infant mortality failures before deployment." fig-alt="Line graph of failure rate versus component age from days to end of life, showing a bathtub shape across three shaded regions separated by dashed lines: (1) infant mortality in red with a falling rate from manufacturing defects screened by burn-in, (2) useful life in green with a constant rate whose flat floor is highlighted and labeled h equals 1 over MTTF, with MTTF about 50,000 hours, and (3) wear-out in red with a rising rate from electromigration and thermal fatigue."}
+::: {#fig-bathtub-curve fig-env="figure" fig-pos="htb" fig-cap="**The Bathtub Curve**: Hardware failure rates $\ComponentHazardRate(\TimeInstant)$ vary over time. (1) Infant mortality: high failure rate initially due to manufacturing defects. (2) Useful life: constant, low failure rate where random failures dominate. (3) Wear-out: increasing failure rate as components age. Burn-in testing aims to filter out infant mortality failures before deployment." fig-alt="Line graph of failure rate versus component age from days to end of life, showing a bathtub shape across three shaded regions separated by dashed lines: (1) infant mortality in red with a falling rate from manufacturing defects screened by burn-in, (2) useful life in green with a constant rate whose flat floor is highlighted and labeled h equals 1 over MTTF, with MTTF about `{python} FleetReliabilityRates.gpu_mttf_str`, and (3) wear-out in red with a rising rate from electromigration and thermal fatigue."}
 
 ```{python}
 #| echo: false
@@ -1790,19 +1801,20 @@ class CheckpointTradeoffInputs:
     t_write_h = r.write_time.to(hour).magnitude
     mtbf_h = r.mtbf.to(hour).magnitude
     tau_opt_h = r.interval.to(hour).magnitude
+    minimum_waste_pct = 100 * (t_write_h / tau_opt_h + tau_opt_h / (2 * mtbf_h))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(22 < t_write_h * 3600 < 27, "175B checkpoint write should be ~24.5 s")
     check(3.5 < mtbf_h < 4.2, "full-system MTBF should match the worked cascade (~3.87 h)")
     check(12 < tau_opt_h * 60 < 15, "tau_opt should match the Young-Daly notebook (~13.8 min)")
-    check(round(tau_opt_h * 60) == 14, "Prose: figure optimum 14 minutes")
-    check(round(100 * (t_write_h / tau_opt_h + tau_opt_h / (2 * mtbf_h)), 1) == 5.9, "Prose: figure minimum waste 5.9 percent")
-    check(round(scn.workload.parameters.magnitude / 1e9) == 175, "Prose: tradeoff workload 175B")
+    check(scn.workload.parameters == FaultToleranceIntroRecap.m.parameters, "Tradeoff uses the running model")
     check(round(mtbf_h, 2) == round(1 / round(Scenarios.FullSystemFailures10K.result.system_rate, 4), 2), "Prose: same MTBF as worked cascade")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_write_s_str = fmt_time(t_write_h * 3600, "second", precision=1, commas=False)
     mtbf_h_str = fmt_time(mtbf_h, "hour", precision=1, commas=False)
+    optimum_minutes_str = fmt_time(round(tau_opt_h * 60), "minute", precision=0, style="word")
+    minimum_waste_str = fmt(minimum_waste_pct, precision=1)
     tau_opt_min_str = fmt_time(round(tau_opt_h * 60), "minute", precision=0, commas=False)
     n_gpus_str = fmt(n_gpus, precision=0)
 ```
@@ -1869,7 +1881,7 @@ Apply the Young-Daly interval of @eq-ft-young-daly-interval (principle \ref{pri-
 
 The result connects measured or estimated interruption rates to checkpoint policy. At this interval, saving and expected replay together consume approximately `{python} YoungDalyOptimal.overhead_pct_str` of training time in the first-order model, half from writes and half from replay, because at the square-root optimum the two terms of @eq-ft-checkpoint-waste are equal. Plotting those two terms for this cluster shows how forgiving the optimum is (@fig-checkpoint-tradeoff). Write overhead falls hyperbolically and expected rework climbs linearly, so their sum has a shallow floor around `{python} CheckpointTradeoffInputs.tau_opt_min_str`. An interval slightly off the optimum costs little, while one several times too short or too long costs far more, which is why a rough MTBF estimate still yields a usable schedule. How far the estimate itself can be trusted depends on the simplifying assumptions behind it.
 
-::: {#fig-checkpoint-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**The Checkpoint Trade-Off**: Checkpoint save overhead (dashed blue) falls as the interval lengthens, while expected rework after a failure (dashed red) rises; their sum (solid) is minimized at the Young-Daly interval. The curves use this chapter's 175B running example on its `{python} CheckpointTradeoffInputs.n_gpus_str`-GPU cluster, with a `{python} CheckpointTradeoffInputs.t_write_s_str` checkpoint write and a `{python} CheckpointTradeoffInputs.mtbf_h_str` full-system MTBF, which put the optimum near `{python} CheckpointTradeoffInputs.tau_opt_min_str`. The minimum is shallow, so an interval somewhat off the optimum costs little, while a far shorter or far longer one costs a great deal." fig-alt="Plot of share of wall time wasted against checkpoint interval in minutes. A dashed blue save-overhead curve falls hyperbolically, a dashed red expected-rework line rises linearly, and a solid dark total curve has a shallow minimum marked with a green dot at about 14 minutes and 5.9 percent wasted. A dotted dropline from the minimum passes through an open circle where the two dashed terms cross, labeled terms equal. The background left of the optimum is tinted blue and labeled writes dominate; the background to the right is tinted red and labeled rework dominates. Each curve carries a direct label."}
+::: {#fig-checkpoint-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**The Checkpoint Trade-Off**: Checkpoint save overhead (dashed blue) falls as the interval lengthens, while expected rework after a failure (dashed red) rises; their sum (solid) is minimized at the Young-Daly interval. The curves use this chapter's `{python} FaultToleranceIntroRecap.gpt3_params_b_str`B running example on its `{python} CheckpointTradeoffInputs.n_gpus_str`-GPU cluster, with a `{python} CheckpointTradeoffInputs.t_write_s_str` checkpoint write and a `{python} CheckpointTradeoffInputs.mtbf_h_str` full-system MTBF, which put the optimum near `{python} CheckpointTradeoffInputs.tau_opt_min_str`. The minimum is shallow, so an interval somewhat off the optimum costs little, while a far shorter or far longer one costs a great deal." fig-alt="Plot of share of wall time wasted against checkpoint interval in minutes. A dashed blue save-overhead curve falls hyperbolically, a dashed red expected-rework line rises linearly, and a solid dark total curve has a shallow minimum marked with a green dot at about `{python} CheckpointTradeoffInputs.optimum_minutes_str` and `{python} CheckpointTradeoffInputs.minimum_waste_str` percent wasted. A dotted dropline from the minimum passes through an open circle where the two dashed terms cross, labeled terms equal. The background left of the optimum is tinted blue and labeled writes dominate; the background to the right is tinted red and labeled rework dominates. Each curve carries a direct label."}
 
 ```{python}
 #| echo: false
@@ -2780,7 +2792,7 @@ $$ \StragglerStepTime(\DeviceCount) = \max(\FirstRankComputeTime, \SecondRankCom
 
 Many stragglers are gray failures\index{Gray failure!silent degradation}\index{Gray failure!straggler cause}\index{Straggler!gray failure cause}, the silent degradations named in the failure taxonomy, seen from inside a synchronous job, and none of their common causes raises an explicit error. Thermal throttling reduces clock speed, degrading interconnect cables increase communication latency, OS background processes (memory scrubbing, log rotation) consume CPU cycles, and data loading from a congested network filesystem introduces variable I/O delays. A slow worker can continue meeting a liveness timeout while reducing training throughput, or become slow enough to trigger the same timeout as a failed worker.
 
-Progress measurements are therefore needed alongside liveness checks. A common detector records each rank's step time, or the time its contribution reaches each collective, and compares it with the median across ranks, so a rank that is persistently slower than its peers stands out even while it answers every heartbeat. It flags a rank once its time exceeds the median by a set margin over several consecutive steps. A tight margin or a short window catches a degrading device sooner but also flags ranks slowed by transient jitter, while a loose margin leaves the whole job running at the slow rank's pace for longer.
+Progress measurements are therefore needed alongside liveness checks. A common detector records each rank's own compute time per step, or the time its contribution reaches each collective, and compares it with the median across ranks, so a rank that is persistently slower than its peers stands out even while it answers every heartbeat. It flags a rank once its time exceeds the median by a set margin over several consecutive steps. A tight margin or a short window catches a degrading device sooner but also flags ranks slowed by transient jitter, while a loose margin leaves the whole job running at the slow rank's pace for longer.
 
 Timeout policy governs where the system draws the line between *mitigation* (redistributing work or replacing the slow node) and *recovery* (checkpoint-restart). Aggressive timeouts treat transient stragglers as fail-stop crashes, causing unnecessary job restarts that waste more compute than the slowdown itself, whereas conservative timeouts leave thousands of healthy GPUs waiting on a degraded node that will never speed up. A slow rank that stays in the job lowers program goodput, the ratio of a step's ideal execution time to its actual time, on every step, while replacing it spends runtime goodput on the interruption. The goodput accounting of @sec-performance-engineering-goodput-boundaries records these as separate losses. The replacement decision therefore weighs one loss against the other.
 
@@ -3257,11 +3269,14 @@ class ReplicaAvailability:
     down3_h = scn3.replicated_downtime_per_year.to(hour).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6, "margin ladder shows 52.6 minutes and 31.5 s for two and three replicas")
-    check(3.6 < down1_h / 24 < 3.7, "margin ladder shows 3.65 days for one replica")
-    check(round(down1_h / 24, 2) == 3.65, "Prose: one replica 3.65 days")
-    check(round(down2_h * 60, 1) == 52.6, "Prose: two replicas 52.6 minutes")
-    check(round(down3_h * 3600, 1) == 31.5, "Prose: three replicas 31.5 seconds")
+    check(
+        52.5 < down2_h * 60 < 52.7 and 31.4 < down3_h * 3600 < 31.6,
+        "vol2_fault_tolerance_margin_004.svg draws 52.6 minutes and 31.5 s for two and three replicas",
+    )
+    check(3.6 < down1_h / 24 < 3.7, "vol2_fault_tolerance_margin_004.svg draws 3.65 days for one replica")
+    check(round(down1_h / 24, 2) == 3.65, "vol2_fault_tolerance_margin_004.svg draws one replica 3.65 days")
+    check(round(down2_h * 60, 1) == 52.6, "vol2_fault_tolerance_margin_004.svg draws two replicas 52.6 minutes")
+    check(round(down3_h * 3600, 1) == 31.5, "vol2_fault_tolerance_margin_004.svg draws three replicas 31.5 seconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     a1_pct_str = fmt_percent(a_single, precision=0, commas=False, style="prose")
@@ -3281,7 +3296,7 @@ where $\RedundantReplicaCount$ is the number of replicas.
 For a single replica, availability of `{python} ReplicaAvailability.a1_pct_str` corresponds to `{python} ReplicaAvailability.down1_str` of downtime per year. Adding independent replicas changes the tail of the failure distribution quickly. Two replicas give `{python} ReplicaAvailability.a2_pct_str`, or `{python} ReplicaAvailability.down2_str` of downtime per year, and three replicas give `{python} ReplicaAvailability.a3_pct_str`, or `{python} ReplicaAvailability.down3_str`. The arithmetic assumes independent failures and enough capacity on any surviving replica to meet the service target; shared power, shared networking, and shared software bugs reduce actual availability below these theoretical values.
 
 ::: {.column-margin}
-![](images/svg/vol2_fault_tolerance_margin_004.svg){width="100%" fig-alt="Time ladder showing annual downtime dropping from 3.65 days with one replica to 52.6 minutes with two and 31.5 seconds with three."}
+![](images/svg/vol2_fault_tolerance_margin_004.svg){width="100%" fig-alt="Time ladder showing annual downtime dropping from `{python} ReplicaAvailability.down1_str` with one replica to `{python} ReplicaAvailability.down2_str` with two and `{python} ReplicaAvailability.down3_str` with three."}
 
 *Redundancy turns days of downtime into seconds.*
 :::
@@ -3420,7 +3435,7 @@ class KvCacheLiveState:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < kv_gqa.to(GB).magnitude < 45, "footnote quotes about 43 GB per conversation")
-    check(round(kv_gqa.to(GB).magnitude) == 43, "Prose: KV ladder 43 GB")
+    check(round(kv_gqa.to(GB).magnitude) == 43, "fault_tolerance_kv_live_state_ladder.svg draws 43 GB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_k_str = fmt_text(fmt_int(m.context_length // 1024), "K")
@@ -3432,7 +3447,7 @@ In the first of those regimes, multi-turn LLM serving, the KV cache[^fn-kv-cache
 [^fn-kv-cache-resilience]: [offset=-34mm] **KV cache**\index{KV cache!serving fault tolerance}: Stores key and value projections for all previous tokens across all attention layers, with a per-token size derived in @sec-inference-scale-kv-cache-wall. For a Llama-family 70B model at its `{python} KvCacheLiveState.context_k_str` context in BF16, the KV cache is about `{python} KvCacheLiveState.kv_gqa_str` per conversation. Reconstruction can exceed serving latency SLOs even when a replacement replica is already available.
 
 ::: {.column-margin}
-![](images/svg/fault_tolerance_kv_live_state_ladder.svg){width="100%" fig-alt="Two rows. An image retry shows only a thin baseline mark labeled no state lost. An LLM conversation shows a full-width blue bar labeled 43 GB."}
+![](images/svg/fault_tolerance_kv_live_state_ladder.svg){width="100%" fig-alt="Two rows. An image retry shows only a thin baseline mark labeled no state lost. An LLM conversation shows a full-width blue bar labeled `{python} KvCacheLiveState.kv_gqa_str`."}
 
 *A retried image loses nothing; a lost conversation loses `{python} KvCacheLiveState.kv_gqa_str` of KV cache.*
 :::
@@ -4081,6 +4096,71 @@ Keeping the fleet running despite inevitable hardware failures requires three la
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: fault_tolerance_quizzes.json (HTML self-checks).
+# │ Goal:    Give the quizzes the values this chapter computed.
+# │ Show:    Answers, distractors, and bare numbers used inside quiz math.
+# │ How:     Reuse the chapter's cells; emit_quiz fills in the quiz file.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_word
+
+class FaultToleranceQuiz:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    cascade = FailureCascadeExample
+    ladder = ClusterMtbfScaling.scn
+    spare = HotSpareBreakeven
+    checkpoint = YoungDalyOptimal
+    replicas = ReplicaAvailability.scn2
+    fast = YoungDalyIntuitionFallacy
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    small_days = ladder.intervals[ladder.sizes[0]].to(day).magnitude
+    mtbf_s = checkpoint.mtbf.to(second).magnitude
+    interval_min = checkpoint.tau_opt.to(minute).magnitude
+    interval_s = checkpoint.tau_opt.to(second).magnitude
+    both_down = 1 - replicas.any_up
+    available_pct = replicas.any_up * 100
+    missing_factor_min = math.sqrt(fast.write_fast_min * fast.mtbf_min)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(cascade.psu_mttf > FleetReliabilityRates.gpu_mttf_h, "Supply MTTF exceeds GPU MTTF")
+    check(replicas.availability == ReplicaAvailability.a_single, "Replicas share the stated availability")
+    check(replicas.replicas == 2, "Either of two replicas can serve alone")
+    check(missing_factor_min < fast.tau_fast_min, "Omitting the factor shortens the interval")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    supplies_word_str = fmt_word(cascade.psus_per_node)
+    redundant_word_str = fmt_word(cascade.psu_redundancy)
+    small_days_str = fmt_int(round(small_days))
+    ladder_hours_str = fmt_int(round(ClusterMtbfScaling.cluster_mtbf_h[3]))
+    spare_cost_str = fmt_int(round(spare.spare_cost_day))
+    minute_savings_str = fmt_int(round(spare.value_per_min_day, -2))
+    failures_daily_str = fmt(cascade.per_day, precision=1)
+    write_seconds_str = fmt(checkpoint.t_write.to(second).magnitude, precision=1)
+    mtbf_seconds_str = fmt_int(round(mtbf_s))
+    mtbf_seconds_tex_str = MarkdownStr(mtbf_seconds_str.replace(",", "{,}"))
+    interval_minutes_str = fmt(interval_min, precision=1)
+    accepted_minutes_str = fmt_int(round(interval_min))
+    interval_seconds_str = fmt_int(round(interval_s))
+    available_pct_str = fmt(available_pct, precision=2)
+    single_up_str = fmt(replicas.availability, precision=2)
+    replicas_str = fmt_int(replicas.replicas)
+    both_down_str = fmt(both_down, precision=4)
+    any_up_str = fmt(replicas.any_up, precision=4)
+    fast_minutes_str = fmt_int(round(fast.tau_fast_min))
+    fast_mtbf_tex_str = MarkdownStr(fmt_int(fast.mtbf_min).replace(",", "{,}"))
+    fast_write_str = fmt_int(fast.write_fast_min)
+    missing_factor_str = fmt_int(round(missing_factor_min))
+
+emit_quiz("vol2/07_fault_tolerance/fault_tolerance_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

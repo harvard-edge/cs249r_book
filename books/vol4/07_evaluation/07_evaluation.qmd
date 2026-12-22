@@ -85,7 +85,7 @@ A robot that repeatedly opens one door has supplied evidence about that door, it
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_length, fmt_velocity, fmt_latency, fmt_force, fmt_mass, fmt_frequency, check, MarkdownStr, fmt_word
+from mlsysim.fmt import fmt_length, fmt_velocity, fmt_latency, fmt_force, fmt_mass, fmt_frequency, check, MarkdownStr, fmt_word, fmt_int
 
 class EvalMachine:
     """The latch campaign Ch7 evaluates, on the book's running machine."""
@@ -115,7 +115,9 @@ class EvalMachine:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_approach.to(meter / second).magnitude - 0.03) < 1e-9, "Guarded approach is not 0.03 m/s")
+    # margin_latch_peak_force_envelope.svg draws the latch limit.
     check(abs(f_latch_limit.to(newton).magnitude - 100.0) < 1e-9, "Latch limit is not 100 N")
+    # margin_latch_peak_force_envelope.svg draws the tripwire.
     check(abs(f_trip.to(newton).magnitude - 15.0) < 1e-9, "Contact tripwire is not 15 N")
     check(f_trip < f_latch_limit, "The tripwire must end an attempt well below the damage limit")
     check(abs(rack_capacity.to(kilogram).magnitude - 50.0) < 1e-9, "Tote-rack capacity is not 50 kg")
@@ -140,6 +142,8 @@ class EvalMachine:
     v_approach_str = fmt_velocity(v_approach, precision=2)
     f_latch_limit_str = fmt_force(f_latch_limit, precision=0)
     f_trip_str = fmt_force(f_trip, precision=0)
+    latch_limit_newtons_str = fmt_int(f_latch_limit.to(newton).magnitude)
+    trip_newtons_str = fmt_int(f_trip.to(newton).magnitude)
     rack_capacity_str = fmt_mass(rack_capacity, unit=kilogram, precision=0)
     chunk_rate_str = fmt_frequency(chunk_rate)
     chunk_period_str = fmt_latency(chunk_period)
@@ -341,6 +345,7 @@ import math
 from mlsysim import *
 from mlsysim.core.units import *
 from mlsysim.fmt import fmt, fmt_length, fmt_velocity, fmt_time, fmt_angle, fmt_math, sci_latex, check, MarkdownStr
+from mlsysim.fmt import fmt_int, fmt_word
 
 class AisleDrift:
     """Closed-loop drift of a biased navigation policy on the running machine's aisle."""
@@ -363,20 +368,25 @@ class AisleDrift:
     t_impact = drift.time_to_clearance
     x_impact = drift.distance_to_clearance * math.cos(eps)
     aisle_fraction = (x_impact / aisle_length).to("").magnitude
+    mse_exponent = math.floor(math.log10(angular_mse.magnitude))
+    mse_mantissa = angular_mse.magnitude / 10**mse_exponent
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, "Drive limit is not 1.5 m/s")
-    check(abs(clearance.to(meter).magnitude - 0.15) < 1e-9, "Side clearance is not 0.15 m")
     check(abs(((aisle_width - machine_width) / 2 - clearance).to(meter).magnitude) < 1e-9, "Side clearance must equal (aisle - machine) / 2")
     check(abs(aisle_length.to(meter).magnitude - 30.0) < 1e-9, "Aisle length is not 30 m")
-    check(abs(x_impact.to(meter).magnitude - 8.6) < 0.05, "Clearance should be spent in about 8.6 m")
-    check(abs(t_impact.to(second).magnitude - 5.73) < 0.005, "Clearance should be spent in about 5.7 s")
     check(aisle_fraction < 1 / 3, "Prose says less than a third of the aisle")
-    check(abs(heading_offset_deg - 1.0) < 1e-12, "Prose, fig-cap, and fig-alt state a 1.0 degree heading offset")
-    check(abs(angular_mse.magnitude - 3.05e-4) < 5e-7, "fig-alt states an angular MSE of 3.05e-4 rad^2")
+    check(mse_exponent < 0, "The spoken exponent must be negative")
+    check(v == RM.base.max_velocity, "The rollout uses the base drive limit")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_str = fmt_velocity(v, precision=1)
+    heading_word_str = fmt_word(heading_offset_deg)
+    mse_mantissa_str = fmt(mse_mantissa, precision=2)
+    mse_power_word_str = fmt_word(-mse_exponent)
+    speed_mps_str = fmt(v.to("m/s").magnitude, precision=1)
+    clearance_cm_value_str = fmt_int(clearance.to(centimeter).magnitude)
+    impact_seconds_str = fmt(t_impact.to(second).magnitude, precision=1)
+    impact_meters_str = fmt(x_impact.to(meter).magnitude, precision=1)
     clearance_str = fmt_length(clearance, precision=2)
     aisle_width_str = fmt_length(aisle_width, unit=centimeter, precision=0)
     aisle_length_str = fmt_length(aisle_length, precision=0)
@@ -437,7 +447,7 @@ This warehouse scenario highlights the two structural mechanisms that cause open
      attributes keep it as a literal, which the guard pins.
      The figure cell below reads angular_mse, x_impact, and t_impact directly from AisleDrift. -->
 
-::: {#fig-07-open-vs-closed-loop data-explore="original-v4-07-open-vs-closed-loop" data-explore-key="vol4:fig-07-open-vs-closed-loop" fig-env="figure" fig-pos="t" fig-cap="**Open vs. closed loop divergence**: A persistent $1.0^\circ$ heading offset gives `{python} AisleDrift.angular_mse_math` angular mean squared error on recorded centerline states. On the mobile manipulator's aisle, the navigation stack's admitted motion with that fixed heading drifts linearly and reaches the `{python} AisleDrift.clearance_str` side clearance after `{python} AisleDrift.t_impact_str` at the `{python} AisleDrift.v_str` drive limit. The example concerns the navigation stack, not the latch policy under evaluation." fig-alt="Two-panel aisle example, stacked. Top: recorded-state replay scores a constant one-degree heading offset with angular mean squared error 3.05 times 10 to the minus four radians squared and resets the next input to the recorded centerline. Bottom: if that heading persists in a physical rollout at 1.5 meters per second, lateral drift grows linearly and reaches the 15-centimeter side clearance after about 5.7 seconds, 8.6 meters along the aisle. Policy proposals pass through the permission path before the plant moves."}
+::: {#fig-07-open-vs-closed-loop data-explore="original-v4-07-open-vs-closed-loop" data-explore-key="vol4:fig-07-open-vs-closed-loop" fig-env="figure" fig-pos="t" fig-cap="**Open vs. closed loop divergence**: A persistent `{python} AisleDrift.heading_math` heading offset gives `{python} AisleDrift.angular_mse_math` angular mean squared error on recorded centerline states. On the mobile manipulator's aisle, the navigation stack's admitted motion with that fixed heading drifts linearly and reaches the `{python} AisleDrift.clearance_str` side clearance after `{python} AisleDrift.t_impact_str` at the `{python} AisleDrift.v_str` drive limit. The example concerns the navigation stack, not the latch policy under evaluation." fig-alt="Two-panel aisle example, stacked. Top: recorded-state replay scores a constant `{python} AisleDrift.heading_word_str`-degree heading offset with angular mean squared error `{python} AisleDrift.mse_mantissa_str` times 10 to the minus `{python} AisleDrift.mse_power_word_str` radians squared and resets the next input to the recorded centerline. Bottom: if that heading persists in a physical rollout at `{python} AisleDrift.speed_mps_str` meters per second, lateral drift grows linearly and reaches the `{python} AisleDrift.clearance_cm_value_str`-centimeter side clearance after about `{python} AisleDrift.impact_seconds_str` seconds, `{python} AisleDrift.impact_meters_str` meters along the aisle. Policy proposals pass through the permission path before the plant moves."}
 
 ```{python}
 #| echo: false
@@ -742,7 +752,7 @@ When these conditions hold, the sample mean provides an unbiased point estimate 
 from mlsysim import *
 from mlsysim.core.units import *
 import math
-from mlsysim.fmt import fmt_percent, fmt_int, fmt, check, MarkdownStr, fmt_math, fmt_word
+from mlsysim.fmt import fmt_percent, fmt_int, fmt, check, MarkdownStr, fmt_math, fmt_word, fmt_display_math
 
 from mlsysim import RULE_OF_THREE_NUMERATOR
 
@@ -758,6 +768,7 @@ class ClopperPearsonZeroFailure:
     n_one_in = campaign.weak_policy_one_in  # category: illustrative; a policy that fails one run in eight
     n_fallacy = campaign.fallacy_runs  # category: illustrative; clean openings in the perfect-record fallacy
     n_looks = campaign.looks  # category: illustrative; independent 5 percent restarts or test batches in the optional-stopping example
+    confidences = (0.90, confidence, 0.99)  # scenario assumption: compare lower and higher confidence levels
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     p_lower = campaign.lower_bound
@@ -782,19 +793,22 @@ class ClopperPearsonZeroFailure:
     p_target_chk = campaign.estimate_target  # target in the bounds checkpoint's budget estimate
     log_alpha = math.log(alpha)
     chance_denominator = 1 / alpha
+    failure_90 = 1 - p_target_90
+    failure_99 = 1 - p_target_99
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # margin_nonasymptotic_reliability_ladder.svg draws the opening success bound.
     check(abs(p_lower - 0.8609) < 0.001, "Unexpected 20-run lower bound")
-    check(abs(failure_upper - 0.1391) < 0.001, "Unexpected 20-run upper confidence limit")
+    # margin_nonasymptotic_reliability_ladder.svg draws the three-nines run count.
     check(n_req_999 == 2995, "Unexpected sample size for 99.9% reliability")
     check(
         p_target_999**n_req_999_joint <= alpha / n_cells_joint < p_target_999 ** (n_req_999_joint - 1),
         "The Bonferroni count must meet the per-cell significance level with one fewer run falling short",
     )
+    # margin_nonasymptotic_reliability_ladder.svg draws the pilot and industrial run counts.
     check(n_req_99 == 299 and n_req_90 == 29, "Zero-failure counts for 99 and 90 percent should be 299 and 29")
     check(abs(p_clean_at_bound - alpha) < 1e-12, "At the lower bound, n clean runs must have probability alpha")
     check(p_clean_one_in > alpha, "The one-in-eight policy must pass 20/20 more often than alpha")
-    check(n_one_in == 8 and abs(p_clean_one_in - 0.0692) < 0.001, "Unexpected clean-record probability for a one-in-eight policy")
     check(
         math.ceil(1.0 / failure_upper) == n_one_in and 1.0 / n_one_in < failure_upper,
         "Conservative integer denominator must be strictly consistent with 20 clean runs",
@@ -809,8 +823,10 @@ class ClopperPearsonZeroFailure:
     check(rule_numerator == 3, "Rule of three coefficient")
     check(math.isclose(rule_of_three_20, rule_numerator / n_runs, rel_tol=1e-12), "Campaign rule must use the displayed fraction")
     check(rule_of_three_20 > failure_upper, "The Rule of Three overstates the exact limit at n = 20")
-    # margin_nonasymptotic_reliability_ladder.svg fig-alt hand-types 20, 29, 299, 2,995 runs and 86.1 percent
-    check(n_runs == 20 and f"{100 * p_lower:.1f}" == "86.1", "Ladder fig-alt states 20 runs at 86.1 percent")
+    check(9 < n_req_999 / n_req_99 < 11 and 9 < n_req_99 / n_req_90 < 11, "Each further nine costs about ten times the trials")
+    check(math.isclose(campaign.target_rate, 1 - p_target_999), "The failure target must complement the success target")
+    # margin_nonasymptotic_reliability_ladder.svg draws 20, 29, 299, 2,995 runs and 86.1 percent
+    check(n_runs == 20 and f"{100 * p_lower:.1f}" == "86.1", "Ladder artwork states 20 runs at 86.1 percent")
     check(n_cells_joint == 2, "Bonferroni covers the nominal and recovery cells")
     check(n_fallacy == 1000, "Fallacy uses a thousand trials")
     check(
@@ -818,7 +834,8 @@ class ClopperPearsonZeroFailure:
         "Prose: one chance in twenty at 95 percent confidence",
     )
     check(
-        p_target_90 == 0.90 and p_target_99 == 0.99 and p_target_999 == campaign.target == 0.999, "Prose: success targets are 90, 99 and 99.9 percent"
+        p_target_90 == 0.90 and p_target_99 == 0.99 and p_target_999 == campaign.target == 0.999,
+        "margin_nonasymptotic_reliability_ladder.svg draws success targets of 90, 99 and 99.9 percent",
     )
     check(math.isclose(log_alpha, math.log(0.05)), "Prose: the log significance rounds to minus three")
 
@@ -834,6 +851,18 @@ class ClopperPearsonZeroFailure:
     alpha_joint_str = fmt(alpha / n_cells_joint, precision=3)
     n_req_90_str = fmt_int(n_req_90)
     alpha_str = fmt(alpha, precision=2)
+    chance_word_str = MarkdownStr(f"in {fmt_word(round(chance_denominator))}")
+    p_clean_one_in_str = fmt(p_clean_one_in, precision=3)
+    low_confidence_str = fmt_int(100 * confidences[0])
+    reference_confidence_str = fmt_int(100 * confidence)
+    high_confidence_str = fmt_int(100 * confidences[2])
+    failure_90_pct_str = fmt_percent(failure_90, precision=0, style="prose")
+    failure_99_pct_str = fmt_percent(failure_99, precision=0, style="prose")
+    failure_target_pct_str = fmt_percent(campaign.target_rate, precision=1, style="prose")
+    sample_size_math = fmt_display_math(
+        r"\ZeroFailureTrialCount = \left\lceil \frac{\ln(\HypothesisTestSignificanceLevel)}{\ln(\TargetTrialSuccessProbability)} \right\rceil"
+        rf" = \left\lceil \frac{{\ln({alpha_str})}}{{\ln({fmt(p_target_99, precision=2)})}} \right\rceil"
+    )
     p_one_in_str = fmt(1.0 - 1.0 / n_one_in, precision=3)
     complement_math = fmt_math(f"1 - {fmt(confidence, precision=2)}")
     industrial_math = fmt_math(rf"\TargetTrialSuccessProbability = {fmt(p_target_99, precision=2)}")
@@ -881,7 +910,7 @@ The one-sided lower confidence bound therefore marks the threshold below which c
 
 Reading the inversion as a curve makes the logic visible. Plotting `{python} ClopperPearsonZeroFailure.clean_math` against every candidate $\TrialSuccessProbability$ (@fig-07-clean-run-inversion) shows the clean record ruling out only the candidates whose curve lies below the $\HypothesisTestSignificanceLevel$ line, the region left of the crossing at $\TrialSuccessProbability \approx$ `{python} ClopperPearsonZeroFailure.p_lower_val_str`. The one-in-`{python} ClopperPearsonZeroFailure.n_one_in_str` policy sits just above that line, which is why `{python} EvalMachine.runs_word_str` flawless runs cannot reject it.
 
-::: {#fig-07-clean-run-inversion fig-env="figure" fig-pos="htb" fig-cap="**Inverting a clean record into a bound**: The probability that `{python} ClopperPearsonZeroFailure.n_runs_str` independent runs all succeed, $\TrialSuccessProbability^{20}$, against the true per-run success probability $\TrialSuccessProbability$. Candidates left of the crossing with $\HypothesisTestSignificanceLevel =$ `{python} ClopperPearsonZeroFailure.alpha_str` would make the observed record rarer than one campaign in twenty, so the record rules them out; the crossing at $\TrialSuccessProbability \approx$ `{python} ClopperPearsonZeroFailure.p_lower_val_str` is the lower bound. The one-in-eight policy still logs a clean record in `{python} ClopperPearsonZeroFailure.p_clean_one_in_pct_str` of campaigns." fig-alt="Log-scale plot of the probability of twenty clean runs against the true success probability from 0.70 to 1.00. The rising curve crosses a horizontal dashed line at 0.05 near a success probability of 0.861, marked with a dot and a vertical dropline; the region left of the crossing is shaded gray. A second marker at a success probability of 0.875 sits slightly above the line at about 0.069."}
+::: {#fig-07-clean-run-inversion fig-env="figure" fig-pos="htb" fig-cap="**Inverting a clean record into a bound**: The probability that `{python} ClopperPearsonZeroFailure.n_runs_str` independent runs all succeed, `{python} ClopperPearsonZeroFailure.clean_math`, against the true per-run success probability $\TrialSuccessProbability$. Candidates left of the crossing with $\HypothesisTestSignificanceLevel =$ `{python} ClopperPearsonZeroFailure.alpha_str` would make the observed record rarer than one campaign `{python} ClopperPearsonZeroFailure.chance_word_str`, so the record rules them out; the crossing at $\TrialSuccessProbability \approx$ `{python} ClopperPearsonZeroFailure.p_lower_val_str` is the lower bound. The one-in-`{python} ClopperPearsonZeroFailure.n_one_in_str` policy still logs a clean record in `{python} ClopperPearsonZeroFailure.p_clean_one_in_pct_str` of campaigns." fig-alt="Log-scale plot of the probability of `{python} EvalMachine.runs_word_str` clean runs against the true success probability from 0.70 to 1.00. The rising curve crosses a horizontal dashed line at `{python} ClopperPearsonZeroFailure.alpha_str` near a success probability of `{python} ClopperPearsonZeroFailure.p_lower_val_str`, marked with a dot and a vertical dropline; the region left of the crossing is shaded gray. A second marker at a success probability of `{python} ClopperPearsonZeroFailure.p_one_in_str` sits slightly above the line at about `{python} ClopperPearsonZeroFailure.p_clean_one_in_str`."}
 
 ```{python}
 #| echo: false
@@ -976,7 +1005,7 @@ $$\FailureUpperConfidenceLimit = 1 - \HypothesisTestSignificanceLevel^{1/\ZeroFa
 For rare failures ($\TrialFailureProbability \ll 1$), a first-order Taylor series expansion linearizes this bound into the **rule of three**\index{Rule of three!definition} [@hanley1983nothing]. Expanding $\ln(1 - \TrialFailureProbability) = -\TrialFailureProbability - \TrialFailureProbability^2/2 - \dots \approx -\TrialFailureProbability$ and setting the clean-run probability $(1 - \TrialFailureProbability)^{\ZeroFailureTrialCount}$ equal to `{python} ClopperPearsonZeroFailure.alpha_math` yields `{python} ClopperPearsonZeroFailure.log_math`. When $\ZeroFailureTrialCount$ independent trials pass without a single failure, the upper `{python} ClopperPearsonZeroFailure.confidence_pct_str` confidence limit on the per-trial failure probability simplifies to:
 $$\ZeroFailureUpperConfidenceLimit \approx \frac{3}{\ZeroFailureTrialCount}.$$ {#eq-eval-rule-of-three}
 Inverted to size test campaigns, the rule establishes the empirical burden for any target reliability: `{python} ClopperPearsonZeroFailure.sizing_math`. Each additional "nine" of target reliability multiplies the required trial volume tenfold. For the `{python} EvalMachine.runs_word_str` door-opening trials, @eq-eval-rule-of-three yields an approximate upper failure bound of `{python} ClopperPearsonZeroFailure.rule_ratio_math` `{python} ClopperPearsonZeroFailure.rule_of_three_20_str`, whereas the exact Clopper-Pearson computation in napkin math \ref{nbk-evaluation-derivation-20-run-lower-bound} establishes `{python} ClopperPearsonZeroFailure.failure_upper_pct_str`. A policy with a true failure probability as high as `{python} ClopperPearsonZeroFailure.failure_upper_pct_str` remains entirely compatible with `{python} EvalMachine.runs_word_str` consecutive successes at `{python} ClopperPearsonZeroFailure.confidence_pct_str` confidence. The campaign cannot substantiate an industrial claim of `{python} ClopperPearsonZeroFailure.p_target_99_pct_str` reliability. Formally certifying a `{python} ClopperPearsonZeroFailure.p_target_99_pct_str` lower confidence limit (`{python} ClopperPearsonZeroFailure.industrial_math`) at `{python} ClopperPearsonZeroFailure.confidence_pct_str` confidence demands:
-$$\ZeroFailureTrialCount = \left\lceil \frac{\ln(\HypothesisTestSignificanceLevel)}{\ln(\TargetTrialSuccessProbability)} \right\rceil = \left\lceil \frac{\ln(0.05)}{\ln(0.99)} \right\rceil$$ {#eq-eval-zero-failure-sample-size}
+`{python} ClopperPearsonZeroFailure.sample_size_math` {#eq-eval-zero-failure-sample-size}
 which equals `{python} ClopperPearsonZeroFailure.n_req_99_str` consecutive clean trials, an order of magnitude beyond the `{python} EvalMachine.runs_word_str` trials conducted in the initial campaign.[^fn-math-rule-three]
 
 The bound inherits the iid condition of @sec-evaluation-trial-protocol. `{python} EvalMachine.runs_cap_str` runs on Unit 01 therefore bound Unit 01's success probability under the sampled conditions and nothing more. The unit-to-unit variance of @sec-evaluation-what-measured puts Unit 02 in a different population, whose bound needs its own trials or a sample drawn across the fleet.
@@ -984,7 +1013,7 @@ The bound inherits the iid condition of @sec-evaluation-trial-protocol. `{python
 [^fn-math-rule-three]: **Rule of Three**\index{Rule of three!clinical origin}: The heuristic originates in biostatistics, where @hanley1983nothing evaluated the risk to future patients following a clinical trial with zero adverse events across $\ZeroFailureTrialCount$ participants. An embodied evaluation campaign asks an identical question of the next robot trial, and the same $3/\ZeroFailureTrialCount$ ratio governs the bound.
 
 ::: {.column-margin}
-![](images/svg/margin_nonasymptotic_reliability_ladder.svg){width="100%" fig-alt="Horizontal bar ladder on a log scale of consecutive clean runs and the 95 percent success lower limit each supports: 20 runs give 86.1 percent, 29 runs give 90 percent, 299 runs give 99 percent, and 2,995 runs give 99.9 percent."}
+![](images/svg/margin_nonasymptotic_reliability_ladder.svg){width="100%" fig-alt="Horizontal bar ladder on a log scale of consecutive clean runs and the `{python} ClopperPearsonZeroFailure.confidence_pct_str` success lower limit each supports: `{python} ClopperPearsonZeroFailure.n_runs_str` runs give `{python} ClopperPearsonZeroFailure.p_lower_pct_str`, `{python} ClopperPearsonZeroFailure.n_req_90_str` runs give `{python} ClopperPearsonZeroFailure.p_target_90_pct_str`, `{python} ClopperPearsonZeroFailure.n_req_99_str` runs give `{python} ClopperPearsonZeroFailure.p_target_99_pct_str`, and `{python} ClopperPearsonZeroFailure.n_req_999_str` runs give `{python} ClopperPearsonZeroFailure.p_target_999_pct_str`."}
 *Each added nine of reliability costs roughly ten times as many clean runs.*
 :::
 
@@ -1118,10 +1147,11 @@ class DoorCycle:
     table_hours = [n * c for n, c in zip(table_n, [t_cycle.to(hour)] * len(table_n))]  # zip: class scope is not visible inside the comprehension
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(t_cycle.to(second).magnitude - 40.0) < 1e-9, "Door cycle should be 40 s")
     check(t_run == JamReset.t_run, "The door run must match the jammed-reset example")
+    # margin_nonasymptotic_reliability_ladder.svg draws the target run count.
     check(n_target == 2995, "Zero-failure trials for a 99.9 percent lower limit should be 2,995")
     check(abs(t_opening.to(minute).magnitude - 13.33) < 0.005, "Twenty runs should take about 13.3 min")
+    # margin_exposure_wall_ladder.svg draws the door campaign duration.
     check(abs(t_target.to(hour).magnitude - 33.28) < 0.005, "2,995 runs should take about 33.3 h")
     check(abs(t_target_operator.to(hour).magnitude - 66.56) < 0.01, "Two operators should spend about 66.6 h")
     check(8 < shifts_target < 9, "Operator time must exceed eight shifts but fit within nine")
@@ -1133,6 +1163,8 @@ class DoorCycle:
     t_run_str = fmt_time(t_run, unit=second, precision=0)
     t_reset_str = fmt_time(t_reset, unit=second, precision=0)
     t_cycle_str = fmt_time(t_cycle, unit=second, precision=0)
+    target_hours_str = fmt(t_target.to(hour).magnitude, precision=1)
+    cycle_seconds_str = fmt_int(t_cycle.to(second).magnitude)
     t_opening_str = fmt_time(t_opening, unit=minute, precision=1)
     t_target_str = fmt_time(t_target, unit=hour, precision=1)
     t_target_s_str = fmt_time((n_target * t_cycle).to(second), unit=second, precision=0, commas=True)
@@ -1190,7 +1222,7 @@ Multiplying those required sample counts by the door-opening cycle shows how rap
      "29", "299", "2,995 trials" = runs_for(0.9/0.99/0.999, 0.95) in the figure cell, which checks 2,995 against
      ClopperPearsonZeroFailure.n_req_999. -->
 
-::: {#fig-07-confidence-bounds fig-env="figure" fig-pos="t" fig-cap="**Confidence bounds and testing budgets**: (a) One-sided Clopper-Pearson success lower limits after zero failures at 90, 95, and 99 percent confidence; at 95 percent, `{python} ClopperPearsonZeroFailure.n_runs_str` iid runs give `{python} ClopperPearsonZeroFailure.p_lower_pct_str`, and the curves then crowd near the target. (b) The same limits read as failure upper limits on log axes fall about one decade per decade of runs, so each further nine costs about ten times the trials: 99.9 percent needs `{python} ClopperPearsonZeroFailure.n_req_999_str` runs, or `{python} DoorCycle.t_target_str` at the `{python} DoorCycle.t_cycle_str` door cycle." fig-alt="Two stacked panels sharing a log-scale axis of zero-failure trial count from 10 to about 4,000, each with dotted, solid, and dashed curves for 90, 95, and 99 percent confidence. The top panel (a) plots the success lower confidence limit in percent: the curves rise steeply, the 95 percent curve is marked at 86.1 percent success lower and 13.9 percent failure upper for 20 trials, and all three curves bunch together near a dashed 99.9 percent target line. The bottom panel (b) plots the failure upper confidence limit on a log axis as three parallel, nearly straight falling lines, with the 95 percent line marked at 10 percent for 29 trials, 1 percent for 299 trials, and 0.1 percent for 2,995 trials, the last annotated as 33.3 hours at 40 seconds per run."}
+::: {#fig-07-confidence-bounds fig-env="figure" fig-pos="t" fig-cap="**Confidence bounds and testing budgets**: (a) One-sided Clopper-Pearson success lower limits after zero failures at `{python} ClopperPearsonZeroFailure.low_confidence_str`, `{python} ClopperPearsonZeroFailure.reference_confidence_str`, and `{python} ClopperPearsonZeroFailure.high_confidence_str` percent confidence; at `{python} ClopperPearsonZeroFailure.confidence_pct_str`, `{python} ClopperPearsonZeroFailure.n_runs_str` iid runs give `{python} ClopperPearsonZeroFailure.p_lower_pct_str`, and the curves then crowd near the target. (b) The same limits read as failure upper limits on log axes fall about one decade per decade of runs, so each further nine costs about ten times the trials: `{python} ClopperPearsonZeroFailure.p_target_999_pct_str` needs `{python} ClopperPearsonZeroFailure.n_req_999_str` runs, or `{python} DoorCycle.t_target_str` at the `{python} DoorCycle.t_cycle_str` door cycle." fig-alt="Two stacked panels sharing a log-scale axis of zero-failure trial count from 10 to about 4,000, each with dotted, solid, and dashed curves for `{python} ClopperPearsonZeroFailure.low_confidence_str`, `{python} ClopperPearsonZeroFailure.reference_confidence_str`, and `{python} ClopperPearsonZeroFailure.high_confidence_str` percent confidence. The top panel (a) plots the success lower confidence limit in percent: the curves rise steeply, the `{python} ClopperPearsonZeroFailure.confidence_pct_str` curve is marked at `{python} ClopperPearsonZeroFailure.p_lower_pct_str` success lower and `{python} ClopperPearsonZeroFailure.failure_upper_pct_str` failure upper for `{python} ClopperPearsonZeroFailure.n_runs_str` trials, and all three curves bunch together near a dashed `{python} ClopperPearsonZeroFailure.p_target_999_pct_str` target line. The bottom panel (b) plots the failure upper confidence limit on a log axis as three parallel, nearly straight falling lines, with the `{python} ClopperPearsonZeroFailure.confidence_pct_str` line marked at `{python} ClopperPearsonZeroFailure.failure_90_pct_str` for `{python} ClopperPearsonZeroFailure.n_req_90_str` trials, `{python} ClopperPearsonZeroFailure.failure_99_pct_str` for `{python} ClopperPearsonZeroFailure.n_req_99_str` trials, and `{python} ClopperPearsonZeroFailure.failure_target_pct_str` for `{python} ClopperPearsonZeroFailure.n_req_999_str` trials, the last annotated as `{python} DoorCycle.target_hours_str` hours at `{python} DoorCycle.cycle_seconds_str` seconds per run."}
 
 ```{python}
 #| echo: false
@@ -1224,7 +1256,7 @@ fig, (ax, ax_f) = plt.subplots(2, 1, figsize=(6.2, 7.6))
 # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
 # Scenario parameters
 REFERENCE_CONFIDENCE = ClopperPearsonZeroFailure.confidence
-CONFIDENCES = (0.90, REFERENCE_CONFIDENCE, 0.99)  # scenario assumption: compare the campaign with lower and higher confidence levels
+CONFIDENCES = ClopperPearsonZeroFailure.confidences
 TARGET = ClopperPearsonZeroFailure.p_target_999
 CYCLE_SECONDS = DoorCycle.t_cycle.to(second).magnitude
 NINES = ClopperPearsonZeroFailure.campaign.nine_targets
@@ -1439,8 +1471,10 @@ class Sprt:
     p_good_rejected_fixed = test.fixed_rejects_acceptable  # a p1 policy fails the fixed zero-failure test
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # margin_sprt_corridor_trace.svg draws both boundaries and the failure increment.
     check(abs(inc_success - 0.09531) < 1e-5 and abs(inc_failure + 2.30259) < 1e-5, "SPRT increments changed")
     check(abs(A - 2.890) < 5e-4 and abs(B + 2.251) < 5e-4, "Wald boundaries changed")
+    # margin_sprt_corridor_trace.svg draws the clean run count at acceptance.
     check(n_accept == 31, "Accepting from zero should take 31 clean runs")
     check(inc_failure < B, "One failure from zero must cross the rejection boundary")
     check(B < score_trace < A, "After 25 successes and one failure the test must still be running")
@@ -1448,15 +1482,18 @@ class Sprt:
     check(n_fixed_90 == 29 and abs(p_good_rejected_fixed - 0.2528) < 0.001, "Fixed 29-run test rejects a p1 policy about 25 percent of the time")
     check(n_fixed_90 == ClopperPearsonZeroFailure.n_req_90, "The fixed test must be the 90 percent zero-failure count")
     check(p0 == 0.10 and p1 == 0.01 and alpha == 0.05 and beta == 0.10, "Prose: the sequential test fixes both failure rates and error targets")
-    # margin_sprt_corridor_trace.svg fig-alt hand-types 2.89, minus 2.25, 31 clean runs, 25 runs, and 2.30
+    # margin_sprt_corridor_trace.svg draws the boundaries and the traced campaign.
     check(
         f"{A:.2f}" == "2.89" and f"{B:.2f}" == "-2.25" and f"{abs(inc_failure):.2f}" == "2.30" and m_before_fail == 25,
-        "SPRT corridor fig-alt values changed",
+        "SPRT corridor artwork values changed",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     inc_success_str = fmt(inc_success, precision=4)
     inc_failure_str = fmt(abs(inc_failure), precision=3)
+    acceptance_alt_str = fmt(A, precision=2)
+    rejection_alt_str = fmt(abs(B), precision=2, prefix="minus ")
+    failure_drop_str = fmt(abs(inc_failure), precision=2)
     A_str = fmt(A, precision=3)
     B_str = fmt(B, precision=3)
     n_accept_str = fmt_int(n_accept)
@@ -1486,7 +1523,7 @@ where $\HypothesisTestSignificanceLevel$ represents the allowed probability of a
 On the latch testbed, those increments allow an acceptable policy to survive an isolated failure while still rejecting a poor policy quickly. Starting from a neutral score of zero, a failure on the first run crosses boundary $\SprtLowerBoundary$ immediately, halting testing. Conversely, reaching acceptance from zero requires `{python} Sprt.n_accept_str` consecutive clean runs, found by dividing threshold $\SprtUpperBoundary$ by the per-success increment and rounding up. Unlike a rigid zero-failure protocol, a failure mid-campaign does not force immediate termination. After `{python} Sprt.m_before_fail_str` clean runs and one failure, the score settles at `{python} Sprt.score_trace_str`, remaining between the thresholds, so testing continues. Compare this with a fixed-sample zero-failure test for a `{python} Sprt.fixed_pct_str` success lower limit, which requires `{python} Sprt.n_fixed_90_str` clean runs and rejects upon any failure. While both designs demand comparable trials on a spotless record, the fixed test rejects an acceptable policy with $\TrialFailureProbability = \HypothesizedTrialFailureProbability_1$ in `{python} Sprt.p_good_rejected_fixed_pct_str` of campaigns, whereas the sequential test explicitly bounds that Type II error. The sequential design earns its place on the testbed by controlling both error modes, not simply by promising fewer trials.
 
 ::: {.column-margin}
-![](images/svg/margin_sprt_corridor_trace.svg){width="100%" fig-alt="Log-likelihood score against run count between a green acceptance boundary at 2.89 and a red rejection boundary at minus 2.25. A clean record climbs in small steps and meets acceptance after 31 clean runs; a traced campaign climbs for 25 runs, then one failure drops it by 2.30, still inside the corridor."}
+![](images/svg/margin_sprt_corridor_trace.svg){width="100%" fig-alt="Log-likelihood score against run count between a green acceptance boundary at `{python} Sprt.acceptance_alt_str` and a red rejection boundary at `{python} Sprt.rejection_alt_str`. A clean record climbs in small steps and meets acceptance after `{python} Sprt.n_accept_str` clean runs; a traced campaign climbs for `{python} Sprt.m_before_fail_str` runs, then one failure drops it by `{python} Sprt.failure_drop_str`, still inside the corridor."}
 *Each clean run adds `{python} Sprt.inc_success_str`; one failure subtracts `{python} Sprt.inc_failure_str`.*
 :::
 
@@ -1656,7 +1693,7 @@ from mlsysim.core.units import *
 import math
 from decimal import Decimal
 from mlsysim import RULE_OF_THREE_NUMERATOR
-from mlsysim.fmt import fmt, fmt_int, fmt_math, sci_latex, check, fmt_percent, MarkdownStr
+from mlsysim.fmt import fmt, fmt_int, fmt_math, sci_latex, check, fmt_percent, MarkdownStr, fmt_display_math
 
 class ExposureWall:
     """Zero-event exposure needed to bound a constant hazard rate, per single machine."""
@@ -1672,6 +1709,7 @@ class ExposureWall:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     t_e6 = wall.exposure(rate_e6)
+    t_e4 = wall.exposure(wall.rates[0])
     t_e9 = wall.exposure(rate_e9)
     t_e9_fleet = wall.fleet_time(rate_e9)
     ln_inv_alpha = wall.ln_inv_alpha
@@ -1680,6 +1718,8 @@ class ExposureWall:
     gap_e9 = wall.shortfall(rate_e9)
     alpha = 1 - confidence
     exponents = [math.log10(r.to(1 / hour).magnitude) for r in wall.rates]
+    million_hours = t_e6.to(hour).magnitude / 1e6
+    billion_hours = t_e9.to(hour).magnitude / 1e9
 
     yr_e6 = t_e6.to(year).magnitude
     yr_e9_fleet = t_e9_fleet.to(year).magnitude
@@ -1687,7 +1727,9 @@ class ExposureWall:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(math.isclose(ln_inv_alpha, 2.99573227355399, rel_tol=1e-12), "Exact negative log significance")
     check(fleet_rigs == 100, "Exposure fleet size")
+    # margin_exposure_wall_ladder.svg draws the middle exposure.
     check(math.isclose(t_e6.to(hour).magnitude, 2995732.2735539903, rel_tol=1e-12), "Exposure hours at 1e-6")
+    # margin_exposure_wall_ladder.svg draws the longest exposure.
     check(math.isclose(t_e9.to(hour).magnitude, 2995732273.55399, rel_tol=1e-12), "Exposure hours at 1e-9")
     check(math.isclose(yr_e6, 341.744498466118, rel_tol=1e-12), "Single machine duration")
     check(math.isclose(yr_e9_fleet, 3417.444984661179, rel_tol=1e-12), "Fleet duration")
@@ -1701,6 +1743,7 @@ class ExposureWall:
         math.isclose(gap_e9, (t_e9 / t_rig_year).to("dimensionless").magnitude, rel_tol=1e-12), "Shortfall at 1e-9 must equal exposure in rig-years"
     )
     check(confidence == 0.95 and math.isclose(alpha, 0.05), "Prose: the exposure bound uses 95 percent confidence")
+    # margin_exposure_wall_ladder.svg draws the hourly hazard exponents.
     check(exponents == [-4, -6, -9], "Prose: the three hourly hazards span the specified powers of ten")
     check(rule_numerator == 3.0, "Prose: the exposure approximation uses the rule of three")
 
@@ -1722,6 +1765,16 @@ class ExposureWall:
     divisor_math = fmt_math(rf"/ 10^{{{fmt_int(exponents[1])}}} \approx")
     limit_math = fmt_math(rf"\ConstantHazardRate \le 10^{{{fmt_int(exponents[2])}}}")
     numerator_str = MarkdownStr(f"{rule_numerator:.1f}")  # one decimal place, as the rule of three is written
+    exposure_bound_math = fmt_display_math(
+        r"\FailureObservationInterval \ge \frac{\ln(1/\HypothesisTestSignificanceLevel)}{\ConstantHazardRate}"
+        rf" \approx \frac{{{numerator_str}}}{{\ConstantHazardRate}}"
+    )
+    hours_e4_str = fmt_int(round(t_e4.to(hour).magnitude), commas=True)
+    million_hours_str = fmt(million_hours, precision=1)
+    billion_hours_str = fmt(billion_hours, precision=1)
+    power_e4_str = fmt_int(-exponents[0], prefix="minus ")
+    power_e6_str = fmt_int(-exponents[1], prefix="minus ")
+    power_e9_str = fmt_int(-exponents[2], prefix="minus ")
     interval_math = fmt_math(rf"\FailureObservationInterval \ge {numerator_str}/\ConstantHazardRate")
     ratio_math = fmt_math(rf"{fmt_int(rule_numerator)}/\ConstantHazardRate")
     approximate_bound_math = fmt_math(rf"\FailureObservationInterval \ge {fmt_int(rule_numerator)}/\ConstantHazardRate")
@@ -1730,7 +1783,7 @@ class ExposureWall:
 Failing to pull a warehouse door latch open wastes a cycle, whereas crushing an obstacle or shearing a structural pin creates a physical hazard whose rate must be bounded across every hour the robot stays energized. Evaluating task success and evaluating system safety therefore require different statistical currencies. Repetitive manipulation tasks measure success across discrete trials, whereas physical hazard bounds measure event rates per unit of operating exposure, typically operating hours or travel distance. Engineers cannot conflate a task failure with a hazardous outcome, nor can they infer physical hazard severity from a trial success percentage alone.
 
 Under the assumption of a constant hazard rate $\ConstantHazardRate$, an empirical test that logs an uninterrupted operational exposure $\FailureObservationInterval$ without observing a hazardous event yields a record whose likelihood is $e^{-\ConstantHazardRate \FailureObservationInterval}$, the continuous-time analog of the Bernoulli trial probability $\TrialSuccessProbability^{\ZeroFailureTrialCount}$. Setting this observation probability equal to the significance threshold $\HypothesisTestSignificanceLevel$, exactly as @eq-eval-zero-failure-bound established for discrete trials, yields the minimum failure-free exposure time required to bound the hazard rate from above:
-$$\FailureObservationInterval \ge \frac{\ln(1/\HypothesisTestSignificanceLevel)}{\ConstantHazardRate} \approx \frac{3.0}{\ConstantHazardRate}$$ {#eq-eval-exposure-wall}
+`{python} ExposureWall.exposure_bound_math` {#eq-eval-exposure-wall}
 evaluated at a `{python} ExposureWall.confidence_pct_str` confidence level (`{python} ExposureWall.alpha_math`). This relationship is the continuous-time formulation of the rule of three, substituting continuous operating hours for discrete test cycles. In life-critical cyber-physical systems, mandated rate targets routinely reach `{python} ExposureWall.hazard_math[2]` dangerous failures per operating hour.[^fn-std-rate-target]
 
 ::: {#dfn-evaluation-exposure-wall .callout-definition title="Exposure wall"}
@@ -1764,7 +1817,7 @@ Translating those hour requirements into machine-years on parallel physical rigs
 :::
 
 ::: {.column-margin}
-![](images/svg/margin_exposure_wall_ladder.svg){width="100%" fig-alt="Horizontal bars on a log scale show test time including resets for the door campaign and failure-free operating time for the rate targets. The bars show 33.3 hours for the door campaign's 99.9 percent trial count, 29,957 hours at 10 to the minus 4 per hour, 3.0 million hours at 10 to the minus 6, and 3.0 billion hours at 10 to the minus 9."}
+![](images/svg/margin_exposure_wall_ladder.svg){width="100%" fig-alt="Horizontal bars on a log scale show test time including resets for the door campaign and failure-free operating time for the rate targets. The bars show `{python} DoorCycle.target_hours_str` hours for the door campaign's `{python} ClopperPearsonZeroFailure.p_target_999_pct_str` trial count, `{python} ExposureWall.hours_e4_str` hours at 10 to the `{python} ExposureWall.power_e4_str` per hour, `{python} ExposureWall.million_hours_str` million hours at 10 to the `{python} ExposureWall.power_e6_str`, and `{python} ExposureWall.billion_hours_str` billion hours at 10 to the `{python} ExposureWall.power_e9_str`."}
 *The door campaign occupies `{python} DoorCycle.t_target_str` including resets. The required failure-free operating time reaches `{python} ExposureWall.t_e9_math` hours at `{python} ExposureWall.hazard_math[2]` per hour.*
 :::
 
@@ -1804,8 +1857,8 @@ class AvExposure:
     rate_fatal = float(road.rates["fatalities"])  # category: literature; RAND RR-1478 Table 1 (A)
     rate_injury = float(road.rates["injuries"])  # category: literature; RAND RR-1478 Table 1 (B), reported injuries
     rate_crash = float(road.rates["crashes"])  # category: literature; RAND RR-1478 Table 1 (C), reported crashes
-    # Miles required, millions: rows (1) zero failures, 95% upper limit at the benchmark;
-    # (2) rate within 20% at 95%; (3) 20% better than human at 95% and 80% power
+    # Required miles in millions for the zero-event bound, rate precision,
+    # and improvement over the human benchmark at the specified power.
     miles_fatal = road.requirements("fatalities")  # category: literature; RAND RR-1478 Table 1
     miles_injury = road.requirements("injuries")  # category: literature; RAND RR-1478 Table 1
     miles_crash = road.requirements("crashes")  # category: literature; RAND RR-1478 Table 1
@@ -1828,8 +1881,6 @@ class AvExposure:
     check(4 < fatal_zero_ratio < 5, "Prose says the fatality requirement is about five times the fleet total")
     check(miles_fatal[1] > 100 * waymo_ro_miles, "Fatality precision mileage exceeds fleet exposure by over 100 times")
     check(miles_fatal[2] > 100 * waymo_ro_miles, "Fatality better-than-human mileage exceeds fleet exposure by over 100 times")
-    check(road.confidence == 0.95, "RAND zero-event row uses 95 percent confidence")
-    check(round(rate_fatal, 2) == 1.09, "Alt gives a fatality benchmark of 1.09")
     check(round(miles_fatal[0], 0) == 275, "Alt gives 275 million miles for fatal zero-failure")
     check(round(miles_fatal[1] / 1000, 1) == 8.8, "Alt gives 8.8 billion miles for fatal precision")
     check(round(miles_fatal[2] / 1000, 0) == 11, "Alt gives 11 billion miles for fatal improvement")
@@ -1840,10 +1891,6 @@ class AvExposure:
     check(round(miles_crash[1], 0) == 51, "Alt gives 51 million miles for crash precision")
     check(round(miles_crash[2], 0) == 65, "Alt gives 65 million miles for crash improvement")
     check(round(waymo_ro_miles, 1) == 56.7, "Alt fixes fleet exposure at 56.7 million miles")
-    check(
-        rand_precision_pct == 20 and rand_improvement_pct == 20 and rand_power_pct == 80,
-        "Prose: RAND specifies the precision, improvement and power for the road comparison",
-    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     miles_fatal_zero_str = fmt_int(round(miles_fatal[0]))
@@ -1853,6 +1900,8 @@ class AvExposure:
     fatal_zero_ratio_str = fmt(fatal_zero_ratio, precision=1)
     confidence_pct_str = fmt_percent(road.confidence, precision=0, style="prose")
     precision_pct_str = fmt_percent(rand_precision_pct / 100, precision=0, style="prose")
+    improvement_pct_str = fmt_percent(rand_improvement_pct / 100, precision=0, style="prose")
+    power_pct_str = fmt_percent(rand_power_pct / 100, precision=0, style="prose")
     confidence_symbol_pct_str = fmt_percent(road.confidence, precision=0, style="symbol")
     precision_symbol_pct_str = fmt_percent(rand_precision_pct / 100, precision=0, style="symbol")
     improvement_symbol_pct_str = fmt_percent(rand_improvement_pct / 100, precision=0, style="symbol")
@@ -1875,7 +1924,7 @@ Butler and Finelli's conclusion carries over to physical AI unchanged, and auton
      Keep in sync with AvExposure: 275 million, 8.8 billion, 11 billion (fatality); 3.9, 125, 161 million (injury);
      1.6, 51, 65 million (crash); 56.7 million rider-only miles through January 2025. -->
 
-::: {#fig-07-av-miles-scaling fig-env="figure" fig-pos="htb" fig-cap="**Miles needed to demonstrate road-vehicle reliability**: RAND's Table 1 requirements at three human-driver benchmark rates [@kalra2016rr1478], for three statistical questions: a zero-failure 95 percent upper limit at the benchmark, a rate estimate within 20 percent, and a demonstration that the rate is 20 percent better than human at 80 percent power. The dashed line marks `{python} AvExposure.waymo_ro_miles_str` million rider-only miles, Waymo's total through January 2025 [@kusano2025comparison]. That exposure clears the zero-failure rows for injuries and crashes and the crash-precision row, and falls short of every fatality requirement." fig-alt="Horizontal bar chart on a logarithmic miles axis. Three groups: fatalities at 1.09 per 100 million miles need 275 million, 8.8 billion, and 11 billion miles for the three questions; reported injuries need 3.9, 125, and 161 million; reported crashes need 1.6, 51, and 65 million. A dashed vertical line at 56.7 million rider-only miles through January 2025 lies beyond the injury and crash zero-failure bars and the crash precision bar, and short of all fatality bars."}
+::: {#fig-07-av-miles-scaling fig-env="figure" fig-pos="htb" fig-cap="**Miles needed to demonstrate road-vehicle reliability**: RAND's Table 1 requirements at three human-driver benchmark rates [@kalra2016rr1478], for three statistical questions: a zero-failure `{python} AvExposure.confidence_pct_str` upper limit at the benchmark, a rate estimate within `{python} AvExposure.precision_pct_str`, and a demonstration that the rate is `{python} AvExposure.improvement_pct_str` better than human at `{python} AvExposure.power_pct_str` power. The dashed line marks `{python} AvExposure.waymo_ro_miles_str` million rider-only miles, Waymo's total through January 2025 [@kusano2025comparison]. That exposure clears the zero-failure rows for injuries and crashes and the crash-precision row, and falls short of every fatality requirement." fig-alt="Horizontal bar chart on a logarithmic miles axis. Three groups: fatalities at `{python} AvExposure.rate_fatal_str` per 100 million miles need 275 million, 8.8 billion, and 11 billion miles for the three questions; reported injuries need 3.9, 125, and 161 million; reported crashes need 1.6, 51, and 65 million. A dashed vertical line at 56.7 million rider-only miles through January 2025 lies beyond the injury and crash zero-failure bars and the crash precision bar, and short of all fatality bars."}
 
 ```{python}
 #| echo: false
@@ -2008,6 +2057,7 @@ class MtbfCampaign:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v.to(meter / second).magnitude - 1.5) < 1e-9, "Drive limit is not 1.5 m/s")
+    # margin_exposure_wall_ladder.svg draws the shortest hazard exposure.
     check(abs(t_continuous.to(hour).magnitude - 29957) < 1, "Continuous exposure should be about 29,957 h")
     check((n_req - 1) * t_mission < t_continuous <= n_req * t_mission, "The required missions must supply the exposure, with one fewer falling short")
     check(t_calendar == (n_req * (t_mission + t_reset)).to(hour), "Calendar time must include one reset per completed mission")
@@ -2021,13 +2071,13 @@ class MtbfCampaign:
         hourly_rate == 1e-4 and rate_exponent == -4 and rate_coefficient == 1.0 and mtbf_hours == 10000,
         "Prose: the hourly rate implies ten thousand hours between failures",
     )
-    # margin_exposure_wall_ladder.svg fig-alt hand-types 33.3, 29,957, 3.0 million, and 3.0 billion hours
+    # margin_exposure_wall_ladder.svg draws 33.3, 29,957, 3.0 million, and 3.0 billion hours
     check(
         f"{DoorCycle.t_target.to(hour).magnitude:.1f}" == "33.3"
-        and round(t_continuous.to(hour).magnitude) == 29957
+        and round(t_continuous.to(hour).magnitude) == round(ExposureWall.t_e4.to(hour).magnitude) == 29957
         and f"{ExposureWall.t_e6.to(hour).magnitude / 1e6:.1f}" == "3.0"
         and f"{ExposureWall.t_e9.to(hour).magnitude / 1e9:.1f}" == "3.0",
-        "Exposure-wall ladder fig-alt values changed",
+        "Exposure-wall ladder artwork values changed",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2178,22 +2228,24 @@ class MeanVsPeak:
     check(f_mean < EvalMachine.f_trip, "The mean must sit below the contact tripwire")
     check(f_p99 > EvalMachine.f_latch_limit, "The tail must exceed the latch limit")
     check(tail.trials == 100, "Prose: the nominal mean spans one hundred trials")
-    # margin_latch_peak_force_envelope.svg fig-alt hand-types 12, 115, 100, and 15 newtons
+    # margin_latch_peak_force_envelope.svg draws 12, 115, 100, and 15 newtons
     check(
         [round(f.to(newton).magnitude) for f in (f_mean, f_p99, EvalMachine.f_latch_limit, EvalMachine.f_trip)] == [12, 115, 100, 15],
-        "Latch peak envelope fig-alt values changed",
+        "Latch peak envelope artwork values changed",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     f_mean_str = fmt_force(f_mean, precision=0)
     f_p99_str = fmt_force(f_p99, precision=0)
+    mean_newtons_str = fmt_int(f_mean.to(newton).magnitude)
+    peak_newtons_str = fmt_int(f_p99.to(newton).magnitude)
     hundreds_word_str = fmt_word(tail.trials / 100)
 ```
 
 Average metrics can also mask structural overloads that occur before any boundary can intervene, which matters when evaluating physical hardware survival. Consider a learned mobile manipulation policy whose average latch contact force across `{python} MeanVsPeak.hundreds_word_str` hundred nominal trials is only $\MeanLatchContactForce =$ `{python} MeanVsPeak.f_mean_str`, below the `{python} EvalMachine.f_trip_str` contact tripwire threshold. However, if the gripper strikes the strike plate at a slight angular offset, the tail of the empirical peak-force distribution reaches a 99th-percentile impact of `{python} MeanVsPeak.f_p99_str`. This transient peak breaches the structural latch limit of `{python} EvalMachine.f_latch_limit_str` despite the benign average. A peak of that size in a campaign guarded by a `{python} EvalMachine.f_trip_str` tripwire is not a contradiction. Because the first impact peak arrives faster than the tripwire can act, these trials record the overshoot first and are ended by the tripwire afterward as failures, for reasons the two impact deadlines below explain. While a single force peak does not directly equate to total impulse or plastic deformation (which depend on the full force-time profile, structural load paths, and material yield criteria), it reveals how central tendencies conceal destructive tail behavior.
 
 ::: {.column-margin}
-![](images/svg/margin_latch_peak_force_envelope.svg){width="100%" fig-alt="Two horizontal bars of latch contact force against a red dashed latch limit of 100 newtons. The mean of 12 newtons sits left of a dotted tripwire at 15 newtons, and the 99th-percentile peak of 115 newtons runs past the limit into the shaded region."}
+![](images/svg/margin_latch_peak_force_envelope.svg){width="100%" fig-alt="Two horizontal bars of latch contact force against a red dashed latch limit of `{python} EvalMachine.latch_limit_newtons_str` newtons. The mean of `{python} MeanVsPeak.mean_newtons_str` newtons sits left of a dotted tripwire at `{python} EvalMachine.trip_newtons_str` newtons, and the 99th-percentile peak of `{python} MeanVsPeak.peak_newtons_str` newtons runs past the limit into the shaded region."}
 *A `{python} MeanVsPeak.f_mean_str` mean hides a `{python} MeanVsPeak.f_p99_str` peak past the `{python} EvalMachine.f_latch_limit_str` limit.*
 :::
 
@@ -2365,15 +2417,17 @@ class AutosteerDenominator:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     reported_change = record.reported_change
+    reported_drop_pct = round(-100 * reported_change, -1)
     cohort_change = record.cohort_change
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(-0.40 < reported_change < -0.35, "The report rounds its drop to almost 40 percent")
+    check(-0.40 < reported_change < -0.35, "The report rounds its drop to almost the next multiple of ten percent")
     check(round(100 * cohort_change) == 59, f"Prose: the complete-exposure cohort shows a 59 percent rise, got {100 * cohort_change:.1f}")
     check(round(100 * exact_share) < 50, "Vehicles with exact exposure must fit within the minority with installation readings")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rate_before_str = fmt(rate_before, precision=1)
+    reported_drop_pct_str = fmt_int(reported_drop_pct)
     rate_after_str = fmt(rate_after, precision=1)
     cohort_before_str = fmt(cohort_before, precision=2)
     cohort_after_str = fmt(cohort_after, precision=2)
@@ -2382,11 +2436,11 @@ class AutosteerDenominator:
 ```
 
 ::: {#ws-evaluation-nhtsa-40-percent-mirage .callout-war-story title="The 2017 NHTSA Autopilot crash rate mirage"}
-**Context**: In January 2017, the National Highway Traffic Safety Administration (NHTSA) closed Preliminary Evaluation PE 16-007, which it had opened after a fatal Florida crash of a Model S operating in Autopilot mode [@nhtsa2017pe16007]. The closing report compared airbag-deployment crash rates in the subject Tesla vehicles before and after Autosteer was installed and stated that "the Tesla vehicles crash rate dropped by almost 40 percent after Autosteer installation," from `{python} AutosteerDenominator.rate_before_str` to `{python} AutosteerDenominator.rate_after_str` crashes per million miles.
+**Context**: In January 2017, the National Highway Traffic Safety Administration (NHTSA) closed Preliminary Evaluation PE 16-007, which it had opened after a fatal Florida crash of a Model S operating in Autopilot mode [@nhtsa2017pe16007]. The closing report compared airbag-deployment crash rates in the subject Tesla vehicles before and after Autosteer was installed and stated that "the Tesla vehicles crash rate dropped by almost `{python} AutosteerDenominator.reported_drop_pct_str` percent after Autosteer installation," from `{python} AutosteerDenominator.rate_before_str` to `{python} AutosteerDenominator.rate_after_str` crashes per million miles.
 
 **Mechanism**: The rate divided airbag deployments by miles driven before and after installation, and the report's own footnote noted that the rates "are for all miles travelled before and after Autopilot installation and are not limited to actual Autopilot use." The denominator therefore never measured exposure to Autosteer itself, and it was incomplete as well. A replication by Quality Control Systems Corporation found that the odometer reading at installation appears to have been reported for fewer than half of the vehicles, and that exact exposure before and after installation could be computed for only `{python} AutosteerDenominator.exact_share_str` percent of them [@qcs2019nhtsa]. The mileage NHTSA left uncounted, because it could be assigned to neither period, was concentrated among the vehicles with the least exposure before installation.
 
-**Impact**: In the one cohort with complete exposure in both periods, the airbag-deployment crash rate rose `{python} AutosteerDenominator.cohort_change_str` percent after installation, from `{python} AutosteerDenominator.cohort_before_str` to `{python} AutosteerDenominator.cohort_after_str` per million miles, a result the replication qualified with "if these data are to be believed." Its authors concluded that the overall 40 percent reduction was "an artifact of the Agency's treatment of mileage information that is actually missing in the underlying dataset." The replication does not measure Autosteer's effect either. It shows that the published denominator could not support the reported reduction.
+**Impact**: In the one cohort with complete exposure in both periods, the airbag-deployment crash rate rose `{python} AutosteerDenominator.cohort_change_str` percent after installation, from `{python} AutosteerDenominator.cohort_before_str` to `{python} AutosteerDenominator.cohort_after_str` per million miles, a result the replication qualified with "if these data are to be believed." Its authors concluded that the overall `{python} AutosteerDenominator.reported_drop_pct_str` percent reduction was "an artifact of the Agency's treatment of mileage information that is actually missing in the underlying dataset." The replication does not measure Autosteer's effect either. It shows that the published denominator could not support the reported reduction.
 
 **Response**: The correction came from outside the agency and two years after the closing report, because the per-vehicle mileage records that exposed the denominator were released only after a Freedom of Information Act lawsuit against the Department of Transportation [@qcs2019nhtsa].
 

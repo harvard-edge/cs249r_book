@@ -82,6 +82,7 @@ from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_memory_capacity, fmt_par
 class KvGeometry:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     tool_wait = Scenarios.RepairToolWaitPausedState.wait
+    zones = Scenarios.RepairRequestZones
     _short = Scenarios.Llama3_70BShortContextAdmissionDgxH100
     _agent = Scenarios.Llama3_70BAgentContextAdmissionDgxH100
     _long = Scenarios.Llama3_70BLongContextAdmissionDgxH100
@@ -112,16 +113,30 @@ class KvGeometry:
     ideal_capacity_drop = 1 - 1 / context_step  # resident fit scales as 1/S
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(ctx_agent == 32_768, "Prose: the serialized r18 request contains 32,768 tokens")
-    check(tool_wait.to("second").magnitude == 45, "Prose: the integration test runs for 45 seconds")
+    check(ctx_agent == 32_768, "prompt_context_window_anatomy.svg draws the agent context length")
+    check(tool_wait.to("second").magnitude == 45, "break_even_swapping_tradeoff.svg draws the integration test wait")
     check(element_size == _agent.weight_bytes_per_param and storage_bits == 16, "Prose: weights and KV elements both use 16 bits")
-    check(bytes_per_token.to(byte).magnitude == 327_680, "Registry KV geometry changed")
+    check(bytes_per_token.to(byte).magnitude == 327_680, "prompt_context_window_anatomy.svg draws the per-token footprint")
+    check(
+        tuple(zones.zones.values()) == (2_048, 4_096, 8_192, 16_384, 2_048),
+        "prompt_context_window_anatomy.svg draws the token counts in serialization order",
+    )
+    check(
+        zones.shared_tokens == 14_336 and round(zones.shared_share * 100, 1) == 43.8,
+        "prompt_context_window_anatomy.svg draws the invariant prefix and its share",
+    )
+    check(
+        (n_kv_heads, n_layers, d_head) == (8, 80, 128) and element_size == 2 * byte,
+        "prompt_context_window_anatomy.svg draws the KV grids and element width",
+    )
+    check(round(kv_agent.to(GB).magnitude, 1) == 10.7, "prompt_context_window_anatomy.svg draws the context footprint")
+    check(ctx_long == 131_072, "break_even_swapping_tradeoff.svg draws the long context limit")
     check(
         _agent.hbm_per_accelerator == _node.accelerator.memory.capacity and n_acc == _node.accelerators_per_node,
         "Scenario replica must be the registry DGX H100 node",
     )
     check(525.9 < kv_pool.to(GB).magnitude < 526.1, "Expected canonical decimal-GB pool")
-    check((conc_short, conc_agent, conc_long) == (195, 48, 12), "Resident-fit bounds changed")
+    check((conc_short, conc_agent, conc_long) == (195, 48, 12), "kv_paged_vs_static_margin.svg draws the agent fit from the context ladder")
     check(conc_agent * kv_agent <= kv_pool < (conc_agent + 1) * kv_agent, "Floor bound must bracket pool")
     check(kv_long / kv_short == ctx_long / ctx_short, "Payload must scale linearly with retained tokens")
     check(context_step == 4 and ctx_long / ctx_agent == context_step, "Prose: each fourfold increase in sequence length")
@@ -132,6 +147,13 @@ class KvGeometry:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     context_step_word_str = fmt_word(context_step)
+    shared_tokens_str = fmt_int(zones.shared_tokens)
+    shared_share_str = fmt_percent(zones.shared_share, precision=1, style="prose")
+    kv_heads_str = fmt_int(n_kv_heads)
+    layers_str = fmt_int(n_layers)
+    head_dim_str = fmt_int(d_head)
+    element_width_str = MarkdownStr(f"{fmt_word(element_size.to(byte).magnitude)}-byte")
+    token_bytes_str = fmt_int(bytes_per_token.to(byte).magnitude)
     storage_bits_str = fmt_int(storage_bits)
     wait_seconds_str = fmt_magnitude(tool_wait, unit="second", precision=0)
     model_name_str = MarkdownStr(_model.name)
@@ -217,7 +239,7 @@ While @eq-mem-token accounts for the raw tensor payload under dense causal atten
 
 None of the r18 context's internal structure survives into @eq-mem-token. In @fig-vol3-context-window-anatomy, the prompt zones follow the change-rate order of context staging: a shared invariant prefix of system instructions, tool schemas, and slow-changing workspace description, followed by the growing trajectory state of turn history and the active turn's latest observation. Once processed, every zone becomes identical-format key and value tensors at every layer. For the 16-bit grouped-query `{python} KvGeometry.model_name_str` model (`{python} KvGeometry.params_str` parameters), the entire `{python} KvGeometry.ctx_agent_str`-token context occupies `{python} KvGeometry.kv_agent_str` regardless of what those zones contain. Panel (b) traces the layer and head dimensions behind that footprint, and napkin math \ref{nbk-05-sizing-the-attention-state-for} works through the arithmetic. The aggregate high-bandwidth memory remaining on a serving node after provisioning model weights and a runtime reserve constitutes the **KV pool** ($\KvPoolMemory$)\index{KV pool!definition}, and the number of active sequences whose KV payloads can reside simultaneously within this pool defines the **resident-fit bound** ($\BatchSize$)\index{Resident-fit bound!definition}.
 
-::: {#fig-vol3-context-window-anatomy fig-env="figure" fig-pos="htb" fig-cap="**From Agent Context to KV State**: A `{python} KvGeometry.ctx_agent_str`-token agent context (a), divided into system prompt, tool schemas, workspace, turn history, and the latest observation, becomes key and value tensors at every layer (b). The reference 70B grouped-query model's per-token footprint then sets how many such contexts fit in the node's KV pool, before allocator overhead and headroom." fig-alt="Panel a draws a 32,768-token context as one bar whose five zones are drawn to scale with their token counts: system prompt, tool schemas, and workspace bracketed as the shared invariant prefix of 14,336 tokens (43.8 percent), turn history as the growing trajectory state, and the latest observation as the active turn. An arrow leads to panel b, which draws one token's key and value state as two grids of 8 KV heads by 80 layers, with one cell marked as one head of one layer holding 128 two-byte values. A chain of boxes derives 327,680 bytes per token, multiplies by S to reach 10.7 GB per context, and tiles that footprint into the KV pool, where resident fit B equals the floor of the pool size over the per-context footprint and falls as 1 over S."}
+::: {#fig-vol3-context-window-anatomy fig-env="figure" fig-pos="htb" fig-cap="**From Agent Context to KV State**: A `{python} KvGeometry.ctx_agent_str`-token agent context (a), divided into system prompt, tool schemas, workspace, turn history, and the latest observation, becomes key and value tensors at every layer (b). The reference 70B grouped-query model's per-token footprint then sets how many such contexts fit in the node's KV pool, before allocator overhead and headroom." fig-alt="Panel a draws a `{python} KvGeometry.ctx_agent_str`-token context as one bar whose five zones are drawn to scale with their token counts: system prompt, tool schemas, and workspace bracketed as the shared invariant prefix of `{python} KvGeometry.shared_tokens_str` tokens (`{python} KvGeometry.shared_share_str`), turn history as the growing trajectory state, and the latest observation as the active turn. An arrow leads to panel b, which draws one token's key and value state as two grids of `{python} KvGeometry.kv_heads_str` KV heads by `{python} KvGeometry.layers_str` layers, with one cell marked as one head of one layer holding `{python} KvGeometry.head_dim_str` `{python} KvGeometry.element_width_str` values. A chain of boxes derives `{python} KvGeometry.token_bytes_str` bytes per token, multiplies by S to reach `{python} KvGeometry.kv_agent_str` per context, and tiles that footprint into the KV pool, where resident fit B equals the floor of the pool size over the per-context footprint and falls as 1 over S."}
 ![](images/svg/prompt_context_window_anatomy.svg)
 :::
 
@@ -282,17 +304,13 @@ class KvFootprintByArchitecture:
     gqa_over_mla = _r.gqa_over_mla
     gqa_session = _r.gqa_session
     mla_session = _r.mla_session
+    trained_window_k = mha.context_length // 1024
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(gqa_tok.to("byte").magnitude == 327_680, "Must agree with KvGeometry's reference GQA per-token payload")
+    check(gqa_tok == KvGeometry.bytes_per_token, "GQA payload must match the admission model")
     check(mha_over_mla > 50 and 3 < gqa_over_mla < 6, "Prose ratios changed")
     check(mla.parameters > mha.parameters > gqa.parameters, "Caption says the latent-attention model is the largest of the three")
     check(sorted(_r.design.values()) == ["GQA"] * 4 + ["MHA", "MLA"], "Figure: design mix across six geometries")
-    check(round(_r.per_token["GPT-3 (175B)"].to(KB).magnitude, 0) == 4719, "Alt: GPT-3 (175B) rounded payload in KB")
-    check(round(_r.per_token["Llama-3.1-405B"].to(KB).magnitude, 0) == 516, "Alt: Llama-3.1-405B rounded payload in KB")
-    check(round(_r.per_token["Llama-2-70B"].to(KB).magnitude, 0) == 328, "Alt: Llama-2-70B rounded payload in KB")
-    check(round(_r.per_token["Mixtral-8x7B"].to(KB).magnitude, 0) == 131, "Alt: Mixtral-8x7B rounded payload in KB")
-    check(round(_r.per_token["DeepSeek-V3"].to(KB).magnitude, 1) == 70.3, "Alt: DeepSeek-V3 rounded payload in KB")
     check(
         _r.per_token["GPT-3 (175B)"]
         >= _r.per_token["Llama-3.1-405B"]
@@ -302,7 +320,7 @@ class KvFootprintByArchitecture:
         >= _r.per_token["DeepSeek-V3"],
         "Alt: payload order permits the tied 70B models",
     )
-    check(mha.context_length == 2048, "Alt: GPT-3 extrapolation starts at 2K")
+    check(mha.context_length % 1024 == 0, "The dotted continuation starts at a whole K tokens")
     check(gqa.name == Scenarios.Llama3_70BAgentContextAdmissionDgxH100.workload.name, "Prose: GQA example uses the worked model")
     check(session_tokens == Scenarios.Llama3_70BLongContextAdmissionDgxH100.context_tokens, "Prose: session uses long admission row")
 
@@ -311,6 +329,12 @@ class KvFootprintByArchitecture:
     n_geometries_word_str = fmt_word(len(_r.design))
     mha_tok_str = fmt_memory(mha_tok, unit=KB, precision=1, commas=True)
     mla_tok_str = fmt_memory(mla_tok, unit=KB, precision=1)
+    trained_window_k_str = fmt_int(trained_window_k)
+    gpt3_rounded_str = fmt_int(mha_tok.to(KB).magnitude)
+    llama405b_tok_str = fmt_int(_r.per_token["Llama-3.1-405B"].to(KB).magnitude)
+    llama3_70b_tok_str = fmt_int(gqa_tok.to(KB).magnitude)
+    llama2_70b_tok_str = fmt_int(_r.per_token["Llama-2-70B"].to(KB).magnitude)
+    mixtral_tok_str = fmt_int(_r.per_token["Mixtral-8x7B"].to(KB).magnitude)
     mha_over_mla_mult_str = fmt_multiple(mha_over_mla, precision=0)
     gqa_over_mla_mult_str = fmt_multiple(gqa_over_mla, precision=1)
     session_tokens_str = fmt_int(session_tokens)
@@ -319,7 +343,7 @@ class KvFootprintByArchitecture:
     mla_params_str = fmt_params(mla.parameters, scale="B", precision=0)
 ```
 
-::: {#fig-vol3-kv-footprint-by-architecture fig-env="figure" fig-pos="htb" fig-cap="**Attention Architecture Sets the KV Payload**: (a) Bytes retained per token at `{python} KvGeometry.storage_bits_str`-bit precision for `{python} KvFootprintByArchitecture.n_geometries_word_str` published model geometries, on a logarithmic axis, colored by attention design. (b) One session's KV payload against retained tokens for one model of each design, beside the memory of a single accelerator. Parameter count barely predicts the payload: the latent-attention model (`{python} KvFootprintByArchitecture.mla_name_str`, `{python} KvFootprintByArchitecture.mla_params_str` total parameters), the largest of the three in panel (b), caches the least. The dotted segment extends the multi-head model past its trained window for scale only." fig-alt="Two panels. Panel a is a horizontal dot plot on a logarithmic axis of kilobytes per token for six models ordered from largest to smallest: GPT-3 (175B) at 4,719 KB in gray, Llama-3.1-405B at 516 KB, Llama-3.1-70B at 328 KB, Llama-2-70B at 328 KB, and Mixtral-8x7B at 131 KB in blue, and DeepSeek-V3 at 70.3 KB in green, each point labeled with its value. Panel b plots KV gigabytes for one session against context length from 1K to 128K tokens on log-log axes. Three straight rising lines, gray, blue, and green from top to bottom, with the gray line dotted after 2K tokens. Two horizontal dotted lines mark the memory of one H100 and one B200 accelerator."}
+::: {#fig-vol3-kv-footprint-by-architecture fig-env="figure" fig-pos="htb" fig-cap="**Attention Architecture Sets the KV Payload**: (a) Bytes retained per token at `{python} KvGeometry.storage_bits_str`-bit precision for `{python} KvFootprintByArchitecture.n_geometries_word_str` published model geometries, on a logarithmic axis, colored by attention design. (b) One session's KV payload against retained tokens for one model of each design, beside the memory of a single accelerator. Parameter count barely predicts the payload: the latent-attention model (`{python} KvFootprintByArchitecture.mla_name_str`, `{python} KvFootprintByArchitecture.mla_params_str` total parameters), the largest of the three in panel (b), caches the least. The dotted segment extends the multi-head model past its trained window for scale only." fig-alt="Two panels. Panel a is a horizontal dot plot on a logarithmic axis of kilobytes per token for six models ordered from largest to smallest: GPT-3 (175B) at `{python} KvFootprintByArchitecture.gpt3_rounded_str` KB in gray, Llama-3.1-405B at `{python} KvFootprintByArchitecture.llama405b_tok_str` KB, Llama-3.1-70B at `{python} KvFootprintByArchitecture.llama3_70b_tok_str` KB, Llama-2-70B at `{python} KvFootprintByArchitecture.llama2_70b_tok_str` KB, and Mixtral-8x7B at `{python} KvFootprintByArchitecture.mixtral_tok_str` KB in blue, and DeepSeek-V3 at `{python} KvFootprintByArchitecture.mla_tok_str` in green, each point labeled with its value. Panel b plots KV gigabytes for one session against context length from 1K to 128K tokens on log-log axes. Three straight rising lines, gray, blue, and green from top to bottom, with the gray line dotted after `{python} KvFootprintByArchitecture.trained_window_k_str`K tokens. Two horizontal dotted lines mark the memory of one H100 and one B200 accelerator."}
 
 ```{python}
 #| echo: false
@@ -530,7 +554,37 @@ Once physical blocks sit scattered across accelerator memory, the attention kern
 
 For any token position, the attention kernel determines its logical block index via integer division by the block size, consults the block table to locate the physical block, and calculates the token's offset within that block using the modulo remainder. For token position 9 with a four-token block size, the kernel calculates logical block $\lfloor 9 / 4 \rfloor = 2$, looks up physical block 9, and determines offset $9 \bmod 4 = 1$ (the second slot). Computing the final byte offset in device memory incorporates the model layer, KV head index, and tensor stride conventions. This software lookup preserves logical sequence ordering even when physical blocks are scattered across high-bandwidth memory among other requests' blocks, as panel (a) of @fig-vol3-pagedattention-mapping traces for position 9; panel (b) extends the same block table to shared prefixes and partial-tail copy-on-write, developed in @sec-vol3-kv-cache-cow-prefix-sharing.
 
-::: {#fig-vol3-pagedattention-mapping data-explore="original-kv-copy-on-write" data-explore-key="vol3:fig-vol3-pagedattention-mapping" fig-env="figure" fig-pos="htb" fig-cap="**Block Table Indirection and Tail Copy-on-Write**: Panel (a) follows each logical block through its table entry to a physical block scattered among other requests' blocks; position 9 resolves to logical block 2, then to physical block 9, slot 1. Panel (b) shows two candidates that share the full blocks 3 and 7, while candidate B's private append first copies the two initialized entries of the shared tail into block 14." fig-alt="Panel a shows three contiguous logical blocks of four slots holding positions 0 to 9, arrows down to a block table with entries 3, 7, and 9, and elbow arrows to physical blocks 3, 7, and 9 scattered in a row of twelve blocks, some used by other requests. The path for position 9 is drawn in dark ink and annotated with the floor of 9 over 4 equals 2, table entry 2 equals 9, and slot 9 mod 4 equals 1. Panel b places candidate A's block table 3, 7, 9 above and candidate B's table 3, 7, 14 below; both tables point to the shared blocks 3 and 7, A points to block 9, and an arrow copies slots 0 and 1 from block 9 into block 14, where B writes position 10."}
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LAST TOKEN BLOCK LOOKUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-vol3-pagedattention-mapping.
+# │ Goal:    Locate the last initialized token before the fork.
+# │ Show:    Its position, logical block, and slot.
+# │ How:     Divide the zero-based position by the block size.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class BlockLookup:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    prefix_tokens = 10  # scenario assumption: illustrated prefix
+    block_tokens = 4  # scenario assumption: illustrated block size
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    position = prefix_tokens - 1
+    logical, slot = divmod(position, block_tokens)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((position, logical, slot) == (9, 2, 1), "paged_attention_virtual_memory.svg draws the last token lookup")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    position_str = fmt_int(position)
+    logical_str = fmt_int(logical)
+    slot_str = fmt_int(slot)
+```
+
+::: {#fig-vol3-pagedattention-mapping data-explore="original-kv-copy-on-write" data-explore-key="vol3:fig-vol3-pagedattention-mapping" fig-env="figure" fig-pos="htb" fig-cap="**Block Table Indirection and Tail Copy-on-Write**: Panel (a) follows each logical block through its table entry to a physical block scattered among other requests' blocks; position `{python} BlockLookup.position_str` resolves to logical block `{python} BlockLookup.logical_str`, then to physical block 9, slot `{python} BlockLookup.slot_str`. Panel (b) shows two candidates that share the full blocks 3 and 7, while candidate B's private append first copies the two initialized entries of the shared tail into block 14." fig-alt="Panel a shows three contiguous logical blocks of four slots holding positions 0 to `{python} BlockLookup.position_str`, arrows down to a block table with entries 3, 7, and 9, and elbow arrows to physical blocks 3, 7, and 9 scattered in a row of twelve blocks, some used by other requests. The path for position `{python} BlockLookup.position_str` is drawn in dark ink and annotated with the floor of `{python} BlockLookup.position_str` over 4 equals `{python} BlockLookup.logical_str`, table entry `{python} BlockLookup.logical_str` equals 9, and slot `{python} BlockLookup.position_str` mod 4 equals `{python} BlockLookup.slot_str`. Panel b places candidate A's block table 3, 7, 9 above and candidate B's table 3, 7, 14 below; both tables point to the shared blocks 3 and 7, A points to block 9, and an arrow copies slots 0 and 1 from block 9 into block 14, where B writes position 10."}
 ![](images/svg/paged_attention_virtual_memory.svg)
 :::
 
@@ -652,7 +706,7 @@ class PagedWaste:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < frag_small < frag_large < 0.02, "Larger blocks must waste more, and both only a few percent")
     check(mean_tokens <= alloc_small < mean_tokens + block_small, "Expected allocation exceeds the mean by less than one block")
-    check(fit_paged == 780, "Paged fit on the canonical pool changed")
+    check(fit_paged == 780, "kv_paged_vs_static_margin.svg draws the paged fit")
     check(15 < gain < 17, "Prose claims about sixteen times as many sequences")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -663,7 +717,7 @@ class PagedWaste:
 ```
 
 ::: {.column-margin}
-![](images/svg/kv_paged_vs_static_margin.svg){width="100%" fig-alt="Two horizontal bars on one linear scale: a short gray bar labeled 48 for full-cap reservation and a long green bar labeled 780 for paged blocks, with the note final-length snapshots."}
+![](images/svg/kv_paged_vs_static_margin.svg){width="100%" fig-alt="Two horizontal bars on one linear scale: a short gray bar labeled `{python} StaticReservation.reservations_str` for full-cap reservation and a long green bar labeled `{python} PagedWaste.fit_paged_str` for paged blocks, with the note final-length snapshots."}
 
 *The final-length snapshot estimate is about `{python} PagedWaste.gain_mult_str` the full-cap reservation count.*
 :::
@@ -935,7 +989,7 @@ A common scheduling policy prioritizes ongoing decoding requests by reserving $\
 # │      on the node with 16-bit weights; sustained rate from PrefixHit.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_qty_int, MarkdownStr
+from mlsysim.fmt import check, fmt_int, fmt_word, fmt_multiple, fmt_qty_int, MarkdownStr
 
 class ChunkedIteration:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -964,15 +1018,17 @@ class ChunkedIteration:
     check(t_mono < t_chunked_done < 1.1 * t_mono, "Chunking must delay prompt completion only modestly")
     check(6 < gap_ratio < 9, "Prose claims roughly an eightfold smaller worst gap")
     check(0.9 * PrefixHit.t_rebuild < t_mono < PrefixHit.t_rebuild, "Prose: weight pass slightly below rebuild (within 10%)")
-    check(prompt_tokens == 4096, "Alt: monolithic prompt length")
-    check(n_chunks == 8, "Alt: timeline shows eight chunks")
+    check(decodes == 32, "chunked_prefill_scheduling_timeline.svg draws the ongoing decode count")
+    check(prompt_tokens == 4096, "chunked_prefill_scheduling_timeline.svg draws the monolithic prompt length")
+    check(n_chunks == 8, "chunked_prefill_scheduling_timeline.svg draws the chunk count")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     decodes_str = fmt_int(decodes)
     prompt_str = fmt_int(prompt_tokens)
     chunk_str = fmt_int(chunk_tokens)
     iter_tokens_str = fmt_int(chunk_tokens + decodes)
-    n_chunks_str = "eight" if n_chunks == 8 else fmt_int(n_chunks)
+    n_chunks_str = fmt_word(n_chunks)
+    last_chunk_str = fmt_int(n_chunks)
     t_decode_str = fmt_qty_int(t_decode, ms)
     t_mono_str = fmt_qty_int(t_mono, ms)
     gap_mono_str = fmt_qty_int(gap_mono, ms)
@@ -985,7 +1041,7 @@ The weight-only step-time model $\WeightOnlyStepTime(\ForwardPassTokenCount)$ of
 
 Dividing that prompt into `{python} ChunkedIteration.chunk_str`-token chunks reshapes execution by batching one prefill chunk and the `{python} ChunkedIteration.decodes_str` decode tokens into the same forward pass. Each of the `{python} ChunkedIteration.n_chunks_str` iterations now carries `{python} ChunkedIteration.iter_tokens_str` positions, sits in the arithmetic-bound regime, and takes about `{python} ChunkedIteration.t_iter_str`. Because the decodes advance on every iteration, their worst gap between tokens is one `{python} ChunkedIteration.t_iter_str` step, about `{python} ChunkedIteration.gap_ratio_mult_str` smaller than under the monolithic schedule. The new prompt completes after `{python} ChunkedIteration.n_chunks_str` such mixed iterations, or about `{python} ChunkedIteration.t_done_str` instead of `{python} ChunkedIteration.t_mono_str`, because each pass also performs the weight arithmetic for the `{python} ChunkedIteration.decodes_str` co-scheduled decode tokens. Chunking thus buys existing streams a much shorter gap for a modest delay in the new request's first token. On one time axis, the monolithic schedule leaves a single long gap between two output tokens, while the chunked schedule places a token at every iteration boundary and finishes the prompt only slightly later (@fig-vol3-chunked-timeline). Both schedules omit attention traffic, which grows with each chunk's context, and per-iteration overhead, so measured iterations run longer and the budget must come from measurement.
 
-::: {#fig-vol3-chunked-timeline data-explore="original-v3-vol3-chunked-timeline" data-explore-key="vol3:fig-vol3-chunked-timeline" fig-env="figure" fig-pos="htb" fig-cap="**Monolithic vs. Chunked Prefill**: Both timelines use the weight-only estimate, on one time axis, for a `{python} ChunkedIteration.prompt_str`-token prefill arriving while `{python} ChunkedIteration.decodes_str` requests decode. Admitted as one unit (a), the prefill separates two decode tokens by about `{python} ChunkedIteration.gap_mono_str`. Split into `{python} ChunkedIteration.chunk_str`-token chunks (b), every iteration also advances the decodes, so the gap is one iteration of about `{python} ChunkedIteration.t_iter_str`, and the prompt finishes slightly later. Attention traffic and per-iteration overhead, omitted here, would lengthen every bar." fig-alt="Two horizontal timelines on a shared time axis with ticks at 0, 50, 100, and 150 milliseconds. Timeline a has one long prefill bar for 4,096 tokens followed by a short decode step, with output-token markers only at the start and the end and a red bracket labeling the gap between decode tokens. Timeline b has eight equal bars labeled chunk 1 to chunk 8, with a token marker at every bar boundary and a dark bracket over the first bar. Each timeline marks where the prompt completes."}
+::: {#fig-vol3-chunked-timeline data-explore="original-v3-vol3-chunked-timeline" data-explore-key="vol3:fig-vol3-chunked-timeline" fig-env="figure" fig-pos="htb" fig-cap="**Monolithic vs. Chunked Prefill**: Both timelines use the weight-only estimate, on one time axis, for a `{python} ChunkedIteration.prompt_str`-token prefill arriving while `{python} ChunkedIteration.decodes_str` requests decode. Admitted as one unit (a), the prefill separates two decode tokens by about `{python} ChunkedIteration.gap_mono_str`. Split into `{python} ChunkedIteration.chunk_str`-token chunks (b), every iteration also advances the decodes, so the gap is one iteration of about `{python} ChunkedIteration.t_iter_str`, and the prompt finishes slightly later. Attention traffic and per-iteration overhead, omitted here, would lengthen every bar." fig-alt="Two horizontal timelines on a shared time axis with ticks at 0, 50, 100, and 150 milliseconds. Timeline a has one long prefill bar for `{python} ChunkedIteration.prompt_str` tokens followed by a short decode step, with output-token markers only at the start and the end and a red bracket labeling the gap between decode tokens. Timeline b has `{python} ChunkedIteration.n_chunks_str` equal bars labeled chunk 1 to chunk `{python} ChunkedIteration.last_chunk_str`, with a token marker at every bar boundary and a dark bracket over the first bar. Each timeline marks where the prompt completes."}
 ![](images/svg/chunked_prefill_scheduling_timeline.svg)
 :::
 
@@ -1096,10 +1152,10 @@ class PausedStateChoice:
     check(transfer_work < wait / 1000, "The round trip must be under a tenth of a percent of the wait")
     check(abs(held_occupancy.to(GB * second).magnitude - 483.1838208) < 1e-6, "Occupancy is capacity times time, not a monetary cost")
     check(released_prefetch < released_on_demand < wait, "Prefetch reserves the destination earlier than on-demand reload")
-    check(wait.to("second").magnitude == 45, "Caption and alt: the marked test waits 45 seconds")
-    check(round(copy_in.to(ms).magnitude) == 21, "Alt: rounded reload milliseconds")
-    check(round(reconstruct.to(second).magnitude, 1) == 1.3, "Alt: rounded reconstruction seconds")
-    check(round(ratio) == 62, "Alt: rounded reload advantage")
+    check(wait.to("second").magnitude == 45, "break_even_swapping_tradeoff.svg draws the marked wait")
+    check(round(copy_in.to(ms).magnitude) == 21, "kv_reload_vs_recompute_margin.svg draws reload duration")
+    check(round(reconstruct.to(second).magnitude, 1) == 1.3, "kv_reload_vs_recompute_margin.svg draws reconstruction duration")
+    check(round(ratio) == 62, "kv_reload_vs_recompute_margin.svg draws reload advantage")
     check(quarter == 0.25, "Prose: contention leaves one fourth of bandwidth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1116,6 +1172,7 @@ class PausedStateChoice:
     transfer_str = fmt_qty_int(transfer_work, ms)
     reconstruct_str = fmt_time(reconstruct, "second", precision=1)
     ratio_mult_str = fmt_multiple(round(ratio))
+    ratio_str = fmt_int(round(ratio))
     ratio_quarter_mult_str = fmt_multiple(round(ratio_quarter))
     held_str = fmt_qty(held_occupancy, unit=GB * second, precision=2)
     demand_free_str = fmt_time(released_on_demand, "second", precision=2)
@@ -1133,7 +1190,7 @@ In this weight-only comparison, both transfer duration and recompute duration sc
 $$\frac{\KvReloadTime}{\KvRecomputeTime} = \frac{\SequenceLength \, \KvCacheBytesPerToken / \HostLinkBandwidth}{2 \Parameters \SequenceLength / \AttainableComputeRate} = \frac{\KvCacheBytesPerToken \, \AttainableComputeRate}{2 \Parameters \, \HostLinkBandwidth}$$ {#eq-kv-reload-ratio}
 
 ::: {.column-margin}
-![](images/svg/kv_reload_vs_recompute_margin.svg){width="100%" fig-alt="Two bars on a log scale from 1 millisecond to 10 seconds: a blue bar of 21 ms for reload over host links and an orange bar of 1.3 s for recomputing the prefill, with a bracket between their ends labeled about 62 times."}
+![](images/svg/kv_reload_vs_recompute_margin.svg){width="100%" fig-alt="Two bars on a log scale from 1 millisecond to 10 seconds: a blue bar of `{python} PausedStateChoice.in_str` for reload over host links and an orange bar of `{python} PausedStateChoice.reconstruct_str` for recomputing the prefill, with a bracket between their ends labeled about `{python} PausedStateChoice.ratio_str` times."}
 
 *Reloading paused state beats rebuilding it by about `{python} PausedStateChoice.ratio_mult_str` in the linear reference comparison.*
 :::
@@ -1150,7 +1207,7 @@ Extending this calculation across context lengths and wait durations turns the r
 
 In @fig-vol3-swapping-tradeoff, the worked `{python} PausedStateChoice.context_str`-token, `{python} PausedStateChoice.wait_str` test sits far beyond that round-trip line, placing it in the offload region whenever host memory is available. Host capacity and the arrival rate of paused trajectories together determine when parked state exhausts that memory, so no fixed wait duration marks that condition. When pauses stretch into minutes or hours, as for operations awaiting human review, parked state accumulates in host memory, and the decision turns on host capacity, secondary storage bandwidth, or eventual recomputation.
 
-::: {#fig-vol3-swapping-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**Keep, Offload, or Park a Paused Trajectory**: Decision regimes over expected tool wait and context length, both on log scales, for a paused trajectory whose accelerator memory has a competing use. The diagonal is the reload round trip, twice the state size divided by host-link bandwidth, so it grows linearly with context; waits to its left end before the state could move out and back. Offloading remains conditional on available host capacity; the separate park-or-drop callout names the alternative when that capacity is exhausted, without assigning a time boundary. The marked point is the `{python} PausedStateChoice.context_str`-token, `{python} PausedStateChoice.wait_int_str`-second integration test." fig-alt="Log-log chart with expected tool wait from 1 ms to 1 hour on the horizontal axis and context length from 2,048 to 131,072 tokens on the vertical axis. A diagonal round-trip line separates a green retain region on the left from a violet offload-to-host-memory region; the violet region extends to the right edge and is labeled subject to available host capacity. A separate gray callout below the axes says park or drop, with flash or recompute when host capacity is exhausted. A marked point at 32,768 tokens and about 45 seconds is labeled as the worked example, and a dotted line runs from it back to the round-trip line at the same context length."}
+::: {#fig-vol3-swapping-tradeoff fig-env="figure" fig-pos="htb" fig-cap="**Keep, Offload, or Park a Paused Trajectory**: Decision regimes over expected tool wait and context length, both on log scales, for a paused trajectory whose accelerator memory has a competing use. The diagonal is the reload round trip, twice the state size divided by host-link bandwidth, so it grows linearly with context; waits to its left end before the state could move out and back. Offloading remains conditional on available host capacity; the separate park-or-drop callout names the alternative when that capacity is exhausted, without assigning a time boundary. The marked point is the `{python} PausedStateChoice.context_str`-token, `{python} PausedStateChoice.wait_int_str`-second integration test." fig-alt="Log-log chart with expected tool wait from 1 ms to 1 hour on the horizontal axis and context length from 2,048 to `{python} KvGeometry.ctx_long_str` tokens on the vertical axis. A diagonal round-trip line separates a green retain region on the left from a violet offload-to-host-memory region; the violet region extends to the right edge and is labeled subject to available host capacity. A separate gray callout below the axes says park or drop, with flash or recompute when host capacity is exhausted. A marked point at `{python} PausedStateChoice.context_str` tokens and about `{python} PausedStateChoice.wait_int_str` seconds is labeled as the worked example, and a dotted line runs from it back to the round-trip line at the same context length."}
 ![](images/svg/break_even_swapping_tradeoff.svg)
 :::
 
@@ -1258,7 +1315,7 @@ The resident-fit bound of @sec-vol3-kvcache-geometry, refined for blocks, headro
 # │          explicit reserve/headroom, and whole-block counts.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_magnitude, fmt_multiple, fmt_word
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_magnitude, fmt_multiple, fmt_word
 
 class AgentCapacity:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1311,12 +1368,13 @@ class AgentCapacity:
     check(abs((released_rate / retained_rate).to("").magnitude - residency_factor) < 1e-9, "Rate ratio must equal the residency factor")
     check(abs(share_gain - share_bound) < 0.1, "Prose claims the sharing gain approaches 1/(1 - f)")
     check(common_half % block_tokens == 0, "Checkpoint variation must stay block-aligned")
-    check(round(100 * f_shared, 1) == 70.6, "Alt: sharing curve marker percentage")
+    check(round(100 * f_shared, 1) == 70.6, "kv_sharing_gain_margin.svg draws the shared fraction")
+    check(round(share_bound, 1) == 3.4, "kv_sharing_gain_margin.svg draws the sharing bound")
     check(retained_rate.to("1/second").magnitude < 1, "Prose: kept slots sustain sub-Hz throughput")
-    check(round(retained_time.to(second).magnitude) == 50, "Alt: full cycle duration")
-    check(round(generation.to(second).magnitude) == 5, "Alt: generating segment duration")
-    check(round(wait.to(second).magnitude) == 45, "Alt: idle segment duration")
-    check(round(residency_factor, 1) == 10, "Alt: rounded throughput divisor")
+    check(round(retained_time.to(second).magnitude) == 50, "kv_residency_tax_margin.svg draws cycle duration")
+    check(round(generation.to(second).magnitude) == 5, "kv_residency_tax_margin.svg draws generation duration")
+    check(round(wait.to(second).magnitude) == 45, "kv_residency_tax_margin.svg draws wait duration")
+    check(round(residency_factor, 1) == 10, "kv_residency_tax_margin.svg draws rate divisor")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_acc_word_str = fmt_word(_scenario.pool.accelerators)
@@ -1347,6 +1405,8 @@ class AgentCapacity:
     f_shared_pct_str = fmt_percent(f_shared, precision=1, style="prose")
     share_gain_mult_str = fmt_multiple(share_gain, precision=1)
     share_bound_mult_str = fmt_multiple(share_bound, precision=1)
+    share_bound_str = fmt(share_bound, precision=1)
+    residency_factor_str = fmt_int(residency_factor)
     common_half_str = fmt_int(common_half)
 ```
 
@@ -1365,7 +1425,7 @@ Napkin math \ref{nbk-05-sizing-hbm-for-multi-turn-agent} grounds these formulati
 :::
 
 ::: {.column-margin}
-![](images/svg/kv_sharing_gain_margin.svg){width="100%" fig-alt="A green curve rising from 1 times at zero shared fraction and steepening to 10 times at a shared fraction of 90 percent, with a blue dot at a shared fraction of 70.6 percent labeled 3.4 times."}
+![](images/svg/kv_sharing_gain_margin.svg){width="100%" fig-alt="A green curve rising from 1 times at zero shared fraction and steepening to 10 times at a shared fraction of 90 percent, with a blue dot at a shared fraction of `{python} AgentCapacity.f_shared_pct_str` labeled `{python} AgentCapacity.share_bound_str` times."}
 
 *The sharing gain $1/(1-\SharedPrefixFraction)$ steepens as the shared fraction of each request grows.*
 :::
@@ -1409,7 +1469,7 @@ Rearranging the relation as $\ArrivalRate = \MeanSlotOccupancy/\MeanHoldTime$ ex
 :::
 
 ::: {.column-margin}
-![](images/svg/kv_residency_tax_margin.svg){width="100%" fig-alt="A bracket labeled slot held 50 s spans one bar made of a short blue segment labeled generate 5 s and a long gray segment labeled tool wait 45 s, above the note rate divided by 10."}
+![](images/svg/kv_residency_tax_margin.svg){width="100%" fig-alt="A bracket labeled slot held `{python} AgentCapacity.retained_time_str` spans one bar made of a short blue segment labeled generate `{python} AgentCapacity.generation_str` and a long gray segment labeled tool wait `{python} AgentCapacity.wait_str`, above the note rate divided by `{python} AgentCapacity.residency_factor_str`."}
 
 *A kept slot is paid for across the whole cycle, rather than only while it generates.*
 :::

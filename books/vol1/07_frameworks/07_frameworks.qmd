@@ -931,7 +931,7 @@ class DispatchOverhead:
     small_share = small.host_share
     large_share = large.host_share
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # The margin SVG (frameworks_dispatch_tax_divergence.svg) and its fig-alt hard-code 94/13 percent.
+    # The margin SVG (frameworks_dispatch_tax_divergence.svg) hard-codes 94/13 percent.
     check(round(small_share * 100) == 94, f"Margin SVG says 94 percent, got {small_share:.3f}.")
     check(round(large_share * 100) == 13, f"Margin SVG says 13 percent, got {large_share:.3f}.")
     check(
@@ -952,7 +952,7 @@ That throughput ceiling appears whenever a kernel finishes in a few microseconds
 ```{=latex}
 \vspace*{-15mm}
 ```
-![](images/svg/frameworks_dispatch_tax_divergence.svg){width="100%" fig-alt="Two stacked bars, each normalized to its own step time. For a small operation, a gray dispatch segment labeled 94 percent fills nearly the whole bar beside a sliver of orange compute; for a large operation, an orange compute segment fills most of the bar and the gray dispatch segment is labeled 13 percent."}
+![](images/svg/frameworks_dispatch_tax_divergence.svg){width="100%" fig-alt="Two stacked bars, each normalized to its own step time. For a small operation, a gray dispatch segment labeled `{python} DispatchOverhead.small_tax_pct_str` fills nearly the whole bar beside a sliver of orange compute; for a large operation, an orange compute segment fills most of the bar and the gray dispatch segment is labeled `{python} DispatchOverhead.large_tax_pct_str`."}
 
 *Fixed dispatch dominates small ops and fades behind large ones.*
 :::
@@ -1341,9 +1341,8 @@ In this example, converting the tensor condition to a Python Boolean commonly pr
 # │          @fig-operator-surface.
 # │
 # │ Goal: Contrast eager operator surfaces with compiler-facing operator sets.
-# │ Show: PyTorch ATen ~1,064 → ~2,658 schemas; TensorFlow ~594 → ~1,563 ops;
-# │       Core ATen IR ~192, XLA HLO ~123, ONNX ~203, JAX lax ~135; eager-to-core
-# │       gap ~13-14×.
+# │ Show: First and latest counts for PyTorch ATen, TensorFlow, Core ATen IR,
+# │       XLA HLO, ONNX, and JAX lax, and the eager-to-core gap.
 # │ How: local data/*.csv operator-count snapshots mined from each project.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -1380,28 +1379,12 @@ class OperatorSurface:
     )
     check(max(core_latest, xla_latest, onnx_latest, jax_latest) < 250, "Every compiler-facing set stays near 100-200 operators.")
     check(10 <= min(pt_ratio, tf_ratio) and max(pt_ratio, tf_ratio) <= 20, f"Expected ~13-14x gaps, got {tf_ratio:.1f} and {pt_ratio:.1f}.")
-    check(pytorch[0]["aten_schemas"] == 1064, "Prose: aten_schemas starts at 1064")
-    check(pytorch[-1]["aten_schemas"] == 2658, "Prose: aten_schemas ends at 2658")
-    check(tensorflow[0]["ops"] == 594, "Prose: ops starts at 594")
-    check(tensorflow[-1]["ops"] == 1563, "Prose: ops ends at 1563")
-    check(xla[0]["opcodes"] == 84, "Prose: opcodes starts at 84")
-    check(xla[-1]["opcodes"] == 123, "Prose: opcodes ends at 123")
-    check(onnx[0]["operators"] == 95, "Prose: operators starts at 95")
-    check(onnx[-1]["operators"] == 203, "Prose: operators ends at 203")
-    check(core[0]["core_aten"] == 129, "Prose: core_aten starts at 129")
-    check(core[-1]["core_aten"] == 192, "Prose: core_aten ends at 192")
-    check(jax[0]["primitives"] == 157, "Prose: primitives starts at 157")
-    check(jax[-1]["primitives"] == 180, "Prose: primitives ends at 180")
     check("2018-09" <= pt_first["date"][:7] <= "2018-12", "Prose: pt_first late 2018")
     check("2017-01" <= tf_first["date"][:7] <= "2017-04", "Prose: tf_first early 2017")
-    check(pt_latest["date"][:4] == "2025", "Prose: pt_latest 2,658 in 2025")
-    check(tf_latest["date"][:4] == "2025", "Prose: tf_latest 1,563 in 2025")
-    check((min(years), max(years)) == ("2017", "2026"), "Prose: release window 2017–2026")
     check(
         all([r["date"] for r in series] == sorted(r["date"] for r in series) for series in histories),
         "Prose: release order for first and latest counts",
     )
-    check(75 <= min(counts) <= max(counts) <= 203, "Prose: all compiler counts between about 80 and 203")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pt_first_str = fmt_int(pt_first["aten_schemas"])
@@ -1416,6 +1399,16 @@ class OperatorSurface:
     pt_latest_year_str = fmt_int(int(pt_latest["date"][:4]), commas=False)
     tf_first_year_str = fmt_int(int(tf_first["date"][:4]), commas=False)
     tf_latest_year_str = fmt_int(int(tf_latest["date"][:4]), commas=False)
+    first_year_str = fmt_int(int(min(years)), commas=False)
+    last_year_str = fmt_int(int(max(years)), commas=False)
+    tf_floor_str = fmt_int(tf_latest["ops"] // 100 * 100)
+    pt_floor_str = fmt_int(pt_latest["aten_schemas"] // 100 * 100)
+    core_low_str = fmt_int(round(min(counts), -1))
+    core_high_str = fmt_int(max(counts))
+    core_aten_first_str = fmt_int(core[0]["core_aten"])
+    xla_first_str = fmt_int(xla[0]["opcodes"])
+    onnx_first_str = fmt_int(onnx[0]["operators"])
+    jax_first_str = fmt_int(jax[0]["primitives"])
     core_aten_str = fmt_int(core_latest)
     xla_str = fmt_int(xla_latest)
     onnx_ops_str = fmt_int(onnx_latest)
@@ -1429,7 +1422,7 @@ Compiler-facing representations work from far smaller sets, which grew by tens o
 
 Decomposition closes this gap, a reduction of `{python} OperatorSurface.gap_range_mult_str` in vocabulary (PyTorch's full operator table against Core ATen, and TensorFlow's registry against XLA's HLO operations). A new accelerator backend that implements a small core set can run models written against the full eager surface, which is why operator coverage, not peak throughput, often decides whether a model runs on a new device at all.
 
-::: {#fig-operator-surface fig-env="figure" fig-pos="htb" fig-cap="**Eager Operator Surfaces versus Compiler Cores**: Operators defined by the eager frameworks (PyTorch native-function schemas with overloads, and TensorFlow's registered operators) against the compiler-facing sets they lower to (PyTorch's Core ATen IR, XLA's HLO operations, the ONNX standard, and JAX's `lax` primitives) at each release, on a logarithmic axis. The eager surfaces grew past 1,500 and 2,600 entries while every compiler-facing set stayed between about 80 and 203. Counts mined from each project's repository at its release tags [@pytorch2025nativefunctions; @tensorflow2025opsregistry; @openxla2025hloopcodes; @onnx2026operators; @jax2025laxprimitives]." fig-alt="Line chart on a logarithmic axis of operator counts against release date from 2017 to 2026. Two upper lines rise: PyTorch ATen schemas from about 1,064 in late 2018 to 2,658 in 2025, and TensorFlow operators from 594 in early 2017 to 1,563 in 2025. Four lower lines stay between about 80 and 203: XLA HLO operations from 84 to 123, ONNX operators from 95 to 203, Core ATen IR from 129 to 192, and JAX lax primitives from 157 to 180."}
+::: {#fig-operator-surface fig-env="figure" fig-pos="htb" fig-cap="**Eager Operator Surfaces versus Compiler Cores**: Operators defined by the eager frameworks (PyTorch native-function schemas with overloads, and TensorFlow's registered operators) against the compiler-facing sets they lower to (PyTorch's Core ATen IR, XLA's HLO operations, the ONNX standard, and JAX's `lax` primitives) at each release, on a logarithmic axis. The eager surfaces grew past `{python} OperatorSurface.tf_floor_str` and `{python} OperatorSurface.pt_floor_str` entries while every compiler-facing set stayed between about `{python} OperatorSurface.core_low_str` and `{python} OperatorSurface.core_high_str`. Counts mined from each project's repository at its release tags [@pytorch2025nativefunctions; @tensorflow2025opsregistry; @openxla2025hloopcodes; @onnx2026operators; @jax2025laxprimitives]." fig-alt="Line chart on a logarithmic axis of operator counts against release date from `{python} OperatorSurface.first_year_str` to `{python} OperatorSurface.last_year_str`. Two upper lines rise: PyTorch ATen schemas from about `{python} OperatorSurface.pt_first_str` in late `{python} OperatorSurface.pt_first_year_str` to `{python} OperatorSurface.pt_latest_str` in `{python} OperatorSurface.pt_latest_year_str`, and TensorFlow operators from `{python} OperatorSurface.tf_first_str` in early `{python} OperatorSurface.tf_first_year_str` to `{python} OperatorSurface.tf_latest_str` in `{python} OperatorSurface.tf_latest_year_str`. Four lower lines stay between about `{python} OperatorSurface.core_low_str` and `{python} OperatorSurface.core_high_str`: XLA HLO operations from `{python} OperatorSurface.xla_first_str` to `{python} OperatorSurface.xla_str`, ONNX operators from `{python} OperatorSurface.onnx_first_str` to `{python} OperatorSurface.onnx_ops_str`, Core ATen IR from `{python} OperatorSurface.core_aten_first_str` to `{python} OperatorSurface.core_aten_str`, and JAX lax primitives from `{python} OperatorSurface.jax_first_str` to `{python} OperatorSurface.jax_prims_str`."}
 
 ```{python}
 #| echo: false
@@ -2316,7 +2309,54 @@ def f(x):  # Computing both value and derivative
 
 Forward mode mechanizes this paired tracking through dual numbers\index{Automatic differentiation!forward-mode dual numbers}\index{Dual number!forward mode AD}, values of the form $\TraceIntermediateVariable+ \TraceIntermediateTangent\DualNumberInfinitesimal$ where $\DualNumberInfinitesimal^2 = 0$, so each operator updates the value and its tangent together without retaining a graph. Seeding $\FunctionInputTangent= 1.0$ carries the derivative through the trace (@lst-forward_mode_dual).
 
-::: {#lst-forward_mode_dual lst-cap="**Dual-Number Trace**: Evaluating the forward-mode function of @lst-forward_mode_ad at $\FunctionInputVariable = 2.0$ keeps a value and its derivative on every line, so one pass yields both $\IllustrativeFunction(2.0)\approx 3.637$ and $\IllustrativeFunction'(2.0)\approx 1.973$."}
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WORKED DERIVATIVE TRACE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @lst-forward_mode_dual caption and the reverse-mode worked trace.
+# │ Goal:    Evaluate x² sin(x) and its derivative once for both AD modes.
+# │ Show:    Every intermediate value and adjoint of the two traces.
+# │ How:     Apply the product rule at the listing's input.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import check, fmt_math
+
+class WorkedTraceValues:
+    """Values and adjoints of x² sin(x) at the worked input."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    x = 2.0  # scenario assumption: the input typed in @lst-forward_mode_dual
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    square = x**2
+    sine = math.sin(x)
+    product = square * sine
+    square_slope = 2 * x
+    square_path = sine * square_slope
+    sine_path = square * math.cos(x)
+    derivative = square_path + sine_path
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(square == 4 and round(sine, 4) == 0.9093, "Listing comments show 4.0 and 0.9093.")
+    check(round(product, 3) == 3.637 and round(derivative, 3) == 1.973, "Listing comments show 3.637 and 1.973.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    x_eq_math = fmt_math(rf"\FunctionInputVariable = {x:.1f}")
+    value_math = fmt_math(rf"\IllustrativeFunction({x:.1f})\approx {product:.3f}")
+    slope_math = fmt_math(rf"\IllustrativeFunction'({x:.1f})\approx {derivative:.3f}")
+    square_math = fmt_math(rf"\WorkedTraceSquare=\FunctionInputVariable^2={square:.1f}")
+    sine_math = fmt_math(rf"\WorkedTraceSine=\sin(\FunctionInputVariable)\approx{sine:.4f}")
+    product_math = fmt_math(rf"\WorkedTraceProduct=\WorkedTraceSquare \WorkedTraceSine\approx{product:.3f}")
+    square_adjoint_math = fmt_math(rf"\WorkedTraceSquareAdjoint\approx{sine:.4f}")
+    sine_adjoint_math = fmt_math(rf"\WorkedTraceSineAdjoint={square:.1f}")
+    square_path_math = fmt_math(rf"{sine:.4f}\cdot{square_slope:.1f}\approx{square_path:.4f}")
+    square_slope_math = fmt_math(rf"2\FunctionInputVariable = {square_slope:.1f}")
+    sine_path_math = fmt_math(rf"{square:.1f}\cos({x:.1f})\approx{sine_path:.4f}")
+    derivative_math = fmt_math(rf"\partial \WorkedTraceProduct/\partial \FunctionInputVariable= \FunctionInputAdjoint\approx {derivative:.3f}")
+```
+
+::: {#lst-forward_mode_dual lst-cap="**Dual-Number Trace**: Evaluating the forward-mode function of @lst-forward_mode_ad at `{python} WorkedTraceValues.x_eq_math` keeps a value and its derivative on every line, so one pass yields both `{python} WorkedTraceValues.value_math` and `{python} WorkedTraceValues.slope_math`."}
 
 ```{.python}
 x, dx = 2.0, 1.0  # seed: track the derivative with respect to x
@@ -2442,7 +2482,7 @@ class GPT3ReverseModeParams:
 
 The algorithmic structure of @algo-reverse-mode-ad-trace reveals its systems cost. The forward pass records operator dependencies and buffers intermediate values required by backward derivative rules until the reverse sweep consumes them. Reverse mode trades activation storage and graph bookkeeping for a single backward pass. That pass runs one derivative rule per recorded operation, and each rule costs at most a small multiple of the operation it differentiates (a matrix multiplication's rule runs one product of the same size for each input that needs a gradient), so the whole sweep costs a small constant multiple of the forward pass regardless of parameter count [@baur1983complexity; @griewank2008evaluating].
 
-For the concrete function in @lst-auto_diff_intro evaluated at $\FunctionInputVariable=2.0$, the forward pass records $\WorkedTraceSquare=\FunctionInputVariable^2=4.0$, $\WorkedTraceSine=\sin(\FunctionInputVariable)\approx0.9093$, and $\WorkedTraceProduct=\WorkedTraceSquare \WorkedTraceSine\approx3.637$. Seeding $\WorkedTraceProductAdjoint=1.0$, the product rule yields adjoints $\WorkedTraceSquareAdjoint\approx0.9093$ and $\WorkedTraceSineAdjoint=4.0$. The square branch contributes $0.9093\cdot4.0\approx3.6372$ to $\FunctionInputAdjoint$, its adjoint times the square's local derivative $2\FunctionInputVariable = 4.0$, while the sine branch contributes $4.0\cos(2.0)\approx-1.6646$, its adjoint times the sine's local derivative $\cos(\FunctionInputVariable)$. Accumulating both paths gives the exact derivative $\partial \WorkedTraceProduct/\partial \FunctionInputVariable= \FunctionInputAdjoint\approx 1.973$.
+For the concrete function in @lst-auto_diff_intro evaluated at `{python} WorkedTraceValues.x_eq_math`, the forward pass records `{python} WorkedTraceValues.square_math`, `{python} WorkedTraceValues.sine_math`, and `{python} WorkedTraceValues.product_math`. Seeding $\WorkedTraceProductAdjoint=1.0$, the product rule yields adjoints `{python} WorkedTraceValues.square_adjoint_math` and `{python} WorkedTraceValues.sine_adjoint_math`. The square branch contributes `{python} WorkedTraceValues.square_path_math` to $\FunctionInputAdjoint$, its adjoint times the square's local derivative `{python} WorkedTraceValues.square_slope_math`, while the sine branch contributes `{python} WorkedTraceValues.sine_path_math`, its adjoint times the sine's local derivative $\cos(\FunctionInputVariable)$. Accumulating both paths gives the exact derivative `{python} WorkedTraceValues.derivative_math`.
 
 This single backward traversal computes $\partial \WorkedTraceProduct/\partial \FunctionInputVariable$ regardless of how many fan-out paths connect $\FunctionInputVariable$ to $\WorkedTraceProduct$. In a deep neural network, every weight tensor influences the scalar loss through thousands of divergent paths across successive layers; reverse mode aggregates all incoming adjoints in one reverse sweep. That one sweep, rather than one pass per parameter, is what keeps training a `{python} GPT3ReverseModeParams.gpt3_params_b_str`-parameter model such as GPT-3 computationally tractable.
 
@@ -2537,7 +2577,7 @@ class GPT3MemoryFootprint:
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios, GB, MB, MILLION, Mparam
 from mlsysim import Datasets
-from mlsysim.fmt import fmt_math
+from mlsysim.fmt import fmt, fmt_math
 from mlsysim.fmt import fmt_count, fmt_multiple_range, check, fmt_memory
 
 class ResNetMemory:
@@ -2574,7 +2614,7 @@ class ResNetMemory:
         training_min > activations_min and training_max > activations_max,
         "The training peak must exceed saved activations alone.",
     )
-    # vol1_frameworks_margin_001.svg and its fig-alt hard-code these values.
+    # vol1_frameworks_margin_001.svg hard-codes these values.
     check(8.3 < training_min.to(GB).magnitude < 8.5 and 12.3 < training_max.to(GB).magnitude < 12.5, "Margin SVG says 8.4-12.4 GB.")
     check(82.2 < training_ratio_min < 82.4 and 121.3 < training_ratio_max < 121.5, "Margin SVG says 82.3-121.4x.")
     check(low.batch_size == high.batch_size == 64, "Prose: batch 64 at both endpoints")
@@ -2592,6 +2632,9 @@ class ResNetMemory:
     resnet_training_min_gb_str = fmt_memory(training_min, unit=GB, precision=1, commas=False)
     resnet_training_max_gb_str = fmt_memory(training_max, unit=GB, precision=1, commas=False)
     resnet_training_ratio_range_mult_str = fmt_multiple_range(training_ratio_min, training_ratio_max, precision=1, commas=False)
+    training_min_value_str = fmt(training_min.to(GB).magnitude, precision=1, commas=False)
+    ratio_min_value_str = fmt(training_ratio_min, precision=1, commas=False)
+    ratio_max_value_str = fmt(training_ratio_max, precision=1, commas=False)
     resnet_batch_str = fmt_count(low.batch_size, precision=0, commas=False)
     image_math = fmt_math(rf"{image.image_width}{{\times}}{image.image_height}")
 ```
@@ -2782,7 +2825,7 @@ print(
 Every call to `save_for_backward` in the backward graph keeps a device tensor live from the forward pass until its backward consumer finishes. Because different operations require different forward information (a matrix multiplication weight gradient requires the full input activation tensor, whereas elementwise ReLU needs only the pre-activation sign), the resulting memory profile depends on each operator's backward rule and dwarfs the model weights even on modest architectures.
 
 ::: {.column-margin}
-![](images/svg/vol1_frameworks_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: an illustrative ResNet-50 training memory sum of about 8.4 to 12.4 GB far above 102.2 MB of FP32 weights, with a bracket marking a gap of 82.3 to 121.4 times."}
+![](images/svg/vol1_frameworks_margin_001.svg){width="100%" fig-alt="Two-bar log-scale ladder: an illustrative ResNet-50 training memory sum of about `{python} ResNetMemory.training_min_value_str` to `{python} ResNetMemory.resnet_training_max_gb_str` far above `{python} ResNetMemory.resnet_fp32_mb_str` of FP32 weights, with a bracket marking a gap of `{python} ResNetMemory.ratio_min_value_str` to `{python} ResNetMemory.ratio_max_value_str` times."}
 
 *The training memory sum dwarfs FP32 weight storage alone.*
 :::
@@ -3320,6 +3363,7 @@ class DeviceBandwidthHierarchy:
     hbm_tensor_us_str = fmt_time(hbm_tensor, microsecond, precision=1, commas=False)  # 1.2 μs
     pcie_1gb_ms_str = fmt_time(pcie_1gb, millisecond, precision=1, commas=False)  # 15.6 ms
     transfer_1gb_str = fmt_memory(transfer_bytes_1gb, unit=GB, precision=0, commas=False)  # 1 GB
+    gap_value_str = fmt(pcie_to_hbm_gap, precision=1, commas=False)  # 52.3
     pcie_to_hbm_gap_mult_str = fmt_multiple(pcie_to_hbm_gap, precision=1, commas=False)  # 52.3×
     nvlink_to_pcie_mult_str = fmt_multiple(nvlink_to_pcie_bidir, precision=1, commas=False)  # 7.0×
     side_str = fmt(tensor_side, precision=0, commas=False)
@@ -3339,7 +3383,7 @@ While the high-level API focuses on math, the framework backend plays the role t
 On the data-movement side, crossing the PCIe\index{PCIe!host-device interconnect} bus between host (CPU) and device (GPU) is the first bottleneck a data-loading pipeline meets, and @sec-appdx-machine-foundations-bandwidth-vs-latency-5320 models this transfer as $\Time= \Latency + \DataVolume/\Bandwidth$ to separate per-transfer latency from sustained link bandwidth. To move tensors across that link without tying up CPU cores, the framework coordinates with the runtime's **DMA**\index{DMA!PCIe data movement interface} engine and allocates staging buffers in pinned memory\index{Pinned memory!definition}. Ordinary host memory is pageable, which means the operating system may relocate or swap its pages at any time, and a DMA engine cannot handle a page fault. A copy from pageable memory therefore stages the data synchronously into a temporary pinned buffer first, whereas pinned (page-locked) host memory stays in place so the DMA engine can copy from it directly. Avoiding that extra host copy is what makes high-throughput training loops possible on a single machine.
 
 ::: {.column-margin}
-![](images/svg/frameworks_bandwidth_hierarchy.svg){width="100%" fig-alt="Two-bar log-scale ladder: on-device HBM3 at 3.35 TB/s far above the host PCIe Gen5 link at 64 GB/s, with a bracket marking a 52.3 times gap."}
+![](images/svg/frameworks_bandwidth_hierarchy.svg){width="100%" fig-alt="Two-bar log-scale ladder: on-device HBM3 at `{python} DeviceBandwidthHierarchy.hbm_tb_per_s_str` far above the host PCIe Gen5 link at `{python} DeviceBandwidthHierarchy.pcie_gb_per_s_str`, with a bracket marking a `{python} DeviceBandwidthHierarchy.gap_value_str` times gap."}
 
 *On the H100, on-device HBM3 outruns the host PCIe link by `{python} DeviceBandwidthHierarchy.pcie_to_hbm_gap_mult_str`.*
 :::
@@ -4852,6 +4896,91 @@ Before choosing fusion, batching, layout, precision, or a different framework, a
 Frameworks translate architectures into executable kernels, and their computational graphs, autograd tapes, and dispatch pipelines are what let engineers see and control each step of training. Whereas this chapter traced a single training step through that machinery, a training run repeats that step many thousands or millions of times. Every budget decision the machinery exposes is still unmade, including which activations to checkpoint when memory runs short, how large a batch the hardware allows, and at what point a single device stops being enough. @Sec-model-training makes those decisions, opening with why training costs orders of magnitude more than inference before budgeting memory, time, and cost for real training runs and showing how far one machine can go before scaling out.
 
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: frameworks_quizzes.json (HTML self-checks).
+# │ Goal:    Give the quizzes the values this chapter computed.
+# │ Show:    Answers, distractors, and bare numbers used inside quiz math.
+# │ How:     Reuse the chapter's cells; emit_quiz fills in the quiz file.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim import FP32_BITS, GB, KB, MB, microsecond, second
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_memory, fmt_time, fmt_word
+
+class FrameworksQuiz:
+    """Values the self-checks need beyond those the chapter prose prints."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    decode = GPT2DecodeDispatch
+    mlp = Scenarios.SmallMlpDispatch
+    compiled = Scenarios.ResNet50CompileBreakeven
+    link = DeviceBandwidthHierarchy
+    step = TrainingStepDims.step
+    fusion = Scenarios.ElementwisePairFusion
+    batch = BatchActivationScaling
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    python_only = decode.host_time - decode.launch_time
+    compile_s = compiled.compile_time.to(second).magnitude
+    eager_rate = compiled.eager_rate.to(1 / second).magnitude
+    compiled_rate = compiled.compiled_rate.to(1 / second).magnitude
+    images_per_compile = compiled.experiment_items / compiled.recompiles
+    growth = batch.batch_big / batch.base_batch
+    act_min_gb = batch.act_min.to(GB).magnitude
+    act_max_gb = batch.act_max.to(GB).magnitude
+    # Each unfused kernel reads and writes the hidden tensor once; so does the fused one.
+    fused_traffic = TrainingStepCalc.relu_mem
+    unfused_traffic = 2 * fused_traffic
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fusion.fused_trips * 2 == fusion.unfused_trips, "Quiz: fusion halves the traffic.")
+    check(round(TrainingStepCalc.dense_training_ratio) == 2, "Quiz: about 2 times the forward work, not 3.")
+    check(growth * act_max_gb > batch.h100_mem.to(GB).magnitude, "Quiz: the upper end exceeds the H100.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    per_kernel_us_str = fmt_int(DispatchOverhead.per_op_overhead.to(microsecond).magnitude)
+    python_only_ms_str = fmt_time(python_only, "millisecond", precision=1, commas=False)
+    host_ratio_word_str = fmt_word(round(decode.host_ratio))
+    mlp_ops_str = fmt_int(mlp.ops_per_block)
+    mlp_ops_word_str = MarkdownStr(fmt_word(mlp.ops_per_block).capitalize())
+    mlp_host_us_str = fmt_int(mlp.host_time.to(microsecond).magnitude)
+    mlp_ratio_str = fmt_int(round(mlp.overhead_ratio))
+    mlp_ratio_exact_str = fmt(mlp.overhead_ratio, precision=1, commas=False)
+    compile_s_str = fmt_int(compile_s)
+    eager_rate_str = fmt_int(eager_rate)
+    eager_rate_plain_str = fmt_int(eager_rate, commas=False)
+    compiled_rate_str = fmt_int(compiled_rate)
+    compiled_rate_plain_str = fmt_int(compiled_rate, commas=False)
+    gap_images_str = fmt_int(compile_s * (compiled_rate - eager_rate))
+    eager_images_str = fmt_int(compile_s * eager_rate)
+    compiled_images_str = fmt_int(compile_s * compiled_rate)
+    breakeven_str = fmt_int(CompilationBenchmark.resnet_breakeven_images_rounded)
+    breakeven_tex_str = MarkdownStr(breakeven_str.replace(",", "{,}"))
+    images_per_compile_str = fmt_int(images_per_compile)
+    payload_mb_str = fmt_int(link.tensor_bytes.to(MB).magnitude)
+    pcie_rate_str = fmt_int(link.pcie.to(GB / second).magnitude)
+    half_transfer_us_str = fmt_time(link.pcie_tensor / 2, microsecond, precision=2, commas=False)
+    transfer_us_str = fmt(link.pcie_tensor.to(microsecond).magnitude, precision=1, commas=False)
+    link_gap_str = fmt_int(round(link.pcie_to_hbm_gap))
+    dense_ratio_str = fmt_int(round(TrainingStepCalc.dense_training_ratio))
+    precision_str = MarkdownStr(f"FP{FP32_BITS}")
+    value_bytes_str = fmt_int(step.bytes_per_value.to("byte").magnitude)
+    unfused_kb_str = fmt_memory(unfused_traffic, unit=KB, precision=1, commas=False)
+    fused_kb_str = fmt_memory(fused_traffic, unit=KB, precision=1, commas=False)
+    growth_str = fmt_int(growth)
+    growth_word_str = fmt_word(growth)
+    act_gb_str = MarkdownStr(f"{act_min_gb:.0f}–{act_max_gb:.0f} GB")
+    act_x2_gb_str = MarkdownStr(f"{2 * act_min_gb:.0f}–{2 * act_max_gb:.0f} GB")
+    act_x4_gb_str = MarkdownStr(f"{4 * act_min_gb:.0f}–{4 * act_max_gb:.0f} GB")
+    act_big_gb_str = MarkdownStr(f"{growth * act_min_gb:.0f}–{growth * act_max_gb:.0f} GB")
+
+emit_quiz("vol1/07_frameworks/frameworks_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

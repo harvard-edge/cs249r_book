@@ -6,7 +6,7 @@ Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 """
 from pathlib import Path
 
-from mlsysim.core.units import BYTES_FP16, BYTES_INT4, BYTES_INT8, BYTES_INT16
+from mlsysim.core.units import BITS_PER_BYTE, BYTES_FP16, BYTES_INT4, BYTES_INT8, BYTES_INT16
 from mlsysim.engine.scenarios import Scenarios
 
 
@@ -31,6 +31,8 @@ def numbers() -> dict:
     b16 = BYTES_FP16.to("byte").magnitude
     b4 = BYTES_INT4.to("byte").magnitude
     b8 = BYTES_INT8.to("byte").magnitude
+    n.update(fpbytes=c(b16), intbytes=c(b8), nibblebytes=f"{b4:.1f}",
+             fpbits=c(b16 * BITS_PER_BYTE), intbits=c(b8 * BITS_PER_BYTE), nibblebits=c(b4 * BITS_PER_BYTE))
     # check against the scenario's own byte counts
     assert abs(params * b16 / 1e9 - w16) < 1e-9 and abs(params * b4 / 1e9 - w4) < 1e-9
     n.update(gptparams=f"{params / 1e9:.1f}", phonebw=f"{bw:.1f}", context=c(fp16.context_tokens),

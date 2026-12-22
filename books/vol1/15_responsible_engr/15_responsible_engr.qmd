@@ -152,8 +152,7 @@ The chapter follows those cases through the lifecycle stages at which each failu
 # │
 # │ Goal:    Preview the credit service's per-group true positive rates before
 # │          the worked example computes them in full.
-# │ Show:    90 percent of qualified Group A applicants approved vs. 60 percent
-# │          of qualified Group B applicants.
+# │ Show:    Approval rates for qualified applicants in each group.
 # │ How:     Read the TPRs from the same confusion-matrix scenario that
 # │          fairness-metrics-calc (LoanFairness) uses.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -171,8 +170,7 @@ class CreditGapPreview:
     b_tpr = credit.tpr("B")
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(a_tpr - 0.90) < 1e-9, f"Group A TPR should be 90 percent, got {a_tpr:.3f}.")
-    check(abs(b_tpr - 0.60) < 1e-9, f"Group B TPR should be 60 percent, got {b_tpr:.3f}.")
+    check(a_tpr > b_tpr, "Qualified Group B applicants must have a lower approval rate.")
     check(sum(credit.groups['B'].values()) * 3 < sum(credit.groups['A'].values()), "Prose: Group B is a small share (under a quarter)")
     check(credit.overall_accuracy >= 0.80, "Prose: high aggregate accuracy (at least 80%)")
 
@@ -287,8 +285,7 @@ Metric misalignment occurs when the objective function optimizes an observable p
 # │          (@eq-alignment-gap worked numerically).
 # │
 # │ Goal:    Show how a proxy win and a goal loss open the alignment gap.
-# │ Show:    Clicks +20 percent and Satisfaction -5 percent move the metrics to
-# │          1.20 and 0.95 of the baseline, a gap of 0.25 of the baseline.
+# │ Show:    Normalized clicks, satisfaction, and the gap between them.
 # │ How:     Apply the two relative changes to a common normalized baseline and
 # │          subtract.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -307,9 +304,7 @@ class AlignmentGapExample:
     gap_level = clicks_level - satisfaction_level
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(clicks_level - 1.20) < 1e-9, f"Clicks level should be 1.20, got {clicks_level}.")
-    check(abs(satisfaction_level - 0.95) < 1e-9, f"Satisfaction level should be 0.95, got {satisfaction_level}.")
-    check(abs(gap_level - 0.25) < 1e-9, f"Gap should be 0.25, got {gap_level}.")
+    check(clicks_level > 1 > satisfaction_level, "Clicks rise while satisfaction falls.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     clicks_lift_pct_str = fmt_percent(clicks_lift, precision=0, commas=False, style='prose')
@@ -490,8 +485,8 @@ The Evaluation row in @tbl-predeployment-assessment belongs to specification rat
 # │ Context: "The Statistics of Representation" callout (Pre-Deployment section)
 # │
 # │ Goal: Demonstrate why fairness evaluation requires intentional data engineering.
-# │ Show: The 100× data requirement for minority groups under random sampling.
-# │ How: Calculate total dataset size needed to capture a 1% minority subgroup.
+# │ Show: The sampling multiplier for a minority subgroup.
+# │ How: Divide the subgroup target by its population share.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import math
@@ -514,14 +509,16 @@ class RepresentationStats:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     random_total = budget.random_collection
+    random_m = random_total / 1_000_000
+    target_k = target_imgs / 1_000
     multiplier = budget.random_multiple
     expected_z = NormalDist().inv_cdf((1 + confidence) / 2)
     worst_case_margin = budget.z * (budget.variance / target_imgs) ** 0.5
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(multiplier == 100, "Multiplier should be 100.")
-    check(round(random_total / 1_000_000) == 1, "Prose: random sample rounds to 1M")
-    check(round(target_imgs / 1000) == 10, "Prose: stratified sample rounds to 10K")
+    check(multiplier == 100, "vol1_responsible_engr_margin_001.svg draws 100×")
+    check(round(random_total / 1_000_000) == 1, "vol1_responsible_engr_margin_001.svg draws Random 1M")
+    check(round(target_imgs / 1000) == 10, "vol1_responsible_engr_margin_001.svg draws Stratified 10K")
     check(confidence == 0.95, "Prose: 1.96 is the two-sided 95% critical value")
     check(math.isclose(budget.z, expected_z, rel_tol=1e-12), "Incorrect two-sided normal quantile")
     check(budget.variance == 0.25, "Expected worst-case Bernoulli variance")
@@ -529,6 +526,8 @@ class RepresentationStats:
     check(worst_case_margin <= budget.half_width, "Target sample exceeds the margin of error budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    random_m_str = fmt_int(random_m, commas=False)
+    target_k_str = fmt_int(target_k, commas=False)
     critical_value_str = fmt(budget.z, precision=2, commas=False)
     variance_str = fmt(budget.variance, precision=2, commas=False)
     margin_math = fmt_math(rf"{critical_value_str}\sqrt{{{variance_str}/\SubgroupSampleSize}}")
@@ -545,7 +544,7 @@ class RepresentationStats:
 ```{=latex}
 \vspace*{-35mm}
 ```
-![](images/svg/vol1_responsible_engr_margin_001.svg){width="100%" fig-alt="Two bars on a log scale: random sampling needs 1M images, stratified sampling 10K, with a 100× bracket between their ends."}
+![](images/svg/vol1_responsible_engr_margin_001.svg){width="100%" fig-alt="Two bars on a log scale: random sampling needs `{python} RepresentationStats.random_m_str`M images, stratified sampling `{python} RepresentationStats.target_k_str`K, with a `{python} RepresentationStats.repr_mult_str` bracket between their ends."}
 
 *Random sampling needs `{python} RepresentationStats.repr_mult_str` more images to reach a `{python} RepresentationStats.repr_group_fraction_pct_str` subgroup.*
 :::
@@ -641,9 +640,8 @@ class GenderShadesDisparity:
     # Pins the spelled-out claims "more than forty times" (Gender Shades paragraph in
     # @sec-responsible-engineering-responsible-engineering-succeeds-29e0, which precedes
     # this cell) and "more than a third of darker-skinned women" (paragraph below).
-    check(40 <= disparity_fold < 50, f"Disparity ({disparity_fold:.1f}x) no longer reads as 'more than forty times'.")
-    check(1 / 3 < err_dark_female / 100 < 1 / 2, f"Dark-female error {err_dark_female} percent no longer reads as 'more than a third'.")
     check(disparity_fold > 40, "Prose: more than forty times")
+    check(1 / 3 < err_dark_female / 100 < 1 / 2, f"Dark-female error {err_dark_female} percent no longer reads as 'more than a third'.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Prose style outputs
@@ -936,9 +934,52 @@ Automated monitoring tracks fairness metrics repeatedly at a scale manual auditi
 
 : **Fairness Metrics Summary**: In the constructed credit-service scenario, approval rate and true positive rate differ across groups, while false positive rates match; the table establishes disparity but not its cause. {#tbl-fairness-metrics-summary tbl-colwidths="[40,20,20,20]"}
 
-When one classification threshold is applied to groups whose scores are distributed differently, aggregate performance can mask severe subgroup divergence [@barocas2016]. @Fig-fairness-threshold shows the effect on a separate toy population of sixteen applicants, whose Subgroups A and B are not the credit service's Groups A and B. Each applicant sits at a position along its subgroup's row, a decision boundary approves every applicant to its left, and the percentage on each dashed boundary is the overall accuracy it achieves rather than a score value. Shifting between the two candidate decision boundaries lifts overall accuracy from 75 percent to 81.25 percent by achieving perfect separation in Subgroup A, yet simultaneously triples the misclassifications in Subgroup B. Because the two subgroups' scores are distributed differently, one shared boundary cannot sit at the best point for both. The move that raises the global metric does so by trading away Subgroup B's outcomes. Aggregate accuracy alone cannot determine whether those outcomes are equitable for either cohort.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THRESHOLD COMPARISON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-fairness-threshold.
+# │ Goal:    Compare overall accuracy and errors in Subgroup B.
+# │ Show:    Applicants, accuracy, and errors at each boundary.
+# │ How:     Use the repayment and default positions from the TikZ rows.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_word
 
-::: {#fig-fairness-threshold data-explore="original-v1-fairness-threshold" data-explore-key="vol1:fig-fairness-threshold" fig-env="figure" fig-pos="htb" fig-cap="**Threshold Effects on Subgroup Outcomes**: Two candidate classification thresholds intersect different score distributions for Subgroups A and B. Circles mark positive outcomes (loan repayment), plus markers mark negative outcomes (default), and color distinguishes subgroup; each boundary approves the markers to its left. Each dashed line carries the overall accuracy that boundary achieves, not a score cutoff. Moving to the higher-accuracy boundary lifts overall accuracy from 75 percent to 81.25 percent, but the whole gain falls in Subgroup A, which becomes perfectly separated, while Subgroup B goes from one misclassification to three." fig-alt="Two horizontal rows labeled Subgroup A and Subgroup B contain colored circle and plus markers at different positions. Dashed vertical lines labeled 75 percent and 81.25 percent cross both rows. Circles denote positive outcomes, plus signs denote negative outcomes, and color identifies subgroup."}
+class ThresholdExample:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Each row lists repayments followed by defaults, as in the TikZ figure.
+    group_a = ((0.05, 0.12, 0.19, 0.26), (0.38, 0.45, 0.52, 0.80))
+    group_b = ((0.08, 0.48, 0.56, 0.76), (0.69, 0.83, 0.90, 0.97))
+    before, after = 0.63, 0.30
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    def errors(group, cutoff):
+        repayments, defaults = group
+        return sum(x >= cutoff for x in repayments) + sum(x < cutoff for x in defaults)
+
+    population = sum(map(len, group_a + group_b))
+    before_errors = errors(group_b, before)
+    after_errors = errors(group_b, after)
+    before_accuracy = 100 * (population - errors(group_a, before) - before_errors) / population
+    after_accuracy = 100 * (population - errors(group_a, after) - after_errors) / population
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((before_accuracy, after_accuracy) == (75, 81.25), "TikZ boundary labels must match overall accuracies.")
+    check(errors(group_a, after) == 0, "The new boundary must separate Subgroup A perfectly.")
+    check(after_errors == 3 * before_errors > 0, "Subgroup B errors must triple.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    population_word_str = fmt_word(population)
+    before_errors_word_str = fmt_word(before_errors)
+    after_errors_word_str = fmt_word(after_errors)
+    before_accuracy_str = fmt(before_accuracy, precision=0)
+    after_accuracy_str = fmt(after_accuracy, precision=2)
+```
+
+When one classification threshold is applied to groups whose scores are distributed differently, aggregate performance can mask severe subgroup divergence [@barocas2016]. @Fig-fairness-threshold shows the effect on a separate toy population of `{python} ThresholdExample.population_word_str` applicants, whose Subgroups A and B are not the credit service's Groups A and B. Each applicant sits at a position along its subgroup's row, a decision boundary approves every applicant to its left, and the percentage on each dashed boundary is the overall accuracy it achieves rather than a score value. Shifting between the two candidate decision boundaries lifts overall accuracy from `{python} ThresholdExample.before_accuracy_str` percent to `{python} ThresholdExample.after_accuracy_str` percent by achieving perfect separation in Subgroup A, yet simultaneously triples the misclassifications in Subgroup B. Because the two subgroups' scores are distributed differently, one shared boundary cannot sit at the best point for both. The move that raises the global metric does so by trading away Subgroup B's outcomes. Aggregate accuracy alone cannot determine whether those outcomes are equitable for either cohort.
+
+::: {#fig-fairness-threshold data-explore="original-v1-fairness-threshold" data-explore-key="vol1:fig-fairness-threshold" fig-env="figure" fig-pos="htb" fig-cap="**Threshold Effects on Subgroup Outcomes**: Two candidate classification thresholds intersect different score distributions for Subgroups A and B. Circles mark positive outcomes (loan repayment), plus markers mark negative outcomes (default), and color distinguishes subgroup; each boundary approves the markers to its left. Each dashed line carries the overall accuracy that boundary achieves, not a score cutoff. Moving to the higher-accuracy boundary lifts overall accuracy from `{python} ThresholdExample.before_accuracy_str` percent to `{python} ThresholdExample.after_accuracy_str` percent, but the whole gain falls in Subgroup A, which becomes perfectly separated, while Subgroup B goes from `{python} ThresholdExample.before_errors_word_str` misclassification to `{python} ThresholdExample.after_errors_word_str`." fig-alt="Two horizontal rows labeled Subgroup A and Subgroup B contain colored circle and plus markers at different positions. Dashed vertical lines labeled `{python} ThresholdExample.before_accuracy_str` percent and `{python} ThresholdExample.after_accuracy_str` percent cross both rows. Circles denote positive outcomes, plus signs denote negative outcomes, and color identifies subgroup."}
 
 ```{.tikz}
 \scalebox{0.7}{%
@@ -1162,9 +1203,7 @@ class FairnessPrice:
     applicant_count = LoanFairness.a_total + LoanFairness.b_total
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(baseline_utility_per_applicant.to(USD).magnitude - 150.0) < 1e-6, "Baseline lending utility per Group B applicant should be $150.")
     check(net_change_per_applicant < 0 * USD, "The cost of fairness exists only when extra default losses exceed extra margin.")
-    check(abs(loss_fraction_within_group - 0.50) < 1e-9, "Within-group utility loss should be 50 percent under the stated assumptions.")
     check(
         abs(minority_group_share - LoanFairness.b_total / applicant_count) < 1e-9,
         "The population weight must match Group B's share of all applicants.",
@@ -1739,9 +1778,7 @@ Datasheets for datasets\index{Datasheets for datasets!training data documentatio
 # │
 # │ Goal:    Work principle pri-bias-feedback on the loan example: fit the
 # │          feedback factor from two audits and find when the threshold is crossed.
-# │ Show:    Fitted alpha 1.10, breach after 6 quarterly cycles at 5.3 pp,
-# │          unmitigated 30 pp gap growing to 43.9 pp in 4 cycles, and a
-# │          sampled-outcome loop (alpha 0.90) damping 3 pp to 1.6 pp.
+# │ Show:    The breach cycle and the effect of sampling on the gap.
 # │ How:     Delta(k) = Delta(0) * alpha^k; breach k = ceil(ln(threshold/Delta0)/ln(alpha)).
 # │
 # │ Note:    Reads LoanFairness.tpr_disparity from fairness-metrics-calc.
@@ -1775,7 +1812,6 @@ class BiasFeedbackLoop:
     check(gap_before_breach_pp <= gate_pp < gap_at_breach_pp, "Breach cycle must be the first cycle above the gate.")
     check(launch_gap_pp < gate_pp, "The mitigated model must pass the gate at launch.")
     check(sampled_gap_pp < launch_gap_pp, "Outcome sampling (alpha < 1) should damp the gap.")
-    check(gate_pp == 5, "Prose: five-point release gate")
     check(horizon_cycles == 4, "Prose: one year of quarterly retraining")
     check(
         abs(unmitigated_gap_pp - 100 * (Scenarios.CreditServiceTwoGroups.tpr('A') - Scenarios.CreditServiceTwoGroups.tpr('B'))) < 1e-9,
@@ -1992,9 +2028,10 @@ class FrontierTrainingCost:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     frontier = [r for r in rows if r["frontier"] == 1]
-    fit_slope, fit_intercept = (
-        float(x) for x in np.polyfit([_decimal_year(r["date"]) for r in frontier], np.log10([r["training_cost_2023usd"] for r in frontier]), 1)
-    )
+    dates = [_decimal_year(r["date"]) for r in frontier]
+    fit_slope, fit_intercept = (float(x) for x in np.polyfit(dates, np.log10([r["training_cost_2023usd"] for r in frontier]), 1))
+    fit_start = round(10 ** (fit_slope * min(dates) + fit_intercept), -3)
+    fit_end_m = 10 ** round(fit_slope * max(dates) + fit_intercept - 6)
     growth_per_year = 10**fit_slope
     priciest = max(frontier, key=lambda r: r["training_cost_2023usd"])
 
@@ -2014,10 +2051,7 @@ class FrontierTrainingCost:
     check(start_year == 2016 == int(min(r['date'] for r in rows)[:4]), "Prose: series starts in 2016")
     check(5 <= min(r['training_cost_2023usd'] for r in rows) < 15, "Prose: minimum near ten dollars")
     check(3e8 <= priciest['training_cost_2023usd'] < 1e9, "Prose: several hundred million dollars")
-    check(2500 <= 10 ** (fit_slope * min(_decimal_year(r['date']) for r in frontier) + fit_intercept) < 3500, "Prose: about 3,000 dollars in 2016")
-    check(
-        5e7 <= 10 ** (fit_slope * max(_decimal_year(r['date']) for r in frontier) + fit_intercept) < 1.5e8, "Prose: about 100 million dollars in 2025"
-    )
+    check(fit_end_m * 1e6 > fit_start > 0, "The fitted line must rise between the two endpoints.")
     check(max(r['date'][:4] for r in frontier) == '2025', "Prose: fitted line ends in 2025")
     check(min(r['date'][:4] for r in frontier) == '2016', "Prose: fit starts in 2016")
     check(
@@ -2026,6 +2060,8 @@ class FrontierTrainingCost:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    fit_start_str = fmt_int(fit_start)
+    fit_end_m_str = fmt_int(fit_end_m, commas=False)
     growth_mult_str = fmt_multiple(round(growth_per_year, 1), precision=1)
     priciest_usd_str = fmt_usd(priciest["training_cost_2023usd"], precision=0, scale="M")
     priciest_model_str = fmt_text(priciest["model"])
@@ -2034,7 +2070,7 @@ class FrontierTrainingCost:
 
 The growth in training compute carries a price, and the price decides who can take part. @Fig-frontier-training-cost plots the estimated compute cost of training notable models since 2016 in constant 2023 dollars. Across the models that Epoch AI flags as frontier at release, the cost of a training run rose about `{python} FrontierTrainingCost.growth_mult_str` per year, and the most expensive run in the data, `{python} FrontierTrainingCost.priciest_model_str` in `{python} FrontierTrainingCost.priciest_year_str`, cost about `{python} FrontierTrainingCost.priciest_usd_str` [@epochai2026notable]. @cottier2024rising, using their own selection of frontier runs, estimate 2.4$\times$ per year. Either rate concentrates frontier training in the few organizations able to fund it, so efficiency is a question of access as well as of energy. For a frontier model the training run alone is a large cost; for a high-traffic service such as DLRM, as @sec-responsible-engineering-total-cost-ownership-35c1 shows, serving dominates.
 
-::: {#fig-frontier-training-cost fig-env="figure" fig-pos="htb" fig-cap="**Cost of Training Notable Models**: Estimated compute cost of the final training run of notable models since 2016, in constant 2023 U.S. dollars on a logarithmic axis. Red points are models flagged as frontier at release; the dashed line is a least-squares fit to them. Costs follow the amortized hardware and energy method of @cottier2024rising. Data from @epochai2026notable." fig-alt="Scatter plot of training cost on a logarithmic axis from about 10 dollars to several hundred million dollars against publication dates from 2016 to 2026. Gray points mark notable models and red points frontier models. A dashed fitted line rises through the red points from about 3,000 dollars in 2016 to about 100 million dollars in 2025. GPT-3 175B, PaLM, GPT-4, Gemini 1.0 Ultra, Llama 3.1-405B, and Grok 4, the costliest run, are labeled."}
+::: {#fig-frontier-training-cost fig-env="figure" fig-pos="htb" fig-cap="**Cost of Training Notable Models**: Estimated compute cost of the final training run of notable models since 2016, in constant 2023 U.S. dollars on a logarithmic axis. Red points are models flagged as frontier at release; the dashed line is a least-squares fit to them. Costs follow the amortized hardware and energy method of @cottier2024rising. Data from @epochai2026notable." fig-alt="Scatter plot of training cost on a logarithmic axis from about 10 dollars to several hundred million dollars against publication dates from 2016 to 2026. Gray points mark notable models and red points frontier models. A dashed fitted line rises through the red points from about `{python} FrontierTrainingCost.fit_start_str` dollars in 2016 to about `{python} FrontierTrainingCost.fit_end_m_str` million dollars in 2025. GPT-3 175B, PaLM, GPT-4, Gemini 1.0 Ultra, Llama 3.1-405B, and Grok 4, the costliest run, are labeled."}
 
 ```{python}
 #| echo: false
@@ -2231,8 +2267,7 @@ class InferenceCostCalc:
     inf_train_ratio_scalar = inf_train_ratio.to("").magnitude
     check(abs(total_train_cost_usd - 3_200) < 1e-9, f"Training cycle cost changed to ${total_train_cost_usd:,.0f}.")
     check(inf_train_ratio_scalar >= 35, f"Inference ratio {inf_train_ratio_scalar:.1f}:1 should dominate training.")
-    # Prose spells out "a three-year operational period" and "twelve total quarterly training cycles".
-    check(tco.years == 3 and tco.cycles == 12, f"Expected 3 years and 12 cycles, got {tco.years} and {tco.cycles}.")
+    check(tco.cycles == 4 * tco.years, "The service retrains quarterly.")
     check(gpu_inf_rate < gpu_rate, "Prose: reserved rate below training rate")
     check(users_daily_value == Scenarios.RecommenderExplorationExposure.daily_users, "Prose: same users as exposure analysis")
     check(recs_per_user_count == Scenarios.RecommenderExplorationExposure.slots_per_user, "Prose: same slots as exposure analysis")
@@ -2267,7 +2302,7 @@ class InferenceCostCalc:
 On the DLRM ranking service, a training cycle that costs `{python} InferenceCostCalc.total_train_usd_str` is followed by roughly `{python} InferenceCostCalc.annual_inf_usd_round_str` per year in serving compute. That contrast shows how total cost of ownership (TCO)\index{Total cost of ownership!lifecycle split},[^fn-tco-inference-dominance] the upfront and recurring expense of a system over its lifetime, can be dominated by recurring inference at high traffic. Unlike a cloud-versus-edge comparison, which uses that total to choose a deployment, the lifecycle view splits one deployment's total into training cycles, recurring inference, and operations to find which term dominates. Other systems may be dominated by training, data, staffing, or idle capacity, so measurement determines where optimization should focus.
 
 ::: {.column-margin}
-![](images/svg/responsible_engr_tco_bar.svg){width="100%" fig-alt="Horizontal stacked bar of three-year total cost of ownership: a thin gray training sliver on the left, a wide orange inference segment dominating the middle, and a gray operations segment on the right. Training is a sliver; inference is most of the total."}
+![](images/svg/responsible_engr_tco_bar.svg){width="100%" fig-alt="Horizontal stacked bar of `{python} InferenceCostCalc.years_word_str`-year total cost of ownership: a thin gray training sliver on the left, a wide orange inference segment dominating the middle, and a gray operations segment on the right. Training is a sliver; inference is most of the total."}
 
 *At production scale, recurring inference can dominate lifetime cost.*
 :::
@@ -2309,8 +2344,7 @@ Converting the same scenario into carbon requires measured or estimated energy u
 # │
 # │ Goal:    Establish the scenario baseline that converts GPU-hours into
 # │          kg CO2e for downstream TCO calculations.
-# │ Show:    A 400 W GPU emitting 0.16 kg CO2e per hour implies a grid
-# │          intensity of 0.4 kg/kWh.
+# │ Show:    The grid intensity implied by GPU power and hourly emissions.
 # │ How:     Derive carbon intensity from per-GPU-hour emissions and TDP power.
 # │
 # │
@@ -2333,7 +2367,7 @@ class CarbonFactor:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(gpu_power.to(watt).magnitude - 400) < 1e-9, "A100 baseline power should be 400 W.")
-    check(abs(carbon_per_gpu_hr.to(kg).magnitude - 0.16) < 1e-9, "GPU-hour carbon factor should be 0.16 kg.")
+    check(carbon_intensity > 0 * kg / kWh, "The baseline grid must have positive carbon intensity.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpu_power_w_str = fmt_power(gpu_power, unit=watt, precision=0, commas=False)
@@ -2372,11 +2406,10 @@ Applying the baseline assumptions:
 # │          @sec-responsible-engineering-tco-calculation-methodology-7cb0, and
 # │          the carbon comparison in
 # │          @sec-responsible-engineering-environmental-impact-0292.
-# │ Goal:    Compute three-year TCO for the DLRM ranking service across
+# │ Goal:    Compute lifecycle TCO for the DLRM ranking service across
 # │          training, inference, and operational dimensions with carbon
 # │          accounting.
-# │ Show:    Training 1.9% vs inference 73.5% vs operations 24.6% of three-year
-# │          TCO, with the per-row cost basis and carbon for the table.
+# │ Show:    Cost shares, cost bases, and carbon for each service component.
 # │ How:     Read rates, cycle costs, and carbon from
 # │          Scenarios.RankingServiceLifecycleCost; sum the three cost rows and
 # │          take each row's share of the total.
@@ -2428,7 +2461,7 @@ class TCOCalc:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(inf_tco_3yr >= train_tco_3yr * 5, "Inference TCO does not dominate Training.")
-    check(abs((carbon_per_gpu_hour * hour).to(kg).magnitude - 0.16) < 1e-9, "TCO carbon factor should match the scenario baseline.")
+    check(carbon_per_gpu_hour * hour == CarbonFactor.carbon_per_gpu_hr, "TCO carbon factor should match the scenario baseline.")
     check(p_inf > 50, "Prose: inference is most of TCO")
     check(tco.years == 3, "Prose: three-year table basis")
 
@@ -2487,7 +2520,7 @@ train_carbon_3yr = TCOCalc.train_carbon_3yr
 # │
 # │ Goal: Summarize 3-year lifecycle costs and quantization ROI.
 # │ Show: How small latency gains translate into massive dollar and carbon savings.
-# │ How: Apply a 20% reduction factor to total inference TCO.
+# │ How: Apply the serving reduction to total inference TCO.
 # │
 # │ Note: Uses the bridge exports of the tco-calc cell.
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2642,7 +2675,7 @@ Pareto analysis applies to fairness, latency, and carbon alike, and the first qu
 # │ Context: "The Carbon Cost of Scale" callout (Environmental Impact section)
 # │
 # │ Goal: Relate large-scale training energy to real-world emissions.
-# │ Show: That GPT-3 training is equivalent to over 100 passenger cars per year.
+# │ Show: The scale of GPT-3 training emissions in passenger-car years.
 # │ How: Convert training MWh into CO2e tonnage and automotive equivalence.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2676,7 +2709,7 @@ class CarbonScaleCalc:
     # Guards "consumes more than a thousand megawatt-hours" in the Green AI paragraph (a lower bound, so not a pin).
     check(train_energy.to(MWh).magnitude > 1000, "GPT-3-scale training energy no longer exceeds a thousand MWh.")
     check(intensity_change_pct < intensity_bound == 10, "Prose: grid intensity changes the result by less than ten percent")
-    check(100 < cars_equivalent < 200, f"Passenger-car equivalent ({cars_equivalent:.0f}) no longer reads as 'exceeds a hundred'.")
+    check(100 == car_years_floor < cars_equivalent, "vol1_responsible_engr_margin_003.svg draws >100×.")
     check(one_pct_cars_equivalent > 1, "A one percent energy reduction should exceed one car-year in this scenario.")
     check(carbon_intensity > 0.4 * kg / kWh, "Prose: above the rounded grid baseline")
     check(abs((carbon_intensity / (0.4 * kg / kWh)).to("").magnitude - 1) < 0.10, "Prose: grid change below ten percent")
@@ -2699,7 +2732,7 @@ class CarbonScaleCalc:
 Training carbon still matters at frontier scale, even though serving dominates a high-traffic service such as DLRM, because a single frontier run is large enough to count on its own. A scale calculation for training a large foundation model shows how large that term can be. Under the grid assumption of napkin math \ref{nbk-responsible-engr-carbon-cost-scale}, one such run exceeds a hundred passenger-car years of emissions.
 
 ::: {.column-margin}
-![](images/svg/vol1_responsible_engr_margin_003.svg){width="100%" fig-alt="Two bars: one passenger-car year as a thin sliver beside a training-run bar more than 100 times longer."}
+![](images/svg/vol1_responsible_engr_margin_003.svg){width="100%" fig-alt="Two bars: one passenger-car year as a thin sliver beside a training-run bar more than `{python} CarbonScaleCalc.car_years_floor_str` times longer."}
 
 *This training scenario exceeds `{python} CarbonScaleCalc.car_years_floor_str` passenger-car years of emissions.*
 :::
@@ -3236,8 +3269,7 @@ One training mechanism that provides differential privacy is Differentially Priv
 # │          @sec-responsible-engineering-technical-privacy-protection-methods-4a74.
 # │
 # │ Goal:    Show why naive per-sample clipping is a memory problem.
-# │ Show:    KWS DS-CNN: 800 KB gradient, 205 MB at batch 256; GPT-2 (1.5B):
-# │          1.5 TB at batch 256, beyond one H100.
+# │ Show:    How gradient memory compares with H100 capacity for each model.
 # │ How:     Per-sample storage = FP32 gradient bytes x batch size.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -3262,7 +3294,6 @@ class DPSGDMemory:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(kws_per_sample < h100_capacity, "KWS per-sample gradients should fit easily.")
     check(gpt2_per_sample > 10 * h100_capacity, "GPT-2 per-sample gradients should far exceed one H100.")
-    check(grads.bytes_per_param.to("byte").magnitude == 4, "Prose: FP32 gradient storage")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     batch_size_str = fmt_int(batch_size, commas=False)
@@ -3619,7 +3650,7 @@ Teams often treat responsible AI as late-stage legal oversight or assume fairnes
 # │ Context: Fallacy on aggregate metrics below.
 # │
 # │ Goal: Keep the loan-approval TPR gap and rejection-rate ratio local to the pitfall.
-# │ Show: 90% vs 60% TPR is a 30 percentage-point gap; 40% vs 10% FNR is 4x.
+# │ Show: The true positive rate gap and false negative rate ratio.
 # │ How: Recompute from the confusion matrices in the worked example.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -3769,6 +3800,97 @@ A release check certifies the system at one instant, and the decisions the syste
 Responsibility was the last constraint this book added. @Sec-conclusion returns to the voice-assistant request that opened the book, follows it across every layer the chapters built, and gathers all thirteen quantitative principles—from data as code (principle \ref{pri-data-as-code}) through the bias feedback model (principle \ref{pri-bias-feedback})—into one framework for reasoning across the whole stack, where every component can meet its own target while the system still misses its goal.
 
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: responsible_engr_quizzes.json (HTML self-checks).
+# │ Goal:    Give the quizzes the values this chapter computed.
+# │ Show:    Bare numbers for equations, costs, and answer explanations.
+# │ How:     Reuse chapter scenarios and resolve the quiz references.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim import BYTES_FP32
+from mlsysim.fmt import check, fmt, fmt_int
+
+class ResponsibleEngrQuiz:
+    """Formats needed only by the self-checks."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alignment = AlignmentGapExample
+    sampling = RepresentationStats
+    loan = LoanFairness
+    price = FairnessPrice
+    feedback = BiasFeedbackLoop
+    carbon = CarbonFactor
+    costs = TCOSummary
+    gradients = DPSGDMemory
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    incorrect_gap = alignment.clicks_lift - alignment.satisfaction_drop
+    a_negative = loan.a_fp + loan.a_tn
+    b_negative = loan.b_fp + loan.b_tn
+    extra_margin = price.extra_tp_value.to("USD").magnitude
+    extra_loss = price.extra_fp_cost.to("USD").magnitude
+    net_loss = -price.net_change_per_applicant.to("USD").magnitude
+    baseline = price.baseline_utility_per_applicant.to("USD").magnitude
+    energy = carbon.energy_per_gpu_hr.to("kWh").magnitude
+    intensity = carbon.carbon_intensity.to("kg/kWh").magnitude
+    inference_m = costs.inf_tco_3yr.to("USD").magnitude / 1e6
+    training_k = costs.train_tco_3yr.to("USD").magnitude / 1e3
+    serving_saved_k = costs.savings_dollars.to("USD").magnitude / 1e3
+    training_saved_k = training_k * costs.training_time_reduction_pct
+    savings_ratio = serving_saved_k / training_saved_k
+    fp32_bytes = BYTES_FP32.to("byte").magnitude
+    kws_params = gradients.kws_model.parameters.to("param").magnitude
+    kws_thousands = kws_params / 1e3
+    gradient_kb = gradients.kws_grad.to("KB").magnitude
+    gradient_mb = gradients.kws_grad.to("MB").magnitude
+    batch_mb = gradients.kws_per_sample.to("MB").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(savings_ratio > 1, "The serving cut must save more than the training cut.")
+    check(gradients.grads.bytes_per_param == BYTES_FP32, "The gradient calculation assumes FP32 storage.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    clicks_str = fmt(alignment.clicks_level, precision=2)
+    satisfaction_str = fmt(alignment.satisfaction_level, precision=2)
+    gap_str = fmt(alignment.gap_level, precision=2)
+    incorrect_gap_str = fmt(incorrect_gap, precision=2)
+    random_total_str = fmt_int(sampling.random_total)
+    target_str = fmt_int(sampling.target_imgs)
+    a_negative_str = fmt_int(a_negative)
+    b_negative_str = fmt_int(b_negative)
+    a_tpr_str = fmt_int(loan.a_tpr_pct, commas=False)
+    extra_margin_str = fmt(extra_margin, precision=0)
+    extra_loss_str = fmt(extra_loss, precision=0)
+    net_loss_str = fmt(net_loss, precision=0)
+    baseline_str = fmt(baseline, precision=0)
+    launch_str = fmt(feedback.launch_gap_pp, precision=0)
+    audit_str = fmt(feedback.next_audit_gap_pp, precision=1)
+    breach_gap_str = fmt(feedback.gap_at_breach_pp, precision=1)
+    carbon_answer_str = fmt(carbon.carbon_per_gpu_hr, unit="kg", precision=2)
+    energy_str = fmt(energy, precision=1)
+    intensity_str = fmt(intensity, precision=1)
+    inference_m_str = fmt(inference_m, precision=2)
+    training_k_str = fmt_int(training_k, commas=False)
+    serving_cut_str = fmt(costs.quant_reduction_pct, precision=2)
+    training_cut_str = fmt(costs.training_time_reduction_pct, precision=2)
+    serving_saved_k_str = fmt_int(serving_saved_k, commas=False)
+    training_saved_k_str = fmt_int(training_saved_k, commas=False)
+    savings_ratio_str = fmt_int(savings_ratio, commas=False)
+    fp32_bytes_str = fmt_int(fp32_bytes, commas=False)
+    kws_params_str = fmt_int(kws_params)
+    kws_thousands_str = fmt_int(kws_thousands, commas=False)
+    gradient_kb_str = fmt(gradient_kb, precision=0)
+    gradient_mb_str = fmt(gradient_mb, precision=1)
+    batch_mb_str = fmt(batch_mb, precision=1)
+
+emit_quiz("vol1/15_responsible_engr/responsible_engr_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from mlsysim import Scenarios as SC
 from mlsysim import load_series
+from mlsysim.fmt import check, fmt_word
 
 
 def fx(x, nd):
@@ -74,6 +75,7 @@ def numbers() -> dict:
     near(q, cr.pass_probability, 1e-9)
     prec = vpass / q
     near(prec, cr.precision, 1e-9)
+    check(1 / 3 - 0.04 < 1 - prec < 1 / 3, "Nearly a third of returns are broken")
     anysel = 1 - (1 - q) ** pool
     near(anysel, cr.any_selection, 1e-9)
     wrong = r(anysel, 3) * r(1 - prec, 3)                           # from the printed rounded values
@@ -120,7 +122,7 @@ def numbers() -> dict:
     c_bill = r(s.c_cost_per_pass.to("USD").magnitude, 4)
     n.update(apass=pct(s.a_pass), bpass=pct(s.b_pass, 0), cpass=pct(s.c_pass), breadthcount=f"{sc.breadth}",
              roundsec=fx(s.round_time.to("s").magnitude, 0), deadlinesec=fx(sc.deadline.to("s").magnitude, 0),
-             feedrounds=f"{s.rounds}",
+             feedrounds=f"{s.rounds}", feedroundsword=fmt_word(s.rounds),
              abill=fx(a_bill, 4), bbill=fx(b_bill, 4), cbill=fx(c_bill, 4), bratio=fx(b_bill / a_bill, 1))
     near(b_bill / a_bill, s.b_over_a, 0.01)
 

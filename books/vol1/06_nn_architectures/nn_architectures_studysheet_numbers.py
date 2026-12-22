@@ -8,7 +8,8 @@ import math
 from pathlib import Path
 
 from mlsysim import Hardware, Models
-from mlsysim.core.units import BYTES_FP32
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32
+from mlsysim.fmt import check, fmt
 from mlsysim.engine.scenarios import Scenarios
 
 
@@ -22,6 +23,8 @@ def c(x):
 
 def numbers() -> dict:
     n = {}
+    check(2 / BYTES_FP16.to("byte").magnitude == 1, "FP16 gives one FLOP per byte.")
+    n["densefp"] = fmt(Scenarios.MnistMlpFirstLayer.intensity, precision=1)
     resnet, gpt2 = Models.Vision.ResNet50, Models.Language.GPT2
     mobilenet, kws = Models.Vision.MobileNetV2, Models.Tiny.DS_CNN
 

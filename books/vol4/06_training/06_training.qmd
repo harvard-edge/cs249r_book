@@ -82,7 +82,7 @@ A learned policy acquires its behavior from the experience its training supplies
 # │      computes every deadline from AISLE; the periods come from RM.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_force, fmt_latency, fmt_velocity, fmt_word
+from mlsysim.fmt import check, fmt_force, fmt_latency, fmt_magnitude, fmt_velocity, fmt_word
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
@@ -92,6 +92,8 @@ class LatchContactDeadline:
     deadlines = Scenarios.LatchContactDeadlines  # category: derived (constant-drive contact deadlines at the latch)
     t_step = RM.chunk_step  # category: chosen (chunk-policy setpoint period)
     chunk_rate = RM.chunk_rate  # category: chosen (chunk-policy renewal rate)
+    lease = AISLE.t_lease  # category: chosen (permission lease)
+    permission_rate = RM.permission_rate  # category: chosen (permission checks)
     k_plate = deadlines.site.k_latch  # category: illustrative (strike-plate contact stiffness)
     v_guarded = deadlines.guarded_speed  # category: illustrative (guarded, demonstrated approach speed)
     v_fast = deadlines.fast_speed  # category: illustrative (unsupported fast approach speed)
@@ -113,24 +115,21 @@ class LatchContactDeadline:
     t_left_guarded = deadlines.time_left_guarded.to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(t_step.to(millisecond).magnitude - 25.0) < 1e-9, f"setpoint period {t_step}")  # M5: 2 steps per renewal
-    check(
-        abs(t_chunk.to(millisecond).magnitude - 50.0) < 1e-9, f"chunk period {t_chunk}"
-    )  # 25 ms and 50 ms are hand-drawn in fig06_privileged_distillation.svg
+    # fig06_privileged_distillation.svg draws the setpoint and renewal periods.
+    check(abs(t_step.to(millisecond).magnitude - 25.0) < 1e-9, f"setpoint period {t_step}")
+    check(abs(t_chunk.to(millisecond).magnitude - 50.0) < 1e-9, f"chunk period {t_chunk}")
     check(steps_per_renewal == 2, "Prose: each renewal spans two playback steps")
     check(t_chunk > t_step, "the chunk period must exceed the setpoint period that paces playback")
     check(abs(t_yield_guarded.to(millisecond).magnitude - 8.333) < 0.001, f"guarded deadline {t_yield_guarded}")
     check(abs(v_guarded.to(meter / second).magnitude - 0.03) < 1e-9, f"guarded approach {v_guarded}")
     check(abs(v_fast.to(meter / second).magnitude - 0.10) < 1e-9, f"fast approach {v_fast}")
+    # margin_contact_stiffness_cliff_knee.svg draws the latch force limit.
     check(abs(f_lim.to(newton).magnitude - 100.0) < 1e-9, f"latch limit {f_lim}")
-    check(abs(t_left_fast.to(millisecond).magnitude - 0.125) < 1e-9, f"time left at fast approach {t_left_fast}")
     check(abs(t_yield_fast.to(millisecond).magnitude - 2.5) < 1e-9, f"fast deadline {t_yield_fast}")
     check(abs(t_contact_loop.to(millisecond).magnitude - 2.0) < 1e-9, f"contact loop {t_contact_loop}")
     check(0 * newton < f_trip < f_lim, "tripwire must precede the force limit")
     check(abs(t_trip_fast.magnitude - 0.375) < 1e-9, f"fast tripwire crossing {t_trip_fast}")
     check(abs(t_trip_guarded.magnitude - 1.25) < 1e-9, f"guarded tripwire crossing {t_trip_guarded}")
-    check(abs(t_brake_fast.magnitude - 2.375) < 1e-9, f"fast brake onset {t_brake_fast}")
-    check(abs(t_brake_guarded.magnitude - 3.25) < 1e-9, f"guarded brake onset {t_brake_guarded}")
     check(abs(t_left_guarded.magnitude - 5.083333333) < 1e-8, f"guarded time left {t_left_guarded}")
     check(1.0 < fast_margin_ratio < 1.1, "fast deadline must sit barely above brake onset")
     check(t_left_guarded > 2 * t_contact_loop, "guarded approach must leave several response intervals after brake onset")
@@ -151,6 +150,14 @@ class LatchContactDeadline:
     t_brake_guarded_str = fmt_latency(t_brake_guarded, unit=millisecond, precision=2)
     t_left_fast_str = fmt_latency(t_left_fast, unit=millisecond, precision=3)
     t_left_guarded_str = fmt_latency(t_left_guarded, unit=millisecond, precision=3)
+    step_ms_str = fmt_magnitude(t_step, "ms", precision=0)
+    chunk_ms_str = fmt_magnitude(t_chunk, "ms", precision=0)
+    lease_ms_str = fmt_magnitude(lease, "ms", precision=0)
+    permission_khz_str = fmt_magnitude(permission_rate, "kHz", precision=0)
+    limit_n_str = fmt_magnitude(f_lim, "N", precision=0)
+    brake_fast_ms_str = fmt_magnitude(t_brake_fast, "ms", precision=3)
+    brake_guarded_ms_str = fmt_magnitude(t_brake_guarded, "ms", precision=2)
+    left_fast_ms_str = fmt_magnitude(t_left_fast, "ms", precision=3)
 ```
 
 A robot arm executing a learned trajectory can track every waypoint cleanly across hundreds of simulation episodes and still arrive at its first physical deployment with no evidence about whether it will fracture a latch. In classical robotics, control design begins with an explicit analytical model of the plant: engineers write down kinematic equations, inertia matrices, stability margins, and torque limits where they can be systematically inspected and verified. A learned neural policy, in contrast, derives its behavior entirely from its training distribution, setting network weights from empirical experience to map physical observations to proposed control actions. That experience may arrive as teleoperated demonstrations, recorded operational logs, rollouts inside a parallel physics simulator, trial-and-error interactions on physical hardware, or pretrained representations imported from foundation models. Although empirical data makes complex manipulation tractable, it also embeds unstated dynamic assumptions directly into the model weights, leaving no explicit record of which operating regimes the policy can safely navigate.
@@ -504,34 +511,20 @@ Selecting a coherent route around an obstacle or into a latch does no good if th
 ↪ The placement of the multi-rate proposal and permission paths on the application processor and the safety microcontroller is developed in @sec-placement-two-paths-one-die.
 :::
 
-::: {#fig-06-diffusion-denoising data-explore="original-v4-06-diffusion-denoising" data-explore-key="vol4:fig-06-diffusion-denoising" fig-env="figure" fig-pos="htb" fig-cap="**Generative policy architectures and action chunk denoising**: (a) Sampling represents alternative demonstrated routes instead of their direct-regression mean. (b) Iterative refinement produces a candidate action chunk whose clearance and actuator feasibility still require checking. (c) On the machine's schedule, proposals renew every `{python} LatchContactDeadline.t_chunk_str` while setpoints play every `{python} LatchContactDeadline.t_step_str`, and the bars compare the deployed ACT decoder with an illustrative diffusion head that leaves far less of each renewal period to spare. A candidate chunk crosses the black-channel link into the safety MCU's own double buffer, where it is held pending admission and checked on every permission tick before the drives act. Buffering alone guarantees neither freshness nor freedom from starvation." fig-alt="Three-panel diagram. Panel (a) contrasts direct regression, whose single mean arrow runs between two dashed demonstrated routes into an obstacle, with conditional diffusion, where a sample arrow from noise lands in one of two mode regions. Panel (b) shows three denoising stages, from a jagged noise trace at step N through a dashed coarse curve to a smooth action chunk at step 0 marked candidate only. Panel (c) is a timing strip over 125 milliseconds with rows for 40 millisecond ACT inference bars, dashed 48 millisecond diffusion bars with 2 milliseconds of slack, a 60 millisecond lease renewed at the next admission, setpoint ticks every 25 milliseconds, and a dense 1 kilohertz permission tick row. Beside it, a block chain runs from the application processor through a black-channel link to a safety MCU with active and filling buffers, then to the drives."}
-![](images/svg/fig06_bespoke_diffusion_denoising_process.svg){width="100%"}
-:::
-
-The decoder families themselves, from binned and compressed action tokens to parallel heads and iterative action experts, are introduced in @sec-brain-learned-representations. What matters for training is their dependency structure. A diffusion policy [@chi2024diffusionpolicy] or a flow-matching expert [@lipman2022flow; @black2024pi0] refines a candidate chunk through evaluations that each consume the previous candidate. An autoregressive vision-language-action policy [@kim2024openvla] generates its action tokens one after another. In each case the dependent evaluations run in sequence. None of these constructions guarantees collision-free or actuator-feasible output, and the diffusion and flow-matching objectives are developed in @sec-appendix-ml-diffusion. Some post-training recipes remove the token sequence from the run-time path altogether by training a separate action expert (@sec-training-pretrain-post-train). For the latch decision, the relevant consequence is how many dependent evaluations yield adequate action quality. The quantity that decides the execution arrangement is complete proposal latency, perception included, measured against the actual proposal deadline.
-
-The number and dependency of decoder evaluations constrain proposal latency; the implementation and loaded hardware determine its measured value. The total wall-clock duration of a single policy inference cycle $\ProposerInferenceTime$ is the sum of perceptual feature extraction and iterative generative trajectory sampling:
-$$\ProposerInferenceTime = \ObservationEncodingTime(\MultimodalObservation_{t}) + \sum_{k=1}^{\DecoderEvaluationCount} \DecoderPassTime\left(\NoisedActionChunk, \DiffusionStepIndex\right) \le \CompletionDeadline,$$ {#eq-training-decoder-latency}
-Here $\ObservationEncodingTime$ is the visual backbone and proprioceptive encoding latency, and $\DecoderEvaluationCount$ is the number of dependent decoder evaluations (denoising or ODE solver steps). The term $\DecoderPassTime$ is the latency of one forward pass of the action head (one denoising or solver step, not the whole-model evaluation time $\ProposerInferenceTime$ of @eq-brain-eval-latency). The chunk $\NoisedActionChunk$ is the candidate that the $\DiffusionStepIndex$-th evaluation refines, and $\CompletionDeadline$ is the real-time execution deadline.
-
-The encoder runs once per proposal, whereas each dependent decoder evaluation adds work. @Sec-brain-action-chunking prices that work for each decoder family on the machine's processor, where re-reading a large action head on every evaluation can dominate it. Training decides the two quantities those prices depend on, the head and its evaluation count $\DecoderEvaluationCount$, so the question here is whether a head chosen for its multimodal fit also meets the latch's deadlines.
-
 ```{python}
 #| echo: false
 #| label: calc-training-decoder-budget
 #| warning: false
 #| message: false
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ DECODER BUDGET: THE DEPLOYED ACT DECODER VERSUS A 16-STEP DIFFUSION HEAD
+# │ DECODER BUDGET: THE DEPLOYED ACT DECODER VERSUS AN ITERATIVE DIFFUSION HEAD
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-training-decoder-costs and the latch policy manifest.
 # │ Goal: Price an iterative diffusion head that could replace the one-pass
 # │       ACT decoder of latch-bc-01 against the machine's setpoint step,
 # │       renewal period, and the lease rule's jitter allowance.
-# │ Show: 48 ms stipulated DDIM latency and 2.5 ms per evaluation; 18 ms
-# │       for four flow evaluations; 2 ms of renewal slack against ACT's
-# │       10 ms; a 5 ms stretch carries the diffusion head 3 ms past its
-# │       renewal. The weight-streaming floor is priced in
+# │ Show: Decoder latencies, per-evaluation cost, renewal slack, and the
+# │       diffusion overrun under jitter. The weight-streaming floor is priced in
 # │       @sec-brain-action-chunking, not here (coherence P1-4).
 # │ How: t_eval = (t_infer - t_enc) / K in Scenarios.LatchDecoderBudget;
 # │      deployed decoder and periods from RM (2026-09-28, M5).
@@ -563,15 +556,18 @@ class DecoderBudget:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(t_eval.magnitude - 2.5) < 1e-9, f"per-evaluation time {t_eval}")
+    # margin_generative_inference_deadlines_envelope.svg draws the flow latency and step counts.
     check(abs(t_flow.magnitude - 18.0) < 1e-9, f"flow latency {t_flow}")
+    check((k_flow, k_ddim) == (4, 16), "Decoder step counts must match the envelope")
     check(t_ddim > t_step, "DDIM must overrun the synchronous setpoint deadline")
     check(t_flow < t_step, "four flow evaluations must fit the synchronous setpoint deadline")
     check(t_act < t_ddim < t_renew, "both decoders must fit the renewal period, ACT with more slack")
+    # fig06_bespoke_diffusion_denoising_process.svg draws the diffusion slack.
     check(abs(slack_act.magnitude - 10.0) < 1e-9 and abs(slack_ddim.magnitude - 2.0) < 1e-9, "renewal slack")
     check(t_act + t_jitter < t_renew, "a jitter-sized stretch must leave ACT inside its renewal period")
     check(abs(ddim_stretch_over.magnitude - 3.0) < 1e-9, f"diffusion overrun under stretch {ddim_stretch_over}")
-    # margin_generative_inference_deadlines_envelope.svg fig-alt hand-types 40, 18, 48, 25, and 50 ms.
-    check((t_act.magnitude, t_ddim.magnitude, t_step.magnitude) == (40.0, 48.0, 25.0), "envelope fig-alt values")
+    # margin_generative_inference_deadlines_envelope.svg draws decoder latencies and both deadlines.
+    check((t_act.magnitude, t_ddim.magnitude, t_step.magnitude) == (40.0, 48.0, 25.0), "envelope latencies and setpoint period")
     check(abs(t_renew.to(millisecond).magnitude - 50.0) < 1e-9, f"renewal period {t_renew}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -588,14 +584,30 @@ class DecoderBudget:
     slack_ddim_str = fmt_latency(slack_ddim, unit=millisecond, precision=0)
     t_jitter_str = fmt_latency(t_jitter, unit=millisecond, precision=0)
     ddim_stretch_over_str = fmt_latency(ddim_stretch_over, unit=millisecond, precision=0)
+    t_act_ms_str = fmt_magnitude(t_act, "ms", precision=0)
+    t_ddim_ms_str = fmt_magnitude(t_ddim, "ms", precision=0)
+    t_flow_ms_str = fmt_magnitude(t_flow, "ms", precision=0)
+    slack_ddim_ms_str = fmt_magnitude(slack_ddim, "ms", precision=0)
 ```
+
+::: {#fig-06-diffusion-denoising data-explore="original-v4-06-diffusion-denoising" data-explore-key="vol4:fig-06-diffusion-denoising" fig-env="figure" fig-pos="htb" fig-cap="**Generative policy architectures and action chunk denoising**: (a) Sampling represents alternative demonstrated routes instead of their direct-regression mean. (b) Iterative refinement produces a candidate action chunk whose clearance and actuator feasibility still require checking. (c) On the machine's schedule, proposals renew every `{python} LatchContactDeadline.t_chunk_str` while setpoints play every `{python} LatchContactDeadline.t_step_str`, and the bars compare the deployed ACT decoder with an illustrative diffusion head that leaves far less of each renewal period to spare. A candidate chunk crosses the black-channel link into the safety MCU's own double buffer, where it is held pending admission and checked on every permission tick before the drives act. Buffering alone guarantees neither freshness nor freedom from starvation." fig-alt="Three-panel diagram. Panel (a) contrasts direct regression, whose single mean arrow runs between two dashed demonstrated routes into an obstacle, with conditional diffusion, where a sample arrow from noise lands in one of two mode regions. Panel (b) shows three denoising stages, from a jagged noise trace at step N through a dashed coarse curve to a smooth action chunk at step 0 marked candidate only. Panel (c) is a timing strip over 125 milliseconds with rows for `{python} DecoderBudget.t_act_ms_str` millisecond ACT inference bars, dashed `{python} DecoderBudget.t_ddim_ms_str` millisecond diffusion bars with `{python} DecoderBudget.slack_ddim_ms_str` milliseconds of slack, a `{python} LatchContactDeadline.lease_ms_str` millisecond lease renewed at the next admission, setpoint ticks every `{python} LatchContactDeadline.step_ms_str` milliseconds, and a dense `{python} LatchContactDeadline.permission_khz_str` kilohertz permission tick row. Beside it, a block chain runs from the application processor through a black-channel link to a safety MCU with active and filling buffers, then to the drives."}
+![](images/svg/fig06_bespoke_diffusion_denoising_process.svg){width="100%"}
+:::
+
+The decoder families themselves, from binned and compressed action tokens to parallel heads and iterative action experts, are introduced in @sec-brain-learned-representations. What matters for training is their dependency structure. A diffusion policy [@chi2024diffusionpolicy] or a flow-matching expert [@lipman2022flow; @black2024pi0] refines a candidate chunk through evaluations that each consume the previous candidate. An autoregressive vision-language-action policy [@kim2024openvla] generates its action tokens one after another. In each case the dependent evaluations run in sequence. None of these constructions guarantees collision-free or actuator-feasible output, and the diffusion and flow-matching objectives are developed in @sec-appendix-ml-diffusion. Some post-training recipes remove the token sequence from the run-time path altogether by training a separate action expert (@sec-training-pretrain-post-train). For the latch decision, the relevant consequence is how many dependent evaluations yield adequate action quality. The quantity that decides the execution arrangement is complete proposal latency, perception included, measured against the actual proposal deadline.
+
+The number and dependency of decoder evaluations constrain proposal latency; the implementation and loaded hardware determine its measured value. The total wall-clock duration of a single policy inference cycle $\ProposerInferenceTime$ is the sum of perceptual feature extraction and iterative generative trajectory sampling:
+$$\ProposerInferenceTime = \ObservationEncodingTime(\MultimodalObservation_{t}) + \sum_{k=1}^{\DecoderEvaluationCount} \DecoderPassTime\left(\NoisedActionChunk, \DiffusionStepIndex\right) \le \CompletionDeadline,$$ {#eq-training-decoder-latency}
+Here $\ObservationEncodingTime$ is the visual backbone and proprioceptive encoding latency, and $\DecoderEvaluationCount$ is the number of dependent decoder evaluations (denoising or ODE solver steps). The term $\DecoderPassTime$ is the latency of one forward pass of the action head (one denoising or solver step, not the whole-model evaluation time $\ProposerInferenceTime$ of @eq-brain-eval-latency). The chunk $\NoisedActionChunk$ is the candidate that the $\DiffusionStepIndex$-th evaluation refines, and $\CompletionDeadline$ is the real-time execution deadline.
+
+The encoder runs once per proposal, whereas each dependent decoder evaluation adds work. @Sec-brain-action-chunking prices that work for each decoder family on the machine's processor, where re-reading a large action head on every evaluation can dominate it. Training decides the two quantities those prices depend on, the head and its evaluation count $\DecoderEvaluationCount$, so the question here is whether a head chosen for its multimodal fit also meets the latch's deadlines.
 
 The latch policies avoid repeated evaluations: `latch-bc-01` decodes each chunk with the machine's `{python} DecoderBudget.act_params_str`-parameter ACT network in one pass, within the `{python} DecoderBudget.t_act_str` p99 inference target. Consider instead replacing its decoder with an illustrative diffusion head, the kind that multimodal latch demonstrations might motivate. The head is sampled in $\DecoderEvaluationCount =$ `{python} DecoderBudget.k_ddim_str` steps by the denoising diffusion implicit model (DDIM) sampler, a deterministic sampler whose step count sets the number of dependent evaluations. Stipulate a visual encoding latency of $\ObservationEncodingTime =$ `{python} DecoderBudget.t_enc_str` and a total inference duration $\ProposerInferenceTime \approx$ `{python} DecoderBudget.t_ddim_str` once all evaluation work is included. These stipulated inputs frame the timing comparison until a measurement of the real head replaces them, and that measurement can only sit at or above the weight-streaming floor of @sec-brain-memory-wall.
 
 ::: {.column-margin}
 <!-- fig-alt hand-types 40, 18, 48, 25, and 50 ms; DecoderBudget guards them.
      Drawn by generate_margin_figures.py (ch06_decoder_deadlines_envelope); --check fails on drift. -->
-![](images/svg/margin_generative_inference_deadlines_envelope.svg){width="100%" fig-alt="Three horizontal bars of decoder latency in milliseconds: ACT 40 milliseconds, flow with 4 steps 18 milliseconds, and DDIM with 16 steps 48 milliseconds. Only the flow bar ends before the dashed red line at 25 milliseconds, the deadline for a decoder supplying each setpoint directly. All three end before the dotted gray line at 50 milliseconds, the renewal period for buffered setpoints."}
+![](images/svg/margin_generative_inference_deadlines_envelope.svg){width="100%" fig-alt="Three horizontal bars of decoder latency in milliseconds: ACT `{python} DecoderBudget.t_act_ms_str` milliseconds, flow with `{python} DecoderBudget.k_flow_str` steps `{python} DecoderBudget.t_flow_ms_str` milliseconds, and DDIM with `{python} DecoderBudget.k_ddim_str` steps `{python} DecoderBudget.t_ddim_ms_str` milliseconds. Only the flow bar ends before the dashed red line at `{python} LatchContactDeadline.step_ms_str` milliseconds, the deadline for a decoder supplying each setpoint directly. All three end before the dotted gray line at `{python} LatchContactDeadline.chunk_ms_str` milliseconds, the renewal period for buffered setpoints."}
 
 *Only the `{python} DecoderBudget.k_flow_str`-step flow decoder can supply each setpoint directly. With buffered setpoints, DDIM finishes `{python} DecoderBudget.slack_ddim_str` before the next renewal.*
 :::
@@ -637,7 +649,7 @@ The slower candidate can still generate chunks asynchronously against the `{pyth
 
 On the renewal schedule, the two decoders differ in slack against jitter (@fig-06-decoder-timing). The slower diffusion head shrinks slack from `{python} DecoderBudget.slack_act_str` to `{python} DecoderBudget.slack_ddim_str`, below the `{python} DecoderBudget.t_jitter_str` jitter allowance. When a stretched diffusion run misses its renewal boundary, nothing in the decoder notices; the chunk lease is the only mechanism that bounds how long the previous prefix keeps playing.
 
-::: {#fig-06-decoder-timing fig-env="figure" fig-pos="htb" fig-cap="**Decoder latency on the renewal schedule**: Setpoints play every `{python} LatchContactDeadline.t_step_str` and proposals renew every `{python} LatchContactDeadline.t_chunk_str`. The deployed ACT decoder finishes with `{python} DecoderBudget.slack_act_str` to spare; the illustrative diffusion head leaves `{python} DecoderBudget.slack_ddim_str`, and a `{python} DecoderBudget.t_jitter_str` stretch pushes it `{python} DecoderBudget.ddim_stretch_over_str` past the renewal. The lease bounds how long the active prefix may play if a renewal is missed." fig-alt="Timing strip over 100 milliseconds with five rows. The top row marks setpoint ticks every 25 milliseconds; dashed lines mark renewal boundaries every 50 milliseconds. Below the setpoint row, bars show ACT inference with a short slack gap before each renewal, diffusion inference with a shorter gap, and diffusion inference stretched so that a red segment extends past the renewal boundary. The bottom row shows the lease interval extending beyond the first renewal."}
+::: {#fig-06-decoder-timing fig-env="figure" fig-pos="htb" fig-cap="**Decoder latency on the renewal schedule**: Setpoints play every `{python} LatchContactDeadline.t_step_str` and proposals renew every `{python} LatchContactDeadline.t_chunk_str`. The deployed ACT decoder finishes with `{python} DecoderBudget.slack_act_str` to spare; the illustrative diffusion head leaves `{python} DecoderBudget.slack_ddim_str`, and a `{python} DecoderBudget.t_jitter_str` stretch pushes it `{python} DecoderBudget.ddim_stretch_over_str` past the renewal. The lease bounds how long the active prefix may play if a renewal is missed." fig-alt="Timing strip over 100 milliseconds with five rows. The top row marks setpoint ticks every `{python} LatchContactDeadline.step_ms_str` milliseconds; dashed lines mark renewal boundaries every `{python} LatchContactDeadline.chunk_ms_str` milliseconds. Below the setpoint row, bars show ACT inference with a short slack gap before each renewal, diffusion inference with a shorter gap, and diffusion inference stretched so that a red segment extends past the renewal boundary. The bottom row shows the lease interval extending beyond the first renewal."}
 
 ```{python}
 #| echo: false
@@ -656,10 +668,7 @@ On the renewal schedule, the two decoders differ in slack against jitter (@fig-0
 # │       stretch, and the lease interval.
 # │ How: viz.decoder_budget_strip() draws one lane per stream; every duration from
 # │      DecoderBudget, LatchContactDeadline, and AISLE.t_lease.
-# │ Provenance: Inputs from mlsysim Scenarios.LatchDecoderBudget (25 ms setpoint
-# │             step, 50 ms renewal period, 40 ms ACT latency, 48 ms DDIM
-# │             latency, 5 ms jitter stretch) and Embodied.Scenario.WarehouseAisle
-# │             (60 ms lease) via DecoderBudget and viz.decoder_budget_strip.
+# │ Provenance: Scenarios.LatchDecoderBudget and Embodied.Scenario.WarehouseAisle.
 # │             Epistemic: modeled (analytical multi-rate decoder renewal and
 # │             lease timing budget).
 # └─────────────────────────────────────────────────────────────────────────────
@@ -673,9 +682,7 @@ _t_lease = _ms(AISLE.t_lease)
 check(abs(_t_renew - 2 * _t_step) < 1e-9, "renewal must be two setpoint steps")
 check(_t_renew < _t_lease < 2 * _t_renew, "lease must outlast one renewal but not two")
 check(abs(_t_ddim + _t_jit - _t_renew - _ms(_B.ddim_stretch_over)) < 1e-9, "overrun must match DecoderBudget")
-# Panel (c) of fig06_bespoke_diffusion_denoising_process.svg hand-draws these
-# values (40 ms ACT, 48 ms diffusion, 2 ms slack, 25 ms setpoints, 50 ms
-# renewal, 60 ms lease, 1 kHz permission tick). Redraw the SVG if any changes.
+# fig06_bespoke_diffusion_denoising_process.svg draws the timing strip in panel (c).
 check(
     (_t_act, _t_ddim, _t_step, _t_renew, _t_lease) == (40.0, 48.0, 25.0, 50.0, 60.0) and abs(RM.permission_rate.to("Hz").magnitude - 1000.0) < 1e-9,
     "values hand-drawn in fig06_bespoke_diffusion_denoising_process.svg panel (c)",
@@ -841,7 +848,7 @@ Because each physical rollout dissipates heat in motor windings, cycles actuator
 # │       rollout length, reset time, and rig count, that manual resets
 # │       dominate, and how far demonstration-seeded methods shrink the count.
 # │ Show: rollout time, trial count, automated and manual reset times, the
-# │       resulting single-machine and 14-rig durations, and the trial and
+# │       resulting single-machine and farm durations, and the trial and
 # │       reversal counts that fit a 2.5 h demonstration-seeded campaign.
 # │ How: T_wall = N (t_rollout + t_reset) / N_rig; N_hil = floor(t_hil /
 # │      (t_rollout + t_reset_auto)), in Scenarios.LatchTrialCampaign;
@@ -882,6 +889,8 @@ class TrialWallClock:
     reset_share_manual = campaign.manual_reset_share
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_trials == 1_000_000, "The campaign is described as a million trials")
+    # margin_latch_trial_calendar_ladder.svg draws the campaign durations in whole days.
     check(abs(t_exec.to(day).magnitude - 92.59) < 0.01, f"execution time {t_exec.to(day)}")
     check(math.isclose(t_auto.to(day).magnitude, 138.88888888888889, rel_tol=1e-9), f"automated-reset time {t_auto.to(day)}")
     check(abs(t_manual.to(day).magnitude - 439.81) < 0.01, f"manual-reset time {t_manual.to(day)}")
@@ -910,10 +919,14 @@ class TrialWallClock:
     t_exec_days_str = fmt_time(t_exec, day, precision=1, style="word")
     t_auto_days_str = fmt_time(t_auto, day, precision=1, style="word")
     t_manual_days_str = fmt_time(t_manual, day, precision=1, style="word")
+    manual_days_str = fmt_int(t_manual.to("day").magnitude)
+    auto_days_str = fmt_int(t_auto.to("day").magnitude)
+    exec_days_str = fmt_int(t_exec.to("day").magnitude)
     t_manual_farm_days_str = fmt_time(t_manual_farm, day, precision=1, style="word")
     n_reversals_str = fmt_sci(n_reversals, precision=1)
     n_rev_per_trial_str = fmt_int(n_reversals_per_trial)
     n_rig_farm_str = fmt_int(n_rig_farm)
+    farm_word_str = fmt_word(n_rig_farm)
     n_grasps_farm_str = fmt_int(n_grasps_farm, commas=True)
     t_insul_str = fmt_temperature(t_insul, unit=degC, precision=0)
     n_grasps_qtopt_str = fmt_int(n_grasps_qtopt, commas=True)
@@ -962,7 +975,7 @@ Consider the door-opening benchmark, where the arm regulates contact forces over
 
 Adding parallel rigs scales floor space, capital cost, electrical power infrastructure, and supervisory labor in direct proportion to $\ParallelRigCount$. A grasp-learning farm shows what that scale looks like (@fig-06-robot-arm-farm): up to `{python} TrialWallClock.n_rig_farm_str` arms, each with its own gripper, bin, and camera, ran day and night, and the cluster collected over `{python} TrialWallClock.n_grasps_farm_str` grasp attempts over two months. The farm was not running reinforcement learning. It used self-supervised grasp outcomes to train an offline success predictor, which an external servo loop queried to guide real-time grasping motions [@levine2018learning]. That is why it serves here as a picture of scale rather than of an algorithm. Whatever the learner, collecting close to $10^6$ physical trials takes a room of arms running for weeks to months and pays the wear that comes with it. QT-Opt, which did learn its grasping by reinforcement learning, paid the same price for its `{python} TrialWallClock.n_grasps_qtopt_str` attempts.
 
-::: {#fig-06-robot-arm-farm fig-env="figure" fig-pos="t" fig-cap="**Physical data-collection farm**: Between six and fourteen manipulators ran concurrently to collect over `{python} TrialWallClock.n_grasps_farm_str` grasp attempts over two months, using self-supervision to train an offline grasp-success predictor [@levine2018learning]. While hardware parallelism compresses calendar duration, aggregate system wear and operational costs continue to scale with the total trial count: each station adds capital depreciation, gearbox and bearing wear, motor winding thermal stress, and technician labor to clear dropped objects and mechanical jams. Attribution: @levine2018learning." fig-alt="Two stacked photographs of a row of white articulated robot arms on tables, one under daylight and one in a darkened room. Each arm has a two-finger gripper above a metal bin of household objects, with a camera on a post above and behind it."}
+::: {#fig-06-robot-arm-farm fig-env="figure" fig-pos="t" fig-cap="**Physical data-collection farm**: Between six and `{python} TrialWallClock.farm_word_str` manipulators ran concurrently to collect over `{python} TrialWallClock.n_grasps_farm_str` grasp attempts over two months, using self-supervision to train an offline grasp-success predictor [@levine2018learning]. While hardware parallelism compresses calendar duration, aggregate system wear and operational costs continue to scale with the total trial count: each station adds capital depreciation, gearbox and bearing wear, motor winding thermal stress, and technician labor to clear dropped objects and mechanical jams. Attribution: @levine2018learning." fig-alt="Two stacked photographs of a row of white articulated robot arms on tables, one under daylight and one in a darkened room. Each arm has a two-finger gripper above a metal bin of household objects, with a camera on a post above and behind it."}
 ![](images/png/fig06_real_robot_arm_farm.png){width="85%"}
 :::
 
@@ -1051,11 +1064,9 @@ class ParallelSimBudget:
     check(abs(rate_min.magnitude - 122_880.0) < 1e-6, f"throughput {rate_min}")
     check(math.isclose(t_sim_experience.magnitude, 34.13333333333333, rel_tol=1e-9), f"simulated experience {t_sim_experience}")
     check(latch_steps == 320_000_000, f"latch policy steps {latch_steps}")
+    # margin_latch_trial_calendar_ladder.svg draws the simulation time in whole minutes.
     check(math.isclose(t_latch_sim.magnitude, 43.40277777777777, rel_tol=1e-9), f"latch time at reported throughput {t_latch_sim}")
-    # margin_latch_trial_calendar_ladder.svg fig-alt hand-types 440, 139, and 93 days and 43 minutes;
-    # the three day values are guarded in TrialWallClock, the minutes here.
     check(math.isclose(speedup, 4_608, rel_tol=1e-9), f"simulation speedup {speedup}")
-    check(shadow_hand_dof == 24, "Dactyl hand has twenty-four degrees of freedom")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     shadow_hand_dof_str = fmt_int(shadow_hand_dof)
@@ -1070,12 +1081,13 @@ class ParallelSimBudget:
     t_sim_experience_str = fmt_time(t_sim_experience, day, precision=1, style="word")
     latch_steps_str = fmt_sci(latch_steps, precision=1)
     t_latch_sim_str = fmt_time(t_latch_sim, minute, precision=1)
+    sim_minutes_str = fmt_int(t_latch_sim.to("minute").magnitude)
     speedup_mult_str = fmt_multiple(speedup, precision=0, commas=True)
 ```
 
 OpenAI's Dactyl project faced this contract at full scale, with a `{python} ParallelSimBudget.shadow_hand_dof_str`-DoF Shadow Hand in a motion-capture cage and its MuJoCo twin (@fig-06-sim2real-dactyl) [@andrychowicz2020learning]. The team calibrated the simulator against the physical hand and then randomized physical parameters around those calibrated values, so that the policy met the remaining discrepancies as variation it had already seen in training.
 
-::: {#fig-06-sim2real-dactyl fig-env="figure" fig-pos="t" fig-cap="**Sim-to-real transfer setup**: OpenAI's Dactyl apparatus, a 24-DoF Shadow Hand inside a motion-capture cage beside the MuJoCo digital twin it was trained in [@andrychowicz2020learning]. Transfer is bought with domain randomization (@sec-training-sim-to-real-gap), training across randomly varied simulator parameters such as friction, damping, actuator gains, masses, dimensions, and lighting, together with modeled backlash and action delay. A recurrent policy with memory could identify and adapt to the variation it met, so transfer did not depend on making the simulator exact. Attribution: @andrychowicz2020learning." fig-alt="Two side-by-side panels. On the left, headed real-world environment, a photograph of an aluminum frame cage with many cameras mounted on it and a robot hand at its center. On the right, headed simulation environment, a rendering on an orange background of a robot hand holding a lettered cube beside a purple cylindrical housing."}
+::: {#fig-06-sim2real-dactyl fig-env="figure" fig-pos="t" fig-cap="**Sim-to-real transfer setup**: OpenAI's Dactyl apparatus, a `{python} ParallelSimBudget.shadow_hand_dof_str`-DoF Shadow Hand inside a motion-capture cage beside the MuJoCo digital twin it was trained in [@andrychowicz2020learning]. Transfer is bought with domain randomization (@sec-training-sim-to-real-gap), training across randomly varied simulator parameters such as friction, damping, actuator gains, masses, dimensions, and lighting, together with modeled backlash and action delay. A recurrent policy with memory could identify and adapt to the variation it met, so transfer did not depend on making the simulator exact. Attribution: @andrychowicz2020learning." fig-alt="Two side-by-side panels. On the left, headed real-world environment, a photograph of an aluminum frame cage with many cameras mounted on it and a robot hand at its center. On the right, headed simulation environment, a rendering on an orange background of a robot hand holding a lettered cube beside a purple cylindrical housing."}
 ![](images/jpg/fig06_real_sim2real_dactyl.jpg){width="95%"}
 :::
 
@@ -1110,7 +1122,7 @@ Rudin and colleagues trained an agile quadruped locomotion policy using this arc
 ::: {.column-margin}
 <!-- fig-alt hand-types 440, 139, and 93 days and 43 minutes; TrialWallClock and ParallelSimBudget guard them.
      Drawn by generate_margin_figures.py (ch06_trial_calendar_ladder); --check fails on drift. -->
-![](images/svg/margin_latch_trial_calendar_ladder.svg){width="100%" fig-alt="Four horizontal bars on a logarithmic time axis for the same million latch trials: manual reset 440 days, automated reset 139 days, execution only 93 days, and simulated at the quadruped benchmark's throughput floor, 43 minutes, a sliver at the bottom."}
+![](images/svg/margin_latch_trial_calendar_ladder.svg){width="100%" fig-alt="Four horizontal bars on a logarithmic time axis for the same million latch trials: manual reset `{python} TrialWallClock.manual_days_str` days, automated reset `{python} TrialWallClock.auto_days_str` days, execution only `{python} TrialWallClock.exec_days_str` days, and simulated at the quadruped benchmark's throughput floor, `{python} ParallelSimBudget.sim_minutes_str` minutes, a sliver at the bottom."}
 
 *At the quadruped benchmark's throughput floor, simulation turns about `{python} TrialWallClock.t_auto_days_str` of automated trials into about `{python} ParallelSimBudget.t_latch_sim_str`.*
 :::
@@ -1194,8 +1206,8 @@ class LatchContactExploit:
     check(abs(t_contact_sim.magnitude - 24.0) < 0.05, f"simulated contact timescale {t_contact_sim}")  # fn-contact-timestep
     check(abs(t_contact_plate.magnitude - 4.74) < 0.01, f"plate contact timescale {t_contact_plate}")  # fn-contact-timestep
     check(4.5 < t_contact_ratio < 5.5, f"timescale ratio {t_contact_ratio}")  # fn-contact-timestep says about five times
-    # margin_contact_stiffness_cliff_knee.svg fig-alt hand-types 100 N, 190 N, and 154 kN/m (guarded above and here).
-    check(round(f_rigid.magnitude) == 190 and round(k_robot_star.magnitude / 1e3) == 154, "knee fig-alt values")
+    # margin_contact_stiffness_cliff_knee.svg draws the rigid peak and break-even stiffness.
+    check(round(f_rigid.magnitude) == 190 and round(k_robot_star.magnitude / 1e3) == 154, "stiffness plot labels")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     m_task_str = fmt_mass(m_task, unit=kg, precision=0)
@@ -1214,6 +1226,8 @@ class LatchContactExploit:
     t_contact_sim_str = fmt_latency(t_contact_sim, unit=millisecond, precision=0)
     t_contact_plate_str = fmt_latency(t_contact_plate, unit=millisecond, precision=1)
     t_contact_ratio_mult_str = fmt_multiple(round(t_contact_ratio), precision=0)  # "about" in the footnote
+    rigid_n_str = fmt_int(f_rigid.to("N").magnitude)
+    stiffness_kn_m_str = fmt_int(k_robot_star.to("kN/m").magnitude)
 ```
 
 The manipulator drives the latch tool into the strike plate with an effective moving mass of `{python} LatchContactExploit.m_task_str` at the tool center point, a value derived from an assumed reflected mass. The registry takes the mass an arm presents at its tool as half its structural mass, the same order as the third of its mass that a uniform link pivoting at its base presents at its tip. This scenario drops the `{python} LatchContactExploit.m_payload_str` payload capacity because the gripper holds no external object at impact. In a physical manipulator, reflected inertia varies with arm posture, and drivetrain elasticity partially decouples motor rotor inertia during rapid impact transients [@haddadin2009requirements]. Effective impact mass is therefore an empirical parameter that physical paired probing must calibrate. Equating initial kinetic energy to elastic strain energy at maximum deflection, $\tfrac{1}{2} \EffectiveImpactMass \SpeedAtDetection^2 = \UnbrakedImpactForce^2 / (2\ContactStiffness)$, yields the peak impact force for an unpowered mass $\EffectiveImpactMass$ impacting a linear spring of stiffness $\ContactStiffness$ at velocity $\SpeedAtDetection$:
@@ -1251,7 +1265,7 @@ The teacher's reward kept only the task and time terms of @eq-training-latch-rew
 ::: {.column-margin}
 <!-- fig-alt hand-types 100 N, 190 N, and 154 kN/m; LatchContactExploit guards them.
      Drawn by generate_margin_figures.py (ch06_contact_stiffness_knee); --check fails on drift. -->
-![](images/svg/margin_contact_stiffness_cliff_knee.svg){width="100%" fig-alt="Curve of peak latch force against arm stiffness on a logarithmic axis. The force rises in an S shape and levels off near a dotted line labeled rigid arm 190 newtons. It crosses a dashed red limit line at 100 newtons at a marked point labeled k star about 154 kilonewtons per meter, and the curve and background are red beyond that point."}
+![](images/svg/margin_contact_stiffness_cliff_knee.svg){width="100%" fig-alt="Curve of peak latch force against arm stiffness on a logarithmic axis. The force rises in an S shape and levels off near a dotted line labeled rigid arm `{python} LatchContactExploit.rigid_n_str` newtons. It crosses a dashed red limit line at `{python} LatchContactDeadline.limit_n_str` newtons at a marked point labeled k star about `{python} LatchContactExploit.stiffness_kn_m_str` kilonewtons per meter, and the curve and background are red beyond that point."}
 
 *Past about `{python} LatchContactExploit.k_robot_star_str` of arm stiffness, the passive model predicts a force peak above the latch limit.*
 :::
@@ -1264,7 +1278,7 @@ Under these conditions, a fast approach at `{python} LatchContactDeadline.v_fast
 
 The plate-only deadline leaves too little demonstrated braking margin to credit the reactive force monitor at the fast approach, so protection must act before contact until the contact response is qualified. An independently monitored deceleration envelope, $\SafeApproachSpeedEnvelope(\StoppingBoundaryClearance) \le \sqrt{2 \CredibleBrakingDeceleration \StoppingBoundaryClearance}$, is the stopping inequality of @sec-boundary-kinematic-roofline applied to the gripper. Here $\StoppingBoundaryClearance$ is the clearance to a stopping boundary placed a short standoff before the plate, after sensing and actuation latencies are charged, and $\CredibleBrakingDeceleration$ is the credible deceleration of the arm at the tool, not the base's value on the machine card. Because $\SafeApproachSpeedEnvelope$ falls to zero at that boundary, the envelope forbids an unbraked arrival at the plate. Crossing the standoff is a separate act. A guarded contact mode, qualified on its own, takes over inside it and holds the gripper at or below the guarded approach speed of `{python} LatchContactDeadline.v_guarded_str` until touch. That mode needs its own evidence about approach speed, force rise rate, loop latency, and deceleration, and a force tripwire works only inside those validated bounds. This contact deadline, not the reward used in training, is what confines the policy's declared ODD to the guarded approach speed (@sec-training-policy-manifest).
 
-::: {#fig-06-latch-contact-force fig-env="figure" fig-pos="htb" fig-cap="**Contact force against brake onset**: Counterfactual constant-drive ramps rise as $\NormalContactForce = \ContactStiffness \SpeedAtDetection \TimeInstant$ from touch. At the fast approach, the tripwire fires at `{python} LatchContactDeadline.t_trip_fast_str` and braking can begin at `{python} LatchContactDeadline.t_brake_fast_str`, only `{python} LatchContactDeadline.t_left_fast_str` before the ramp reaches the latch limit. At the guarded approach, brake onset is `{python} LatchContactDeadline.t_brake_guarded_str`, leaving `{python} LatchContactDeadline.t_left_guarded_str`. Each onset includes the same `{python} LatchContactDeadline.t_contact_loop_str` response after its own tripwire crossing. Plate stiffness alone gives the shortest deadlines; the lines do not model actual braking trajectories." fig-alt="Line plot of force against time since touch. Dashed fast and solid guarded constant-drive ramps rise from the origin through a horizontal tripwire toward the latch limit. Separate vertical markers locate fast brake onset at 2.375 milliseconds and guarded brake onset at 3.25 milliseconds. Brackets run from each onset to its ramp's force-limit crossing, with a short 0.125 millisecond fast interval and a longer guarded interval. A red band lies above the force limit."}
+::: {#fig-06-latch-contact-force fig-env="figure" fig-pos="htb" fig-cap="**Contact force against brake onset**: Counterfactual constant-drive ramps rise as $\NormalContactForce = \ContactStiffness \SpeedAtDetection \TimeInstant$ from touch. At the fast approach, the tripwire fires at `{python} LatchContactDeadline.t_trip_fast_str` and braking can begin at `{python} LatchContactDeadline.t_brake_fast_str`, only `{python} LatchContactDeadline.t_left_fast_str` before the ramp reaches the latch limit. At the guarded approach, brake onset is `{python} LatchContactDeadline.t_brake_guarded_str`, leaving `{python} LatchContactDeadline.t_left_guarded_str`. Each onset includes the same `{python} LatchContactDeadline.t_contact_loop_str` response after its own tripwire crossing. Plate stiffness alone gives the shortest deadlines; the lines do not model actual braking trajectories." fig-alt="Line plot of force against time since touch. Dashed fast and solid guarded constant-drive ramps rise from the origin through a horizontal tripwire toward the latch limit. Separate vertical markers locate fast brake onset at `{python} LatchContactDeadline.brake_fast_ms_str` milliseconds and guarded brake onset at `{python} LatchContactDeadline.brake_guarded_ms_str` milliseconds. Brackets run from each onset to its ramp's force-limit crossing, with a short `{python} LatchContactDeadline.left_fast_ms_str` millisecond fast interval and a longer guarded interval. A red band lies above the force limit."}
 
 ```{python}
 #| echo: false
@@ -1283,9 +1297,7 @@ The plate-only deadline leaves too little demonstrated braking margin to credit 
 # │ How: Same constant-speed, plate-only model as LatchContactDeadline;
 # │      every value from LatchContactDeadline and LatchRewardProblem.
 # │ Provenance: Inputs from mlsysim Scenarios.LatchContactDeadlines and
-# │             Embodied.Scenario.WarehouseAisle (plate stiffness 4.0e5 N/m,
-# │             15 N tripwire, 100 N latch limit, 2.0 ms contact loop latency,
-# │             0.10 m/s fast and 0.03 m/s guarded approach speeds) evaluated
+# │             Embodied.Scenario.WarehouseAisle evaluated
 # │             with counterfactual linear Hookean ramp F(t) = k * v * t.
 # │             Epistemic: modeled (analytical constant-velocity elastic lower
 # │             bound on contact yield time, excluding braking force slew).
@@ -1664,7 +1676,7 @@ Distillation separates privileged training in simulation from onboard execution 
 
 Consider the cage-door latch mechanism. A student network equipped with a temporal history can compare commanded motor efforts against observed joint accelerations over recent timesteps, inferring changes in contact stiffness or friction through the resulting mechanical resistance. However, identical joint kinematics can arise from multiple distinct physical causes, and an unobserved geometric offset in the strike plate cannot be inferred simply because the simulation teacher possessed that knowledge. A temporal convolutional network or transformer encoder can output a learned latent embedding of the environment, but its accuracy must be audited against physical ground truth. Adding auxiliary loss functions to predict privileged parameters during distillation regularizes the representation, but an auxiliary loss cannot create physical information that is absent from the underlying sensor stream.
 
-::: {#fig-06-privileged-distillation fig-env="figure" fig-pos="t" fig-cap="**Teacher-student privileged state distillation**: A schematic two-phase transfer pipeline. The teacher uses simulator state during training, and the student learns from onboard observations and their history. The training advantage does not establish that every privileged quantity is identifiable from those observations. On the machine, the frozen student renews a proposal every `{python} LatchContactDeadline.t_chunk_str` and crosses the proposal boundary to the independent permission path; it still requires physical validation." fig-alt="Two-region block diagram separated by a vertical dashed line. On the left, labeled training in simulation, a simulator box holds a privileged state card listing friction, plate offset, and contact wrench, and a simulated sensors card. The privileged state feeds a teacher trained by RL, whose labels pass through an imitation loss whose gradient updates a student fed by an observation history. A dashed return path marks that student rollouts choose the states the teacher labels. On the right, labeled deployment on the machine, machine sensors feed a history box and then the frozen student with the same weights, which renews every 50 milliseconds and sends a proposal with 25 millisecond setpoints across a dashed proposal boundary to the permission path."}
+::: {#fig-06-privileged-distillation fig-env="figure" fig-pos="t" fig-cap="**Teacher-student privileged state distillation**: A schematic two-phase transfer pipeline. The teacher uses simulator state during training, and the student learns from onboard observations and their history. The training advantage does not establish that every privileged quantity is identifiable from those observations. On the machine, the frozen student renews a proposal every `{python} LatchContactDeadline.t_chunk_str` and crosses the proposal boundary to the independent permission path; it still requires physical validation." fig-alt="Two-region block diagram separated by a vertical dashed line. On the left, labeled training in simulation, a simulator box holds a privileged state card listing friction, plate offset, and contact wrench, and a simulated sensors card. The privileged state feeds a teacher trained by RL, whose labels pass through an imitation loss whose gradient updates a student fed by an observation history. A dashed return path marks that student rollouts choose the states the teacher labels. On the right, labeled deployment on the machine, machine sensors feed a history box and then the frozen student with the same weights, which renews every `{python} LatchContactDeadline.chunk_ms_str` milliseconds and sends a proposal with `{python} LatchContactDeadline.step_ms_str` millisecond setpoints across a dashed proposal boundary to the permission path."}
 ![](images/svg/fig06_privileged_distillation.svg){width="100%"}
 :::
 

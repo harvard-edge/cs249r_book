@@ -39,8 +39,10 @@ def contrast(p, g):
 def numbers() -> dict:
     n = {}
 
-    # ---- Front: GRPO card, the chapter's [0, 1, 0] group (GRPOGroup) and the lone pass of 16 (DifficultyAbsorption)
-    grp = SC.RepairGroupOnePassOfThree.result
+    # ---- Front: GRPO card, the chapter's repair group (GRPOGroup) and lone pass (DifficultyAbsorption)
+    repair = SC.RepairGroupOnePassOfThree
+    grp = repair.result
+    n["grporewards"] = ",".join(fx(reward, 0) for reward in repair.rewards)
     near(grp.coefficients[1], math.sqrt(2), 1e-6)
     lone = SC.LonePassInGroupOfSixteen.result
     near(lone.coefficients[0], math.sqrt(lone.group - 1), 1e-9)

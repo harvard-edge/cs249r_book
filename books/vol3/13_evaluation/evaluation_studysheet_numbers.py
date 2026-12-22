@@ -41,11 +41,11 @@ def signed(x, nd):
 def numbers() -> dict:
     n = {}
 
-    # ---- Confidence quantile (chapter: FiftyTaskIntervals.z_critical, 95 percent two-sided)
+    # ---- Confidence quantile (chapter: FiftyTaskIntervals.z_critical, two-sided)
     iv = SC.FiftyTaskIntervals
     z = iv.result.z_critical
     zr = r(z, 2)
-    n.update(zcrit=fx(z, 2), zsq=fx(zr ** 2, 2))
+    n.update(confidence=pct(iv.confidence), zcrit=fx(z, 2), zsq=fx(zr ** 2, 2))
 
     # ---- Worked example: paired gate (chapter: PairedAcceptance, Scenarios.RepairCandidatePairedComparison)
     pc = SC.RepairCandidatePairedComparison

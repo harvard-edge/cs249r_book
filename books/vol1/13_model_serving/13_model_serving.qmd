@@ -1251,7 +1251,7 @@ On a single machine running several model instances, such as several Open Neural
 # │ How: Read the ImageNet registry and multiply classes by FP32 width.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Datasets, BYTES_FP32
-from mlsysim.fmt import check, fmt_int, fmt_math
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
 
 class ImageNetRequest:
 
@@ -1264,11 +1264,39 @@ class ImageNetRequest:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(image.image_width == image.image_height == 224, "Prose: square 224-pixel input")
-    check(image.num_classes == 1000 and payload_bytes == 4000, "Prose: 1,000 logits occupy 4,000 bytes")
+    check(image.num_classes > 5, "Top-five selection must reduce the number of scores.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     resolution_math = fmt_math(rf"{image.image_width}{{\times}}{image.image_height}")
     classes_str = fmt_int(image.num_classes)
+    class_count_str = fmt_int(image.num_classes, commas=False)
+    fence = "`" * 3
+    postprocessing_str = MarkdownStr(f"""{fence}{{.python}}
+# Normalize raw logits into probabilities
+# Input: logits tensor of shape (1, {class_count_str}), one score per ImageNet
+# class
+probs = torch.softmax(logits, dim=-1)  # Normalize to sum=1 on GPU
+
+# Extract top-5 predictions for multi-class response
+# topk returns (values, indices) sorted by probability
+top5_probs, top5_indices = probs.topk(5)  # GPU operation
+top5_probs = top5_probs.squeeze(0).tolist()
+top5_indices = top5_indices.squeeze(0).tolist()
+
+# Map class indices to human-readable labels
+# imagenet_labels: list of {class_count_str} class names from synset mapping
+labels = [imagenet_labels[i] for i in top5_indices]  # CPU lookup
+
+# Format response with predictions and metadata for API contract
+response = {{
+    "predictions": [
+        {{"label": label, "confidence": float(prob)}}
+        for label, prob in zip(labels, top5_probs)
+    ],
+    "model_version": "resnet50-v2.1",  # Client-side version tracking
+    "inference_time_ms": 3.5,  # Observability for latency monitoring
+}}
+{fence}""")
     payload_bytes_str = fmt_int(payload_bytes)
 ```
 
@@ -1621,8 +1649,6 @@ class DlrmLatencyCalc:
     dlrm_mlp_pct_value = _path.share("MLP forward") * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(dlrm_total_ms_value == 9.0 * ms, f"Expected 9.0 ms total DLRM latency, got {dlrm_total_ms_value}")
-    check(round(dlrm_mlp_pct_value) == 17, f"Expected ~17% MLP share, got {dlrm_mlp_pct_value:.1f}%")
     check(2 * dlrm_embed_ms_value > dlrm_total_ms_value, "Prose: embedding lookups take a majority")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1815,32 +1841,7 @@ Executing reduction operations on the accelerator can reduce host-device transfe
 
 ::: {#lst-resnet-postprocessing lst-cap="**ResNet-50 Postprocessing**: Normalizes raw logits into probabilities, extracts top-$\TopClassCount$ predictions, and formats the API response."}
 
-```{.python}
-# Normalize raw logits into probabilities
-# Input: logits tensor of shape (1, 1000), one score per ImageNet
-# class
-probs = torch.softmax(logits, dim=-1)  # Normalize to sum=1 on GPU
-
-# Extract top-5 predictions for multi-class response
-# topk returns (values, indices) sorted by probability
-top5_probs, top5_indices = probs.topk(5)  # GPU operation
-top5_probs = top5_probs.squeeze(0).tolist()
-top5_indices = top5_indices.squeeze(0).tolist()
-
-# Map class indices to human-readable labels
-# imagenet_labels: list of 1000 class names from synset mapping
-labels = [imagenet_labels[i] for i in top5_indices]  # CPU lookup
-
-# Format response with predictions and metadata for API contract
-response = {
-    "predictions": [
-        {"label": label, "confidence": float(prob)}
-        for label, prob in zip(labels, top5_probs)
-    ],
-    "model_version": "resnet50-v2.1",  # Client-side version tracking
-    "inference_time_ms": 3.5,  # Observability for latency monitoring
-}
-```
+`{python} ImageNetRequest.postprocessing_str`
 
 :::
 
@@ -2226,7 +2227,54 @@ Plotted against the serving utilization $\ServingUtilization$, the fraction of t
 ↪ Why long-tailed latency distributions make high percentiles, rather than the mean, govern what users experience is collected for reference in @sec-appdx-data-foundations-distributions-long-tail-901f.
 :::
 
-::: {#fig-tail-latency-explosion fig-env="figure" fig-pos="htb" fig-cap="**The Tail Latency Explosion**: Request latency vs. serving utilization $\ServingUtilization$. Mean latency (blue) and the p99 approximation (red) both grow nonlinearly as utilization approaches saturation; the 70 percent marker is an illustrative planning knee rather than a model-derived breakpoint. In an M/M/1 queue, the 99th percentile latency scales as $-\ln(0.01) \approx 4.6\times$ mean latency, illustrating why tail delays compound violently near saturation." fig-alt="Line plot of normalized request latency against serving utilization. A dashed blue mean-latency curve and a solid red p99 curve rise nonlinearly toward saturation, with the red curve remaining 4.6 times the blue curve. Green shading marks 0–50 percent as the Safe Zone, red shading marks 70–100 percent as the Danger Zone, and an arrow labels 70 percent ‘The Knee.’"}
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ P99 RESPONSE TIME
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-tail-latency-explosion and @eq-p99-latency.
+# │ Goal:    Relate the tail of the exponential distribution to its mean.
+# │ Show:    Completion and survival probabilities and their logarithms.
+# │ How:     Invert the M/M/1 response-time CDF.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt, fmt_math, fmt_display_math
+
+class ResponsePercentile:
+    '''M/M/1 response-time quantile.'''
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    percentile = 99  # scenario assumption: p99 latency
+    tail_factor = Scenarios.ResNet50FleetPlanH100.tail_factor
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    completed = percentile / 100
+    remaining = (100 - percentile) / 100
+    inverse = 1 / remaining
+    log_remaining = math.log(remaining)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(-log_remaining, 1) == round(tail_factor, 1), "The fleet plan must use the plotted percentile.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    factor_str = fmt(tail_factor, precision=1)
+    caption_math = fmt_math(rf"-\ln({remaining:.2f}) \approx {factor_str}\times")
+    cdf_math = fmt_math(rf"\ResponseTimeDistributionFunction(\RequestResponseTime_{{{percentile}}}) = {completed:.2f}")
+    derivation_math = fmt_display_math(
+        rf"1 - e^{{-\RequestResponseTime_{{{percentile}}}/\RequestTimeInSystem}} = {completed:.2f} "
+        rf"\implies e^{{-\RequestResponseTime_{{{percentile}}}/\RequestTimeInSystem}} = {remaining:.2f} "
+        rf"\implies -\frac{{\RequestResponseTime_{{{percentile}}}}}{{\RequestTimeInSystem}} "
+        rf"= \ln({remaining:.2f}) = -\ln({inverse:.0f}) \approx {log_remaining:.3f}"
+    )
+    latency_math = fmt_display_math(
+        rf"\TailRequestLatency\approx \frac{{\text{{service time}}}}{{1 - \ServingUtilization}} "
+        rf"\cdot \ln\left(\frac{{1}}{{1 - {completed:.2f}}}\right) "
+        rf"\approx \frac{{{factor_str} \cdot \text{{service time}}}}{{1 - \ServingUtilization}}"
+    )
+```
+
+::: {#fig-tail-latency-explosion fig-env="figure" fig-pos="htb" fig-cap="**The Tail Latency Explosion**: Request latency vs. serving utilization $\ServingUtilization$. Mean latency (blue) and the p99 approximation (red) both grow nonlinearly as utilization approaches saturation; the 70 percent marker is an illustrative planning knee rather than a model-derived breakpoint. In an M/M/1 queue, the 99th percentile latency scales as `{python} ResponsePercentile.caption_math` mean latency, illustrating why tail delays compound violently near saturation." fig-alt="Line plot of normalized request latency against serving utilization. A dashed blue mean-latency curve and a solid red p99 curve rise nonlinearly toward saturation, with the red curve remaining `{python} ResponsePercentile.factor_str` times the blue curve. Green shading marks 0–50 percent as the Safe Zone, red shading marks 70–100 percent as the Danger Zone, and an arrow labels 70 percent ‘The Knee.’"}
 
 ```{python}
 #| echo: false
@@ -2239,7 +2287,7 @@ Plotted against the serving utilization $\ServingUtilization$, the fraction of t
 # │ Goal: Visually demonstrate the nonlinear explosion of p99 latency near
 # │       saturation using an M/M/1 queueing model approximation.
 # │ Show: Mean vs. p99 latency curves, with Safe Zone and Danger Zone annotations.
-# │ How: Compute mean = 1/(1-rho_serv) and p99 approx 4.6x mean; plot on shared axes.
+# │ How: Compute mean = 1/(1-rho_serv) and p99 from the exponential quantile; plot on shared axes.
 # │ Provenance: Modeled (closed-form M/M/1 normalized mean latency 1/(1 - rho)
 # │             and 99th-percentile latency -ln(0.01)/(1 - rho) over rho in
 # │             [0, 0.985]).
@@ -2258,7 +2306,7 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.3))
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 utilization = np.linspace(0, 0.985, 400)
 mean_latency = 1 / (1 - utilization)
-p99_latency = mean_latency * (-np.log(0.01))
+p99_latency = mean_latency * (-ResponsePercentile.log_remaining)
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 ax.plot(utilization, mean_latency, '--', color=COLORS['BlueLine'], label='Mean Latency', linewidth=2)
@@ -2318,10 +2366,10 @@ plt.close()
 
 A serving cluster running at 70 percent utilization can report a comfortable mean latency while its slowest 1 percent of requests take more than four times the mean to complete. Because averages hide this tail contention, production SLOs\index{SLO!percentile targets} specify percentile targets (p95, p99) that bound experience for the slowest requests [@dean2013].
 
-The M/M/1 model that produced the mean in @eq-mm1-wait also yields the full latency distribution, and the tail follows from it. Total request latency (queue wait plus service) is exponentially distributed with cumulative distribution function $\ResponseTimeDistributionFunction(\RequestResponseTime) = 1 - e^{-\RequestResponseTime/ \RequestTimeInSystem}$, where $\RequestTimeInSystem = \frac{\text{service time}}{1 - \ServingUtilization}$ is that mean response time. To derive the 99th percentile latency (p99), we solve for the time $\RequestResponseTime_{99}$ where 99 percent of requests have completed ($\ResponseTimeDistributionFunction(\RequestResponseTime_{99}) = 0.99$):
-$$1 - e^{-\RequestResponseTime_{99}/\RequestTimeInSystem} = 0.99 \implies e^{-\RequestResponseTime_{99}/\RequestTimeInSystem} = 0.01 \implies -\frac{\RequestResponseTime_{99}}{\RequestTimeInSystem} = \ln(0.01) = -\ln(100) \approx -4.605$$
+The M/M/1 model that produced the mean in @eq-mm1-wait also yields the full latency distribution, and the tail follows from it. Total request latency (queue wait plus service) is exponentially distributed with cumulative distribution function $\ResponseTimeDistributionFunction(\RequestResponseTime) = 1 - e^{-\RequestResponseTime/ \RequestTimeInSystem}$, where $\RequestTimeInSystem = \frac{\text{service time}}{1 - \ServingUtilization}$ is that mean response time. To derive the 99th percentile latency (p99), we solve for the time $\RequestResponseTime_{99}$ where 99 percent of requests have completed (`{python} ResponsePercentile.cdf_math`):
+`{python} ResponsePercentile.derivation_math`
 Solving for $\RequestResponseTime_{99}$—which we denote $\TailRequestLatency$ for the 99th-percentile time in system—and substituting the mean latency $\RequestTimeInSystem$ yields the governing expression for tail latency:
-$$\TailRequestLatency\approx \frac{\text{service time}}{1 - \ServingUtilization} \cdot \ln\left(\frac{1}{1 - 0.99}\right) \approx \frac{4.6 \cdot \text{service time}}{1 - \ServingUtilization}$$ {#eq-p99-latency}
+`{python} ResponsePercentile.latency_math` {#eq-p99-latency}
 
 ```{python}
 #| echo: false
@@ -2332,7 +2380,7 @@ $$\TailRequestLatency\approx \frac{\text{service time}}{1 - \ServingUtilization}
 # │ Context: Paragraph immediately below @eq-p99-latency
 # │
 # │ Goal: Show how far p99 sits above the mean at a moderate utilization.
-# │ Show: At 70 percent, mean = 3.3x service time and p99 = 15.3x service time.
+# │ Show: Mean and tail latency as multiples of service time.
 # │ How: Mean = 1/(1-rho); p99 = tail factor/(1-rho), from the fleet-plan scenario.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2345,15 +2393,14 @@ class TailLatencyMultiples:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _plan = Scenarios.ResNet50FleetPlanH100
     rho = _plan.example_utilization
-    tail_factor = _plan.tail_factor  # p99 multiplier of the mean for M/M/1
+    tail_factor = ResponsePercentile.tail_factor
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     mean_multiple = 1 / (1 - rho)
     p99_multiple = tail_factor / (1 - rho)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(mean_multiple - 3.33) < 0.01, f"Expected ~3.3x mean multiple, got {mean_multiple:.2f}")
-    check(abs(p99_multiple - 15.33) < 0.01, f"Expected ~15.3x p99 multiple, got {p99_multiple:.2f}")
+    check(p99_multiple > mean_multiple > 1, "Tail latency must exceed the mean and service time.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     rho_pct_str = fmt_percent(rho, precision=0, commas=False, style='prose')
@@ -4539,9 +4586,9 @@ class ModelSwapCalc:
     swap_to_slo_floor = math.floor(swap_to_slo_ratio)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(model_swap.to(ms).magnitude, 1) == 312.5, f"Expected 312.5 ms model swap time, got {model_swap}")
+    check(round(model_swap.to(ms).magnitude, 1) == 312.5, f"vol1_model_serving_margin_001.svg draws a 312.5 ms model swap, got {model_swap}")
     check(6 < swap_to_slo_ratio < 7, f"Prose says more than 6x the deadline, got {swap_to_slo_ratio:.2f}")
-    check(round(slo_deadline.to(ms).magnitude) == 50, "Prose: figure marks a 50 ms deadline")
+    check(round(slo_deadline.to(ms).magnitude) == 50, "vol1_model_serving_margin_001.svg draws a 50 ms deadline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     model_size_gb_str = fmt_memory(model_size, unit=GB, precision=0, commas=False)
@@ -4554,7 +4601,7 @@ class ModelSwapCalc:
 When the aggregate size of all models exceeds GPU memory capacity, the serving system must swap models between host dynamic random-access memory (DRAM) and device memory (VRAM)\index{VRAM!device memory} on demand. This introduces a new latency component determined by the PCIe bus bandwidth\index{Bandwidth!PCIe, model swapping}. For a `{python} ModelSwapCalc.model_size_gb_str` model on PCIe Gen4 x16 (`{python} ModelSwapCalc.pcie_bw_gb_per_s_str` theoretical bandwidth), loading takes at least `{python} ModelSwapCalc.model_swap_ms_str` before deserialization, graph setup, or warmup. This raw transfer latency dwarfs a tight service-level objective such as a `{python} ModelSwapCalc.slo_deadline_ms_str` deadline by more than `{python} ModelSwapCalc.swap_to_slo_floor_mult_str`, rendering on-demand model swapping unviable on the interactive request path.
 
 ::: {.column-margin}
-![](images/svg/vol1_model_serving_margin_001.svg){width="100%" fig-alt="Horizontal millisecond scale with a dashed red 50 ms SLO marker far left of a red model-load dot labeled 312.5 ms, with the region past the SLO shaded light red."}
+![](images/svg/vol1_model_serving_margin_001.svg){width="100%" fig-alt="Horizontal millisecond scale with a dashed red 50 ms SLO marker far left of a red model-load dot labeled `{python} ModelSwapCalc.model_swap_ms_str`, with the region past the SLO shaded light red."}
 
 *Model loading lands far outside a tight serving SLO.*
 :::
@@ -4774,7 +4821,42 @@ Interactive LLM services commonly return tokens as they are produced rather than
 
 ### Continuous batching {#sec-model-serving-continuous-batching-8bb6}
 
-An autoregressive\index{Autoregressive model!token generation} request finishes only when it emits an end-of-sequence token, so its length is revealed one step at a time. Extending the request-level dynamic batching of @sec-model-serving-throughput-optimization-18d1 to an entire generation cycle keeps batch membership fixed until every sequence finishes. When sequence lengths vary, this static commitment degrades accelerator efficiency. If one sequence in a batch of eight finishes after ten tokens while others require 100 tokens, 90 percent of that slot's token positions hold padding or masked placeholders while the batch waits for the slowest sequence\index{Sequence length variability!batch waste} [@yu2022orca].
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STATIC BATCH PADDING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Sequence length variability.
+# │ Goal:    Count unused positions in the first slot to finish.
+# │ Show:    Share of that slot occupied by padding.
+# │ How:     Assign the batch waste to the only short sequence.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.physics import calc_padding_waste_fraction
+from mlsysim.fmt import check, fmt_percent, fmt_word, fmt_int
+
+class StaticPadding:
+    '''One short generation alongside longer sequences.'''
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    batch = 8  # scenario assumption: sequences per batch
+    short = 10  # scenario assumption: first completion
+    longest = 100  # scenario assumption: remaining completions
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    lengths = [short] + [longest] * (batch - 1)
+    slot_waste = batch * calc_padding_waste_fraction(lengths)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(batch > 1 and 0 < short < longest, "Only the short sequence should need padding.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    batch_str = fmt_word(batch)
+    short_str = fmt_word(short)
+    longest_str = fmt_int(longest)
+    waste_str = fmt_percent(slot_waste, precision=0, style="prose")
+```
+
+An autoregressive\index{Autoregressive model!token generation} request finishes only when it emits an end-of-sequence token, so its length is revealed one step at a time. Extending the request-level dynamic batching of @sec-model-serving-throughput-optimization-18d1 to an entire generation cycle keeps batch membership fixed until every sequence finishes. When sequence lengths vary, this static commitment degrades accelerator efficiency. If one sequence in a batch of `{python} StaticPadding.batch_str` finishes after `{python} StaticPadding.short_str` tokens while others require `{python} StaticPadding.longest_str` tokens, `{python} StaticPadding.waste_str` of that slot's token positions hold padding or masked placeholders while the batch waits for the slowest sequence\index{Sequence length variability!batch waste} [@yu2022orca].
 
 **Continuous batching**\index{Continuous batching!LLM serving}[^fn-continuous-batching-llm] (also called iteration-level batching) eliminates this idle-slot waste by rescheduling batch composition at each decoding iteration [@yu2022orca; @kwon2023]. Rather than committing to a static batch that persists across hundreds of forward passes, the serving engine re-evaluates batch membership at every token-generation step. When a sequence emits its end-of-sequence token, the scheduler immediately reclaims that execution slot, admitting an arriving request into the batch for the subsequent forward pass. Active sequences continue decoding without interruption, maintaining high accelerator utilization across variable-length workloads.
 
@@ -4992,7 +5074,7 @@ Even after PagedAttention eliminates fragmentation waste, thirty-two long-contex
 from mlsysim import Scenarios, GB, GiB, KB, byte
 from mlsysim.core.units import BYTES_FP16, BYTES_INT8
 from mlsysim import Hardware
-from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_count, fmt_math, fmt_multiple, fmt_int
+from mlsysim.fmt import check, fmt, fmt_memory, fmt_memory_capacity, fmt_count, fmt_math, fmt_multiple, fmt_int
 
 class KvBudget:
     """KV-cache budget for Llama 3 8B and a 70B-class model on one H100."""
@@ -5019,17 +5101,16 @@ class KvBudget:
     free70 = budget70.result.kv_budget
     crossing70 = budget70.context_fit()
     weights70_fp16 = budget70.variant(weight_bytes_per_param=BYTES_FP16).result.weights
+    crossing_thousands = crossing70 / 1000
     crossing70_int8 = budget70.variant(weight_bytes_per_param=BYTES_INT8).context_fit()
     capacity_binary_units = h100_capacity.to(GiB).magnitude  # 2^30-byte units of the datasheet capacity
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check((llama8.layers, llama8.kv_heads, kv_head_dim) == (32, 8, 128), "Prose: 32 layers with eight 128-dimensional KV heads")
     check(h100_capacity == capacity, "Prose: binary capacity matches the H100 budget")
-    check(kv_per_token.magnitude == 131072, f"Llama 3 8B KV should be 131,072 B per token, got {kv_per_token}.")
     check(1.0 < kv_per_seq.magnitude < 1.1, f"An 8K conversation should hold ~1.07 GB, got {kv_per_seq}.")
     check(50 < n_seq < 80, f"Resident 8K conversations should be in the 60s, got {n_seq}.")
     check(4000 < crossing70 < 5500, f"Batch-32 70B crossing should be near 4.8K tokens, got {crossing70:.0f}.")
-    check(round(crossing70 / 1000, 1) == 4.8, f"@fig-kv-cache-growth caption and alt text say roughly 4.8k tokens, got {crossing70:.0f}.")
     check(weights70_fp16 > budget70.hbm_per_accelerator, "Prose: 16-bit 70B weights alone exceed one H100")
     check(crossing70_int8 < crossing70 / 2, "Prose: the 4-bit cut, not INT8, leaves cache for the batch at roughly 4,800 tokens")
     check(kv_value_bytes == 2, f"Prose stores 16-bit K and V (2 bytes per value), got {kv_value_bytes}.")
@@ -5053,6 +5134,7 @@ class KvBudget:
     weights70_gb_str = fmt_memory(weights70, unit=GB, precision=1, commas=False)
     free70_gb_str = fmt_memory(free70, unit=GB, precision=1, commas=False)
     batch_large_str = fmt_count(batch_large, commas=False)
+    crossing_thousands_str = fmt(crossing_thousands, precision=1)
     crossing70_str = fmt_count(round(crossing70, -2), commas=True)
     kv_per_token_eq_math = fmt_math(
         f"2 \\times {llama8.layers} \\times {llama8.kv_heads} \\times {kv_head_dim} \\times {int(kv_value_bytes)}\\text{{ bytes}}"
@@ -5067,7 +5149,7 @@ With `{python} KvBudget.weights8_gb_str` of FP16 weights resident on an H100 who
 
 Larger models make the cache the limiting constraint sooner. For a 70-billion-parameter-class model with grouped-query attention, 4-bit weights consume `{python} KvBudget.weights70_gb_str` of the same H100, leaving `{python} KvBudget.free70_gb_str` for FP16 cache before runtime workspace. A batch of `{python} KvBudget.batch_large_str` conversations exhausts that budget at roughly `{python} KvBudget.crossing70_str` tokens of context, so serving engines trade concurrent batch size against context length to avoid out-of-memory failures (@fig-kv-cache-growth).
 
-::: {#fig-kv-cache-growth data-explore="original-v1-kv-cache-growth" data-explore-key="vol1:fig-kv-cache-growth" fig-env="figure" fig-pos="htb" fig-cap="**The KV-Cache Explosion**: FP16 KV-cache usage vs. context length for a 70-billion-parameter-class model with GQA. On the modeled H100's 80 GB binary datasheet HBM capacity ($80 \times 2^{30}\text{ B}$, or `{python} KvBudget.capacity_gb_str` decimal), `{python} KvBudget.weights70_gb_str` of INT4 weights leave `{python} KvBudget.free70_gb_str` for KV cache before runtime overhead. Batch size 32 reaches that cache budget at roughly 4.8k tokens, forcing a trade-off between batch size and context length." fig-alt="Line chart of FP16 KV-cache size against context length for batch sizes 1, 4, 16, and 32. All four lines rise linearly, with steeper slopes for larger batches. A red dashed horizontal line marks the cache budget remaining after the INT4 weights on the modeled H100; batch size 32 crosses it near 4.8k tokens. The region above the budget line is shaded red and labeled Out of Memory (OOM) Zone."}
+::: {#fig-kv-cache-growth data-explore="original-v1-kv-cache-growth" data-explore-key="vol1:fig-kv-cache-growth" fig-env="figure" fig-pos="htb" fig-cap="**The KV-Cache Explosion**: FP16 KV-cache usage vs. context length for a 70-billion-parameter-class model with GQA. On the modeled H100's `{python} KvBudget.capacity_gib_str` binary datasheet HBM capacity (`{python} KvBudget.capacity_math`, or `{python} KvBudget.capacity_gb_str` decimal), `{python} KvBudget.weights70_gb_str` of INT4 weights leave `{python} KvBudget.free70_gb_str` for KV cache before runtime overhead. Batch size 32 reaches that cache budget at roughly `{python} KvBudget.crossing_thousands_str`k tokens, forcing a trade-off between batch size and context length." fig-alt="Line chart of FP16 KV-cache size against context length for batch sizes 1, 4, 16, and 32. All four lines rise linearly, with steeper slopes for larger batches. A red dashed horizontal line marks the cache budget remaining after the INT4 weights on the modeled H100; batch size 32 crosses it near `{python} KvBudget.crossing_thousands_str`k tokens. The region above the budget line is shaded red and labeled Out of Memory (OOM) Zone."}
 
 ```{python}
 #| echo: false
@@ -6084,7 +6166,7 @@ class FallacyUtilizationCalc:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(round(fu_wait_high_factor_value, 1) == 9.0, f"Expected 9.0 wait factor, got {fu_wait_high_factor_value}")
     check(round(fu_cost_reduction_pct_value, 1) == 22.2, f"Expected 22.2% cost reduction, got {fu_cost_reduction_pct_value}")
-    check(round(fu_latency_increase_factor_value) == 3, f"Expected 3x latency increase, got {fu_latency_increase_factor_value}")
+    check(abs(fu_latency_increase_factor_value - 3) < 1e-9, "The utilization example says average latency triples.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     fu_util_high_pct_str = fmt_percent(fu_util_high_value, precision=0, commas=False, style='prose')
@@ -6392,6 +6474,121 @@ This chapter evaluates the request path under a specified workload: latency with
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK VALUES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: model_serving_quizzes.json (HTML self-checks).
+# │ Goal:    Keep quiz choices consistent with the worked examples.
+# │ Show:    Request costs, batching delays, cache capacity, and response times.
+# │ How:     Use chapter scenarios and solve the quiz variants at fixed load.
+# └─────────────────────────────────────────────────────────────────────────────
+from math import ceil
+from binder.tools.quizzes import emit_quiz
+from mlsysim import BITS_PER_BYTE, GB, ms, second
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory, fmt_percent, fmt_time, fmt_usd, fmt_word
+
+class ModelServingQuiz:
+    '''Additional formats and scenarios for the serving self-checks.'''
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    arrivals = 4000  # scenario assumption: quiz premise
+    residence = 25 * ms  # scenario assumption: quiz premise
+    model_size = 4 * GB  # scenario assumption: quiz premise
+    context = 4096  # scenario assumption: quiz premise
+    demand = 1000  # scenario assumption: quiz premise
+    utilization = 0.8  # scenario assumption: quiz premise
+    path = LatencyBudgetCalc
+    batch = BatchThroughputCalc
+    tax = BatchingTax
+    cost = CostAnalysisCalc
+    eager = ResNetH100Profile.eager_b1
+    compiled = ResNetH100Profile.torchscript_b1
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    residence_s = residence.to(second).magnitude
+    concurrency = arrivals * residence_s
+    spare = 1 - TailLatencyMultiples.rho
+    followers = tax.batch_size - 1
+    first_wait = followers / tax.lambda_qps * second
+    mean_divisor = (first_wait / (tax.w_form_b32 * ms)).to("").magnitude
+    transfer = model_size / ModelSwapCalc.pcie_bw
+    deadline_ratio = (transfer / ModelSwapCalc.slo_deadline).to("").magnitude
+    bit_transfer = transfer * BITS_PER_BYTE
+    cache = context * KvBudget.kv_per_token
+    conversations = int((KvBudget.free8 / cache).to("").magnitude)
+    long_context = 2 * context
+    t4_rate = cost.ca_t4_throughput_value.magnitude
+    fleet = ceil(demand / t4_rate)
+    capacity = fleet * t4_rate
+    smaller_capacity = (fleet - 1) * t4_rate
+    hourly = fleet * cost.ca_t4_cost_value.magnitude
+    baseline = eager / (1 - utilization)
+    new_utilization = utilization * (compiled / eager).to("").magnitude
+    improved = compiled / (1 - new_utilization)
+    half_baseline = baseline / 2
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(first_wait > tax.w_form_b32 * ms, "The first arrival waits longer than the average.")
+    check(deadline_ratio > 1, "Transfer alone must miss the deadline.")
+    check(fleet == 3 and hourly < cost.ca_h100_cost_value.magnitude, "Three T4s must cover demand for less than one H100.")
+    check(new_utilization < utilization and improved < half_baseline, "Reduced queuing must more than halve response time.")
+    check(
+        conversations == 2 * KvBudget.n_seq and long_context == KvBudget.context_tokens,
+        "Halving the chapter context must double the resident conversation count.",
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    embedding_str = fmt_int(DlrmLatencyCalc.dlrm_embed_ms_value.to(ms).magnitude)
+    optimized_str = fmt_time(path.tensorrt_total_ms_value, ms, precision=1)
+    total_str = fmt(path.total_latency_ms_value.to(ms).magnitude, precision=1)
+    inference_str = fmt(path.resnet_inference_ms_value.to(ms).magnitude, precision=1)
+    optimized_inference_str = fmt(path.tensorrt_inference_ms_value.to(ms).magnitude, precision=2)
+    arrivals_str = fmt_int(arrivals)
+    residence_str = fmt_time(residence, ms, precision=0)
+    residence_s_str = fmt_time(residence, second, precision=3)
+    concurrency_str = fmt_int(concurrency)
+    spare_str = fmt(spare, precision=1)
+    mean_str = fmt(TailLatencyMultiples.mean_multiple, precision=1)
+    p99_str = fmt(TailLatencyMultiples.p99_multiple, precision=1)
+    gain_str = fmt_int(round(batch.throughput_ratio_value))
+    fixed_str = fmt_percent(round(batch.fixed_share_value[0], 2), precision=0, style="prose")
+    batch_str = fmt_int(batch.batch_sizes[-1])
+    trigger_str = fmt_int(tax.batch_size)
+    followers_str = fmt_int(followers)
+    divisor_str = fmt_int(round(mean_divisor))
+    rate_str = fmt_int(tax.lambda_qps)
+    first_wait_str = fmt_time(first_wait, ms, precision=0)
+    int8_gain_str = fmt(PrecisionTradeoffCalc.pt_int8_b1_speedup_value, precision=1)
+    model_str = fmt_memory(model_size, unit=GB, precision=0)
+    transfer_s_str = fmt_time(transfer, second, precision=3)
+    transfer_ms_str = fmt_time(transfer, ms, precision=0)
+    deadline_ratio_str = fmt(deadline_ratio, precision=1)
+    bit_transfer_str = fmt_time(bit_transfer, ms, precision=0, commas=True)
+    draft_word_str = fmt_word(SpeculativeDecoding.draft_tokens)
+    context_str = fmt_int(context)
+    token_bytes_str = fmt_int(KvBudget.kv_per_token.to("byte").magnitude)
+    cache_str = fmt_memory(cache, unit=GB, precision=3)
+    conversations_str = fmt_int(conversations)
+    capacity_str = fmt_int(capacity)
+    smaller_capacity_str = fmt_int(smaller_capacity)
+    hourly_str = fmt_usd(hourly, precision=2)
+    demand_str = fmt_int(demand)
+    initial_pct_str = fmt_percent(utilization, precision=0, style="prose")
+    utilization_str = fmt(utilization, precision=1)
+    eager_str = fmt(eager.to(ms).magnitude, precision=3)
+    compiled_str = fmt(compiled.to(ms).magnitude, precision=3)
+    baseline_str = fmt_time(baseline, ms, precision=1)
+    new_utilization_str = fmt(new_utilization, precision=3)
+    new_pct_str = fmt_percent(new_utilization, precision=1, style="prose")
+    improved_str = fmt_time(improved, ms, precision=1)
+    half_baseline_str = fmt_time(half_baseline, ms, precision=1)
+
+emit_quiz("vol1/13_model_serving/model_serving_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

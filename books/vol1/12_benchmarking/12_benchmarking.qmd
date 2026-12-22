@@ -333,7 +333,7 @@ The measurement harness and run rules provide the experimental controls that mak
 # │ How:     Read the dataset registry.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Datasets
-from mlsysim.fmt import check, fmt_int, fmt_math
+from mlsysim.fmt import MarkdownStr, fmt_word, check, fmt_int, fmt_math
 
 class ImagenetInput:
     """Describe the ImageNet input geometry."""
@@ -342,19 +342,24 @@ class ImagenetInput:
     dataset = Datasets.ImageNet
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    side = dataset.image_width if dataset.image_width == dataset.image_height else float("nan")
+    side = dataset.image_width
+    class_thousands, leftover_classes = divmod(dataset.num_classes, 1000)
     validation = dataset.validation_examples.to("count").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(side == dataset.image_height, "ImageNet inputs must be square.")
+    check(1 <= class_thousands <= 20 and not leftover_classes, "The class count must be expressible in whole thousands.")
     check(side == 224, "Prose: square ImageNet inputs have the stated resolution")
     check(validation == 50_000, "Prose: all 50,000 validation images")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     size_math = fmt_math(rf"{side}{{\times}}{side}")
     validation_str = fmt_int(validation)
+    thousands_word = "a" if class_thousands == 1 else fmt_word(class_thousands)
+    class_count_word_str = MarkdownStr(f"{thousands_word} thousand")
 ```
 
-Every benchmark begins as a claim. The claim from the preceding chapters, that ResNet-50 at INT8 runs faster than at FP32 without unacceptable accuracy loss, is not yet testable, because it names neither the inputs, the output, nor the conditions under which faster must hold. Fixing those boundaries is the first act of carpentry. This chapter designs the test that would settle the claim; it does not report a result, which depends on the accelerator a team runs it on. Without an explicit task specification, hardware and software optimizations cannot be evaluated on equivalent terms: altering an input resolution, a numerical datatype, or a latency deadline changes how much work the machine does. For ResNet-50 the input is a decoded `{python} ImagenetInput.size_math` RGB image and the output is one of a thousand ImageNet class labels. Whether the task is natural language processing [@hirschberg2015] or computer vision [@everingham2009; @lin2014microsoft], a complete problem definition establishes three specifications: an input specification, an output specification, and a performance specification.
+Every benchmark begins as a claim. The claim from the preceding chapters, that ResNet-50 at INT8 runs faster than at FP32 without unacceptable accuracy loss, is not yet testable, because it names neither the inputs, the output, nor the conditions under which faster must hold. Fixing those boundaries is the first act of carpentry. This chapter designs the test that would settle the claim; it does not report a result, which depends on the accelerator a team runs it on. Without an explicit task specification, hardware and software optimizations cannot be evaluated on equivalent terms: altering an input resolution, a numerical datatype, or a latency deadline changes how much work the machine does. For ResNet-50 the input is a decoded `{python} ImagenetInput.size_math` RGB image and the output is one of `{python} ImagenetInput.class_count_word_str` ImageNet class labels. Whether the task is natural language processing [@hirschberg2015] or computer vision [@everingham2009; @lin2014microsoft], a complete problem definition establishes three specifications: an input specification, an output specification, and a performance specification.
 
 The input and output specifications fix the data each run must move and define the exact scope of timed execution. The input specification fixes tensor dimensions, batching behavior, numerical representations (such as FP16 or INT8), and ingestion rates. For the ResNet-50 claim, it decides whether timing starts at a JPEG on storage or at a preprocessed tensor already in accelerator memory, a choice that can change the measured time more than the precision change being tested. Conversely, the output specification defines the termination boundary of the computation. Benchmarks frequently introduce measurement bias by timing only accelerator forward passes while ignoring the CPU post-processing required to turn raw tensor outputs into usable decisions. A robust output specification defines whether the system emits raw logits, intermediate embeddings, or final class labels, accounting for any downstream thresholding or reduction kernels that consume host memory bandwidth.
 
@@ -741,6 +746,48 @@ When evaluating hardware or software based on vendor-reported benchmarks, check 
 
 MLPerf Tiny's anomaly-detection benchmark shows every component fixed at once on one small embedded model. The multi-stage pipeline in @fig-benchmark-components traces this industrial audio benchmark across nine sequential phases. It carries the task from problem definition in the top chevrons through spectrogram extraction, autoencoder training, and INT8 quantization down to embedded deployment on an ARM mbed OS microcontroller. Each stage fixes boundary conditions for the next, from the input representation (Data) through the feasible models (Algorithm) to the device limits (Machine). On the microcontroller the Machine constraints are unusually tight. SRAM capacity, the energy envelope, and real-time deadlines dictate INT8 quantization and memory-efficient kernel compilation. Because every choice constrains the next, a benchmark that measures only classification accuracy or only raw inference latency misses cross-stage interactions, where an engineering decision at any stage narrows the feasible design space downstream.
 
+```{python}
+#| echo: false
+#| label: anomaly-detection-specs
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ANOMALY DETECTION MODEL SPECS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-benchmarking-example-benchmark-229f (four-metric profile
+# │          paragraph and the anomaly detection trade-off prose).
+# │ Goal:    Provide anomaly detection model specs for benchmark component
+# │          examples.
+# │ Show:    Parameter count, latency, AUC, and energy per inference.
+# │ How:     Retrieve from Tiny model Digital Twin and anomaly constants.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models, ReferenceStats
+from mlsysim.core.units import ms, uJ
+from mlsysim.fmt import fmt, fmt_energy, fmt_params, fmt_time
+
+class AnomalySpecs:
+    """Anomaly detection model constants for benchmark component examples."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _anomaly_params = Models.Tiny.AnomalyDetector.parameters
+    _anomaly_latency = ReferenceStats.AnomalyModel.Latency
+    _anomaly_auc = ReferenceStats.AnomalyModel.Auc
+    _anomaly_energy = ReferenceStats.AnomalyModel.Energy
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # No derived values: the outputs format registry fields directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(_anomaly_params.to("param").magnitude / 1000) == 270, "TikZ: 270K params")
+    check(round(_anomaly_latency.to(ms).magnitude, 1) == 10.4, "TikZ: 10.4 ms/inf.")
+    check(round(_anomaly_auc, 2) == 0.86, "TikZ: 0.86 AUC")
+    check(round(_anomaly_energy.to(uJ).magnitude) == 516, "TikZ: 516 $\\mu$J/inf.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    anomaly_params_k_str = fmt_params(_anomaly_params, scale='K', precision=0, commas=False)
+    anomaly_latency_ms_str = fmt_time(_anomaly_latency, ms, precision=1, commas=False)
+    anomaly_auc_str = fmt(_anomaly_auc, precision=2, commas=False)
+    anomaly_energy_uj_str = fmt_energy(_anomaly_energy, unit=uJ, precision=0, commas=False)
+```
+
 ::: {#fig-benchmark-components fig-env="figure" fig-pos="htb" fig-cap="**Benchmark Workflow Components**: Read left to right: each stage fixes assumptions for the next, carrying an audio anomaly-detection task from problem definition to a reproducible embedded-device benchmark run. The example run [@reddi2022tinymlchips] uses the MLPerf Tiny anomaly-detection task [@banbury2021mlperftiny]." fig-alt="Nine-stage workflow labeled Problem definition, Dataset selection (public domain), Model selection, Model training code, Derive Tiny version: Quantization, Embedded implementation, Benchmarking harness integration, Deploy on device, and Example benchmark run, with an audio anomaly-detection implementation diagram below."}
 
 ```{.tikz}
@@ -997,49 +1044,6 @@ class AnomalyImbalanceAccuracy:
 
 The dataset also decides which quality metric the benchmark can trust. In industrial monitoring, extreme class imbalance renders raw accuracy deceptive. If anomalies constitute only `{python} AnomalyImbalanceAccuracy.anomaly_share_pct_str` of operating samples, a trivial model that constantly predicts normal operation achieves `{python} AnomalyImbalanceAccuracy.trivial_accuracy_pct_str` accuracy while failing to detect any faults. The benchmark must instead report AUC\index{AUC!anomaly detection performance}, which scores how well the model ranks anomalous samples above normal ones across every decision threshold, alongside physical resource metrics.
 
-```{python}
-#| echo: false
-#| label: anomaly-detection-specs
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ANOMALY DETECTION MODEL SPECS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-benchmarking-example-benchmark-229f (four-metric profile
-# │          paragraph and the anomaly detection trade-off prose).
-# │ Goal:    Provide anomaly detection model specs for benchmark component
-# │          examples.
-# │ Show:    Parameter count, latency, AUC, and energy per inference.
-# │ How:     Retrieve from Tiny model Digital Twin and anomaly constants.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, ReferenceStats
-from mlsysim.core.units import ms, uJ
-from mlsysim.fmt import fmt, fmt_energy, fmt_params, fmt_time
-
-class AnomalySpecs:
-    """Anomaly detection model constants for benchmark component examples."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _anomaly_params = Models.Tiny.AnomalyDetector.parameters
-    _anomaly_latency = ReferenceStats.AnomalyModel.Latency
-    _anomaly_auc = ReferenceStats.AnomalyModel.Auc
-    _anomaly_energy = ReferenceStats.AnomalyModel.Energy
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: the outputs format registry fields directly.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No invariant asserted: the outputs restate registry constants.
-    check(round(_anomaly_params.to("param").magnitude / 1000) == 270, "Prose: 270K params")
-    check(round(_anomaly_latency.to(ms).magnitude, 1) == 10.4, "Prose: 10.4 ms/inf.")
-    check(round(_anomaly_auc, 2) == 0.86, "Prose: 0.86 AUC")
-    check(round(_anomaly_energy.to(uJ).magnitude) == 516, "Prose: 516 $\\mu$J/inf.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    anomaly_params_k_str = fmt_params(_anomaly_params, scale='K', precision=0, commas=False)
-    anomaly_latency_ms_str = fmt_time(_anomaly_latency, ms, precision=1, commas=False)
-    anomaly_auc_str = fmt(_anomaly_auc, precision=2, commas=False)
-    anomaly_energy_uj_str = fmt_energy(_anomaly_energy, unit=uJ, precision=0, commas=False)
-```
-
 The example run in the lower right of @fig-benchmark-components reports four metrics for the fully connected autoencoder (FC-AE) on the ARM mbed OS target [@reddi2022tinymlchips]. Each metric answers a different deployment question (@sec-benchmarking-evaluation-metrics-6bac). The weights for the model's `{python} AnomalySpecs.anomaly_params_k_str` parameters and its runtime buffers determine whether it fits in on-chip memory. To keep pace with streaming audio, the device must process each new window as fast as windows arrive. The time budget must therefore accommodate feature extraction as well as the `{python} AnomalySpecs.anomaly_latency_ms_str` inference. The quantized model achieved an AUC\index{AUC!anomaly detection performance} of `{python} AnomalySpecs.anomaly_auc_str` [@banbury2021mlperftiny]. Estimating battery life from the `{python} AnomalySpecs.anomaly_energy_uj_str` per inference also requires the inference rate and the power drawn between inferences.
 
 Evaluating all four axes together prevents declaring a model superior when an accuracy gain comes from an architecture too large for on-chip memory or too power-hungry for sustained deployment. Because the metrics trade against one another, shrinking the network below `{python} AnomalySpecs.anomaly_params_k_str` parameters can cut memory traffic and execution time on a supported path at the risk of reducing the AUC below `{python} AnomalySpecs.anomaly_auc_str`. Whether these measurements constitute a passing result depends on the operational envelope; the benchmark specification standardizes the evaluation protocol, whereas application requirements set the acceptance thresholds.
@@ -1097,9 +1101,10 @@ class ComponentLatencyExample:
     check(round(e2e_speedup, 1) == 1.2, f"Expected about 1.2x end-to-end speedup, got {e2e_speedup:.1f}x")
     check(component_speedup == 3, "Prose: 3 times model-stage speedup")
     check(round(e2e_latency_ms) == 50, "Prose: 50 milliseconds")
-    check(round(optimized_e2e_ms) == 43, "Prose: about 43 milliseconds")
+    check(round(optimized_e2e_ms) == 43, "vol1_benchmarking_margin_001.svg draws about 43 milliseconds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    optimized_latency_str = fmt_int(round(optimized_e2e_ms))
     model_latency_ms_str = fmt_time(model_latency_ms, 'millisecond', precision=0, commas=False)
     e2e_latency_ms_str = fmt_time(e2e_latency_ms, 'millisecond', precision=0, commas=False)
     component_speedup_mult_str = fmt_multiple(component_speedup, precision=0, commas=False)
@@ -1113,7 +1118,7 @@ A kernel that runs `{python} ComponentLatencyExample.component_speedup_mult_str`
 - End-to-end benchmarks\index{End-to-end benchmark!complete workflow measurement} measure complete operational pipelines: client request-to-response latency including preprocessing, training time-to-accuracy including storage I/O, and model robustness on production data distributions. These show whether the combined system satisfies real-world service-level objectives.
 
 ::: {.column-margin}
-![](images/svg/vol1_benchmarking_margin_001.svg){width="100%" fig-alt="Two stacked latency bars compare before and after a 3 times model-stage speedup: the model segment shrinks, but the other pipeline work remains, so 50 milliseconds only falls to about 43 milliseconds."}
+![](images/svg/vol1_benchmarking_margin_001.svg){width="100%" fig-alt="Two stacked latency bars compare before and after a 3 times model-stage speedup: the model segment shrinks, but the other pipeline work remains, so 50 milliseconds only falls to about `{python} ComponentLatencyExample.optimized_latency_str` milliseconds."}
 
 *Component speedup rarely survives as end-to-end benchmark speedup.*
 :::
@@ -1764,8 +1769,7 @@ System benchmarks serve two functions. For practitioners, they enable informed h
 # │
 # │ Goal:    Verify and format ILSVRC 2010-2014 winning top-5 classification
 # │          error rates and GPU-accelerated entry counts from the chapter CSV.
-# │ Show:    28.2 percent (2010) to 6.7 percent (2014, GoogLeNet) and 110 GPU
-# │          entries in 2014.
+# │ Show:    Winning error rates alongside GPU adoption over time.
 # │ How:     Load vol1/12_benchmarking/data/ilsvrc_error_and_gpu_entries.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
@@ -1806,7 +1810,7 @@ class ImagenetGpuTrend:
 
 The ImageNet challenge shows why separating the hardware's contribution from the model's is hard to do after the fact. Between 2010 and 2014, winning top-5 classification error (the blue line in @fig-imagenet-gpus) fell from `{python} ImagenetGpuTrend.err_2010_pct_str` to `{python} ImagenetGpuTrend.err_2014_pct_str`, with the steepest single drop at AlexNet's arrival in 2012. Over the same years, GPU-accelerated entries (the green bars) rose from zero to over 100 [@krizhevsky2012imagenet; @russakovsky2015; @gray2015ilsvrcgpu]. These paired series plot contemporaneous empirical trends, not a causal attribution of how much accuracy gain stemmed from hardware throughput versus algorithmic design, training schedules, or dataset expansion. A system benchmark avoids that ambiguity by construction. It fixes the model and quality target so that any change in the result belongs to the hardware-software stack.
 
-::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from 28.2 percent to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
+::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from `{python} ImagenetGpuTrend.err_2010_pct_str` to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -1986,9 +1990,7 @@ Because training represents the largest capital expenditure in many ML organizat
 # │
 # │ Goal:    Verify MLPerf Training v0.5-v4.0 relative performance series and
 # │          debut-anchor ratios from the chapter CSV.
-# │ Show:    Moore's Law endpoint (6.6x), Mask R-CNN (48.8x), ResNet (34x),
-# │          monotonic 3D-U-Net endpoint (9.45), and GPT-3 speedup from debut
-# │          (15.39 / 4.80 = 3.2x).
+# │ Show:    Reference and workload endpoints and speedup since debut.
 # │ How:     Load vol1/12_benchmarking/data/mlperf_training_relative_speedup.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
@@ -2022,11 +2024,13 @@ class MlperfTrainingProgress:
         _finishes.extend(zip([r["relative_perf"] for r in _rs[1:]], map(_ref.get, [r["version"] for r in _rs[1:]])))
     _dates = sorted(r["date"] for rs in _by_workload.values() for r in rs)
     _locator = viz.load_series("vol1/12_benchmarking/data/mlperf_training_relative_speedup.csv").provenance["locator"]
+    workload_start = _curves["ResNet"][0]["relative_perf"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(moore_end - 6.6) < 1e-9, f"Expected Moore's Law 6.6, got {moore_end}")
     check(abs(mask_rcnn_end - 48.8) < 1e-9, f"Expected Mask R-CNN 48.8, got {mask_rcnn_end}")
     check(abs(resnet_end - 33.8) < 1e-9, f"Expected ResNet 33.8, got {resnet_end}")
+    check(_ref["v0.5"] == 1, "Prose: start at 1 in December 2018")
     check(all(a <= b for a, b in zip(unet_vals, unet_vals[1:])), f"3D-U-Net must be monotonic: {unet_vals}")
     check(abs(unet_vals[-1] - 9.45) < 1e-9, f"Expected 3D-U-Net endpoint 9.45, got {unet_vals[-1]}")
     check(abs(round(gpt3_speedup, 2) - 3.21) < 1e-9, f"Expected GPT-3 debut speedup 3.21x, got {gpt3_speedup:.2f}")
@@ -2057,11 +2061,16 @@ class MlperfTrainingProgress:
     )
     check(_dates[0].startswith("2018-12") and _dates[-1].startswith("2024-06"), "Prose: from December 2018 to June 2024")
     check("v0.5-v4.0" in _locator, "Prose: v0.5 (December 2018) through v4.0 (June 2024)")
-    check(_ref["v0.5"] == 1, "Prose: start at 1 in December 2018")
     check((min(_ref), max(_ref)) == ("v0.5", "v4.0"), "Prose: v0.5 (December 2018) through v4.0 (June 2024)")
     check(all(len(rs) > 1 for rs in _curves.values()), "Prose: Each workload has a post-debut observation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    moore_start_str = fmt_int(_ref["v0.5"])
+    workload_start_str = fmt_int(workload_start)
+    workload_start_math = fmt_math(rf"{workload_start:.1f}\times")
+    moore_end_str = fmt(moore_end, precision=1)
+    mask_rcnn_end_str = fmt(mask_rcnn_end, precision=1)
+    resnet_end_str = fmt(resnet_end, precision=1)
     moore_end_mult_str = fmt_multiple(moore_end, precision=1, commas=False)
     mask_rcnn_end_mult_str = fmt_multiple(mask_rcnn_end, precision=1, commas=False)
     resnet_end_round_mult_str = fmt_multiple(round(resnet_end), precision=0, commas=False)
@@ -2072,7 +2081,7 @@ class MlperfTrainingProgress:
 
 MLPerf Training\index{MLPerf Training!standardized framework} [@mattson2020mlperf; @mlperf_training_website] provides the standardized framework for this time-to-quality measurement. The longitudinal scaling curves in @fig-mlperf-training-improve track Closed-division relative performance gains across nine model workloads from v0.5 (December 2018) to v4.0 (June 2024) against the orange Moore's law baseline. Every workload curve outpaces cumulative transistor scaling (which reaches `{python} MlperfTrainingProgress.moore_end_mult_str` by mid-2024), led among the inaugural v0.5 benchmarks by Mask R-CNN climbing to `{python} MlperfTrainingProgress.mask_rcnn_end_mult_str` and ResNet reaching about `{python} MlperfTrainingProgress.resnet_end_round_mult_str` as distributed scaling and compiler optimizations compound hardware improvements [@tschand2025]. This trajectory documents improvements in the full hardware-software system beyond transistor scaling alone.
 
-::: {#fig-mlperf-training-improve fig-env="figure" fig-pos="htb" fig-cap="**MLPerf Training Progress**: Closed-division on-premises relative training performance across MLPerf Training v0.5 (December 2018) through v4.0 (June 2024) against a $2\times$-per-two-year cumulative Moore's law reference line [@tschand2025; @mattson2020mlperf]. ResNet and Mask R-CNN are indexed to $1.0\times$ at their v0.5 debut alongside the Moore's law baseline, whereas workloads introduced in later rounds (BERT-Large and DLRM in v0.7, 3D-U-Net in v1.0, RetinaNet in v2.0, GPT-3 and DLRM-DCNv2 in v3.0, and Stable Diffusion v2 in v3.1) start on the cumulative Moore's law curve at their debut round, so a later workload's speedup from debut equals its plotted value divided by its debut anchor (for example, `{python} MlperfTrainingProgress.gpt3_speedup_mult_str` for GPT-3 from `{python} MlperfTrainingProgress.gpt3_anchor_str` to `{python} MlperfTrainingProgress.gpt3_end_str`). Mask R-CNN reaches `{python} MlperfTrainingProgress.mask_rcnn_end_mult_str`, capturing combined hardware and software progress." fig-alt="Logarithmic base-2 line chart of relative training performance across nine MLPerf Training benchmarks from December 2018 to June 2024 compared against a cumulative Moore's law reference line rising from 1 to 6.6. ResNet and Mask R-CNN start at 1 in December 2018 and rise to 33.8 and 48.8, while benchmarks introduced in later rounds start on the Moore's law curve at their debut dates and rise above it."}
+::: {#fig-mlperf-training-improve fig-env="figure" fig-pos="htb" fig-cap="**MLPerf Training Progress**: Closed-division on-premises relative training performance across MLPerf Training v0.5 (December 2018) through v4.0 (June 2024) against a $2\times$-per-two-year cumulative Moore's law reference line [@tschand2025; @mattson2020mlperf]. ResNet and Mask R-CNN are indexed to `{python} MlperfTrainingProgress.workload_start_math` at their v0.5 debut alongside the Moore's law baseline, whereas workloads introduced in later rounds (BERT-Large and DLRM in v0.7, 3D-U-Net in v1.0, RetinaNet in v2.0, GPT-3 and DLRM-DCNv2 in v3.0, and Stable Diffusion v2 in v3.1) start on the cumulative Moore's law curve at their debut round, so a later workload's speedup from debut equals its plotted value divided by its debut anchor (for example, `{python} MlperfTrainingProgress.gpt3_speedup_mult_str` for GPT-3 from `{python} MlperfTrainingProgress.gpt3_anchor_str` to `{python} MlperfTrainingProgress.gpt3_end_str`). Mask R-CNN reaches `{python} MlperfTrainingProgress.mask_rcnn_end_mult_str`, capturing combined hardware and software progress." fig-alt="Logarithmic base-2 line chart of relative training performance across nine MLPerf Training benchmarks from December 2018 to June 2024 compared against a cumulative Moore's law reference line rising from `{python} MlperfTrainingProgress.moore_start_str` to `{python} MlperfTrainingProgress.moore_end_str`. ResNet and Mask R-CNN start at `{python} MlperfTrainingProgress.workload_start_str` in December 2018 and rise to `{python} MlperfTrainingProgress.resnet_end_str` and `{python} MlperfTrainingProgress.mask_rcnn_end_str`, while benchmarks introduced in later rounds start on the Moore's law curve at their debut dates and rise above it."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -2309,7 +2318,7 @@ from mlsysim import Scenarios
 from mlsysim.fmt import fmt, check, MarkdownStr
 
 class ScalingEfficiencyCalc:
-    """Strong scaling efficiency for an illustrative 8-GPU image-classifier run: 75% efficiency, 25% overhead loss."""
+    """Strong scaling efficiency for the illustrative image-classifier run."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     _scaling = Scenarios.ImageClassifierEightGpuScaling  # illustrative run, one GPU against eight
@@ -2326,7 +2335,6 @@ class ScalingEfficiencyCalc:
     wide_eff = wide_speedup / wide_devices
     narrow_eff = narrow_speedup / narrow_devices
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(efficiency_pct == 75.0, f"Expected 75% scaling efficiency, got {efficiency_pct:.1f}%")
     check(ideal_hours < tn_hours, "Actual multi-GPU time should be slower than perfect scaling.")
     check(
         abs(wide_eff - 0.5) < 1e-9 and abs(narrow_eff - 0.9) < 1e-9,
@@ -2511,7 +2519,7 @@ class ScalingEfficiencyRecap:
     efficiency_pct = t1_hours / (n_gpus * tn_hours) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(efficiency_pct == 75.0, f"Expected 75% scaling efficiency, got {efficiency_pct:.1f}%")
+    check(math.isclose(efficiency_pct, ScalingEfficiencyCalc.efficiency_pct), "The recap must match the worked example.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt_count(n_gpus, commas=False, label="GPU")
@@ -3264,8 +3272,9 @@ class PowerClaimGapCalc:
     efficiency_gap = _claim.gap
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(efficiency_gap, 1) == 13.3, f"Expected 13.3x efficiency gap, got {efficiency_gap:.1f}x")
+    check(round(efficiency_gap, 1) == 13.3, f"benchmarking_power_ladder.svg draws 13.3x efficiency gap, got {efficiency_gap:.1f}x")
     check(sustained_tops_per_w < datasheet_tops_per_w, "Sustained efficiency should trail the datasheet claim.")
+    check(sustained_tops_per_w == 1.5, "benchmarking_power_ladder.svg draws the sustained bar at 1.5 TOPS/W.")
     check(round(datasheet_tops) == 10, "Prose: 10 TOPS at 0.5 W")
     check(round(datasheet_w, 1) == 0.5, "Prose: 10 TOPS at 0.5 W")
     check(round(sustained_tops) == 3, "Prose: 3 TOPS at 2 W")
@@ -3287,14 +3296,60 @@ The gap between datasheet and sustained efficiency matters because @sec-hardware
 ```{=latex}
 \vspace*{-8mm}
 ```
-![](images/svg/benchmarking_power_ladder.svg){width="100%" fig-alt="Two orange bars on a linear TOPS per watt scale: a long datasheet bar for 10 TOPS at 0.5 W and a short sustained bar for 3 TOPS at 2 W, joined by a dimension arrow labeled 13.3×."}
+![](images/svg/benchmarking_power_ladder.svg){width="100%" fig-alt="Two orange bars on a linear TOPS per watt scale: a long datasheet bar for 10 TOPS at 0.5 W and a short sustained bar for 3 TOPS at 2 W, joined by a dimension arrow labeled `{python} PowerClaimGapCalc.efficiency_gap_mult_str`."}
 
 *Datasheet TOPS/W overstates sustained efficiency by `{python} PowerClaimGapCalc.efficiency_gap_mult_str`.*
 :::
 
-Measuring power differs from measuring execution time because power is not a single timestamped interval: instantaneous power (supply voltage times current) fluctuates continuously across microsecond execution phases and drifts over minutes as silicon heats up, increasing temperature-dependent leakage current. ML deployments also span a wide physical range. The dumbbell plot in @fig-power-differentials isolates this disparity on a logarithmic power scale. It plots minimum (blue) and maximum (red) envelopes across four deployment tiers: TinyML systems (5.6 mW to 167 mW), edge hardware (3.9 W to 1.1 kW), data center inference nodes (267 W to 6.3 kW), and large-scale training clusters (5.5 kW to 498 kW). Spanning about eight orders of magnitude from the TinyML floor to the training-cluster ceiling, this spectrum explains why no single efficiency metric serves all deployment contexts. A figure of merit optimized for multi-rack data center throughput becomes meaningless for a battery-powered keyword spotter governed by milliwatt budgets.
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MLPERF POWER RANGES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-power-differentials and its introduction.
+# │ Goal:    Compare power envelopes across deployment tiers.
+# │ Show:    Division endpoints and the total span in orders of magnitude.
+# │ How:     Scale the measured watt ranges and take the log of their ratio.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from binder.tools.figures import style as book_style
+from mlsysim.fmt import check, fmt, fmt_int, fmt_word
 
-::: {#fig-power-differentials fig-env="figure" fig-pos="htb" fig-cap="**Power Consumption Differentials**: Measured power spans about eight orders of magnitude across MLPerf divisions, from milliwatts for TinyML submissions through watts at the edge to kilowatts in data center inference and hundreds of kilowatts for training systems. Each pair marks the lowest and highest power among official MLPerf Power submissions in that division, after @tschand2025." fig-alt="Dumbbell chart on a logarithmic watts axis: Tiny 5.6 mW to 167 mW, Edge 3.9 W to 1.1 kW, Data center 267 W to 6.3 kW, Training 5.5 kW to 498 kW."}
+class PowerRanges:
+    """Compare power envelopes across deployment tiers."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rows = book_style.load_series("vol1/12_benchmarking/data/mlperf_power_differentials.csv").entries
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    divisions = [str(r["system_type"]) for r in rows]
+    minimum = [float(r["min_power_w"]) for r in rows]
+    maximum = [float(r["max_power_w"]) for r in rows]
+    orders = round(math.log10(max(maximum) / min(minimum)))
+    tiny_low_mw, tiny_high_mw = minimum[0] * 1000, maximum[0] * 1000
+    edge_high_kw = maximum[1] / 1000
+    datacenter_high_kw = maximum[2] / 1000
+    training_low_kw, training_high_kw = minimum[3] / 1000, maximum[3] / 1000
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(divisions == ["Tiny", "Edge", "Data center", "Training"], "Power ranges must follow the caption order.")
+    check(min(minimum) == minimum[0] and max(maximum) == maximum[-1], "Tiny and training must bracket the range.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    orders_word_str = fmt_word(orders)
+    tiny_low_str = fmt(tiny_low_mw, precision=1)
+    tiny_high_str = fmt_int(tiny_high_mw)
+    edge_low_str = fmt(minimum[1], precision=1)
+    edge_high_str = fmt(edge_high_kw, precision=1)
+    datacenter_low_str = fmt_int(minimum[2])
+    datacenter_high_str = fmt(datacenter_high_kw, precision=1)
+    training_low_str = fmt(training_low_kw, precision=1)
+    training_high_str = fmt_int(training_high_kw)
+```
+
+Measuring power differs from measuring execution time because power is not a single timestamped interval: instantaneous power (supply voltage times current) fluctuates continuously across microsecond execution phases and drifts over minutes as silicon heats up, increasing temperature-dependent leakage current. ML deployments also span a wide physical range. The dumbbell plot in @fig-power-differentials isolates this disparity on a logarithmic power scale. It plots minimum (blue) and maximum (red) envelopes across four deployment tiers: TinyML systems (`{python} PowerRanges.tiny_low_str` mW to `{python} PowerRanges.tiny_high_str` mW), edge hardware (`{python} PowerRanges.edge_low_str` W to `{python} PowerRanges.edge_high_str` kW), data center inference nodes (`{python} PowerRanges.datacenter_low_str` W to `{python} PowerRanges.datacenter_high_str` kW), and large-scale training clusters (`{python} PowerRanges.training_low_str` kW to `{python} PowerRanges.training_high_str` kW). Spanning about `{python} PowerRanges.orders_word_str` orders of magnitude from the TinyML floor to the training-cluster ceiling, this spectrum explains why no single efficiency metric serves all deployment contexts. A figure of merit optimized for multi-rack data center throughput becomes meaningless for a battery-powered keyword spotter governed by milliwatt budgets.
+
+::: {#fig-power-differentials fig-env="figure" fig-pos="htb" fig-cap="**Power Consumption Differentials**: Measured power spans about `{python} PowerRanges.orders_word_str` orders of magnitude across MLPerf divisions, from milliwatts for TinyML submissions through watts at the edge to kilowatts in data center inference and hundreds of kilowatts for training systems. Each pair marks the lowest and highest power among official MLPerf Power submissions in that division, after @tschand2025." fig-alt="Dumbbell chart on a logarithmic watts axis: Tiny `{python} PowerRanges.tiny_low_str` mW to `{python} PowerRanges.tiny_high_str` mW, Edge `{python} PowerRanges.edge_low_str` W to `{python} PowerRanges.edge_high_str` kW, Data center `{python} PowerRanges.datacenter_low_str` W to `{python} PowerRanges.datacenter_high_str` kW, Training `{python} PowerRanges.training_low_str` kW to `{python} PowerRanges.training_high_str` kW."}
 
 ```{python}
 #| echo: false
@@ -3324,10 +3379,9 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.15))
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 # Minimum and maximum measured power per MLPerf division in watts, loaded from
 # the verified chapter dataset (Tschand et al. 2025, Fig. 2).
-_power_rows = book_style.load_series("vol1/12_benchmarking/data/mlperf_power_differentials.csv").entries
-system_types = [str(r["system_type"]) for r in _power_rows]
-min_power = [float(r["min_power_w"]) for r in _power_rows]
-max_power = [float(r["max_power_w"]) for r in _power_rows]
+system_types = PowerRanges.divisions
+min_power = PowerRanges.minimum
+max_power = PowerRanges.maximum
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 for i, (minp, maxp) in enumerate(zip(min_power, max_power)):
@@ -3756,9 +3810,7 @@ Standardizing the boundary prevents misleading comparisons across architectural 
 # │
 # │ Goal:    Verify normalized Offline energy-efficiency endpoints from the
 # │          logarithmic [1x, 5x] axis of mlperf_power_datacenter.png.
-# │ Show:    Mature vision workloads (ResNet 3.02x, RetinaNet 3.00x) vs.
-# │          BERT-99.0 (1.68x), GPTJ-99.0 (1.66x), DLRM-v2-99.0 (1.48x),
-# │          Llama2-70b-99.9 (1.30x), and RNN-T (1.20x).
+# │ Show:    Efficiency gains across vision, language, speech, and recommendation workloads.
 # │ How:     Load vol1/12_benchmarking/data/mlperf_power_datacenter.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
@@ -3801,12 +3853,7 @@ class MlperfPowerTrends:
     )
     check({p for p in _labels if p[0] in ("v1.0", "v4.1")} == {("v1.0", "04/21"), ("v4.1", "08/24")}, "Prose: April 2021 to August 2024")
     check("v1.0-v4.1" in _locator, "Prose: MLPerf Inference v1.0 to v4.1")
-    check(round(_ends["ResNet"], 2) == 3.02, "Prose: about 3.02")
-    check(round(_ends["BERT-99.0"], 1) == 1.7, "Prose: BERT-99.0 and GPTJ-99.0 reach about 1.7")
-    check(round(_ends["GPTJ-99.0"], 1) == 1.7, "Prose: BERT-99.0 and GPTJ-99.0 reach about 1.7")
-    check(round(_ends["DLRM-v2-99.0"], 1) == 1.5, "Prose: DLRM-v2-99.0 reaches about 1.5")
-    check(round(_ends["Llama2-70b-99.9"], 1) == 1.3, "Prose: Llama2-70b-99.9 reaches about 1.3")
-    check(round(_ends["RNN-T"], 1) == 1.2, "Prose: RNN-T reaches about 1.2")
+    check(round(bert_end, 1) == round(gptj_end, 1), "BERT and GPT-J share a rounded efficiency gain.")
     check(_span["RNN-T"] == ("v1.0", "v4.0"), "Prose: through v4.0")
     check(all(1 <= r["normalized_efficiency"] <= 5 for r in _rows), "Prose: from 1x to 5x")
     check(resnet_end > resnet_v40, "Prose: ResNet rises from v4.0 to v4.1")
@@ -3816,6 +3863,12 @@ class MlperfPowerTrends:
     check([r["version"] for r in _series["Llama2-70b-99.9"]] == ["v4.0", "v4.1"], "Prose: initial two rounds from v4.0 to v4.1")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    resnet_end_str = fmt(resnet_end, precision=2)
+    retinanet_end_str = MarkdownStr(f"{retinanet_end:.1f}")
+    bert_gptj_end_str = fmt(gptj_end, precision=1)
+    dlrm_end_str = fmt(dlrm_end, precision=1)
+    llama_end_str = fmt(llama_end, precision=1)
+    rnnt_end_str = fmt(rnnt_end, precision=1)
     resnet_v40_mult_str = fmt_multiple(resnet_v40, precision=1, commas=False)
     resnet_end_mult_str = fmt_multiple(resnet_end, precision=2, commas=False)
     retinanet_end_mult_str = fmt_multiple(retinanet_end, precision=0, commas=False)
@@ -3828,7 +3881,7 @@ class MlperfPowerTrends:
 
 Over successive benchmark submission rounds from 2021 to 2024, standardized measurements capture how architectural improvements, compiler optimizations, and lower-precision arithmetic translate into production efficiency gains. Tracking normalized Offline energy efficiency (samples per joule) across eight submission cycles from v1.0 to v4.1, @fig-power-trends contrasts cumulative gains across mature vision benchmarks and newer generative and recommendation workloads.
 
-::: {#fig-power-trends fig-env="figure" fig-pos="htb" fig-cap="**Data-Center Energy Efficiency Gains**: Normalized data-center Offline energy efficiency (samples per joule on a logarithmic $1\times$ to $5\times$ vertical axis) across MLPerf Inference v1.0 to v4.1 [@tschand2025]. Each series is indexed to $1\times$ at its own debut round, so compare relative improvement within a workload rather than absolute efficiency across workloads: mature vision benchmarks accumulate the largest multiples over longer histories (ResNet reaching about `{python} MlperfPowerTrends.resnet_end_mult_str` and RetinaNet reaching `{python} MlperfPowerTrends.retinanet_end_mult_str` by v4.1), whereas newer generative and recommendation entries start in v3.1 or v4.0 and show smaller cumulative multiples over fewer rounds (GPT-J reaching about `{python} MlperfPowerTrends.gptj_end_mult_str` and Llama 2 70B about `{python} MlperfPowerTrends.llama_end_mult_str`)." fig-alt="Logarithmic line chart from 1x to 5x showing normalized data-center energy efficiency in samples per joule across MLPerf Inference versions v1.0 to v4.1 from April 2021 to August 2024. ResNet rises to about 3.02 times its v1.0 baseline and RetinaNet rises to 3.0 times its v2.1 baseline; BERT-99.0 and GPTJ-99.0 reach about 1.7 times, DLRM-v2-99.0 reaches about 1.5 times, Llama2-70b-99.9 reaches about 1.3 times from v4.0 to v4.1, and RNN-T reaches about 1.2 times through v4.0."}
+::: {#fig-power-trends fig-env="figure" fig-pos="htb" fig-cap="**Data-Center Energy Efficiency Gains**: Normalized data-center Offline energy efficiency (samples per joule on a logarithmic $1\times$ to $5\times$ vertical axis) across MLPerf Inference v1.0 to v4.1 [@tschand2025]. Each series is indexed to $1\times$ at its own debut round, so compare relative improvement within a workload rather than absolute efficiency across workloads: mature vision benchmarks accumulate the largest multiples over longer histories (ResNet reaching about `{python} MlperfPowerTrends.resnet_end_mult_str` and RetinaNet reaching `{python} MlperfPowerTrends.retinanet_end_mult_str` by v4.1), whereas newer generative and recommendation entries start in v3.1 or v4.0 and show smaller cumulative multiples over fewer rounds (GPT-J reaching about `{python} MlperfPowerTrends.gptj_end_mult_str` and Llama 2 70B about `{python} MlperfPowerTrends.llama_end_mult_str`)." fig-alt="Logarithmic line chart from 1x to 5x showing normalized data-center energy efficiency in samples per joule across MLPerf Inference versions v1.0 to v4.1 from April 2021 to August 2024. ResNet rises to about `{python} MlperfPowerTrends.resnet_end_str` times its v1.0 baseline and RetinaNet rises to `{python} MlperfPowerTrends.retinanet_end_str` times its v2.1 baseline; BERT-99.0 and GPTJ-99.0 reach about `{python} MlperfPowerTrends.bert_gptj_end_str` times, DLRM-v2-99.0 reaches about `{python} MlperfPowerTrends.dlrm_end_str` times, Llama2-70b-99.9 reaches about `{python} MlperfPowerTrends.llama_end_str` times from v4.0 to v4.1, and RNN-T reaches about `{python} MlperfPowerTrends.rnnt_end_str` times through v4.0."}
 
 ![](images/png/mlperf_power_datacenter.png){width="88%"}
 
@@ -3952,7 +4005,7 @@ class McNemarThreshold:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(error_gap == 10, f"Expected a 10-error gap, got {error_gap}")
-    check(max_discordant == 26, f"Expected a 26-image disagreement threshold, got {max_discordant}")
+    check(max_discordant == 26, f"benchmarking_confidence_detectability.svg draws 26-image disagreement threshold, got {max_discordant}")
     check(error_gap < max_discordant, "The minimum possible disagreement count must fall below the threshold.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3965,7 +4018,7 @@ class McNemarThreshold:
 ```
 
 ::: {.column-margin}
-![](images/svg/benchmarking_confidence_detectability.svg){width="100%" fig-alt="With 10 extra errors, the uncorrected McNemar approximation places 10 through 26 disagreements in the shaded regression region. Larger counts are labeled unresolved."}
+![](images/svg/benchmarking_confidence_detectability.svg){width="100%" fig-alt="With 10 extra errors, the uncorrected McNemar approximation places 10 through `{python} McNemarThreshold.max_discordant_str` disagreements in the shaded regression region. Larger counts are labeled unresolved."}
 
 *With `{python} McNemarThreshold.error_gap_str` extra errors, the uncorrected McNemar approximation detects the drop at up to `{python} McNemarThreshold.max_discordant_str` disagreements.*
 :::
@@ -4082,9 +4135,7 @@ The hardware lottery is how the bitter lesson shows up on a leaderboard. General
 # │
 # │ Goal:    Verify Pixel 4 latency and accuracy operating points from the
 # │          chapter CSV and confirm MobileNet V3 Large is absent on EdgeTPU.
-# │ Show:    MobileNet V3 Large latency shift at ~75 percent accuracy (20.3 ms
-# │          on CPU float vs. 4.5 ms on DSP) and Multi-MAX (~75 percent at
-# │          2.2 ms on EdgeTPU and 3.4 ms on DSP).
+# │ Show:    MobileNet V3 Large and Multi-MAX latency at comparable accuracy.
 # │ How:     Load vol1/12_benchmarking/data/ai_benchmark_hw_lottery.csv.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import viz
@@ -4579,28 +4630,31 @@ class FallaciesPitfallsSetup:
     throughput_loss_pct = round((1 - low_throughput_qps / high_throughput_qps) * 100)
     throughput_degradation_pct = round((1 - production_throughput_high_qps / isolated_throughput_qps) * 100)
 
+    subject_tens, subject_units = divmod(mmlu_subjects, 10)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 < downtime_budget < service_window, "The downtime budget must be a fraction of the service window.")
     check(accuracy_drop_pct == 10, f"Accuracy drop should be 10%, got {accuracy_drop_pct}")
     check(latency_multiplier == 10, f"Latency multiplier should be 10x, got {latency_multiplier}")
-    check(round(power_ratio, 1) == 2.3, f"Power ratio should be ~2.3, got {power_ratio:.2f}")
+    check(power_ratio > 1, "The faster configuration draws more power.")
     check(throughput_loss_pct == 17, f"Throughput loss should be 17%, got {throughput_loss_pct}")
     check(throughput_degradation_pct == 38, f"Throughput degradation should be 38%, got {throughput_degradation_pct}")
     check(math.isclose(imagenet_error_2015_pct, 3.57, rel_tol=1e-9), "Prose: 3.57 percent ensemble error")
-    check(round(imagenet_error_2010_pct, 1) == 28.2, "Prose: 28.2 percent")
     check(math.isclose(camelyon17_id_pct, 93.2, rel_tol=1e-9), "Prose: 93.2 percent in-distribution average accuracy")
     check(math.isclose(camelyon17_ood_pct, 70.3, rel_tol=1e-9), "Prose: 70.3 percent out-of-distribution average accuracy")
     check(model_inference_high_ms < e2e_latency_low_ms, "Prose: expand the total response time")
     check(round(production_p99_high_ms) == 200, "Prose: 150 to 200 ms range")
-    check(round(production_p99_high_ms / benchmark_latency_mean_ms, 1) == 13.3, "Prose: 10–13.3×")
+    check(round(production_p99_high_ms / benchmark_latency_mean_ms, 1) == 13.3, "benchmarking_tail_latency_gap.svg draws 10–13.3×")
     check(round(benchmark_latency_mean_ms) == 15, "Prose: 15 ms benchmark mean")
     check(round(production_p99_low_ms) == 150, "Prose: 150 to 200 ms range")
     check(post_quant_latency_ms < pre_quant_latency_ms, "Prose: reduces inference latency")
     check(rec_p99_latency_ms >= slo_p99_requirement_ms, "Prose: fails service-level objectives requiring p99")
     check(imagenet_error_2015_pct < imagenet_error_2010_pct, "Prose: ImageNet top-5 classification error decreased")
     check(28 <= service_window.to(day).magnitude <= 31, "Prose: month, a time-based availability target")
+    check(2 <= subject_tens <= 9 and subject_units > 0, "The subject count needs a hyphenated number.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tens_words = ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+    subject_count_word_str = MarkdownStr(f"{tens_words[subject_tens - 2]}-{fmt_word(subject_units)}")
     benchmark_accuracy_pct_str = fmt_percent(round(benchmark_accuracy_pct) / 100, precision=0, commas=False, style='prose')
     production_accuracy_range_str = fmt_percent_range(
         round(production_accuracy_low_pct) / 100, round(production_accuracy_high_pct) / 100, precision=0, commas=False, style="prose"
@@ -4624,7 +4678,6 @@ class FallaciesPitfallsSetup:
     throughput_loss_pct_str = fmt_percent(round(throughput_loss_pct) / 100, precision=0, commas=False, style='prose')
     camelyon17_id_pct_str = fmt_percent(camelyon17_id_pct / 100, precision=1, commas=False, style="prose")
     camelyon17_ood_pct_str = fmt_percent(camelyon17_ood_pct / 100, precision=1, commas=False, style="prose")
-    imagenet_error_2010_pct_str = fmt_percent(imagenet_error_2010_pct / 100, precision=1, commas=False, style='prose')
     imagenet_error_2015_pct_str = fmt_percent(imagenet_error_2015_pct / 100, precision=2, commas=False, style='prose')
     edge_memory_constraint_mult_str = fmt_multiple(edge_memory_constraint_x, precision=0, commas=False)
     edge_power_constraint_mult_str = fmt_multiple(edge_power_constraint_x, precision=0, commas=False)
@@ -4875,16 +4928,16 @@ The compression evaluation framework applies cleanly when the task has a stable 
 
 The metric taxonomy in @tbl-llm-benchmark-failure-taxonomy organizes evaluation around those failure modes rather than leaderboard rankings. Its rows use Massive Multitask Language Understanding (MMLU)\index{MMLU!multitask language understanding},[^fn-mmlu-knowledge-benchmark] HELM (Holistic Evaluation of Language Models),[^fn-helm-holistic-evaluation] and perplexity\index{Perplexity!language model prediction measure}[^fn-perplexity-language-metric] as examples of scores that answer distinct deployment questions. The responsiveness row is measured as time to first token and time per output token, defined with the other inference metrics in @sec-benchmarking-token-latency-ttft-tpot-4e1a.
 
-| **Deployment failure to rule out**       | **Metric or benchmark family**                                 | **What the score reveals**                                                                                                                       | **What the score cannot prove**                                                                                                                        |
-|:-----------------------------------------|:---------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **The model recognizes facts poorly**    | MMLU (Massive Multitask Language Understanding)                | Broad factual and disciplinary knowledge across fifty-seven subjects, with scores interpretable against chance-level multiple-choice performance | Whether the model can generate grounded open-ended answers rather than choose among multiple-choice options                                            |
-| **The model is capable but unsafe**      | HELM (Holistic Evaluation of Language Models)                  | Accuracy alongside calibration, robustness, fairness, bias, toxicity, and efficiency                                                             | Whether one aggregate score captures the deployment risk; a model can be strong on accuracy and weak on calibration, safety, cost, or prompt stability |
-| **The model predicts its corpus poorly** | Perplexity                                                     | Held-out next-token prediction on the same corpus; a perplexity of 10 means the model is "10-way confused" on average                            | Whether generated answers are helpful, safe, or grounded outside that corpus                                                                           |
-| **The model feels slow in use**          | First-token latency, inter-token latency, and token throughput | Prompt-processing delay before generation starts and decode speed after generation begins                                                        | Whether a single throughput number hides poor interactive responsiveness, especially when batching improves throughput but worsens first-token latency |
+| **Deployment failure to rule out**       | **Metric or benchmark family**                                 | **What the score reveals**                                                                                                                                                                    | **What the score cannot prove**                                                                                                                        |
+|:-----------------------------------------|:---------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **The model recognizes facts poorly**    | MMLU (Massive Multitask Language Understanding)                | Broad factual and disciplinary knowledge across `{python} FallaciesPitfallsSetup.subject_count_word_str` subjects, with scores interpretable against chance-level multiple-choice performance | Whether the model can generate grounded open-ended answers rather than choose among multiple-choice options                                            |
+| **The model is capable but unsafe**      | HELM (Holistic Evaluation of Language Models)                  | Accuracy alongside calibration, robustness, fairness, bias, toxicity, and efficiency                                                                                                          | Whether one aggregate score captures the deployment risk; a model can be strong on accuracy and weak on calibration, safety, cost, or prompt stability |
+| **The model predicts its corpus poorly** | Perplexity                                                     | Held-out next-token prediction on the same corpus; a perplexity of 10 means the model is "10-way confused" on average                                                                         | Whether generated answers are helpful, safe, or grounded outside that corpus                                                                           |
+| **The model feels slow in use**          | First-token latency, inter-token latency, and token throughput | Prompt-processing delay before generation starts and decode speed after generation begins                                                                                                     | Whether a single throughput number hides poor interactive responsiveness, especially when batching improves throughput but worsens first-token latency |
 
 : **Failure-Oriented LLM Benchmark Taxonomy**: LLM metrics are useful when each score is tied to the deployment failure it is meant to rule out. Recognition, holistic behavior, corpus prediction, and responsiveness expose different risks, so no single score establishes production readiness. {#tbl-llm-benchmark-failure-taxonomy tbl-colwidths="[17,22,30,31]"}
 
-[^fn-mmlu-knowledge-benchmark]: **MMLU (massive multitask language understanding)**\index{MMLU!format limitation}: Introduced by @hendrycks2021mmlu with 15,908 multiple-choice questions across fifty-seven subjects. MMLU's benchmarking limitation is its format: multiple-choice recognition is not the same task as open-ended generation, so an MMLU score should not be read as direct evidence that a model can produce grounded free-form answers in production.
+[^fn-mmlu-knowledge-benchmark]: **MMLU (massive multitask language understanding)**\index{MMLU!format limitation}: Introduced by @hendrycks2021mmlu with 15,908 multiple-choice questions across `{python} FallaciesPitfallsSetup.subject_count_word_str` subjects. MMLU's benchmarking limitation is its format: multiple-choice recognition is not the same task as open-ended generation, so an MMLU score should not be read as direct evidence that a model can produce grounded free-form answers in production.
 
 [^fn-helm-holistic-evaluation]: **HELM (holistic evaluation of language models)**\index{HELM!multi-dimensional evaluation}: Stanford's 2022 evaluation framework tested a broad set of models across seven dimensions (accuracy, calibration, robustness, fairness, bias, toxicity, efficiency) [@liang2022helm]. HELM's contribution is methodological: by evaluating models that score similarly on accuracy but diverge on calibration or toxicity, it demonstrates that single-metric leaderboards systematically hide failure modes that matter for production deployment.
 
@@ -5259,7 +5312,7 @@ The apparent clarity of isolated benchmark numbers\index{Benchmarking!fallacy of
 ```{=latex}
 \vspace*{-29mm}
 ```
-![](images/svg/benchmarking_tail_latency_gap.svg){width="100%" fig-alt="Two slate bars on a linear latency scale: a production p99 bar whose lighter end marks the 150 to 200 ms range, and a short 15 ms benchmark mean bar, joined by a dimension arrow labeled 10–13.3×."}
+![](images/svg/benchmarking_tail_latency_gap.svg){width="100%" fig-alt="Two slate bars on a linear latency scale: a production p99 bar whose lighter end marks the 150 to 200 ms range, and a short 15 ms benchmark mean bar, joined by a dimension arrow labeled `{python} FallaciesPitfallsSetup.latency_degradation_range_mult_str`."}
 
 *In this scenario, the model-only mean understates the production tail by an order of magnitude.*
 :::
@@ -5284,7 +5337,7 @@ A single-number claim\index{Single-metric evaluation!fallacy} appears deceptivel
 
 **Pitfall**: *Using outdated benchmarks that no longer reflect deployment challenges and requirements.*
 
-Benchmarks have inertia\index{Benchmark saturation!outdated benchmarks pitfall}, so teams continue reporting on established suites long after the results cease to provide useful discrimination. This saturation occurs when multiple approaches achieve near-identical performance and eliminate useful comparison. For example, ImageNet top-5 classification error decreased from `{python} FallaciesPitfallsSetup.imagenet_error_2010_pct_str` in 2010 [@russakovsky2015] to `{python} FallaciesPitfallsSetup.imagenet_error_2015_pct_str` by 2015 [@he2016], sharply compressing the headroom measured by that metric. As gaps narrow, the statistical confidence intervals discussed in @sec-benchmarking-statistical-methodological-issues-7aa5 and the result's deployment relevance matter more than leaderboard rank. Changing deployment contexts compound the problem because benchmarks designed for server hardware become misleading for edge devices with `{python} FallaciesPitfallsSetup.edge_memory_constraint_mult_str` less memory and `{python} FallaciesPitfallsSetup.edge_power_constraint_mult_str` lower power budgets. Effective benchmarking therefore requires retiring saturated benchmarks and developing evaluation frameworks that match target deployment realities.
+Benchmarks have inertia\index{Benchmark saturation!outdated benchmarks pitfall}, so teams continue reporting on established suites long after the results cease to provide useful discrimination. This saturation occurs when multiple approaches achieve near-identical performance and eliminate useful comparison. For example, ImageNet top-5 classification error decreased from `{python} ImagenetGpuTrend.err_2010_pct_str` in 2010 [@russakovsky2015] to `{python} FallaciesPitfallsSetup.imagenet_error_2015_pct_str` by 2015 [@he2016], sharply compressing the headroom measured by that metric. As gaps narrow, the statistical confidence intervals discussed in @sec-benchmarking-statistical-methodological-issues-7aa5 and the result's deployment relevance matter more than leaderboard rank. Changing deployment contexts compound the problem because benchmarks designed for server hardware become misleading for edge devices with `{python} FallaciesPitfallsSetup.edge_memory_constraint_mult_str` less memory and `{python} FallaciesPitfallsSetup.edge_power_constraint_mult_str` lower power budgets. Effective benchmarking therefore requires retiring saturated benchmarks and developing evaluation frameworks that match target deployment realities.
 
 :::
 
@@ -5335,6 +5388,101 @@ Part III (*Optimization and Acceleration*) closes with benchmark evidence gather
 :::
 
 <!-- This is here to make sure that quizzes are inserted properly before a part begins. -->
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BENCHMARKING QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: End-of-chapter questions and worked answers.
+# │ Goal:    Use the chapter scenarios in the quiz calculations.
+# │ Show:    Numeric operands and results for the worked answers.
+# │ How:     Convert units and compare timing, power, and throughput.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.quizzes import emit_quiz
+from mlsysim.fmt import check, fmt, fmt_int
+
+class BenchmarkingQuiz:
+    """Use the chapter scenarios in the quiz calculations."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    training = ResNet50H100Sustained
+    pipeline = AmdahlBenchmarkCalc
+    scaling = ScalingEfficiencyCalc
+    board = MobileNetLighthouseSetup._board
+    spotter = KwsDutyCycle
+    comparison = FallaciesPitfallsSetup
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mfu_percent = training.mfu * 100
+    achieved = training.achieved.to("TFLOP/s").magnitude
+    peak = training.peak.to("TFLOP/s").magnitude
+    measured = training.measured_rate.to("count/s").magnitude
+    host_ms = board.host_int8_latency.to("ms").magnitude
+    accelerator_ms = board.accelerator_latency.to("ms").magnitude
+    unmatched_speedup = (board.host_fp32_latency / board.accelerator_latency).to("").magnitude
+    active_mw = spotter.active_power.to("mW").magnitude
+    idle_mw = spotter.idle_power.to("mW").magnitude
+    idle_fraction = 1 - spotter.duty
+    active_contribution = spotter.duty * active_mw
+    idle_contribution = idle_fraction * idle_mw
+    half_width = VerificationGapCalc.half_width_small * 100
+    lower_bound = VerificationGapCalc.lower_small * 100
+    low_w = comparison.low_power.to("W").magnitude
+    high_w = comparison.high_power.to("W").magnitude
+    low_efficiency = comparison.low_throughput_qps / low_w
+    high_efficiency = comparison.high_throughput_qps / high_w
+    throughput_gain = (comparison.high_throughput_qps / comparison.low_throughput_qps - 1) * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(low_efficiency > high_efficiency and throughput_gain > 0, "The slower configuration must serve more queries per watt.")
+    check(unmatched_speedup > board.isolated_speedup, "Using FP32 as the baseline must overstate acceleration.")
+    check(pipeline.amdahl_ceiling > pipeline.bench_e2e_improvement, "Finite acceleration must fall short of the ceiling.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    achieved_str = fmt_int(achieved)
+    peak_str = fmt_int(peak)
+    measured_str = fmt_int(measured)
+    mfu_percent_str = fmt(mfu_percent, precision=1)
+    mfu_str = fmt(training.mfu, precision=3)
+    gap_str = MarkdownStr(f"{ResNet50RooflineCheck.gap:.1f}")
+    pipeline_total_str = fmt_int(pipeline.bench_total_ms)
+    preprocess_str = fmt_int(pipeline.bench_preprocess_ms)
+    inference_str = fmt_int(pipeline.bench_inference_ms)
+    inference_speedup_str = fmt_int(pipeline.bench_inf_speedup)
+    optimized_total_str = fmt_int(pipeline.bench_opt_total_ms)
+    pipeline_speedup_str = fmt(pipeline.bench_e2e_improvement, precision=1)
+    ceiling_str = fmt(pipeline.amdahl_ceiling, precision=2)
+    base_devices_str = fmt_int(scaling._scaling.base_devices)
+    scaled_hours_str = fmt_int(scaling.tn_hours)
+    efficiency_percent_str = fmt_int(scaling.efficiency_pct)
+    efficiency_str = fmt(scaling._scaling.efficiency, precision=2)
+    host_ms_str = fmt_int(host_ms)
+    accelerator_ms_str = fmt_int(accelerator_ms)
+    isolated_speedup_str = fmt(board.isolated_speedup, precision=1)
+    unmatched_speedup_str = fmt_int(unmatched_speedup)
+    quantization_str = fmt(board.int8_speedup, precision=1)
+    duty_str = fmt(spotter.duty, precision=4)
+    idle_fraction_str = fmt(idle_fraction, precision=4)
+    active_mw_str = fmt_int(active_mw)
+    idle_mw_str = fmt_int(idle_mw)
+    average_mw_value_str = fmt(spotter.p_avg.magnitude, precision=1)
+    active_contribution_str = fmt(active_contribution, precision=1)
+    idle_contribution_str = fmt(idle_contribution, precision=1)
+    half_width_str = fmt(half_width, precision=1)
+    lower_bound_str = fmt(lower_bound, precision=1)
+    low_qps_str = fmt_int(comparison.low_throughput_qps, commas=False)
+    high_qps_str = fmt_int(comparison.high_throughput_qps, commas=False)
+    low_w_value_str = fmt(low_w, precision=1)
+    high_w_value_str = fmt(high_w, precision=1)
+    low_efficiency_str = fmt_int(low_efficiency)
+    high_efficiency_str = fmt_int(high_efficiency)
+    throughput_gain_str = fmt_int(throughput_gain)
+    power_ratio_str = fmt(comparison.power_ratio, precision=1)
+
+emit_quiz("vol1/12_benchmarking/benchmarking_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

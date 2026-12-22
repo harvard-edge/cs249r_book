@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 
 from mlsysim import Systems, hour
+from mlsysim.fmt import fmt_word
 from mlsysim.engine.scenarios import Scenarios
 
 
@@ -24,6 +25,9 @@ def numbers() -> dict:
     cas = Scenarios.FullSystemFailures10K
     r = cas.result
     gpus = cas.n_devices
+    thousands, remainder = divmod(gpus, 1000)
+    assert remainder == 0, "Fleet size must be a whole number of thousands"
+    n["fleetwords"] = f"{fmt_word(thousands)} thousand"
     per_node = cas.devices_per_node
     mttf = {k: v.to("hour").magnitude for k, v in cas.component_mttf.items()}
     assert r.component_rates["power"] == 0          # 4+2 redundant supplies: no series term

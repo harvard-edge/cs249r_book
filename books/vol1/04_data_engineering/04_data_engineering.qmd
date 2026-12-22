@@ -819,24 +819,30 @@ class FalsePositiveTarget:
     tolerance_per_month = budget.budget
 
     days_month = budget.horizon.to(day).magnitude
-    margin_rejection = 0.99999  # illustrative per-window rejection in the margin note (scenario assumption)
+    margin_rejection = budget.rejection_levels[2]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    low_rejection = budget.rejection_levels[0]
+    low_rejection_false_wakes = budget.windows * (1 - low_rejection)
     windows_per_month = budget.windows
     target_fpr = budget.target_false_positive_rate
     rejection_pct = budget.rejection_needed * 100
     margin_false_wakes = windows_per_month * (1 - margin_rejection)  # expected false wakes per month
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((low_rejection, margin_rejection) == (0.999, 0.99999), "vol1_data_engineering_margin_001.svg draws 99.9 and 99.999 percent rejection.")
     check(abs(target_fpr * windows_per_month - tolerance_per_month) < 1e-12, "The FPR ceiling must exhaust the monthly budget.")
     check(abs(budget.rejection_needed + target_fpr - 1) < 1e-12, "Rejection and false positive rates must sum to one.")
-    check(round(margin_false_wakes) == 26, f"Margin note says 26 false wakes a month, got {margin_false_wakes:.1f}.")
-    check(tolerance_per_month == 1, "Prose: one expected false wake per month")
-    check(round(windows_per_month * (1 - 0.999)) == 2592, "Prose: 2592 false wakes at 99.9 percent")
+    check(round(margin_false_wakes) == 26, "vol1_data_engineering_margin_001.svg draws 26 false wakes.")
+    check(tolerance_per_month == 1, "vol1_data_engineering_margin_001.svg draws a limit of one wake per month.")
+    check(round(low_rejection_false_wakes) == 2592, "vol1_data_engineering_margin_001.svg draws 2,592 false wakes.")
     check(window_sec == 1, "Prose: one-second windows")
     check(duty_cycle_hours == 24, "Prose: around the clock")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    low_rejection_false_wakes_str = fmt_int(round(low_rejection_false_wakes))
+    low_rejection_pct_str = fmt_percent(low_rejection, precision=1, style="prose")
+    budget_str = fmt_int(tolerance_per_month, commas=False)
     hr_duty_str = fmt_time(duty_cycle_hours, "hour", precision=0, commas=False, style="word", per="day")
     day_str = fmt_time(days_month, "day", precision=0, commas=False, style="word")
     windows_per_month_str = fmt_rate(windows_per_month, "windows/month", precision=0)
@@ -867,7 +873,7 @@ class FalsePositiveTarget:
 :::
 
 ::: {.column-margin}
-![](images/svg/vol1_data_engineering_margin_001.svg){width="100%" fig-alt="Two red horizontal bars on a log scale show expected monthly false wakes: 2,592 at 99.9 percent per-window rejection and 26 at 99.999 percent; a red dashed limit line marks 1 wake per month, and both bars extend past it."}
+![](images/svg/vol1_data_engineering_margin_001.svg){width="100%" fig-alt="Two red horizontal bars on a log scale show expected monthly false wakes: `{python} FalsePositiveTarget.low_rejection_false_wakes_str` at `{python} FalsePositiveTarget.low_rejection_pct_str` per-window rejection and `{python} FalsePositiveTarget.margin_false_wakes_str` at `{python} FalsePositiveTarget.margin_rejection_pct_str`; a red dashed limit line marks `{python} FalsePositiveTarget.budget_str` wake per month, and both bars extend past it."}
 
 *Even `{python} FalsePositiveTarget.margin_rejection_pct_str` per-window rejection multiplies into `{python} FalsePositiveTarget.margin_false_wakes_str` false wakes a month.*
 :::
@@ -934,6 +940,7 @@ class MfccFrameSamples:
 # └─────────────────────────────────────────────────────────────────────────────
 from fractions import Fraction
 from mlsysim.fmt import (
+    MarkdownStr,
     fmt_count,
     fmt_frequency,
     fmt_int,
@@ -982,12 +989,11 @@ class KWSDesignSpaceTradeoffs:
     check(buffer_share == Fraction(13, 40), "MFCC buffer share must be 13/40")
     check(approximate_share == Fraction(1, 3), "The nearest simple fraction must be one third")
     check(sampling_ratio == 2, f"KWS sampling ratio drifted: {sampling_ratio}.")
-    check(3.0 <= mfcc_ratio <= 3.1, f"KWS MFCC ratio drifted: {mfcc_ratio:.2f}.")
-    check(data_volume_ratio == 10, f"KWS data-volume ratio drifted: {data_volume_ratio}.")
+    check(3.0 <= mfcc_ratio <= 3.1, "The higher coefficient count roughly triples the MFCC cost.")
+    check(data_volume_ratio == 10, "The quiz describes a tenfold labeling cost.")
     check(local_latency_ms < cloud_latency_ms, "Local KWS inference should remain lower-latency than cloud inference.")
     check(cloud_query_cost_usd > local_query_cost_usd, "Cloud query cost should exceed local query cost.")
     check((mfcc.baseline, mfcc.alternative) == (13, 40), "Prose: 13 to 40 MFCCs")
-    check((examples.baseline, examples.alternative) == (1e6, 1e7), "Prose: 1M to 10M examples")
     check(synthetic_cost_savings_mult > 1, "Prose: synthetic examples cheaper")
     check(0 < sampling_accuracy_gain[0] <= sampling_accuracy_gain[1], "Prose: positive ordered sampling accuracy gain")
     check(0 < mfcc_accuracy_gain[0] <= mfcc_accuracy_gain[1], "Prose: positive ordered mfcc accuracy gain")
@@ -1659,8 +1665,8 @@ Raw volume cannot substitute for checking what the examples mean, because an unc
 # │
 # │ Goal: Set reported pre-training corpus growth against the estimated stock
 # │       of public human-generated text.
-# │ Show: ~2.9× per year growth from GPT-3 (300 billion tokens) to Qwen3
-# │       (36 trillion); fixed 2024 modeled stock; fit reaches its median late this decade.
+# │ Show: Corpus growth from GPT-3 to Qwen3 and where the fit crosses
+# │       the median estimate of public text stock.
 # │ How: Least-squares fit of log10(tokens) on release date over
 # │      data/pretraining_tokens.csv; fixed 2024 stock from data/public_text_stock.csv.
 # │
@@ -1682,6 +1688,8 @@ class TrainingDataSupply:
     """Pre-training corpus growth versus the estimated stock of public text."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    landmarks = viz.load_series("vol1/04_data_engineering/data/dataset_size_landmarks.csv").entries
+    qwen_tokens = next(r["count"] for r in landmarks if r["model"] == "Qwen3" and r["unit"] == "tokens" and int(r["year"]) == 2025)
     release_year = Models.Language.GPT3.release_year
     corpora = viz.load_series("vol1/04_data_engineering/data/pretraining_tokens.csv").entries
     stock = {r["bound"]: r["tokens"] for r in viz.load_series("vol1/04_data_engineering/data/public_text_stock.csv").entries}
@@ -1692,27 +1700,29 @@ class TrainingDataSupply:
     median_crossing_year = (math.log10(stock["median"]) - fit_intercept) / fit_slope
     low_crossing_year = (math.log10(stock["low"]) - fit_intercept) / fit_slope
     high_crossing_year = (math.log10(stock["high"]) - fit_intercept) / fit_slope
-    first = min(corpora, key=lambda r: r["date"])  # earliest release in the series
-    last = max(corpora, key=lambda r: r["tokens"])  # largest reported corpus
+    gpt3 = next(r for r in corpora if r["model"] == "GPT-3")
+    qwen3 = next(r for r in corpora if r["model"] == "Qwen3")
     gopher = next(r for r in corpora if r["model"] == "Gopher")
     gopher_spec = Models.Language.Gopher_280B
     stock_method = viz.load_series("vol1/04_data_engineering/data/public_text_stock.csv").provenance["method"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(release_year == int(_decimal_year(first["date"])), "Prose: GPT-3 release year matches the corpus date")
+    check(gpt3["tokens"] == gopher["tokens"], "GPT-3 and Gopher share the same token count.")
+    check(qwen3["tokens"] == qwen_tokens, "Qwen3 token counts agree across both figures.")
+    check(release_year == int(_decimal_year(gpt3["date"])), "Prose: GPT-3 release year matches the corpus date")
     check(2 <= growth_per_year <= 4, f"Expected ~2.9x per year corpus growth, got {growth_per_year:.2f}.")
     check(2026 <= median_crossing_year <= 2030, f"Expected the fit to reach the median stock near 2028, got {median_crossing_year:.1f}.")
-    check(first["model"] == "GPT-3" and last["model"] == "Qwen3", "Prose names GPT-3 and Qwen3 as the endpoints.")
+    check(
+        min(corpora, key=lambda r: r["date"]) == gpt3 and max(corpora, key=lambda r: r["tokens"]) == qwen3,
+        "Prose names GPT-3 and Qwen3 as the endpoints.",
+    )
     check(len(corpora) == 10, "Prose: ten labeled points")
     check((int(min(years)), int(max(years))) == (2020, 2025), "Prose: 2020 to 2025 reporting window")
-    check(int(_decimal_year(first["date"])) == 2020, "Prose: GPT-3 in 2020")
+    check(int(_decimal_year(gpt3["date"])) == 2020, "Prose: GPT-3 in 2020")
     check(int(_decimal_year(gopher["date"])) == gopher_spec.release_year == 2021, "Prose: Gopher in 2021, as in the registry")
     check(gopher["tokens"] == gopher_spec.training_tokens.magnitude, "Gopher corpus row matches the registry's training tokens")
-    check(int(_decimal_year(last["date"])) == 2025, "Prose: Qwen3 in 2025")
-    check(first["tokens"] == Models.Language.GPT3.training_tokens.magnitude, "GPT-3 corpus row matches the registry's training tokens")
-    check(round(first["tokens"] / 1e11) == 3, "Prose: GPT-3 near 300 billion")
-    check(round(gopher["tokens"] / 1e11) == 3, "Prose: Gopher near 300 billion")
-    check(round(last["tokens"] / 1e12) == 36, "Prose: Qwen3 near 36 trillion")
+    check(int(_decimal_year(qwen3["date"])) == 2025, "Prose: Qwen3 in 2025")
+    check(gpt3["tokens"] == Models.Language.GPT3.training_tokens.magnitude, "GPT-3 corpus row matches the registry's training tokens")
     check("2024 median" in stock_method, "Prose: 2024 median estimate")
     check("95 percent" in stock_method, "Prose: 95 percent interval")
     check(stock["low"] < stock["median"] < stock["high"], "Prose: median inside interval")
@@ -1727,15 +1737,15 @@ class TrainingDataSupply:
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     release_year_str = fmt_int(release_year, commas=False)
     growth_mult_str = fmt_multiple(round(growth_per_year, 1), precision=1)
-    first_tokens_str = fmt_tokens(Models.Language.GPT3.training_tokens.magnitude, scale="B", scale_style="word", precision=0)
-    last_tokens_str = fmt_tokens(last["tokens"], scale="T", scale_style="word", precision=0)
+    gpt3_tokens_str = fmt_tokens(gpt3["tokens"], scale="B", scale_style="word", precision=0)
+    qwen3_tokens_str = fmt_tokens(qwen3["tokens"], scale="T", scale_style="word", precision=0)
     stock_median_str = fmt_tokens(stock["median"], scale="T", scale_style="word", precision=0)
     crossing_year_str = fmt_int(round(median_crossing_year), commas=False)
 ```
 
-Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.first_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.last_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
+Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.gpt3_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.qwen3_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
 
-::: {#fig-running-out-of-human-data fig-env="figure" fig-pos="htb" fig-cap="**Training Data Approaching the Stock of Public Text**: Reported pre-training tokens for landmark language models from 2020 to 2025 on a logarithmic axis, with a least-squares fit, against the modeled effective stock of public human-generated text in 2024 (shaded band, 95 percent interval; dotted line, median). The stock is held fixed as a reference for this chapter's extrapolation, not projected forward as in the cited study. Training-token totals can include repeated text; their crossing does not demonstrate exhaustion of unique data. Stock values are from figure 3 of @villalobos2024will; token counts from the model reports [@brown2020language; @rae2021scaling; @hoffmann2022chinchilla; @chowdhery2022palm; @touvron2023llama; @touvron2023llama2; @dubey2024llama; @qwen2024qwen25; @deepseek2025v3; @yang2025qwen3]." fig-alt="Log-scale scatter plot of training tokens against release date from 2020 to 2028. Ten labeled points rise from GPT-3 and Gopher near 300 billion tokens in 2020 and 2021 to Qwen3 near 36 trillion in 2025, with a dashed fitted line that continues upward. An orange shaded band marks the fixed 2024 effective-stock estimate, with a dotted median line. The dashed fit enters the band and passes its median toward the right of the plot."}
+::: {#fig-running-out-of-human-data fig-env="figure" fig-pos="htb" fig-cap="**Training Data Approaching the Stock of Public Text**: Reported pre-training tokens for landmark language models from 2020 to 2025 on a logarithmic axis, with a least-squares fit, against the modeled effective stock of public human-generated text in 2024 (shaded band, 95 percent interval; dotted line, median). The stock is held fixed as a reference for this chapter's extrapolation, not projected forward as in the cited study. Training-token totals can include repeated text; their crossing does not demonstrate exhaustion of unique data. Stock values are from figure 3 of @villalobos2024will; token counts from the model reports [@brown2020language; @rae2021scaling; @hoffmann2022chinchilla; @chowdhery2022palm; @touvron2023llama; @touvron2023llama2; @dubey2024llama; @qwen2024qwen25; @deepseek2025v3; @yang2025qwen3]." fig-alt="Log-scale scatter plot of training tokens against release date from 2020 to 2028. Ten labeled points rise from GPT-3 and Gopher near `{python} TrainingDataSupply.gpt3_tokens_str` tokens in 2020 and 2021 to Qwen3 near `{python} TrainingDataSupply.qwen3_tokens_str` in 2025, with a dashed fitted line that continues upward. An orange shaded band marks the fixed 2024 effective-stock estimate, with a dotted median line. The dashed fit enters the band and passes its median toward the right of the plot."}
 
 ```{python}
 #| echo: false
@@ -2426,9 +2436,8 @@ Checks at this boundary work at two speeds. A hard failure, such as a source tha
 # │ Context: Callout "Detecting Drift with K-S Test"
 # │
 # │ Goal: Provide a concrete numeric threshold for detecting distribution drift.
-# │ Show: That a two-sample difference of about 0.061 marks the threshold
-# │       when training and serving samples both contain 1000 observations.
-# │ How: Calculate the K-S critical value at alpha = 0.05.
+# │ Show: The critical gap for equally sized training and serving samples.
+# │ How: Calculate the K-S critical value at the monitoring threshold.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 import math
@@ -2449,21 +2458,23 @@ class KSTest:
     test = Scenarios.LoudnessDriftKs1000
     n_train = test.n_reference
     n_serving = test.n_current
-    coeff = test.coefficient  # Ops.Monitoring.KsTestCoefficient: 1.36 for alpha=0.05
+    coeff = test.coefficient
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     nominal_coeff = calc_ks_coefficient(alpha)
     d_crit = test.critical_value
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(alert_threshold == alpha == 0.05, "Prose: the nominal significance and alert threshold are 0.05")
-    check(abs(d_crit - 0.061) < 0.001, f"Critical value ({d_crit:.3f}) drifted from ~0.061 for n=1000 per sample.")
+    check(alert_threshold == alpha, "The significance level must match the alert threshold.")
     check(n_train == n_serving, "Prose: displayed equal sample sizes")
-    check(coeff == 1.36, "Prose: 1.36 coefficient")
     check(abs(nominal_coeff - coeff) < 0.005, "The nominal K-S coefficient must match the scenario to two decimal places")
     check(round(test.observed_statistic, 2) > round(d_crit, 3), "Prose: displayed statistic exceeds critical value")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    threshold_math = fmt_display_math(
+        rf"\KolmogorovSmirnovCriticalThreshold\approx {coeff:.2f}"
+        r"\sqrt{\frac{\DriftTestSampleSize_0 + \DriftTestSampleSize_t}{\DriftTestSampleSize_0 \DriftTestSampleSize_t}}"
+    )
     alert_math = fmt_math(f"\\ObservedSignificanceLevel< {alert_threshold:.2f}")
     alpha_math = fmt_math(f"\\SignificanceLevel = {alpha:.2f}")
     ks_dcrit_str = fmt(d_crit, precision=3, commas=False)
@@ -2491,7 +2502,7 @@ Schema and latency alerts expose structural and timing failures, but a shift in 
     $$\KolmogorovSmirnovStatistic= \max_{\MonitoredFeatureLevel}|\TrainingEmpiricalCdf(\MonitoredFeatureLevel) - \ServingEmpiricalCdf(\MonitoredFeatureLevel)|$$
 
 3.  **Determine significance**: For two independent samples, compare $\KolmogorovSmirnovStatistic$ to the critical value $\KolmogorovSmirnovCriticalThreshold$ based on training-baseline sample size $\DriftTestSampleSize_0$ and serving sample size $\DriftTestSampleSize_t$. The coefficient `{python} KSTest.coeff_str` is the large-sample approximation for significance level `{python} KSTest.alpha_math`, which means that if both samples came from the same distribution, a maximum difference above the critical value would arise by chance about 5 percent of the time.
-    $$\KolmogorovSmirnovCriticalThreshold\approx 1.36\sqrt{\frac{\DriftTestSampleSize_0 + \DriftTestSampleSize_t}{\DriftTestSampleSize_0 \DriftTestSampleSize_t}}$$
+    `{python} KSTest.threshold_math`
 **Result**: With sample sizes `{python} KSTest.sample_sizes_math`, the critical value is approximately `{python} KSTest.ks_dcrit_str`:
 `{python} KSTest.dcrit_math`
 An observed maximum difference of `{python} KSTest.observed_math` exceeds the critical value, so a gap this large is unlikely to be sampling noise and the test flags drift.
@@ -2643,7 +2654,7 @@ Classification labels\index{Classification label!storage requirements} represent
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import VIDEO_1080P_WIDTH, VIDEO_1080P_HEIGHT
-from mlsysim.fmt import fmt_math, fmt, fmt_time, check
+from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_time, check
 
 class SegmentationLabelScale:
     """Scalar label-entry comparison for masks versus bounding boxes."""
@@ -2659,17 +2670,21 @@ class SegmentationLabelScale:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     pixel_labels = labels.mask_entries
+    mask_millions = pixel_labels / 1e6
     box_scalar_entries = labels.box_entries
     label_entry_ratio = labels.mask_to_box_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(mask_millions, 1) == 2.1, "vol1_data_engineering_margin_004.svg draws 2.1M mask entries.")
     check(dimensions == (image_width_px, image_height_px), "Prose: mask dimensions match Full HD")
     check(pixel_labels > 2_000_000, f"1080p mask should exceed two million pixels, got {pixel_labels}.")
     check(label_entry_ratio > 50_000, f"Segmentation-to-box scalar ratio unexpectedly low: {label_entry_ratio:.0f}x.")
     check((image_width_px, image_height_px) == (1920, 1080), "Prose: 1920 by 1080 mask")
-    check(box_scalar_entries == 40, "Prose: 40 box entries")
+    check(box_scalar_entries == 40, "vol1_data_engineering_margin_004.svg draws 40 box entries.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mask_millions_str = fmt(mask_millions, precision=1)
+    box_entries_str = fmt_int(box_scalar_entries)
     dimensions_math = fmt_math(rf"{dimensions[0]}{{\times}}{dimensions[1]}")
     pixel_labels_m_str = fmt_count(pixel_labels, scale="M", precision=1, commas=False)
     box_count_str = fmt(box_count, precision=0, commas=False)
@@ -2679,7 +2694,7 @@ class SegmentationLabelScale:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_data_engineering_margin_004.svg){width="100%" fig-alt="Vertical count ladder comparing about 2.1 million segmentation-mask labels against 40 scalar bounding-box entries."}
+![](images/svg/vol1_data_engineering_margin_004.svg){width="100%" fig-alt="Vertical count ladder comparing about `{python} SegmentationLabelScale.mask_millions_str` million segmentation-mask labels against `{python} SegmentationLabelScale.box_entries_str` scalar bounding-box entries."}
 
 *Finer annotation granularity multiplies storage and processing scale.*
 :::
@@ -2871,7 +2886,7 @@ Some of those errors cannot be avoided. Even with clear guidelines and careful s
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Literature, viz
-from mlsysim.fmt import check, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_percent
 
 class TestSetLabelErrors:
     """Benchmark test-set label error rates."""
@@ -2903,28 +2918,28 @@ class TestSetLabelErrors:
         "Prose: strict descending alt text order",
     )
     check({k for k, r in rows.items() if r["estimated"] == 1} == {"QuickDraw", "Amazon Reviews"}, "Prose: hatched bars")
-    check(round(rows["QuickDraw"]["pct_error"], 2) == 10.12, "Caption: QuickDraw label errors at 10.12 percent")
-    check(round(rows["CIFAR-100"]["pct_error"], 2) == 5.85, "Caption: CIFAR-100 label errors at 5.85 percent")
-    check(round(rows["ImageNet (val)"]["pct_error"], 2) == 5.83, "Caption: ImageNet validation label errors at 5.83 percent")
-    check(round(rows["Amazon Reviews"]["pct_error"], 2) == 3.90, "Caption: Amazon Reviews label errors at 3.90 percent")
-    check(round(rows["IMDB"]["pct_error"], 2) == 2.90, "Caption: IMDB label errors at 2.90 percent")
-    check(round(rows["Caltech-256"]["pct_error"], 2) == 1.54, "Caption: Caltech-256 label errors at 1.54 percent")
-    check(round(rows["AudioSet"]["pct_error"], 2) == 1.35, "Caption: AudioSet label errors at 1.35 percent")
-    check(round(rows["20news"]["pct_error"], 2) == 1.09, "Caption: 20news label errors at 1.09 percent")
-    check(round(rows["CIFAR-10"]["pct_error"], 2) == 0.54, "Caption: CIFAR-10 label errors at 0.54 percent")
-    check(round(rows["MNIST"]["pct_error"], 2) == 0.15, "Caption: MNIST label errors at 0.15 percent")
     check(
         all(round(100 * r["errors"] / r["test_size"], 2) == r["pct_error"] for r in rows.values()), "Prose: error counts agree with bar percentages"
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    mnist_error_str = fmt(rows["MNIST"]["pct_error"], precision=2)
+    cifar10_error_str = fmt(rows["CIFAR-10"]["pct_error"], precision=2)
+    news20_error_str = fmt(rows["20news"]["pct_error"], precision=2)
+    audioset_error_str = fmt(rows["AudioSet"]["pct_error"], precision=2)
+    caltech256_error_str = fmt(rows["Caltech-256"]["pct_error"], precision=2)
+    imdb_error_str = fmt(rows["IMDB"]["pct_error"], precision=2)
+    amazon_error_str = fmt(rows["Amazon Reviews"]["pct_error"], precision=2)
+    imagenet_error_str = fmt(rows["ImageNet (val)"]["pct_error"], precision=2)
+    cifar100_error_str = fmt(rows["CIFAR-100"]["pct_error"], precision=2)
+    quickdraw_error_str = fmt(rows["QuickDraw"]["pct_error"], precision=2)
     imagenet_pct_str = fmt_percent(imagenet, precision=1, style="prose")
     quickdraw_pct_str = fmt_percent(quickdraw, precision=1, style="prose")
 ```
 
 Benchmarks show how large that residue remains after careful curation. @Fig-test-set-label-errors reports the share of test-set labels that @northcutt2021pervasive found to be wrong in ten widely used datasets. About `{python} TestSetLabelErrors.imagenet_pct_str` of ImageNet validation labels are incorrect, CIFAR-100 carries a similar share, and the rate reaches `{python} TestSetLabelErrors.quickdraw_pct_str` for QuickDraw, whose labels came from a largely automated collection process. Audio fares better, but AudioSet still carries wrong labels, the same failure a crowdsourced wake-word corpus faces. These are the labels that rank published models, so an error rate of a few percent can reorder a leaderboard whose top entries differ by less than that.
 
-::: {#fig-test-set-label-errors fig-env="figure" fig-pos="htb" fig-cap="**Label Errors in Benchmark Evaluation Sets**: Share of evaluation labels found to be wrong in ten widely used datasets, colored by modality. Solid bars count errors confirmed by human reviewers; hatched bars (QuickDraw and Amazon Reviews) extrapolate from a reviewed sample. ImageNet uses the ILSVRC 2012 validation set, and Caltech-256, QuickDraw, and Amazon Reviews reflect full-dataset audits because they lack canonical test splits. Data from @northcutt2021pervasive." fig-alt="Horizontal bar chart of label error percentages sorted from largest to smallest: QuickDraw 10.12 percent (hatched, estimated), CIFAR-100 5.85, ImageNet validation 5.83, Amazon Reviews 3.90 (hatched, estimated), IMDB 2.90, Caltech-256 1.54, AudioSet 1.35, 20news 1.09, CIFAR-10 0.54, and MNIST 0.15. Image datasets are blue, text green, and audio orange, and each bar is labeled with its percentage and error count."}
+::: {#fig-test-set-label-errors fig-env="figure" fig-pos="htb" fig-cap="**Label Errors in Benchmark Evaluation Sets**: Share of evaluation labels found to be wrong in ten widely used datasets, colored by modality. Solid bars count errors confirmed by human reviewers; hatched bars (QuickDraw and Amazon Reviews) extrapolate from a reviewed sample. ImageNet uses the ILSVRC 2012 validation set, and Caltech-256, QuickDraw, and Amazon Reviews reflect full-dataset audits because they lack canonical test splits. Data from @northcutt2021pervasive." fig-alt="Horizontal bar chart of label error percentages sorted from largest to smallest: QuickDraw `{python} TestSetLabelErrors.quickdraw_error_str` percent (hatched, estimated), CIFAR-100 `{python} TestSetLabelErrors.cifar100_error_str`, ImageNet validation `{python} TestSetLabelErrors.imagenet_error_str`, Amazon Reviews `{python} TestSetLabelErrors.amazon_error_str` (hatched, estimated), IMDB `{python} TestSetLabelErrors.imdb_error_str`, Caltech-256 `{python} TestSetLabelErrors.caltech256_error_str`, AudioSet `{python} TestSetLabelErrors.audioset_error_str`, 20news `{python} TestSetLabelErrors.news20_error_str`, CIFAR-10 `{python} TestSetLabelErrors.cifar10_error_str`, and MNIST `{python} TestSetLabelErrors.mnist_error_str`. Image datasets are blue, text green, and audio orange, and each bar is labeled with its percentage and error count."}
 
 ```{python}
 #| echo: false
@@ -3009,7 +3024,6 @@ class CohensKappaChance:
     minority_chance = minority_probability**2  # both annotators pick the minority class
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(chance_agreement - 0.82) < 1e-12, f"Expected 82% chance agreement, got {chance_agreement:.2f}.")
     check(abs(majority_chance + minority_chance - chance_agreement) < 1e-12, "Class terms must sum to chance agreement.")
     check(abs(majority_chance - 0.81) < 1e-9 and abs(minority_chance - 0.01) < 1e-9, "Footnote states 81 and 1 percent.")
     check(drift.later_kappa < drift.baseline_kappa, "The campaign's agreement must fall.")
@@ -3247,7 +3261,7 @@ Keyword spotting sits at the automated end of that escalation. Generating millio
 
 At even `{python} KWSAutomatedLabelingScale.label_seconds_str` per label, manual annotation of that many examples would require approximately `{python} KWSAutomatedLabelingScale.label_hours_str`, roughly `{python} KWSAutomatedLabelingScale.label_years_str` of full-time effort, which makes it impractical. The pipeline staged in @fig-mswc circumvents this manual annotation bottleneck, using forced alignment\index{Forced alignment!speech labeling}\index{Speech recognition!forced alignment} [@mcauliffe2017montreal] over paired sentence audio and transcriptions to estimate word boundaries before slicing individual one-second keyword windows for classifier training.
 
-::: {#fig-mswc fig-env="figure" fig-pos="htb" fig-cap="**Multilingual Data Preparation**: Forced alignment and segmentation transform paired audio-text data into labeled one-second segments, creating a large-scale corpus for training keyword spotting models across `{python} KWSAutomatedLabelingScale.languages_count_str`. This automated process enables scalable development of KWS systems by efficiently generating training examples from readily available read-speech resources such as Common Voice. Source: [@mazumder2021tinyml]." fig-alt="Flowchart illustrating multilingual speech data preparation: raw audio and text transcripts undergo forced alignment and word segmentation to produce labeled one-second audio clips for model training."}
+::: {#fig-mswc fig-env="figure" fig-pos="htb" fig-cap="**Multilingual Data Preparation**: Forced alignment and segmentation transform paired audio-text data into labeled `{python} KWSAutomatedLabelingScale.clip_word_str`-second segments, creating a large-scale corpus for training keyword spotting models across `{python} KWSAutomatedLabelingScale.languages_count_str`. This automated process enables scalable development of KWS systems by efficiently generating training examples from readily available read-speech resources such as Common Voice. Source: [@mazumder2021tinyml]." fig-alt="Flowchart illustrating multilingual speech data preparation: raw audio and text transcripts undergo forced alignment and word segmentation to produce labeled one-second audio clips for model training."}
 
 ![](images/png/data_engineering_kws2.png)
 
@@ -3629,7 +3643,7 @@ Source code is small enough to move freely, whereas a dataset has physical mass.
 # │       the gap between accelerator demand and baseline disk bandwidth.
 # │ Show: Compute ceiling (~12.7K img/s), sustained rate (3,200 img/s), 480 MB/s
 # │       of compressed JPEG demand vs. 1.8 GB/s of decoded FP32 tensors, and the
-# │       ~44% (compressed) vs. ~87% (pre-decoded) feeding tax on a 250 MB/s disk.
+# │       Feeding tax for compressed and pre-decoded images on the same disk.
 # │ How: Ceiling = peak FLOP/s / (3 x forward FLOPs); demand = rate x bytes/image;
 # │      DataModel compares demand with the storage path.
 # │
@@ -3648,7 +3662,7 @@ class FeedingProblem:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Scenarios.ResNet50A100InputFeed: ResNet-50 on one A100, the shared sustained
-    # rate, 150 KB JPEGs (scenario assumption) that decode to 224x224x3 FP32
+    # rate, encoded JPEGs that decode to 224x224x3 FP32
     # tensors, and a standard cloud block volume (AWS gp3 baseline).
     feed = Scenarios.ResNet50A100InputFeed
     m = feed.workload
@@ -3673,11 +3687,10 @@ class FeedingProblem:
     tensor_tax_pct = feed.feeding_loss(decoded=True) * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(compressed_image.to("KB").magnitude == 150, "Prose: each encoded JPEG occupies 150 KB")
     check(sustained_img_per_sec == ResNetTrainingScenario.sustained_img_per_sec, "Feed and labeling scenarios share one sustained rate.")
     check(12000 < ceiling_img_per_sec < 13500, f"ResNet-50 training ceiling drifted: {ceiling_img_per_sec}.")
     check(0.2 < sustained_fraction < 0.3, f"Sustained rate should be about a quarter of the ceiling, got {sustained_fraction:.2f}.")
-    check(abs(compressed_bw.to(MB / second).magnitude - 480) < 1, "3,200 img/s at 150 KB should be 480 MB/s.")
+    check(compressed_bw > disk_bw, "Compressed input demand must exceed disk bandwidth.")
     check(3.5 < decode_expansion < 4.5, f"Decode expansion should be about 4x, got {decode_expansion:.1f}.")
     check(40 < feeding_tax_pct < 50, f"Compressed-read feeding tax should be about 48%, got {feeding_tax_pct:.1f}.")
     check(tensor_tax_pct > 80, f"Pre-decoded feeding tax should exceed 80%, got {tensor_tax_pct:.1f}.")
@@ -3734,8 +3747,42 @@ For the released dataset, these physical costs come due in delivery: every train
 
 Delivery is where the throughput bound is met or missed. On baseline cloud block storage, the ResNet-50 scenario of @sec-data-engineering-feeding-problem already loses about `{python} FeedingProblem.feeding_tax_pct_str` of its sustained training rate. Following that scenario to its end means choosing a storage tier that can sustain the accelerator's rate, keeping the host processor between storage and accelerator from becoming the next bottleneck, and cutting the bytes each sample costs to move. The KWS data poses the same questions at smaller scale, for the multilingual reference corpus (`{python} KWSAutomatedLabelingScale.dataset_size_million_samples_str` spanning `{python} KWSAutomatedLabelingScale.languages_count_str`) and for the much smaller product-specific subset.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ STORAGE ACCESS LATENCY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Storage latency hierarchy margin figure.
+# │ Goal:    Compare lookup times against the latency target.
+# │ Show:    DRAM, NVMe and object storage lookup times.
+# │ How:     Convert device latencies to the units on the bars.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.fmt import check, fmt_int, fmt_time
+
+class StorageLatency:
+    """Lookup times for the storage hierarchy."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dram = Hardware.Tech.Memory.HostDram_Latency2009.latency
+    nvme = Hardware.Tech.Storage.NvmeGen4.latency
+    object_lookup_ms = 20  # scenario assumption: single object lookup
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    dram_ns = dram.to("ns").magnitude
+    nvme_us = nvme.to("us").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(nvme_us) == 100, "data_engineering_storage_latency_hierarchy.svg draws NVMe at 100 µs.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dram_ns_str = fmt_time(dram_ns, "nanosecond", precision=0)
+    nvme_us_str = fmt_int(nvme_us)
+    object_lookup_ms_str = fmt_time(object_lookup_ms, "millisecond", precision=0)
+```
+
 ::: {.column-margin}
-![](images/svg/data_engineering_storage_latency_hierarchy.svg){width="100%" fig-alt="Log-scale horizontal bars of storage access latency against a dashed red 1 ms line: DRAM 100 ns and local NVMe 100 µs fall short of the line, while remote SSD 2 ms and object store 20 ms cross it."}
+![](images/svg/data_engineering_storage_latency_hierarchy.svg){width="100%" fig-alt="Log-scale horizontal bars of storage access latency against a dashed red 1 ms line: DRAM `{python} StorageLatency.dram_ns_str` and local NVMe `{python} StorageLatency.nvme_us_str` µs fall short of the line, while remote SSD 2 ms and object store `{python} StorageLatency.object_lookup_ms_str` cross it."}
 
 *A sub-millisecond point lookup fits only in DRAM or local NVMe.*
 :::
@@ -3870,9 +3917,7 @@ Each lifecycle stage also reads the same data in its own way:\index{Machine lear
 # │      image-to-feature sizes; multiply RPS by feature reads per request.
 # │
 # │ Note: Per-accelerator rate and image sizes come from FeedingProblem.
-# │       The guard on host DRAM latency pins the typed "DRAM 100 ns" label in
-# │       the margin figure data_engineering_storage_latency_hierarchy.svg and
-# │       its alt text to the registry.
+# │       The host DRAM latency guard protects the static margin figure.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import fmt, check, fmt_rate, fmt_multiple, fmt_bandwidth, fmt_memory
 from mlsysim.core.units import KB, GB, second, count, nanosecond
@@ -3889,7 +3934,7 @@ class LifecycleStorageRequirements:
     feature_vector = lookups.feature_bytes
     serving_rps = lookups.request_rate.to(1 / second).magnitude
     feature_reads_per_request = lookups.reads_per_request
-    host_dram_latency = Hardware.Tech.Memory.HostDram_Latency2009.latency  # margin figure's DRAM bar
+    host_dram_latency = StorageLatency.dram
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     training_bw = server.demand()
@@ -3905,7 +3950,7 @@ class LifecycleStorageRequirements:
     check(random_reads_per_sec == 100_000, f"Serving read fanout should be 100K/s, got {random_reads_per_sec}.")
     check(
         host_dram_latency.to(nanosecond).magnitude == 100,
-        "The storage-latency margin figure types DRAM 100 ns; update the SVG and alt text if the registry changes.",
+        "data_engineering_storage_latency_hierarchy.svg draws DRAM at 100 ns.",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -3949,7 +3994,7 @@ Beneath each of these systems sits a physical storage medium, and media span abo
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import Literature, viz
-from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_usd
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_usd, fmt_word
 
 class StoragePriceTrend:
     """Long-run price per terabyte by storage tier."""
@@ -3976,12 +4021,12 @@ class StoragePriceTrend:
     price_basis = viz.load_series("vol1/04_data_engineering/data/storage_price_per_tb.csv").provenance["epistemic"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        round(ram_hdd_orders_min_since_1980) == 1 < round(ram_hdd_orders_latest),
+        "The minimum disk gap takes singular order and the latest gap takes plural orders.",
+    )
     check(9.5 <= hdd_orders <= 10.5, f"Expected ~10 orders of magnitude, got {hdd_orders:.2f}.")
     check(dram_over_ssd > 10 and ssd_over_hdd > 1, "Tier ordering DRAM > SSD > HDD must hold in the latest year.")
-    check(
-        round(ram_hdd_orders_min_since_1980) == 1 and round(ram_hdd_orders_latest) == 2,
-        "Caption: since 1980 RAM never fell below ~1 order above disk and ends ~2 orders above it.",
-    )
     check((min(r["year"] for r in rows), max(r["year"] for r in rows)) == (1956, 2023), "Prose: 1956 to 2023 price window")
     check("constant 2020" in price_basis, "Prose: constant 2020 dollars")
     check(min(r["year"] for r in rows if r["dram"] is not None) == 1957, "Prose: RAM begins in 1957")
@@ -4002,6 +4047,9 @@ class StoragePriceTrend:
     check("1956-2023" in price_basis, "Prose: 1956 to 2023 source window")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    ram_hdd_orders_latest_word_str = fmt_word(round(ram_hdd_orders_latest))
+    ram_hdd_orders_min_since_1980_word_str = fmt_word(round(ram_hdd_orders_min_since_1980))
+    hdd_orders_word_str = fmt_word(round(hdd_orders))
     hdd_first_year_str = fmt_int(hdd_first["year"], commas=False)
     latest_year_str = fmt_int(latest["year"], commas=False)
     hdd_first_usd_str = fmt_usd(hdd_first["hdd"], precision=0, scale="B")
@@ -4013,7 +4061,7 @@ class StoragePriceTrend:
 
 That spread survived a long collapse in absolute price. @Fig-storage-price-trend traces the lowest recorded price per terabyte of each medium in constant 2020 dollars, with the main-memory series spanning early flip-flop and magnetic-core RAM before 1970 and semiconductor DRAM from 1970 onward. Hard disk storage fell from about `{python} StoragePriceTrend.hdd_first_usd_str` per terabyte in `{python} StoragePriceTrend.hdd_first_year_str` to `{python} StoragePriceTrend.hdd_latest_usd_str` in `{python} StoragePriceTrend.latest_year_str`, roughly `{python} StoragePriceTrend.hdd_orders_str` orders of magnitude, yet in `{python} StoragePriceTrend.latest_year_str` main memory (DRAM) still cost `{python} StoragePriceTrend.dram_over_ssd_mult_str` as much as solid-state storage per terabyte, and solid-state storage cost `{python} StoragePriceTrend.ssd_over_hdd_mult_str` as much as hard disk. Capacity became cheap, but since the 1980s the gaps between tiers have not closed, so the choice of tier, rather than raw capacity, sets the cost of keeping a training job fed.
 
-::: {#fig-storage-price-trend fig-env="figure" fig-pos="htb" fig-cap="**Price per Terabyte by Memory and Storage Tier, 1956 to 2023**: Lowest recorded price per terabyte of main memory (RAM: magnetic-core and flip-flop memory before 1970, DRAM from 1970 onward), flash, solid-state drives, and hard disk drives in constant 2020 U.S. dollars on a logarithmic axis. Hard disk prices fell by about ten orders of magnitude; since the 1980s, main memory has never cost less than about one order of magnitude more than disk, and by 2023 it cost about two orders more. Data from @owid2024storageprice, based on McCallum's historical price records." fig-alt="Line chart on a logarithmic price axis from 1956 to 2023. Memory (RAM) falls from about 3.8 quadrillion dollars per terabyte in 1957 to about 1,088 dollars in 2023. Hard disk drive storage falls from about 88 billion dollars in 1956 to about 10.6 dollars in 2023. Flash runs from 2003 to 2017, above RAM in its first two years and between RAM and disk from 2005, and solid-state drives run from 2013 to 2023 ending near 25.9 dollars. End labels give the 2023 prices."}
+::: {#fig-storage-price-trend fig-env="figure" fig-pos="htb" fig-cap="**Price per Terabyte by Memory and Storage Tier, 1956 to 2023**: Lowest recorded price per terabyte of main memory (RAM: magnetic-core and flip-flop memory before 1970, DRAM from 1970 onward), flash, solid-state drives, and hard disk drives in constant 2020 U.S. dollars on a logarithmic axis. Hard disk prices fell by about `{python} StoragePriceTrend.hdd_orders_word_str` orders of magnitude; since the 1980s, main memory has never cost less than about `{python} StoragePriceTrend.ram_hdd_orders_min_since_1980_word_str` order of magnitude more than disk, and by 2023 it cost about `{python} StoragePriceTrend.ram_hdd_orders_latest_word_str` orders more. Data from @owid2024storageprice, based on McCallum's historical price records." fig-alt="Line chart on a logarithmic price axis from 1956 to 2023. Memory (RAM) falls from about 3.8 quadrillion dollars per terabyte in 1957 to about 1,088 dollars in 2023. Hard disk drive storage falls from about 88 billion dollars in 1956 to about 10.6 dollars in 2023. Flash runs from 2003 to 2017, above RAM in its first two years and between RAM and disk from 2005, and solid-state drives run from 2013 to 2023 ending near 25.9 dollars. End labels give the 2023 prices."}
 
 ```{python}
 #| echo: false
@@ -4340,7 +4388,7 @@ class StorageBandwidth:
     sata = Systems.Storage.SataSsdEffective
     sata_max = Systems.Storage.SataSsd
     s3 = Systems.Storage.ObjectStoreSingleStream
-    object_lookup_ms = 20  # assumption for the storage latency hierarchy, single lookup
+    object_lookup_ms = StorageLatency.object_lookup_ms
     nvme_low = Systems.Storage.LocalNvmeTrainingTypical
     nvme_high = Systems.Storage.LocalNvmeGen4
     sata_bw = sata.bandwidth
@@ -4368,7 +4416,7 @@ class StorageBandwidth:
         f"SATA should just cover the sustained rate, got {sata_max_img_sec} img/s.",
     )
     check((s3_workers - 1) * s3_bw < required_bw <= s3_workers * s3_bw, "The stream count must be the smallest that meets demand.")
-    check(object_lookup_ms == 20, "Prose: an object-store lookup takes 20 ms")
+    check(object_lookup_ms == 20, "data_engineering_storage_latency_hierarchy.svg draws an object lookup of 20 ms.")
     check(nvme_bw_low > required_bw, "Prose: NVMe clears ceiling")
     check(sata_bw <= sata_max_bw, "Prose: effective SATA at most rated maximum")
     check(image_size / s3_bw < object_lookup_ms * 0.001 * second, "Prose: lookup dominates transfer")
@@ -4672,7 +4720,7 @@ Format, compression, and partitioning complete the delivery path by cutting the 
 
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
 
-The false-wake target is a data requirement in its own right. Under a Poisson arrival model, if the true rate were three false wakes across the test window, the probability of observing zero false wakes by chance would be `{python} ListeningHours.zero_event_math`, or about `{python} ListeningHours.zero_event_pct_str`. Any higher true rate makes a zero count even less likely, so observing zero false wakes rules out, at `{python} ListeningHours.confidence_pct_str` confidence, every true rate of three or more false wakes across the window. The upper `{python} ListeningHours.confidence_pct_str` confidence bound on the true rate is therefore about three events divided by the hours listened, known as the zero-event rule of three [@hanley1983nothing]. Keeping that upper bound at or below one false wake per `{python} ListeningHours.hours_per_month_str`-hour month requires listening for three full months with zero false wakes, which takes about `{python} ListeningHours.hours_needed_str` of representative nonkeyword audio, or about `{python} ListeningHours.audio_gb_str` of recordings at `{python} ListeningHours.recording_rate_khz_str`. That requirement is as concrete as the label count. The allocation in napkin math \ref{nbk-data-engineering-optimizing-kws-design-space} never costed it, so the team must add an evaluation-collection line, because no amount of training data can stand in for these hours.
+The false-wake target is a data requirement in its own right. Under a Poisson arrival model, if the true rate were three false wakes across the test window, the probability of observing zero false wakes by chance would be `{python} ListeningHours.zero_event_math`, or about `{python} ListeningHours.zero_event_pct_str`. Any higher true rate makes a zero count even less likely, so observing zero false wakes rules out, at `{python} ListeningHours.confidence_pct_str` confidence, every true rate of three or more false wakes across the window. The upper `{python} ListeningHours.confidence_pct_str` confidence bound on the true rate is therefore about three events divided by the hours listened, known as the zero-event rule of three [@hanley1983nothing]. Keeping that upper bound at or below one false wake per `{python} ListeningHours.hours_per_month_str`-hour month requires listening for `{python} ListeningHours.months_word_str` full months with zero false wakes, which takes about `{python} ListeningHours.hours_needed_str` of representative nonkeyword audio, or about `{python} ListeningHours.audio_gb_str` of recordings at `{python} ListeningHours.recording_rate_khz_str`. That requirement is as concrete as the label count. The allocation in napkin math \ref{nbk-data-engineering-optimizing-kws-design-space} never costed it, so the team must add an evaluation-collection line, because no amount of training data can stand in for these hours.
 
 To test the choice of `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` rather than `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients, both candidates use the same versioned speaker-separated data splits, label budget, and recorded training procedure. Each candidate packages its own fitted preprocessing state with its model. Validation data selects the detection threshold; a separate, untouched evaluation set then measures keyword recognition and false rejection, while representative nonkeyword streams measure false accepts per hour through the deployed detection path. The team fixes the required statistical confidence and listening duration before evaluation and accepts the false-wake claim only when the upper uncertainty bound, expressed over the same listening duration as the target, meets that target. Insufficient listening time leaves the claim unestablished even if no false wake occurs. Replaying fixed audio through the training and device preprocessing paths checks feature parity, and measurements on the target device establish peak memory, latency, and power.
 
@@ -5256,6 +5304,84 @@ Acceptance rests on the same kind of evidence. A pipeline passes when measuremen
 With deployment envelopes, lifecycle constraints, and versioned, accelerator-fed data pipelines in place, Part I (*Foundations of ML Systems*) closes having treated the model at the end of the pipeline as a consumer of bytes and nothing more. Part II (*Development and Training*) opens that black box along the algorithm-machine boundary, beginning with the development principles that formalize the iron law and the silicon contract before tracing how neural networks compute, scale across architectures and frameworks, and train on a single machine.
 
 :::
+
+```{python}
+#| echo: false
+#| output: asis
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATA ENGINEERING QUIZ
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: data_engineering_quizzes.json (HTML self-checks).
+# │ Goal:    Supply the quiz with the values used in this chapter.
+# │ Show:    Quiz premises, calculated answers and intermediate steps.
+# │ How:     Reuse chapter scenarios and format bare values for quiz math.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from binder.tools.quizzes import emit_quiz
+from mlsysim import DAYS_PER_MONTH, SEC_PER_DAY
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_int, fmt_percent, fmt_word
+
+class DataEngineeringQuiz:
+    """Monitoring, agreement, training and collection examples."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    observed_gap = 0.05  # scenario assumption: quiz premise
+    observed_agreement = 0.90  # scenario assumption: quiz premise
+    wake = FalsePositiveTarget
+    chance = CohensKappaChance.chance_agreement
+    feed = FeedingProblem
+    examples = KWSDesignSpaceTradeoffs.examples
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    windows_per_second = 1 / wake.window_sec
+    exponent = math.floor(math.log10(wake.target_fpr))
+    mantissa = wake.target_fpr / 10**exponent
+    kappa = (observed_agreement - chance) / (1 - chance)
+    retained_pct = 100 - feed.feeding_tax_pct
+    sample_kb = feed.compressed_image.to("KB").magnitude
+    demand_mb_s = feed.compressed_bw.to("MB/s").magnitude
+    supply_mb_s = feed.disk_bw.to("MB/s").magnitude
+    gain_low = examples.gain_low * 100
+    gain_high = examples.gain_high * 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(wake.days_month == DAYS_PER_MONTH, "The quiz uses a standard month.")
+    check(wake.windows_per_month == DAYS_PER_MONTH * SEC_PER_DAY * windows_per_second, "The detector scores windows around the clock.")
+    check(observed_gap < KSTest.d_crit, "The quiz gap must fall below the threshold.")
+    check(0 < kappa < observed_agreement, "Chance correction lowers agreement.")
+    check(supply_mb_s < demand_mb_s, "Storage limits the training rate.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    budget_word = fmt_word(wake.tolerance_per_month)
+    budget_cap_str = MarkdownStr(budget_word.capitalize())
+    wake_target_str = MarkdownStr(f"{budget_word} expected false wake")
+    window_rate_str = MarkdownStr(f"{fmt_word(windows_per_second)} window per second")
+    days_str = fmt_int(wake.days_month, commas=False)
+    seconds_str = MarkdownStr(fmt_int(SEC_PER_DAY).replace(",", "{,}"))
+    windows_str = MarkdownStr(fmt_int(wake.windows_per_month).replace(",", "{,}"))
+    exponent_str = fmt_int(exponent, commas=False)
+    mantissa_str = fmt(mantissa, precision=2)
+    reference_str = fmt_int(KSTest.n_train)
+    current_str = fmt_int(KSTest.n_serving)
+    reference_plain_str = fmt_int(KSTest.n_train, commas=False)
+    current_plain_str = fmt_int(KSTest.n_serving, commas=False)
+    alpha_str = fmt(KSTest.alpha, precision=2)
+    gap_str = fmt(observed_gap, precision=2)
+    agreement_pct_str = fmt_percent(observed_agreement, precision=0, style="prose")
+    agreement_str = fmt(observed_agreement, precision=2)
+    chance_str = fmt(chance, precision=2)
+    kappa_str = fmt(kappa, precision=2)
+    rate_tex_str = MarkdownStr(fmt_int(feed.sustained_img_per_sec).replace(",", "{,}"))
+    sample_kb_str = fmt_int(sample_kb)
+    demand_str = fmt_int(demand_mb_s)
+    supply_str = fmt_int(supply_mb_s)
+    retained_str = fmt_int(round(retained_pct))
+    gain_low_str = fmt_int(round(gain_low))
+    gain_high_str = fmt_int(round(gain_high))
+    labeling_ratio_str = fmt_int(examples.ratio)
+
+emit_quiz("vol1/04_data_engineering/data_engineering_quizzes.json", globals())
+```
 
 ::: { .quiz-end }
 :::

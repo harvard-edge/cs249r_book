@@ -21,6 +21,19 @@ then allows multi-section reference span; render and cell-exec gates still apply
 This is not the unrelated mega-class anti-pattern (different output values in
 disconnected narratives hundreds of lines apart).
 
+## Where a printed number comes from
+
+| Where the number appears | How it gets there |
+|---|---|
+| Prose, captions, alt text, tables, equations | Inline `` `{python} Class.value_str` `` from a LEGO cell |
+| Quiz questions and answers | The same inline reference inside the quiz JSON. The chapter's last cell calls `emit_quiz(...)`, which fills in the values (`binder/tools/quizzes.py`) |
+| Study sheets | `\val{key}`, computed by the sheet's `*_studysheet_numbers.py` |
+| SVG labels, plot data files, TikZ | Typed, and tied to the computation by a pin in the folder's `*_pins.yml` |
+| Headings, callout titles, numbers written as words | Typed, with a `check(...)` in the LEGO cell that fails when the value changes |
+
+MLSysIM holds the core facts, such as machine constants and model and hardware
+specifications. Anything derived from them is computed in the cell that prints it.
+
 ## Cell contract
 
 Each LEGO cell should include:
