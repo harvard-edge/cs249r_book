@@ -244,10 +244,6 @@ class ValidateCommand:
             # and book-check-figure-print-scale-all when the style changes.
             Scope("print-scale", "_run_figure_print_scale", default=False,
                   note="matplotlib body figures print at 0.80-1.05x, text >= 9 pt, styled"),
-            Scope("data-provenance", "_run_figure_data_provenance",
-                  note="Tier-2 data/*.csv, load_series() consumers, and Frictionless manifest seal"),
-            Scope("cell-provenance", "_run_figure_cell_provenance",
-                  note="matplotlib #fig-* cell header Provenance: lineage and measured-receipt guard"),
         ],
         # ------------------------------------------------------------------
         # Semantic check groups: classify checks by WHAT is validated
@@ -664,8 +660,6 @@ class ValidateCommand:
                 results.append(method(root, ns))
             elif method_name in (
                 "_run_figure_print_scale",
-                "_run_figure_data_provenance",
-                "_run_figure_cell_provenance",
             ):
                 results.append(method(root, ns))
             elif method_name == "_run_epubcheck":
@@ -2140,18 +2134,6 @@ class ValidateCommand:
     ) -> ValidationRunResult:
         """figures --scope print-scale: printed size of matplotlib body figures."""
         return _import_check_module("figures_checks").run_figure_print_scale(self, root, ns=ns)
-
-    def _run_figure_data_provenance(
-        self, root: Path, ns: Optional[argparse.Namespace] = None
-    ) -> ValidationRunResult:
-        """figures --scope data-provenance: Tier-2 CSV headers, column schemas, and Frictionless manifest."""
-        return _import_check_module("figures_checks").run_figure_data_provenance(self, root, ns=ns)
-
-    def _run_figure_cell_provenance(
-        self, root: Path, ns: Optional[argparse.Namespace] = None
-    ) -> ValidationRunResult:
-        """figures --scope cell-provenance: #fig-* Python cell header Provenance: block."""
-        return _import_check_module("figures_checks").run_figure_cell_provenance(self, root, ns=ns)
 
     # ------------------------------------------------------------------
     # Check 3: PDF UserWarning check  (pdf group, default=False)

@@ -9,6 +9,7 @@ topics/
 ├── bib/
 ├── code/
 ├── concepts/
+├── datasets/
 ├── figures/
 ├── footnotes/
 ├── index/
@@ -54,6 +55,6 @@ topics/
 pytest binder/tests/topics
 ```
 
-`bib/`, `code/`, `concepts/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `mlsysim/`, `notation/`, `prose/`,
-`refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
+`bib/`, `code/`, `concepts/`, `datasets/`, `figures/`, `footnotes/`, `index/`, `markup/`,
+`math/`, `mlsysim/`, `notation/`, `prose/`, `refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
 `binder/cli/checks/`.

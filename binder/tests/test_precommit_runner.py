@@ -142,7 +142,7 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
         "books/_extensions/mlsysbook-ext/figure-explore/figure-registry.json",
         "binder/topics/math/currency.py",
-        "binder/cli/checks/figure_data_provenance.py",
+        "binder/topics/datasets/header.py",
         "binder/tools/scripts/compile_figure_explore.py",
     ):
         assert chk_re.search(sample), f"book-check-all files regex missed {sample}"

@@ -39,6 +39,7 @@ registries, manifests, or review artifacts unless a check/dry-run flag is passed
 | --- | --- |
 | `compile_figure_explore.py` | Validate reviewed figure lessons and compile deterministic web registries for `figure-explore`. |
 | `validate_mechanism_lessons.py` | Dependency-free structural and numerical validation of authored mechanism snapshots. |
+| `seal_datasets.py` | Record checked datasets in `books/datapackage.json`; [`books/DATA_PROVENANCE.md`](../../../books/DATA_PROVENANCE.md) says when. |
 | `check_figure_explore_browser.cjs` | Node/Playwright browser QA for rendered Quarto figure enhancements. |
 | `build_figure_art_index.py` | Index canonical rendered figure assets for local visual authoring and QA. |
 | `build_original_figure_fixture.py` | Build an isolated QA-only chapter fixture for original-art figure checks. |

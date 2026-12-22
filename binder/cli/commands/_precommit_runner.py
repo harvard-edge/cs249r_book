@@ -240,7 +240,7 @@ class StagedPartition:
     svg_files: tuple[Path, ...]
     dataset_files: tuple[Path, ...]
     datapackage_or_manifest: bool
-    figure_data_provenance_checker_changed: bool
+    dataset_checks_changed: bool
     captions_baseline_changed: bool
     accepted_fps_changed: bool
     accepted_fps_notation_changed: bool
@@ -312,7 +312,7 @@ class StagedPartition:
         touched_vols: set[str] = set()
 
         datapackage_or_manifest = False
-        figure_data_provenance_checker_changed = False
+        dataset_checks_changed = False
         captions_baseline_changed = False
         accepted_fps_changed = False
         accepted_fps_notation_changed = False
@@ -426,14 +426,14 @@ class StagedPartition:
             if rel_repo in (
                 "books/datapackage.json",
                 "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
-                "binder/cli/checks/figure_data_provenance.py",
             ) or rel_book in (
                 "datapackage.json",
                 "vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
             ):
                 datapackage_or_manifest = True
-            if rel_repo == "binder/cli/checks/figure_data_provenance.py":
-                figure_data_provenance_checker_changed = True
+            if rel_repo.startswith("binder/topics/datasets/"):
+                datapackage_or_manifest = True
+                dataset_checks_changed = True
             if (
                 rel_repo == "books/config/binder/baselines/captions_baseline.json"
                 or rel_book == "config/binder/baselines/captions_baseline.json"
@@ -513,7 +513,7 @@ class StagedPartition:
             svg_files=tuple(svg_files),
             dataset_files=tuple(dataset_files),
             datapackage_or_manifest=datapackage_or_manifest,
-            figure_data_provenance_checker_changed=figure_data_provenance_checker_changed,
+            dataset_checks_changed=dataset_checks_changed,
             captions_baseline_changed=captions_baseline_changed,
             accepted_fps_changed=accepted_fps_changed,
             accepted_fps_notation_changed=accepted_fps_notation_changed,
@@ -666,21 +666,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "vol14_qmds_ns_files",
             opt_in_precommit=True,
         ),
-        _spec(
-            "figures",
-            "data-provenance",
-            Locality.FILE_LOCAL,
-            "data_provenance_ns_files",
-            escalate_on=("datapackage_or_manifest", "has_deleted_book_files"),
-        ),
-        _spec(
-            "figures",
-            "cell-provenance",
-            Locality.FILE_LOCAL,
-            "raw_book_qmds_ns_files",
-            escalate_on="figure_data_provenance_checker_changed",
-        ),
-
         # ---- checks from binder/topics ----
         *(
             _spec(
@@ -718,6 +703,20 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             Locality.FILE_LOCAL,
             "chapter_qmds",
             escalate_on="deleted_image_files",
+        ),
+        _spec(
+            "figures",
+            "data-provenance",
+            Locality.FILE_LOCAL,
+            "chapters_and_datasets",
+            escalate_on=("datapackage_or_manifest", "has_deleted_book_files"),
+        ),
+        _spec(
+            "figures",
+            "cell-provenance",
+            Locality.FILE_LOCAL,
+            "raw_book_qmds",
+            escalate_on="dataset_checks_changed",
         ),
         _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
         _spec("registry", "sources", Locality.FILE_LOCAL, "raw_book_qmds"),
@@ -1076,27 +1075,14 @@ class PreCommitRunner:
                 self._clone_ns(ns, files=[str(p) for p in partition.vol14_qmds]),
             )
 
-        if kind == "raw_book_qmds_ns_files":
+        if kind == "chapters_and_datasets":
             if escalated:
                 return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.raw_book_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[str(p) for p in partition.raw_book_qmds]),
-            )
-
-        if kind == "data_provenance_ns_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            targets = (*partition.raw_book_qmds, *partition.dataset_files)
+            targets = [*partition.raw_book_qmds, *partition.dataset_files]
             if not targets:
                 return []
             return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[str(p) for p in targets]),
+                spec, self.book_dir, self._clone_ns(ns, files=[]), target_files=targets
             )
 
         if kind == "vol12_qmds_target_files":

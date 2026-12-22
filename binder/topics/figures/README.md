@@ -35,8 +35,8 @@ A small figure in the margin has no number, only an italic line below it:
 `markdown.py` reads code-cell options and finds the file behind an image path.
 
 `check figures --scope alt-text-style` is in [`prose/`](../prose/README.md) because it uses
-the same word list as `concept-caps`. Four checks that run code or audit datasets
-(`print-scale`, `explore-bindings`, `data-provenance`, `cell-provenance`) are still in
-`binder/cli/checks/`.
+the same word list as `concept-caps`. `data-provenance` and `cell-provenance`, about where a figure's numbers
+came from, are in [`datasets/`](../datasets/README.md). Two checks that run code
+(`print-scale`, `explore-bindings`) are still in `binder/cli/checks/`.
 
 `files` and `missing` both report an ordinary image that is not on disk.

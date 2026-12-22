@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "binder" / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "binder" / "tools"))
 
 from binder.cli.checks import (
-    figure_data_provenance as fdp,
     figure_print_scale as fps,
 )
 from binder.cli.core.bib_parser import parse_bib
@@ -294,7 +290,7 @@ def test_load_taxonomy_yaml_preserves_quoted_overflow_strings(tmp_path: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# 7. Supporting micro-optimizations: format_python_in_qmd, fdp
+# 7. Supporting micro-optimizations: format_python_in_qmd
 # ---------------------------------------------------------------------------
 
 
@@ -304,38 +300,3 @@ def test_format_python_in_qmd_in_process_black_behavior() -> None:
     assert fpiq.run_black("x = 'norm'", 88, skip_string_normalization=False) == 'x = "norm"'
     with pytest.raises(subprocess.CalledProcessError):
         fpiq.run_black("def broken(:", 88)
-
-
-def test_fdp_single_walk_stray_discovery_and_indexed_bib_hash(tmp_path: Path) -> None:
-    books = tmp_path / "books"
-    (books / "vol1" / "01_ch" / "data").mkdir(parents=True)
-    (books / "vol1" / "01_ch" / "data" / "ok.csv").write_text("a\n1\n", encoding="utf-8")
-    stray_csv = books / "vol1" / "01_ch" / "stray.csv"
-    stray_csv.write_text("a\n1\n", encoding="utf-8")
-    stray_pq = books / "vol1" / "01_ch" / "dump.parquet"
-    stray_pq.write_bytes(b"PAR1")
-    # Generated directories must be skipped.
-    gen_dir = books / "vol1" / "01_ch" / "_build"
-    gen_dir.mkdir(parents=True)
-    (gen_dir / "ignored.csv").write_text("a\n1\n", encoding="utf-8")
-
-    strays = fdp.discover_stray_book_datasets(books, tmp_path)
-    assert strays == [stray_csv.resolve(), stray_pq.resolve()]
-
-    bib_text = (
-        "@article{keyOne,\n  title = {First Paper},\n  year = {2024}\n}\n\n"
-        "@inproceedings{keyTwo,\n  title = {Second {Paper}},\n  year = {2025}\n}\n"
-    )
-    ctx = fdp.BibVerificationContext(
-        has_manifest=False,
-        manifest={},
-        bib_text_by_vol={"vol1": bib_text},
-        keys_by_vol={"vol1": {"keyOne", "keyTwo"}},
-        entry_hash_cache={},
-    )
-    h1 = fdp._compute_bib_entry_hash("vol1", "keyTwo", bib_text, ctx)
-    expected = hashlib.sha256(
-        "@inproceedings{keyTwo, title = {Second {Paper}}, year = {2025} }".encode("utf-8")
-    ).hexdigest()
-    assert h1 == expected
-    assert fdp._compute_bib_entry_hash("vol1", "missingKey", bib_text, ctx) is None
