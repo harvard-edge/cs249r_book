@@ -2,8 +2,8 @@
 
 import json
 import os
-import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,85 +13,143 @@ GUARD = ROOT / "socratiq/scripts/release_guard.sh"
 WORKFLOWS = ROOT / ".github/workflows"
 SHA = "a" * 40
 
-REVIEWER = {"type": "User", "reviewer": {"login": "reviewer"}}
-BRANCHES = {"protected_branches": False, "custom_branch_policies": True}
+PROTECTED = {
+    "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
+                          "reviewers": [{"type": "User", "reviewer": {"login": "reviewer"}}]}],
+    "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+}
+MAIN_ONLY = {"branch_policies": [{"type": "branch", "name": "main"}]}
+ENVIRONMENT = "api repos/owner/repo/environments/live"
+POLICIES = ENVIRONMENT + "/deployment-branch-policies"
+MAIN_TIP = "api repos/owner/repo/git/ref/heads/main"
 
 
-def environment(reviewers=(REVIEWER,), no_self_review=True, branches=BRANCHES):
-    rule = {"type": "required_reviewers", "prevent_self_review": no_self_review,
-            "reviewers": list(reviewers)}
-    return {"protection_rules": [rule], "deployment_branch_policy": branches}
+def changed(rule=None, policy=None):
+    """The protected environment with one rule field or the branch policy replaced."""
+    rules = [{**PROTECTED["protection_rules"][0], **(rule or {})}]
+    return {"protection_rules": rules,
+            "deployment_branch_policy": PROTECTED["deployment_branch_policy"] if policy is None else policy}
 
 
 class ReleaseGuard(unittest.TestCase):
-    def run_guard(self, *args, response, status=0):
-        """Run the real script against a stand-in `gh` that returns one response."""
+    def run_guard(self, *args, responses=None):
+        """Run the real script with a stand-in `gh` that knows only `responses`.
+
+        Any other request fails, so a changed API path fails the test.
+        """
         with tempfile.TemporaryDirectory() as folder:
-            body = Path(folder, "response.json")
-            body.write_text(json.dumps(response))
-            calls = Path(folder, "calls")
             gh = Path(folder, "gh")
-            gh.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\ncat "{body}"\nexit {status}\n')
+            gh.write_text(f"#!{sys.executable}\nimport sys\nresponses = {responses or {}!r}\n"
+                          "body, status = responses.get(' '.join(sys.argv[1:]), ('{}', 1))\n"
+                          "print(body)\nsys.exit(status)\n")
             gh.chmod(0o755)
-            result = subprocess.run(
+            return subprocess.run(
                 ["bash", GUARD, *args], capture_output=True, text=True,
                 env={"PATH": f"{folder}:{os.environ['PATH']}",
                      "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": SHA})
-            return result, calls.read_text() if calls.exists() else ""
+
+    def approval(self, environment=PROTECTED, policies=MAIN_ONLY, status=0, policy_status=0):
+        return self.run_guard("approval", "live", responses={
+            ENVIRONMENT: (json.dumps(environment), status),
+            POLICIES: (json.dumps(policies), policy_status)})
 
     def test_protected_environment_passes(self):
-        result, calls = self.run_guard("approval", "live", response=environment())
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("repos/owner/repo/environments/live", calls)
+        result = self.approval()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unprotected_environments_stop_the_release(self):
+        branch = MAIN_ONLY["branch_policies"][0]
         cases = {
-            "missing environment": ({"message": "Not Found"}, 1),
-            "failed request with a valid body": (environment(), 1),
-            "no rules": ({"protection_rules": [], "deployment_branch_policy": BRANCHES}, 0),
-            "no reviewers": (environment(reviewers=()), 0),
-            "self-review allowed": (environment(no_self_review=False), 0),
-            "any branch": (environment(branches=None), 0),
+            "missing environment": {"environment": {"message": "Not Found"}, "status": 1},
+            "failed request with a valid body": {"status": 1},
+            "no rules": {"environment": {**PROTECTED, "protection_rules": []}},
+            "another rule type": {"environment": changed({"type": "wait_timer"})},
+            "no reviewers": {"environment": changed({"reviewers": []})},
+            "self-review allowed": {"environment": changed({"prevent_self_review": False})},
+            "any branch": {"environment": {**PROTECTED, "deployment_branch_policy": None}},
+            "empty branch policy": {"environment": changed(policy={})},
+            "any protected branch": {"environment": changed(
+                policy={"protected_branches": True, "custom_branch_policies": False})},
+            "no allowed branch listed": {"policies": {"branch_policies": []}},
+            "another branch": {"policies": {"branch_policies": [branch, {"type": "branch", "name": "*"}]}},
+            "a tag named main": {"policies": {"branch_policies": [{"type": "tag", "name": "main"}]}},
+            "unreadable branch rules": {"policy_status": 1},
         }
-        for name, (response, status) in cases.items():
+        for name, case in cases.items():
             with self.subTest(name):
-                result, _ = self.run_guard("approval", "live", response=response, status=status)
+                result = self.approval(**case)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("::error::", result.stdout)
 
     def test_only_the_current_main_commit_may_deploy(self):
         for sha, status, allowed in ((SHA, 0, True), ("b" * 40, 0, False), (SHA, 1, False)):
             with self.subTest(sha=sha[0], status=status):
-                result, _ = self.run_guard("current", "main", response={"object": {"sha": sha}}, status=status)
+                result = self.run_guard("current", "main", responses={
+                    MAIN_TIP: (json.dumps({"object": {"sha": sha}}), status)})
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
     def test_unknown_or_incomplete_commands_fail(self):
         for args in ((), ("approval",), ("current",), ("other", "x")):
             with self.subTest(args=args):
-                result, calls = self.run_guard(*args, response=environment())
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(calls, "")
+                self.assertNotEqual(self.run_guard(*args).returncode, 0)
+
+
+# Changing when a live job may run needs a matching, reviewed change here.
+BROWSER_CONDITION = (
+    "!cancelled() && needs.confirm.result == 'success' && "
+    "((inputs.rollback == '' && needs.guard.result == 'success' && "
+    "needs.guard.outputs.gate_status == 'ok' && needs.build.result == 'success') || "
+    "(inputs.rollback != '' && needs.guard.result == 'skipped' && "
+    "needs.build.result == 'skipped'))")
+GATEWAY_CONDITION = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+    "&& inputs.confirm == 'PUBLISH'")
 
 
 # A rollback checks out only the scripts and tests, not the workflow files.
 @unittest.skipUnless(WORKFLOWS.is_dir(), "Workflow files are not in this checkout")
 class LiveWorkflows(unittest.TestCase):
-    def test_guards_run_before_anything_reaches_readers(self):
-        cases = (
-            ("socratiq-browser-publish-live.yml", "socratiq-browser-production", "deploy_push.sh gh-pages"),
-            ("socratiq-publish-live.yml", "socratiq-production", "wrangler deploy --config"),
-        )
-        for name, target, push in cases:
-            with self.subTest(name):
-                before, deploy = (WORKFLOWS / name).read_text().split("\n  deploy:\n")
-                self.assertRegex(before, rf"release_guard\.sh approval {target}\n")
-                self.assertRegex(deploy, rf"environment:\s+(?:name: )?{target}\n")
-                self.assertRegex(before, r"actions: read")
-                current = deploy.index("release_guard.sh current main")
-                self.assertLess(current, deploy.index(push))
-                # The approval check must gate the job, not run beside it.
-                job = re.findall(r"^  (\w+):$", before[:before.index("release_guard.sh approval")], re.M)[-1]
-                self.assertRegex(deploy, rf"needs: .*\b{job}\b")
+    def guard_step(self, job, command):
+        """Return the position of an unconditional guard step that can fail the job."""
+        run = "bash socratiq/scripts/release_guard.sh " + command
+        found = [i for i, step in enumerate(job["steps"]) if step.get("run", "").strip() == run]
+        self.assertTrue(found, f"Missing step: {run}")
+        step = job["steps"][found[-1]]
+        self.assertLessEqual(set(step), {"name", "env", "run"})
+        self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
+        return found[-1]
+
+    def check(self, name, first_job, environment, needs, condition, push):
+        import yaml  # Fail rather than skip if CI stops installing it.
+        workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+        self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "read"})
+        first, deploy = workflow["jobs"][first_job], workflow["jobs"]["deploy"]
+        for job in (first, deploy):
+            self.assertNotIn("continue-on-error", job)
+            checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+            self.assertNotIn("if", checkout)
+        self.assertNotIn("if", first)
+        self.assertNotIn("permissions", first)
+        self.assertEqual(deploy.get("permissions", workflow["permissions"])["actions"], "read")
+        self.guard_step(first, "approval " + environment)
+        self.assertEqual(deploy["needs"], needs)
+        self.assertEqual(" ".join(deploy["if"].split()), condition)
+        target = deploy["environment"]
+        self.assertEqual(target["name"] if isinstance(target, dict) else target, environment)
+        pushes = [i for i, step in enumerate(deploy["steps"]) if push in step.get("run", "")]
+        self.assertEqual(len(pushes), 1)
+        # Nothing may run between the last checks and the deployment.
+        self.assertEqual([self.guard_step(deploy, "approval " + environment),
+                          self.guard_step(deploy, "current main")], [pushes[0] - 2, pushes[0] - 1])
+
+    def test_browser_release(self):
+        self.check("socratiq-browser-publish-live.yml", "confirm", "socratiq-browser-production",
+                   ["confirm", "guard", "build"], BROWSER_CONDITION, "deploy_push.sh gh-pages")
+
+    def test_gateway_release(self):
+        self.check("socratiq-publish-live.yml", "validate", "socratiq-production",
+                   "validate", GATEWAY_CONDITION, "wrangler deploy --config")
 
 
 if __name__ == "__main__":
