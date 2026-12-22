@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify and regenerate appendix assumption-table LEGO cells from registries.
 
-Appendix ``*Constants`` classes in vol1/vol2 ``appendix_assumptions.qmd`` should
-source hardware/model/fabric values from typed registries (``Hardware.*``,
+Appendix ``*Constants`` classes in per-volume ``appendix_assumptions.qmd`` files
+should source hardware/model/fabric values from typed registries (``Hardware.*``,
 ``Models.*``, ``Systems.*``, ``Literature.*``, ``Infrastructure.*``) or physics-only ``constants``.
 
 Usage:
@@ -22,10 +22,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MLSYSIM_ROOT = REPO_ROOT / "mlsysim"
-APPENDIX_PATHS = [
-    REPO_ROOT / "books/vol1/backmatter/appendix_assumptions.qmd",
-    REPO_ROOT / "books/vol2/backmatter/appendix_assumptions.qmd",
-]
+VOL1_APPENDIX_PATH = REPO_ROOT / "books/vol1/backmatter/appendix_assumptions.qmd"
+APPENDIX_PATHS = sorted(
+    (REPO_ROOT / "books").glob("vol*/backmatter/appendix_assumptions.qmd")
+)
 
 CELL_START = re.compile(r"^```\{python\}\s*$")
 CELL_END = re.compile(r"^```\s*$")
@@ -177,7 +177,7 @@ def verify_cell(cell: PythonCell) -> VerifyResult:
     )
 
 def verify_all() -> list[VerifyResult]:
-    """Execute every class-defining cell in the vol1 and vol2 appendix files.
+    """Execute every class-defining cell in discovered per-volume appendix files.
 
     Puts the repository's ``mlsysim`` checkout on ``sys.path`` so the live
     package is imported. Cells that define no class are skipped.
@@ -257,7 +257,7 @@ def write_interconnect() -> bool:
     returns False when the labeled cell is missing, and returns False without
     writing when the regenerated cell matches the current text.
     """
-    path = APPENDIX_PATHS[0]
+    path = VOL1_APPENDIX_PATH
     text = path.read_text(encoding="utf-8")
     new_cell = _render_interconnect_cell()
     updated = _replace_cell_by_label(text, "appendix-interconnectconstants", new_cell)

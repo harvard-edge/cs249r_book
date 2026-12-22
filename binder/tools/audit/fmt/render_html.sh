@@ -23,7 +23,7 @@ cd "$ROOT"
 
 AUDIT_PY="binder/tools/audit/fmt/audit_html.py"
 ARCHIVE_DIR="books/_build/html-audit/${VOL}"
-BUILD_DIR="books/_build/html-${VOL}/${VOL}"
+BUILD_ROOT="books/_build/html-${VOL}"
 
 # Dynamically validate volume name and discover chapters + appendices from books/<vol>
 DISCOVERED="$(
@@ -88,10 +88,15 @@ for ch in "${CHAPTERS[@]}"; do
     FAIL=$((FAIL + 1))
     continue
   fi
-  html="${BUILD_DIR}/${ch}.html"
+  # Selective single-chapter builds write to books/_build/html-<vol>/chapters/<name>/<vol>/<ch>.html.
+  # Fall back to the full-volume layout if a build wrote directly under html-<vol>/<vol>/.
+  html="${BUILD_ROOT}/chapters/${name}/${VOL}/${ch}.html"
+  if [[ ! -f "$html" ]]; then
+    html="${BUILD_ROOT}/${VOL}/${ch}.html"
+  fi
   archive="${ARCHIVE_DIR}/${name}.html"
   if [[ ! -f "$html" ]]; then
-    echo "HTML MISSING"
+    echo "HTML MISSING (checked ${BUILD_ROOT}/chapters/${name}/${VOL}/${ch}.html)"
     FAIL=$((FAIL + 1))
     continue
   fi

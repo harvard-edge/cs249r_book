@@ -26,17 +26,16 @@ def find_repo_root() -> Path:
 
 ROOT = find_repo_root()
 
+BOOK_VOLUMES = ("vol1", "vol2", "vol3", "vol4")
+
 SCOPES = [
     {
-        "name": "vol1",
-        "paths": ["books/vol1/"],
+        "name": vol,
+        "paths": [f"books/{vol}/"],
         "bibs": ["books/references.bib"],
-    },
-    {
-        "name": "vol2",
-        "paths": ["books/vol2/"],
-        "bibs": ["books/references.bib"],
-    },
+    }
+    for vol in BOOK_VOLUMES
+] + [
     {
         "name": "book-shared",
         "paths": [
@@ -45,28 +44,10 @@ SCOPES = [
         ],
         "bibs": ["books/references.bib"],
     },
-    {
-        "name": "staffml",
-        "paths": ["staffml/"],
-        "bibs": ["staffml/paper/references.bib"],
-    },
-    {
-        "name": "tinytorch",
-        "paths": ["tinytorch/"],
-        "bibs": ["tinytorch/paper/references.bib"],
-    },
-    {
-        "name": "mlsysim",
-        "paths": ["mlsysim/"],
-        "bibs": ["mlsysim/paper/references.bib", "mlsysim/docs/references.bib"],
-    },
 ]
 
 QMD_ROOTS = [
     "books",
-    "staffml",
-    "tinytorch",
-    "mlsysim",
 ]
 
 EXCLUDE_PARTS = {
@@ -79,6 +60,8 @@ EXCLUDE_PARTS = {
     "venv",
 }
 
+# Kept in sync with binder.cli.checks.bib_checks (_BIB_NON_CITE_PREFIXES and
+# _BIB_FALSE_POSITIVE_KEYS) while preserving stdlib-only standalone execution.
 NON_CITE_PREFIXES = (
     "sec-",
     "fig-",
@@ -96,6 +79,8 @@ NON_CITE_PREFIXES = (
     "prf-",
     "alg-",
     "algo-",
+    "ch-",
+    "nb-",
 )
 
 KNOWN_FALSE_POSITIVE_KEYS = {
@@ -383,7 +368,7 @@ def audit_unit_for_path(rel_path: str, granularity: str) -> dict[str, str]:
     """Map a repo-relative QMD path to the audit unit its citations are grouped under.
 
     At ``qmd`` granularity every file is its own unit. Otherwise files in a
-    ``books/vol1`` or ``books/vol2`` chapter directory group by chapter;
+    ``books/vol1`` through ``books/vol4`` chapter directory group by chapter;
     their frontmatter, backmatter, and parts files become per-file sections
     (a backmatter subdirectory counts as one section, and ``_``-prefixed
     files are filed under ``includes/``); ``books/shared`` front and back
@@ -403,7 +388,7 @@ def audit_unit_for_path(rel_path: str, granularity: str) -> dict[str, str]:
 
     parts = rel_path.split("/")
     if parts[0] == "books" and len(parts) >= 3:
-        if parts[1] in {"vol1", "vol2"}:
+        if parts[1] in BOOK_VOLUMES:
             volume = parts[1]
             section = parts[2].removesuffix(".qmd")
 

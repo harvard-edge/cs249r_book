@@ -6,8 +6,8 @@ against every .qmd file, and writes an audit-ledger.json.
 
 Usage:
     python3 binder/tools/audit/scan.py --scope vol1
-    python3 binder/tools/audit/scan.py --scope vol2 --categories compound-prefix-closeup,abbreviation-first-use
-    python3 binder/tools/audit/scan.py --scope vol2 --output my-ledger.json
+    python3 binder/tools/audit/scan.py --scope vol3 --categories compound-prefix-closeup,abbreviation-first-use
+    python3 binder/tools/audit/scan.py --scope all --output my-ledger.json
 
 The scanner is READ-ONLY. It never modifies files. It is the SCAN stage
 of the five-stage cycle (see Pass 15 plan section 2).
@@ -71,7 +71,8 @@ def load_checks(categories: list[str] | None = None):
 # ── Scope resolution ────────────────────────────────────────────────────────
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CONTENTS_ROOT = REPO_ROOT  / "books"
+CONTENTS_ROOT = REPO_ROOT / "books"
+BOOK_VOLUMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
 
 
 # File extensions the scanner walks. Per-check modules may declare a
@@ -85,9 +86,9 @@ def resolve_scope(scope: str) -> list[Path]:
     """Return the content files for the requested scope.
 
     Supported scopes:
-      vol1          -> books/vol1/**/*.{qmd,bib}
-      vol2          -> books/vol2/**/*.{qmd,bib}
-      both          -> both volumes
+      vol1..vol4    -> books/<vol>/**/*.{qmd,bib}
+      both          -> vol1 + vol2 (legacy back-compat alias)
+      all           -> all book volumes (vol1 through vol4)
       <path>        -> treat as a file or directory path
     """
     def _walk(root: Path) -> list[Path]:
@@ -97,14 +98,19 @@ def resolve_scope(scope: str) -> list[Path]:
             files.extend(root.rglob(pattern))
         return files
 
-    if scope == "vol1":
-        root = CONTENTS_ROOT / "vol1"
-    elif scope == "vol2":
-        root = CONTENTS_ROOT / "vol2"
+    if scope in BOOK_VOLUMES:
+        root = CONTENTS_ROOT / scope
     elif scope == "both":
         return sorted(
             _walk(CONTENTS_ROOT / "vol1") + _walk(CONTENTS_ROOT / "vol2")
         )
+    elif scope == "all":
+        files: list[Path] = []
+        for vol in BOOK_VOLUMES:
+            vol_root = CONTENTS_ROOT / vol
+            if vol_root.exists():
+                files.extend(_walk(vol_root))
+        return sorted(files)
     else:
         root = Path(scope)
 
@@ -202,7 +208,7 @@ def scan(
         print(f"  Loaded {len(checks)} check modules: "
               f"{', '.join(c for c, _ in checks)}", file=sys.stderr)
 
-    scope_tag = scope if scope in ("vol1", "vol2", "both") else "scope"
+    scope_tag = scope if scope in (*BOOK_VOLUMES, "both", "all") else "scope"
     ledger = Ledger(scope=scope_tag, rule_file_sha=get_rule_file_sha())
 
     start = time.time()
@@ -345,7 +351,7 @@ def main() -> int:
     parser.add_argument(
         "--scope",
         required=True,
-        help="Scope: vol1, vol2, both, or a path to a file or directory",
+        help="Scope: vol1, vol2, vol3, vol4, all, both (vol1+vol2), or a path to a file or directory",
     )
     parser.add_argument(
         "--categories",

@@ -11,7 +11,7 @@ elements). These render as literal text in browsers and indicate a bug.
 
 Usage (run from repo root):
     python3 binder/tools/audit/math_render/audit_math_rendering.py               # all chapters
-    python3 binder/tools/audit/math_render/audit_math_rendering.py vol1/intro    # one chapter
+    python3 binder/tools/audit/math_render/audit_math_rendering.py vol1/01_introduction  # one chapter
     python3 binder/tools/audit/math_render/audit_math_rendering.py --skip-build  # just scan
 """
 
@@ -25,12 +25,12 @@ import time
 from dataclasses import dataclass, field, asdict
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterable
 
 REPO = Path(__file__).resolve().parents[4]
+VOLUMES = ("vol1", "vol2", "vol3", "vol4")
 BUILD_DIRS = {
-    "vol1": REPO  / "books" / "_build" / "html-vol1",
-    "vol2": REPO  / "books" / "_build" / "html-vol2",
+    vol: REPO / "books" / "_build" / f"html-{vol}"
+    for vol in VOLUMES
 }
 BINDER = REPO / "binder" / "binder"
 
@@ -117,10 +117,12 @@ class ChapterReport:
 
 
 def list_chapters() -> list[tuple[str, str, Path]]:
-    """Return list of (name, volume, qmd_path) for all chapters in vol1+vol2."""
+    """Return list of (name, volume, qmd_path) for all chapters across all volumes."""
     chapters = []
-    for vol in ("vol1", "vol2"):
-        contents = REPO  / "books" / vol
+    for vol in VOLUMES:
+        contents = REPO / "books" / vol
+        if not contents.is_dir():
+            continue
         for qmd in sorted(contents.glob("*/*.qmd")):
             # Skip non-chapter files (parts, frontmatter sub-files starting with _)
             if qmd.name.startswith("_"):
@@ -142,17 +144,17 @@ def build_chapter(name: str, volume: str) -> tuple[bool, float, str]:
         timeout=600,
     )
     secs = time.time() - t0
-    ok = proc.returncode == 0 and "build completed" in (proc.stdout or "").lower()
+    ok = proc.returncode == 0 and "build complete" in (proc.stdout or "").lower()
     return ok, secs, (proc.stdout or "") + (proc.stderr or "")
 
 
 def find_html(name: str, volume: str, qmd_path: Path) -> Path | None:
     """Locate the rendered HTML for this chapter."""
     base = BUILD_DIRS[volume]
-    rel = qmd_path.relative_to(REPO  / "books").with_suffix(".html")
-    candidate = base / rel
-    if candidate.exists():
-        return candidate
+    rel = qmd_path.relative_to(REPO / "books").with_suffix(".html")
+    for candidate in (base / "chapters" / name / rel, base / rel):
+        if candidate.exists():
+            return candidate
     # Fallback: search by filename stem
     for hit in base.rglob(f"{name}.html"):
         return hit
@@ -228,7 +230,11 @@ def main():
     failed to build; other errors, such as missing HTML, leave the exit code 0.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("chapters", nargs="*", help="vol1/<chap> tokens to audit; default = all")
+    ap.add_argument(
+        "chapters",
+        nargs="*",
+        help="<vol>/<chap> tokens (vol1..vol4) to audit; default = all",
+    )
     ap.add_argument("--skip-build", action="store_true", help="reuse existing _build HTML")
     ap.add_argument("--report", default="audit-math-report.json")
     ap.add_argument("--text-report", default="audit-math-report.md")

@@ -54,7 +54,6 @@ registries, manifests, or review artifacts unless a check/dry-run flag is passed
 
 | Area | Contents / Documentation |
 | --- | --- |
-| `images/` | [`images/README.md`](images/README.md) — `remove_bg.py`, `analyze_image_sizes.py` |
 | `content/` | Manuscript formatting and editing helpers (`format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`) |
 | `utilities/` | Pipe-table alignment utility (`prettify_pipe_tables.py`) |
 | `audit/` | [`audit/citation_reference_workflow.md`](audit/citation_reference_workflow.md) — citation-claim audit packet workflow |
