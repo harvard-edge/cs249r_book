@@ -68,8 +68,8 @@ class Check:
     ``skip`` lists path parts such as ``/frontmatter/`` whose pages are exempt.
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
     older violations. ``rule_file`` names the configuration file the check reads,
-    usually in ``books/config/binder/rules``; when that file changes, the commit
-    hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
+    in ``books/config/binder/rules`` unless it is a path from the repository; when that
+    file changes, the commit hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
     of types; ``.html`` means the built site. A ``binary`` check opens ``page.file``
     itself, and its pages have no text.
     ``needs`` names a program the check runs; without it, the check fails and says so.

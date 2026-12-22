@@ -148,27 +148,16 @@ def test_bib_terms_are_read_from_the_book_config() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("filename", "expected_flag"),
-    [
-        ("mitpress_terms.yaml", "mitpress_terms_rule_changed"),
-        ("index_allowlist.yaml", "index_allowlist_changed"),
-        ("spelling_prose_allowlist.txt", "spelling_prose_allowlist_changed"),
-        ("spelling_tikz_allowlist.txt", "spelling_tikz_allowlist_changed"),
-        ("bib_terms.yaml", "bib_terms_rule_changed"),
-    ],
-)
-def test_staged_partition_escalates_on_each_new_rule_file(
-    tmp_path: Path, filename: str, expected_flag: str
-) -> None:
+@pytest.mark.parametrize("filename", ALL_TEN_RULE_FILES)
+def test_staged_partition_escalates_on_each_new_rule_file(tmp_path: Path, filename: str) -> None:
     books = tmp_path / "books"
     rule_file = books / "config" / "binder" / "rules" / filename
     rule_file.parent.mkdir(parents=True)
     rule_file.write_text("# rule\n", encoding="utf-8")
 
     part = StagedPartition.from_inputs(tmp_path, books, [rule_file])
-    assert part.rules_changed is True
-    assert getattr(part, expected_flag) is True
+    assert part.changed == {f"books/config/binder/rules/{filename}"}
+    assert part.full_corpus is False
 
 
 def test_staged_partition_failsafe_escalates_unknown_rule_file_to_full_corpus(
@@ -180,7 +169,6 @@ def test_staged_partition_failsafe_escalates_unknown_rule_file_to_full_corpus(
     unknown_rule.write_text("terms: []\n", encoding="utf-8")
 
     part = StagedPartition.from_inputs(tmp_path, books, [unknown_rule])
-    assert part.rules_changed is True
     assert part.full_corpus is True
 
 
@@ -263,10 +251,11 @@ def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
     )
 
     part = StagedPartition.from_inputs(tmp_path, books, [custom_cfg])
-    assert part.custom_numbered_blocks_changed is True
+    blocks = "books/config/shared/base/custom-numbered-blocks.yml"
+    assert part.changed == {blocks}
     assert part.full_corpus is False
-    assert SCOPE_SPECS[("markup", "callouts")].escalate_on == "custom_numbered_blocks_changed"
-    assert SCOPE_SPECS[("refs", "callout-ref-form")].escalate_on == "custom_numbered_blocks_changed"
+    assert SCOPE_SPECS[("markup", "callouts")].escalate_on == (blocks,)
+    assert SCOPE_SPECS[("refs", "callout-ref-form")].escalate_on == (blocks,)
 
     ch = books / "vol1" / "01_intro" / "01_intro.qmd"
     ch.parent.mkdir(parents=True)

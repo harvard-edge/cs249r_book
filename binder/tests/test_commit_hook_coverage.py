@@ -48,11 +48,14 @@ def test_default_checks_outside_the_shared_hook_have_their_own():
     assert not missing, f"no commit hook runs: {missing}"
 
 
-_SOURCE = Path(runner.__file__).read_text(encoding="utf-8")
-_NAMED_FILES = sorted(set(re.findall(r'"((?:binder|books)/[^"]+\.\w+)"', _SOURCE)))
+_TRIGGERS = sorted(
+    {path for spec in runner.SCOPE_SPECS.values() for path in spec.escalate_on if path[0] != "<"}
+    | {"books/config/binder/binder.yaml"}
+)
 
 
-@pytest.mark.parametrize("path", _NAMED_FILES)
-def test_shared_hook_starts_for_every_file_the_runner_reacts_to(path):
-    assert (ROOT / path).is_file(), f"{path} moved: update _precommit_runner.py"
-    assert re.search(HOOKS["book-check-all"]["files"], path)
+@pytest.mark.parametrize("path", _TRIGGERS)
+def test_shared_hook_starts_for_every_file_that_rechecks_the_book(path):
+    assert (ROOT / path).exists(), f"{path} moved: update the check or _precommit_runner.py"
+    changed = f"{path}example.py" if path.endswith("/") else path
+    assert re.search(HOOKS["book-check-all"]["files"], changed)

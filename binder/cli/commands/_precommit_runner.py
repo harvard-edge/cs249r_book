@@ -19,19 +19,17 @@ from __future__ import annotations
 import copy
 import os
 import re
-import subprocess
 from argparse import Namespace
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-from binder.cli.commands._validation_targets import is_chapter_qmd
+from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
 from binder.cli.core.project_config import DEFAULT_RULE_FILES
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
 from binder.topics.check import Check as TopicCheck
 from binder.topics.registry import CHECKS as TOPIC_CHECKS
-
 
 VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
 _VOLUME_SET = frozenset(VOLUME_NAMES)
@@ -39,6 +37,11 @@ _VOL12_SET = frozenset({"vol1", "vol2"})
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
 _KNOWN_RULE_FILES = frozenset(DEFAULT_RULE_FILES)
+_RULES = "books/config/binder/rules/"
+_BASELINES = "books/config/binder/baselines/"
+# Markers in ``StagedPartition.changed`` for a commit that deletes files of the book.
+DELETED_FILE = "<deleted file>"
+DELETED_IMAGE = "<deleted image>"
 _NON_READER_JSON_NAMES = frozenset({"datapackage.json", "epoch_sustainability_manifest.json"})
 _VOL_RE = re.compile(r"^vol[1-4]$")
 
@@ -153,29 +156,6 @@ def _rel_posix(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
-def _staged_deleted_paths(repo_root: Path) -> tuple[Path, ...]:
-    """Return resolved paths staged for git deletion under *repo_root*, or ()."""
-    if not (repo_root / ".git").exists():
-        return ()
-    try:
-        proc = subprocess.run(
-            ["git", "diff", "--cached", "--diff-filter=D", "--name-only", "-z"],
-            cwd=repo_root,
-            capture_output=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ()
-    if proc.returncode != 0 or not proc.stdout:
-        return ()
-    paths = [
-        (repo_root / entry).resolve()
-        for entry in proc.stdout.decode("utf-8", errors="surrogateescape").split("\0")
-        if entry
-    ]
-    return tuple(dict.fromkeys(paths))
-
-
 def _expand_input_paths(
     repo_root: Path,
     raw_files: Sequence[str | Path],
@@ -224,7 +204,7 @@ def _expand_input_paths(
 
 @dataclass(frozen=True)
 class StagedPartition:
-    """Partitioned view of staged inputs and escalation flags for pre-commit routing."""
+    """The files of a commit, sorted by kind."""
 
     full_corpus: bool
     all_paths: tuple[Path, ...]
@@ -238,30 +218,17 @@ class StagedPartition:
     raster_images: tuple[Path, ...]
     svg_files: tuple[Path, ...]
     dataset_files: tuple[Path, ...]
-    datapackage_or_manifest: bool
-    dataset_checks_changed: bool
-    captions_baseline_changed: bool
-    accepted_fps_changed: bool
-    accepted_fps_notation_changed: bool
-    currency_checker_changed: bool
-    explore_runtime_changed: bool
     touched_volumes: tuple[str, ...]
-    binder_yaml_changed: bool = False
-    abbreviations_rule_changed: bool = False
-    concept_terms_rule_changed: bool = False
-    heading_rules_changed: bool = False
-    footnote_caps_allowlist_changed: bool = False
-    unit_token_allowlist_changed: bool = False
-    mitpress_terms_rule_changed: bool = False
-    index_allowlist_changed: bool = False
-    spelling_prose_allowlist_changed: bool = False
-    spelling_tikz_allowlist_changed: bool = False
-    bib_terms_rule_changed: bool = False
-    rules_changed: bool = False
-    custom_numbered_blocks_changed: bool = False
-    deleted_book_paths: tuple[Path, ...] = ()
+    changed: frozenset[str] = frozenset()  # repository paths, and the two DELETED markers
     has_deleted_book_files: bool = False
-    deleted_image_files: bool = False
+
+    def includes(self, triggers: Sequence[str]) -> bool:
+        """Return True if a trigger changed: a file, or any file in a folder that ends in "/"."""
+        return any(
+            path == trigger or (trigger.endswith("/") and path.startswith(trigger))
+            for trigger in triggers
+            for path in self.changed
+        )
 
     @property
     def chapters_and_quizzes(self) -> list[Path]:
@@ -278,13 +245,13 @@ class StagedPartition:
         force_full: bool = False,
         staged_deleted: Sequence[Path] | None = None,
     ) -> "StagedPartition":
-        """Partition raw CLI paths into typed buckets and escalation booleans."""
+        """Sort the paths given on the command line."""
         resolved_repo = repo_root.resolve()
         resolved_book = book_dir.resolve()
         if staged_deleted is not None:
             deleted_all = tuple(dict.fromkeys(Path(p).resolve() for p in staged_deleted))
         elif not force_full and raw_files:
-            deleted_all = _staged_deleted_paths(resolved_repo)
+            deleted_all = tuple(sorted(staged_deletions(resolved_repo)))
         else:
             deleted_all = ()
         deleted_set = set(deleted_all)
@@ -309,40 +276,19 @@ class StagedPartition:
 
         touched_vols: set[str] = set()
 
-        datapackage_or_manifest = False
-        dataset_checks_changed = False
-        captions_baseline_changed = False
-        accepted_fps_changed = False
-        accepted_fps_notation_changed = False
-        currency_checker_changed = False
-        explore_runtime_changed = False
-        binder_yaml_changed = False
-        abbreviations_rule_changed = False
-        concept_terms_rule_changed = False
-        heading_rules_changed = False
-        footnote_caps_allowlist_changed = False
-        unit_token_allowlist_changed = False
-        mitpress_terms_rule_changed = False
-        index_allowlist_changed = False
-        spelling_prose_allowlist_changed = False
-        spelling_tikz_allowlist_changed = False
-        bib_terms_rule_changed = False
-        rules_changed = False
-        custom_numbered_blocks_changed = False
+        changed: set[str] = set()
 
         deleted_book_paths = tuple(
             p for p in deleted_all if resolved_book in p.parents
         )
         has_deleted_book_files = bool(deleted_book_paths)
-        deleted_image_files = False
-        if has_deleted_book_files:
-            datapackage_or_manifest = True
-            for del_p in deleted_book_paths:
-                del_vol = _volume_of(del_p, resolved_book, resolved_repo)
-                if del_vol in _VOLUME_SET:
-                    touched_vols.add(del_vol)
-                if del_p.suffix.lower() in _RASTER_EXTS or del_p.suffix.lower() == ".svg":
-                    deleted_image_files = True
+        for deleted in deleted_book_paths:
+            changed.add(DELETED_FILE)
+            if deleted.suffix.lower() in _RASTER_EXTS | {".svg"}:
+                changed.add(DELETED_IMAGE)
+            volume = _volume_of(deleted, resolved_book, resolved_repo)
+            if volume in _VOLUME_SET:
+                touched_vols.add(volume)
 
         for path in expanded:
             rel_repo = _rel_posix(path, resolved_repo)
@@ -351,115 +297,12 @@ class StagedPartition:
             suffix = path.suffix.lower()
             vol = _volume_of(path, resolved_book, resolved_repo) if in_books else None
 
-            # Escalation triggers (canonical books/config/binder/ and books/ paths)
-            if rel_repo == "books/config/binder/binder.yaml" or rel_book == "config/binder/binder.yaml":
-                binder_yaml_changed = True
+            name = f"books/{rel_book}" if in_books else rel_repo
+            changed.add(name)
+            # A new rule file that no check names yet might affect any of them.
+            unknown_rule = name.startswith(_RULES) and path.name not in _KNOWN_RULE_FILES
+            if name == "books/config/binder/binder.yaml" or unknown_rule:
                 full_corpus = True
-            if (
-                rel_repo == "books/config/binder/rules/abbreviations.yaml"
-                or rel_book == "config/binder/rules/abbreviations.yaml"
-            ):
-                abbreviations_rule_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/concept_terms.yaml"
-                or rel_book == "config/binder/rules/concept_terms.yaml"
-            ):
-                concept_terms_rule_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/heading_rules.yaml"
-                or rel_book == "config/binder/rules/heading_rules.yaml"
-            ):
-                heading_rules_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/footnote_caps_allowlist.txt"
-                or rel_book == "config/binder/rules/footnote_caps_allowlist.txt"
-            ):
-                footnote_caps_allowlist_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/unit_token_allowlist.txt"
-                or rel_book == "config/binder/rules/unit_token_allowlist.txt"
-            ):
-                unit_token_allowlist_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/mitpress_terms.yaml"
-                or rel_book == "config/binder/rules/mitpress_terms.yaml"
-            ):
-                mitpress_terms_rule_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/index_allowlist.yaml"
-                or rel_book == "config/binder/rules/index_allowlist.yaml"
-            ):
-                index_allowlist_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/spelling_prose_allowlist.txt"
-                or rel_book == "config/binder/rules/spelling_prose_allowlist.txt"
-            ):
-                spelling_prose_allowlist_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/spelling_tikz_allowlist.txt"
-                or rel_book == "config/binder/rules/spelling_tikz_allowlist.txt"
-            ):
-                spelling_tikz_allowlist_changed = True
-            if (
-                rel_repo == "books/config/binder/rules/bib_terms.yaml"
-                or rel_book == "config/binder/rules/bib_terms.yaml"
-            ):
-                bib_terms_rule_changed = True
-            if (
-                rel_repo.startswith("books/config/binder/rules/")
-                or rel_book.startswith("config/binder/rules/")
-            ):
-                rules_changed = True
-                # Fail-safe escalation: any unrecognized rule file under
-                # books/config/binder/rules/ escalates to full_corpus so newly
-                # added rule files never silently bypass pre-commit checks.
-                rule_name = path.name
-                if rule_name not in _KNOWN_RULE_FILES:
-                    full_corpus = True
-            if (
-                rel_repo == "books/config/shared/base/custom-numbered-blocks.yml"
-                or rel_book == "config/shared/base/custom-numbered-blocks.yml"
-            ):
-                custom_numbered_blocks_changed = True
-            if rel_repo in (
-                "books/datapackage.json",
-                "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
-            ) or rel_book in (
-                "datapackage.json",
-                "vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
-            ):
-                datapackage_or_manifest = True
-            if rel_repo.startswith("binder/topics/datasets/"):
-                datapackage_or_manifest = True
-                dataset_checks_changed = True
-            if (
-                rel_repo == "books/config/binder/baselines/captions_baseline.json"
-                or rel_book == "config/binder/baselines/captions_baseline.json"
-            ):
-                captions_baseline_changed = True
-            if (
-                rel_repo == "books/config/binder/baselines/accepted_fps.json"
-                or rel_book == "config/binder/baselines/accepted_fps.json"
-            ):
-                accepted_fps_changed = True
-            if (
-                rel_repo == "books/config/binder/baselines/accepted_fps_notation.json"
-                or rel_book == "config/binder/baselines/accepted_fps_notation.json"
-            ):
-                accepted_fps_notation_changed = True
-            if rel_repo == "binder/topics/math/currency.py":
-                currency_checker_changed = True
-            if (
-                rel_repo.startswith("books/_extensions/mlsysbook-ext/figure-explore/")
-                or rel_book.startswith("_extensions/mlsysbook-ext/figure-explore/")
-                or rel_repo in (
-                    "binder/cli/core/explore_figures.py",
-                    "binder/tools/scripts/compile_figure_explore.py",
-                    "binder/topics/figures/explore_bindings.py",
-                    "binder/tests/test_figure_explore_compiler.py",
-                )
-            ):
-                explore_runtime_changed = True
 
             if not in_books:
                 continue
@@ -510,30 +353,9 @@ class StagedPartition:
             raster_images=tuple(raster_images),
             svg_files=tuple(svg_files),
             dataset_files=tuple(dataset_files),
-            datapackage_or_manifest=datapackage_or_manifest,
-            dataset_checks_changed=dataset_checks_changed,
-            captions_baseline_changed=captions_baseline_changed,
-            accepted_fps_changed=accepted_fps_changed,
-            accepted_fps_notation_changed=accepted_fps_notation_changed,
-            currency_checker_changed=currency_checker_changed,
-            explore_runtime_changed=explore_runtime_changed,
             touched_volumes=tuple(sorted(touched_vols)),
-            binder_yaml_changed=binder_yaml_changed,
-            abbreviations_rule_changed=abbreviations_rule_changed,
-            concept_terms_rule_changed=concept_terms_rule_changed,
-            heading_rules_changed=heading_rules_changed,
-            footnote_caps_allowlist_changed=footnote_caps_allowlist_changed,
-            unit_token_allowlist_changed=unit_token_allowlist_changed,
-            mitpress_terms_rule_changed=mitpress_terms_rule_changed,
-            index_allowlist_changed=index_allowlist_changed,
-            spelling_prose_allowlist_changed=spelling_prose_allowlist_changed,
-            spelling_tikz_allowlist_changed=spelling_tikz_allowlist_changed,
-            bib_terms_rule_changed=bib_terms_rule_changed,
-            rules_changed=rules_changed,
-            custom_numbered_blocks_changed=custom_numbered_blocks_changed,
-            deleted_book_paths=deleted_book_paths,
+            changed=frozenset(changed),
             has_deleted_book_files=has_deleted_book_files,
-            deleted_image_files=deleted_image_files,
         )
 
 
@@ -545,7 +367,7 @@ class ScopeSpec:
     scope: str
     locality: Locality
     target_kind: str = "chapter_qmds"
-    escalate_on: str | tuple[str, ...] | None = None
+    escalate_on: tuple[str, ...] = ()
     opt_in_precommit: bool = False
     notes: str = ""
 
@@ -582,7 +404,7 @@ def _spec(
     locality: Locality,
     target_kind: str = "chapter_qmds",
     *,
-    escalate_on: str | tuple[str, ...] | None = None,
+    escalate_on: tuple[str, ...] = (),
     opt_in_precommit: bool = False,
     notes: str = "",
 ) -> tuple[tuple[str, str], ScopeSpec]:
@@ -600,21 +422,6 @@ def _spec(
     )
 
 
-# The StagedPartition flag that is set when a configuration file changes.
-_RULE_FILE_FLAGS = {
-    "abbreviations.yaml": "abbreviations_rule_changed",
-    "concept_terms.yaml": "concept_terms_rule_changed",
-    "custom-numbered-blocks.yml": "custom_numbered_blocks_changed",
-    "footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed",
-    "heading_rules.yaml": "heading_rules_changed",
-    "index_allowlist.yaml": "index_allowlist_changed",
-    "mitpress_terms.yaml": "mitpress_terms_rule_changed",
-    "spelling_prose_allowlist.txt": "spelling_prose_allowlist_changed",
-    "spelling_tikz_allowlist.txt": "spelling_tikz_allowlist_changed",
-    "unit_token_allowlist.txt": "unit_token_allowlist_changed",
-}
-
-
 def _topic_locality(check: TopicCheck) -> Locality:
     """Return how much of the book a topic check must read after an edit."""
     if check.suffix != ".qmd" or check.find_in_repo:
@@ -624,13 +431,14 @@ def _topic_locality(check: TopicCheck) -> Locality:
     return Locality.VOLUME_LOCAL if check.find_in_volume else Locality.FILE_LOCAL
 
 
-def _topic_escalation(check: TopicCheck) -> str | None:
-    """Return the flag that makes a topic check read every page, if it has one."""
-    if check.suffix != ".qmd":
-        return None
+def _topic_escalation(check: TopicCheck) -> tuple[str, ...]:
+    """Return the configuration files that make a topic check read every page again."""
+    triggers = []
     if check.baseline:
-        return "captions_baseline_changed"
-    return _RULE_FILE_FLAGS[check.rule_file] if check.rule_file else None
+        triggers.append(_BASELINES + "captions_baseline.json")
+    if check.rule_file:
+        triggers.append(check.rule_file if "/" in check.rule_file else _RULES + check.rule_file)
+    return tuple(triggers)
 
 
 # Exhaustive registry covering every active default=True scope in
@@ -667,7 +475,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "consistency",
             Locality.FILE_LOCAL,
             "vol12_qmds_target_files",
-            escalate_on="accepted_fps_notation_changed",
+            escalate_on=(_BASELINES + "accepted_fps_notation.json",),
             notes="Filtered to vol1/vol2 for exact parity with audit.scan scope='both'",
         ),
 
@@ -677,34 +485,45 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "currency",
             Locality.FILE_LOCAL,
             "currency_files",
-            escalate_on="currency_checker_changed",
+            escalate_on=("binder/topics/math/currency.py",),
         ),
         _spec(
             "figures",
             "files",
             Locality.FILE_LOCAL,
             "chapter_qmds",
-            escalate_on="deleted_image_files",
+            escalate_on=(DELETED_IMAGE,),
         ),
         _spec(
             "figures",
             "data-provenance",
             Locality.FILE_LOCAL,
             "chapters_and_datasets",
-            escalate_on=("datapackage_or_manifest", "has_deleted_book_files"),
+            escalate_on=(
+                "books/datapackage.json",
+                "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
+                "binder/topics/datasets/",
+                DELETED_FILE,
+            ),
         ),
         _spec(
             "figures",
             "cell-provenance",
             Locality.FILE_LOCAL,
             "raw_book_qmds",
-            escalate_on="dataset_checks_changed",
+            escalate_on=("binder/topics/datasets/",),
         ),
         _spec(
             "figures",
             "explore-bindings",
             Locality.FILE_LOCAL,
-            escalate_on="explore_runtime_changed",
+            escalate_on=(
+                "books/_extensions/mlsysbook-ext/figure-explore/",
+                "binder/cli/core/explore_figures.py",
+                "binder/tools/scripts/compile_figure_explore.py",
+                "binder/topics/figures/explore_bindings.py",
+                "binder/tests/test_figure_explore_compiler.py",
+            ),
             opt_in_precommit=True,
         ),
         _spec("figures", "print-scale", Locality.FILE_LOCAL, opt_in_precommit=True),
@@ -715,7 +534,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "missing",
             Locality.FILE_LOCAL,
             "chapter_qmds",
-            escalate_on="deleted_image_files",
+            escalate_on=(DELETED_IMAGE,),
         ),
         _spec(
             "refs",
@@ -802,13 +621,8 @@ def ordered_consolidated_specs(
 
 
 def _is_escalated(spec: ScopeSpec, partition: StagedPartition) -> bool:
-    if partition.full_corpus:
-        return True
-    if not spec.escalate_on:
-        return False
-    if isinstance(spec.escalate_on, tuple):
-        return any(getattr(partition, flag, False) for flag in spec.escalate_on)
-    return bool(getattr(partition, spec.escalate_on, False))
+    """Return True if the commit makes this check read every page, not only the changed ones."""
+    return partition.full_corpus or partition.includes(spec.escalate_on)
 
 
 def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bool:
@@ -995,6 +809,10 @@ class PreCommitRunner:
         # FILE_LOCAL
         return self._dispatch_file_local(spec, partition, cache, ns)
 
+    def _run_on(self, spec: ScopeSpec, ns: Namespace, **files: list[Path]) -> list[Any]:
+        """Run a check on the files given, or not at all if there are none."""
+        return self._run_one(spec, self.book_dir, ns, **files) if any(files.values()) else []
+
     def _dispatch_file_local(
         self,
         spec: ScopeSpec,
@@ -1002,122 +820,28 @@ class PreCommitRunner:
         cache: CorpusCache,
         ns: Namespace,
     ) -> list[Any]:
-        escalated = _is_escalated(spec, partition)
+        whole_book = self._clone_ns(ns, files=[])
+        if _is_escalated(spec, partition):
+            return self._run_one(spec, self.book_dir, whole_book)
+        chapters, pages = list(partition.chapter_qmds), list(partition.raw_book_qmds)
         kind = spec.target_kind
-
         if kind == "chapter_qmds":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.chapter_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                batch_qmds=list(partition.chapter_qmds),
-            )
-
-        if kind == "chapter_qmds_target_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.chapter_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(partition.chapter_qmds),
-            )
-
+            return self._run_on(spec, whole_book, batch_qmds=chapters)
         if kind == "raw_book_qmds":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.raw_book_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                batch_qmds=list(partition.raw_book_qmds),
-                target_files=list(partition.raw_book_qmds),
-            )
-
+            return self._run_on(spec, whole_book, batch_qmds=pages, target_files=pages)
         if kind == "chapters_and_datasets":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            targets = [*partition.raw_book_qmds, *partition.dataset_files]
-            if not targets:
-                return []
-            return self._run_one(
-                spec, self.book_dir, self._clone_ns(ns, files=[]), target_files=targets
-            )
-
-        if kind == "vol12_qmds_target_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.raw_book_qmds:
-                return []
-            # When only vol3/vol4 QMDs changed, pass empty target list so the
-            # runner returns a 0-file pass in 0ms (exact parity with scope='both').
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(partition.vol12_qmds),
-            )
-
-        if kind == "currency_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            targets = (
-                *partition.raw_book_qmds,
-                *partition.quiz_jsons,
-                *partition.book_jsons,
-                *partition.svg_files,
-            )
-            if not targets:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(targets),
-            )
-
-        if kind == "raster_images":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.raster_images:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(partition.raster_images),
-            )
-
-        if kind == "svg_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.svg_files:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(partition.svg_files),
-            )
-
+            files = [*pages, *partition.dataset_files]
+            return self._run_on(spec, whole_book, target_files=files)
         if kind == "chapters_and_quizzes":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.chapters_and_quizzes:
-                return []
+            return self._run_on(spec, whole_book, target_files=partition.chapters_and_quizzes)
+        if kind == "currency_files":
+            files = [*pages, *partition.quiz_jsons, *partition.book_jsons, *partition.svg_files]
+            return self._run_on(spec, whole_book, target_files=files)
+        if kind == "vol12_qmds_target_files" and pages:
+            # With changes in Volumes III and IV only, this reports a pass on no files.
             return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=partition.chapters_and_quizzes,
+                spec, self.book_dir, whole_book, target_files=list(partition.vol12_qmds)
             )
-
+        if kind == "vol12_qmds_target_files":
+            return []
         raise ValueError(f"Unsupported target_kind {kind!r} for {spec.group}:{spec.scope}")

@@ -21,7 +21,7 @@ from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
 from binder.topics.markup.markdown import parse_div_opening
 
-BLOCKS_FILE = "custom-numbered-blocks.yml"
+BLOCKS_FILE = "books/config/shared/base/custom-numbered-blocks.yml"
 _QUARTO_TYPES = frozenset(
     f"callout-{name}" for name in ("note", "tip", "warning", "caution", "important")
 )
@@ -42,7 +42,7 @@ def allowed_types(blocks_file: Path) -> frozenset[str]:
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each callout with a wrong type, title, or icon setting."""
-    allowed = allowed_types(default_repo_root() / "books/config/shared/base" / BLOCKS_FILE)
+    allowed = allowed_types(default_repo_root() / BLOCKS_FILE)
     for number, line in lines_outside_code(page.lines):
         text = line.strip()
         div = parse_div_opening(text)

@@ -274,18 +274,18 @@ def test_staged_partition_wave_a_escalations(tmp_path: Path) -> None:
         p.write_text("{}", encoding="utf-8")
 
     p_cap = StagedPartition.from_inputs(tmp_path, books, [captions])
-    assert p_cap.captions_baseline_changed is True
+    assert p_cap.includes(SCOPE_SPECS["tables", "caption-required"].escalate_on)
     assert p_cap.book_jsons == ()
 
     p_ep = StagedPartition.from_inputs(tmp_path, books, [epoch])
-    assert p_ep.datapackage_or_manifest is True
+    assert p_ep.includes(SCOPE_SPECS["figures", "data-provenance"].escalate_on)
     assert p_ep.book_jsons == ()
 
     p_exp = StagedPartition.from_inputs(tmp_path, books, [explore_reg])
-    assert p_exp.explore_runtime_changed is True
+    assert p_exp.includes(SCOPE_SPECS["figures", "explore-bindings"].escalate_on)
 
     p_cur = StagedPartition.from_inputs(tmp_path, books, [currency_py])
-    assert p_cur.currency_checker_changed is True
+    assert p_cur.includes(SCOPE_SPECS["numbers", "currency"].escalate_on)
 
 
 # ---------------------------------------------------------------------------
@@ -928,24 +928,18 @@ def test_rules_and_binder_yaml_escalate_affected_corpus_scopes(tmp_path: Path, c
     for f in (abbr, concept, heading, fn_caps, unit_tok, binder_yaml):
         f.write_text("# rule\n", encoding="utf-8")
 
-    p_abbr = StagedPartition.from_inputs(tmp_path, books, [abbr])
-    assert p_abbr.abbreviations_rule_changed is True
-    assert p_abbr.full_corpus is False
-
-    p_concept = StagedPartition.from_inputs(tmp_path, books, [concept])
-    assert p_concept.concept_terms_rule_changed is True
-
-    p_heading = StagedPartition.from_inputs(tmp_path, books, [heading])
-    assert p_heading.heading_rules_changed is True
-
-    p_fn = StagedPartition.from_inputs(tmp_path, books, [fn_caps])
-    assert p_fn.footnote_caps_allowlist_changed is True
-
-    p_unit = StagedPartition.from_inputs(tmp_path, books, [unit_tok])
-    assert p_unit.unit_token_allowlist_changed is True
+    for file, scope in (
+        (abbr, ("prose", "abbreviation-first-use")),
+        (concept, ("prose", "concept-caps")),
+        (heading, ("headers", "case")),
+        (fn_caps, ("footnotes", "capitalization")),
+        (unit_tok, ("numbers", "unit-spacing")),
+    ):
+        part = StagedPartition.from_inputs(tmp_path, books, [file])
+        assert part.includes(SCOPE_SPECS[scope].escalate_on), scope
+        assert part.full_corpus is False
 
     p_binder = StagedPartition.from_inputs(tmp_path, books, [binder_yaml])
-    assert p_binder.binder_yaml_changed is True
     assert p_binder.full_corpus is True
 
     # End-to-end: staging ONLY abbreviations.yaml runs abbreviation-first-use across the corpus
@@ -1004,10 +998,10 @@ def test_nonexistent_path_fails_exit_1_and_staged_git_rm_escalates(tmp_path: Pat
     # Staged deletion under books/ escalates CORPUS_GLOBAL, VOLUME_LOCAL (vol1), and data-provenance
     part = StagedPartition.from_inputs(tmp_path, books, [ch2])
     assert part.has_deleted_book_files is True
-    assert ch1.resolve() in part.deleted_book_paths
+    assert "<deleted file>" in part.changed
     assert "vol1" in part.touched_volumes
     assert "vol2" in part.touched_volumes
-    assert part.datapackage_or_manifest is True
+    assert part.includes(SCOPE_SPECS["figures", "data-provenance"].escalate_on)
 
     # Taxonomy --files fast path must escalate when a vol1 QMD is staged for deletion
     from taxonomy.src.book.commands import _has_staged_taxonomy_deletions

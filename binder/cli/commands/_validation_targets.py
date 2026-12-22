@@ -7,9 +7,9 @@ support a selection of multiple volumes, resolved by the PDF runner.
 
 from __future__ import annotations
 
+import subprocess
 from argparse import Namespace
 from pathlib import Path
-import subprocess
 
 from binder.cli.core.discovery import VOLUME_DIRS
 
@@ -53,7 +53,7 @@ def _has_input(root: Path, suffix: str) -> bool:
     )
 
 
-def _staged_deleted_paths(repo_root: Path) -> set[Path]:
+def staged_deletions(repo_root: Path) -> set[Path]:
     """Return resolved paths staged for git deletion under *repo_root*, or empty set."""
     if not (repo_root / ".git").exists():
         return set()
@@ -106,7 +106,7 @@ def check_roots(book_dir: Path, ns: Namespace) -> list[Path]:
                     else:
                         missing.append((raw, (cand_repo, cand_cwd)))
             if missing:
-                staged_deleted = _staged_deleted_paths(repo_root)
+                staged_deleted = staged_deletions(repo_root)
                 not_deleted = [
                     raw for raw, cands in missing if not any(c in staged_deleted for c in cands)
                 ]

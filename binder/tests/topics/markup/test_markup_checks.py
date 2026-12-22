@@ -201,7 +201,7 @@ def test_a_callout_is_only_referenced_from_its_own_chapter():
 
 
 def test_callout_types_come_from_the_book_configuration(tmp_path):
-    book = default_repo_root() / "books/config/shared/base" / callouts.BLOCKS_FILE
+    book = default_repo_root() / callouts.BLOCKS_FILE
     assert {"callout-note", "callout-war-story", "callout-quiz-question"} <= (
         callouts.allowed_types(book))
 
