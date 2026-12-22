@@ -2,7 +2,7 @@
 
 Lives in ``cli/core/`` with zero imports from ``cli/checks/`` or
 ``cli/commands/`` so both ``cli/commands/headings.py`` and
-``cli/checks/markup_checks.py`` share the same sentence-case rules and
+``topics/markup/callout_title_case.py`` share the same sentence-case rules and
 exemption predicates without layering inversions.
 """
 

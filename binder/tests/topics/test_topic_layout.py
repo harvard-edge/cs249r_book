@@ -21,6 +21,7 @@ def _imports(tree):
             yield node.module
 
 
+@pytest.mark.filterwarnings("error::SyntaxWarning")  # a docstring with "\\ref" must be raw
 @pytest.mark.parametrize("path", FILES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_topic_files_never_write_and_import_only_what_they_may(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))

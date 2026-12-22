@@ -672,15 +672,19 @@ def _spec(
     )
 
 
-# The StagedPartition flag that is set when a rule file changes.
+# The StagedPartition flag that is set when a configuration file changes.
 _RULE_FILE_FLAGS = {
+    "custom-numbered-blocks.yml": "custom_numbered_blocks_changed",
     "footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed",
+    "heading_rules.yaml": "heading_rules_changed",
     "index_allowlist.yaml": "index_allowlist_changed",
 }
 
 
 def _topic_locality(check: TopicCheck) -> Locality:
     """Return how much of the book a topic check must read after an edit."""
+    if check.suffix != ".qmd":
+        return Locality.SPECIALIZED_HOOK  # this runner only selects chapters
     if check.find_across:
         return Locality.CORPUS_GLOBAL
     return Locality.VOLUME_LOCAL if check.find_in_volume else Locality.FILE_LOCAL
@@ -708,7 +712,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "key-year", Locality.SPECIALIZED_HOOK, "none"),
         _spec("bib", "duplicate-keys", Locality.SPECIALIZED_HOOK, "none"),
-        _spec("json", "syntax", Locality.SPECIALIZED_HOOK, "none"),
         _spec("images", "formats", Locality.SPECIALIZED_HOOK, "none"),
         _spec("images", "svg-xml", Locality.SPECIALIZED_HOOK, "none"),
         _spec("units", "physics", Locality.SPECIALIZED_HOOK, "none"),
@@ -859,37 +862,12 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 check.group,
                 check.name,
                 _topic_locality(check),
-                "chapter_qmds",
+                "chapter_qmds" if check.suffix == ".qmd" else "none",
                 escalate_on=_topic_escalation(check),
             )
             for check in TOPIC_CHECKS
             if check.default
         ),
-
-        # ---- markup (11 scopes) ----
-        _spec("markup", "patterns", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "prose-leaks", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "list-spacing", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "div-fences", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "markup",
-            "callouts",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="custom_numbered_blocks_changed",
-        ),
-        _spec("markup", "callout-title-hygiene", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "markup",
-            "callout-title-case",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="heading_rules_changed",
-        ),
-        _spec("markup", "unclosed-html-comments", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "cross-chapter-callout-ref", Locality.CORPUS_GLOBAL, "chapter_qmds"),
-        _spec("markup", "raw-tex-inline-value", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("markup", "dropcaps", Locality.FILE_LOCAL, "chapter_qmds"),
 
         # ---- code (8 scopes) ----
         _spec("code", "exec", Locality.FILE_LOCAL, "chapter_qmds"),

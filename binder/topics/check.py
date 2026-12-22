@@ -51,8 +51,9 @@ class Check:
 
     ``skip`` lists path parts such as ``/frontmatter/`` whose pages are exempt.
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
-    older violations. ``rule_file`` names the file in ``books/config/binder/rules``
-    the check reads; when that file changes, the commit hook rechecks every page.
+    older violations. ``rule_file`` names the configuration file the check reads,
+    usually in ``books/config/binder/rules``; when that file changes, the commit
+    hook rechecks every page. ``suffix`` is the type of file the check reads.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
 
@@ -69,6 +70,7 @@ class Check:
     skip: tuple[str, ...] = ()
     baseline: str = ""
     rule_file: str = ""
+    suffix: str = ".qmd"
     default: bool = True
 
     def __post_init__(self) -> None:
@@ -96,20 +98,24 @@ def run_check(
     started = time.time()
     files = [file for file in files if check.applies_to(display_path(file))]
 
-    def load(some: Iterable[Path]) -> Iterator[Page]:
-        return (Page(display_path(file), read_text(file)) for file in some)
+    def load(some: Iterable[Path]) -> list[Page]:
+        return [Page(display_path(file), read_text(file)) for file in some]
 
     if check.find is not None:
-        issues = [issue for page in load(files) for issue in _issues_on(check, page)]
+        issues = [
+            issue
+            for file in files
+            for issue in _issues_on(check, display_path(file), lambda: read_text(file))
+        ]
     elif check.find_across is not None:
-        issues = list(_issues_across(check, lambda: check.find_across(list(load(files)))))
+        issues = list(_issues_across(check, lambda: check.find_across(load(files))))
     else:
         issues = []
         for root, members in _by_volume(files).items():
             others = iter_qmd_files(root) if root else members
             volume = [file for file in others if check.applies_to(display_path(file))]
             issues += _issues_across(
-                check, lambda: check.find_in_volume(list(load(members)), list(load(volume)))
+                check, lambda: check.find_in_volume(load(members), load(volume))
             )
     if check.baseline and use_baseline:
         issues = within_baseline(issues, check.baseline)
@@ -122,13 +128,13 @@ def run_check(
     )
 
 
-def _issues_on(check: Check, page: Page) -> Iterator[ValidationIssue]:
+def _issues_on(check: Check, path: str, read: Callable[[], str]) -> Iterator[ValidationIssue]:
     """Yield the check's findings on one page."""
     try:
-        for found in check.find(page):
-            yield _issue(page.path, found)
-    except Exception as exc:  # a crash must fail the run, not pass the page
-        yield _issue(page.path, _crash(check, exc, f"--path {page.path}"))
+        for found in check.find(Page(path, read())):
+            yield _issue(path, found)
+    except Exception as exc:  # a crash or unreadable file must fail the run, not pass
+        yield _issue(path, _crash(check, exc, f"--path {path}"))
 
 
 def _by_volume(files: Iterable[Path]) -> dict[Optional[Path], list[Path]]:

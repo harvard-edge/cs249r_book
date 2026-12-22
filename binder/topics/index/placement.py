@@ -12,8 +12,8 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
-from binder.topics.index.markdown import outside_code
 
 _RULES = (
     ("index_on_heading", re.compile(r"^#{1,6}\s+.*\\index\{"),
@@ -29,7 +29,7 @@ _RULES = (
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each line that breaks one of the rules."""
-    for number, line in outside_code(page.lines):
+    for number, line in lines_outside_code(page.lines):
         for code, pattern, message in _RULES:
             if pattern.search(line):
                 yield Finding(number, code, message, context=line.strip()[:120])

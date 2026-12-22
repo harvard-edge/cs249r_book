@@ -17,8 +17,9 @@ import re
 from collections import defaultdict
 from typing import Iterator, Sequence
 
+from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
-from binder.topics.index.markdown import UNINDEXED_PAGES, outside_code
+from binder.topics.index.markdown import UNINDEXED_PAGES
 
 _DEFINITION = re.compile(r"\\index\{([^}]+)!definition\}")
 _TAGS_AT_END = re.compile(r"(?:\s*\\index\{[^}]+\})*\s*$")
@@ -34,11 +35,11 @@ def find_in_volume(pages: Sequence[Page], volume: Sequence[Page]) -> Iterator[tu
     """Report definitions without bold, repeated definitions, and bold non-definitions."""
     defined: dict[str, list[tuple[Page, int]]] = defaultdict(list)
     for page in volume:
-        for number, line in outside_code(page.lines):
+        for number, line in lines_outside_code(page.lines):
             for match in _DEFINITION.finditer(line):
                 defined[_term(match)].append((page, number))
     for page in pages:
-        for number, line in outside_code(page.lines):
+        for number, line in lines_outside_code(page.lines):
             text = line.strip()
             if text.startswith(("|", "#")):
                 continue

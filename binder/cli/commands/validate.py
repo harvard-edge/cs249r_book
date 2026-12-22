@@ -422,39 +422,7 @@ class ValidateCommand:
         # a comment, not a command name — hence no `mitpress-` prefix on
         # scopes. See the project prose style guide for style provenance.
         # ------------------------------------------------------------------
-        "markup": [
-            Scope("patterns", "_run_rendering",
-                  note="low-level markup (backticks, dollar signs, asterisks)"),
-            Scope("prose-leaks", "_run_prose_tex_leaks",
-                  note="LaTeX ties (0.85~million) and a math closer glued to a digit (128$\\times$32) in Markdown prose"),
-            Scope("list-spacing", "_run_markdown_list_spacing",
-                  note="blank line required between bold lead-in paragraphs and lists"),
-            Scope("div-fences", "_run_div_fences",
-                  note=":::/ :::: balance and form"),
-            Scope("callouts", "_run_callout_structure",
-                  note="supported callout types, titles, and attributes"),
-            Scope("callout-title-hygiene", "_run_callout_title_hygiene",
-                  note="callout title presence, generic titles, trailing periods, and @-ref leaks"),
-            Scope("callout-title-case", "_run_callout_title_case",
-                  note="callout title attribute sentence-case compliance"),
-            Scope("unclosed-html-comments", "_run_unclosed_html_comments",
-                  note="unclosed <!-- HTML comment tags that silently swallow prose"),
-            # Added 2026-10-11 (vol1 streamline): `\mbox{`{python} x`}` in
-            # prose is raw LaTeX, so the HTML build drops the computed value
-            # entirely (ch2, ch4, ch16 each lost a number this way).
-            # Added 2026-10-11: \\ref{nbk-...} to a callout defined in another
-            # chapter renders as raw LaTeX in the per-chapter HTML build.
-            Scope("cross-chapter-callout-ref", "_run_cross_chapter_callout_ref",
-                  note="\\ref{} to a notebook/war-story/checkpoint defined in another file renders raw in HTML; point to its section instead"),
-            Scope("raw-tex-inline-value", "_run_raw_tex_inline_value",
-                  note="raw LaTeX box (\\mbox/\\hbox/\\makebox) around an inline {python} value hides it from HTML"),
-            # default=False until vol2 narrative callouts are normalized to the
-            # same schema vol1 uses; flip to True once `--scope callout-schema`
-            # is clean on dev for both volumes.
-            Scope("callout-schema", "_run_callout_schema", default=False,
-                  note="per-type bold-label structure (war-story = Context/Mechanism/Impact/Fix/Systems lesson, per callouts.md)"),
-            Scope("dropcaps", "_run_dropcaps"),
-        ],
+        "markup": _topic_scopes("markup"),
         "prose": [
             # Added 2026-08-14. A tone-audit pass left two sentences starting
             # with a lowercase word and introduced nine banned meta-openers;
@@ -659,9 +627,7 @@ class ValidateCommand:
             Scope("missing", "_run_missing_image_files",
                   note="every local image referenced in QMD must exist on disk"),
         ],
-        "json": [
-            Scope("syntax", "_run_json_syntax"),
-        ],
+        "json": _topic_scopes("json"),
         "units": [
             # Physics-engine unit tests. Heavyweight for pre-commit; runs in
             # under 5s today but is fundamentally a test suite, not a static
@@ -1112,10 +1078,13 @@ class ValidateCommand:
             first_new = len(results)
             # Some runners need extra kwargs
             if scope_obj.check is not None:
+                chapters = scope_obj.check.suffix == ".qmd"
                 results.append(run_check(
                     scope_obj.check,
-                    self._qmd_files(root),
-                    read_text=self._read_text,
+                    self._qmd_files(root) if chapters
+                    else self._files_with_suffix(root, scope_obj.check.suffix),
+                    # Only chapters are read leniently; bad bytes in data files are errors.
+                    read_text=self._read_text if chapters else self._read_text_cached,
                     display_path=self._relative_file,
                     use_baseline=self.use_captions_baseline,
                 ))
@@ -1429,6 +1398,11 @@ class ValidateCommand:
         if cache is not None:
             cache[key] = list(result)
         return result
+
+    @staticmethod
+    def _files_with_suffix(root: Path, suffix: str) -> List[Path]:
+        """Return the file itself, or the sorted files with *suffix* under a directory."""
+        return [root] if root.is_file() else sorted(root.rglob(f"*{suffix}"))
 
     def _bib_files(self, root: Path) -> List[Path]:
         """Return the ``.bib`` file itself, those under a directory, or its scoped bibliographies.
@@ -1966,18 +1940,6 @@ class ValidateCommand:
         return _import_check_module("figures_checks").run_float_flow(self, root)
 
     # ------------------------------------------------------------------
-    # Rendering (ported from check_render_patterns.py)
-    # ------------------------------------------------------------------
-
-    def _run_rendering(self, root: Path) -> ValidationRunResult:
-        """markup --scope patterns: flag Markdown patterns that render incorrectly."""
-        return _import_check_module("markup_checks").run_rendering(self, root)
-
-    def _run_markdown_list_spacing(self, root: Path) -> ValidationRunResult:
-        """Flag bold lead-in paragraphs that need a blank line before a list."""
-        return _import_check_module("markup_checks").run_markdown_list_spacing(self, root)
-
-    # ------------------------------------------------------------------
     # Python Code Block Live Execution Verification
     # ------------------------------------------------------------------
 
@@ -2105,14 +2067,6 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
-
-    # ------------------------------------------------------------------
-    # Dropcaps  (ported from validate_dropcap_compat.py)
-    # ------------------------------------------------------------------
-
-    def _run_dropcaps(self, root: Path) -> ValidationRunResult:
-        """markup --scope dropcaps: flag drop-cap paragraphs that start with non-text."""
-        return _import_check_module("markup_checks").run_dropcaps(self, root)
 
     def _run_parts(self, root: Path) -> ValidationRunResult:
         """structure --scope parts: flag part keys missing from ``summaries.yml``."""
@@ -3695,27 +3649,6 @@ class ValidateCommand:
         """Ensure every chapter has Purpose section, architecture stack SVG, and hook question."""
         return _import_check_module("structure_checks").run_purpose_stack(self, root)
 
-    def _run_div_fences(self, root: Path) -> ValidationRunResult:
-        """Flag ::: or :::: lines with trailing text instead of {.class} or closure."""
-        return _import_check_module("markup_checks").run_div_fences(self, root)
-
-    @classmethod
-    def _load_custom_callout_classes(cls, config_path: Path) -> frozenset[str]:
-        """Return ``callout-*`` class names declared in *config_path*."""
-        return _import_check_module("markup_checks").load_custom_callout_classes(config_path)
-
-    def _allowed_callout_classes(self) -> frozenset[str]:
-        """Combine standard Quarto callouts with project-declared custom callout classes."""
-        return _import_check_module("markup_checks").allowed_callout_classes(self)
-
-    def _run_callout_structure(self, root: Path) -> ValidationRunResult:
-        """Validate generic callout mechanics from book-prose §4."""
-        return _import_check_module("markup_checks").run_callout_structure(self, root)
-
-    def _run_callout_schema(self, root: Path) -> ValidationRunResult:
-        """Enforce a uniform bold-label structure per callout type."""
-        return _import_check_module("markup_checks").run_callout_schema(self, root)
-
     # ==================================================================
     # MIT Press style checks (§10)
     # ==================================================================
@@ -4041,26 +3974,6 @@ class ValidateCommand:
     def _run_cross_volume_epub_refs(self, root: Path) -> ValidationRunResult:
         """Flag cross-volume reference targets that will break single-volume EPUB/HTML builds."""
         return _import_check_module("refs_checks").run_cross_volume_epub_refs(self, root)
-
-    def _run_callout_title_hygiene(self, root: Path) -> ValidationRunResult:
-        """Flag callout blocks with generic titles, missing titles, or broken markup."""
-        return _import_check_module("markup_checks").run_callout_title_hygiene(self, root)
-
-    def _run_callout_title_case(self, root: Path) -> ValidationRunResult:
-        """Enforce sentence-case on callout title attributes."""
-        return _import_check_module("markup_checks").run_callout_title_case(self, root)
-
-    def _run_unclosed_html_comments(self, root: Path) -> ValidationRunResult:
-        """Flag unclosed <!-- HTML comment tags that silently swallow prose and code."""
-        return _import_check_module("markup_checks").run_unclosed_html_comments(self, root)
-
-    def _run_cross_chapter_callout_ref(self, root: Path) -> ValidationRunResult:
-        """Flag \\ref{} to callout ids defined in a different file."""
-        return _import_check_module("markup_checks").run_cross_chapter_callout_ref(self, root)
-
-    def _run_raw_tex_inline_value(self, root: Path) -> ValidationRunResult:
-        """Flag raw LaTeX boxes wrapping inline {python} values in prose (dropped by HTML)."""
-        return _import_check_module("markup_checks").run_raw_tex_inline_value(self, root)
 
     def _run_missing_image_files(self, root: Path) -> ValidationRunResult:
         """Flag local image file references in QMD files that do not exist on disk."""
@@ -6346,10 +6259,6 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
-    def _run_prose_tex_leaks(self, root: Path) -> ValidationRunResult:
-        """Flag TeX habits that Pandoc Markdown prints literally."""
-        return _import_check_module("markup_checks").run_prose_tex_leaks(self, root)
-
     def _run_callout_ref_noun(self, root: Path) -> ValidationRunResult:
         """A \\ref{} to a custom numbered callout must follow its noun."""
         return _import_check_module("refs_checks").run_callout_ref_noun(self, root)
@@ -6779,36 +6688,6 @@ class ValidateCommand:
             files_checked=len(svg_files),
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_json_syntax(self, root: Path) -> ValidationRunResult:
-        """Validate JSON file syntax."""
-        t0 = time.time()
-        json_files = [root] if root.is_file() else sorted(root.rglob("*.json"))
-        if not json_files:
-            return ValidationRunResult(
-                name="json-syntax", description="Validate JSON file syntax",
-                files_checked=0, issues=[], elapsed_ms=0,
-            )
-        issues: List[ValidationIssue] = []
-        for fpath in json_files:
-            try:
-                with open(fpath, "r") as f:
-                    json.load(f)
-            except json.JSONDecodeError as e:
-                issues.append(ValidationIssue(
-                    file=str(fpath), line=e.lineno or 0, code="json-syntax",
-                    message=f"Invalid JSON: {e.msg}", severity="error",
-                ))
-            except Exception as e:
-                issues.append(ValidationIssue(
-                    file=str(fpath), line=0, code="json-syntax",
-                    message=f"Cannot read: {e}", severity="error",
-                ))
-        elapsed = int((time.time() - t0) * 1000)
-        return ValidationRunResult(
-            name="json-syntax", description="Validate JSON file syntax",
-            files_checked=len(json_files), issues=issues, elapsed_ms=elapsed,
         )
 
     def _run_unit_tests(self, root: Path) -> ValidationRunResult:

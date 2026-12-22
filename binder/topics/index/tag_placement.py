@@ -8,8 +8,9 @@ from __future__ import annotations
 import re
 from typing import Iterator
 
+from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
-from binder.topics.index.markdown import UNINDEXED_PAGES, outside_code
+from binder.topics.index.markdown import UNINDEXED_PAGES
 
 _BOLD = re.compile(r"\*\*[^*\n]+?\*\*")
 _BACKTICK = re.compile(r"(?<!`)`(?!`)")
@@ -17,7 +18,7 @@ _BACKTICK = re.compile(r"(?<!`)`(?!`)")
 
 def find(page: Page) -> Iterator[Finding]:
     """Report each misplaced entry, at most once per line and kind."""
-    for number, line in outside_code(page.lines):
+    for number, line in lines_outside_code(page.lines):
         text = line.lstrip()
         if "\\index{" not in line or text.startswith(":::"):
             continue

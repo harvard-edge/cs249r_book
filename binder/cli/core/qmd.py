@@ -12,7 +12,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Optional, Sequence
+from typing import Any, Iterable, Iterator, Optional, Sequence
 
 try:
     import yaml
@@ -254,6 +254,19 @@ def iter_fenced_blocks(text: str) -> Iterator[FencedBlock]:
             body="\n".join(body_lines),
             closed=False,
         )
+
+
+def lines_outside_code(lines: Iterable[str]) -> Iterator[tuple[int, str]]:
+    """Yield the 1-based number and text of each line outside ``` blocks.
+
+    Any line that starts with three backticks opens or closes a block, whatever its indent.
+    """
+    in_code = False
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        elif not in_code:
+            yield number, line
 
 
 def fenced_line_mask(lines: Sequence[str]) -> list[bool]:

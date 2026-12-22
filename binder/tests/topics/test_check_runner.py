@@ -84,6 +84,23 @@ def test_a_volume_check_sees_the_whole_volume_but_reports_only_the_chosen_pages(
     ]
 
 
+def test_an_unreadable_file_is_reported_and_the_rest_are_checked(tmp_path):
+    (tmp_path / "a.json").write_bytes(b"\xff")
+    (tmp_path / "b.json").write_text("text")
+    check = Check(
+        "g", "c", "report", "what", find=lambda page: [Finding(1, "seen", "")], suffix=".json")
+    result = run_check(
+        check,
+        sorted(tmp_path.iterdir()),
+        read_text=lambda file: file.read_text(encoding="utf-8"),
+        display_path=lambda file: file.name,
+    )
+    assert [(issue.file, issue.code) for issue in result.issues] == [
+        ("a.json", "checker_error"),
+        ("b.json", "seen"),
+    ]
+
+
 def test_a_check_needs_exactly_one_function():
     with pytest.raises(ValueError):
         Check("g", "c", "report", "what it does")
