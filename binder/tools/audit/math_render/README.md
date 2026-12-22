@@ -1,9 +1,9 @@
 # Math-rendering audit tools
 
-Three scripts for catching LaTeX leakage in rendered HTML and PDF output.
-Built during the April 2026 math-rendering audit (see
-the project prose style guide for the underlying conventions these tools
-enforce).
+Two scripts for catching LaTeX leakage in rendered HTML and PDF output across
+all four volumes (`vol1`–`vol4`). Built during the April 2026 math-rendering
+audit (see the project prose style guide for the underlying conventions these
+tools enforce).
 
 All scripts are designed to run from the **repo root**.
 
@@ -11,9 +11,8 @@ All scripts are designed to run from the **repo root**.
 
 | Script | Purpose |
 | --- | --- |
-| `audit_math_rendering.py` | Builds each chapter's HTML via `binder` and scans the rendered output for raw LaTeX leakage outside MathJax/code zones. |
-| `audit_math_pdf.py` | Builds per-chapter PDFs, extracts text via `pdftotext`, renders pages to PNG via `pdftoppm` for visual spot-checking, and applies the same leak detector to the extracted text. |
-| `audit_pdf_spot_check.py` | Scans the PDFs produced by `audit_math_pdf.py` for known fix sites (regex map maintained in the script) and emits a markdown manifest pointing to the exact page numbers / PNGs to inspect. |
+| `audit_math_rendering.py` | Builds each chapter's HTML via `binder` across `vol1`–`vol4` and scans the rendered output for raw LaTeX leakage outside MathJax/code zones. |
+| `audit_math_pdf.py` | Builds per-chapter PDFs across `vol1`–`vol4`, extracts text via `pdftotext`, renders pages to PNG via `pdftoppm` for visual spot-checking, and applies the same leak detector to the extracted text. |
 
 ## Quick start
 
@@ -21,18 +20,15 @@ All scripts are designed to run from the **repo root**.
 # HTML audit across the whole book (~10 minutes; Binder public API)
 ./binder/binder check math --scope render-audit
 
-# Targeted script-level audit, useful while developing the audit itself
-python3 binder/tools/audit/math_render/audit_math_rendering.py vol1/introduction vol2/inference
+# Targeted script-level audit across any volume (vol1–vol4)
+python3 binder/tools/audit/math_render/audit_math_rendering.py vol1/01_introduction vol2/10_inference
 
 # Just re-scan an existing build without rebuilding
 python3 binder/tools/audit/math_render/audit_math_rendering.py --skip-build
 
 # PDF audit (slower; needs LaTeX toolchain + poppler-utils)
-python3 binder/tools/audit/math_render/audit_math_pdf.py vol1/introduction
-python3 binder/tools/audit/math_render/audit_math_pdf.py --fixed   # only chapters from the April 2026 fix set
-
-# Generate visual spot-check map for the saved PDFs
-python3 binder/tools/audit/math_render/audit_pdf_spot_check.py
+python3 binder/tools/audit/math_render/audit_math_pdf.py vol1/01_introduction
+python3 binder/tools/audit/math_render/audit_math_pdf.py --all     # every chapter across vol1–vol4
 ```
 
 ## Outputs
@@ -41,7 +37,6 @@ Both audits write reports to the **repo root** by default:
 
 - `audit-math-report.json` / `audit-math-report.md` — HTML audit results
 - `audit-pdf-report.json` / `audit-pdf-report.md` — PDF audit results
-- `audit-pdf-spot-check.md` — visual spot-check manifest
 - `audit-pdf-output/<vol>/<chap>/{chap.pdf,pages/page-NNN.png}` — saved PDFs and page images
 
 These paths are **gitignored** (see top-level `.gitignore`); they are local

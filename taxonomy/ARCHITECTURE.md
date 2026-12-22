@@ -26,7 +26,7 @@ There is one authored vocabulary and one formal schema. From this directory, `py
 | `taxonomy/src/book/` | Chapter graphs, curriculum, passage evidence, coverage reports and book commands | Book maintainers |
 | `taxonomy/tests/` | Unit, regression, integration, portable build, graph, archive, and isolation tests (`test_taxonomy*`, `test_linkml_schema.py`, `test_framework.py`, `test_field_concept_graph.py`, `test_standalone.py`, etc.) | Developers alongside code changes |
 | `taxonomy/taxonomy` | Standalone monorepo CLI launcher (`build`, `check`, `refresh`, `audit`, `coverage`, `agreement`) dispatching `mlsys_taxonomy.book.commands` | Taxonomy maintainers |
-| `taxonomy/scripts/` | Thin review, inventory, archive, packet, and historical recovery scripts | Developers |
+| [`taxonomy/scripts/`](scripts/README.md) | Thin review, inventory, archive, packet, and historical recovery scripts | Developers |
 | `taxonomy/study.js`, `study.css`, `_workspace.qmd` | Shared explorer interface | Website maintainers |
 | `taxonomy/src/visualization/templates/`, `vendor/` | Standalone HTML templates and bundled browser library | Website maintainers |
 | `taxonomy/atlas.js`, `atlas.yml`, `explorer.js`, `explorer.css`, `volume-maps.qmd` | Book navigation, volume maps and chapter viewers | Book maintainers |

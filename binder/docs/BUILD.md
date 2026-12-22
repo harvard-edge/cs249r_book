@@ -69,8 +69,9 @@ Core dependencies live in `binder/tools/dependencies/requirements.txt` (referenc
 
 - **Quarto & Jupyter:** `jupyterlab-quarto`, `jupyter`, `pypandoc`, `attrs`
 - **CLI & config:** `rich`, `pyyaml`, `jsonschema`, `pydantic`, `linkml`, `linkml-runtime`
-- **Data & figures:** `numpy`, `pandas`, `matplotlib`, `scipy`, `seaborn`, `Pillow`, `pint`
-- **Bibliography, formatting & checks:** `pybtex`, `bibtexparser`, `betterbib`, `titlecase`, `black`, `pre-commit`, `ghostscript`, `epubcheck`
+- **Data & figures:** `numpy`, `pandas`, `matplotlib`, `scipy`, `Pillow`, `pint`
+- **PDF layout & inspection:** `pdfplumber`, `pypdf`, `pypdfium2`, `pymupdf`
+- **Bibliography, formatting & checks:** `bibtexparser`, `betterbib`, `black`, `pre-commit`, `epubcheck`
 
 For the complete pinned list used in containers, see `binder/tools/dependencies/requirements.lock.txt`.
 
@@ -545,7 +546,7 @@ If you're still having issues:
 ├── requirements.txt                     # Points to binder/tools/dependencies/requirements.txt
 └── binder/
     ├── binder                           # CLI launcher (./binder/binder)
-    ├── cli/                             # Modular CLI package (main.py, core/, commands/, checks/, data/)
+    ├── cli/                             # Modular CLI package (main.py, core/, commands/, checks/, layout/, data/)
     ├── docker/                          # Linux and Windows container builds
     └── tools/
         └── dependencies/
@@ -600,10 +601,11 @@ Once everything is set up, you'll be able to:
 
 ### Tools and Scripts
 The `binder/tools/scripts/` directory contains supporting automation:
+- **`audit/`** - Citation-claim audit packet workflow documentation
 - **`content/`** - Content and formatting helpers
-- **`images/`** - Image background-removal and size-analysis helpers
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
 - **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
+- **`structure/`** - Volume bibliography and structure generators (`build_volume_bib.py`, `gen_structure.py`)
 - **`utilities/`** - Pipe-table alignment utility (`prettify_pipe_tables.py`)
 
 CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).

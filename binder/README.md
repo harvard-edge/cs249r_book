@@ -58,7 +58,7 @@ output file even when you pass `--skip-validate`.
 ./binder/binder list --vol1        # List chapters (--vol1 through --vol4)
 ./binder/binder check all --vol1   # Run curated validation checks (same family as pre-commit)
 ./binder/binder check all --vol1 --timing  # Show per-scope timings sorted slowest-first
-BINDER_NO_CACHE=1 ./binder/binder check code --vol1  # Bypass content-addressed check cache
+BINDER_NO_CACHE=1 ./binder/binder check code --vol1  # Bypass per-file cache in code:exec and figures:print-scale
 ./binder/binder fix repo-health    # Repo diagnostics
 ```
 
@@ -208,15 +208,15 @@ content, and learning-objectives page; it does not inspect figure geometry.
   <tbody>
     <tr>
       <td><b>Authors &amp; Contributors</b></td>
-      <td><a href="docs/CONTRIBUTING.md">CONTRIBUTING.md</a> ・ <a href="docs/BUILD.md">BUILD.md</a> ・ <a href="docs/BINDER.md">BINDER.md</a> ・ <a href="docs/LEGO_CELLS.md">LEGO_CELLS.md</a></td>
+      <td><a href="docs/CONTRIBUTING.md">CONTRIBUTING.md</a> ・ <a href="docs/BUILD.md">BUILD.md</a> ・ <a href="docs/BINDER.md">BINDER.md</a> ・ <a href="docs/LEGO_CELLS.md">LEGO_CELLS.md</a> ・ <a href="docs/LAYOUT_CHAPTER_BUILDS.md">LAYOUT_CHAPTER_BUILDS.md</a></td>
     </tr>
     <tr>
       <td><b>Binder Maintainers</b></td>
-      <td><a href="docs/ARCHITECTURE.md">ARCHITECTURE.md</a> ・ <a href="cli/README.md">cli/README.md</a> ・ <a href="docs/CONTAINER_BUILDS.md">CONTAINER_BUILDS.md</a></td>
+      <td><a href="docs/ARCHITECTURE.md">ARCHITECTURE.md</a> ・ <a href="cli/README.md">cli/README.md</a> ・ <a href="docs/CONTAINER_BUILDS.md">CONTAINER_BUILDS.md</a> ・ <a href="docker/README.md">docker/README.md</a> ・ <a href="tests/README.md">tests/README.md</a></td>
     </tr>
     <tr>
       <td><b>Textbook &amp; Contributors</b></td>
-      <td><a href="../books/README.md">books/README.md</a> ・ <a href="../books/config/README.md">books/config/README.md</a> ・ <a href="../books/config/binder/README.md">books/config/binder/README.md</a> ・ <a href="../README.md">Main README</a></td>
+      <td><a href="../books/README.md">books/README.md</a> ・ <a href="../books/config/README.md">books/config/README.md</a> ・ <a href="../books/config/binder/README.md">books/config/binder/README.md</a> ・ <a href="../docs/MOBILE_QA.md">docs/MOBILE_QA.md</a> ・ <a href="../README.md">Main README</a></td>
     </tr>
   </tbody>
 </table>

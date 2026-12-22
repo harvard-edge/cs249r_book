@@ -1,118 +1,43 @@
-# Quarto Build Container
+# Linux Quarto Build Container (`binder/docker/linux/`)
 
-This directory contains the Docker container configuration for the MLSysBook build system.
+Ubuntu 24.04 build container definition for MLSysBook.
 
-## Purpose
+For GHCR registry paths, workflow triggers, weekly schedules, and `gh workflow run` examples, see [`binder/docs/CONTAINER_BUILDS.md`](../../docs/CONTAINER_BUILDS.md).
 
-The container pre-installs all dependencies to eliminate the 30-45 minute setup time for Linux builds, reducing build times from 45 minutes to 5-10 minutes.
-
-## Structure
+## Files
 
 ```text
 binder/docker/linux/
-├── Dockerfile                  # Container definition (Ubuntu 24.04, Python 3.12)
+├── Dockerfile                  # Ubuntu 24.04 container definition (Phases 0–12)
 ├── README.md                   # This file
-├── .dockerignore               # Files to exclude from build context
-├── install-texlive-base.sh     # TeX Live base installer
+├── install-texlive-base.sh     # TeX Live base installer (CTAN tlnet)
 ├── install-tl-collections.sh   # TeX Live collection and tl_packages installer
 └── verify_r_packages.R         # Post-install R package verification
 ```
 
-## Container Contents
+All shared dependency manifests (`requirements.lock.txt`, `install_packages.R`, `required_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
 
-- **Base**: Ubuntu 24.04 (`FROM ubuntu:24.04`)
-- **TeX Live**: Installed via `install-texlive-base.sh`, `install-tl-collections.sh`, and `binder/tools/dependencies/tl_packages`
-- **R**: R-base with packages from `binder/tools/dependencies/install_packages.R`
-- **Python**: Python 3.12 (Ubuntu system Python), packages in `/opt/venv` from `binder/tools/dependencies/requirements.lock.txt`
-- **Quarto**: latest stable release, resolved at build time
-- **Tools**: Inkscape, Ghostscript, Poppler, fonts
-- **Dependencies**: All manifests from `binder/tools/dependencies/`
+## Build Phases (`Dockerfile`)
 
-## Build Process
+- **Phase 0 — Copy dependency manifests**: Copies `requirements.lock.txt`, R scripts, `tl_packages`, and TeX Live installer scripts into `/tmp` and `/opt` early for Buildx cache efficiency.
+- **Phase 1 — Locale configuration**: Installs `locales` and generates `en_US.UTF-8`.
+- **Phase 2 — System dependencies**: Installs Cairo, Pango, `librsvg2-bin` (`rsvg-convert`), Graphviz, Poppler (`poppler-utils`), image/XML/curl/GDAL libraries, fonts (`fonts-dejavu`, `fonts-freefont-ttf`), CMake, and Git.
+- **Phase 3 — Inkscape and fonts**: Installs Inkscape from `ppa:inkscape.dev/stable`, adds `fonts-liberation` and `fontconfig`, and runs an Inkscape SVG-to-PDF smoke test.
+- **Phase 4 — Ghostscript**: Installs `ghostscript` and checks `gs --version`.
+- **Phase 5 — TeX Live**: Installs `perl`/`wget`/`xzdec`, runs `install-texlive-base.sh` (`ARG TEXLIVE_INSTALLER_REVISION=7`), configures `/usr/local/texlive/bin/x86_64-linux` on `PATH`, runs `install-tl-collections.sh` over `tl_packages`, cleans installer files, and verifies `lualatex`.
+- **Phase 6 — R installation**: Adds the CRAN `noble-cran40` repository, installs R 4.5 (`r-base`, `r-base-dev`, `r-recommended`, `libuv1-dev`), creates `$R_LIBS_USER`, and verifies the R build toolchain (`cmake`, `pkg-config`, `libuv`).
+- **Phase 7 — R packages**: Runs `install_packages.R`, verifies installed libraries with `verify_r_packages.R`, and removes temporary R scripts.
+- **Phase 8 — Python installation**: Installs Ubuntu Python 3.12 (`python3`, `python3-pip`, `python3-dev`, `python3-venv`) and creates `/opt/venv`.
+- **Phase 9 — Quarto installation**: Resolves the latest stable Quarto `.deb` from `quarto.org/docs/download/_download.json` (honoring optional `ARG QUARTO_VERSION=`), verifies its SHA-256 checksum, installs it, and checks `quarto --version`.
+- **Phase 10 — Python packages**: Upgrades `pip` inside `/opt/venv`, installs pinned dependencies from `binder/tools/dependencies/requirements.lock.txt`, and purges pip/bytecode caches.
+- **Phase 11 — Comprehensive cleanup**: Removes `/tmp/*`, apt/pip/R/TeX caches, and system docs/man pages.
+- **Phase 12 — Final verification**: Sets `WORKDIR /workspace` and verifies `quarto`, `python3`, `R`, and `lualatex` in `PATH`.
 
-The container is built and tested via GitHub Actions (`.github/workflows/infra-container-linux.yml`):
+## Local Build and Smoke Test
 
-```bash
-# Trigger container build
-gh workflow run infra-container-linux.yml
-```
-
-To build locally from the repository root:
+Run from the **repository root** (so `COPY binder/tools/dependencies/...` resolves identically to [`.github/workflows/infra-container-linux.yml`](../../../.github/workflows/infra-container-linux.yml)):
 
 ```bash
 docker build -f binder/docker/linux/Dockerfile -t mlsysbook-linux .
+docker run --rm mlsysbook-linux sh -c "quarto --version && python3 --version && R --version | head -1 && lualatex --version | head -1"
 ```
-
-## Usage
-
-The container is used in `.github/workflows/book-build-container.yml`:
-
-```yaml
-container:
-  image: ghcr.io/harvard-edge/cs249r_book/quarto-linux:latest
-  options: --user root
-```
-
-## Testing
-
-The container build includes 17 comprehensive tests:
-
-1. Quarto functionality
-2. Python packages (all from requirements.txt)
-3. R packages (all from install_packages.R)
-4. TeX Live and LaTeX engines
-5. Inkscape SVG to PDF conversion
-6. Ghostscript PDF compression
-7. Fonts and graphics libraries
-8. Quarto render test
-9. TikZ compilation test
-10. System resources check
-11. Network connectivity
-12. Book structure compatibility
-13. Quarto configuration files
-14. Dependencies files accessibility
-15. Quarto check (same as workflow)
-16. Actual build process simulation
-17. Memory and disk space verification
-
-## Registry
-
-- **Registry**: GitHub Container Registry (ghcr.io)
-- **Image**: `ghcr.io/harvard-edge/cs249r_book/quarto-linux`
-- **Tags**: `latest`, `main`, `dev`, branch-specific tags
-- **Size**: ~2-3GB (includes TeX Live, R, Python packages)
-
-## Performance
-
-The container reduces build times significantly:
-- **Traditional Linux build**: 45 minutes (including dependency installation)
-- **Containerized build**: 5-10 minutes (dependencies pre-installed)
-- **Container size**: ~2-3GB (optimized with multi-layer cleanup)
-- **Build phases**: 11 optimized phases with progress tracking
-
-## Recent Improvements (2025)
-
-- Fixed dependency path issues after repository restructuring
-- Improved error handling and progress tracking
-- Optimized TeX Live package installation
-- Enhanced cleanup procedures for smaller image size
-- Added comprehensive testing (17 test scenarios)
-- Fixed PATH environment variables for all tools
-
-## Build Phases
-
-1. **System Dependencies** - Core Ubuntu packages and libraries
-2. **Inkscape Installation** - SVG to PDF conversion capability
-3. **Quarto Installation** - Latest stable Quarto CLI, checksum-verified
-4. **TeX Live Installation** - Complete LaTeX distribution
-5. **Ghostscript Installation** - PDF processing capabilities
-6. **R Installation** - R base and development packages
-7. **Python Installation** - Python 3 with pip
-8. **Python Packages** - All production requirements
-9. **R Packages** - All required R libraries
-10. **R Package Verification** - Validation of successful installation
-11. **Comprehensive Cleanup** - Size optimization and cache clearing
-
-- **Traditional build**: 45 minutes
-- **Containerized build**: 5-10 minutes
-- **Improvement**: 80-90% time reduction

@@ -131,7 +131,7 @@ automate the checklist; until then, apply this contract in review.
 
 ## Audit runbook (last-minute cleanup)
 
-Use this pass before chapter sign-off or pre-push `/precheck`.
+Use this pass before chapter sign-off or pre-push validation.
 
 ### Phase 0 — Inventory
 

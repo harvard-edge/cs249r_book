@@ -9,25 +9,34 @@ checks.
 
 **Taxonomy scripts** (`archive_taxonomy.py`, `inventory_taxonomy.py`,
 `migrate_taxonomy_ledger.py`, `reconstruct_taxonomy_evaluation.py`,
-`review_taxonomy.py`, `taxonomy_packet.py`): moved to `taxonomy/scripts/`
-alongside the standalone [`./taxonomy/taxonomy`](../../../taxonomy/taxonomy)
-CLI (see [`taxonomy/ARCHITECTURE.md`](../../../taxonomy/ARCHITECTURE.md)).
+`review_taxonomy.py`, `taxonomy_packet.py`): moved to
+[`taxonomy/scripts/`](../../../taxonomy/scripts/README.md) alongside the
+standalone [`./taxonomy/taxonomy`](../../../taxonomy/taxonomy) CLI (see
+[`taxonomy/ARCHITECTURE.md`](../../../taxonomy/ARCHITECTURE.md)).
 
-### Registry migration build (constants → zoos)
+## Top-Level Audit and Verification Scripts
 
-End-to-end gate for the completed `mlsysim` registry migration:
+End-to-end registry gate for the completed `mlsysim` migration:
 
 ```bash
 ./binder/binder check registry
 ```
 
-Individual tools:
+Remaining top-level audit and verification entry points under `binder/tools/audit/`:
 
 | Script | Purpose |
 |--------|---------|
-| `book_check_registry_sources.py` | Ban legacy flat constants / alias paths in QMD LEGO cells |
-| `generate_appendix_constants.py --verify` | Execute appendix assumption-table cells against live registries |
-| `audit_mlsysim_drift.py` | Detect hand-coded canonical constant drift |
+| `book_check_registry_sources.py` | Ban legacy flat constants and alias paths in QMD LEGO cells |
+| `generate_appendix_constants.py` | Verify (`--verify`) or regenerate appendix assumption-table LEGO cells against live `mlsysim` registries |
+| `appendix_lineage.py` | Book-side lineage gates for numbers appearing in assumption appendices |
+| `book_check_lego_equations.py` | Verify prose `A / B = C` equations backed by `{python}` references |
+| `book_check_lego_load_pint.py` | Static lint ensuring physical `*_value` assignments do not use bare floats |
+| `book_check_lego_quantity_flow.py` | Advisory audit for LEGO quantity-flow and source discipline |
+| `book_check_lego_scenario_inputs.py` | Advisory audit for LEGO scenario inputs that should move into `mlsysim` |
+| `lego_focal_verify.py` | Verify LEGO focal-point coherence across QMD chapters |
+| `chapter_html_verify.py` | Build chapter HTML, audit rendered output, and record pass/fail in a ledger |
+| `chapter_pdf_verify.py` | Build chapter PDF, audit TeX/PDF output, and record pass/fail in a ledger |
+| `check_rendered_html.py` | Scan a built HTML volume for reader-visible defects |
 
 ---
 
@@ -52,8 +61,7 @@ binder/tools/audit/
     ├── alt_text_style.py          — figure alt-text editorial conventions
     ├── notation_consistency.py    — canonical notation consistency
     ├── index_placement.py         — index marker placement
-    ├── source_citations.py        — source citation patterns
-    └── notation_macros.py         — centralized notation macro usage
+    └── source_citations.py        — source citation patterns
 ```
 
 Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and accept-lists (`accepted_fps.json`, `accepted_fps_notation.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
@@ -84,11 +92,15 @@ python3 binder/tools/audit/scan.py --scope vol1 --accept-list /tmp/draft.json
 
 ### Scan usage
 
-All commands are from the repo root.
+All commands are from the repo root. `--scope` supports all four volumes
+(`vol1`, `vol2`, `vol3`, `vol4`), `all` (Volumes I–IV), `both` (`vol1` +
+`vol2`), or an explicit file or directory path:
 
 ```bash
 python3 binder/tools/audit/scan.py --scope vol2 --verbose
-python3 binder/tools/audit/scan.py --scope vol1 --output vol1-ledger.json --verbose
+python3 binder/tools/audit/scan.py --scope vol4 --verbose
+python3 binder/tools/audit/scan.py --scope all --output all-ledger.json --verbose
+python3 binder/tools/audit/scan.py --scope books/vol1/01_introduction --verbose
 ```
 
 Produces `audit-ledger.json` (or the path given by `--output`).
@@ -112,25 +124,16 @@ Checks registered in `scan.py` (duplicate checks that moved natively into
 
 ---
 
-## Self-tests
+## Self-tests and unit tests
 
 Reproduce a scan with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
-Run the detector self-tests with:
+Check modules with built-in `__main__` self-tests (`concept_term_capitalization.py`,
+`abbreviation_first_use.py`) can be run directly:
 
 ```bash
 PYTHONPATH=binder/tools python3 binder/tools/audit/checks/concept_term_capitalization.py
 PYTHONPATH=binder/tools python3 binder/tools/audit/checks/abbreviation_first_use.py
 ```
 
----
-
-## Adversarial test coverage
-
-- `protected_contexts.py`: 14 adversarial tests covering bold definitions,
-  callout titles, table headers, sentence starts, index entries, @-refs,
-  citations, footnote refs, fig-cap attributes, inline code, and inline math.
-- `compound_prefix.py`: 21 tests covering the strict 6-term list,
-  domain-compound preservation, acronym/proper-noun continuation, and
-  case preservation.
-
-Run the adversarial tests inline with each check module during development.
+`protected_contexts.py`, `compound_prefix.py`, and the remaining audit modules
+are tested through the pytest suite under [`binder/tests/`](../../tests/README.md).

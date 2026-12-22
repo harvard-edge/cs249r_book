@@ -47,30 +47,35 @@ Exit code **0** = clean; **1** = findings (or exec failure for prose preview).
 
 ## Batch HTML render + audit
 
-Fast single-chapter builds overwrite `_build/html-vol1/`; the render script
-**archives** each chapter HTML before moving to the next:
+Selective chapter builds write to `books/_build/html-<vol>/chapters/<chapter>/`.
+`render_html.sh` discovers chapters dynamically across `vol1`–`vol4`, builds
+each chapter sequentially, archives the rendered page to
+`books/_build/html-audit/<vol>/<chapter>.html`, and audits it with `audit_html.py`:
 
 ```bash
 ./binder/tools/audit/fmt/render_html.sh vol1
-./binder/tools/audit/fmt/render_html.sh vol2   # extend chapter list in script
+./binder/tools/audit/fmt/render_html.sh vol2          # supports vol1–vol4 (discovered dynamically)
+./binder/tools/audit/fmt/render_html.sh vol1 --list   # print discovered chapters without building
 ```
 
 Archived output: `books/_build/html-audit/<vol>/<chapter>.html`
-
-The legacy wrapper `binder/tools/audit/render_html_audit.sh` forwards to
-this script.
 
 ## Tool reference
 
 | Script | Purpose |
 |--------|---------|
+| `assess_equiv.py` | Before/after equivalence diff verifying numeric formatting migrations preserve reader-visible values |
+| `audit_fmt_usage.py` | Ground-truth inventory of every `fmt`-family call site across book chapters |
 | `audit_prose.py` | Exec cells, substitute `{python}` refs, flag spurious `.0` |
 | `audit_prose_semantics.py` | Check substituted prose values against surrounding wording |
 | `audit_html.py` | Scan rendered HTML narrative for spurious `.0` |
 | `audit_lego_html.py` | Compare computed inline Python values against rendered HTML |
 | `audit_lego_rendered_prose.py` | Verify inline Python displays in rendered HTML prose context (reports under `books/_build/audit/`) |
+| `cell_exec.py` | Shared headless execution helpers for audit scripts that evaluate Quarto Python cells |
+| `codemod_fmt.py` | Paired (cell + prose) rewrite codemod for typed-formatter migrations |
 | `spurious_zero.py` | Shared false-positive filters (prose + HTML) |
-| `render_html.sh` | Sequential build, archive, audit all chapters in a volume |
+| `visible_text.py` | Render a QMD prose line to the visible character stream a reader sees |
+| `render_html.sh` | Sequential build, archive, and audit of all chapters in a volume (`vol1`–`vol4`) |
 
 ## Shared filters
 

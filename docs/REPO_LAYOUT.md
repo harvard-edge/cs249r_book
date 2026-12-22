@@ -38,7 +38,7 @@ socratiq/         SocratiQ AI learning widget
 
 shared/           assets several sites use: brand styles, navbar and footer config,
                   redirects, cross-site scripts, the release pill
-docs/             repository-level docs: this file, CI variables, versioning
+docs/             repository-level docs: this file, CI variables, versioning, mobile QA
 scripts/          standalone utilities outside the binder CLI (versioning, CI/container infra cleanup, release smoke tests)
 README/           translated READMEs
 .github/          workflows, workflow scripts, CODEOWNERS, issue templates, the dev landing page
@@ -59,26 +59,29 @@ books/
     scripts/  publish/  calc/  media/  studysheet/
   config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
   _extensions/        Quarto extensions (they must sit at the project root)
-  index-vol1.qmd …    per-volume landing pages
+  index-vol1.qmd …    per-volume landing pages for Volumes I–III (Volume IV uses vol4/index.qmd for HTML and vol4/frontmatter/about.qmd for PDF/EPUB; there is no books/index-vol4.qmd)
   references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
 
 Paths inside `books/config/*.yml` are relative to `books/`. Quarto reads only
 `books/_quarto.yml`, so the binder copies the chosen config there before each
-build and copies the volume's `index-volN.qmd` to `books/index.qmd`. Both copies
-are gitignored, and the first line of `_quarto.yml` names the file it came from.
+build and generates `books/index.qmd` from the volume's entry point
+(`books/index-vol1.qmd`–`books/index-vol3.qmd` for Volumes I–III;
+`books/vol4/index.qmd` for Volume IV HTML and `books/vol4/frontmatter/about.qmd`
+for Volume IV PDF/EPUB). Both copies are gitignored, and the first line of
+`_quarto.yml` names the file it came from.
 
 ## binder/
 
 ```
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
-  cli/                commands/, checks/, core/, layout/, data/
-  tools/              audit/, scripts/, figures/, dependencies/, git-hooks/, notation/
+  cli/                commands/, checks/ (all native check modules), core/, layout/, data/
+  tools/              audit/, scripts/, figures/, dependencies/, notation/
   tests/              toolchain tests
   docker/             Linux and Windows build containers
-  docs/               toolchain documentation
+  docs/               toolchain documentation (HTML mobile QA lives in docs/MOBILE_QA.md)
   vscode-ext/         VS Code / Cursor extension wrapping Binder commands
   postBuild  requirements.txt
 ```

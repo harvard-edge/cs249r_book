@@ -52,7 +52,7 @@ The chapter argument can be a unique QMD stem such as `03_ml_lifecycle` (or
 Outputs are written under:
 
 ```text
-books/_build/tmp/layout-harness/<chapter>/
+books/tmp/layout-harness/<chapter>/
 ├── manifest.json
 ├── Mapped-<chapter>.tex
 ├── _quarto.yml

@@ -144,13 +144,13 @@ Requires Python 3.10+ and project dependencies (`binder/tools/dependencies/requi
 ./binder/binder check all [--vol1|--vol2|--vol3|--vol4]  # every group's curated default=True scopes
 ./binder/binder check <group> --all-scopes               # include opt-in / heavy default=False scopes
 ./binder/binder check <group> help                       # scopes + error codes for one group
-BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass content-addressed check cache
+BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass per-file cache in code:exec and figures:print-scale
 ```
 
 `validate` is a backward-compatible alias for `check` (same parser). Prefer **`check`**.
 
 - **`--timing`**: prints per-scope wall-clock runtime (sorted slowest-first) even when every check passes, and includes timing breakdowns in `--json` output.
-- **`BINDER_NO_CACHE=1`**: bypasses Binder's content-addressed check cache to force a fresh scan (useful for cold-run profiling or debugging).
+- **`BINDER_NO_CACHE=1`**: currently disables per-file content-addressed caching in `code:exec` and `figures:print-scale` to force a fresh run (useful for cold-run profiling or debugging).
 
 **Important:** the first argument after `check` must be a **group name** (e.g. `refs`, `labels`), not a legacy flat name. Scopes such as `inline-python` or `duplicates` require `--scope`.
 
@@ -161,9 +161,9 @@ BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass content-addres
 | `cli` | Public Binder command/help contract, pre-commit front-door rule, and compiler/book boundary | `contract`, `volume-entrypoints`, `binder-canonical`, `boundary` |
 | `refs` | Cross-refs, citations, inline `{python}` refs | `cross-refs`, `citations`, `scaffold-citations`, `inline`; opt-in: `inline-python`, `self-ref` |
 | `labels` | Duplicate and orphan `@fig-` / `@tbl-` / … labels | `duplicates`, `orphans` |
-| `headers` | Section IDs (`{#sec-…}`) and headline case | `ids`, `case` |
+| `headers` | Section IDs (`{#sec-…}`), headline case, blank lines, unnumbered targets | `case`, `blank-before`, `unnumbered-target`; opt-in (`default=False`): `ids` |
 | `bib` | Bibliography hygiene, metadata style, citation integrity | `hygiene`, `style`, `integrity`; opt-in: `orphans`, `key-content` |
-| `footnotes` | Definition shape, placement, integrity | `definition-shape`, `placement`, `integrity` |
+| `footnotes` | Footnote placement, integrity, capitalization, taxonomy, definition shape | `placement`, `integrity`, `capitalization`, `slug-taxonomy`, `silence-rule`, `physical-units`, `sentence-count`, `lead-in-capitalization`; opt-in (`default=False`): `definition-shape`, `cross-chapter` |
 | `figures` | Captions, div syntax, alt text, label-required | default set in `check figures help` |
 | `markup` | Low-level markup (patterns, div fences, callouts) | `patterns`, `div-fences`, `callouts` |
 | `prose` | Contractions, duplicate words, above/below, … | see `check prose help` |
@@ -221,7 +221,7 @@ BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass content-addres
 # Machine-readable output (CI / automation integration)
 ./binder/binder check refs --json --quiet
 
-# Force an uncached run (bypass content-addressed check cache)
+# Force an uncached run (bypass per-file cache in code:exec and figures:print-scale)
 BINDER_NO_CACHE=1 ./binder/binder check code --vol1
 ```
 
@@ -318,7 +318,7 @@ All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder`
 | `book-format-all` | `format pre-commit` (6-stage QMD pipeline: `python`, `blanks`, `lists`, `percent-tables`, `mitpress-terms`, `prettify`) |
 | `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, `units`, and `registry` sources) |
 | `book-check-cli-contract` | `check cli` |
-| `book-check-images` | `check images` (specialized hook for raster and SVG image files) |
+| `book-check-images` | `check images --scope formats --scope svg-xml` (specialized hook for raster and SVG image files) |
 | `book-check-figure-print-scale-all` | `check figures --scope print-scale --quiet` (style or plotter changed) |
 | `book-check-case-studies` | `check sources --scope case-studies` (bib edits) |
 | `book-check-units-physics` | `check units --scope physics` |
@@ -386,7 +386,7 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 
 - `./binder/binder headings check|dry-run|apply` — headline-case enforcement (also runs as `check headers --scope case`)
 - `./taxonomy/taxonomy check|build|coverage|agreement` — standalone taxonomy CLI for LinkML validation, coverage, agreement, and concept graph builds (`--vol1`–`--vol4`); Binder validates chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`
-- `./binder/binder notation find|report|check|apply` — notation registry inspection and strict notation checks
+- `./binder/binder notation report|find|verify|concordance|assign|apply` — notation registry queries, rendering verification, concordance, and macro application (for strict notation checks, run `./binder/binder check notation --scope strict`)
 - `./binder/binder release [--dry-run] [--json]` — release readiness verification
 - `./binder/binder check epub --scope hygiene --fix` — auto-repair SVG/BibTeX EPUB source issues
 - `./binder/binder bib mechanical|normalize|sync|clean|update` — bibliography tooling

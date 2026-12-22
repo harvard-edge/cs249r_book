@@ -15,18 +15,20 @@ binder/
 ├── requirements.txt            # mybinder.org (repo2docker) Python dependencies for TinyTorch
 ├── cli/
 │   ├── main.py                 # Top-level CLI router, help tables (--help/-h/help), Rich UI
-│   ├── core/                   # Shared primitives (config, project_config, discovery, parallel worktrees,
-│   │                           # process, workspace, catalog, bib gateway/mechanical/parser, cli_args,
+│   ├── core/                   # Shared primitives (config, project_config, discovery, errors,
+│   │                           # parallel worktrees, process, workspace, catalog,
+│   │                           # bib gateway/mechanical/parser/sync_preserve, cli_args,
 │   │                           # pdf, qmd, volume_index, validation_types, heading_case)
 │   ├── commands/               # Subcommand handlers (build, preview, validate, _precommit_runner,
-│   │                           # formatting, maintenance, bib, layout, layout_chapter, render, audit,
-│   │                           # info, headings, release, reset, clean, debug, doctor,
-│   │                           # reference_check)
+│   │                           # _validation_targets, formatting, maintenance, bib, layout,
+│   │                           # layout_chapter, render, audit, info, headings, release, reset,
+│   │                           # clean, debug, doctor)
 │   ├── layout/                 # Modular PDF layout helpers (source_map.py, table_audit.py)
-│   ├── checks/                 # Standalone check modules (canonical home for new checks,
-│   │                           # including cli_contract.py, binder_canonical.py, binder_boundary.py,
-│   │                           # and domain *_checks.py modules)
-│   └── data/                   # Compiler check catalog (check_catalog.yaml)
+│   ├── checks/                 # All native check modules (canonical home for checks, including
+│   │                           # cli_contract.py, binder_canonical.py, binder_boundary.py,
+│   │                           # _epub_checks.py, _index_checks.py, _pdf_checks.py,
+│   │                           # _registry_checks.py, reference_check.py, and domain *_checks.py)
+│   └── data/                   # Compiler check catalog (check_catalog.yaml — all 28 groups)
 ├── docker/                     # Linux (Ubuntu 24.04) and Windows Server 2022 build containers
 ├── docs/                       # Maintainer and author documentation
 ├── tests/                      # Pytest suite covering CLI contracts, checks, and build mechanics
@@ -40,11 +42,11 @@ binder/
 |-------|----------|----------------|
 | Launcher | `binder/binder` | Strips `binder/` from `sys.path`, places the repository root on `sys.path`, and invokes `binder.cli.main:main`. |
 | Router | `binder/cli/main.py` | Configures `TEXINPUTS` (`books/assets/tikz//`) so TeX resolves shared figure assets, parses command dispatch (`--help`, `-h`, `help`, and subcommands) via canonical `binder.cli.*` imports, delegates to command classes, and manages exit codes. |
-| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
-| Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py`, `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
+| Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), shared CLI exceptions (`errors.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
+| Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py` and `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `concept_maps.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, `notation_strict.py`, etc.) and the six extracted domain check suites (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`), which currently still receive `vc` (`ValidateCommand`) as their host handle (see [Next Architectural Milestone](#next-architectural-milestone)). |
-| Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`). Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
+| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `concept_maps.py`, `math_canonical.py`, `math_multiplier_style.py`, `bib_lint.py`, `figure_data_provenance.py`, `notation_strict.py`, `_epub_checks.py`, `_index_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, `reference_check.py`, etc.) and the six extracted domain check suites (`bib_checks.py`, `figures_checks.py`, `footnotes_checks.py`, `markup_checks.py`, `refs_checks.py`, `structure_checks.py`), which currently still receive `vc` (`ValidateCommand`) as their host handle (see [Next Architectural Milestone](#next-architectural-milestone)). |
+| Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`), covering all 28 check groups. Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
 ### Command Dispatch Surface
@@ -144,12 +146,13 @@ Use `--timing` to locate slow scopes before optimizing regex walks, YAML loads, 
 
 ### Content-Addressed Check Caching (`BINDER_NO_CACHE=1`)
 
-Binder supports content-addressed caching for deterministic check runs: cache keys hash the target file contents together with the relevant check/configuration inputs so repeated runs over unchanged chapters return cached pass/fail results without re-executing expensive parsers or Python cells.
+Binder uses per-file content-addressed caching in the two heaviest execution checks — `code:exec` (`binder/cli/checks/code_exec.py`) and `figures:print-scale` (`binder/cli/checks/figure_print_scale.py`) — hashing target file contents together with relevant inputs so repeated runs over unchanged chapters return cached pass/fail results without re-executing Python cells or re-rendering figures.
 
-Set `BINDER_NO_CACHE=1` to bypass the check cache and force a fresh execution (useful when profiling cold runtime with `--timing`, debugging nondeterministic checks, or verifying CI parity):
+Set `BINDER_NO_CACHE=1` to bypass that per-file cache and force a fresh run (useful when profiling cold runtime with `--timing`, debugging nondeterministic behavior, or verifying CI parity):
 
 ```bash
 BINDER_NO_CACHE=1 ./binder/binder check code --vol1 --timing
+BINDER_NO_CACHE=1 ./binder/binder check figures --scope print-scale --vol1 --timing
 ```
 
 ## Binder-as-Front-Door Pre-Commit Rule
@@ -159,7 +162,7 @@ BINDER_NO_CACHE=1 ./binder/binder check code --vol1 --timing
 The invariant: **every local pre-commit hook in `.pre-commit-config.yaml` whose `files:` pattern targets `books/` must dispatch through `./binder/binder`, not invoke a raw script directly.**
 
 - Local hooks outside book content (such as repo-wide link checkers or non-book subprojects) and third-party hooks (such as `codespell` or `ruff`) are exempt.
-- Standalone scripts under `binder/tools/` are allowed only for Quarto pre/post-render hooks, cross-repo shared utilities, explicitly documented one-off audits, or temporary migration shims.
+- Standalone files under `binder/tools/` are allowed only for dependency manifests, figure/notation runtime helpers, explicitly documented audit/generation/release scripts, or ratcheted migration shims (Quarto hooks live in `books/shared/` and cross-site utilities live in `shared/scripts/` or `scripts/`).
 - If a book-content hook cannot route through Binder, its hook ID must be explicitly added to `ALLOWLIST` in `binder/cli/checks/binder_canonical.py` with a justification.
 
 ## Build Config Lifecycle and Parallel Worktrees

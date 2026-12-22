@@ -33,7 +33,7 @@ See [`binder/docs/BINDER.md`](../docs/BINDER.md) for the CLI reference and [`bin
 
 The extension separates daily work from configuration:
 
-- Work views: Build, Debug, Recent Runs, Navigator, Validate, Publish/Maintenance
+- Work views: Build, Debug, Recent Runs, Navigator, Validate, Publish, Info & Stats, Maintenance
 - Configuration view: execution mode, navigator preset, visual preset, and extension settings
 
 This keeps daily actions focused while preserving access to tuning controls.
@@ -70,7 +70,6 @@ Recommended baseline:
 - `mlsysbook.qmdVisualPreset = balanced`
 - `mlsysbook.highlightInlineReferences = true`
 - `mlsysbook.highlightLabelDefinitions = true`
-- `mlsysbook.highlightDivFenceMarkers = true`
 
 What gets emphasized:
 
