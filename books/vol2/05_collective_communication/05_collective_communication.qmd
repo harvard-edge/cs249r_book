@@ -1414,7 +1414,6 @@ class ChunkRegime:
     sent_mb_str = fmt_int(sent_large, unit=MB, suffix=" MB")
     rounded_chunk_kb_str = fmt_int(chunk_large.magnitude)
     startup_ms_str = fmt_time(startup_large, ms, precision=1)
-    doubled_link_ms_str = fmt_time(doubled_link_time, ms, precision=1)
     alpha_value_str = fmt(alpha.to("us").magnitude, precision=1)
     beta_str = fmt_bandwidth(beta, unit="GB/s", precision=0)
     bucket_mb_str = fmt_memory(bucket, unit=MB, precision=0, commas=False)
@@ -3514,6 +3513,32 @@ NVIDIA designed the DGX node and rail layout together so that Phase 2 of hierarc
 
 Hierarchical execution and topology-aware routing connect the $\MessageStartupLatency$-$\LinkBandwidth$ cost model to physical placement. Hierarchy redistributes work across fabric tiers, in-network reduction trims upper-tier traffic, and rail alignment balances corresponding-shard flows across independent ports, although none removes shared-capacity limits. All three designs were also built for AllReduce's uniform payload and shared schedule, leaving open how fabrics handle destination-specific exchanges in which every rank sends distinct data to different peers.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: HIERARCHICAL COMMUNICATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Hierarchical Communication".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckHierarchy:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    nodes = HierarchicalAllreduceCalc.n_nodes_har
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    total_gpus = nodes * HierarchicalAllreduceCalc.gpus_per_node
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(total_gpus > HierarchicalAllreduceCalc.gpus_per_node, "Self-check: the cluster spans multiple nodes")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    nodes_str = fmt_int(nodes)
+```
+
 ::: {.quiz type="mcq" answer="A"}
 In hierarchical AllReduce, which phase loads the slower inter-node links?
 
@@ -3530,10 +3555,10 @@ The local ReduceScatter leaves each of a node's eight GPUs one-eighth of the pay
 :::
 
 ::: {.quiz type="short"}
-An 8-node cluster gets about `{python} HierarchicalAllreduceCalc.speedup_mult_str` from hierarchical AllReduce because each GPU has its own inter-node port. Predict the gain if a node's eight GPUs share one uplink.
+An `{python} SelfCheckHierarchy.nodes_str`-node cluster gets about `{python} HierarchicalAllreduceCalc.speedup_mult_str` from hierarchical AllReduce because each GPU has its own inter-node port. Predict the gain if a node's `{python} HierarchicalAllreduceCalc.shards_word_str` GPUs share one uplink.
 
 ::: {.answer}
-Most of the gain disappears. The eight shard streams serialize on one port, and aggregate cross-node bytes are unchanged; sharding splits the payload but creates no bandwidth. Check that you tied the speedup to independent ports.
+Most of the gain disappears. The `{python} HierarchicalAllreduceCalc.shards_word_str` shard streams serialize on one port, and aggregate cross-node bytes are unchanged; sharding splits the payload but creates no bandwidth. Check that you tied the speedup to independent ports.
 
 *Learning Objective*: Predict hierarchical AllReduce gains when GPUs share one uplink.
 :::
@@ -3806,7 +3831,7 @@ Tiny per-peer chunks make serialized startups dominate, so packing by remote nod
 :::
 
 ::: {.quiz type="fill"}
-Uniform routing sends each GPU 448 remote tokens of 4,096 bytes. Skew raises one rank's remote load 1.5 times. On a 50 GB/s port, its dispatch receive bound is about ____ µs.
+Uniform routing sends each GPU `{python} MoeSkew.uniform_tokens_str` remote tokens of `{python} MoeSkew.token_bytes_str` bytes. Skew raises one rank's remote load `{python} MoeSkew.cap_str` times. On a `{python} MoeAllToAll.beta_gb_per_s_str` port, its dispatch receive bound is about ____ µs.
 
 ::: {.answer}
 `{python} MoeSkew.hot_time_value_str` µs (accept `{python} MoeSkew.accepted_us_str`). Hot rank, using unrounded bytes: `{python} MoeSkew.hot_tokens_str` tokens × `{python} MoeSkew.token_bytes_str` B ≈ `{python} MoeSkew.hot_rx_mb_str`; `{python} MoeSkew.hot_rx_mb_str` / `{python} MoeAllToAll.beta_gb_per_s_str` ≈ `{python} MoeSkew.hot_time_value_str` µs.
@@ -4794,25 +4819,32 @@ An overlap budget joins the collective's transfer cost to the model's dependency
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import ms
-from mlsysim.fmt import check, fmt_time
+from mlsysim.fmt import check, fmt_int, fmt_time
 
 class SelfCheckOverlap:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     backward = OverlapBudgetCalc.total_backward
     reduction = OverlapBudgetCalc.allreduce_per_layer
     layers = OverlapBudgetCalc.n_layers_overlap
+    overrun = OverlapBudgetCalc.exposed_per_layer
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     only_last_exposed = backward + reduction
     communication_only = layers * reduction
+    earlier_layers = layers - 1
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(backward < only_last_exposed < communication_only < OverlapBudgetCalc.with_overlap, "Reductions build a backlog")
+    check(only_last_exposed + earlier_layers * overrun == OverlapBudgetCalc.with_overlap, "Self-check: the backlog accounts for all exposed time")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     backward_str = fmt_time(backward, ms, precision=0)
     only_last_exposed_str = fmt_time(only_last_exposed, ms, precision=0)
     communication_only_str = fmt_time(communication_only, ms, precision=0)
+    backward_ms_value_str = fmt_int(backward, unit=ms)
+    reduction_ms_value_str = fmt_int(reduction, unit=ms)
+    earlier_layers_str = fmt_int(earlier_layers)
+    overrun_ms_value_str = fmt_int(overrun, unit=ms)
 ```
 
 ::: {.quiz type="mcq" answer="B"}
@@ -4831,7 +4863,7 @@ Overhead $\SymmetricMessageOverhead$ occupies the same execution resource that c
 :::
 
 ::: {.quiz type="mcq" answer="D"}
-A 32-layer backward pass takes 15 ms per layer; each layer's AllReduce takes 27 ms, and reductions run back to back. With layer-by-layer overlap, what is backward-plus-communication time?
+A `{python} OverlapBudgetCalc.n_layers_str`-layer backward pass takes `{python} OverlapBudgetCalc.backward_per_layer_ms_str` per layer; each layer's AllReduce takes `{python} OverlapBudgetCalc.allreduce_per_layer_ms_str`, and reductions run back to back. With layer-by-layer overlap, what is backward-plus-communication time?
 
 a. `{python} SelfCheckOverlap.backward_str`
 b. `{python} SelfCheckOverlap.only_last_exposed_str`
@@ -4839,7 +4871,7 @@ c. `{python} SelfCheckOverlap.communication_only_str`
 d. `{python} OverlapBudgetCalc.with_overlap_ms_str`
 
 ::: {.answer}
-Each reduction overruns its 15 ms window by 12 ms, so a backlog builds: 480 + 27 + 31 × 12 = `{python} OverlapBudgetCalc.with_overlap_ms_str`. The `{python} SelfCheckOverlap.only_last_exposed_str` choice assumes every transfer but the last hides.
+Each reduction overruns its `{python} OverlapBudgetCalc.backward_per_layer_ms_str` window by `{python} OverlapBudgetCalc.exposed_per_layer_ms_str`, so a backlog builds: `{python} SelfCheckOverlap.backward_ms_value_str` + `{python} SelfCheckOverlap.reduction_ms_value_str` + `{python} SelfCheckOverlap.earlier_layers_str` × `{python} SelfCheckOverlap.overrun_ms_value_str` = `{python} OverlapBudgetCalc.with_overlap_ms_str`. The `{python} SelfCheckOverlap.only_last_exposed_str` choice assumes every transfer but the last hides.
 
 *Learning Objective*: Calculate exposed communication when per-layer reduction outlasts backward compute.
 :::
@@ -4960,7 +4992,6 @@ class MeasuredAllReduce:
     window_ratio_str = fmt(window_ratio, precision=1)
     algorithm_gbps_str = fmt_int(bw_gbps)
     normalized_gbps_str = fmt_int(normalized_bw)
-    summed_gbps_str = fmt_int(summed_bw)
     ranks_word_str = fmt_word(ranks)
     _ranks = fmt_int(ranks)
     _bus = fmt(bus_factor, precision=2, commas=False)
@@ -5036,6 +5067,33 @@ Communication diagnosis begins by comparing the workload against a matched bare-
 
 The backend must satisfy both the collective contract and the measured execution budget. A fast isolated collective is insufficient when its placement, invocation order, or progress behavior leaves the training step waiting.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: COMMUNICATION LIBRARIES AND RUNTIMES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Communication Libraries and Runtimes".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckBandwidth:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    measured = MeasuredAllReduce.bw_gbps
+    summed = MeasuredAllReduce.summed_bw
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    factor = summed / measured
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(factor == 2, "Self-check: doubling the measured bandwidth gives the directional sum")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    summed_gbps_value_str = fmt_int(summed)
+```
+
 ::: {.quiz type="mcq" answer="C"}
 On `{python} MeasuredAllReduce.ranks_word_str` NVLink GPUs, nccl-tests measures tensor size over time as `{python} MeasuredAllReduce.algorithm_gbps_str` GB/s yet reports `{python} MeasuredAllReduce.normalized_gbps_str` GB/s bus bandwidth, above NVLink's `{python} MeasuredAllReduce.nvlink_h100_perdir_str` per direction. Why?
 
@@ -5045,7 +5103,7 @@ c. The reported figure multiplies throughput by a traffic factor
 d. Small-message timing outliers inflate the averaged figure
 
 ::: {.answer}
-nccl-tests multiplies `{python} MeasuredAllReduce.algorithm_gbps_str` GB/s by the ring factor `{python} MeasuredAllReduce.bus_math` whatever schedule ran, giving about `{python} MeasuredAllReduce.normalized_gbps_str` GB/s, a normalization rather than a link measurement. Doubling the measured figure would give `{python} MeasuredAllReduce.summed_gbps_str` GB/s.
+nccl-tests multiplies `{python} MeasuredAllReduce.algorithm_gbps_str` GB/s by the ring factor `{python} MeasuredAllReduce.bus_math` whatever schedule ran, giving about `{python} MeasuredAllReduce.normalized_gbps_str` GB/s, a normalization rather than a link measurement. Doubling the measured figure would give `{python} SelfCheckBandwidth.summed_gbps_value_str` GB/s.
 
 *Learning Objective*: Interpret nccl-tests bus bandwidth as a ring-factor normalization.
 :::
@@ -5137,6 +5195,33 @@ If the job scheduler assigns ranks to GPUs without considering the physical topo
 
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_time
+
+class SelfCheckLinkUpgrade:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    upgraded = ChunkRegime.doubled_link_time
+    startup = ChunkRegime.startup_large
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    byte_time = upgraded - startup
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(2 * byte_time / ChunkRegime.bytes_large - 1) < 1e-9, "Self-check: doubling bandwidth halves the byte term")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    upgraded_ms_str = fmt_time(upgraded, ms, precision=1)
+```
+
 ::: {.quiz type="tf"}
 True or False: Once an asynchronous AllReduce call returns control to the CPU, its transfer is hidden behind whatever computation follows.
 
@@ -5166,7 +5251,7 @@ Same nodes, links, chunk sizes, and spine load make the fabric and chunk regime 
 A `{python} ChunkRegime.bucket_mb_str` bucket is ring-reduced over `{python} ChunkRegime.n_large_str` ranks with $\MessageStartupLatency$ = `{python} ChunkRegime.alpha_value_str` µs and $\LinkBandwidth$ = `{python} ChunkRegime.beta_str`, taking about `{python} ChunkRegime.ring_large_ms_str`. A team proposes doubling $\LinkBandwidth$. Evaluate the proposal.
 
 ::: {.answer}
-Weak fix. Chunks of about `{python} ChunkRegime.rounded_chunk_kb_str` KB sit below the `{python} CriticalMsgSize.n_star_kb_str` knee, so startup (`{python} ChunkRegime.startup_ms_str`) dominates; doubling $\LinkBandwidth$ trims only the `{python} ChunkRegime.bytes_large_ms_str` byte term, to about `{python} ChunkRegime.doubled_link_ms_str`. Fewer rounds or larger buckets help more.
+Weak fix. Chunks of about `{python} ChunkRegime.rounded_chunk_kb_str` KB sit below the `{python} CriticalMsgSize.n_star_kb_str` knee, so startup (`{python} ChunkRegime.startup_ms_str`) dominates; doubling $\LinkBandwidth$ trims only the `{python} ChunkRegime.bytes_large_ms_str` byte term, for a new total of about `{python} SelfCheckLinkUpgrade.upgraded_ms_str`. Fewer rounds or larger buckets help more.
 
 *Learning Objective*: Evaluate a bandwidth upgrade against a latency-bound ring collective.
 :::

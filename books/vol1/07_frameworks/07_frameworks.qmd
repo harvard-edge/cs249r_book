@@ -4761,18 +4761,27 @@ Applied to the two-layer MLP, the dispatch rule gives the overhead-bound verdict
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import FP32_BITS, KB
-from mlsysim.fmt import MarkdownStr, fmt_int, fmt_memory, fmt_math
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_memory, fmt_math, fmt_word
 
 class SelfCheckPuttingTogetherAnatomy:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     step = TrainingStepDims.step
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    layers = sum(name.startswith("matmul") for name in step.op_flops)
+    # Restoring the skipped input gradient adds the first forward GEMM's work.
+    full_work = TrainingStepCalc.dense_training_flops + TrainingStepCalc.mm1_flops
+    full_ratio = (full_work / TrainingStepCalc.dense_forward_flops).to("").magnitude
     # Each unfused kernel reads and writes the hidden tensor once; so does the fused one.
     fused_traffic = TrainingStepCalc.relu_mem
     unfused_traffic = 2 * fused_traffic
 
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(fused_traffic * 2 == unfused_traffic, "Self-check: fused traffic must be half the unfused traffic.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    layers_str = fmt_word(layers)
+    full_ratio_str = fmt_int(full_ratio)
     dense_ratio_str = fmt_int(round(TrainingStepCalc.dense_training_ratio))
     precision_str = MarkdownStr(f"FP{FP32_BITS}")
     value_bytes_str = fmt_int(step.bytes_per_value.to("byte").magnitude)
@@ -4787,7 +4796,7 @@ class SelfCheckPuttingTogetherAnatomy:
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-For the two-layer MLP, forward plus backward dense work is about `{python} SelfCheckPuttingTogetherAnatomy.dense_ratio_str` times the forward work, not the usual 3. Which backward product is skipped?
+For the `{python} SelfCheckPuttingTogetherAnatomy.layers_str`-layer MLP, forward plus backward dense work is about `{python} SelfCheckPuttingTogetherAnatomy.dense_ratio_str` times the forward work, not the usual `{python} SelfCheckPuttingTogetherAnatomy.full_ratio_str`. Which backward product is skipped?
 
 a. The weight-gradient product for the first layer's `W1`
 b. The hidden-gradient product through the second layer's `W2`

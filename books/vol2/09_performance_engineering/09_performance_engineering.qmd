@@ -208,6 +208,8 @@ This chapter builds the measurement and optimization discipline that turns those
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt, fmt_percent, fmt_math
 
+import math
+
 class SelfCheckFleetCapacity:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     llama3 = Scenarios.Llama3_405BGoodput16K
@@ -215,13 +217,16 @@ class SelfCheckFleetCapacity:
     useful_share = llama3.result.mpg
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    fractions = kept_time, mfu
     mfu_gap = 1 - mfu
     subtract_gap = kept_time - mfu_gap
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(math.prod(fractions), useful_share), "Self-check: Held capacity share must equal runtime times MFU")
     check(subtract_gap < useful_share, "Subtracting the gap understates useful work")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    fraction_count_str = fmt_word(len(fractions))
     kept_time_str = fmt(round(kept_time, 2), precision=2)
     kept_time_pct_str = fmt_percent(kept_time, precision=0, style="prose")
     mfu_str = fmt(round(mfu, 2), precision=2)
@@ -242,7 +247,7 @@ c. About `{python} SelfCheckFleetCapacity.mfu_pct_str`
 d. About `{python} SelfCheckFleetCapacity.kept_time_pct_str`
 
 ::: {.answer}
-The two fractions multiply: `{python} SelfCheckFleetCapacity.useful_compute_share_math`. Subtracting the `{python} SelfCheckFleetCapacity.gap_str` MFU gap from `{python} SelfCheckFleetCapacity.kept_time_pct_str` gives `{python} SelfCheckFleetCapacity.subtract_gap_str`, which charges that gap against all elapsed time instead of only the kept time.
+The `{python} SelfCheckFleetCapacity.fraction_count_str` fractions multiply: `{python} SelfCheckFleetCapacity.useful_compute_share_math`. Subtracting the `{python} SelfCheckFleetCapacity.gap_str` MFU gap from `{python} SelfCheckFleetCapacity.kept_time_pct_str` gives `{python} SelfCheckFleetCapacity.subtract_gap_str`, which charges that gap against all elapsed time instead of only the kept time.
 
 *Learning Objective*: Calculate the share of held capacity that became training progress.
 :::
@@ -1465,6 +1470,12 @@ from mlsysim.fmt import fmt_percent, fmt_math
 class SelfCheckSchedulingGoodput:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     snapshot = SchedulingGoodputSnapshot
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    complete_share = snapshot.allocated_share - snapshot.incomplete_gang_share
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(complete_share, snapshot.scheduling_goodput), "Self-check: Only complete allocations count")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     assigned_str = fmt_percent(round(snapshot.allocated_share, 2), precision=0)
@@ -3624,7 +3635,14 @@ class SelfCheckWholeFleet:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     pool = GoodputDecomposition
 
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    other_factors = pool.sched, pool.runtime
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(math.prod(other_factors), pool.p_point), "Self-check: A program point is worth scheduling times runtime")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    other_count_str = fmt_word(len(other_factors))
     price_str = fmt(pool.price, precision=0)
     useful_price_str = fmt(pool.useful_price, precision=2)
     rounded_price_str = fmt_int(round(pool.useful_price))
@@ -3653,7 +3671,7 @@ c. `{python} GoodputDecomposition.program_str`
 d. `{python} GoodputDecomposition.p_point_str`
 
 ::: {.answer}
-A point of any factor is worth the product of the other two: `{python} SelfCheckWholeFleet.program_goodput_sensitivity_math`. The `{python} GoodputDecomposition.s_point_str` multiplies runtime by program, which is what a scheduling point is worth.
+A point of any factor is worth the product of the other `{python} SelfCheckWholeFleet.other_count_str`: `{python} SelfCheckWholeFleet.program_goodput_sensitivity_math`. The `{python} GoodputDecomposition.s_point_str` multiplies runtime by program, which is what a scheduling point is worth.
 
 *Learning Objective*: Calculate a factor's marginal value from the other two factors.
 :::
@@ -4509,6 +4527,9 @@ class SelfCheckFrontierObjective:
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     retained_runtime = 1 / trade.q_program
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(retained_runtime + trade.runtime_affordable, 1), "Self-check: Retained and lost runtime must sum to unity")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     affordable_str = fmt_percent(round(trade.runtime_affordable, 2), precision=0)

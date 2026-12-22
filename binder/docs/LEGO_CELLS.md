@@ -59,8 +59,13 @@ Why B is right. The page adds "The correct answer is B." itself.
   to four, no blank lines between them) and an `answer` letter.
 - An answer that opens with a number escapes the period, `16\. Scores grow...`,
   so Markdown does not read it as a list.
-- When one numeric choice is computed, compute the others too, so a changed
-  input cannot leave a stale choice behind.
+- When a question uses a computed value, every number that depends on it comes
+  from the cell: in the question, the choices, and the answer. A number written
+  as a word gets a `check(...)`. Otherwise a changed input leaves the typed part
+  behind. `binder check code` rejects a typed number in the choices.
+- Compute a wrong choice from the mistake it stands for (a forgotten factor, an
+  inverted ratio, a misplaced decimal point). When there is no such mistake,
+  type it in LOAD with `# distractor: no calculation behind it`.
 - SocratiQ recognizes a question by its text and choices. Rewording one makes it
   look unanswered to readers who had answered it, so leave questions alone
   unless the change is meant for them.

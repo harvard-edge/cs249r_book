@@ -752,6 +752,7 @@ class SelfCheckIronLawTraining:
     check(baseline_percent < target_percent <= 100, "Higher utilization must shorten the run.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    product_count_str = fmt_word(backward / forward)
     backward_token_flops_math = fmt_math(rf"{fmt_int(backward)}\Parameters")
     equal_split_math = fmt_math(rf"{fmt_int(equal_split)}\Parameters")
     target_percent_str = fmt_int(target_percent)
@@ -770,11 +771,11 @@ Why does dense training cost about `{python} SelfCheckIronLawTraining.training_t
 
 a. Forward and backward cost `{python} SelfCheckIronLawTraining.forward_token_flops_math` each; the optimizer adds `{python} SelfCheckIronLawTraining.forward_token_flops_math`.
 b. Forward costs `{python} SelfCheckIronLawTraining.equal_split_math`, and backward repeats the forward work.
-c. Forward costs `{python} SelfCheckIronLawTraining.forward_token_flops_math`; backward computes two products costing `{python} SelfCheckIronLawTraining.backward_token_flops_math`.
+c. Forward costs `{python} SelfCheckIronLawTraining.forward_token_flops_math`; backward computes `{python} SelfCheckIronLawTraining.product_count_str` products costing `{python} SelfCheckIronLawTraining.backward_token_flops_math`.
 d. Each parameter is read six times by Adam's update.
 
 ::: {.answer}
-Each parameter does one multiply-accumulate forward, `{python} SelfCheckIronLawTraining.forward_token_flops_math` FLOPs per token. Backward computes an activation gradient and a weight gradient, each another `{python} SelfCheckIronLawTraining.forward_token_flops_math`. Crediting the optimizer with `{python} SelfCheckIronLawTraining.forward_token_flops_math` undercounts backward, which has two products.
+Each parameter does one multiply-accumulate forward, `{python} SelfCheckIronLawTraining.forward_token_flops_math` FLOPs per token. Backward computes an activation gradient and a weight gradient, each another `{python} SelfCheckIronLawTraining.forward_token_flops_math`. Crediting the optimizer with `{python} SelfCheckIronLawTraining.forward_token_flops_math` undercounts backward, which has `{python} SelfCheckIronLawTraining.product_count_str` products.
 
 *Learning Objective*: Explain the forward and backward origins of the 6P count.
 :::
@@ -2103,12 +2104,12 @@ from mlsysim.fmt import check, fmt_int, fmt_math
 class SelfCheckMathematicalFoundations:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     state = BYTES_TRAINING_STATE_MIXED_PRECISION
+    half_moments_choice = 10  # distractor: no calculation behind it
     fp32_state = GPT2Optimizer.fp32.bytes_per_trained_parameter
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     half_width = BYTES_FP16.to("bit").magnitude
     all_halved = fp32_state / 2
-    half_precision_master_and_moments = all_halved + BYTES_FP16
     saved = 2 * (BYTES_FP32 - BYTES_FP16)
     without_master = state - BYTES_FP32
 
@@ -2120,7 +2121,7 @@ class SelfCheckMathematicalFoundations:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     half_width_str = fmt_int(half_width)
     all_halved_str = fmt_int(all_halved.to("byte").magnitude)
-    all_half_with_master_str = fmt_int(half_precision_master_and_moments.to("byte").magnitude)
+    half_moments_choice_str = fmt_int(half_moments_choice)
     state_bytes_str = fmt_int(state.to("byte").magnitude)
     saved_bytes_str = fmt_int(saved.to("byte").magnitude)
     without_master_str = fmt_int(without_master.to("byte").magnitude)
@@ -2134,7 +2135,7 @@ class SelfCheckMathematicalFoundations:
 Moving from plain FP32 Adam to the standard mixed-precision Adam recipe changes static training state from `{python} SelfCheckMathematicalFoundations.fp32_state_bytes_str` bytes per parameter to what?
 
 a. `{python} SelfCheckMathematicalFoundations.all_halved_str` bytes, since every tensor halves to `{python} SelfCheckMathematicalFoundations.half_width_str` bits
-b. `{python} SelfCheckMathematicalFoundations.all_half_with_master_str` bytes, since the moments drop to `{python} SelfCheckMathematicalFoundations.half_width_str` bits
+b. `{python} SelfCheckMathematicalFoundations.half_moments_choice_str` bytes, since the moments drop to `{python} SelfCheckMathematicalFoundations.half_width_str` bits
 c. `{python} SelfCheckMathematicalFoundations.without_master_str` bytes, since gradients and weights halve
 d. `{python} SelfCheckMathematicalFoundations.state_bytes_str` bytes, since an FP32 master copy is added
 
@@ -2161,7 +2162,7 @@ At `{python} AttentionIntensity.attn_intensity_str`, below the `{python} H100Rid
 :::
 
 ::: {.quiz type="short"}
-Rank-16 adapters on Llama 3 8B hold only `{python} LlamaFinetuneMemory.adapter_state_gb_str` of trainable state, yet fine-tuning needs about `{python} LlamaFinetuneMemory.lora_total_gb_str`. Explain what fills the rest.
+Rank-`{python} LlamaFinetuneMemory.lora_rank_str` adapters on Llama 3 8B hold only `{python} LlamaFinetuneMemory.adapter_state_gb_str` of trainable state, yet fine-tuning needs about `{python} LlamaFinetuneMemory.lora_total_gb_str`. Explain what fills the rest.
 
 ::: {.answer}
 The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) stay resident, and activations (`{python} LlamaFinetuneMemory.activations_gb_str`) remain because backward must pass through every frozen layer to reach earlier adapters. Check that you separated resident weights from backward-path activations.
@@ -3739,22 +3740,23 @@ class SelfCheckPipelineArchitecture:
     check(compute < average < SlowestStageBound.step_time < sequential, "Loading limits the overlapped step.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    original_compute_ms_value_str = fmt_int(SlowestStageBound.compute_time.to("ms").magnitude)
     average_ms_value_str = fmt_int(average.to("ms").magnitude)
     sequential_ms_value_str = fmt_int(sequential.to("ms").magnitude)
     step_ms_value_str = fmt_int(SlowestStageBound.step_time.to("ms").magnitude)
-    load_ms_str = fmt_int(load.to("ms").magnitude)
+    load_ms_value_str = fmt_int(load.to("ms").magnitude)
     compute_ms_value_str = fmt_int(compute.to("ms").magnitude)
-    prep_ms_str = fmt_int(PreprocessingWorkerCount.prep_time.to("ms").magnitude)
-    accel_ms_str = fmt_int(PreprocessingWorkerCount.accel_time.to("ms").magnitude)
-    overlapped_step_time_math = fmt_math(rf"\max({load_ms_str}, {compute_ms_value_str}) = {step_ms_value_str}")
-    required_loader_workers_math = fmt_math(rf"{prep_ms_str} / {accel_ms_str} = {PreprocessingWorkerCount.workers_str}")
+    prep_ms_value_str = fmt_int(PreprocessingWorkerCount.prep_time.to("ms").magnitude)
+    accel_ms_value_str = fmt_int(PreprocessingWorkerCount.accel_time.to("ms").magnitude)
+    overlapped_step_time_math = fmt_math(rf"\max({load_ms_value_str}, {compute_ms_value_str}) = {step_ms_value_str}")
+    required_loader_workers_math = fmt_math(rf"{prep_ms_value_str} / {accel_ms_value_str} = {PreprocessingWorkerCount.workers_str}")
     checkpoint_parameter_bytes_math = fmt_math(
         rf"{OptimizerScenarios.fp16_bytes_str}+{OptimizerScenarios.fp32_bytes_str}+{OptimizerScenarios.moment_bytes_str} = {GPT2CheckpointPayload.checkpoint_bytes_str}"
     )
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-In an overlapped pipeline, data loading takes 120 ms and compute takes 100 ms per batch. A kernel speedup cuts compute to 80 ms. What is the step time?
+In an overlapped pipeline, data loading takes `{python} SelfCheckPipelineArchitecture.load_ms_value_str` ms and compute takes `{python} SelfCheckPipelineArchitecture.original_compute_ms_value_str` ms per batch. A kernel speedup cuts compute to `{python} SelfCheckPipelineArchitecture.compute_ms_value_str` ms. What is the step time?
 
 a. `{python} SelfCheckPipelineArchitecture.compute_ms_value_str` ms, because compute now sets the pace
 b. `{python} SelfCheckPipelineArchitecture.average_ms_value_str` ms, because overlap averages the two stages
@@ -7511,12 +7513,18 @@ class SelfCheckScalingTrainingSystems:
     stages = 4  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ring_passes = GPT2NodeAllReduce.ring_factor / (1 - 1 / GPT2NodeAllReduce.n)
+    zero_passes = ring_passes * GPT2NodeAllReduce.zero_ratio
     utilization = 100 / stages
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(stages > 1 and utilization.is_integer(), "The naive split leaves idle stages at a whole percent utilization.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    batch_str = fmt_int(GPT2NodeAllReduce.batch_full)
+    accelerators_str = fmt_int(GPT2NodeAllReduce.n)
+    ring_passes_str = fmt_word(ring_passes)
+    zero_passes_str = fmt_word(zero_passes)
     stages_str = fmt_int(stages)
     utilization_str = fmt_int(utilization)
     gradient_gb_str = fmt_int(GPT2NodeAllReduce.grad_bytes.to("GB").magnitude)
@@ -7535,7 +7543,7 @@ Splitting a model's layers across `{python} SelfCheckScalingTrainingSystems.stag
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-Splitting GPT-2 XL's batch of 32 across 8 accelerators cuts each replica's compute from `{python} GPT2NodeAllReduce.compute_full_ms_str` to `{python} GPT2NodeAllReduce.compute_split_ms_str`. Why does synchronization's share of the step rise?
+Splitting GPT-2 XL's batch of `{python} SelfCheckScalingTrainingSystems.batch_str` across `{python} SelfCheckScalingTrainingSystems.accelerators_str` accelerators cuts each replica's compute from `{python} GPT2NodeAllReduce.compute_full_ms_str` to `{python} GPT2NodeAllReduce.compute_split_ms_str`. Why does synchronization's share of the step rise?
 
 a. Smaller local batches produce larger gradients to exchange.
 b. Gradient bytes depend on parameter count, not on batch size.
@@ -7553,7 +7561,7 @@ Each replica still sends about `{python} SelfCheckScalingTrainingSystems.ring_gr
 ZeRO-3 cuts GPT-2 XL's per-accelerator state to `{python} GPT2NodeAllReduce.zero3_gb_str`. Explain why it costs about `{python} GPT2NodeAllReduce.zero_ratio_str` times the communication of plain data parallelism.
 
 ::: {.answer}
-No accelerator keeps full weights, so each layer's weights are all-gathered for forward and again for backward before gradients are reduce-scattered: three parameter-sized passes instead of two. Check that you counted the extra weight gather.
+No accelerator keeps full weights, so each layer's weights are all-gathered for forward and again for backward before gradients are reduce-scattered: `{python} SelfCheckScalingTrainingSystems.zero_passes_str` parameter-sized passes instead of `{python} SelfCheckScalingTrainingSystems.ring_passes_str`. Check that you counted the extra weight gather.
 
 *Learning Objective*: Explain the communication cost of fully sharded training state.
 :::
@@ -7654,7 +7662,7 @@ class SelfCheckFallaciesPitfalls:
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     weights_grad = model.fp_model_20b_fp16 + model.fp_model_20b_grad
     no_moments = weights_grad + model.fp_model_20b_master
-    one_moment = no_moments + model.fp_model_20b_optim / 2
+    one_moment = no_moments + model.fp_model_20b_optim / OptimizerScenarios.moment_count
     state_multiple = (state / BYTES_FP16).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
@@ -7662,6 +7670,7 @@ class SelfCheckFallaciesPitfalls:
     check(state - BYTES_FP16 == GPT2CheckpointPayload.checkpoint_bytes * byte, "Only gradients are omitted from checkpoints.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    moment_count_str = fmt_word(OptimizerScenarios.moment_count)
     weights_grad_gb_value_str = fmt_int(weights_grad.to("GB").magnitude)
     no_moments_gb_value_str = fmt_int(no_moments.to("GB").magnitude)
     one_moment_gb_value_str = fmt_int(one_moment.to("GB").magnitude)
@@ -7681,7 +7690,7 @@ c. `{python} SelfCheckFallaciesPitfalls.one_moment_gb_value_str` GB
 d. `{python} FallaciesPitfallsSetup.fp_model_20b_total_gb_str`
 
 ::: {.answer}
-Static state is `{python} TrainingMemoryCompute.state_bytes_str` bytes per parameter: `{python} SelfCheckFallaciesPitfalls.total_training_state_math` bytes = `{python} FallaciesPitfallsSetup.fp_model_20b_total_gb_str`, `{python} SelfCheckFallaciesPitfalls.state_multiple_str` the weights, before activations. `{python} SelfCheckFallaciesPitfalls.no_moments_gb_value_str` GB stops at weights, gradients, and master copy, omitting the two FP32 Adam moments.
+Static state is `{python} TrainingMemoryCompute.state_bytes_str` bytes per parameter: `{python} SelfCheckFallaciesPitfalls.total_training_state_math` bytes = `{python} FallaciesPitfallsSetup.fp_model_20b_total_gb_str`, `{python} SelfCheckFallaciesPitfalls.state_multiple_str` the weights, before activations. `{python} SelfCheckFallaciesPitfalls.no_moments_gb_value_str` GB stops at weights, gradients, and master copy, omitting the `{python} SelfCheckFallaciesPitfalls.moment_count_str` FP32 Adam moments.
 
 *Learning Objective*: Calculate static training state for a larger model.
 :::

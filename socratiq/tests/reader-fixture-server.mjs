@@ -32,7 +32,7 @@ createServer(async (request, response) => {
   if (awardChapter || /^\/vol[1-4]\/(progress\/)?$/.test(pathname)) {
     const volume = pathname.split('/')[1];
     const chapter = awardChapter || pathname.endsWith('/progress/');
-    // Mirrors the HTML produced by inject_quizzes.lua and the Quarto callout filter.
+    // Mirrors the HTML produced by quizzes.lua and the Quarto callout filter.
     response.setHeader('Content-Type', 'text/html');
     response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1"><title>Model Serving</title>

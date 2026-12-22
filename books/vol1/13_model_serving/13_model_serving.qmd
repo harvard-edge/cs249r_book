@@ -1274,8 +1274,35 @@ When traffic exceeds what a single machine can handle, adding model replicas doe
 
 On a single machine running several model instances, such as several Open Neural Network Exchange (ONNX) Runtime sessions, the serving framework and the operating system queue requests without a separate balancer. A dedicated balancer becomes necessary once replicas span machines, and its distribution algorithms belong to that distributed setting. This chapter therefore plans capacity one node at a time. The unit of capacity is the sustained model throughput of one node. The queueing analysis in @sec-model-serving-queuing-theory-tail-latency-29a6 determines the utilization at which that node can no longer meet its latency target and a second replica must be added behind the balancer. Protocol selection, process architecture, and the balancer in front of the replicas establish the structural skeleton of a serving deployment. Evaluating actual operational performance requires tracing how latency accumulates as one request traverses each stage of a replica's runtime pipeline.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: SERVING SYSTEM ARCHITECTURE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Serving System Architecture".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckSerialization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    source = SerializationEfficiency
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    saving = source.parse_saving_us
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(saving > 0, "Self-check: Protobuf must save CPU time.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    json_us_value_str = fmt_int(source.json_parse_us)
+    proto_us_value_str = fmt_int(source.proto_parse_us)
+```
+
 ::: {.quiz type="fill"}
-Switching from JSON (50 μs parse) to Protobuf (5 μs parse) at `{python} SerializationEfficiency.requests_per_sec_str` requests/s frees ____ of CPU time every wall-clock second.
+Switching from JSON (`{python} SelfCheckSerialization.json_us_value_str` μs parse) to Protobuf (`{python} SelfCheckSerialization.proto_us_value_str` μs parse) at `{python} SerializationEfficiency.requests_per_sec_str` requests/s frees ____ of CPU time every wall-clock second.
 
 ::: {.answer}
 `{python} SerializationEfficiency.cpu_saving_s_str`\. Each request saves `{python} SerializationEfficiency.parse_saving_us_str`, so `{python} SerializationEfficiency.requests_per_sec_str` × `{python} SerializationEfficiency.parse_saving_us_str` = `{python} SerializationEfficiency.cpu_saving_s_str`, about `{python} SerializationEfficiency.core_fraction_pct_str` of one core.
@@ -2047,13 +2074,21 @@ Stage-by-stage timing, resolution scaling, postprocessing placement, and host-de
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import ms
-from mlsysim.fmt import fmt, fmt_int, fmt_time
+from mlsysim.fmt import check, fmt, fmt_int, fmt_time
 
 class SelfCheckRequestLifecycle:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     path = LatencyBudgetCalc
+    budget = 10 * ms  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    headroom = budget - DlrmLatencyCalc.dlrm_total_ms_value
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(headroom >= 0 * ms, "Self-check: DLRM must fit the latency budget.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    budget_ms_value_str = fmt_int(budget.to(ms).magnitude)
     embedding_str = fmt_int(DlrmLatencyCalc.dlrm_embed_ms_value.to(ms).magnitude)
     optimized_str = fmt_time(path.tensorrt_total_ms_value, ms, precision=1)
     total_str = fmt(path.total_latency_ms_value.to(ms).magnitude, precision=1)
@@ -2062,7 +2097,7 @@ class SelfCheckRequestLifecycle:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-For DLRM under a 10 ms p99 budget, why does adding accelerator compute barely shorten the request?
+For DLRM under a `{python} SelfCheckRequestLifecycle.budget_ms_value_str` ms p99 budget, why does adding accelerator compute barely shorten the request?
 
 a. The multilayer perceptron forward pass already runs at peak arithmetic rate
 b. Memory-bound embedding lookups take most of the request time
@@ -4464,15 +4499,25 @@ Precision selection carries direct infrastructure sizing consequences. Under the
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt
+from mlsysim.fmt import check, fmt, fmt_int
 
 class SelfCheckInferenceRuntimeSelection:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    precision = PrecisionTradeoffCalc
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    large_gain = round(precision.pt_int8_tput_gain_value)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(large_gain > precision.pt_int8_b1_speedup_value, "Self-check: INT8 must gain more at large batch.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    int8_gain_str = fmt(PrecisionTradeoffCalc.pt_int8_b1_speedup_value, precision=1)
+    large_gain_str = fmt_int(large_gain)
+    int8_gain_str = fmt(precision.pt_int8_b1_speedup_value, precision=1)
 ```
 
 ::: {.quiz type="short"}
-On the reference H100, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 at batch one, yet about 6 times faster at large batch. Why?
+On the reference H100, TensorRT INT8 is only `{python} SelfCheckInferenceRuntimeSelection.int8_gain_str` times faster than TensorRT FP32 at batch one, yet about `{python} SelfCheckInferenceRuntimeSelection.large_gain_str` times faster at large batch. Why?
 
 ::: {.answer}
 At batch one each kernel's fixed cost dominates a single image, so faster arithmetic barely helps. At large batch per-image work dominates, so INT8's higher Tensor Core rate shows. Check that you named the fixed per-kernel floor.
@@ -5846,7 +5891,8 @@ These per-token bounds describe one accelerator or single-node tensor-parallel g
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import GB
+from math import floor, log10
+from mlsysim import GB, KB
 from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_word
 
 class SelfCheckLlmServing:
@@ -5854,6 +5900,8 @@ class SelfCheckLlmServing:
     context = 4096  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    positions = SpeculativeDecoding.draft_tokens + 1
+    orders = floor(log10((Gpt2DecodeFloor.ridge / Gpt2DecodeFloor.intensity_b1).to("").magnitude))
     cache = context * KvBudget.kv_per_token
     conversations = int((KvBudget.free8 / cache).to("").magnitude)
     long_context = 2 * context
@@ -5861,12 +5909,16 @@ class SelfCheckLlmServing:
     double_counted_gqa = conversations * KvBudget.mha_ratio
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(KvBudget.n_seq == 65, "Self-check: Sixty-five must match the long-context count.")
     check(
         conversations == 2 * KvBudget.n_seq and long_context == KvBudget.context_tokens,
-        "Halving the chapter context must double the resident conversation count.",
+        "Self-check: Halving the chapter context must double the resident conversation count.",
     )
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    orders_str = fmt_word(orders)
+    positions_str = fmt_word(positions)
+    token_kb_value_str = fmt_int(round(KvBudget.kv_per_token.to(KB).magnitude))
     draft_word_str = fmt_word(SpeculativeDecoding.draft_tokens)
     context_str = fmt_int(context)
     token_bytes_str = fmt_int(KvBudget.kv_per_token.to("byte").magnitude)
@@ -5911,14 +5963,14 @@ c. Bandwidth-bound decode leaves arithmetic units idle for verification
 d. Verification skips the KV cache reads for the draft positions
 
 ::: {.answer}
-Batch-one decode sits two orders of magnitude below the ridge point, so checking five positions still costs about one weight stream. The draft model adds its own small read; it does not replace the target's.
+Batch-one decode sits `{python} SelfCheckLlmServing.orders_str` orders of magnitude below the ridge point, so checking `{python} SelfCheckLlmServing.positions_str` positions still costs about one weight stream. The draft model adds its own small read; it does not replace the target's.
 
 *Learning Objective*: Explain why speculative verification is nearly free at batch one.
 :::
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-Llama 3 8B stores about 131 KB of KV cache per token, and `{python} KvBudget.free8_gb_str` remains after weights. About how many `{python} SelfCheckLlmServing.context_str`-token conversations fit?
+Llama 3 8B stores about `{python} SelfCheckLlmServing.token_kb_value_str` KB of KV cache per token, and `{python} KvBudget.free8_gb_str` remains after weights. About how many `{python} SelfCheckLlmServing.context_str`-token conversations fit?
 
 a. `{python} SelfCheckLlmServing.long_context_count_str`
 b. `{python} SelfCheckLlmServing.conversations_str`
@@ -6555,6 +6607,7 @@ class SelfCheckEconomicsCapacityPlanning:
     undersized_str = fmt_usd(undersized_hourly, precision=2)
     h100_str = fmt_usd(h100_hourly, suffix=".00")
     smaller_count_str = fmt_word(fleet - 1, capitalize=True)
+    fleet_value_str = fmt_int(fleet)
     fleet_count_str = fmt_word(fleet, capitalize=True)
     h100_count_str = fmt_word(h100_count, capitalize=True)
     matched_count_str = fmt_word(match_h100, capitalize=True)
@@ -6570,7 +6623,7 @@ c. `{python} SelfCheckEconomicsCapacityPlanning.h100_count_str` H100, at about `
 d. `{python} SelfCheckEconomicsCapacityPlanning.matched_count_str` T4s, at about `{python} SelfCheckEconomicsCapacityPlanning.matched_str` per hour
 
 ::: {.answer}
-Three T4s supply `{python} SelfCheckEconomicsCapacityPlanning.capacity_str` img/s for 3 × `{python} CostAnalysisCalc.ca_t4_cost_usd_str` = `{python} SelfCheckEconomicsCapacityPlanning.hourly_str` per hour, versus `{python} CostAnalysisCalc.ca_h100_cost_usd_str` for a mostly idle H100. Two T4s cost less but carry only `{python} SelfCheckEconomicsCapacityPlanning.smaller_capacity_str` img/s, below the load.
+`{python} SelfCheckEconomicsCapacityPlanning.fleet_count_str` T4s supply `{python} SelfCheckEconomicsCapacityPlanning.capacity_str` img/s for `{python} SelfCheckEconomicsCapacityPlanning.fleet_value_str` × `{python} CostAnalysisCalc.ca_t4_cost_usd_str` = `{python} SelfCheckEconomicsCapacityPlanning.hourly_str` per hour, versus `{python} CostAnalysisCalc.ca_h100_cost_usd_str` for a mostly idle H100. `{python} SelfCheckEconomicsCapacityPlanning.smaller_count_str` T4s cost less but carry only `{python} SelfCheckEconomicsCapacityPlanning.smaller_capacity_str` img/s, below the load.
 
 *Learning Objective*: Select serving hardware from cost at the sustained load.
 :::

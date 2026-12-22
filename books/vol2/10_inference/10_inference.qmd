@@ -467,15 +467,18 @@ from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
 
 class SelfCheckSinglemachineServingInsufficient:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    deadline_ms = 10  # scenario assumption: quiz premise
     demand, peak = 100_000, 10_000  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     replicas = ceil(demand / peak)
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(deadline_ms > 0, "Self-check: The latency budget must be positive")
     check(BYTES_INT8.to("byte").magnitude == 1, "INT8 stores one byte per element")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    deadline_ms_value_str = fmt_int(deadline_ms)
     demand_str = fmt_int(demand)
     peak_str = fmt_int(peak)
     demand_tex_str = MarkdownStr(demand_str.replace(",", "{,}"))
@@ -485,7 +488,7 @@ class SelfCheckSinglemachineServingInsufficient:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-A recommendation model fits on one machine and meets its 10 ms deadline with little margin, but peaks at `{python} SelfCheckSinglemachineServingInsufficient.peak_str` QPS. Demand is `{python} SelfCheckSinglemachineServingInsufficient.demand_str` QPS. Which strategy multiplies throughput without adding communication to each request?
+A recommendation model fits on one machine and meets its `{python} SelfCheckSinglemachineServingInsufficient.deadline_ms_value_str` ms deadline with little margin, but peaks at `{python} SelfCheckSinglemachineServingInsufficient.peak_str` QPS. Demand is `{python} SelfCheckSinglemachineServingInsufficient.demand_str` QPS. Which strategy multiplies throughput without adding communication to each request?
 
 a. Shard each layer across ten machines with tensor parallelism
 b. Replicate the full model across ten machines
@@ -648,7 +651,7 @@ SLO goodput counts only completions that meet the contract: X yields `{python} S
 A request has a `{python} ServingTaxBudget.target_ms_str` target and `{python} ServingTaxBudget.model_ms_str` of model execution. Traces show queueing consumes most of the remaining `{python} ServingTaxBudget.outside_ms_str`. How much would a faster network link help?
 
 ::: {.answer}
-Very little: a faster link shortens only network transfer, while queueing consumes most of the 30 ms. Reduce admitted work or add usable capacity instead. Check that you matched the fix to the measured serving-tax term.
+Very little: a faster link shortens only network transfer, while queueing consumes most of the `{python} ServingTaxBudget.outside_ms_str`. Reduce admitted work or add usable capacity instead. Check that you matched the fix to the measured serving-tax term.
 
 *Learning Objective*: Match a serving-tax intervention to the dominant latency term.
 :::
@@ -3470,7 +3473,7 @@ Batching policy and memory admission are coupled. In a full-attention deployment
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_magnitude, fmt_math
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_magnitude, fmt_math, fmt_word
 
 class SelfCheckBatchingStrategiesScale:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
@@ -3496,6 +3499,7 @@ class SelfCheckBatchingStrategiesScale:
     check(0 < idle_pct < useful_pct < 100, "Useful slots outnumber idle slots")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    requests_word_str = fmt_word(batch.n_requests)
     fixed_str = fmt_int(fixed_ms)
     marginal_str = fmt(marginal_ms, precision=1)
     product_str = fmt_int(cost_product)
@@ -3557,7 +3561,7 @@ The cap bounds only the wait to form a batch; ready batches still queue for the 
 :::
 
 ::: {.quiz type="mcq" answer="A"}
-A fixed-membership batch holds four requests with output lengths of `{python} BatchingRequestTotals.r1_output_str`, `{python} BatchingRequestTotals.r2_output_str`, `{python} BatchingRequestTotals.r3_output_str`, and `{python} BatchingRequestTotals.r4_output_str` tokens. What fraction of its slot-iterations sits idle?
+A fixed-membership batch holds `{python} SelfCheckBatchingStrategiesScale.requests_word_str` requests with output lengths of `{python} BatchingRequestTotals.r1_output_str`, `{python} BatchingRequestTotals.r2_output_str`, `{python} BatchingRequestTotals.r3_output_str`, and `{python} BatchingRequestTotals.r4_output_str` tokens. What fraction of its slot-iterations sits idle?
 
 a. `{python} SelfCheckBatchingStrategiesScale.idle_pct_str` percent
 b. `{python} SelfCheckBatchingStrategiesScale.r3_only_str` percent
@@ -5465,17 +5469,23 @@ from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math
 class SelfCheckPrefillDecode:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     kv = KVCacheCapacityEstimator
+    users = 30  # scenario assumption: quiz premise
     chunking = ChunkedPrefillIterations
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    context_k, remainder = divmod(kv.context_tokens, 1024)
     handoff_gb = round(kv.kv_gb_per_request_display)
     link = InferenceSetup.nvlink_per_dir.to("GB/s").magnitude
     transfer_ms = 1000 * handoff_gb / link
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(users > 0, "Self-check: Chunking protects active streams")
+    check(remainder == 0, "Self-check: Context must be a whole number of K tokens")
     check(kv.bytes_per_elem == BYTES_FP16.to("byte").magnitude, "The cache uses FP16")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    users_str = fmt_int(users)
+    context_k_value_str = fmt_int(context_k)
     prompt_str = fmt_int(chunking.prompt_tokens)
     prompt_tex_str = MarkdownStr(chunking._prompt_tex)
     chunk_str = fmt_int(chunking.chunk_tokens)
@@ -5487,7 +5497,7 @@ class SelfCheckPrefillDecode:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-A worker streaming to 30 users admits a `{python} SelfCheckPrefillDecode.prompt_str`-token prompt. What does `{python} SelfCheckPrefillDecode.chunk_str`-token chunked prefill change compared with running the prompt whole?
+A worker streaming to `{python} SelfCheckPrefillDecode.users_str` users admits a `{python} SelfCheckPrefillDecode.prompt_str`-token prompt. What does `{python} SelfCheckPrefillDecode.chunk_str`-token chunked prefill change compared with running the prompt whole?
 
 a. The prompt skips prefill for tokens a prefix cache holds
 b. Streams see shorter token gaps while the prompt's TTFT grows
@@ -5502,7 +5512,7 @@ Chunking spreads the prompt over at least `{python} SelfCheckPrefillDecode.prefi
 :::
 
 ::: {.quiz type="short"}
-A team splits prefill and decode into separate pools. Each 128K-token prompt leaves about `{python} SelfCheckPrefillDecode.handoff_str` GB of KV state to move over a `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` link. What per-request cost does the split add?
+A team splits prefill and decode into separate pools. Each `{python} SelfCheckPrefillDecode.context_k_value_str`K-token prompt leaves about `{python} SelfCheckPrefillDecode.handoff_str` GB of KV state to move over a `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` link. What per-request cost does the split add?
 
 ::: {.answer}
 A KV handoff: startup latency plus `{python} SelfCheckPrefillDecode.handoff_transfer_time_math` s, about `{python} SelfCheckPrefillDecode.transfer_str` ms of transfer, charged to TTFT when the first token waits for it. The split pays only if removing interference raises SLO goodput. Check that you charged the transfer to TTFT.
@@ -7760,16 +7770,24 @@ Multi-tenant isolation limits the blast radius of excess demand, but it does not
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import MarkdownStr, fmt_int, fmt_math
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_math, fmt_word
 
 class SelfCheckMultitenancyIsolation:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     allocation = TokenAllocation
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    small_total = allocation.first + allocation.second_demand
+    smaller = (allocation.first, allocation.second_demand)
+    tenants = len(smaller) + 1
+    small_total = sum(smaller)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(max(smaller) <= allocation.pool / tenants, "Self-check: Smaller demands fit an equal share")
+    check(allocation.last == allocation.pool - small_total, "Self-check: Largest tenant gets the remainder")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tenants_word_str = fmt_word(tenants, capitalize=True)
+    smaller_word_str = fmt_word(len(smaller))
     third_str = fmt_int(allocation.third)
     pool_str = fmt_int(allocation.pool)
     pool_tex_str = MarkdownStr(pool_str.replace(",", "{,}"))
@@ -7778,10 +7796,10 @@ class SelfCheckMultitenancyIsolation:
 ```
 
 ::: {.quiz type="fill"}
-Three tenants demand `{python} TokenAllocation.first_str`, `{python} TokenAllocation.second_str`, and `{python} SelfCheckMultitenancyIsolation.third_str` output tokens/s from a `{python} SelfCheckMultitenancyIsolation.pool_str`-token/s pool. Under max-min fairness, the largest tenant receives ____ tokens/s.
+`{python} SelfCheckMultitenancyIsolation.tenants_word_str` tenants demand `{python} TokenAllocation.first_str`, `{python} TokenAllocation.second_str`, and `{python} SelfCheckMultitenancyIsolation.third_str` output tokens/s from a `{python} SelfCheckMultitenancyIsolation.pool_str`-token/s pool. Under max-min fairness, the largest tenant receives ____ tokens/s.
 
 ::: {.answer}
-`{python} TokenAllocation.last_str`\. The two smaller demands fit under an equal share and are met in full; the largest tenant receives the remaining `{python} SelfCheckMultitenancyIsolation.largest_tenant_allocation_math`.
+`{python} TokenAllocation.last_str`\. The `{python} SelfCheckMultitenancyIsolation.smaller_word_str` smaller demands fit under an equal share and are met in full; the largest tenant receives the remaining `{python} SelfCheckMultitenancyIsolation.largest_tenant_allocation_math`.
 
 *Learning Objective*: Apply max-min fairness to token-denominated tenant demand.
 :::

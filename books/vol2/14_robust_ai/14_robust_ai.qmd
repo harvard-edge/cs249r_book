@@ -1372,9 +1372,11 @@ class SelfCheckEnvironmentalShifts:
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     increase = current - baseline
-    log_ratio = math.log(current / baseline)
+    ratio = current / baseline
+    log_ratio = math.log(ratio)
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(ratio, 1.8), "Self-check: revisit near-doubling if the Other share ratio changes")
     check(math.isclose(increase * log_ratio, CountryPSIDecomposition.other_contrib), "The quiz and table must agree on the Other contribution")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
@@ -2515,16 +2517,24 @@ For generative models, robustness moves beyond label stability to test answers a
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_magnitude, fmt_percent, fmt_math
+from mlsysim.fmt import check, fmt, fmt_magnitude, fmt_percent, fmt_math, fmt_word
 
 class SelfCheckRobustnessGenerativeAi:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     routing = GenerativeRoutingBudget
 
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    false_share = round(routing.fp_share_a, 2)
+
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(routing.fp_a > routing.tp_a, "False flags dominate diverted load")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    samples_word_str = fmt_word(routing.k_samples, capitalize=True)
+    recall_pct_str = routing.tpr_a_pct_str
+    false_rate_pct_str = routing.fpr_a_pct_str
+    request_rate_str = routing.qps_str
+    violation_pct_str = routing.violation_pct_str
     prefill_str = fmt_magnitude(routing.prefill_t, ms, precision=0)
     decode_str = fmt_magnitude(routing.decode_t, ms, precision=0)
     sampled_str = fmt_magnitude(routing.k_req_t, ms, precision=0)
@@ -2533,7 +2543,7 @@ class SelfCheckRobustnessGenerativeAi:
     false_rate_str = fmt(routing.fpr_a, precision=2, commas=False)
     violations_str = fmt(routing.viol_qps, precision=0, commas=False)
     legitimate_str = fmt(routing.legit_qps, precision=0, commas=False)
-    false_share_str = fmt_percent(round(routing.fp_share_a, 2), precision=0, style="prose")
+    false_share_str = fmt_percent(false_share, precision=0, style="prose")
     sampled_inference_cost_math = fmt_math(rf"{prefill_str} + {GenerativeRoutingBudget.k_samples_str} \times {decode_str} = {sampled_str}")
     sampling_cost_multiplier_math = fmt_math(rf"{multiplier_str}\times")
     true_positive_count_math = fmt_math(rf"{recall_str} \times {violations_str} = {GenerativeRoutingBudget.tp_a_str}")
@@ -2556,7 +2566,7 @@ A hallucination counts claims that a named reference does not support, and the r
 :::
 
 ::: {.quiz type="fill"}
-A response spends 20 ms in prefill and 80 ms in decode. Five-sample self-consistency with shared prefill costs about ____ ms per checked request.
+A response spends `{python} SelfCheckRobustnessGenerativeAi.prefill_str` ms in prefill and `{python} SelfCheckRobustnessGenerativeAi.decode_str` ms in decode. `{python} SelfCheckRobustnessGenerativeAi.samples_word_str`-sample self-consistency with shared prefill costs about ____ ms per checked request.
 
 ::: {.answer}
 `{python} SelfCheckRobustnessGenerativeAi.sampled_str`\. Prefill runs once and decode repeats per sample: `{python} SelfCheckRobustnessGenerativeAi.sampled_inference_cost_math` ms, `{python} SelfCheckRobustnessGenerativeAi.sampling_cost_multiplier_math` the `{python} GenerativeRoutingBudget.base_ms_str` baseline.
@@ -2566,7 +2576,7 @@ A response spends 20 ms in prefill and 80 ms in decode. Five-sample self-consist
 :::
 
 ::: {.quiz type="short"}
-A guardrail with 90 percent recall and a 4 percent false-positive rate screens 1,000 requests per second, 0.5 percent of them violations. Why does the false-positive rate dominate fallback load?
+A guardrail with `{python} SelfCheckRobustnessGenerativeAi.recall_pct_str` recall and a `{python} SelfCheckRobustnessGenerativeAi.false_rate_pct_str` false-positive rate screens `{python} SelfCheckRobustnessGenerativeAi.request_rate_str` requests per second, `{python} SelfCheckRobustnessGenerativeAi.violation_pct_str` of them violations. Why does the false-positive rate dominate fallback load?
 
 ::: {.answer}
 Violations are rare, so true flags are `{python} SelfCheckRobustnessGenerativeAi.true_positive_count_math` per second while false flags are `{python} SelfCheckRobustnessGenerativeAi.false_positive_count_math` per second, about `{python} SelfCheckRobustnessGenerativeAi.false_share_str` of diverted load. Check that you weighed each rate by its base rate.

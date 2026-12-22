@@ -992,10 +992,12 @@ class SelfCheckSystemsSinglemachineDistributed:
     model_group = tp * pp
     dp_without_pipeline = n_gpus // tp
     subtracted_degrees = n_gpus - tp - pp
+    exchange_share = (BandwidthFeasibilityNapkin.nvlink_time / BandwidthFeasibilityNapkin.compute_time).to_base_units().magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
     check(model_group == Scenarios.Gpt3Zero3On64.n_devices, "The model partition must match the memory example")
     check(model_group * dp == n_gpus, "The parallel degrees must fill the cluster")
+    check(0.17 < exchange_share < 0.23, "Self-check: the NVLink exchange is about a fifth of the layer's compute")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     n_gpus_str = fmt_int(n_gpus)
@@ -6552,10 +6554,15 @@ class SelfCheckSystemsHybridParallelism:
     model_group = hybrid.tp * hybrid.pp_d
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        hybrid.pp_d == 2 * hybrid.pp_c and hybrid.config_c_shard == 2 * hybrid.config_d_shard,
+        "Self-check: Doubling pipeline depth must halve each gradient shard",
+    )
     check(model_group == ModelParallelMemoryFacts.n_gpus, "The model partition must match the memory example")
     check(model_group * hybrid.dp_d == hybrid.n_gpus, "The parallel degrees must fill the cluster")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tp_c_value_str = fmt_int(hybrid.tp_c)
     model_group_str = fmt_int(model_group)
     state_total_str = fmt_magnitude(ModelParallelMemoryFacts.full_state_mem, GB, precision=0, commas=True)
     transfer_c_str = fmt_magnitude(hybrid.config_c_comm, second, precision=2)
@@ -6580,7 +6587,7 @@ Tensor and pipeline degrees divide the state: `{python} DenseLLMReferenceFacts.p
 :::
 
 ::: {.quiz type="short"}
-Configuration D (TP-8, PP-8, DP-16) has a larger bubble than C (TP-8, PP-4, DP-32), with ZeRO-1, yet a shorter modeled step. What cost offsets its bigger bubble?
+Configuration D (TP-`{python} HybridConfigFeasibility.tp_value_str`, PP-`{python} HybridConfigFeasibility.pp_d_value_str`, DP-`{python} HybridConfigFeasibility.dp_d_value_str`) has a larger bubble than C (TP-`{python} SelfCheckSystemsHybridParallelism.tp_c_value_str`, PP-`{python} HybridConfigFeasibility.pp_c_value_str`, DP-`{python} HybridConfigFeasibility.dp_c_value_str`), with ZeRO-1, yet a shorter modeled step. What cost offsets its bigger bubble?
 
 ::: {.answer}
 Exposed data-parallel transfer. Doubling pipeline depth halves each gradient shard, so its transfer falls from `{python} SelfCheckSystemsHybridParallelism.transfer_c_str` to `{python} SelfCheckSystemsHybridParallelism.transfer_d_str`, and the exposed part shrinks more than the bubble grows (`{python} SelfCheckSystemsHybridParallelism.bubble_c_str` to `{python} SelfCheckSystemsHybridParallelism.bubble_d_str`). Check both changes.
@@ -7112,15 +7119,17 @@ from mlsysim.fmt import check, fmt_int, fmt_memory
 class SelfCheckRlhf:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     rl = CriticFreeRLBudget
+    sync_limit_pct = 1  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     # The question scales the rounded base footprint supplied to the reader.
     kv_scaled = round(rl.kv_base.to(GB).magnitude, 1) * GB * rl.max_tokens / rl.base_tokens
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(rl.sync_share < 0.01, "Weight sync takes under one percent of the step")
+    check(100 * rl.sync_share < sync_limit_pct, "Self-check: Weight sync must stay below the stated limit")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    sync_limit_pct_value_str = fmt_int(sync_limit_pct)
     base_length_str = fmt_int(rl.base_tokens)
     max_length_str = fmt_int(rl.max_tokens)
     kv_scaled_str = fmt_memory(kv_scaled, unit=GB, precision=1)
@@ -7151,7 +7160,7 @@ c. Precomputing reference log-probabilities before training
 d. Capping the maximum response length per prompt
 
 ::: {.answer}
-Generation lasts as long as the longest response; in the `{python} DistTrainH100Capacity.policy_params_b_str` example decoding takes at least `{python} CriticFreeRLBudget.gen_phase_s_str` while weight sync takes `{python} CriticFreeRLBudget.sync_time_s_str`. Faster sync trims under 1 percent of the step.
+Generation lasts as long as the longest response; in the `{python} DistTrainH100Capacity.policy_params_b_str` example decoding takes at least `{python} CriticFreeRLBudget.gen_phase_s_str` while weight sync takes `{python} CriticFreeRLBudget.sync_time_s_str`. Faster sync trims under `{python} SelfCheckRlhf.sync_limit_pct_value_str` percent of the step.
 
 *Learning Objective*: Diagnose which phase bounds a synchronous critic-free RL step.
 :::

@@ -1589,12 +1589,14 @@ class SelfCheckAcceleratorSpectrum:
     reversed_correction = perf.eff_gain_fp8 * perf.precision_gain
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(perf.precision_gain - 2) < 0.05, "Self-check: FP8 doubles the advertised peak")
     check(corrected_twice < perf.eff_gain_fp16 < perf.eff_gain_fp8 < reversed_correction, "Precision correction lowers the gain")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     fp8_gain_str = fmt(H100PerformanceScenario.eff_gain_fp8, precision=1)
     h100_peak_value_str = fmt_magnitude(Hardware.Cloud.H100.compute.peak_flops, unit=TFLOP / second, precision=0, commas=False)
-    precision_ratio_str = fmt_int(H100PerformanceScenario.precision_gain)
+    precision_ratio_str = fmt_int(perf.precision_gain)
+    precision_word_str = fmt_word(round(perf.precision_gain))
     fp16_gain_str = fmt(H100PerformanceScenario.eff_gain_fp16, precision=1)
     fixed_precision_gain_math = fmt_math(rf"{fp8_gain_str} / {precision_ratio_str} = {fp16_gain_str}\times")
     corrected_twice_mult_str = fmt_multiple(corrected_twice, precision=1)
@@ -1625,7 +1627,7 @@ c. `{python} H100PerformanceScenario.eff_gain_fp8_mult_str`
 d. `{python} SelfCheckAcceleratorSpectrum.reversed_mult_str`
 
 ::: {.answer}
-FP8 doubles the advertised peak, so a factor of two is precision, not silicon: `{python} SelfCheckAcceleratorSpectrum.fixed_precision_gain_math` (`{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str`/`{python} H100PerformanceScenario.h100_w_str` versus `{python} H100PerformanceScenario.v100_peak_str`/`{python} H100PerformanceScenario.v100_w_str` TFLOP/s per watt). Reading `{python} H100PerformanceScenario.eff_gain_fp8_mult_str` as the hardware gain counts the precision change.
+FP8 doubles the advertised peak, so a factor of `{python} SelfCheckAcceleratorSpectrum.precision_word_str` is precision, not silicon: `{python} SelfCheckAcceleratorSpectrum.fixed_precision_gain_math` (`{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str`/`{python} H100PerformanceScenario.h100_w_str` versus `{python} H100PerformanceScenario.v100_peak_str`/`{python} H100PerformanceScenario.v100_w_str` TFLOP/s per watt). Reading `{python} H100PerformanceScenario.eff_gain_fp8_mult_str` as the hardware gain counts the precision change.
 
 *Learning Objective*: Calculate a generation's efficiency gain at fixed precision.
 :::
@@ -3480,6 +3482,7 @@ class SelfCheckMemoryWall:
     b200 = Hardware.Cloud.B200
     token = TokenLatencyScenario
     roof = RooflineLandscapeMath
+    peak_pct = 100  # distractor: no calculation behind it
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     b200_tb_s = b200.memory.bandwidth.to("TB/s").magnitude
@@ -3491,9 +3494,9 @@ class SelfCheckMemoryWall:
     up_ms = floor_ms.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     batch_pct = round(BatchReuseRecap.frac_batch * 100)
     double_counted_pct = roof.decode_ops * batch_pct  # Count decode FLOPs again after rounding.
-    peak_pct = 100 * roof.ridge * roof.bandwidth_for_plot / roof.peak_rate_for_plot
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(peak_pct == 100, "Self-check: full utilization is 100 percent")
     check(0 < batch_pct < peak_pct, "Batch decode stays below peak")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
@@ -3543,7 +3546,7 @@ c. `{python} BatchReuseRecap.batch_str`% of peak
 d. `{python} SelfCheckMemoryWall.peak_pct_str`% of peak
 
 ::: {.answer}
-Each weight read now serves `{python} BatchReuseRecap.batch_str` requests, so intensity is `{python} BatchReuseRecap.batch_intensity_str`: `{python} SelfCheckMemoryWall.bandwidth_throughput_limit_math` TB/s / `{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str` TFLOP/s ≈ `{python} SelfCheckMemoryWall.batch_pct_str`%. Reaching 100 percent would need intensity at or above the `{python} RooflineLandscapeMath.ridge_str` ridge point.
+Each weight read now serves `{python} BatchReuseRecap.batch_str` requests, so intensity is `{python} BatchReuseRecap.batch_intensity_str`: `{python} SelfCheckMemoryWall.bandwidth_throughput_limit_math` TB/s / `{python} SelfCheckAcceleratorSpectrum.h100_peak_value_str` TFLOP/s ≈ `{python} SelfCheckMemoryWall.batch_pct_str`%. Reaching `{python} SelfCheckMemoryWall.peak_pct_str` percent would need intensity at or above the `{python} RooflineLandscapeMath.ridge_str` ridge point.
 
 *Learning Objective*: Calculate how batching raises the roofline utilization bound for decode.
 :::
@@ -3762,6 +3765,7 @@ class SelfCheckTensorCores:
     check(wrong_budget < budget.planned_device_hours < added_utilization, "Multiplying by utilization shortens the estimate")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    time_scale_math = fmt_math(r"1/\EfficiencyHw")
     utilization_str = fmt(budget.sustained_fraction, precision=2)
     wrong_budget_str = fmt_int(wrong_budget)
     added_utilization_str = fmt_int(added_utilization)
@@ -3777,7 +3781,7 @@ c. `{python} SelfCheckTensorCores.divided_by_idle_str` GPU-hours
 d. `{python} PeakSustainedBudget.required_str` GPU-hours
 
 ::: {.answer}
-Planned time scales as $1/\EfficiencyHw$: `{python} PeakSustainedBudget.planned_str` / `{python} SelfCheckTensorCores.utilization_str` = `{python} PeakSustainedBudget.required_str` GPU-hours. Multiplying by `{python} SelfCheckTensorCores.utilization_str` gives `{python} SelfCheckTensorCores.wrong_budget_str`, which treats utilization as a speedup instead of a shortfall.
+Planned time scales as `{python} SelfCheckTensorCores.time_scale_math`: `{python} PeakSustainedBudget.planned_str` / `{python} SelfCheckTensorCores.utilization_str` = `{python} PeakSustainedBudget.required_str` GPU-hours. Multiplying by `{python} SelfCheckTensorCores.utilization_str` gives `{python} SelfCheckTensorCores.wrong_budget_str`, which treats utilization as a speedup instead of a shortfall.
 
 *Learning Objective*: Calculate planned GPU-hours from a peak estimate and measured utilization.
 :::
@@ -6797,6 +6801,7 @@ from mlsysim.fmt import fmt_math
 class SelfCheckRack:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     rail = PdnDroopEstimate
+    distractor_mv = 38  # distractor: no calculation behind it
     cooling = Scenarios.Nvl72WaterCooling
     rise_divisor = 2  # scenario assumption: quiz premise
 
@@ -6805,10 +6810,11 @@ class SelfCheckRack:
     reduced_rise = cooling.temperature_rise / rise_divisor
     flow_ratio = (cooling.temperature_rise / reduced_rise).to("").magnitude
     flow = cooling.variant(temperature_rise=reduced_rise).result.volume_flow.to("L/min").magnitude
-    doubled_droop = 2 * rail.droop_slow
+    droop_ratio = (rail.droop_fast / rail.droop_slow).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(flow_ratio == 2 and math.isclose(flow, flow_ratio * FutureTdpScenario.coolant_l_per_min), "Halving the rise doubles flow")
+    check(math.isclose(droop_ratio, rail.rise_ratio), "Self-check: droop scales inversely with rise time")
+    check(flow_ratio == 2 and math.isclose(flow, flow_ratio * FutureTdpScenario.coolant_l_per_min), "Self-check: halving the rise doubles flow")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     current_a_str = fmt_int(rail.delta_i.to("A").magnitude)
@@ -6823,7 +6829,8 @@ class SelfCheckRack:
         rf"\FiniteChange \SupplyVoltage = \ParasiticLoopInductance \, d\AcceleratorSupplyCurrent/d\TimeInstant = {loop_ph_str}\text{{ pH}} \times {current_a_str}\text{{ A}} / {fast_ns_str}\text{{ ns}} \approx {fast_mv_str}"
     )
     required_coolant_flow_math = fmt_math(rf"{flow_ratio_str} \times {FutureTdpScenario.coolant_l_per_min_str} = {flow_str}")
-    doubled_mv_value_str = fmt_int(round(doubled_droop.to("mV").magnitude))
+    distractor_mv_value_str = fmt_int(distractor_mv)
+    change_fold_str = MarkdownStr(f"{fmt_word(rail.rise_ratio)}fold")
 ```
 
 ::: {.quiz type="short"}
@@ -6841,11 +6848,11 @@ A `{python} PdnDroopEstimate.delta_i_str` core-current step crosses a `{python} 
 
 a. `{python} SelfCheckRack.inverted_mv_str` mV
 b. `{python} PdnDroopEstimate.droop_slow_str`
-c. `{python} SelfCheckRack.doubled_mv_value_str` mV
+c. `{python} SelfCheckRack.distractor_mv_value_str` mV
 d. `{python} PdnDroopEstimate.droop_fast_str`
 
 ::: {.answer}
-`{python} SelfCheckRack.transient_voltage_droop_math` mV, about `{python} PdnDroopEstimate.droop_fast_pct_str` of a `{python} PdnDroopEstimate.v_core_str` rail. A tenfold faster edge gives tenfold droop, not the `{python} SelfCheckRack.inverted_mv_str` mV of inverting the ratio.
+`{python} SelfCheckRack.transient_voltage_droop_math` mV, about `{python} PdnDroopEstimate.droop_fast_pct_str` of a `{python} PdnDroopEstimate.v_core_str` rail. A `{python} SelfCheckRack.change_fold_str` faster edge gives `{python} SelfCheckRack.change_fold_str` droop, not the `{python} SelfCheckRack.inverted_mv_str` mV of inverting the ratio.
 
 *Learning Objective*: Calculate how current rise time sets voltage droop.
 :::
@@ -7344,7 +7351,7 @@ class SelfCheckPod:
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-With independent GPU failures and a per-GPU MTTF of `{python} InfraSetup.gpu_mttf_str` hours, what is the mean interval between failures in a 10,000-GPU pod?
+With independent GPU failures and a per-GPU MTTF of `{python} InfraSetup.gpu_mttf_str` hours, what is the mean interval between failures in a `{python} WscThroughput.n_gpus_str`-GPU pod?
 
 a. `{python} SelfCheckPod.extra_zero_hr_value_str` hours
 b. `{python} SelfCheckPod.fleet_hr_value_str` hours
@@ -8311,17 +8318,25 @@ class SelfCheckFallaciesPitfalls:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     b200 = Hardware.Cloud.B200
     step = NetworkUpgradeStepTime
+    model_billions = 7  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     b200_tb_s = b200.memory.bandwidth.to("TB/s").magnitude
+    weights = memory_from_params(model_billions * BILLION * param, BYTES_FP16 / param)
+    bandwidth_gain = (step.ib_ndr / step.ib_hdr).to("").magnitude
+
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(weights <= min(b200.memory.capacity, Hardware.Cloud.H100.memory.capacity), "Self-check: weights fit on either GPU")
+    check(bandwidth_gain == 2, "Self-check: the proposal doubles bandwidth")
     check(step.total_after > step.compute_s, "Communication still takes time after the upgrade")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     b200_tb_s_value_str = fmt_int(b200_tb_s)
+    model_billions_str = fmt_int(model_billions)
+    bandwidth_gain_str = fmt_int(bandwidth_gain)
     compute_s_value_str = fmt_int(step.compute_s)
     comm_s_value_str = fmt_int(step.comm_s)
-    improved_step_time_math = fmt_math(rf"{compute_s_value_str} + {comm_s_value_str}/2 = {NetworkUpgradeStepTime.total_after_str}")
+    improved_step_time_math = fmt_math(rf"{compute_s_value_str} + {comm_s_value_str}/{bandwidth_gain_str} = {NetworkUpgradeStepTime.total_after_str}")
     step_time_reduction_math = fmt_math(
         rf"({NetworkUpgradeStepTime.total_before_str} - {NetworkUpgradeStepTime.total_after_str})/{NetworkUpgradeStepTime.total_before_str} \approx {NetworkUpgradeStepTime.improvement_pct_str}"
     )
@@ -8343,7 +8358,7 @@ Barriers align compute phases, so many devices approach the sustained envelope a
 :::
 
 ::: {.quiz type="tf"}
-True or False: Because a B200's FP8 peak is about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` an H100's FP16 peak, batch-1 decode of a 7B model stored in FP16 should run about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` faster.
+True or False: Because a B200's FP8 peak is about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` an H100's FP16 peak, batch-1 decode of a `{python} SelfCheckFallaciesPitfalls.model_billions_str`B model stored in FP16 should run about `{python} MemoryBandwidthFallaciesRecap.peak_ratio_mult_str` faster.
 
 ::: {.answer}
 False. At about `{python} RooflineLandscapeMath.decode_intensity_str`, decode is bandwidth-bound, so the floor tracks the `{python} SelfCheckFallaciesPitfalls.b200_tb_s_value_str` / `{python} InfraSetup.hbm_tb_s_value_str` ≈ `{python} MemoryBandwidthFallaciesRecap.bw_ratio_mult_str` bandwidth ratio, not the arithmetic ratio.

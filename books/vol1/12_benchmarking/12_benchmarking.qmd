@@ -1703,7 +1703,7 @@ Only the end-to-end boundary includes preprocessing, queueing, and transfers, th
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-A request spends 8 ms in preprocessing and 10 ms in model inference. If inference becomes $5\times$ faster, what end-to-end speedup results?
+A request spends `{python} SelfCheckBenchmarkingGranularity.preprocess_str` ms in preprocessing and `{python} SelfCheckBenchmarkingGranularity.inference_str` ms in model inference. If inference becomes `{python} SelfCheckBenchmarkingGranularity.inference_speedup_math` faster, what end-to-end speedup results?
 
 a. About `{python} SelfCheckBenchmarkingGranularity.wrong_stage_math`
 b. About `{python} SelfCheckBenchmarkingGranularity.end_to_end_math`
@@ -2738,19 +2738,28 @@ The first half of the chapter built the measurement and applied it to training. 
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_int, fmt_math
+from mlsysim.fmt import fmt, fmt_int, fmt_math, fmt_word
 
 class SelfCheckTrainingBenchmarks:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     scaling = ScalingEfficiencyCalc
 
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    base_devices = scaling._scaling.base_devices
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(base_devices == 1, "Self-check: The baseline uses one accelerator.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    base_devices_str = fmt_int(scaling._scaling.base_devices)
-    scaled_hours_str = fmt_int(scaling.tn_hours)
+    base_devices_str = fmt_int(base_devices)
+    base_word_str = fmt_word(base_devices)
+    base_hours_value_str = scaling.t1_raw_str
+    devices_str = scaling.n_gpus_value_str
+    scaled_hours_value_str = fmt_int(scaling.tn_hours)
     efficiency_percent_str = fmt_int(scaling.efficiency_pct)
     efficiency_str = fmt(scaling._scaling.efficiency, precision=2)
     scaling_efficiency_math = fmt_math(
-        rf"\Time({base_devices_str})/(\AcceleratorCount \cdot \Time(\AcceleratorCount)) = {ScalingEfficiencyCalc.t1_raw_str}/({ScalingEfficiencyCalc.n_gpus_value_str} \cdot {scaled_hours_str}) = {efficiency_str}"
+        rf"\Time({base_devices_str})/(\AcceleratorCount \cdot \Time(\AcceleratorCount)) = {base_hours_value_str}/({devices_str} \cdot {scaled_hours_value_str}) = {efficiency_str}"
     )
 ```
 
@@ -2770,7 +2779,7 @@ Each epoch takes half the time but twice as many are needed, so wall-clock time 
 :::
 
 ::: {.quiz type="fill"}
-A run takes 24 hours on one accelerator and 4 hours on 8 accelerators. Its strong-scaling efficiency is ____ percent.
+A run takes `{python} SelfCheckTrainingBenchmarks.base_hours_value_str` hours on `{python} SelfCheckTrainingBenchmarks.base_word_str` accelerator and `{python} SelfCheckTrainingBenchmarks.scaled_hours_value_str` hours on `{python} SelfCheckTrainingBenchmarks.devices_str` accelerators. Its strong-scaling efficiency is ____ percent.
 
 ::: {.answer}
 `{python} SelfCheckTrainingBenchmarks.efficiency_percent_str`\. Efficiency is `{python} SelfCheckTrainingBenchmarks.scaling_efficiency_math`. Ideal scaling would finish in `{python} ScalingEfficiencyCalc.ideal_hours_str`; the timings alone do not say where the rest went.
@@ -3499,14 +3508,15 @@ class SelfCheckInferenceBenchmarks:
     check(unmatched_speedup > board.isolated_speedup, "Using FP32 as the baseline must overstate acceleration.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    host_ms_str = fmt_int(host_ms)
-    accelerator_ms_str = fmt_int(accelerator_ms)
+    fp32_ms_value_str = fmt_int(board.host_fp32_latency.to("ms").magnitude)
+    host_ms_value_str = fmt_int(host_ms)
+    accelerator_ms_value_str = fmt_int(accelerator_ms)
     isolated_speedup_str = fmt(board.isolated_speedup, precision=1)
     unmatched_speedup_str = fmt_int(unmatched_speedup)
     quantization_str = fmt(board.int8_speedup, precision=1)
     accelerator_gain_math = fmt_math(rf"{isolated_speedup_str}\times")
     distractor_gain_math = fmt_math(rf"{fmt(distractor_speedup, precision=1)}\times")
-    isolated_accelerator_speedup_math = fmt_math(rf"{host_ms_str} / {accelerator_ms_str} = {isolated_speedup_str}\times")
+    isolated_accelerator_speedup_math = fmt_math(rf"{host_ms_value_str} / {accelerator_ms_value_str} = {isolated_speedup_str}\times")
     unmatched_baseline_speedup_math = fmt_math(rf"{unmatched_speedup_str}\times")
     quantization_speedup_math = fmt_math(rf"{quantization_str}\times")
 ```
@@ -3537,7 +3547,7 @@ Time to first token, the interval from arrival to the first output token. Prefil
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-On the edge board, MobileNetV2 takes 50 ms at FP32 and 15 ms at INT8 on the host, and 2 ms on the INT8 accelerator. What speedup belongs to the accelerator?
+On the edge board, MobileNetV2 takes `{python} SelfCheckInferenceBenchmarks.fp32_ms_value_str` ms at FP32 and `{python} SelfCheckInferenceBenchmarks.host_ms_value_str` ms at INT8 on the host, and `{python} SelfCheckInferenceBenchmarks.accelerator_ms_value_str` ms on the INT8 accelerator. What speedup belongs to the accelerator?
 
 a. About `{python} SelfCheckInferenceBenchmarks.quantization_speedup_math`
 b. About `{python} SelfCheckInferenceBenchmarks.accelerator_gain_math`
@@ -4876,6 +4886,32 @@ Managing benchmark evolution introduces a direct trade-off between longitudinal 
 
 Even the most rigorous system benchmarks validate only one dimension of deployment readiness. Achieving record throughput and energy efficiency on an MLPerf workload confirms that the hardware and runtime stack can deliver high computational efficiency. It cannot determine whether the deployed model generalizes to real-world distributions or whether the underlying dataset represents the operational population. In the D·A·M taxonomy, hardware throughput (Machine) is a necessary foundation, but algorithmic fidelity (Algorithm) and dataset integrity (Data) must hold simultaneously. Validation therefore continues with the model and the data.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: BENCHMARKING BEST PRACTICES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Benchmarking Best Practices".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+class SelfCheckBenchmarkingBestPractices:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    comparison = McNemarThreshold._cmp
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    gap = comparison.net_gap
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(gap > 0, "Self-check: Compression must increase the error count.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    baseline_str = StatisticalConfidenceTrap.baseline_accuracy_pct_str
+    compressed_str = StatisticalConfidenceTrap.compressed_accuracy_pct_str
+    images_str = StatisticalConfidenceTrap.n_images_str
+```
+
 ::: {.quiz type="mcq" answer="C"}
 A candidate must cut mean latency by at least 0.5 ms to justify adoption. Which 95 percent interval for the reduction supports adopting it?
 
@@ -4892,7 +4928,7 @@ Adoption needs the whole interval above the 0.5 ms minimum useful reduction. The
 :::
 
 ::: {.quiz type="short"}
-A baseline scores 95 percent and a compressed model 94 percent on the same 1,000 images. Why can these two scores alone not settle whether accuracy regressed?
+A baseline scores `{python} SelfCheckBenchmarkingBestPractices.baseline_str` and a compressed model `{python} SelfCheckBenchmarkingBestPractices.compressed_str` on the same `{python} SelfCheckBenchmarkingBestPractices.images_str` images. Why can these two scores alone not settle whether accuracy regressed?
 
 ::: {.answer}
 On a shared test set the evidence is the paired disagreements. The scores fix the net gap at `{python} McNemarThreshold.error_gap_str` images but not how many images exactly one model gets right, which McNemar's test needs. Check that you named the disagreement count.
@@ -5709,14 +5745,17 @@ The second half of the chapter moved from timing to energy, statistical validity
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_math
+import math
+from mlsysim.fmt import fmt, fmt_int, fmt_math
 
 class SelfCheckModelDataBenchmarking:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    accuracy = VerificationGapCalc.measured_accuracy
+    release = VerificationGapCalc
+    accuracy = release.measured_accuracy
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    half_width = VerificationGapCalc.half_width_small * 100
+    confidence = math.erf(release.z_95 / math.sqrt(2))
+    half_width = release.half_width_small * 100
     lower_bound = VerificationGapCalc.lower_small * 100
     point_estimate = accuracy * 100
     subtract_full_width = point_estimate - 2 * half_width
@@ -5726,6 +5765,10 @@ class SelfCheckModelDataBenchmarking:
     check(subtract_full_width < lower_bound < point_estimate < upper_bound, "The interval must bracket the estimate.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gate_str = release.gate_pct_str
+    measured_str = release.measured_pct_str
+    sample_size_str = release.n_small_str
+    confidence_str = fmt_int(100 * confidence)
     half_width_str = fmt(half_width, precision=1)
     lower_bound_str = fmt(lower_bound, precision=1)
     full_width_error_str = fmt(subtract_full_width, precision=1)
@@ -5750,7 +5793,7 @@ Rounding and clipping can keep the winning class while stretching or shifting th
 :::
 
 ::: {.quiz type="mcq" answer="B"}
-A release gate needs 95 percent accuracy. A model scores 96 percent on 1,000 i.i.d. examples, with a 95 percent interval half-width of `{python} SelfCheckModelDataBenchmarking.half_width_str` points. Which number should the gate compare with 95 percent?
+A release gate needs `{python} SelfCheckModelDataBenchmarking.gate_str` accuracy. A model scores `{python} SelfCheckModelDataBenchmarking.measured_str` on `{python} SelfCheckModelDataBenchmarking.sample_size_str` i.i.d. examples, with a `{python} SelfCheckModelDataBenchmarking.confidence_str` percent interval half-width of `{python} SelfCheckModelDataBenchmarking.half_width_str` points. Which number should the gate compare with `{python} SelfCheckModelDataBenchmarking.gate_str`?
 
 a. About `{python} SelfCheckModelDataBenchmarking.full_width_error_str` percent
 b. About `{python} SelfCheckModelDataBenchmarking.lower_bound_str` percent
@@ -5758,7 +5801,7 @@ c. About `{python} SelfCheckModelDataBenchmarking.estimate_str` percent
 d. About `{python} SelfCheckModelDataBenchmarking.upper_bound_str` percent
 
 ::: {.answer}
-The gate tests the lower bound, `{python} SelfCheckModelDataBenchmarking.accuracy_lower_bound_math` percent, which falls short, so the model does not clear yet. The 96 percent point estimate sits above the bar but ignores finite-sample resolution.
+The gate tests the lower bound, `{python} SelfCheckModelDataBenchmarking.accuracy_lower_bound_math` percent, which falls short, so the model does not clear yet. The `{python} SelfCheckModelDataBenchmarking.measured_str` point estimate sits above the bar but ignores finite-sample resolution.
 
 *Learning Objective*: Apply a confidence bound to decide a release gate.
 :::
@@ -5864,16 +5907,16 @@ class SelfCheckFallaciesPitfalls:
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     low_qps_value_str = fmt_int(comparison.low_throughput_qps)
     high_qps_value_str = fmt_int(comparison.high_throughput_qps)
-    low_qps_str = fmt_int(comparison.low_throughput_qps, commas=False)
-    high_qps_str = fmt_int(comparison.high_throughput_qps, commas=False)
+    low_qps_raw_str = fmt_int(comparison.low_throughput_qps, commas=False)
+    high_qps_raw_str = fmt_int(comparison.high_throughput_qps, commas=False)
     low_w_value_str = fmt(low_w, precision=1)
     high_w_value_str = fmt(high_w, precision=1)
     low_efficiency_str = fmt_int(low_efficiency)
     high_efficiency_str = fmt_int(high_efficiency)
     throughput_gain_str = fmt_int(throughput_gain)
     power_ratio_str = fmt(comparison.power_ratio, precision=1)
-    low_power_efficiency_math = fmt_math(rf"{low_qps_str}/{low_w_value_str} \approx {low_efficiency_str}")
-    high_power_efficiency_math = fmt_math(rf"{high_qps_str}/{high_w_value_str} \approx {high_efficiency_str}")
+    low_power_efficiency_math = fmt_math(rf"{low_qps_raw_str}/{low_w_value_str} \approx {low_efficiency_str}")
+    high_power_efficiency_math = fmt_math(rf"{high_qps_raw_str}/{high_w_value_str} \approx {high_efficiency_str}")
 ```
 
 ::: {.quiz type="tf"}
@@ -5887,7 +5930,7 @@ False. A short run captures boost clocks; under sustained load, heat triggers DV
 :::
 
 ::: {.quiz type="mcq" answer="D"}
-A battery-powered deployment can run 1,000 QPS at 1.8 W or 1,200 QPS at 4.2 W, both meeting quality and latency targets. Which is the better choice?
+A battery-powered deployment can run `{python} SelfCheckFallaciesPitfalls.low_qps_value_str` QPS at `{python} SelfCheckFallaciesPitfalls.low_w_value_str` W or `{python} SelfCheckFallaciesPitfalls.high_qps_value_str` QPS at `{python} SelfCheckFallaciesPitfalls.high_w_value_str` W, both meeting quality and latency targets. Which is the better choice?
 
 a. `{python} SelfCheckFallaciesPitfalls.high_qps_value_str` QPS, since higher throughput lowers cost per query
 b. `{python} SelfCheckFallaciesPitfalls.high_qps_value_str` QPS, since it serves more queries per second

@@ -425,8 +425,35 @@ Because those local observations are often non-IID[^fn-noniid-federated-distribu
 
 Moving models and updates across that boundary also turns device variability into a protocol problem. Because hardware, software, power, and connectivity vary across the learning population, an operator must coordinate model versions and evaluate updates from intermittently participating clients [@bonawitz2019towards]. A returning device may hold an old model or fail to apply a release, so signed updates, functional checks, deployment telemetry, and rollback form part of the learning protocol [@bonawitz2019towards]. At the same time, the choice of shared and personal state must fit the devices that execute it. Managed data centers can provision capacity and schedule training across dedicated resources, whereas edge devices share limited power, memory, and cooling with foreground applications. Those local budgets determine which adaptation and coordination choices remain feasible.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: WHY LEARN ON THE DEVICE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Why Learn on the Device".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckWhyLearnOnDevice:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    low, high = EdgeDeadlines.rtt_low, EdgeDeadlines.rtt_high
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    deadline = EdgeDeadlines.camera.to(millisecond).magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(deadline < low < high, "Self-check: Both round trips must exceed the frame deadline.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    low_str = fmt_int(low, commas=False)
+    high_str = fmt_int(high, commas=False)
+```
+
 ::: {.quiz type="mcq" answer="C"}
-A camera pipeline must finish each frame within `{python} EdgeDeadlines.camera_str`, while network round trips take 50 to 200 ms. What does that deadline establish?
+A camera pipeline must finish each frame within `{python} EdgeDeadlines.camera_str`, while network round trips take `{python} SelfCheckWhyLearnOnDevice.low_str` to `{python} SelfCheckWhyLearnOnDevice.high_str` ms. What does that deadline establish?
 
 a. The model must also be trained on the device
 b. Raw camera frames must remain on the device
@@ -1630,17 +1657,23 @@ The three constraint categories set the operating envelope for every on-device u
 from mlsysim.fmt import check, fmt_int, fmt_magnitude, fmt_time, fmt_math
 
 class SelfCheckDesignConstraints:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    parameters = EdgeTrainingMemoryStack.stack.parameters
+
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    millions = parameters / 1_000_000
     bandwidth = round(EdgeH100BwRecap.a17_mem_bw.to("GB/s").magnitude) * GB / second
     rounded_step = EdgeUpdateTraffic.step_traffic / bandwidth
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(millions.is_integer(), "Self-check: The model size must print exactly in whole millions.")
     check(
         bandwidth == round(EdgeUpdateTraffic.stack.bandwidth.to("GB/s").magnitude) * GB / second,
         "Both step estimates use the same phone bandwidth before rounding.",
     )
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    millions_str = fmt_int(millions, commas=False)
     rounded_step_str = fmt_time(rounded_step, millisecond, precision=1, commas=False)
     traffic_str = fmt_magnitude(EdgeUpdateTraffic.step_traffic, unit=MB, precision=0)
     traffic_ratio_str = fmt_int(EdgeUpdateTraffic.traffic_ratio, commas=False)
@@ -1649,7 +1682,7 @@ class SelfCheckDesignConstraints:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-A 10M-parameter model's update needs a `{python} EdgeTrainingMemoryStack.total_mb_str` working set on a phone with `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM. Which limit decides whether it fits?
+A `{python} SelfCheckDesignConstraints.millions_str`M-parameter model's update needs a `{python} EdgeTrainingMemoryStack.total_mb_str` working set on a phone with `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM. Which limit decides whether it fits?
 
 a. The `{python} EdgeAdaptationTierProfile.smartphone_ram_gb_str` of RAM installed in the phone
 b. The `{python} EdgeAdaptationTierProfile.keyboard_low_value_str` to `{python} EdgeAdaptationTierProfile.keyboard_background_budget_high_mb_str` background-task allowance
@@ -3335,7 +3368,7 @@ class SelfCheckFederatedSystems:
     coverage = completed_share / fleet_share
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(coverage == 1 / 4, "Budget phones receive a quarter of their population weight.")
+    check(coverage == 1 / 4, "Self-check: Budget phones receive a quarter of their population weight.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     completed_pct_str = fmt_percent(completed_share, precision=0, commas=False, style="prose")

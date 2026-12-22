@@ -1045,6 +1045,7 @@ class SelfCheckWireLink:
     links_high = links * FECLatency.ns_high
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(hops == 3, "Self-check: the route has two leaves and one spine")
     check(links_high < FECLatency.three_hop_high, "Counting only links understates the upper FEC bound")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
@@ -1651,19 +1652,25 @@ from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
 class SelfCheckTransport:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     startup = Systems.SwitchFabric.AlphaNdr
+    offset = 900 * MB  # scenario assumption: quiz premise
+    transfer = 1 * GB  # scenario assumption: quiz premise
     crossover = NetworkAlphaBeta.n_cross_ib
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    remaining = transfer - offset
     misconverted = crossover / BITS_PER_BYTE
     decimal_shift = crossover / 10
     treated_bits_as_bytes = crossover * BITS_PER_BYTE
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(0 < offset and remaining >= GoBackNWindow.resent, "Self-check: the full resend window must fit after the drop")
     check(startup == NetworkAlphaBeta.alpha_ib, "The chapter's latency model uses NDR startup")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     startup_str = fmt(startup.to(microsecond).magnitude, precision=1, commas=False)
     bits_per_byte_str = fmt_int(BITS_PER_BYTE)
+    offset_mb_str = fmt_memory(offset, unit=MB, precision=0, commas=False)
+    transfer_gb_str = fmt_memory(transfer, unit=GB, precision=0, commas=False)
     misconverted_kb_str = fmt_memory(misconverted, unit=KB, precision=1, commas=False)
     decimal_shift_kb_str = fmt_memory(decimal_shift, unit=KB, precision=1, commas=False)
     bits_as_bytes_kb_str = fmt_memory(treated_bits_as_bytes, unit=KB, precision=0, commas=False)
@@ -1700,10 +1707,10 @@ The crossover is where startup equals transmission time: `{python} SelfCheckTran
 :::
 
 ::: {.quiz type="short"}
-A Go-Back-N RNIC at `{python} GoBackNWindow.line_rate_gb_per_s_str` drops one packet 900 MB into a 1 GB transfer. Loss detection takes one `{python} GoBackNWindow.delay_str` µs round trip. Roughly how much does it resend?
+A Go-Back-N RNIC at `{python} GoBackNWindow.line_rate_gb_per_s_str` drops one packet `{python} SelfCheckTransport.offset_mb_str` into a `{python} SelfCheckTransport.transfer_gb_str` transfer. Loss detection takes one `{python} GoBackNWindow.delay_str` µs round trip. Roughly how much does it resend?
 
 ::: {.answer}
-About `{python} GoBackNWindow.resent_kb_str`, at most `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str` × `{python} GoBackNWindow.delay_str` µs. It resends from the lost packet onward, everything sent before it learned of the loss, not the 900 MB already delivered. Check that you bounded the resend by detection delay.
+About `{python} GoBackNWindow.resent_kb_str`, at most `{python} NetworkFabricsContextScenario.ib_ndr_gb_per_s_str` × `{python} GoBackNWindow.delay_str` µs. It resends from the lost packet onward, everything sent before it learned of the loss, not the `{python} SelfCheckTransport.offset_mb_str` already delivered. Check that you bounded the resend by detection delay.
 
 *Learning Objective*: Calculate the Go-Back-N resend window after a packet loss.
 :::
@@ -2733,19 +2740,25 @@ Whether cabled statically or reconfigured optically per job, a topology provisio
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt_int, fmt_multiple, fmt_percent
 
 class SelfCheckTopology:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    share = BisectionThroughputStep.f
+    ratio = BisectionThroughputStep.r
     loss = BisectionThroughputStep.loss
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     loss_pct = round(loss, 2) * 100
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(ratio == 4, "Self-check: the answer says communication quadruples")
     check(0 < loss_pct < 100, "Oversubscription reduces throughput without stopping it")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    share_str = fmt_percent(share, precision=0, commas=False, style="prose")
+    ratio_str = fmt_int(ratio)
+    stretch_mult_str = fmt_multiple(ratio, precision=0, commas=False)
     loss_value_str = fmt_int(loss_pct)
 ```
 
@@ -2765,7 +2778,7 @@ Rails cable each GPU slot to its own switch network, and data-parallel replicas 
 :::
 
 ::: {.quiz type="short"}
-A workload spends 30 percent of each step communicating across a cut. A 4:1 oversubscribed spine stretches that communication 4×. What fraction of cluster throughput is lost?
+A workload spends `{python} SelfCheckTopology.share_str` of each step communicating across a cut. A `{python} SelfCheckTopology.ratio_str`:1 oversubscribed spine stretches that communication `{python} SelfCheckTopology.stretch_mult_str`. What fraction of cluster throughput is lost?
 
 ::: {.answer}
 About `{python} SelfCheckTopology.loss_value_str`%. Relative throughput = 1 / (`{python} BisectionThroughputStep.compute_share_str` + `{python} BisectionThroughputStep.comm_share_str` × `{python} BisectionScaling.bbs_oversubscription_ratio_str`) = 1 / `{python} BisectionThroughputStep.duration_str` ≈ `{python} BisectionThroughputStep.relative_str`, because computation stays fixed while communication quadruples. Check that you stretched only the communication share, not the whole step.
@@ -3192,7 +3205,7 @@ These mitigations spread the burst in time, space, and priority, but they do not
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import BITS_PER_BYTE
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt_bandwidth, fmt_int
 
 class SelfCheckIncast:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
@@ -3208,6 +3221,7 @@ class SelfCheckIncast:
     check(fill < slow_fill < drain < slow_drain, "The unit error lengthens both incast times")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    egress_gb_per_s_str = fmt_bandwidth(IncastBurst.egress_port, unit=GB / second, precision=0, commas=False)
     slow_fill_value_str = fmt_int(slow_fill.to(microsecond).magnitude)
     slow_drain_value_str = fmt_int(round(slow_drain.to(microsecond).magnitude, -2))
 ```
@@ -3238,7 +3252,7 @@ In a cyclic dependency each full queue waits on its paused successor, so no queu
 :::
 
 ::: {.quiz type="mcq" answer="A"}
-`{python} IncastCascadeFigure.n_senders_str` senders each inject `{python} IncastCascadeFigure.sender_bw_gb_per_s_str` toward one 50 GB/s egress port with a `{python} IncastCascadeFigure.buffer_mb_str` buffer. Roughly how soon does the buffer overflow?
+`{python} IncastCascadeFigure.n_senders_str` senders each inject `{python} IncastCascadeFigure.sender_bw_gb_per_s_str` toward one `{python} SelfCheckIncast.egress_gb_per_s_str` egress port with a `{python} IncastCascadeFigure.buffer_mb_str` buffer. Roughly how soon does the buffer overflow?
 
 a. `{python} IncastBurst.overflow_value_str` µs
 b. `{python} SelfCheckIncast.slow_fill_value_str` µs
@@ -3443,8 +3457,34 @@ InfiniBand isolates traffic through virtual lanes (VLs)\index{Virtual lane!traff
 
 Virtualization solves the sharing problem but makes performance diagnosis harder. When a training job slows down on a multi-tenant cluster, the cause could be a physical link degradation, a noisy neighbor exceeding its bandwidth allocation, or a misconfigured QoS policy. Distinguishing these cases requires systematic monitoring.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NETWORK VIRTUALIZATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Network Virtualization".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_bandwidth
+
+class SelfCheckVirtualization:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    cap = VirtualizationIdleCost.vf_rate
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    headroom = VirtualizationIdleCost.nic_bw - cap
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(headroom > 0 * Gbps, "Self-check: the VF cap must be below line rate")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    cap_gbit_per_s_str = fmt_bandwidth(cap, unit=Gbps, precision=0, commas=False)
+```
+
 ::: {.quiz type="tf"}
-True or False: A training job whose SR-IOV virtual function is capped at 50 Gb/s on a `{python} VirtualizationIdleCost.nic_rate_str` NIC can burst to line rate when other VFs sit idle.
+True or False: A training job whose SR-IOV virtual function is capped at `{python} SelfCheckVirtualization.cap_gbit_per_s_str` on a `{python} VirtualizationIdleCost.nic_rate_str` NIC can burst to line rate when other VFs sit idle.
 
 ::: {.answer}
 False. A configured VF limit is a hard ceiling: it keeps the job from bursting past its slice even when its neighbors are idle.
@@ -3820,11 +3860,39 @@ As the gap between package-level and rack-level interconnects narrows, architect
 
 A composed node therefore needs a new traffic budget. The $\MessageStartupLatency$-$\LinkBandwidth$ distinction between startup and transfer cost remains useful, but each path requires its own parameters and access model. Remote memory traffic can compete with other transfers, and fine-grained dependent accesses can expose latency that a bulk-bandwidth estimate hides. Disaggregation improves resource flexibility only when these added costs fit the workload's execution budget. Composition relocates the synchronization backbone onto new paths rather than eliminating it.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: NETWORK TECHNOLOGIES THAT MOVE THE CEILING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Network Technologies That Move the Ceiling".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_word
+
+class SelfCheckEmerging:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    ratio = NextGenLinkDensity.port_ratio_val
+    radix = FatTreeScaling.fat_tree_k
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    divisor = radix**2 / FatTreeScaling.fat_tree_two_tier_hosts_val
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(ratio > 1, "Self-check: slower ports must increase radix")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    ratio_word_str = fmt_word(ratio)
+    divisor_word_str = fmt_word(divisor)
+```
+
 ::: {.quiz type="fill"}
-Spending a `{python} NextGenLinkDensity.switch_capacity_tbit_per_s_str` switch ASIC on four times as many `{python} NextGenLinkDensity.eth_base_str`G ports, rather than faster ports, raises its ____, which can remove a fat-tree tier.
+Spending a `{python} NextGenLinkDensity.switch_capacity_tbit_per_s_str` switch ASIC on `{python} SelfCheckEmerging.ratio_word_str` times as many `{python} NextGenLinkDensity.eth_base_str`G ports, rather than faster ports, raises its ____, which can remove a fat-tree tier.
 
 ::: {.answer}
-radix. Two-tier fat-tree host count grows as radix squared over two, so more ports per switch let fewer tiers suffice. Also accepted: port count.
+radix. Two-tier fat-tree host count grows as radix squared over `{python} SelfCheckEmerging.divisor_word_str`, so more ports per switch let fewer tiers suffice. Also accepted: port count.
 
 *Learning Objective*: Identify how spending switch capacity on ports flattens topology.
 :::
@@ -4046,7 +4114,7 @@ Without discard counters and PFC pause durations, queue pressure and recovery ac
 # │ How: Apply each question's premises to the chapter's scenarios.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import BITS_PER_BYTE, Systems
-from mlsysim.fmt import check, fmt, fmt_int
+from mlsysim.fmt import check, fmt, fmt_int, fmt_memory
 
 class SelfCheckFallacies:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
@@ -4069,6 +4137,7 @@ class SelfCheckFallacies:
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     startup_str = fmt(startup.to(microsecond).magnitude, precision=1, commas=False)
+    message_kb_str = fmt_memory(BandwidthFallacy.msg, unit=KB, precision=0, commas=False)
     small_drop_value_str = fmt_int(small_drop * 100)
     drop_value_str = fmt(BandwidthFallacy.speedup_pct, precision=1, commas=False)
     hdr_share_value_str = fmt_int(hdr_share * 100)
@@ -4076,7 +4145,7 @@ class SelfCheckFallacies:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-A 10 KB control message runs on a path with `{python} SelfCheckFallacies.startup_str` µs startup latency. Upgrading from HDR (`{python} IbHdrReference.ib_hdr_gbit_per_s_str`) to NDR (`{python} NetworkFabricsContextScenario.ib_ndr_gbit_per_s_str`), how much does its transfer time drop?
+A `{python} SelfCheckFallacies.message_kb_str` control message runs on a path with `{python} SelfCheckFallacies.startup_str` µs startup latency. Upgrading from HDR (`{python} IbHdrReference.ib_hdr_gbit_per_s_str`) to NDR (`{python} NetworkFabricsContextScenario.ib_ndr_gbit_per_s_str`), how much does its transfer time drop?
 
 a. About `{python} SelfCheckFallacies.small_drop_value_str`%
 b. About `{python} SelfCheckFallacies.drop_value_str`%

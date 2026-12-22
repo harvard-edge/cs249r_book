@@ -667,6 +667,7 @@ class SelfCheckOptimizationFramework:
     int8_stream = phone.gpt2_stream * BYTES_INT8 / BYTES_FP16
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(phone.gpt2_int4_read.bytes_per_weight * 4 == phone.gpt2_read.bytes_per_weight, "Self-check: INT4 holds a quarter of FP16’s bits.")
     check(stream_share < 0.01, "Weight streaming takes under one percent of the frame.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
@@ -8379,26 +8380,32 @@ from mlsysim.fmt import fmt_math
 class SelfCheckFallaciesPitfalls:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     phone = ModelDeviceComparison
+    weight_bytes = phone.gpt2_read.bytes_per_weight
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    byte_ratio = BYTES_FP32 / BYTES_FP16
+    byte_ratio = BYTES_FP32 / weight_bytes
+    pruning_pct = (1 - 1 / TheoryPracticeSpeedup.pruning_speedup) * 100
     fp32_stream = phone.gpt2_stream * byte_ratio
     inverted_ratio = phone.gpt2_stream / byte_ratio
     doubled_twice = fp32_stream * byte_ratio
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(byte_ratio == 2, "FP32 doubles the bytes streamed per weight.")
+    check(byte_ratio == 2, "Self-check: FP32 doubles the bytes streamed per weight.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    weight_bits_value_str = fmt_int(weight_bytes.to("bit").magnitude, commas=False)
+    pruning_pct_value_str = fmt_int(pruning_pct, commas=False)
     inverted_ratio_ms_value_str = fmt_int(round(inverted_ratio.to("ms").magnitude), commas=False)
     doubled_twice_ms_value_str = fmt_int(round(doubled_twice.to("ms").magnitude), commas=False)
     fp32_ms_value_str = fmt_int(round(fp32_stream.to("ms").magnitude), commas=False)
     fp16_ms_value_str = fmt(phone.gpt2_stream.to("ms").magnitude, precision=1, commas=False)
-    full_precision_time_math = fmt_math(rf"2 \times {fp16_ms_value_str}\text{{ ms}} \approx {fp32_ms_value_str}\text{{ ms}}")
+    full_precision_time_math = fmt_math(
+        rf"{fmt_int(byte_ratio.magnitude)} \times {fp16_ms_value_str}\text{{ ms}} \approx {fp32_ms_value_str}\text{{ ms}}"
+    )
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-GPT-2 XL's 16-bit weights take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` per token to stream on the phone. A team keeps them in FP32 to avoid quantization risk. About how long per token?
+GPT-2 XL's `{python} SelfCheckFallaciesPitfalls.weight_bits_value_str`-bit weights take about `{python} ModelDeviceComparison.gpt2_stream_ms_str` per token to stream on the phone. A team keeps them in FP32 to avoid quantization risk. About how long per token?
 
 a. About `{python} SelfCheckFallaciesPitfalls.inverted_ratio_ms_value_str` ms
 b. About `{python} ModelDeviceComparison.gpt2_stream_ms_str`
@@ -8406,7 +8413,7 @@ c. About `{python} SelfCheckFallaciesPitfalls.fp32_ms_value_str` ms
 d. About `{python} SelfCheckFallaciesPitfalls.doubled_twice_ms_value_str` ms
 
 ::: {.answer}
-FP32 carries twice a 16-bit format's bytes, so streaming doubles: `{python} SelfCheckFallaciesPitfalls.full_precision_time_math`. Answering `{python} ModelDeviceComparison.gpt2_stream_ms_str` treats FP32 as a free default, but its cost is paid on every token.
+FP32 carries twice a `{python} SelfCheckFallaciesPitfalls.weight_bits_value_str`-bit format's bytes, so streaming doubles: `{python} SelfCheckFallaciesPitfalls.full_precision_time_math`. Answering `{python} ModelDeviceComparison.gpt2_stream_ms_str` treats FP32 as a free default, but its cost is paid on every token.
 
 *Learning Objective*: Calculate the per-token streaming cost of defaulting to FP32
 :::
@@ -8428,7 +8435,7 @@ PTQ freezes the weights, so no training step compensates their rounding error; Q
 :::
 
 ::: {.quiz type="short"}
-Structured 50 percent pruning plus INT8 cuts an FP32 model's weight bytes `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str`, yet it runs only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` faster. Name one mechanism that absorbs the missing speedup.
+Structured `{python} SelfCheckFallaciesPitfalls.pruning_pct_value_str` percent pruning plus INT8 cuts an FP32 model's weight bytes `{python} TheoryPracticeSpeedup.theoretical_speedup_mult_str`, yet it runs only `{python} TheoryPracticeSpeedup.realized_speedup_mult_str` faster. Name one mechanism that absorbs the missing speedup.
 
 ::: {.answer}
 Any one: pruned shapes leave matrix tiles partly empty; unfused type conversions add memory traffic; small layers spend time on kernel launches and intermediates. Check that you named a runtime cost rather than a byte count.

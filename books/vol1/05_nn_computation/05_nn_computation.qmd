@@ -2184,7 +2184,7 @@ class SelfCheckNeuralNetworkFundamentals:
     matrix_factor = width_factor**2
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(width_factor == 2, "The question doubles the hidden width.")
+    check(width_factor == 2, "Self-check: The question doubles the hidden width.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     slope_str = fmt(chain.peak_slope, precision=2)
@@ -4726,6 +4726,7 @@ class SelfCheckInferencePipeline:
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
+    single_intensity_str = fmt(MnistFlopsCalc.single_image_arith_intensity, precision=1)
     host_pct_str = fmt_int(host * 100)
     inference_pct_str = fmt_int(inference_pct)
     inference_gain_str = fmt_int(inference_gain)
@@ -4758,7 +4759,7 @@ With no backward pass, a layer's output is needed only until the next layer has 
 :::
 
 ::: {.quiz type="short"}
-Serving one request at a time leaves the running network near 0.5 FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
+Serving one request at a time leaves the running network near `{python} SelfCheckInferencePipeline.single_intensity_str` FLOP/byte. Why does batching `{python} MNISTInference.batch_str` requests raise this to about `{python} SelfCheckInferencePipeline.intensity_str`?
 
 ::: {.answer}
 At batch one, each dense layer is a matrix-vector product that reads every weight for a single MAC. Batching makes it a matrix-matrix product, so one weight read serves all `{python} MNISTInference.batch_str` inputs. Check that you linked weight reuse to intensity.
@@ -5426,15 +5427,22 @@ from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_word, fmt_math
 
 class SelfCheckDeepLearningAi:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    gradient_exponent = -6  # scenario assumption: quiz premise
     normal = FloatFormatLimits.fp16_min_normal
     double_width, double_height = DamMnistDataAxis.doubled_shape
     double_pixels, double_hidden = DamMnistDataAxis.doubled.layer_widths[:2]
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    gradient = 10**gradient_exponent
+    min_subnormal = normal / 2**FloatFormatLimits.fp16_frac_bits
     normal_exponent = math.floor(math.log10(normal))
     normal_mantissa = normal / 10**normal_exponent
 
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(min_subnormal <= gradient < normal, "Self-check: The gradient must be in the FP16 subnormal range.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    gradient_math = fmt_math(rf"10^{{{fmt_int(gradient_exponent)}}}")
     normal_mantissa_str = fmt(normal_mantissa, precision=2)
     normal_exponent_str = fmt_int(normal_exponent)
     double_width_str = fmt_int(double_width)
@@ -5461,7 +5469,7 @@ Scanning digits at `{python} SelfCheckDeepLearningAi.doubled_image_shape_math` i
 :::
 
 ::: {.quiz type="mcq" answer="D"}
-An FP16 gradient of $10^{-6}$ arrives on an accelerator mode that skips the subnormal range for speed. What happens under plain SGD?
+An FP16 gradient of `{python} SelfCheckDeepLearningAi.gradient_math` arrives on an accelerator mode that skips the subnormal range for speed. What happens under plain SGD?
 
 a. It rounds up to the smallest normal value, enlarging the step.
 b. It overflows to Inf and spreads NaN through training.
@@ -5469,7 +5477,7 @@ c. It is kept, since it is far below the overflow limit.
 d. It becomes zero, so that weight stays unchanged.
 
 ::: {.answer}
-FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so $10^{-6}$ is subnormal and this mode flushes it to zero, contributing no update. Overflow to Inf is the opposite failure, for values too large.
+FP16's smallest normal value is `{python} SelfCheckDeepLearningAi.minimum_normal_gradient_math`, so `{python} SelfCheckDeepLearningAi.gradient_math` is subnormal and this mode flushes it to zero, contributing no update. Overflow to Inf is the opposite failure, for values too large.
 
 *Learning Objective*: Predict how FP16's range affects a small gradient.
 :::
@@ -5622,13 +5630,17 @@ class SelfCheckFallaciesPitfalls:
     budget_ms = 100  # scenario assumption: quiz premise
     pre_ms = 45  # scenario assumption: quiz premise
     post_ms = 20  # scenario assumption: quiz premise
+    peak_gain = 10  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     swapped_share_pct = MatmulFlopShare.elementwise_ceiling * 100
     total_ms = pre_ms + model_ms + post_ms
+    legitimate_per_fraud = FallacyQuantExamples.majority_class / FallacyQuantExamples.minority_class
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Inference uses under half the budget but the pipeline exceeds it.")
+    check(peak_gain > 1, "Self-check: The accelerator must offer higher peak throughput.")
+    check(legitimate_per_fraud.is_integer(), "Self-check: The transaction ratio must be a whole number.")
+    check(model_ms < budget_ms / 2 and total_ms > budget_ms, "Self-check: Inference uses under half the budget but the pipeline exceeds it.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     intensity_str = fmt(MnistFlopsCalc.batch_arith_intensity, precision=1)
@@ -5638,12 +5650,14 @@ class SelfCheckFallaciesPitfalls:
     pre_ms_value_str = fmt_int(pre_ms)
     post_ms_value_str = fmt_int(post_ms)
     total_ms_value_str = fmt_int(total_ms)
+    peak_gain_math = fmt_math(rf"{fmt_int(peak_gain)}\times")
+    legitimate_per_fraud_str = fmt_int(legitimate_per_fraud)
     majority_str = fmt_int(FallacyQuantExamples.imbalance_majority_acc)
     request_latency_math = fmt_math(rf"{pre_ms_value_str} + {model_ms_value_str} + {post_ms_value_str} = {total_ms_value_str}")
 ```
 
 ::: {.quiz type="mcq" answer="C"}
-The running network's batch-`{python} MNISTInference.batch_str` forward pass moves to an accelerator with $10\times$ the peak FLOP/s and similar memory bandwidth but barely speeds up. Why?
+The running network's batch-`{python} MNISTInference.batch_str` forward pass moves to an accelerator with `{python} SelfCheckFallaciesPitfalls.peak_gain_math` the peak FLOP/s and similar memory bandwidth but barely speeds up. Why?
 
 a. It does enough arithmetic per byte to use the extra compute.
 b. Matrix products are under `{python} SelfCheckFallaciesPitfalls.swapped_share_pct_str`% of its operations.
@@ -5668,7 +5682,7 @@ False. The budget covers the whole pipeline: `{python} SelfCheckFallaciesPitfall
 :::
 
 ::: {.quiz type="short"}
-A fraud detector reports 99 percent accuracy on data with 99 legitimate transactions for every fraud. Evaluate whether this shows the model works.
+A fraud detector reports `{python} SelfCheckFallaciesPitfalls.majority_str` percent accuracy on data with `{python} SelfCheckFallaciesPitfalls.legitimate_per_fraud_str` legitimate transactions for every fraud. Evaluate whether this shows the model works.
 
 ::: {.answer}
 It does not. Always predicting 'not fraud' also scores `{python} SelfCheckFallaciesPitfalls.majority_str`% while catching no fraud, because accuracy counts every transaction equally. Judge it by the share of fraud caught and the share of alerts that are false. Check that you compared against the trivial baseline.

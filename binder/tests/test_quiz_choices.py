@@ -12,7 +12,7 @@ def question(*choices, stem="How long?", answer="Add the parts."):
     return f'::: {{.quiz type="mcq" answer="A"}}\n{stem}\n\n{listed}\n\n::: {{.answer}}\n{answer}\n:::\n:::\n'
 
 
-@pytest.mark.parametrize("typed", ["12 hours", "About $10^{-3}$", "\\$40", "1.6 times"])
+@pytest.mark.parametrize("typed", ["12 hours", "About $10^{-3}$", "\\$40", "1.6 times", "-5 ms", ".5 s", "${10}$ s", "x2 speed"])
 def test_typed_number_beside_a_computed_one_is_reported(typed):
     found = list(problems("Body.\n\n" + question(f"a. {COMPUTED} hours", f"b. {typed}")))
     assert [line for line, _, _ in found] == [7]

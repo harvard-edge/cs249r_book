@@ -1538,10 +1538,11 @@ JEDEC_MEMORY_INTERFACE_WIDTHS = _conv(
 
 HBM_GENERATION_INTERFACES = _conv(
     "prov:hbm-generation-interfaces",
-    "JEDEC HBM interface widths and per-pin data rates by generation (JESD235, JESD238, JESD270-4)",
+    "HBM interface widths (JEDEC JESD235, JESD238, JESD270-4) and representative per-pin data rates",
     notes=(
-        "Added 2026-12-22. HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits "
-        "at the 9.2 Gb/s entry speed of shipping parts, about 1.2 TB/s per stack. "
+        "Added 2026-12-22. HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
+        "the 9.2 Gb/s rate is the entry speed of shipping parts, not a JEDEC limit (Siemens "
+        "HBM3E/HBM4 design guide, 2026: 9.2 to 9.8 Gb/s typical), about 1.2 TB/s per stack. "
         "HBM4 (JESD270-4, April 2025): 2,048 bits at up to 8 Gb/s, 2 TB/s per stack."
     ),
 )
@@ -1986,6 +1987,13 @@ TAN_EFFICIENTNET_2019 = _lit(
         "(v1-v3) printed 76.3% (B0), 82.6% (B4), and 84.4% (B7)."
     ),
 )
+TORCHVISION_RESNET50_V1_WEIGHTS = _lit(
+    "prov:torchvision-resnet50-v1-weights",
+    "PyTorch torchvision documentation, ResNet50_Weights.IMAGENET1K_V1",
+    url="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet50.html",
+    verified="2026-12-22",
+    notes="ImageNet-1K acc@1 76.13; the weights that closely reproduce the original paper's result.",
+)
 HOWARD_MOBILENETV3_2019 = _lit(
     "prov:howard-mobilenetv3-2019",
     "Howard et al. (2019), Searching for MobileNetV3",
@@ -2399,13 +2407,6 @@ METR_TIME_HORIZON_V1_1 = _lit(
 # --- Workload-aware cluster schedulers (added 2026-10-20) --------------------
 
 # --- Diabetic retinopathy screening and distribution shift (added 2026-10-20) ---
-TORCHVISION_RESNET50_V1_WEIGHTS = _lit(
-    "prov:torchvision-resnet50-v1-weights",
-    "PyTorch torchvision documentation, ResNet50_Weights.IMAGENET1K_V1",
-    url="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet50.html",
-    verified="2026-12-22",
-    notes="ImageNet-1K acc@1 76.13; the weights that closely reproduce the original paper's result.",
-)
 TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
     id="prov:torchvision-0-28-parameter-counts",
     kind=ProvenanceKind.DERIVED,

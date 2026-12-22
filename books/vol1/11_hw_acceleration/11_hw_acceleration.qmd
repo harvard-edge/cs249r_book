@@ -582,6 +582,9 @@ class SelfCheckAiHardwareAcceleration:
     relative_time = serial + fraction / path_gain
     speedup = 1 / relative_time
 
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < speedup < path_gain, "Self-check: The serial portion limits the overall speedup.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
     speedup_str = fmt(speedup, precision=1, commas=False)
     serial_pct_str = fmt_percent(serial, precision=0, commas=False, style='prose')
@@ -1142,6 +1145,9 @@ from mlsysim.fmt import fmt_math
 class SelfCheckEvolutionHardwareSpecialization:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     energy = EnergyGapAnchor
+    node = Hardware.Tech.Op.FlopFp32.process_node
+    accept_min = 70  # scenario assumption: quiz premise
+    accept_max = 75  # scenario assumption: quiz premise
 
     # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
     multiply_pj = energy.fp32_mul.to("pJ/flop").magnitude
@@ -1150,9 +1156,12 @@ class SelfCheckEvolutionHardwareSpecialization:
     step_ratio = dram_step / sram_step
 
     # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(70 <= step_ratio <= 75 and step_ratio < energy.dram_vs_sram, "The multiply narrows the gap into the accepted range.")
+    check(accept_min <= step_ratio <= accept_max and step_ratio < energy.dram_vs_sram, "The multiply narrows the gap into the accepted range.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    node_nm_value_str = fmt_int(node.to("nm").magnitude)
+    accept_min_str = fmt_int(accept_min)
+    accept_max_str = fmt_int(accept_max)
     step_ratio_str = fmt_int(round(step_ratio), commas=False)
     dram_step_str = fmt(dram_step, precision=1, commas=False)
     sram_step_str = fmt(sram_step, precision=1, commas=False)
@@ -1178,10 +1187,10 @@ TPU v1 dropped general-purpose control machinery for a `{python} AcceleratorHist
 :::
 
 ::: {.quiz type="fill"}
-At 45 nm, each step is one operand read plus one FP32 multiply (`{python} EnergyGapAnchor.fp32_mul_pj_str`). Serving that read from SRAM (`{python} EnergyGapAnchor.sram_read_str` pJ) instead of DRAM (`{python} EnergyGapAnchor.dram_pj_str`) cuts the step's energy by about ____$\times$.
+At `{python} SelfCheckEvolutionHardwareSpecialization.node_nm_value_str` nm, each step is one operand read plus one FP32 multiply (`{python} EnergyGapAnchor.fp32_mul_pj_str`). Serving that read from SRAM (`{python} EnergyGapAnchor.sram_read_str` pJ) instead of DRAM (`{python} EnergyGapAnchor.dram_pj_str`) cuts the step's energy by about ____$\times$.
 
 ::: {.answer}
-`{python} SelfCheckEvolutionHardwareSpecialization.step_ratio_str`\. `{python} SelfCheckEvolutionHardwareSpecialization.read_step_ratio_math`; accept 70 to 75. It is below the `{python} EnergyGapAnchor.sram_multiple_str` read-only gap because the multiply's energy remains.
+`{python} SelfCheckEvolutionHardwareSpecialization.step_ratio_str`\. `{python} SelfCheckEvolutionHardwareSpecialization.read_step_ratio_math`; accept `{python} SelfCheckEvolutionHardwareSpecialization.accept_min_str` to `{python} SelfCheckEvolutionHardwareSpecialization.accept_max_str`. It is below the `{python} EnergyGapAnchor.sram_multiple_str` read-only gap because the multiply's energy remains.
 
 *Learning Objective*: Calculate the energy saved by reading operands from SRAM, not DRAM.
 :::
@@ -5272,9 +5281,16 @@ class SelfCheckRooflineModel:
     # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
     h100 = Hardware.Cloud.H100
     a100 = Hardware.Cloud.A100
+    crossing = ResNet50Int8Crossing
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    int8_ridge = round(crossing.r8)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(crossing.ridge_ratio, 2, rel_tol=1e-3), "Self-check: INT8 doubles the arithmetic ceiling at fixed bandwidth.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    int8_ridge_str = fmt_int(round(ResNet50Int8Crossing.r8), commas=False)
+    int8_ridge_str = fmt_int(int8_ridge, commas=False)
     a100_peak_str = fmt_int(round(a100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
     a100_bw_str = fmt(a100.memory.bandwidth.to("TB/s").magnitude, precision=2, commas=False)
     h100_peak_str = fmt_int(round(h100.compute.peak_flops.to("TFLOP/s").magnitude), commas=False)
@@ -6124,6 +6140,7 @@ class SelfCheckHardwareMappingFundamentals:
     check(tiles == 2 and utilization > 50, "The fringe needs two tiles and leaves a minority of columns idle.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    tiles_str = fmt_word(tiles)
     columns_str = fmt_int(round(columns), commas=False)
     tile_width_str = fmt_int(round(tile_width), commas=False)
     capacity_str = fmt_int(round(capacity), commas=False)
@@ -6160,7 +6177,7 @@ c. About `{python} SelfCheckHardwareMappingFundamentals.utilization_str` percent
 d. About `{python} SelfCheckHardwareMappingFundamentals.last_tile_idle_str` percent
 
 ::: {.answer}
-`{python} SelfCheckHardwareMappingFundamentals.columns_str` columns need two `{python} SelfCheckHardwareMappingFundamentals.tile_width_str`-wide tiles, so utilization is `{python} SelfCheckHardwareMappingFundamentals.tile_utilization_math` percent. The `{python} SelfCheckHardwareMappingFundamentals.idle_pct_str` percent choice is the idle share, `{python} SelfCheckHardwareMappingFundamentals.tile_idle_fraction_math`, not the useful share.
+`{python} SelfCheckHardwareMappingFundamentals.columns_str` columns need `{python} SelfCheckHardwareMappingFundamentals.tiles_str` `{python} SelfCheckHardwareMappingFundamentals.tile_width_str`-wide tiles, so utilization is `{python} SelfCheckHardwareMappingFundamentals.tile_utilization_math` percent. The `{python} SelfCheckHardwareMappingFundamentals.idle_pct_str` percent choice is the idle share, `{python} SelfCheckHardwareMappingFundamentals.tile_idle_fraction_math`, not the useful share.
 
 *Learning Objective*: Calculate the fringe penalty when a dimension misses the tile size.
 :::
@@ -6428,8 +6445,17 @@ Compilation and runtime dispatch push execution toward a single accelerator's ce
 from mlsysim.fmt import fmt_math
 
 class SelfCheckCompilerSupport:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    crossing = ResNet50Int8Crossing
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    kernel = round(crossing.stage3.kernel)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(crossing.ridge_ratio, 2, rel_tol=1e-3), "Self-check: The doubled ceiling assumes twice the FP16 arithmetic rate.")
+
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    kernel_str = fmt_int(round(ResNet50Int8Crossing.stage3.kernel), commas=False)
+    kernel_str = fmt_int(kernel, commas=False)
     convolution_kernel_shape_math = fmt_math(rf"{kernel_str}{{\times}}{kernel_str}")
 ```
 
@@ -6839,6 +6865,7 @@ class SelfCheckChoosingAccelerator:
     check(power_a > power_b and joules_a < joules_b, "Server A uses more power but less energy per request.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    servers_str = fmt_word(len((rate_a, rate_b)), capitalize=True)
     power_a_str = fmt_int(round(power_a), commas=False)
     rate_a_str = fmt_int(round(rate_a), commas=False)
     joules_a_str = fmt_int(round(joules_a), commas=False)
@@ -6852,7 +6879,7 @@ class SelfCheckChoosingAccelerator:
 ```
 
 ::: {.quiz type="mcq" answer="B"}
-Two servers meet the same quality and latency target. Server A serves `{python} SelfCheckChoosingAccelerator.rate_a_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_a_str` W; server B serves `{python} SelfCheckChoosingAccelerator.rate_b_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_b_str` W. Which uses less energy per request?
+`{python} SelfCheckChoosingAccelerator.servers_str` servers meet the same quality and latency target. Server A serves `{python} SelfCheckChoosingAccelerator.rate_a_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_a_str` W; server B serves `{python} SelfCheckChoosingAccelerator.rate_b_str` requests/s at `{python} SelfCheckChoosingAccelerator.power_b_str` W. Which uses less energy per request?
 
 a. Server B, since it draws less wall power
 b. Server A, at `{python} SelfCheckChoosingAccelerator.joules_a_str` J versus `{python} SelfCheckChoosingAccelerator.joules_b_str` J
@@ -7290,6 +7317,7 @@ class SelfCheckFallaciesPitfalls:
     check(0 < price_advantage < 10, "The A100 has a small throughput per dollar advantage.")
 
     # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    a100_roof_value_str = fmt(batch.a100_roof_b1.to(TFLOP / second).magnitude, precision=2, commas=False)
     cost_ratio_mult_str = MarkdownStr(fmt_multiple(batch.cost_ratio, precision=0).replace("×", r"$\times$"))
     price_advantage_str = fmt_int(round(price_advantage), commas=False)
     roof_ratio_mult_str = MarkdownStr(fmt_multiple(batch.roof_ratio_b1, precision=1).replace("×", r"$\times$"))
@@ -7303,7 +7331,7 @@ class SelfCheckFallaciesPitfalls:
 An A100 (`{python} RooflineGap.a100_bw_tb_per_s_str`) costs `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` as much as a T4 (`{python} SelfCheckFallaciesPitfalls.t4_bw_str` TB/s). For batch-one dense inference at `{python} SelfCheckFallaciesPitfalls.batch_ai_str` FLOP/byte, evaluate which offers more throughput per dollar.
 
 ::: {.answer}
-About the same; the A100 wins by only about `{python} SelfCheckFallaciesPitfalls.price_advantage_str` percent. Bandwidth sets both ceilings, 2.04 versus `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str`, a `{python} SelfCheckFallaciesPitfalls.roof_ratio_mult_str` gap against a `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` price gap; the extra compute adds nothing. Check that you used bandwidth, not peak.
+About the same; the A100 wins by only about `{python} SelfCheckFallaciesPitfalls.price_advantage_str` percent. Bandwidth sets both ceilings, `{python} SelfCheckFallaciesPitfalls.a100_roof_value_str` versus `{python} FpSmallBatchCalc.fp_t4_roof_b1_tflop_per_s_str`, a `{python} SelfCheckFallaciesPitfalls.roof_ratio_mult_str` gap against a `{python} SelfCheckFallaciesPitfalls.cost_ratio_mult_str` price gap; the extra compute adds nothing. Check that you used bandwidth, not peak.
 
 *Learning Objective*: Evaluate accelerator value per dollar for bandwidth-bound inference.
 :::
