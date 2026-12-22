@@ -74,7 +74,9 @@ CASES = {
     "close": ("flow", "@Fig-a\n" + FLOAT, []),
     "late but cited again": ("flow", "@fig-a\n" + GAP + "@fig-a\n" + FLOAT, []),
     "only code between": ("flow", "@fig-a\n" + CODE + FLOAT, []),
-    "not on disk": ("files", "\n![](no.svg)\n", [(2, "missing_image")]),
+    "not on disk": ("files", "![](no.svg) ![](no/a.svg)\n", []),
+    "folder with other capitals": (
+        "files", "![](Images/a.svg)\n", [(1, "image_case_mismatch")]),
     "other capitals": ("files", "![](images/A.svg)\n", [(1, "image_case_mismatch")]),
     "on disk": ("files", "![](images/a.svg) ![](/vol1/ch/images/a.svg) ![](https://x.y/a.png)", []),
     "missing": ("missing", '![](no.pdf)\n<img src="/no.png">\n', [

@@ -640,6 +640,7 @@ def test_fault_injection_refs_math_code_figures(tmp_path: Path, capsys) -> None:
         "--group", "math",
         "--group", "code",
         "--group", "figures",
+        "--group", "images",
         str(ch),
     )
     assert ok is False
@@ -649,7 +650,7 @@ def test_fault_injection_refs_math_code_figures(tmp_path: Path, capsys) -> None:
     assert by_name["latex-balance"]["passed"] is False
     assert by_name["python-echo"]["passed"] is False
     assert by_name["exec"]["passed"] is False
-    assert by_name["images"]["passed"] is False
+    assert by_name["missing-image-files"]["passed"] is False
 
 
 def test_fault_injection_pdf_entry_numbering_unfiltered_raw_qmds(tmp_path: Path, capsys) -> None:

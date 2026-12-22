@@ -166,8 +166,6 @@ CASES = {
     "opens with code": ("dropcaps", CHAPTER + "`a` is.\n", [(5, "dropcap_inline")]),
     "opens with a word": (
         "dropcaps", "---\na: b\n---\n" + CHAPTER + "::: {.a}\n`a`\n:::\n\nThe `a`.\n`b`\n", []),
-    # cross-chapter-callout-ref, on one page
-    "same chapter": ("cross-chapter-callout-ref", "{#nbk-a}\n\\ref{nbk-a}\n", []),
     # json
     "bad json": ("syntax", '{\n"a": 1,\n}\n', [(2, "json-syntax")]),
     "good json": ("syntax", '{"a": 1}\n', []),
@@ -177,27 +175,13 @@ CASES = {
 @pytest.mark.parametrize("name, text, expected", CASES.values(), ids=CASES)
 def test_check(name, text, expected):
     check, page = CHECK_BY_NAME[name], Page("vol2/chapter.qmd", text)
-    found = check.find(page) if check.find else [f for _, f in check.find_across([page])]
-    assert [(finding.line, finding.code) for finding in found] == expected
+    assert [(found.line, found.code) for found in check.find(page)] == expected
 
 
 def test_every_page_check_has_a_failing_and_a_passing_case():
-    for name, check in CHECK_BY_NAME.items():
+    for name in CHECK_BY_NAME:
         outcomes = {bool(expected) for case, _, expected in CASES.values() if case == name}
-        assert outcomes == ({True, False} if check.find else {False}), name
-
-
-def test_a_callout_is_only_referenced_from_its_own_chapter():
-    text = "\\ref{nbk-a}\n\\ref{dfn-a}\n\\ref{nbk-unknown}\n"
-    pages = [
-        Page("vol2/a.qmd", "{#nbk-a}\n{#dfn-a}\n"),
-        Page("vol2/b.qmd", text),
-        Page("vol1/c.qmd", text),
-        Page("notes/d.qmd", text),
-    ]
-    found = CHECK_BY_NAME["cross-chapter-callout-ref"].find_across(pages)
-    assert [(page.path, finding.line) for page, finding in found] == [
-        ("vol2/b.qmd", 1), ("vol2/b.qmd", 2), ("vol1/c.qmd", 1)]
+        assert outcomes == {True, False}, name
 
 
 def test_callout_types_come_from_the_book_configuration(tmp_path):

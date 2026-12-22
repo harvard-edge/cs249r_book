@@ -19,6 +19,7 @@ from binder.topics.code import (
     lego_prose_units,
     lego_stage4_purity,
     lego_units,
+    listing_caption,
     python_dollar_collision,
     python_echo,
     python_syntax,
@@ -49,4 +50,6 @@ CHECKS = (
     lego_stage4_purity.CHECK,
     python_dollar_collision.CHECK,
     rendered_python_leak.CHECK,
+    # check listings
+    listing_caption.CHECK,
 )

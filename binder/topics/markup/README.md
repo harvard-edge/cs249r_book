@@ -18,7 +18,6 @@ Loading the weights takes `{python} load_time` seconds.
 | `check markup --scope callout-title-hygiene` | `callout_title_hygiene.py` | A specific title, with no period or cross-reference |
 | `check markup --scope callout-title-case` | `callout_title_case.py` | Titles in sentence case |
 | `check markup --scope callout-schema` | `callout_schema.py` | The same bold labels in every callout of a type (opt-in) |
-| `check markup --scope cross-chapter-callout-ref` | `cross_chapter_callout_ref.py` | `\ref{}` only to a callout in the same chapter |
 | `check markup --scope unclosed-html-comments` | `unclosed_html_comments.py` | Every `<!--` is closed |
 | `check markup --scope raw-tex-inline-value` | `raw_tex_inline_value.py` | No computed value inside a LaTeX box |
 | `check markup --scope dropcaps` | `dropcaps.py` | The opening paragraph starts with a word |

@@ -190,8 +190,10 @@ def test_check(name, text, expected):
 
 
 def test_every_check_has_a_failing_and_a_passing_case():
-    # These three need more than one page; they are tested below.
-    for name in CHECK_BY_NAME.keys() - {"citations", "margin-pointers", "cross-volume-epub-refs"}:
+    # These need more than one page; they are tested below.
+    several = {
+        "citations", "cross-chapter-callout-ref", "cross-volume-epub-refs", "margin-pointers"}
+    for name in CHECK_BY_NAME.keys() - several:
         outcomes = {bool(expected) for case, _, expected in CASES.values() if case == name}
         assert outcomes == {True, False}, name
 
@@ -228,6 +230,19 @@ def test_citations_are_looked_up_in_the_shared_bibliography(tmp_path):
 def test_a_missing_bibliography_is_reported(tmp_path):
     found = _citations(tmp_path, "As [@known2020].\n")
     assert found == [("references.bib", 0, "bibliography_missing", "")]
+
+
+def test_a_callout_is_only_referenced_from_its_own_chapter():
+    text = "\\ref{nbk-a}\n\\ref{dfn-a}\n\\ref{nbk-unknown}\n"
+    pages = [
+        Page("vol2/a.qmd", "{#nbk-a}\n{#dfn-a}\n\\ref{nbk-a}\n"),
+        Page("vol2/b.qmd", text),
+        Page("vol1/c.qmd", text),
+        Page("notes/d.qmd", text),
+    ]
+    found = CHECK_BY_NAME["cross-chapter-callout-ref"].find_across(pages)
+    assert [(page.path, finding.line) for page, finding in found] == [
+        ("vol2/b.qmd", 1), ("vol2/b.qmd", 2), ("vol1/c.qmd", 1)]
 
 
 def test_a_reference_into_another_volume_is_reported():

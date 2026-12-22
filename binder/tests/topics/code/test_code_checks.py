@@ -190,6 +190,10 @@ CASES = {
         "lego-prose-literals", "Of 10–20 percent, `{python} C.a_str` = half.\n", []),
     "typed result in a table": (
         "lego-prose-literals", "| 100 GPUs | = `{python} C.a_str` |\n", []),
+    "listing without caption": (
+        "caption-required", "::: {#lst-a}\n", [(1, "listing_missing_caption")]),
+    "listing with caption": (
+        "caption-required", '::: {#lst-a lst-cap="**A**: b."}\n', []),
 }
 # fmt: on
 

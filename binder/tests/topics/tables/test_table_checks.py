@@ -1,4 +1,4 @@
-"""Each table and listing check, on a page that breaks its rule and one that follows it."""
+"""Each table check, on a page that breaks its rule and one that follows it."""
 
 import pytest
 
@@ -80,10 +80,6 @@ CASES = {
         [(1, "tbl_colwidths_sum")],
     ),
     "widths of 100": ("tables:colwidths-sum", '{tbl-colwidths="[36,36,28]"}\n', []),
-    "listing without caption": (
-        "listings:caption-required", "::: {#lst-a}\n", [(1, "listing_missing_caption")]),
-    "listing with caption": (
-        "listings:caption-required", '::: {#lst-a lst-cap="**A**: b."}\n', []),
 }
 
 

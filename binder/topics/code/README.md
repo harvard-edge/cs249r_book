@@ -32,6 +32,12 @@ The copy takes `{python} Transfer.duration_str`.
 | `check code --scope python-echo` | `python_echo.py` | Every cell hides its code |
 | `check code --scope lego-cell-architecture` | `lego_cell_architecture.py` | One class per cell, with all stages inside it (opt-in) |
 
+## Listings
+
+| Run with | File | Rule |
+|---|---|---|
+| `check listings --scope caption-required` | `listing_caption.py` | Every `#lst-` listing has an `lst-cap` |
+
 ## Inside a LEGO cell
 
 | Run with | File | Rule |

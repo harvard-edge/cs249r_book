@@ -42,6 +42,7 @@ prose supplies the noun.
 | `check refs --scope callout-ref-form` | `callout_ref_form.py` | Cited with `\ref{...}`, not `@...` |
 | `check refs --scope callout-ref-noun` | `callout_ref_noun.py` | A noun comes before the number |
 | `check refs --scope callout-ref-case` | `callout_ref_case.py` | The noun is lowercase unless it opens a sentence |
+| `check markup --scope cross-chapter-callout-ref` | `cross_chapter_callout_ref.py` | `\ref{}` only to a callout in the same chapter |
 | `check refs --scope principles` | `principles.py` | Principles have `pri-` labels |
 
 ## Labels

@@ -1,4 +1,4 @@
-"""Tables and code listings: syntax, captions, and column widths."""
+"""Tables: syntax, captions, and column widths."""
 
 from binder.topics.tables import (
     caption_detached,
@@ -8,7 +8,6 @@ from binder.topics.tables import (
     colwidths_sum,
     grid_content,
     grid_tables,
-    listing_caption,
 )
 
 CHECKS = (
@@ -19,5 +18,4 @@ CHECKS = (
     caption_orphan.CHECK,
     caption_detached.CHECK,
     colwidths_sum.CHECK,
-    listing_caption.CHECK,
 )

@@ -26,7 +26,7 @@ A small figure in the margin has no number, only an italic line below it:
 | `check figures --scope label-required` | `label_required.py` | Every image in body text belongs to a numbered figure |
 | `check figures --scope margin-caption-required` | `margin_caption_required.py` | A margin figure has an italic caption below it |
 | `check figures --scope flow` | `flow.py` | Figures and tables are near their first citation (runs only on request) |
-| `check figures --scope files` | `files.py` | An image path matches the disk, capital letters included |
+| `check figures --scope files` | `files.py` | An image path has the same capital letters as the disk |
 | `check images --scope missing` | `missing.py` | Every local image exists, of any file type and in `<img>` tags too |
 | `check images --scope external` | `external.py` | Images are not loaded from other websites |
 | `check images --scope formats` | `formats.py` | An image opens and matches its file extension |
@@ -42,5 +42,3 @@ figure's numbers came from, are in [`datasets/`](../datasets/README.md).
 
 The commit hook runs `print-scale` and `explore-bindings` on changed chapters. `print-scale`
 draws each plot with `binder/cli/core/figure_runner.py`.
-
-`files` and `missing` both report an ordinary image that is not on disk.
