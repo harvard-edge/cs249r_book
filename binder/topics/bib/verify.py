@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 from binder.cli.core.bib_parser import Entry, compute_entry_hash
 from binder.cli.core.project_config import resolve_bib_path
@@ -135,6 +135,11 @@ def _finding(entry: Entry, code: str, message: str, fix: str, severity: str) -> 
     )
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Use only the saved records, with ``--offline``."""
+    return OFFLINE if options.get("offline") else CHECK
+
+
 CHECK = Check(
     group="bib",
     name="verify",
@@ -144,5 +149,6 @@ CHECK = Check(
     note="every entry matches the record made when its source was checked",
     suffix=".bib",
     default=False,
+    with_options=_with_options,
 )
 OFFLINE = replace(CHECK, find=find_offline)

@@ -3,7 +3,15 @@
 See ``README.md`` for the list of rules.
 """
 
-from binder.topics.mlsysim import anchors, appendix, drift_table, physics, pins, sources, tests
+from binder.topics.mlsysim import (
+    anchors,
+    appendix,
+    drift_table,
+    physics,
+    pins,
+    sources,
+    tests,
+)
 
 CHECKS = (
     # check registry

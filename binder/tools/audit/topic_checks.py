@@ -9,6 +9,7 @@ import audit._project_config  # noqa: F401  (puts the repository root on sys.pat
 from audit.ledger import Issue, make_issue_id
 from binder.topics.check import Check, Page
 from binder.topics.index import forbidden_contexts
+from binder.topics.notation import consistency
 from binder.topics.prose import (
     abbreviation_first_use,
     alt_text_style,
@@ -57,5 +58,6 @@ TOPIC_CATEGORIES = {
     "concept-term-capitalization": TopicCategory(concept_caps.CHECK),
     "abbreviation-first-use": TopicCategory(abbreviation_first_use.CHECK),
     "latin-running-text": TopicCategory(latin_abbrevs.CHECK),
+    "notation-consistency": TopicCategory(consistency.CHECK),
     "index-placement": TopicCategory(forbidden_contexts.CHECK),
 }

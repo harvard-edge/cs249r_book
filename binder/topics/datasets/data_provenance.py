@@ -22,7 +22,13 @@ from binder.topics.check import Check, Finding, Page
 from binder.topics.datasets.chapters import chapter_problems, loaded_dataset, uses
 from binder.topics.datasets.citations import Bibliography, citation_problems
 from binder.topics.datasets.columns import column_problems
-from binder.topics.datasets.files import SUFFIXES, Dataset, is_dataset, is_stray, source_pages
+from binder.topics.datasets.files import (
+    SUFFIXES,
+    Dataset,
+    is_dataset,
+    is_stray,
+    source_pages,
+)
 from binder.topics.datasets.header import header_problems
 from binder.topics.datasets.links import labels, link_problems
 from binder.topics.datasets.manifest import manifest_problems

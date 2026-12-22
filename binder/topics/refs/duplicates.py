@@ -12,7 +12,7 @@ from collections import defaultdict
 from typing import Collection, Iterator, Sequence
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.refs.labels import definitions, kind
+from binder.topics.refs.labels import definitions, kind, with_options
 
 DEFAULT_KINDS = ("Figure", "Table", "Listing", "Equation")
 
@@ -40,4 +40,5 @@ CHECK = Check(
     description="Detect duplicate label definitions",
     find_across=find_across,
     note="each label is defined once",
+    with_options=lambda options: with_options(CHECK, options),
 )

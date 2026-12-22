@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from functools import partial
-from typing import Collection, Iterator
+from typing import Any, Collection, Iterator, Mapping
 
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Page
@@ -41,3 +41,10 @@ def definitions(page: Page) -> Iterator[tuple[int, str]]:
 def limited_to(check: Check, kinds: Collection[str]) -> Check:
     """Return a copy of a label check that reads only some kinds, such as ``Figure``."""
     return replace(check, find_across=partial(check.find_across, kinds=kinds))
+
+
+def with_options(check: Check, options: Mapping[str, Any]) -> Check:
+    """Return the check for the kinds asked for with ``--figures``, ``--all-types``, and so on."""
+    every = options.get("all_types")
+    kinds = [kind for kind in KINDS.values() if every or options.get(f"{kind.lower()}s")]
+    return limited_to(check, kinds) if kinds else check

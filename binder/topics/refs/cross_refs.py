@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from functools import partial
-from typing import Iterator
+from typing import Any, Iterator, Mapping
 
 from binder.cli.core.citations import CITATION_BRACKET_PATTERN
 from binder.topics.check import Check, Finding, Page
@@ -41,6 +41,14 @@ def find(page: Page, code: bool = True, raw: bool = True) -> Iterator[Finding]:
             )
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Read one kind of block, with ``--citations-in-code`` or ``--citations-in-raw``."""
+    code, raw = bool(options.get("citations_in_code")), bool(options.get("citations_in_raw"))
+    if code == raw:
+        return CHECK
+    return IN_CODE if code else IN_RAW
+
+
 CHECK = Check(
     group="refs",
     name="cross-refs",
@@ -48,8 +56,7 @@ CHECK = Check(
     description="Validate citation/reference placement in raw/code blocks",
     find=find,
     note="no citations inside LaTeX, TikZ, or raw HTML blocks",
+    with_options=_with_options,
 )
-
-# With --citations-in-code and --citations-in-raw.
 IN_CODE = replace(CHECK, find=partial(find, raw=False))
 IN_RAW = replace(CHECK, find=partial(find, code=False))

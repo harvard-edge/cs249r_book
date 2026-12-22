@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Iterator, Optional, Sequence
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 from binder.cli.core.margin_geometry import MarginGeometrySummary, scan_pdf
 from binder.cli.core.pdf import default_log_path
@@ -166,6 +166,11 @@ def _find(page: Page, log: Optional[Path] = None) -> Iterator[Finding]:
     yield from report.errors
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Read the build log given with ``--log``."""
+    return with_log(Path(options["pdf_log"])) if options.get("pdf_log") else CHECK
+
+
 CHECK = Check(
     group="pdf",
     name="verify",
@@ -174,6 +179,7 @@ CHECK = Check(
     find=_find,
     suffix=".pdf",
     binary=True,
+    with_options=_with_options,
 )
 
 

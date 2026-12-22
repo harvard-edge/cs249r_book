@@ -72,7 +72,6 @@ _LEGACY_RULE_PATHS: dict[str, Path] = {
 
 _LEGACY_BASELINE_PATHS: dict[str, Path] = {
     "accepted_fps.json": Path("binder/tools/audit/accepted_fps.json"),
-    "accepted_fps_notation.json": Path("binder/tools/audit/accepted_fps_notation.json"),
     "bib_lint_baseline.json": Path("binder/tools/bib_lint_baseline.json"),
     "bib_lint_style_baseline.json": Path("binder/tools/bib_lint_style_baseline.json"),
     "captions_baseline.json": Path("binder/tools/audit/baselines/captions_baseline.json"),

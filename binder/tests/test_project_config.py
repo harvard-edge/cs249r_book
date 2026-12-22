@@ -49,7 +49,6 @@ EXPECTED_RULE_FILES = (
 
 EXPECTED_BASELINE_FILES = (
     "accepted_fps.json",
-    "accepted_fps_notation.json",
     "bib_lint_baseline.json",
     "bib_lint_style_baseline.json",
     "captions_baseline.json",

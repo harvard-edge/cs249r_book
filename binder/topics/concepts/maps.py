@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from binder.cli.core.concept_maps import (
     ConceptMap,
@@ -267,6 +267,11 @@ def _graph_problem(page: Page, found: ConceptMap, validate_taxonomy: bool) -> st
     return ""
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Skip the taxonomy for a commit that changes no concept map: loading it takes seconds."""
+    return CHECK if options.get("validate_taxonomy", True) else WITHOUT_TAXONOMY
+
+
 CHECK = Check(
     group="structure",
     name="concept-maps",
@@ -274,6 +279,6 @@ CHECK = Check(
     description="Concept-map YAML files and frontmatter wiring",
     find_in_volume=find_in_volume,
     note="validate concept-map YAML files and frontmatter wiring",
+    with_options=_with_options,
 )
-# Used for commits that change no concept map: loading the taxonomy takes seconds.
 WITHOUT_TAXONOMY = replace(CHECK, find_in_volume=partial(find_in_volume, validate_taxonomy=False))

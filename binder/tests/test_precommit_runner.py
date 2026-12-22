@@ -257,8 +257,6 @@ def test_staged_partition_distinguishes_chapter_entry_and_volume_buckets(tmp_pat
     assert entry_qmd.resolve() in part.raw_book_qmds
     assert entry_qmd.resolve() not in part.chapter_qmds
     assert vol1_ch.resolve() in part.chapter_qmds
-    assert vol1_ch.resolve() in part.vol12_qmds
-    assert vol4_ch.resolve() not in part.vol12_qmds
     assert part.notation_qmds == (vol1_not.resolve(),)
     assert part.touched_volumes == ("vol1", "vol4")
 

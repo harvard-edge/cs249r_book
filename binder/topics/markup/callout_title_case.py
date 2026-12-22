@@ -10,7 +10,10 @@ from __future__ import annotations
 
 from typing import Iterator
 
-from binder.cli.core.heading_case import is_exempt_callout_title, transform_sentence_case
+from binder.cli.core.heading_case import (
+    is_exempt_callout_title,
+    transform_sentence_case,
+)
 from binder.topics.check import Check, Finding, Page
 from binder.topics.markup.markdown import TITLE
 

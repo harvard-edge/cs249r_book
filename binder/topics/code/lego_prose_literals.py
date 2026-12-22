@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Iterator, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
@@ -276,6 +276,11 @@ def find_strictly(page: Page) -> Iterator[Finding]:
     return find(page, strict=True)
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Report every quantity in a worked example, with ``--strict``."""
+    return STRICT if options.get("strict") else CHECK
+
+
 CHECK = Check(
     group="code",
     name="lego-prose-literals",
@@ -283,5 +288,6 @@ CHECK = Check(
     description="LEGO walkthrough prose literal scan",
     find=find,
     note="hardcoded numbers in callout walkthroughs that share {python} refs",
+    with_options=_with_options,
 )
-STRICT = replace(CHECK, find=find_strictly)  # --strict
+STRICT = replace(CHECK, find=find_strictly)

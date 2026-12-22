@@ -30,6 +30,33 @@ LAW = table()
 
 # name: (check, {path: text}, the (path, line, code) triples it must report)
 CASES = {
+    "B for bandwidth": (
+        "consistency", {CHAPTER: "The link carries $\\frac{D_{\\text{vol}}}{B}$ bytes.\n"},
+        [(CHAPTER, 1, "notation-consistency")]),
+    "B for batch size": (
+        "consistency", {CHAPTER: "A link serves a batch of $\\frac{B}{2}$.\n"},
+        []),
+    "D for bytes moved": (
+        "consistency", {CHAPTER: "Moving bytes takes $D/\\text{BW}$.\n"},
+        [(CHAPTER, 1, "notation-consistency")]),
+    "D for a dataset": (
+        "consistency", {CHAPTER: "The memory holds $D$ rows.\n"},
+        []),
+    "P for peak rate": (
+        "consistency", {CHAPTER: "Peak throughput is $P$.\n"},
+        [(CHAPTER, 1, "notation-consistency")]),
+    "P for parameters": (
+        "consistency", {CHAPTER: "Peak memory is $P$ parameters.\n"},
+        []),
+    "L for latency": (
+        "consistency", {CHAPTER: "The latency is $L$.\n"},
+        [(CHAPTER, 1, "notation-consistency")]),
+    "L for loss": (
+        "consistency", {CHAPTER: "After ten seconds $\\mathcal{L}$ is low.\n"},
+        []),
+    "sets": (
+        "consistency", {CHAPTER: "Seconds of $L \\cap M$.\n"},
+        []),
     "raw letter": (
         "strict", {PAGE_1: LAW, CHAPTER: "Use $N$ and $N$.\n"},
         [(CHAPTER, 1, "notation-strict-new-raw-symbol")]),
@@ -157,6 +184,12 @@ def test_coverage_of_one_chapter_reports_only_that_chapter():
     volume = [Page(PAGE_1, LAW), Page(CHAPTER, "$\\Time$\n"), Page("vol1/02_b/b.qmd", "Text\n")]
     assert len(list(coverage.find_in_volume(volume[1:2], volume))) == 1
     assert list(coverage.find_in_volume(volume[2:], volume)) == []
+
+
+def test_bare_letters_are_read_in_volumes_i_and_ii():
+    applies = CHECK_BY_NAME["consistency"].applies_to
+    assert applies(CHAPTER) and applies("vol2/01_a/a.qmd")
+    assert not applies("vol3/01_a/a.qmd") and not applies(PAGE_1)
 
 
 def test_strict_suggests_macros():

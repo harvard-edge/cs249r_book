@@ -14,7 +14,12 @@ import re
 from typing import Iterator, NamedTuple, Optional
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.math.markdown import CAPTION_ATTRIBUTES, Cell, called_name, split_cells
+from binder.topics.math.markdown import (
+    CAPTION_ATTRIBUTES,
+    Cell,
+    called_name,
+    split_cells,
+)
 
 _INLINE_VALUE = re.compile(r"`\{python\}\s+([A-Za-z_][\w.]*)(?:\[[^\]`]+\])*`")
 _ENDINGS = ("_str", "_math", "_eq", "_frac")

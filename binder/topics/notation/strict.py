@@ -18,7 +18,12 @@ from binder.topics.notation.markdown import (
     page_math,
     table_symbols,
 )
-from binder.topics.notation.raw_symbols import ADVICE, RawSymbol, candidates, raw_symbols
+from binder.topics.notation.raw_symbols import (
+    ADVICE,
+    RawSymbol,
+    candidates,
+    raw_symbols,
+)
 from binder.topics.notation.symbols import GUIDE, registry
 
 

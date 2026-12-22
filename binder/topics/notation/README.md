@@ -14,14 +14,12 @@ lists the symbols that only it uses in its front matter: `notation-local: [\Queu
 | Run with | File | Rule |
 |---|---|---|
 | `check notation --scope strict` | `strict.py` | Every symbol is a registered macro that the chapter may use |
+| `check notation --scope consistency` | `consistency.py` | Bandwidth, bytes moved, peak rate, and latency are not bare letters (Volumes I and II) |
 | `check notation --scope collisions` | `collisions.py` | No section uses two symbols that look alike |
 | `check notation --scope coverage` | `coverage.py` | A notation page lists the symbols its chapters use, and no others |
 | `check notation --scope registry` | `registry.py` | The four notation pages agree with each other |
 | `check notation --scope conventions` | `conventions.py` | Registry entries are well formed, used, and compiled |
 | `check notation --scope forms` | `forms.py` | `\text` subscripts, `\Pr`, `\mathcal{O}`, and one form of transpose per volume |
-
-`check notation --scope consistency` is an older version of `strict` that looks for a few raw
-letters near words such as "bandwidth." It is still in `binder/tools/audit/checks/`.
 
 `binder notation` helps replace raw symbols. `report` lists them with candidates, `assign`
 and `apply` write the chosen macros through `convert.py`, and `verify` renders the math before

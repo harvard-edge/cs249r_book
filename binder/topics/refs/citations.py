@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from typing import Iterator, Sequence
 
-from binder.cli.core.citations import BIBLIOGRAPHY, bibliography_keys, citations, in_the_book
+from binder.cli.core.citations import (
+    BIBLIOGRAPHY,
+    bibliography_keys,
+    citations,
+    in_the_book,
+)
 from binder.topics.check import Check, Finding, Page
 
 

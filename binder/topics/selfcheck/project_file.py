@@ -17,7 +17,10 @@ from typing import Iterator
 
 import yaml
 
-from binder.cli.core.project_config import PROJECT_CONFIG_REL_PATH, SUPPORTED_SCHEMA_VERSIONS
+from binder.cli.core.project_config import (
+    PROJECT_CONFIG_REL_PATH,
+    SUPPORTED_SCHEMA_VERSIONS,
+)
 from binder.topics.check import Finding
 
 NAME = PROJECT_CONFIG_REL_PATH.as_posix()

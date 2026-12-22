@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,41 +34,10 @@ from binder.cli.core.epub import newest_epubs
 from binder.cli.core.pdf import default_pdf_path
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 from binder.topics.check import Check, run_check, run_repo_check
-from binder.topics.bib import verify
-from binder.topics.code import inline, lego_prose_literals
-from binder.topics.concepts import maps
 from binder.topics.epub import source as epub_source
-from binder.topics.math import attr_leaks
-from binder.topics.pdf import verify as pdf_verify
-from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
 
 console = Console()
-
-
-def _import_audit_module(module_path: str):
-    """Import a module from the ``audit`` package under ``binder/tools``.
-
-    That package imports itself as top-level ``audit``, so ``binder/tools``
-    must be on sys.path first.
-    """
-    import importlib
-
-    tools_root = str(Path(__file__).resolve().parents[2] / "tools")
-    if tools_root not in sys.path:
-        sys.path.insert(0, tools_root)
-    return importlib.import_module(module_path)
-
-
-
-
-
-# LATEX_ADJACENT_PATTERN checks were retired from validate_inline_refs.py along
-# with mlsysim.fmt's MarkdownStr migration. They had been guarding against
-# Quarto's auto-escape silently corrupting commas and decimals inside $..$ math
-# mode — a bug class that no longer exists now that fmt() returns a Markdown-
-# rendering string that bypasses the escape. See mlsysim/mlsysim/fmt.py and
-# the project math rules.
 
 
 @dataclass(frozen=True)
@@ -115,8 +83,8 @@ class ValidateCommand:
     `default` says whether a check runs with its group, and so in the commit hook. A check
     that is slow, or that the book does not pass yet, has `default=False`.
 
-    A flag that changes how a check works goes in the argparse block in `run()` and in
-    `_apply_flags`.
+    A flag that changes how a check works goes in the argparse block in `run()`. The check
+    reads it in its `with_options` function.
 
     Structured fix output (REQUIRED for every ValidationIssue). The check
     output is consumed by automated fixers via `binder check <group> --json`,
@@ -199,11 +167,7 @@ class ValidateCommand:
         "images": _topic_scopes("images"),
         "json": _topic_scopes("json"),
         "units": _topic_scopes("units"),
-        "notation": [
-            Scope("consistency", "_run_notation_consistency",
-                  note="iron-law symbols (BW, R_peak, L_lat, D_vol)"),
-            *_topic_scopes("notation"),
-        ],
+        "notation": _topic_scopes("notation"),
         "spelling": _topic_scopes("spelling"),
         "epub": _topic_scopes("epub"),
         "pdf": _topic_scopes("pdf"),
@@ -535,39 +499,13 @@ class ValidateCommand:
                 result.group, result.scope = group, scope_name
         return results
 
-    @staticmethod
-    def _apply_flags(check: Check, ns: argparse.Namespace) -> Check:
-        """Return the form of a topic check that the command-line flags ask for."""
-        def is_set(flag: str) -> bool:
-            return getattr(ns, flag, False)
-
-        if check is attr_leaks.CHECK and is_set("include_lightbox"):
-            return attr_leaks.WITH_LIGHTBOX
-        if check is cross_refs.CHECK and is_set("citations_in_code") != is_set("citations_in_raw"):
-            return cross_refs.IN_CODE if is_set("citations_in_code") else cross_refs.IN_RAW
-        if check is inline.CHECK and is_set("check_patterns"):
-            return inline.WITH_PATTERNS
-        if check is lego_prose_literals.CHECK and is_set("strict"):
-            return lego_prose_literals.STRICT
-        if check is verify.CHECK and is_set("offline"):
-            return verify.OFFLINE
-        if check is pdf_verify.CHECK and is_set("pdf_log"):
-            return pdf_verify.with_log(Path(ns.pdf_log))
-        if check in (duplicates.CHECK, orphans.CHECK):
-            kinds = [k for k in labels.KINDS.values() if is_set(f"{k.lower()}s")]
-            if is_set("all_types"):
-                kinds = list(labels.KINDS.values())
-            if kinds:
-                return labels.limited_to(check, kinds)
-        return check
-
     def _run_topic_check(
         self, check: Check, root: Path, ns: argparse.Namespace
     ) -> ValidationRunResult:
         """Run a check from ``binder/topics`` on the files it reads under *root*."""
-        check = self._apply_flags(check, ns)
-        if check is maps.CHECK and not self._concept_maps_validate_taxonomy:
-            check = maps.WITHOUT_TAXONOMY
+        if check.with_options is not None:
+            taxonomy = {"validate_taxonomy": self._concept_maps_validate_taxonomy}
+            check = check.with_options(vars(ns) | taxonomy)
         if check.find_in_repo is not None:
             return run_repo_check(check, self.config_manager.root_dir)
         # Only chapters are read leniently; bad bytes in data files are errors.
@@ -1242,82 +1180,6 @@ class ValidateCommand:
             console.print(f"[red]{payload.get('message', 'Operation failed')}[/red]")
         else:
             console.print(f"[green]{payload.get('message', 'Operation succeeded')}[/green]")
-
-    def _run_notation_consistency(self, root: Path) -> ValidationRunResult:
-        """Notation conventions vs the Notations chapter (BW, R_peak, L_lat, D_vol).
-
-        Routes through audit.scan.scan() so the persistent notation
-        accept-list at books/config/binder/baselines/accepted_fps_notation.json is
-        applied (covers Little's Law L=concurrency, LogP model L=network
-        latency, subscripted L_{net}/L_{queue}, P=probability function,
-        etc.). The detection rules live in audit.checks.notation_consistency;
-        this method is the binder front door — pure Python imports, no
-        subprocess. Replaces the standalone binder/tools/audit/run_notation_consistency.py.
-        """
-        scan_mod = _import_audit_module("audit.scan")
-
-        t0 = time.time()
-        explicit_targets = getattr(self, "_target_files", None)
-        if explicit_targets is not None:
-            target_qmds = [p for p in explicit_targets if p.suffix == ".qmd" and p.exists()]
-            if not target_qmds:
-                return ValidationRunResult(
-                    name="notation-consistency",
-                    description="Notation conventions: BW, R_peak, L_lat, D_vol (Notations chapter)",
-                    files_checked=0,
-                    issues=[],
-                    elapsed_ms=0,
-                )
-            ledger = scan_mod.scan(
-                scope="both",
-                categories=["notation-consistency"],
-                verbose=False,
-                use_accept_list=True,
-                files=target_qmds,
-                text_cache=self._text_cache,
-            )
-            explicit_count: Optional[int] = len(target_qmds)
-        else:
-            # scope="both" is mandatory: the notation accept-list spans both
-            # volumes, and a single-volume binder scan would mark cross-volume
-            # entries as stale on every run.
-            ledger = scan_mod.scan(
-                scope="both",
-                categories=["notation-consistency"],
-                verbose=False,
-                use_accept_list=True,
-                text_cache=self._text_cache,
-            )
-            explicit_count = None
-
-        issues: List[ValidationIssue] = []
-        seen_files: set[str] = set()
-        for issue in ledger.issues:
-            seen_files.add(str(issue.file))
-            # Only OPEN issues fail the gate; ACCEPTED and DEFERRED do not.
-            if issue.status != "open":
-                continue
-            try:
-                rel = str(Path(issue.file).resolve().relative_to(root))
-            except ValueError:
-                rel = str(issue.file)
-            message = issue.reason or issue.rule_text or issue.category
-            issues.append(ValidationIssue(
-                file=rel,
-                line=issue.line,
-                code=issue.category,
-                message=message,
-                severity="error",
-                context=(issue.before or "")[:160],
-            ))
-
-        return ValidationRunResult(
-            name="notation-consistency",
-            description="Notation conventions: BW, R_peak, L_lat, D_vol (Notations chapter)",
-            files_checked=explicit_count if explicit_count is not None else len(seen_files),
-            issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
 
     def _missing_html_audit(self, html_root: Path, repo_root: Path) -> ValidationIssue:
         """Issue for a rendered-HTML scope whose cached html-audit build is absent."""

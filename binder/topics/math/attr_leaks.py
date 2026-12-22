@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Iterator
+from typing import Any, Iterator, Mapping
 
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
@@ -115,6 +115,11 @@ def _unquoted(value: str) -> str:
     return value[1:-1] if quoted else value
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Also read captions that open in a lightbox, with ``--include-lightbox``."""
+    return WITH_LIGHTBOX if options.get("include_lightbox") else CHECK
+
+
 CHECK = Check(
     group="math",
     name="attr-leaks",
@@ -122,5 +127,6 @@ CHECK = Check(
     description="LaTeX inside attribute strings (callout title=, fig-cap, tbl-cap, fig-alt, tbl-alt)",
     find=find,
     note="LaTeX in title=/fig-cap/tbl-cap/fig-alt/tbl-alt",
+    with_options=_with_options,
 )
 WITH_LIGHTBOX = replace(CHECK, find=find_with_lightbox)

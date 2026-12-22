@@ -33,7 +33,6 @@ from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
 VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
 _VOLUME_SET = frozenset(VOLUME_NAMES)
-_VOL12_SET = frozenset({"vol1", "vol2"})
 _RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
 _KNOWN_RULE_FILES = frozenset(DEFAULT_RULE_FILES)
@@ -210,7 +209,6 @@ class StagedPartition:
     all_paths: tuple[Path, ...]
     chapter_qmds: tuple[Path, ...]
     raw_book_qmds: tuple[Path, ...]
-    vol12_qmds: tuple[Path, ...]
     notation_qmds: tuple[Path, ...]
     concept_ymls: tuple[Path, ...]
     quiz_jsons: tuple[Path, ...]
@@ -265,7 +263,6 @@ class StagedPartition:
 
         chapter_qmds: list[Path] = []
         raw_book_qmds: list[Path] = []
-        vol12_qmds: list[Path] = []
         notation_qmds: list[Path] = []
         concept_ymls: list[Path] = []
         quiz_jsons: list[Path] = []
@@ -313,8 +310,6 @@ class StagedPartition:
                     chapter_qmds.append(path)
                 if vol in _VOLUME_SET:
                     touched_vols.add(vol)
-                if vol in _VOL12_SET:
-                    vol12_qmds.append(path)
                 if rel_book.endswith("frontmatter/notation.qmd"):
                     notation_qmds.append(path)
             elif path.name.endswith("_concepts.yml") or path.name.endswith("_concepts.yaml"):
@@ -345,7 +340,6 @@ class StagedPartition:
             all_paths=tuple(expanded),
             chapter_qmds=tuple(chapter_qmds),
             raw_book_qmds=tuple(raw_book_qmds),
-            vol12_qmds=tuple(vol12_qmds),
             notation_qmds=tuple(notation_qmds),
             concept_ymls=tuple(concept_ymls),
             quiz_jsons=tuple(quiz_jsons),
@@ -467,16 +461,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             )
             for check in TOPIC_CHECKS
             if check.default
-        ),
-
-        # ---- notation (the rest are topic checks) ----
-        _spec(
-            "notation",
-            "consistency",
-            Locality.FILE_LOCAL,
-            "vol12_qmds_target_files",
-            escalate_on=(_BASELINES + "accepted_fps_notation.json",),
-            notes="Filtered to vol1/vol2 for exact parity with audit.scan scope='both'",
         ),
 
         # ---- Topic checks that need more than their generated entry ----
@@ -837,11 +821,4 @@ class PreCommitRunner:
         if kind == "currency_files":
             files = [*pages, *partition.quiz_jsons, *partition.book_jsons, *partition.svg_files]
             return self._run_on(spec, whole_book, target_files=files)
-        if kind == "vol12_qmds_target_files" and pages:
-            # With changes in Volumes III and IV only, this reports a pass on no files.
-            return self._run_one(
-                spec, self.book_dir, whole_book, target_files=list(partition.vol12_qmds)
-            )
-        if kind == "vol12_qmds_target_files":
-            return []
         raise ValueError(f"Unsupported target_kind {kind!r} for {spec.group}:{spec.scope}")

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import functools
-import importlib
 import subprocess
 import sys
 import time
@@ -29,7 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from audit.ledger import Ledger
 from audit.accept_list import (
     DEFAULT_ACCEPT_LIST,
-    DEFAULT_NOTATION_ACCEPT_LIST,
     apply_accept_list,
     format_report,
     format_stale_warnings,
@@ -37,34 +35,16 @@ from audit.accept_list import (
 )
 from audit.topic_checks import TOPIC_CATEGORIES
 
-# ── Check registry ──────────────────────────────────────────────────────────
-
-# The checks written as audit modules. Those from binder/topics are in
-# topic_checks.py. Each entry is (module_name, category_name).
-# The category name is used for the ledger category field, --categories
-# filter, and the fix-script routing.
-CHECK_REGISTRY: list[tuple[str, str]] = [
-    ("audit.checks.notation_consistency", "notation-consistency"),
-]
+# ── Categories ──────────────────────────────────────────────────────────────
 
 
 def load_checks(categories: list[str] | None = None):
-    """Load the registered checks. Filter by category if requested."""
-    loaded = [
+    """Return the ``(name, check)`` pairs to run: the named categories, or all of them."""
+    return [
         (category, check)
         for category, check in TOPIC_CATEGORIES.items()
         if not categories or category in categories
     ]
-    for module_name, category in CHECK_REGISTRY:
-        if categories and category not in categories:
-            continue
-        try:
-            module = importlib.import_module(module_name)
-        except Exception as e:
-            print(f"ERROR importing {module_name}: {e}", file=sys.stderr)
-            continue
-        loaded.append((category, module))
-    return loaded
 
 
 # ── Scope resolution ────────────────────────────────────────────────────────
@@ -282,11 +262,6 @@ def scan(
         primary = accept_list_path or DEFAULT_ACCEPT_LIST
         try:
             entries = load_accept_list(primary)
-        except SystemExit:
-            raise
-        # Also load the notation-specific accept list (if present).
-        try:
-            entries.extend(load_accept_list(DEFAULT_NOTATION_ACCEPT_LIST))
         except SystemExit:
             raise
         # Build the scope-aware file set so stale detection does not flag

@@ -45,7 +45,14 @@ GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
     "binder/cli/commands/formatting.py",
     "binder/cli/commands/maintenance.py",
     "binder/cli/commands/notation.py",
-    "binder/cli/commands/validate.py",
+})
+
+# Checks that run a tool, because the same script also rewrites files when run by hand.
+TOPICS_THAT_RUN_TOOLS = frozenset({
+    "binder/topics/math/render_audit.py",
+    "binder/topics/mlsysim/appendix.py",
+    "binder/topics/mlsysim/drift_table.py",
+    "binder/topics/mlsysim/pins.py",
 })
 
 # Top-level import prefixes owned by Binder (including legacy sys.path shorthands).
@@ -306,7 +313,7 @@ def _find_cli_to_tools_refs_in_tree(
                 if isinstance(func, ast.Attribute)
                 else (func.id if isinstance(func, ast.Name) else "")
             )
-            if fname in ("import_module", "spec_from_file_location", "_import_audit_module"):
+            if fname in ("import_module", "spec_from_file_location"):
                 for arg in node.args:
                     literal: str | None = None
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
@@ -365,6 +372,19 @@ def test_binder_cli_to_tools_imports_ratcheted() -> None:
         "Remove cleaned-up files from GRANDFATHERED_CLI_TO_TOOLS so the ratchet shrinks:\n"
         + "\n".join(f"  {rel}" for rel in stale_entries)
     )
+
+
+def test_only_listed_topics_use_tools() -> None:
+    """A check is complete in its topic folder; the listed ones run a script in binder/tools/."""
+    users = set()
+    for path in _iter_python_files(REPO_ROOT / "binder" / "topics"):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text, filename=rel)
+        runs_script = '_SCRIPT = "binder/tools/' in text
+        if runs_script or _find_cli_to_tools_refs_in_tree(tree, path=path):
+            users.add(rel)
+    assert users == TOPICS_THAT_RUN_TOOLS
 
 
 def test_binder_cli_taxonomy_isolation() -> None:

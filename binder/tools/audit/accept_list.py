@@ -72,10 +72,6 @@ SCHEMA_VERSION = 1
 
 # Default accept-list path under books/config/binder/baselines/.
 DEFAULT_ACCEPT_LIST = resolve_baseline_path(REPO_ROOT, "accepted_fps.json")
-# Notation-specific accept-list (kept separate to avoid mixing categories).
-DEFAULT_NOTATION_ACCEPT_LIST = resolve_baseline_path(
-    REPO_ROOT, "accepted_fps_notation.json"
-)
 
 
 @dataclass(frozen=True)

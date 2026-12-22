@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Sequence
 
 from binder.cli.core.captions import within_baseline
 from binder.cli.core.qmd import iter_qmd_files
@@ -69,11 +69,13 @@ class Check:
     ``baseline`` names the entry in ``captions_baseline.json`` that forgives
     older violations. ``rule_file`` names the configuration file the check reads,
     in ``books/config/binder/rules`` unless it is a path from the repository; when that
-    file changes, the commit hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
-    of types; ``.html`` means the built site. A ``binary`` check opens ``page.file``
-    itself, and its pages have no text.
+    file changes, the commit hook rechecks every page. ``suffix`` is the type of file the
+    check reads, or a tuple of types; ``.html`` means the built site. A ``binary`` check
+    opens ``page.file`` itself, and its pages have no text.
     ``needs`` names a program the check runs; without it, the check fails and says so.
     ``guide`` is the path of a document that explains the rule.
+    ``with_options`` receives the command-line options by name, such as ``strict``, and
+    returns the form of the check that they ask for.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
 
@@ -96,6 +98,7 @@ class Check:
     binary: bool = False
     needs: str = ""
     default: bool = True
+    with_options: Optional[Callable[[Mapping[str, Any]], Check]] = None
 
     def __post_init__(self) -> None:
         """Reject a check that does not have exactly one function."""

@@ -10,7 +10,7 @@ import re
 from typing import Collection, Iterator, Sequence
 
 from binder.topics.check import Check, Finding, Page
-from binder.topics.refs.labels import DEFINITION, KINDS, REFERENCE, kind
+from binder.topics.refs.labels import DEFINITION, KINDS, REFERENCE, kind, with_options
 
 _ALGORITHM_LABEL = re.compile(r"^#\|\s*label:\s*(algo?-[\w-]+)")  # in a pseudocode block
 
@@ -67,4 +67,5 @@ CHECK = Check(
     description="Detect unreferenced labels and unresolved references",
     find_across=find_across,
     note="every label is cited and every reference has a label",
+    with_options=lambda options: with_options(CHECK, options),
 )

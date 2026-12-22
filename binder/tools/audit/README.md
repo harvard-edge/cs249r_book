@@ -52,12 +52,10 @@ binder/tools/audit/
 ├── accept_list.py                 — persistent false-positive accept-list
 ├── topic_checks.py                — runs checks from `binder/topics/` as scan categories
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
-├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
-└── checks/                        — notation check module
-    └── notation_consistency.py    — canonical notation consistency
+└── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 ```
 
-Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and accept-lists (`accepted_fps.json`, `accepted_fps_notation.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
+Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and the accept-list (`accepted_fps.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
 
 The scanner is read-only. It reports issues; an editor decides each fix in
 context.
@@ -102,8 +100,8 @@ Produces `audit-ledger.json` (or the path given by `--output`).
 
 ## Check categories
 
-Checks registered in `scan.py` (duplicate checks that moved natively into
-`binder/cli/` are enforced directly via `./binder/binder check`):
+The scan runs these checks from [`binder/topics/`](../../topics/README.md), which
+`./binder/binder check` also runs. `topic_checks.py` lists them:
 
 | Category | Module | Notes |
 |---|---|---|
@@ -112,7 +110,7 @@ Checks registered in `scan.py` (duplicate checks that moved natively into
 | `abbreviation-first-use` | `topics/prose/abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
 | `latin-running-text` | `topics/prose/latin_abbrevs.py` | Latin abbreviations in running prose |
 | `alt-text-style` | `topics/prose/alt_text_style.py` | Figure alt-text style |
-| `notation-consistency` | `notation_consistency.py` | Canonical notation conventions |
+| `notation-consistency` | `topics/notation/consistency.py` | Bandwidth, bytes moved, peak rate, and latency are not bare letters |
 | `index-placement` | `topics/index/forbidden_contexts.py` | Index marker placement |
 
 ---

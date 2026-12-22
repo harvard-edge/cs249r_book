@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Iterator
+from typing import Any, Iterator, Mapping
 
 from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
@@ -78,11 +78,17 @@ def find_with_patterns(page: Page) -> Iterator[Finding]:
             )
 
 
+def _with_options(options: Mapping[str, Any]) -> Check:
+    """Also report references that Quarto cannot fill in, with ``--check-patterns``."""
+    return WITH_PATTERNS if options.get("check_patterns") else CHECK
+
+
 CHECK = Check(
     group="refs",
     name="inline",
     report_name="inline-refs",
     description="Validate inline Python refs and rendering hazard patterns",
     find=find,
+    with_options=_with_options,
 )
-WITH_PATTERNS = replace(CHECK, find=find_with_patterns)  # --check-patterns
+WITH_PATTERNS = replace(CHECK, find=find_with_patterns)

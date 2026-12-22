@@ -42,7 +42,6 @@ without editorial review.
 | File | Binder check(s) / tool that read it | How to edit or safely regenerate |
 | --- | --- | --- |
 | `baselines/accepted_fps.json` | `./binder/binder check prose` and `binder/tools/audit/scan.py` | Hand-edit JSON with editorial justification for reviewed false positives; prune stale entries as prose changes. |
-| `baselines/accepted_fps_notation.json` | `./binder/binder check notation --scope consistency` | Hand-edit JSON only for reviewed notation exceptions; prune stale entries once resolved. |
 | `baselines/bib_lint_baseline.json` | `./binder/binder check bib --scope hygiene` | Fix entries and shrink via `python3 binder/cli/checks/bib_lint.py --all --baseline`. |
 | `baselines/bib_lint_style_baseline.json` | `./binder/binder check bib --scope style` | Fix metadata debt and shrink via `python3 binder/cli/checks/bib_lint.py --all --style-baseline`. |
 | `baselines/captions_baseline.json` | `./binder/binder check tables --scope caption-required`, `figures --scope label-required`, `figures --scope margin-caption-required`, `listings --scope caption-required` | Preview counts first with `python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --dry-run`; run without `--dry-run` to write. Note: `regen_captions_baseline.py` snapshots the three keys `table_caption_required`, `figure_label_required`, and `listing_caption_required` (not `margin_caption_required`). |

@@ -13,7 +13,13 @@ from typing import Iterator, Sequence
 
 from binder.topics.check import Check, Finding, Page
 from binder.topics.notation.markdown import NOTATION_PAGE
-from binder.topics.notation.symbols import DATA, GUIDE, IRON_LAW, notation_class, registry
+from binder.topics.notation.symbols import (
+    DATA,
+    GUIDE,
+    IRON_LAW,
+    notation_class,
+    registry,
+)
 
 COMPILED = "shared/_includes/_macros.tex"
 
