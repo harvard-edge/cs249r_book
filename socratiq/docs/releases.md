@@ -34,42 +34,49 @@ After promotion the book publishers preserve the active manifest too.
 
 ## Release the book and SocratiQ together
 
-A book release never updates SocratiQ, so for a while the live reader meets
-the new pages, or a new reader meets the old ones. Publish the book first and
-SocratiQ right after it. A reader saves progress against section anchors, and
-going first would let it save progress for sections the new book removes.
-Book first is safe only if the live reader still works on the new pages.
+A book release never updates SocratiQ, so for a while either the live reader
+meets the new pages or a new reader meets the old ones. Publish the book first
+and SocratiQ right after it. A reader saves progress by chapter and section
+anchor. If SocratiQ went first, it would save progress for sections that the
+new book then removes.
 
-1. Run the self-check test against the reader that is live now:
+This order needs a live reader that works on the new pages. Run the commands
+from the repository root.
 
-   ```sh
-   curl -fo /tmp/live-reader.js \
-     https://mlsysbook.ai/vol1/shared/assets/scripts/socratiq/reader.js
-   cd socratiq && SOCRATIQ_READER=/tmp/live-reader.js npm run test:quizzes
-   ```
-
-   For the first release this fails by design. The live build of November 24,
-   2026 predates graded self-checks. The questions and their closed answers
-   still work as plain HTML. The new guide text describes features that
-   appear only once SocratiQ is published, so announce them after that.
-2. List the section anchors the new book drops. Replace `vol1-v0.8.3` with the
-   tag of the live book:
+1. Prepare SocratiQ up to the last step before going live: version, tests,
+   preview on `dev`, merge to `main`, and an approver who is available. The
+   sections below describe each step.
+2. Download the live reader and run the self-check test against it:
 
    ```sh
-   anchors() { git grep -hoE '\{#sec-[[:alnum:]-]+' "$1" -- 'books/vol[1-4]/*' | sort -u; }
-   comm -23 <(anchors vol1-v0.8.3) <(anchors HEAD)
+   (rm -f /tmp/live-reader.js &&
+     curl -fLo /tmp/live-reader.js https://mlsysbook.ai/vol1/shared/assets/scripts/socratiq/reader.js &&
+     cd socratiq && SOCRATIQ_READER=/tmp/live-reader.js npm run test:quizzes)
    ```
 
-   Progress saved for a dropped or renamed anchor no longer matches a section.
-   Restore an anchor that was renamed by accident.
-3. Publish the book and check a chapter in each volume with the old reader.
-4. Publish SocratiQ with the steps below.
+   The first release is an exception. The live build of November 24, 2026 has
+   no graded self-checks, so every chapter fails with a timeout waiting for
+   `.sq-overview`. Any other failure is a real problem. Build the new book
+   locally, load the live reader in it and check that the page has no console
+   errors, the tutor opens and the answers unfold. Announce the features that
+   the new guides describe only after step 5.
+3. List the tracked sections that the new book drops or moves. Give the live
+   tag of each volume:
 
-If step 1 fails for a later release, do not publish the book first. Release a
-SocratiQ version that handles both the old and new pages, then the book. Drop
-support for the old pages in a later version. A SocratiQ rollback brings back
-the old reader, so keep the new pages working with it until you no longer
-need the rollback.
+   ```sh
+   python3 socratiq/scripts/dropped_sections.py vol1=vol1-v0.8.3 vol2=vol2-v0.3.3
+   ```
+
+   Progress saved for these no longer matches a section. Restore an anchor
+   that was renamed by accident.
+4. Publish the book and check a chapter in each volume.
+5. Publish SocratiQ.
+
+If step 2 fails for a later release, do not publish the book yet. First
+release a SocratiQ version that handles both the old and new pages and confirm
+it is live. Then publish the book. Drop support for the old pages in a later
+version. After the book is out, do not roll SocratiQ back past the version
+that handles both. Restore the previous book first if you must.
 
 ## Prepare and check a version
 
@@ -102,12 +109,12 @@ SOCRATIQ_READER_BROWSER=webkit npm run test:progress
 SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:local
 npm run test:gateway
-npm run test:quizzes  # needs Quarto
+npm run test:quizzes
 python3 -m unittest discover -s tests -p 'test_deploy*.py'
 ```
 
 The deployment tests read the workflow files and need PyYAML
-(`python3 -m pip install PyYAML`).
+(`python3 -m pip install PyYAML`). The self-check test needs Quarto.
 
 Run the version command once per intended release, with `patch` instead of
 `minor` for a release that only has compatible fixes. Omit it when checking an
