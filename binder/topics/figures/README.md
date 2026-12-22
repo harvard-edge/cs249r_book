@@ -31,12 +31,16 @@ A small figure in the margin has no number, only an italic line below it:
 | `check images --scope external` | `external.py` | Images are not loaded from other websites |
 | `check images --scope formats` | `formats.py` | An image opens and matches its file extension |
 | `check images --scope svg-xml` | `svg_xml.py` | An SVG file is well-formed XML |
+| `check figures --scope print-scale` | `print_scale.py` | A plot prints at the size it was drawn, with readable text (runs only on request) |
+| `check figures --scope explore-bindings` | `explore_bindings.py` | An interactive figure matches its reviewed chapter and player (runs only on request) |
 
 `markdown.py` reads code-cell options and finds the file behind an image path.
 
 `check figures --scope alt-text-style` is in [`prose/`](../prose/README.md) because it uses
-the same word list as `concept-caps`. `data-provenance` and `cell-provenance`, about where a figure's numbers
-came from, are in [`datasets/`](../datasets/README.md). Two checks that run code
-(`print-scale`, `explore-bindings`) are still in `binder/cli/checks/`.
+the same word list as `concept-caps`. `data-provenance` and `cell-provenance`, about where a
+figure's numbers came from, are in [`datasets/`](../datasets/README.md).
+
+The commit hook runs `print-scale` and `explore-bindings` on changed chapters. `print-scale`
+draws each plot with `binder/cli/core/figure_runner.py`.
 
 `files` and `missing` both report an ordinary image that is not on disk.

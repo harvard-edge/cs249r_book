@@ -4,6 +4,7 @@ from binder.topics.figures import (
     caption_heads,
     captions,
     div_syntax,
+    explore_bindings,
     external,
     files,
     flow,
@@ -11,6 +12,7 @@ from binder.topics.figures import (
     label_required,
     margin_caption_required,
     missing,
+    print_scale,
     svg_xml,
 )
 
@@ -26,4 +28,6 @@ CHECKS = (
     external.CHECK,
     formats.CHECK,
     svg_xml.CHECK,
+    print_scale.CHECK,
+    explore_bindings.CHECK,
 )

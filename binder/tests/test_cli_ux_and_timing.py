@@ -257,31 +257,3 @@ def test_bib_hygiene_and_style_share_parse_bib_within_one_run(tmp_path, capsys):
         ok = cmd.run(["bib", "--scope", "hygiene", "--scope", "style", "--path", str(bib), "--json"])
         assert ok is True
         assert spy_parse.call_count == 1
-
-
-def test_figure_print_scale_filters_out_chapters_without_fig_divs(tmp_path):
-    no_fig = tmp_path / "no_fig.qmd"
-    no_fig.write_text("```{python}\nx = 1\n```\n", encoding="utf-8")
-    with_fig = tmp_path / "with_fig.qmd"
-    with_fig.write_text(
-        "::: {#fig-demo}\n```{python}\nprint('plot')\n```\n:::\n",
-        encoding="utf-8",
-    )
-
-    config = SimpleNamespace(root_dir=tmp_path, book_dir=tmp_path)
-    cmd = ValidateCommand(config, None)
-    seen = []
-
-    def fake_check_chapters(qmds, repo_root, workers=4):
-        seen.extend(qmds)
-        return []
-
-    from binder.cli.checks import figure_print_scale as fps
-
-    with patch.object(fps, "check_chapters", side_effect=fake_check_chapters):
-        res = cmd._run_figure_print_scale(
-            tmp_path, SimpleNamespace(files=[str(no_fig), str(with_fig)])
-        )
-    assert res.passed is True
-    assert res.files_checked == 1
-    assert seen == [with_fig.resolve()]

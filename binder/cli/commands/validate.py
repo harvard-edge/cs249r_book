@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -231,20 +230,7 @@ class ValidateCommand:
         "headers": _topic_scopes("headers"),
         "bib": _topic_scopes("bib"),
         "footnotes": _topic_scopes("footnotes"),
-        "figures": [
-            *_topic_scopes("figures"),
-            Scope("explore-bindings", "_run_explore_bindings", default=False,
-                  note="check Explore enrollments and player digests before rendering"),
-            # Added 2026-10-13: matplotlib figures are scaled to the text block,
-            # so printed text = font size x (text width / cropped image width).
-            # vol2 canvases drifted from 0.62x to 1.04x with no check failing.
-            # Default=False because it executes every chapter's python cells.
-            # Enforced instead by two pre-commit hooks (2026-10-13, all four
-            # volumes at 0): book-check-figure-print-scale on changed chapters,
-            # and book-check-figure-print-scale-all when the style changes.
-            Scope("print-scale", "_run_figure_print_scale", default=False,
-                  note="matplotlib body figures print at 0.80-1.05x, text >= 9 pt, styled"),
-        ],
+        "figures": _topic_scopes("figures"),
         # ------------------------------------------------------------------
         # Semantic check groups: classify checks by WHAT is validated
         # (markup patterns, prose style, punctuation, numbers, math, etc.),
@@ -657,10 +643,6 @@ class ValidateCommand:
             if scope_obj.check is not None:
                 results.append(self._run_topic_check(scope_obj.check, root, ns))
             elif method_name == "_run_check_references":
-                results.append(method(root, ns))
-            elif method_name in (
-                "_run_figure_print_scale",
-            ):
                 results.append(method(root, ns))
             elif method_name == "_run_epubcheck":
                 # Thresholds come from --max-fatal / --max-errors; when not
@@ -1150,10 +1132,6 @@ class ValidateCommand:
             issues,
             start,
         )
-
-    def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
-        """Report outdated Explore inputs before the book falls back to static figures."""
-        return _import_check_module("figures_checks").run_explore_bindings(self, root)
 
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
@@ -2128,12 +2106,6 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
-
-    def _run_figure_print_scale(
-        self, root: Path, ns: Optional[argparse.Namespace] = None
-    ) -> ValidationRunResult:
-        """figures --scope print-scale: printed size of matplotlib body figures."""
-        return _import_check_module("figures_checks").run_figure_print_scale(self, root, ns=ns)
 
     # ------------------------------------------------------------------
     # Check 3: PDF UserWarning check  (pdf group, default=False)

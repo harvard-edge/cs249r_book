@@ -45,7 +45,7 @@ binder/
 | Core primitives | `binder/cli/core/` | Stateless and stateful build helpers: Quarto config activation (`config.py`), book config/baseline path resolution (`project_config.py`), volume/chapter resolution (`discovery.py`), shared CLI exceptions (`errors.py`), subprocess groups (`process.py`), disposable git worktrees (`workspace.py`, `parallel.py`), catalog loading (`catalog.py`), bibliography helpers (`bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`), QMD/PDF/CLI-arg helpers (`qmd.py`, `pdf.py`, `cli_args.py`), shared validation types (`validation_types.py`), and heading-case rules (`heading_case.py`). |
 | Command handlers | `binder/cli/commands/` | Subcommand workflows: rendering (`build.py`, `preview.py`, `debug.py`), check routing (`validate.py` plus `_precommit_runner.py` and `_validation_targets.py`), auto-formatting (`formatting.py`), repairs (`maintenance.py`), PDF layout (`layout.py`, `layout_chapter.py`), and release/info utilities. |
 | PDF layout helpers | `binder/cli/layout/` | Extracted PDF layout modules used by `layout.py`: PDF-to-QMD source mapping (`source_map.py`) and table-only PDF audit/contact-sheet rendering (`table_audit.py`). |
-| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `_epub_checks.py`, `_pdf_checks.py`, `reference_check.py`, etc.) and `figures_checks.py`, which still receives `vc` (`ValidateCommand`) as their host handle (see [Next Architectural Milestone](#next-architectural-milestone)). |
+| Check implementations | `binder/cli/checks/` | Pure-Python check modules returning structured violations, imported by `validate.py`. Includes focused standalone checks (`cli_contract.py`, `binder_canonical.py`, `binder_boundary.py`, `_epub_checks.py`, `_pdf_checks.py`, `reference_check.py`, etc.). |
 | Compiler check catalog | `binder/cli/data/` | Binder's own check and error-code catalog (`check_catalog.yaml`), covering all 28 check groups. Book-owned editorial rules (`abbreviations.yaml`, `heading_rules.yaml`, `concept_terms.yaml`, allowlists) and ratchet baselines live under [`books/config/binder/`](../../books/config/binder/README.md). |
 | Supporting tools | `binder/tools/` | Production dependency manifests (`binder/tools/dependencies/`), figure style re-export (`binder/tools/figures/style.py`), audit ledgers/scripts (`binder/tools/audit/`), and generation/release helpers (`binder/tools/scripts/`). |
 
@@ -70,10 +70,10 @@ binder/
 
 ### Next Architectural Milestone
 
-Two known structural debts remain inside Binder and are tracked explicitly rather than papered over:
+Two parts of the restructuring are left:
 
-1. **Finish moving checks into `binder/topics/`:** `figures_checks.py` in `binder/cli/checks/` still receives `vc` (`ValidateCommand`) as its host. Topic checks receive only pages, so moving it decouples check execution from `ValidateCommand`.
-2. **Dissolving remaining `binder/tools/` coupling:** A shrinking set of checks and subcommands still reach into `binder/tools/` helpers. The remaining coupling is ratcheted down by `binder/tests/test_monorepo_boundaries.py` so no new cross-layer imports can sneak back in while legacy adapters are retired.
+1. **Finish moving checks into `binder/topics/`:** the EPUB, PDF, and command-line checks are still in `binder/cli/checks/`.
+2. **Dissolving remaining `binder/tools/` coupling:** A shrinking set of subcommands still reach into `binder/tools/` helpers. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
 
 ## Check Architecture and Batched Pre-Commit Runner
 
@@ -148,7 +148,7 @@ Use `--timing` to locate slow scopes before optimizing regex walks, YAML loads, 
 
 ### Content-Addressed Check Caching (`BINDER_NO_CACHE=1`)
 
-Binder uses per-file content-addressed caching in the two heaviest execution checks — `code:exec` (`binder/cli/core/cell_runner.py`) and `figures:print-scale` (`binder/cli/checks/figure_print_scale.py`) — hashing target file contents together with relevant inputs so repeated runs over unchanged chapters return cached pass/fail results without re-executing Python cells or re-rendering figures.
+Binder uses per-file content-addressed caching in the two heaviest execution checks — `code:exec` (`binder/cli/core/cell_runner.py`) and `figures:print-scale` (`binder/cli/core/figure_runner.py`) — hashing target file contents together with relevant inputs so repeated runs over unchanged chapters return cached pass/fail results without re-executing Python cells or re-rendering figures.
 
 Set `BINDER_NO_CACHE=1` to bypass that per-file cache and force a fresh run (useful when profiling cold runtime with `--timing`, debugging nondeterministic behavior, or verifying CI parity):
 

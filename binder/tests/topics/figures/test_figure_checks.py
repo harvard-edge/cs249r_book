@@ -145,4 +145,5 @@ def test_every_check_has_a_failing_and_a_passing_case():
     cases = [(case[0], case[-1]) for case in (*CASES.values(), *FILE_CASES.values())]
     failing = {name for name, expected in cases if expected}
     passing = {name for name, expected in cases if not expected}
-    assert failing == passing == CHECK_BY_NAME.keys()
+    own_file = {"print-scale", "explore-bindings"}
+    assert failing == passing == CHECK_BY_NAME.keys() - own_file

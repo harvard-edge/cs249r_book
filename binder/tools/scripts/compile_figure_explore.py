@@ -12,24 +12,26 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from collections import Counter
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from binder.cli.core.explore_figures import (  # noqa: E402
+    ENROLLMENT,
+    apply_implementations,
+    enrollment_attributes,
+    figure_match,
+    normalized_source,
+    sha1,
+)
+
 EXT = ROOT / 'books/_extensions/mlsysbook-ext/figure-explore'
 CATALOG = ROOT / 'books/_prototypes/vol1-web-animations/animation-catalog/catalog.json'
-ATTR = re.compile(r'\s+data-explore(?:-key)?="[^"]*"')
-
-
-def normalized_source(text):
-    return ATTR.sub('', text)
-
-
-def sha1(data):
-    return hashlib.sha1(data).hexdigest()
-
-
 def structural_svg(data):
     """Ignore metadata and generated identifiers, retain geometry and labels."""
     text = data.decode('utf-8')
@@ -61,21 +63,6 @@ def validate(row, original):
     for field in ('name', 'script', 'stylesheet'):
         if not row.get(field):
             raise ValueError(f'{key}: missing {field}')
-
-
-def figure_match(text, figure):
-    # Match only the wrapper's opening identifier. Captions may contain quoted
-    # braces (LaTeX, inline Python); a closing-brace regex is not an attribute parser.
-    matches = list(re.finditer(r'^:{3,}\s*\{#' + re.escape(figure) + r'(?=[\s}])', text, re.M))
-    if len(matches) != 1:
-        raise ValueError(f'{figure}: expected one exact figure wrapper, found {len(matches)}')
-    return matches[0]
-
-
-def enrollment_attributes(text, figure):
-    match = figure_match(text, figure)
-    # Enrollment always sits immediately after the ID, before original attributes.
-    return re.match(r'(?:\s+data-explore(?:-key)?="[^"]*")*', text[match.end():]).group()
 
 
 def compile_registry(args):
@@ -176,7 +163,7 @@ def compile_registry(args):
                 entry = registry[key]
                 if f'data-explore="{entry["name"]}"' not in wrapper or f'data-explore-key="{key}"' not in wrapper:
                     raise ValueError(f'{key}: missing or wrong enrollment')
-            elif ATTR.search(wrapper):
+            elif ENROLLMENT.search(wrapper):
                 raise ValueError(f'{key}: unready figure has stale enrollment')
     report = {'invalid': invalid, 'catalog_total': len(catalog), 'registered': len(registry), 'status_counts': dict(Counter(r['status'] for r in rows.values())), 'missing': missing, 'unresolved_specialized': unresolved, 'blocked': [k for k,r in rows.items() if r['status']=='blocked'], 'static': [k for k,r in rows.items() if r['status']=='static'], 'by_volume': dict(Counter(str(v['volume']) for v in registry.values()))}
     Path(args.report).write_text(json.dumps(report, indent=2)+'\n')
@@ -308,144 +295,6 @@ def apply_review_record(catalog_data, registry, lessons, outputs, build_root, re
     metadata['review_limit']='Recorded implementation acceptance is limited to the declared cases, profiles, and evidence. Selected entries without acceptance remain pending; static figures retain their static treatment. Simulated reviews are not student testing and establish no learning gains.'
 
 
-def apply_implementations(registry, manifests=None):
-    """Replace selected implementations, preserving every other compiled record.
-
-    Explicit production factories retain the canonical source/artwork provenance
-    of their selected figure. Their own runtime/data hashes replace the generic
-    scene's bundle identity; an unknown or stale manifest fails the whole build.
-    """
-    path = EXT/'mechanisms/implementations.json'
-    implementations = json.loads(path.read_text()) if manifests is None and path.exists() else (manifests or {})
-    for key, implementation in implementations.items():
-        if key not in registry:
-            raise ValueError(f'{key}: implementation must replace a selected compiled mechanism')
-        if set(implementation)-{'name','script','stylesheet','bundle','scope','question','shared_player'}:
-            raise ValueError(f'{key}: unknown implementation manifest field')
-        for field in ('name','script','stylesheet'):
-            value=implementation.get(field)
-            if not isinstance(value,str) or not value or '/' in value or '\\' in value:
-                raise ValueError(f'{key}: invalid implementation {field}')
-        assets=[]
-        for field in ('script','stylesheet','bundle'):
-            value=implementation.get(field)
-            if value is None: continue
-            if not isinstance(value,str) or '/' in value or '\\' in value or not (EXT/value).is_file():
-                raise ValueError(f'{key}: missing/invalid implementation {field}')
-            assets.append((EXT/value).read_bytes())
-        if 'shared_player' in implementation and type(implementation['shared_player']) is not bool:
-            raise ValueError(f'{key}: shared_player must be boolean')
-        if implementation.get('shared_player'):
-            for filename in ('original-player.js','original-player.css'):
-                if not (EXT/filename).is_file(): raise ValueError(f'{key}: missing shared player asset {filename}')
-                assets.append((EXT/filename).read_bytes())
-        entry=dict(registry[key])
-        for field in ('bundle','bundle_sha1','lesson_sha1','runtime_sha1'): entry.pop(field,None)
-        entry.update({field:implementation[field] for field in ('name','script','stylesheet')})
-        entry['runtime_sha1']=sha1(b'\x00'.join(assets))
-        if implementation.get('shared_player'): entry['shared_player']=True
-        else: entry.pop('shared_player',None)
-        if implementation.get('bundle'):
-            entry['bundle']=implementation['bundle']
-            entry['bundle_sha1']=sha1((EXT/entry['bundle']).read_bytes())
-            entry['lesson_sha1']=entry['bundle_sha1']
-        registry[key]=entry
-    return implementations
-
-
-def check_bindings(
-    selection: Path,
-    *,
-    files: list[Path] | None = None,
-    text_cache: dict[Path, str] | None = None,
-) -> tuple[int, list[tuple[str, str]]]:
-    """Compare registered lesson inputs with the selected chapters without writing.
-
-    A render is still needed to check the artwork produced by executable cells.
-    Compiling the runtime metadata here keeps the checks for bundles, shared
-    controllers and lesson-specific scripts identical to those at enrollment.
-    """
-    registry = json.loads((EXT / "figure-registry.json").read_text())
-    selected_files = {Path(p).resolve() for p in files} if files is not None else None
-    if selected_files is not None:
-        matched_items = [
-            (key, lesson)
-            for key, lesson in registry.items()
-            if (ROOT / lesson["source"]).resolve() in selected_files
-        ]
-        if not matched_items:
-            return 0, []
-    else:
-        matched_items = list(registry.items())
-
-    rebuilt = registry.copy()
-    implementations = apply_implementations(rebuilt)
-    if not implementations or implementations.keys() != registry.keys():
-        raise ValueError("Explore implementations and registered figures differ")
-
-    chapters = {}
-    problems = []
-    for key, lesson in matched_items:
-        source = lesson["source"]
-        path = ROOT / source
-        if selected_files is None and not path.is_relative_to(selection):
-            continue
-        if source not in chapters:
-            text = None
-            if text_cache is not None:
-                try:
-                    cache_key = path.resolve()
-                except OSError:
-                    cache_key = path
-                text = text_cache.get(cache_key)
-            if text is None:
-                text = path.read_text(encoding="utf-8")
-                if text_cache is not None:
-                    try:
-                        cache_key = path.resolve()
-                    except OSError:
-                        cache_key = path
-                    text_cache[cache_key] = text
-            chapters[source] = text, sha1(normalized_source(text).encode())
-        text, digest = chapters[source]
-        expected = f' data-explore="{lesson["name"]}" data-explore-key="{key}"'
-        if enrollment_attributes(text, lesson["figure_id"]) != expected:
-            problems.append((source, f"{key} has a different figure enrollment"))
-        if digest != lesson["source_sha1"]:
-            problems.append((source, f"{key} needs a review of the changed chapter and artwork"))
-        if rebuilt[key] != lesson:
-            problems.append((source, f"{key} needs a review of the changed player or data bundle"))
-    problems.extend(reviewed_art_binding_problems(registry, selection))
-    return len(chapters), problems
-
-
-def reviewed_art_binding_problems(registry: dict, selection: Path) -> list[tuple[str, str]]:
-    """Check the reviewed-artwork manifest digests that stop the HTML build.
-
-    reviewed_figure_assets.lua fails the render when the owning chapter's exact
-    bytes or a figure's registry source digest differ from canonical-art/manifest.json.
-    Only a full HTML render or binder/tests/test_reviewed_figure_assets.py saw that,
-    so prose edits to the owning chapter reached commits unnoticed (2026-11-20 and
-    again in the SSOT audit, 2026-12-17). The digests are cheap to compare here.
-    """
-    manifest_path = EXT / "canonical-art" / "manifest.json"
-    if not manifest_path.exists():
-        return []
-    manifest = json.loads(manifest_path.read_text())
-    source = manifest["owning_source"]
-    path = ROOT / source
-    if not path.is_relative_to(selection):
-        return []
-    label = manifest_path.relative_to(ROOT).as_posix()
-    problems = []
-    if sha1(path.read_bytes()) != manifest["source_bytes_sha1"]:
-        problems.append((label, f"{source} changed: review the reviewed figures' blocks, then update source_bytes_sha1"))
-    for key, entry in manifest["figures"].items():
-        if registry.get(key, {}).get("source_sha1") != entry["source_sha1"]:
-            problems.append((label, f"{key} source_sha1 differs from figure-registry.json"))
-    return problems
-
-
 def compile_mechanisms(args):
     """Enroll only explicitly selected, validated authored mechanisms."""
     import sys
@@ -527,7 +376,7 @@ def compile_mechanisms(args):
             for field in ('script','stylesheet'): require((EXT/entry[field]).is_file(),f'{key}: runtime asset missing {entry[field]}')
             entry['runtime_sha1']=sha1(((EXT/entry['script']).read_bytes()+b'\x00'+(EXT/entry['stylesheet']).read_bytes()))
         registry[key]=entry
-    apply_implementations(registry, implementations)
+    apply_implementations(EXT, registry, implementations)
     outputs[EXT/'figure-registry.json'] = json.dumps(registry,indent=2,ensure_ascii=False)+'\n'
     # Reconcile implementation metadata without presenting validation as visual approval.
     for row in catalog_data['figures']:

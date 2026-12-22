@@ -230,7 +230,6 @@ class StagedPartition:
     all_paths: tuple[Path, ...]
     chapter_qmds: tuple[Path, ...]
     raw_book_qmds: tuple[Path, ...]
-    vol14_qmds: tuple[Path, ...]
     vol12_qmds: tuple[Path, ...]
     notation_qmds: tuple[Path, ...]
     concept_ymls: tuple[Path, ...]
@@ -299,7 +298,6 @@ class StagedPartition:
 
         chapter_qmds: list[Path] = []
         raw_book_qmds: list[Path] = []
-        vol14_qmds: list[Path] = []
         vol12_qmds: list[Path] = []
         notation_qmds: list[Path] = []
         concept_ymls: list[Path] = []
@@ -455,7 +453,9 @@ class StagedPartition:
                 rel_repo.startswith("books/_extensions/mlsysbook-ext/figure-explore/")
                 or rel_book.startswith("_extensions/mlsysbook-ext/figure-explore/")
                 or rel_repo in (
+                    "binder/cli/core/explore_figures.py",
                     "binder/tools/scripts/compile_figure_explore.py",
+                    "binder/topics/figures/explore_bindings.py",
                     "binder/tests/test_figure_explore_compiler.py",
                 )
             ):
@@ -470,7 +470,6 @@ class StagedPartition:
                     chapter_qmds.append(path)
                 if vol in _VOLUME_SET:
                     touched_vols.add(vol)
-                    vol14_qmds.append(path)
                 if vol in _VOL12_SET:
                     vol12_qmds.append(path)
                 if rel_book.endswith("frontmatter/notation.qmd"):
@@ -503,7 +502,6 @@ class StagedPartition:
             all_paths=tuple(expanded),
             chapter_qmds=tuple(chapter_qmds),
             raw_book_qmds=tuple(raw_book_qmds),
-            vol14_qmds=tuple(vol14_qmds),
             vol12_qmds=tuple(vol12_qmds),
             notation_qmds=tuple(notation_qmds),
             concept_ymls=tuple(concept_ymls),
@@ -650,22 +648,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
         _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
 
-        # ---- figures (the rest are topic checks) ----
-        _spec(
-            "figures",
-            "explore-bindings",
-            Locality.FILE_LOCAL,
-            "vol14_qmds_target_files",
-            escalate_on="explore_runtime_changed",
-            opt_in_precommit=True,
-        ),
-        _spec(
-            "figures",
-            "print-scale",
-            Locality.FILE_LOCAL,
-            "vol14_qmds_ns_files",
-            opt_in_precommit=True,
-        ),
         # ---- checks from binder/topics ----
         *(
             _spec(
@@ -718,6 +700,14 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "raw_book_qmds",
             escalate_on="dataset_checks_changed",
         ),
+        _spec(
+            "figures",
+            "explore-bindings",
+            Locality.FILE_LOCAL,
+            escalate_on="explore_runtime_changed",
+            opt_in_precommit=True,
+        ),
+        _spec("figures", "print-scale", Locality.FILE_LOCAL, opt_in_precommit=True),
         _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
         _spec("registry", "sources", Locality.FILE_LOCAL, "raw_book_qmds"),
         _spec(
@@ -1050,29 +1040,6 @@ class PreCommitRunner:
                 self._clone_ns(ns, files=[]),
                 batch_qmds=list(partition.raw_book_qmds),
                 target_files=list(partition.raw_book_qmds),
-            )
-
-        if kind == "vol14_qmds_target_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.vol14_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=list(partition.vol14_qmds),
-            )
-
-        if kind == "vol14_qmds_ns_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.vol14_qmds:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[str(p) for p in partition.vol14_qmds]),
             )
 
         if kind == "chapters_and_datasets":

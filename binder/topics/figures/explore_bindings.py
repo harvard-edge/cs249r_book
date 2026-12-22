@@ -1,0 +1,109 @@
+"""A figure with an interactive player still matches what was reviewed.
+
+On the web, some figures have an "Explore" player. Its numbers and drawing repeat those of the
+chapter, so someone reviews the two together, and the registry records a digest of each. The
+website falls back to the plain figure if either has changed since.
+
+Bad: the chapter now says 64 GB, and the player still shows 32 GB.
+
+Good: after the edit, someone compares the player with the chapter, corrects it if needed, and
+updates the figure's ``source_sha1`` in ``figure-registry.json``.
+
+This is not part of a plain ``check figures``. The commit hook runs it on changed chapters.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Iterator, Mapping, Sequence
+
+from binder.cli.core.explore_figures import (
+    apply_implementations,
+    enrollment_attributes,
+    normalized_source,
+    sha1,
+)
+from binder.topics.check import Check, Finding, Page
+
+BOOKS = Path(__file__).resolve().parents[3] / "books"
+FOLDER = "_extensions/mlsysbook-ext/figure-explore"
+REGISTRY = f"{FOLDER}/figure-registry.json"
+REVIEWED_ART = f"{FOLDER}/canonical-art/manifest.json"
+
+
+def _finding(message: str) -> Finding:
+    return Finding(1, "explore-binding", message)
+
+
+def _stale(
+    page: Page, digest: str, key: str, entry: Mapping[str, Any], rebuilt: Mapping[str, Any]
+) -> Iterator[str]:
+    """Yield what has changed since one figure was reviewed."""
+    enrolled = f' data-explore="{entry["name"]}" data-explore-key="{key}"'
+    if enrollment_attributes(page.text, entry["figure_id"]) != enrolled:
+        yield f"{key} has a different figure enrollment"
+    if digest != entry["source_sha1"]:
+        yield f"{key} needs a review of the changed chapter and artwork"
+    if rebuilt != entry:
+        yield f"{key} needs a review of the changed player or data bundle"
+
+
+def _stale_art(pages: Mapping[Path, Page], registry: Mapping[str, Any]) -> Iterator[str]:
+    """Yield differences from the reviewed artwork. Any of them stops the HTML build."""
+    file = BOOKS / REVIEWED_ART
+    if not file.exists():
+        return
+    manifest = json.loads(file.read_text(encoding="utf-8"))
+    chapter = BOOKS.parent / manifest["owning_source"]
+    if chapter not in pages:
+        return
+    if sha1(chapter.read_bytes()) != manifest["source_bytes_sha1"]:
+        yield (
+            f"{manifest['owning_source']} changed: review the reviewed figures' blocks, "
+            "then update source_bytes_sha1"
+        )
+    for key, art in manifest["figures"].items():
+        if registry.get(key, {}).get("source_sha1") != art["source_sha1"]:
+            yield f"{key} source_sha1 differs from figure-registry.json"
+
+
+def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
+    """Report interactive figures whose chapter or player changed after their review."""
+    by_file = {page.file.resolve(): page for page in pages}
+    registry = json.loads((BOOKS / REGISTRY).read_text(encoding="utf-8"))
+    enrolled = {
+        key: by_file[BOOKS.parent / entry["source"]]
+        for key, entry in registry.items()
+        if BOOKS.parent / entry["source"] in by_file
+    }
+    if not enrolled:
+        return
+    rebuilt = dict(registry)
+    try:
+        players = apply_implementations(BOOKS / FOLDER, rebuilt)
+        if players.keys() != registry.keys():
+            raise ValueError("Explore implementations and registered figures differ")
+    except (OSError, ValueError) as exc:
+        yield Page(REGISTRY, ""), _finding(str(exc))
+        return
+    digests = {page.path: sha1(normalized_source(page.text).encode()) for page in enrolled.values()}
+    for key, page in enrolled.items():
+        try:
+            for message in _stale(page, digests[page.path], key, registry[key], rebuilt[key]):
+                yield page, _finding(message)
+        except ValueError as exc:  # the figure is gone from the chapter, or is there twice
+            yield page, _finding(str(exc))
+    for message in _stale_art(by_file, registry):
+        yield Page(REVIEWED_ART, ""), _finding(message)
+
+
+CHECK = Check(
+    group="figures",
+    name="explore-bindings",
+    report_name="explore-bindings",
+    description="Explore chapter and player bindings",
+    find_across=find_across,
+    note="check Explore enrollments and player digests before rendering",
+    default=False,
+)
