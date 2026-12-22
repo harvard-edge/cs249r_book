@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from binder.cli.checks import notation_strict, prose_integrity  # noqa: E402
+from binder.cli.checks import notation_strict  # noqa: E402
 
 BUDGET_S = 1.0  # the old patterns needed far longer at these sizes
 
@@ -27,16 +27,6 @@ def _timed(fn):
     result = fn()
     assert time.perf_counter() - start < BUDGET_S
     return result
-
-
-def test_sentence_break_scan_is_linear_in_emphasis_runs():
-    text = "." + "*" * 44 + "!"
-    assert _timed(lambda: prose_integrity.find_bad_sentence_starts(text)) == []
-
-
-def test_sentence_break_still_sees_emphasis_before_a_lowercase_start():
-    starts = [m.group(1) for m in prose_integrity._SENTENCE_BREAK.finditer("End.** next. *_x")]
-    assert starts == ["next"]
 
 
 def test_unterminated_python_literal_is_linear():

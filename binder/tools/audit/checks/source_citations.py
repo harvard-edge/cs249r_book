@@ -22,8 +22,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import audit._project_config  # noqa: F401  (puts the repository root on sys.path)
 from audit.ledger import Issue, make_issue_id
-from audit.protected_contexts import LineWalker, is_python_chunk_option
+from binder.cli.core.protected_contexts import LineWalker, is_python_chunk_option
 
 CATEGORY = "source-attribution"
 RULE = "Book style §6 / source note hygiene"

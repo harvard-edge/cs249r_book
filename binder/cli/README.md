@@ -33,7 +33,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `math --scope multiplier-style` → `binder/cli/checks/math_multiplier_style.py`
 - `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
 - `bib --scope hygiene|style` → `binder/cli/checks/bib_lint.py`
-- `spelling --scope prose|tikz` → `binder/cli/checks/spelling_prose.py`, `spelling_tikz.py`
+- `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
 - `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check

@@ -50,20 +50,15 @@ binder/tools/audit/
 ├── README.md                      — this file
 ├── __init__.py
 ├── _project_config.py             — bridge to binder/cli/core/project_config.py
-├── protected_contexts.py          — LineWalker + inline span detection
 ├── ledger.py                      — Issue + Ledger JSON model
 ├── scan.py                        — scanner CLI
 ├── accept_list.py                 — persistent false-positive accept-list
+├── topic_checks.py                — runs checks from `binder/topics/` as scan categories
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
 ├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 └── checks/                        — editorial, notation, and citation check modules
-    ├── compound_prefix.py         — pre-/non- close-up (strict 6-term list)
-    ├── concept_term_capitalization.py — §10.3 concept-term capitalization
-    ├── abbreviation_first_use.py  — §10.6 first-use abbreviation expansion
-    ├── latin_running_text.py      — Latin abbreviations in running text
     ├── alt_text_style.py          — figure alt-text editorial conventions
     ├── notation_consistency.py    — canonical notation consistency
-    ├── index_placement.py         — runs `binder/topics/index/forbidden_contexts.py`
     └── source_citations.py        — source citation patterns
 ```
 
@@ -117,26 +112,18 @@ Checks registered in `scan.py` (duplicate checks that moved natively into
 
 | Category | Module | Notes |
 |---|---|---|
-| `compound-prefix-closeup` | `compound_prefix.py` | Strict 6-term list, no extrapolation (§10.8) |
-| `concept-term-capitalization` | `concept_term_capitalization.py` | Concept-term capitalization (§10.3) |
-| `abbreviation-first-use` | `abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
-| `latin-running-text` | `latin_running_text.py` | Latin abbreviations in running prose |
+| `compound-prefix-closeup` | `topics/prose/compound_prefix.py` | Strict 6-term list, no extrapolation (§10.8) |
+| `concept-term-capitalization` | `topics/prose/concept_caps.py` | Concept-term capitalization (§10.3) |
+| `abbreviation-first-use` | `topics/prose/abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
+| `latin-running-text` | `topics/prose/latin_abbrevs.py` | Latin abbreviations in running prose |
 | `alt-text-style` | `alt_text_style.py` | Figure alt-text style |
 | `notation-consistency` | `notation_consistency.py` | Canonical notation conventions |
-| `index-placement` | `index_placement.py` | Index marker placement |
+| `index-placement` | `topics/index/forbidden_contexts.py` | Index marker placement |
 
 ---
 
 ## Self-tests and unit tests
 
 Reproduce a scan with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
-Check modules with built-in `__main__` self-tests (`concept_term_capitalization.py`,
-`abbreviation_first_use.py`) can be run directly:
-
-```bash
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/concept_term_capitalization.py
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/abbreviation_first_use.py
-```
-
-`protected_contexts.py`, `compound_prefix.py`, and the remaining audit modules
-are tested through the pytest suite under [`binder/tests/`](../../tests/README.md).
+The checks are tested through the pytest suite under
+[`binder/tests/`](../../tests/README.md).

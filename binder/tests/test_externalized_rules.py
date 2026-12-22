@@ -10,12 +10,6 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from binder.cli.checks import (
-    mitpress_terms,
-    prose_integrity,
-    spelling_prose,
-    spelling_tikz,
-)
 from binder.cli.commands import headings
 from binder.cli.commands._precommit_runner import SCOPE_SPECS, StagedPartition
 from binder.cli.commands.validate import ValidateCommand
@@ -25,6 +19,7 @@ from binder.cli.core.project_config import (
     default_repo_root,
     resolve_rule_path,
 )
+from binder.cli.core.rule_files import rule_data, rule_terms
 from binder.topics.index import anti_patterns
 
 REPO_ROOT = default_repo_root()
@@ -111,76 +106,33 @@ def test_headings_loads_external_yaml_and_falls_back_empty_without_inline_book_d
     assert "PyTorch" in inherited[0]
 
 
-def test_spelling_prose_loads_external_allowlist_and_falls_back_empty(tmp_path: Path) -> None:
-    spelling_prose.clear_allowlist_cache()
-    terms = spelling_prose.load_ignore_terms(REPO_ROOT)
-    assert len(terms) == 197
-    for expected in ("vijay", "janapa", "reddi", "covermlsystems", "plantvillage", "farmbeats"):
-        assert expected in terms
-
-    assert spelling_prose.load_ignore_terms(tmp_path, allow_repo_fallback=False) == frozenset()
-
-    custom = tmp_path / DEFAULT_RULES_DIR / "spelling_prose_allowlist.txt"
-    custom.parent.mkdir(parents=True)
-    custom.write_text("# custom\nFooBarTerm  # inline comment\n", encoding="utf-8")
-    assert spelling_prose.load_ignore_terms(tmp_path, allow_repo_fallback=False) == frozenset(
-        {"foobarterm"}
-    )
-    spelling_prose.clear_allowlist_cache()
+@pytest.mark.parametrize(
+    "filename, count, examples",
+    [
+        ("spelling_prose_allowlist.txt", 197, {"vijay", "covermlsystems", "farmbeats"}),
+        ("spelling_tikz_allowlist.txt", 83, {"scalefac", "tikzset", "yshift"}),
+    ],
+)
+def test_spelling_allowlists(filename: str, count: int, examples: set[str]) -> None:
+    terms = rule_terms(filename)
+    assert len(terms) == count and examples <= terms
 
 
-def test_spelling_tikz_loads_external_allowlist_and_falls_back_empty(tmp_path: Path) -> None:
-    spelling_tikz.clear_allowlist_cache()
-    terms = spelling_tikz.load_ignore_terms(REPO_ROOT)
-    assert len(terms) == 83
-    for expected in ("scalefac", "tikzset", "mycylinder", "weightgradient", "yshift"):
-        assert expected in terms
-
-    assert spelling_tikz.load_ignore_terms(tmp_path, allow_repo_fallback=False) == frozenset()
-
-    custom = tmp_path / DEFAULT_RULES_DIR / "spelling_tikz_allowlist.txt"
-    custom.parent.mkdir(parents=True)
-    custom.write_text("# custom tikz\nMyCustomNode\n", encoding="utf-8")
-    assert spelling_tikz.load_ignore_terms(tmp_path, allow_repo_fallback=False) == frozenset(
-        {"mycustomnode"}
-    )
-    spelling_tikz.clear_allowlist_cache()
+def test_mitpress_terms() -> None:
+    rules = rule_data("mitpress_terms.yaml")
+    assert len(rules["spelling_terms"]) == 13
+    assert rules["case_terms"] == ["PyTorch", "TensorFlow", "NumPy", "TinyML", "MLflow", "MATLAB"]
+    assert len(rules["exempt_patterns"]) == 1
 
 
-def test_mitpress_terms_loads_external_yaml_and_preserves_behavior(tmp_path: Path) -> None:
-    assert len(mitpress_terms.SPELLING_TERMS) == 13
-    assert mitpress_terms.CASE_TERMS == ["PyTorch", "TensorFlow", "NumPy", "TinyML", "MLflow", "MATLAB"]
-    assert len(mitpress_terms._EXEMPT_PATTERNS) == 1
-
-    # End-to-end behavior check (spelling, case, HIPAA exemption)
-    hits = mitpress_terms.find_in_text("This tradeoff uses pytorch on a data set.")
-    assert [(h.match, h.replacement) for h in hits] == [
-        ("tradeoff", "trade-off"),
-        ("pytorch", "PyTorch"),
-        ("data set", "dataset"),
-    ]
-    assert mitpress_terms.find_in_text("HIPAA defines a limited data set.") == []
-
-    # Empty fallback when missing and repo fallback disabled
-    assert mitpress_terms.load_rules(tmp_path, allow_repo_fallback=False) == ([], [], [], [])
-
-
-def test_index_and_prose_checks_share_index_allowlist_yaml(tmp_path: Path) -> None:
+def test_index_and_prose_checks_share_index_allowlist_yaml() -> None:
     assert len(anti_patterns.allowed("index_generic_bare")) == 15
     assert len(anti_patterns.allowed("index_lowercase_ok")) == 26
     assert anti_patterns.allowed("index_parenthetical_ok") == {"Precision (Metric)"}
-    assert len(prose_integrity._LOWERCASE_OK) == 30
 
-    assert "vllm" in prose_integrity._LOWERCASE_OK
-    assert "bfloat16" in prose_integrity._LOWERCASE_OK
-
-    # Sentence-start check uses externalized allowlist
-    assert prose_integrity.find_bad_sentence_starts("Done. bfloat16 reduces memory.") == []
-    bad = prose_integrity.find_bad_sentence_starts("Done. lowercase starts fail.")
-    assert len(bad) == 1 and bad[0].detail == "lowercase"
-
-    # Empty fallback when rule file absent and repo fallback disabled
-    assert prose_integrity.load_lowercase_ok(tmp_path, allow_repo_fallback=False) == set()
+    lowercase_ok = rule_data("index_allowlist.yaml")["prose_lowercase_ok"]
+    assert len(lowercase_ok) == 30
+    assert {"vllm", "bfloat16"} <= set(lowercase_ok)
 
 
 def test_bib_terms_loaded_from_external_yaml_and_used_in_key_content(tmp_path: Path) -> None:

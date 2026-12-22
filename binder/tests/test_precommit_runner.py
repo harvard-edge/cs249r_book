@@ -603,7 +603,7 @@ def test_taxonomy_vocabulary_dir_has_zero_modifications() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_fault_injection_prose_contractions_and_abbreviation_vol12_parity(
+def test_fault_injection_prose_contractions_and_abbreviations(
     tmp_path: Path, capsys
 ) -> None:
     books = tmp_path / "books"
@@ -625,12 +625,12 @@ def test_fault_injection_prose_contractions_and_abbreviation_vol12_parity(
         for i in by_name["abbreviation-first-use"]["issues"]
     )
 
-    # Bare ETL in vol4 must preserve scope="both" parity (files_checked == 0)
+    # The abbreviation check covers every volume
     vol4_ch.write_text("# Case Study\n\nBare ETL appears here.\n", encoding="utf-8")
     _, summary4 = _run_precommit_json(tmp_path, capsys, "--group", "prose", str(vol4_ch))
     by_name4 = _run_by_name(summary4)
-    assert by_name4["abbreviation-first-use"]["files_checked"] == 0
-    assert by_name4["abbreviation-first-use"]["issues"] == []
+    assert by_name4["abbreviation-first-use"]["files_checked"] == 1
+    assert len(by_name4["abbreviation-first-use"]["issues"]) == 1
 
 
 def test_fault_injection_refs_math_code_figures(tmp_path: Path, capsys) -> None:

@@ -107,9 +107,7 @@ def test_the_rest_of_the_volume_resolves_a_page():
     assert not list(CHECK_BY_NAME["xref-resolves"].find_in_volume([page], [page, other]))
 
 
-def test_the_allowlist_is_read_from_the_book(tmp_path, monkeypatch):
+def test_the_allowlist_is_read_from_the_book(monkeypatch):
     assert "vLLM" in anti_patterns.allowed("index_lowercase_ok")
-    monkeypatch.setattr(anti_patterns, "resolve_rule_path", lambda root, name: tmp_path / name)
-    anti_patterns.allowed.cache_clear()
+    monkeypatch.setattr(anti_patterns, "rule_data", lambda name: {})
     assert anti_patterns.allowed("index_lowercase_ok") == frozenset()
-    anti_patterns.allowed.cache_clear()

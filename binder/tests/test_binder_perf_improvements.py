@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "binder" / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "binder" / "tools"))
 
-from audit.checks import abbreviation_first_use as afu
 from binder.cli.checks import (
     bib_lint,
     code_exec,
@@ -27,55 +26,6 @@ from binder.cli.checks import (
 from binder.tools.scripts.content import format_python_in_qmd as fpiq
 from taxonomy.src import field_graph
 from taxonomy.src.common import ConceptGraphError
-
-
-# ---------------------------------------------------------------------------
-# 1. abbreviation_first_use fast-path parity & prefilter behavior
-# ---------------------------------------------------------------------------
-
-
-def _issue_keys(issues) -> set[str]:
-    kind = {afu.CATEGORY: "under", afu.CATEGORY_OVER: "over"}
-    return {f"{kind[i.category]}:{i.reason.split(chr(39))[1]}" for i in issues}
-
-
-def test_abbreviation_first_use_fast_path_parity(monkeypatch) -> None:
-    doc = (
-        "Plain prose line with no known abbreviations at all.\n"
-        "Another plain sentence about hardware and software.\n"
-        "Bare ETL appears before any expansion.\n"
-        "A directed acyclic graph\\index{Directed Acyclic Graph} (DAG) is built.\n"
-        "Later the DAG is scheduled cleanly.\n"
-        "Then a directed acyclic graph (DAG) repeats in body prose.\n"
-        "Reverse intro RBAC (role-based access control) covers RBAC below.\n"
-        "Hyphenated DP-SGD uses clipped gradients.\n"
-        "Samples are independent and identically distributed (i.i.d.) here.\n"
-        "Using i.i.d. batches preserves the estimator.\n"
-    )
-
-    span_calls: list[str] = []
-    orig_spans = afu.inline_protected_spans
-
-    def counting_spans(line: str):
-        span_calls.append(line)
-        return orig_spans(line)
-
-    monkeypatch.setattr(afu, "inline_protected_spans", counting_spans)
-    issues, _ = afu.check(Path("vol1/01_test/01_test.qmd"), doc, "test", 0)
-
-    assert _issue_keys(issues) == {"under:ETL", "over:DAG"}
-    # Plain prose lines with no abbreviations never invoke inline_protected_spans.
-    assert not any("no known abbreviations" in line for line in span_calls)
-    assert not any("Another plain sentence" in line for line in span_calls)
-
-
-def test_abbreviation_first_use_reverse_intro_after_hyphen() -> None:
-    doc = (
-        "Using -RBAC (role-based access control) defines the term.\n"
-        "Subsequent RBAC checks pass.\n"
-    )
-    issues, _ = afu.check(Path("vol1/02_test/02_test.qmd"), doc, "test", 0)
-    assert issues == []
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,8 @@ from rich.panel import Panel
 from rich.table import Table
 
 from binder.cli.core.discovery import display_path
+from binder.topics.prose import spelling_dict
+from binder.topics.prose.format import fix_terms
 from binder.topics.tables.format import align_tables
 
 console = Console()
@@ -249,10 +251,6 @@ class FormatCommand:
         format_python_blocks = python_mod.format_python_blocks
 
         from binder.cli.checks.percent_tables import fix_text as fix_percent_tables
-        from binder.cli.checks.mitpress_terms import (
-            fix_text as fix_mitpress_terms,
-            should_skip_file as should_skip_mitpress,
-        )
 
         modified: List[Tuple[Path, List[str]]] = []
         for path in files:
@@ -280,8 +278,8 @@ class FormatCommand:
                 text = nxt
                 stages_changed.append("percent-tables")
 
-            if not should_skip_mitpress(path):
-                nxt = fix_mitpress_terms(text)[0]
+            if spelling_dict.CHECK.applies_to(str(path)):
+                nxt = fix_terms(text)
                 if nxt != text:
                     text = nxt
                     stages_changed.append("mitpress-terms")
@@ -321,13 +319,15 @@ class FormatCommand:
         Rewrites unambiguous spelling/hyphenation errors and proper-noun
         miscapitalizations (tradeoff → trade-off, datacenter → data center,
         WiFi → Wi-Fi, …). Shares its detection/rewrite with the
-        ``spelling-dict`` validator scope via ``cli.checks.mitpress_terms`` so
-        the fixer fixes exactly what the check flags; skips glossary files.
+        ``spelling-dict`` check, so it fixes exactly what the check flags; skips
+        glossary files.
         """
-        from binder.cli.checks.mitpress_terms import fix_text, should_skip_file
-
-        files = [p for p in self._resolve_files(file_args) if not should_skip_file(p)]
-        return self._rewrite_files("mitpress-terms", files, lambda text: fix_text(text)[0], check_only)
+        files = [
+            path
+            for path in self._resolve_files(file_args)
+            if spelling_dict.CHECK.applies_to(str(path))
+        ]
+        return self._rewrite_files("mitpress-terms", files, fix_terms, check_only)
 
     def _run_percent_tables(self, file_args: List[str], check_only: bool) -> bool:
         """Rewrite the word 'percent' to the % symbol inside pipe tables.

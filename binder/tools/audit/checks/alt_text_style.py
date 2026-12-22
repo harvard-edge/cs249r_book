@@ -17,14 +17,14 @@ Rule: MIT Press style §10.12
 This first implementation of the alt-text check focuses on the
 HIGHEST-VALUE §10.12 sub-rule: concept-term lowercasing. The term
 list is imported from
-`audit.checks.concept_term_capitalization._TERMS` — sharing the
+`binder.topics.prose.concept_caps.concept_terms()` — sharing the
 canonical §10.3 list keeps the two checks in sync.
 
 The check scans every `fig-alt="..."` attribute value in the
 source. Any capitalized concept term inside alt-text is flagged
 EXCEPT the first word of the alt-text (which is correctly
 capitalized as a sentence start) and per-term special cases
-ported from `concept_term_capitalization`:
+shared with `binder check prose --scope concept-caps`:
 
   - "Iron Law of Processor Performance" (H&P canonical reference)
   - "Bitter Lesson" when inside quotes or near "Sutton"
@@ -45,13 +45,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from audit.checks.concept_term_capitalization import (
-    _TERMS as _CONCEPT_TERMS,
-    _is_hp_reference,
-    _is_sutton_essay_title,
-)
+import audit._project_config  # noqa: F401  (puts the repository root on sys.path)
 from audit.ledger import Issue, make_issue_id
-from audit.protected_contexts import LineWalker
+from binder.cli.core.protected_contexts import LineState, LineWalker
+from binder.topics.prose.concept_caps import concept_terms, is_named_work
 
 CATEGORY = "alt-text-style"
 RULE = "MIT Press style §10.12"
@@ -106,7 +103,7 @@ def check(
             # "first word position" is the first non-whitespace char.
             first_word_pos = len(alt_content) - len(alt_content.lstrip())
 
-            for term, replacement in _CONCEPT_TERMS.items():
+            for term, replacement in concept_terms().items():
                 offset = 0
                 while True:
                     idx = alt_content.find(term, offset)
@@ -119,11 +116,8 @@ def check(
                         offset = end
                         continue
                     # Per-term special cases (use same predicates as
-                    # concept_term_capitalization for consistency).
-                    if term == "Iron Law" and _is_hp_reference(alt_content, end):
-                        offset = end
-                        continue
-                    if term == "Bitter Lesson" and _is_sutton_essay_title(alt_content):
+                    # concept-caps for consistency).
+                    if is_named_work(alt_content, term, end):
                         offset = end
                         continue
                     # Absolute column in the full source line.
@@ -206,8 +200,6 @@ def _self_test() -> int:
     (not the `LineWalker`), prints a pass/fail summary, and returns 0 when
     every case matches its expected count, 1 otherwise.
     """
-    from audit.protected_contexts import LineState
-
     state = LineState()
     pos_fail: list[str] = []
 
@@ -219,7 +211,7 @@ def _self_test() -> int:
         for alt_match in _FIG_ALT_RE.finditer(line):
             alt_content = alt_match.group(1)
             first_word_pos = len(alt_content) - len(alt_content.lstrip())
-            for term in _CONCEPT_TERMS:
+            for term in concept_terms():
                 offset = 0
                 while True:
                     idx = alt_content.find(term, offset)
@@ -229,10 +221,7 @@ def _self_test() -> int:
                     if idx == first_word_pos:
                         offset = end
                         continue
-                    if term == "Iron Law" and _is_hp_reference(alt_content, end):
-                        offset = end
-                        continue
-                    if term == "Bitter Lesson" and _is_sutton_essay_title(alt_content):
+                    if is_named_work(alt_content, term, end):
                         offset = end
                         continue
                     hits += 1

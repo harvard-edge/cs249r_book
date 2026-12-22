@@ -35,27 +35,27 @@ from audit.accept_list import (
     format_stale_warnings,
     load_accept_list,
 )
+from audit.topic_checks import TOPIC_CATEGORIES
 
 # ── Check registry ──────────────────────────────────────────────────────────
 
-# All check modules. Order matters only for report readability; the scanner
-# is otherwise commutative. Each entry is (module_name, category_name).
+# The checks written as audit modules. Those from binder/topics are in
+# topic_checks.py. Each entry is (module_name, category_name).
 # The category name is used for the ledger category field, --categories
 # filter, and the fix-script routing.
 CHECK_REGISTRY: list[tuple[str, str]] = [
-    ("audit.checks.compound_prefix", "compound-prefix-closeup"),
-    ("audit.checks.concept_term_capitalization", "concept-term-capitalization"),
-    ("audit.checks.abbreviation_first_use", "abbreviation-first-use"),
-    ("audit.checks.latin_running_text", "latin-running-text"),
     ("audit.checks.alt_text_style", "alt-text-style"),
     ("audit.checks.notation_consistency", "notation-consistency"),
-    ("audit.checks.index_placement", "index-placement"),
 ]
 
 
 def load_checks(categories: list[str] | None = None):
-    """Load the registered check modules. Filter by category if requested."""
-    loaded = []
+    """Load the registered checks. Filter by category if requested."""
+    loaded = [
+        (category, check)
+        for category, check in TOPIC_CATEGORIES.items()
+        if not categories or category in categories
+    ]
     for module_name, category in CHECK_REGISTRY:
         if categories and category not in categories:
             continue

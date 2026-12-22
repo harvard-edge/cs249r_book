@@ -18,8 +18,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import audit._project_config  # noqa: F401  (puts the repository root on sys.path)
 from audit.ledger import Issue, STATUS_DEFERRED, make_issue_id
-from audit.protected_contexts import LineWalker
+from binder.cli.core.protected_contexts import LineWalker
 
 CATEGORY = "notation-consistency"
 RULE = "Notations chapter (vol1/vol2) — symbol collision conventions"

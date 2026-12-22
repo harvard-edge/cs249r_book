@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from functools import cached_property
@@ -54,6 +55,7 @@ class Check:
     older violations. ``rule_file`` names the configuration file the check reads,
     usually in ``books/config/binder/rules``; when that file changes, the commit
     hook rechecks every page. ``suffix`` is the type of file the check reads.
+    ``needs`` names a program the check runs; without it, the check fails and says so.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
 
@@ -71,6 +73,7 @@ class Check:
     baseline: str = ""
     rule_file: str = ""
     suffix: str = ".qmd"
+    needs: str = ""
     default: bool = True
 
     def __post_init__(self) -> None:
@@ -97,11 +100,16 @@ def run_check(
     """Run ``check`` over ``files`` and return its result."""
     started = time.time()
     files = [file for file in files if check.applies_to(display_path(file))]
+    missing = bool(check.needs) and shutil.which(check.needs) is None
+    if missing:
+        files = []
 
     def load(some: Iterable[Path]) -> list[Page]:
         return [Page(display_path(file), read_text(file)) for file in some]
 
-    if check.find is not None:
+    if missing:
+        issues = [_issue("(environment)", _not_installed(check.needs))]
+    elif check.find is not None:
         issues = [
             issue
             for file in files
@@ -167,6 +175,16 @@ def _issue(path: str, found: Finding) -> ValidationIssue:
         severity=found.severity,
         context=found.context,
         suggestion=found.suggestion,
+    )
+
+
+def _not_installed(program: str) -> Finding:
+    """Describe a check that could not run because it needs a program."""
+    return Finding(
+        line=0,
+        code=f"{program}_missing",
+        message=f"{program} is not available, so this scope could not run.",
+        suggestion=f"Install {program}, then rerun.",
     )
 
 

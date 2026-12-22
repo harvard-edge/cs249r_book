@@ -9,6 +9,7 @@ topics/
 ├── footnotes/
 ├── index/
 ├── markup/
+├── prose/
 └── tables/
     ├── README.md            what the topic covers
     ├── caption_position.py  one check per file
@@ -43,4 +44,4 @@ topics/
 pytest binder/tests/topics
 ```
 
-`footnotes/`, `index/`, `markup/`, and `tables/` have moved here so far. The other checks are still in `binder/cli/checks/`.
+`footnotes/`, `index/`, `markup/`, `prose/`, and `tables/` have moved here so far. The other checks are still in `binder/cli/checks/`.

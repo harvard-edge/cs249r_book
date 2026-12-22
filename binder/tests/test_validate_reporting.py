@@ -13,12 +13,12 @@ def _command(book_dir: Path) -> ValidateCommand:
     )
 
 
-def test_audit_check_scans_a_single_file_path(tmp_path):
+def test_a_check_scans_a_single_file_path(tmp_path):
     # --path <file> used to reach rglob() on a file, scan nothing, and pass.
     qmd = tmp_path / "chapter.qmd"
     qmd.write_text("Models are pre-trained on large corpora.\n", encoding="utf-8")
 
-    result = _command(tmp_path)._run_mitpress_compound_prefix(qmd)
+    result = _command(tmp_path)._run_group("prose", "compound-prefix", qmd, SimpleNamespace(all_scopes=False))[0]
 
     assert result.files_checked == 1
     assert [issue.line for issue in result.issues] == [1]

@@ -250,7 +250,6 @@ def test_discovery_and_checks_ignore_generated_build_trees(tmp_path: Path):
     from binder.cli.checks import (
         lego_cell_architecture,
         math_multiplier_style,
-        mitpress_terms,
         percent_tables,
     )
     from binder.cli.core.discovery import ChapterDiscovery, qmd_files_under
@@ -264,7 +263,6 @@ def test_discovery_and_checks_ignore_generated_build_trees(tmp_path: Path):
     stale.parent.mkdir(parents=True)
     stale.write_text(
         "# Stale\n\n"
-        "A tradeoff in wifi.\n\n"
         "| Col |\n|-----|\n| 10 percent |\n",
         encoding="utf-8",
     )
@@ -277,4 +275,3 @@ def test_discovery_and_checks_ignore_generated_build_trees(tmp_path: Path):
     assert lego_cell_architecture.qmd_files([books]) == [valid]
     assert math_multiplier_style._qmd_files([books]) == [valid]
     assert percent_tables.iter_target_files([books]) == [valid]
-    assert mitpress_terms.audit([books]) == []

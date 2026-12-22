@@ -10,12 +10,9 @@ to three examples. The exceptions are in ``rules/index_allowlist.yaml``.
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from typing import Callable, Iterable, Iterator, Sequence
 
-import yaml
-
-from binder.cli.core.project_config import default_repo_root, resolve_rule_path
+from binder.cli.core.rule_files import rule_data
 from binder.topics.check import Check, Finding, Page
 from binder.topics.index.markdown import UNINDEXED_PAGES, headword, tags
 
@@ -37,14 +34,9 @@ _KEY_RULES: tuple[tuple[str, str, Callable[[str], object]], ...] = (
 )
 
 
-@lru_cache(maxsize=None)
 def allowed(section: str) -> frozenset[str]:
     """Return one list from the allowlist file, or nothing when there is no file."""
-    path = resolve_rule_path(default_repo_root(), ALLOWLIST_FILE)
-    if not path.is_file():
-        return frozenset()
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return frozenset(str(term) for term in data.get(section) or [])
+    return frozenset(str(term) for term in rule_data(ALLOWLIST_FILE).get(section) or [])
 
 
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:

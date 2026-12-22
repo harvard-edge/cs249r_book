@@ -674,10 +674,15 @@ def _spec(
 
 # The StagedPartition flag that is set when a configuration file changes.
 _RULE_FILE_FLAGS = {
+    "abbreviations.yaml": "abbreviations_rule_changed",
+    "concept_terms.yaml": "concept_terms_rule_changed",
     "custom-numbered-blocks.yml": "custom_numbered_blocks_changed",
     "footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed",
     "heading_rules.yaml": "heading_rules_changed",
     "index_allowlist.yaml": "index_allowlist_changed",
+    "mitpress_terms.yaml": "mitpress_terms_rule_changed",
+    "spelling_prose_allowlist.txt": "spelling_prose_allowlist_changed",
+    "spelling_tikz_allowlist.txt": "spelling_tikz_allowlist_changed",
 }
 
 
@@ -884,55 +889,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="lego_units_baseline_changed",
         ),
         _spec("code", "python-dollar-collision", Locality.FILE_LOCAL, "chapter_qmds"),
-
-        # ---- prose (16 scopes) ----
-        _spec(
-            "prose",
-            "sentence-start",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="index_allowlist_changed",
-        ),
-        _spec("prose", "manual-et-al", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "underscore-italics", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "standalone-prose", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "contractions", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "prose",
-            "spelling-dict",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="mitpress_terms_rule_changed",
-        ),
-        _spec("prose", "duplicate-words", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "coined-nouns", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "unblended-prose", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "above-below", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "self-referential-xref", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "acknowledgements", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("prose", "compound-prefix", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "prose",
-            "concept-caps",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="concept_terms_rule_changed",
-        ),
-        _spec(
-            "prose",
-            "abbreviation-first-use",
-            Locality.FILE_LOCAL,
-            "vol12_qmds_target_files",
-            escalate_on=("accepted_fps_changed", "abbreviations_rule_changed"),
-            notes="Filtered to vol1/vol2 for exact parity with audit.scan scope='both'",
-        ),
-        _spec("prose", "latin-abbrevs", Locality.FILE_LOCAL, "chapter_qmds"),
-
-        # ---- punctuation (4 scopes) ----
-        _spec("punctuation", "vs-period", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("punctuation", "eg-ie-comma", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("punctuation", "hyphen-range", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("punctuation", "quotes", Locality.FILE_LOCAL, "chapter_qmds"),
 
         # ---- numbers (8 scopes) ----
         _spec(
