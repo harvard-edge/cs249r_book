@@ -606,7 +606,6 @@ The `binder/tools/scripts/` directory contains supporting automation:
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
 - **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
 - **`structure/`** - Volume bibliography and structure generators (`build_volume_bib.py`, `gen_structure.py`)
-- **`utilities/`** - Pipe-table alignment utility (`prettify_pipe_tables.py`)
 
 CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).
 See [binder/tools/scripts/README.md](../tools/scripts/README.md) or run `./binder/binder --help` to see all available commands.

@@ -23,10 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from binder.cli.commands.validate import (  # noqa: E402
-    CAPTIONS_BASELINE_PATH,
-    ValidateCommand,
-)
+from binder.cli.commands.validate import ValidateCommand  # noqa: E402
+from binder.cli.core.captions import CAPTIONS_BASELINE_PATH  # noqa: E402
 
 
 class _Config:
@@ -58,16 +56,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
 
     vc = ValidateCommand(config_manager=_Config(), chapter_discovery=None)
-    vc._load_captions_baseline = lambda: {}
+    vc.use_captions_baseline = False
     root = _Config.book_dir
 
     counts = {}
-    for code, method in [
-        ("table_caption_required", vc._run_table_caption_required),
-        ("figure_label_required", vc._run_figure_label_required),
-        ("listing_caption_required", vc._run_listing_caption_required),
+    for code, group, scope in [
+        ("table_caption_required", "tables", "caption-required"),
+        ("figure_label_required", "figures", "label-required"),
+        ("listing_caption_required", "listings", "caption-required"),
     ]:
-        result = method(root)
+        [result] = vc._run_group(group, scope, root, argparse.Namespace())
         per_file = Counter(issue.file for issue in result.issues)
         counts[code] = dict(sorted(per_file.items()))
         print(

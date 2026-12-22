@@ -34,7 +34,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
 - `bib --scope hygiene|style` → `binder/cli/checks/bib_lint.py`
 - `spelling --scope prose|tikz` → `binder/cli/checks/spelling_prose.py`, `spelling_tikz.py`
-- `tables --scope grid-tables|content` → `binder/cli/checks/grid_tables.py`, `table_content.py`
+- `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check
 - `images --scope formats|external` → `binder/cli/checks/image_formats.py`, `external_images.py`
 - `epub|index|pdf|registry|references` → `binder/cli/checks/{_epub_checks,_index_checks,_pdf_checks,_registry_checks,reference_check}.py`
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`
@@ -51,7 +51,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
    - explicitly documented audit, generation, or release scripts (`binder/tools/audit/`, `binder/tools/scripts/`);
    - temporary migration shims with a documented removal path (ratcheted by `binder/tests/test_monorepo_boundaries.py`).
    Quarto pre/post-render hooks live under `books/shared/`, and cross-repository or shared-site tools live under `shared/scripts/` or `scripts/`.
-4. New checks start in `binder/cli/checks/` unless they are tiny enough to keep as an inline `_run_*` method in `binder/cli/commands/validate.py`.
+4. New checks go in their subject's folder under [`binder/topics/`](../topics/README.md) if it exists. Otherwise they start in `binder/cli/checks/` unless they are tiny enough to keep as an inline `_run_*` method in `binder/cli/commands/validate.py`.
 
 ## Layout Implementation Contract
 

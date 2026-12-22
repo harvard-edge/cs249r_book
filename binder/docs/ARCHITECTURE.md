@@ -111,6 +111,8 @@ Pass `--json` for structured machine-readable output (suitable for CI and automa
 
 ## Adding a New Check Scope
 
+Checks are moving into [`binder/topics/`](../topics/README.md), one folder per subject. If the subject already has a folder there, follow that README; it needs no edit to `validate.py` or `_precommit_runner.py`. Otherwise use the steps below.
+
 Follow this workflow so implementation, catalog metadata, CLI help, and tests stay synchronized:
 
 1. **Create a focused check module** under `binder/cli/checks/<name>.py`. Document every emitted error code with bad and good source examples in the module docstring. Keep pure parsing/validation logic decoupled from console printing so unit tests can import it directly.

@@ -74,6 +74,8 @@ from binder.cli.core.validation_types import (
     _inline_python_math_spans as _inline_python_math_spans,
     _is_escaped as _is_escaped,
 )
+from binder.topics.check import Check, run_check
+from binder.topics.registry import checks_in_group
 
 console = Console()
 
@@ -157,15 +159,6 @@ LABEL_REF_PATTERN = re.compile(r"@((?:[Ff]ig|[Tt]bl|[Ss]ec|[Ee]q|[Ll]st|[Aa]lgo|
 # references resolve (see _run_unreferenced_labels). Accepts alg-/algo-.
 PSEUDOCODE_LABEL_PATTERN = re.compile(r"#\|\s*label:\s*(algo?-[\w-]+)")
 
-# Captionless float baseline: per-file counts of pre-existing violations
-# grandfathered when the caption-required / label-required scopes landed.
-# A commit that increases any per-file count fails the check; a commit that
-# *decreases* a count is fine (debt going down). Regenerate with:
-#   ./binder/binder check tables --scope caption-required --update-baseline
-CAPTIONS_BASELINE_PATH = resolve_baseline_path(
-    default_repo_root(), "captions_baseline.json"
-)
-
 # Existing bibliography citations inside scaffolding blocks. New citations in
 # Purpose, learning objectives, or takeaways fail `refs.scaffold-citations`.
 SCAFFOLD_CITATION_BASELINE_PATH = resolve_baseline_path(
@@ -191,9 +184,18 @@ class Scope:
     """
 
     name: str
-    runner: str
+    runner: str = ""
     default: bool = True
     note: str = ""
+    check: Optional[Check] = None  # set instead of ``runner`` for checks in binder/topics
+
+
+def _topic_scopes(group: str) -> List[Scope]:
+    """Return a scope for each check that ``binder/topics`` files under *group*."""
+    return [
+        Scope(check.name, default=check.default, note=check.note, check=check)
+        for check in checks_in_group(group)
+    ]
 
 
 class ValidateCommand:
@@ -668,33 +670,8 @@ class ValidateCommand:
             Scope("rendered-python-leak", "_run_rendered_python_leak",
                   note="literal {python} leaked into rendered HTML", default=False),
         ],
-        "tables": [
-            Scope("grid-tables", "_run_grid_tables",
-                  note="prefer pipe tables"),
-            Scope("content", "_run_table_content",
-                  note="bare pipes, fracs, HTML entities"),
-            Scope("caption-required", "_run_table_caption_required",
-                  note="body-prose pipe tables need : caption {#tbl-X}"),
-            Scope("caption-position", "_run_table_caption_position",
-                  note="pipe-table captions belong below the table"),
-            Scope("caption-orphan", "_run_table_caption_orphan",
-                  note="caption between two `:::` closes breaks EPUB"),
-            Scope("caption-detached", "_run_table_caption_detached",
-                  note="prose between pipe table and its `: caption {#tbl-}` breaks xref"),
-            # Added 2026-08-17. auto-tblwidth.md and layout.md both require the
-            # width vector to sum to 100. Restoring a copyeditor's PR wholesale
-            # reintroduced four vectors summing to 110, which had previously been
-            # normalized; nothing caught it because nothing was looking.
-            Scope("colwidths-sum", "_run_table_colwidths_sum",
-                  note="tbl-colwidths vectors must sum to 100"),
-        ],
-        "listings": [
-            # Listings in this book always use ::: {#lst-X lst-cap="..."} divs.
-            # caption-required enforces that any #lst- label carries an
-            # lst-cap (matching the figure/table caption-head convention).
-            Scope("caption-required", "_run_listing_caption_required",
-                  note="any #lst- listing must carry lst-cap=..."),
-        ],
+        "tables": _topic_scopes("tables"),
+        "listings": _topic_scopes("listings"),
         "index": [
             Scope("placement", "_run_indexes",
                   note='\\index{} not inline with headings/callouts'),
@@ -1176,10 +1153,18 @@ class ValidateCommand:
                 # Default group invocation skips scopes flagged default=False.
                 # Run them via `--scope <name>` or `--all-scopes`.
                 continue
-            method = getattr(self, method_name)
+            method = getattr(self, method_name) if method_name else None
             first_new = len(results)
             # Some runners need extra kwargs
-            if method_name == "_run_refs":
+            if scope_obj.check is not None:
+                results.append(run_check(
+                    scope_obj.check,
+                    self._qmd_files(root),
+                    read_text=self._read_text,
+                    display_path=self._relative_file,
+                    use_baseline=self.use_captions_baseline,
+                ))
+            elif method_name == "_run_refs":
                 checks_code = ns.citations_in_code or (not ns.citations_in_code and not ns.citations_in_raw)
                 checks_raw = ns.citations_in_raw or (not ns.citations_in_code and not ns.citations_in_raw)
                 results.append(method(root, citations_in_code=checks_code, citations_in_raw=checks_raw))
@@ -2014,496 +1999,8 @@ class ValidateCommand:
         """figures --scope captions: flag figures missing a caption or alt text."""
         return _import_check_module("figures_checks").run_figures(self, root)
 
-    # ------------------------------------------------------------------
-    # Captionless floats: pipe tables, markdown-image figures, and #lst-
-    # listings that lack the required caption/label/lst-cap. Baseline
-    # at books/config/binder/baselines/captions_baseline.json grandfathers
-    # pre-existing violations; new ones block the commit.
-    # ------------------------------------------------------------------
-
-    # "/_shared/" holds front-matter partials included by more than one volume
-    # (the notation body, the AI-use statement). They are front matter wherever
-    # they are included from, so they inherit the same exemption.
-    _CAPTIONS_SKIP_PATH_PARTS = ("/frontmatter/", "/backmatter/", "/_shared/")
-    _CAPTIONS_CALLOUT_OPEN_RE = re.compile(r"^:::+\s*\{[^}]*\.callout-")
-    _CAPTIONS_DIV_OPEN_RE = re.compile(r"^:::+\s*\{")
-    _CAPTIONS_DIV_CLOSE_RE = re.compile(r"^:::\s*$")
-    _PIPE_ROW_RE = re.compile(r"^\s*\|.+\|\s*$")
-    _PIPE_SEP_RE = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
-    _TBL_CAP_ANY_RE = re.compile(r"^\s*:\s+\S", re.M)
-    _TBL_CAP_LABELED_RE = re.compile(r"^\s*:\s+.+\{#tbl-[\w-]+", re.M)
-    _MD_IMAGE_ANY_RE = re.compile(r"!\[[^\]]*\]\s*\([^)]+\)")
-    _MD_IMAGE_WITH_LABEL_RE = re.compile(r"!\[[^\]]*\]\s*\([^)]+\)\s*\{[^}]*#fig-")
-    _LST_DIV_OPEN_RE = re.compile(r"^:::+\s*\{[^}]*#(lst-[\w-]+)")
-    _LST_CAP_ATTR_RE = re.compile(r'lst-cap\s*=\s*"')
-
-    def _captions_skip_file(self, file: Path) -> bool:
-        """True for front matter, back matter, and shared partials exempt from caption checks."""
-        rel = str(file).replace("\\", "/")
-        return any(p in rel for p in self._CAPTIONS_SKIP_PATH_PARTS)
-
-    def _load_captions_baseline(self) -> Dict[str, Dict[str, int]]:
-        """Load per-file violation counts. Missing file → empty (no grandfather)."""
-        try:
-            data = json.loads(CAPTIONS_BASELINE_PATH.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        except json.JSONDecodeError:
-            return {}
-        return data.get("counts", {})
-
-    def _apply_captions_baseline(
-        self,
-        issues: List[ValidationIssue],
-        code: str,
-    ) -> List[ValidationIssue]:
-        """Drop up to N issues per file where N is the baseline budget.
-
-        Same semantics as bib_lint_baseline.json: grandfathered violations
-        are filtered out entirely so the check passes; only NEW violations
-        (i.e., counts that *exceed* the per-file budget) surface as errors.
-        Shrink the baseline as the corpus debt gets cleaned up.
-        """
-        baseline = self._load_captions_baseline().get(code, {})
-        grouped: Dict[str, List[ValidationIssue]] = {}
-        for issue in issues:
-            grouped.setdefault(issue.file, []).append(issue)
-        out: List[ValidationIssue] = []
-        for file, group in grouped.items():
-            budget = baseline.get(file, 0)
-            for i, issue in enumerate(group):
-                if i < budget:
-                    continue
-                out.append(issue)
-        return out
-
-    def _captions_iter_body_lines(
-        self,
-        lines: List[str],
-    ):
-        """Yield (idx, line, in_callout) for lines outside code fences.
-
-        Tracks div nesting; flags whether the current line sits inside any
-        open ::: {.callout-*} block.
-        """
-        in_code = False
-        div_stack: List[str] = []
-        for idx, line in enumerate(lines, 1):
-            stripped = line.rstrip()
-            if stripped.startswith("```"):
-                in_code = not in_code
-                yield idx, line, ("callout" in div_stack), in_code, "code-toggle"
-                continue
-            if in_code:
-                yield idx, line, ("callout" in div_stack), in_code, "code"
-                continue
-            if self._CAPTIONS_CALLOUT_OPEN_RE.match(stripped):
-                div_stack.append("callout")
-                yield idx, line, True, False, "div-open"
-                continue
-            if self._CAPTIONS_DIV_OPEN_RE.match(stripped):
-                div_stack.append("other")
-                yield idx, line, ("callout" in div_stack), False, "div-open"
-                continue
-            if self._CAPTIONS_DIV_CLOSE_RE.match(stripped):
-                if div_stack:
-                    div_stack.pop()
-                yield idx, line, ("callout" in div_stack), False, "div-close"
-                continue
-            yield idx, line, ("callout" in div_stack), False, "prose"
-
-    def _run_table_caption_required(self, root: Path) -> ValidationRunResult:
-        """Flag pipe tables (body prose AND inside callouts) lacking `: caption {#tbl-X}`.
-
-        Per the policy codified after the 2026-05 release pass: every pipe
-        table that carries quantitative content needs a caption + ID,
-        regardless of whether it sits in body prose, inside a callout, or
-        inside a `{tbl-colwidths=...}` div. The MIT Press / H&P / CS:APP
-        convention is universal captioning.
-
-        Skips files under frontmatter/. Pre-existing violations (including
-        the ~93 captionless tables surfaced when this rule was extended)
-        are grandfathered via the captions baseline; new ones error.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        raw_issues: List[ValidationIssue] = []
-        for file in files:
-            if self._captions_skip_file(file):
-                continue
-            lines = self._read_text(file).splitlines()
-            state = list(self._captions_iter_body_lines(lines))
-            # Cache (idx-1 → in_callout, kind)
-            meta = {idx: (cal, kind) for idx, _, cal, _, kind in state}
-            i = 0
-            n = len(lines)
-            while i < n:
-                idx = i + 1
-                line = lines[i]
-                cal, kind = meta.get(idx, (False, "prose"))
-                if kind != "prose":
-                    i += 1
-                    continue
-                # NOTE: We used to skip tables inside ::: {.callout-*} divs
-                # ("the callout title acts as the contextual heading"). That
-                # exception was retired after the 2026-05 release pass — the
-                # callout title is not a citable reference, and tables that
-                # carry quantitative content need IDs in any context.
-                if (self._PIPE_ROW_RE.match(line)
-                        and i + 1 < n
-                        and self._PIPE_SEP_RE.match(lines[i + 1])):
-                    table_start = idx
-                    j = i + 2
-                    while j < n and self._PIPE_ROW_RE.match(lines[j]):
-                        j += 1
-                    # `caption-required` is intentionally permissive so it
-                    # can distinguish missing captions from misplaced ones.
-                    # `caption-position` below enforces the book convention:
-                    # pipe-table captions belong after the table body.
-                    after: List[str] = []
-                    k = j
-                    while k < n and len(after) < 5:
-                        if lines[k].strip():
-                            after.append(lines[k])
-                        k += 1
-                    before: List[str] = []
-                    k = i - 1
-                    while k >= 0 and len(before) < 3:
-                        s = lines[k].strip()
-                        if s:
-                            # Stop scanning upward once we hit something
-                            # that clearly isn't a caption (a heading, a
-                            # paragraph of prose, a fenced block).
-                            if s.startswith(("#", "```", ":::", "|")):
-                                if not s.startswith(":"):
-                                    break
-                            before.append(lines[k])
-                            if s.startswith(":") and not s.startswith("::"):
-                                break
-                        k -= 1
-                    cap_text = "\n".join(after + before)
-                    if not self._TBL_CAP_ANY_RE.search(cap_text):
-                        raw_issues.append(ValidationIssue(
-                            file=self._relative_file(file),
-                            line=table_start,
-                            code="table_missing_caption",
-                            message=(
-                                "Pipe table in body prose has no caption "
-                                "line. Add: `: **Title**: explanation. "
-                                "{#tbl-X}` after the table, then "
-                                "reference it with `@tbl-X` in prose."
-                            ),
-                            severity="error",
-                            context=line.strip()[:120],
-                        ))
-                    elif not self._TBL_CAP_LABELED_RE.search(cap_text):
-                        raw_issues.append(ValidationIssue(
-                            file=self._relative_file(file),
-                            line=table_start,
-                            code="table_caption_missing_label",
-                            message=(
-                                "Pipe table caption is missing a "
-                                "{#tbl-X} label, so the table cannot be "
-                                "cross-referenced. Add the label."
-                            ),
-                            severity="error",
-                            context=line.strip()[:120],
-                        ))
-                    i = j
-                else:
-                    i += 1
-
-        issues = self._apply_captions_baseline(raw_issues, "table_caption_required")
-        return ValidationRunResult(
-            name="table-caption-required",
-            description=(
-                "Body-prose pipe tables must carry a caption + #tbl- label "
-                "(skipping callouts, frontmatter, backmatter)"
-            ),
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _caption_is_after_pipe_table(
-        self,
-        lines: List[str],
-        caption_idx: int,
-    ) -> bool:
-        """Return True when a caption is already attached below a pipe table."""
-        j = caption_idx - 1
-        while j >= 0:
-            stripped = lines[j].strip()
-            if not stripped or stripped.startswith("\\index{"):
-                j -= 1
-                continue
-            # A caption may sit just after a closing div fence when a legacy
-            # colwidths wrapper is involved.
-            if stripped.startswith(":::"):
-                j -= 1
-                continue
-            return self._PIPE_ROW_LOOSE_RE.match(lines[j]) is not None
-        return False
-
-    def _pipe_table_start_after_caption(
-        self,
-        lines: List[str],
-        caption_idx: int,
-    ) -> Optional[int]:
-        """Return 0-indexed pipe-table header line after a top caption."""
-        j = caption_idx + 1
-        limit = min(len(lines), caption_idx + 8)
-        while j < limit:
-            stripped = lines[j].strip()
-            if not stripped:
-                j += 1
-                continue
-            # Allow a wrapper fence between a misplaced caption and table.
-            if stripped.startswith(":::"):
-                j += 1
-                continue
-            if (
-                self._PIPE_ROW_RE.match(lines[j])
-                and j + 1 < len(lines)
-                and self._PIPE_SEP_RE.match(lines[j + 1])
-            ):
-                return j
-            return None
-        return None
-
-    def _run_table_caption_position(self, root: Path) -> ValidationRunResult:
-        """Flag pipe-table captions placed before the table body.
-
-        MLSysBook convention is the Pandoc/Quarto pipe-table form:
-
-            | **Column** | **Column** |
-            |:-----------|:-----------|
-            | value      | value      |
-
-            : **Caption**: Explanation. {#tbl-id}
-
-        A caption placed above the pipe table still looks plausible in source,
-        but it is inconsistent with the corpus convention and makes later
-        table-moving/layout tooling ambiguous.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        raw_issues: List[ValidationIssue] = []
-        for file in files:
-            # Frontmatter is allowed to contain non-book scaffolding; all book
-            # body/backmatter pipe tables use the same caption placement.
-            if "/frontmatter/" in str(file).replace("\\", "/"):
-                continue
-            lines = self._read_text(file).splitlines()
-            state = list(self._captions_iter_body_lines(lines))
-            meta = {idx: kind for idx, _, _, _, kind in state}
-            for i, line in enumerate(lines):
-                idx = i + 1
-                if meta.get(idx) != "prose":
-                    continue
-                if not self._TBL_CAP_LABELED_RE.match(line):
-                    continue
-                if self._caption_is_after_pipe_table(lines, i):
-                    continue
-                table_start = self._pipe_table_start_after_caption(lines, i)
-                if table_start is None:
-                    continue
-                raw_issues.append(ValidationIssue(
-                    file=self._relative_file(file),
-                    line=idx,
-                    code="table_caption_before_pipe_table",
-                    message=(
-                        "Pipe-table caption appears before the table "
-                        f"(table header starts at line {table_start + 1}). "
-                        "Move the caption below the final table row."
-                    ),
-                    severity="error",
-                    context=line.strip()[:120],
-                    suggestion=(
-                        "Use the canonical order: pipe table first, then "
-                        "`: **Title**: explanation. {#tbl-id}`."
-                    ),
-                ))
-        return ValidationRunResult(
-            name="table-caption-position",
-            description="Pipe-table captions must appear below the table body",
-            files_checked=len(files),
-            issues=raw_issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    _CAPTION_ORPHAN_RE = re.compile(r"^\s*:\s+.*\{#tbl-[A-Za-z0-9_-]+[\s}]")
-    _CAPTION_CLOSE_FENCE_RE = re.compile(r"^\s*:{3,}\s*$")
-
-    def _run_table_caption_orphan(self, root: Path) -> ValidationRunResult:
-        """Flag `: caption {#tbl-...}` lines sandwiched between two `:::` close fences.
-
-        The pattern that broke vol1 EPUB on 2026-05-18 (commit 54ca22d7d7):
-
-            ::: {.content-visible when-format="html"}
-            ::: {tbl-colwidths="..."}
-
-            | row | row |
-
-            :::                              ← inner close
-
-            : **Caption**: ... {#tbl-foo}    ← orphan caption
-
-            :::                              ← outer close
-
-        Pandoc's EPUB writer cannot bind a caption across the inner-close
-        fence; the label never registers, `@tbl-` xrefs go unresolved, and
-        epubcheck reports ERRORs. PDF is unaffected because the PDF block
-        uses raw LaTeX `tabular`.
-
-        Safe form: move `tbl-colwidths` onto the caption attribute and drop
-        the inner nested div.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        raw_issues: List[ValidationIssue] = []
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            # One toggle for every fence: a raw TikZ/LaTeX block closes with a
-            # plain ``` like any other, so tracking it separately left the
-            # rest of the file unscanned after the first such block.
-            in_code = False
-            n = len(lines)
-            for i, line in enumerate(lines):
-                if re.match(r"^\s*(```+|~~~+)", line):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                if not self._CAPTION_ORPHAN_RE.match(line):
-                    continue
-                # Walk backward to closest non-blank.
-                prev_idx = None
-                j = i - 1
-                while j >= 0:
-                    if lines[j].strip():
-                        prev_idx = j
-                        break
-                    j -= 1
-                # Walk forward to closest non-blank.
-                next_idx = None
-                k = i + 1
-                while k < n:
-                    if lines[k].strip():
-                        next_idx = k
-                        break
-                    k += 1
-                if prev_idx is None or next_idx is None:
-                    continue
-                prev_is_close = self._CAPTION_CLOSE_FENCE_RE.match(lines[prev_idx]) is not None
-                next_is_close = self._CAPTION_CLOSE_FENCE_RE.match(lines[next_idx]) is not None
-                if prev_is_close and next_is_close:
-                    raw_issues.append(ValidationIssue(
-                        file=self._relative_file(file),
-                        line=i + 1,
-                        code="table_caption_orphan",
-                        message=(
-                            "Caption is sandwiched between two `:::` close "
-                            f"fences (prev close at line {prev_idx + 1}, "
-                            f"next close at line {next_idx + 1}). Pandoc's "
-                            "EPUB writer will orphan the caption and "
-                            "@tbl- refs will go unresolved. Move "
-                            "`tbl-colwidths` onto the caption attribute "
-                            "and drop the inner nested div."
-                        ),
-                        severity="error",
-                        context=line.strip()[:120],
-                    ))
-        return ValidationRunResult(
-            name="table-caption-orphan",
-            description=(
-                "Captions must not sit between two `:::` close fences "
-                "(EPUB build integrity)"
-            ),
-            files_checked=len(files),
-            issues=raw_issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    _TABLE_CAPTION_RE = re.compile(
-        r"^:\s+\*?\*?.*\{#tbl-[\w-]+",
-    )
-    _PIPE_ROW_LOOSE_RE = re.compile(r"^\s*\|.+\|")
-
-    def _run_table_caption_detached(self, root: Path) -> ValidationRunResult:
-        """Flag pipe tables whose `: caption {#tbl-}` is separated by prose.
-
-        Quarto only binds a pipe-table caption to the table when the
-        `: Caption {#tbl-X}` line is the first non-blank line after the
-        last data row.  Intervening prose breaks the binding and the
-        cross-reference renders as ``?@tbl-X`` in the PDF.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        raw_issues: List[ValidationIssue] = []
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            n = len(lines)
-            in_code = False
-            i = 0
-            while i < n:
-                line = lines[i]
-                if re.match(r"^\s*```", line):
-                    in_code = not in_code
-                    i += 1
-                    continue
-                if in_code:
-                    i += 1
-                    continue
-                if (self._PIPE_ROW_RE.match(line)
-                        and i + 1 < n
-                        and self._PIPE_SEP_RE.match(lines[i + 1])):
-                    j = i + 2
-                    while j < n and self._PIPE_ROW_LOOSE_RE.match(lines[j]):
-                        j += 1
-                    table_end = j - 1
-                    k = j
-                    while k < n and not lines[k].strip():
-                        k += 1
-                    if k < n and self._TABLE_CAPTION_RE.match(lines[k]):
-                        i = k + 1
-                        continue
-                    cap_k = k
-                    found = False
-                    while cap_k < n and cap_k < j + 8:
-                        if self._TABLE_CAPTION_RE.match(lines[cap_k]):
-                            found = True
-                            raw_issues.append(ValidationIssue(
-                                file=self._relative_file(file),
-                                line=cap_k + 1,
-                                code="table_caption_detached",
-                                message=(
-                                    f"Caption with #tbl- label is separated "
-                                    f"from its pipe table (table ends line "
-                                    f"{table_end + 1}) by intervening prose. "
-                                    f"Move the caption immediately after the "
-                                    f"table or merge the prose into the caption."
-                                ),
-                                severity="error",
-                                context=lines[cap_k].strip()[:120],
-                            ))
-                            break
-                        cap_k += 1
-                    # Resume after the caption, or right after the table so
-                    # fences in the lookahead window are still tracked.
-                    i = cap_k + 1 if found else j
-                else:
-                    i += 1
-        return ValidationRunResult(
-            name="table-caption-detached",
-            description=(
-                "Pipe-table captions must immediately follow the table "
-                "(no intervening prose)"
-            ),
-            files_checked=len(files),
-            issues=raw_issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
+    # The baseline generator sets this to False to count every violation.
+    use_captions_baseline = True
 
     def _run_margin_caption_required(self, root: Path) -> ValidationRunResult:
         """Every `.column-margin` figure carries a one-line italic caption."""
@@ -2512,61 +2009,6 @@ class ValidateCommand:
     def _run_figure_label_required(self, root: Path) -> ValidationRunResult:
         """Flag `![](...)` markdown image figures with no `{#fig-X}` label."""
         return _import_check_module("figures_checks").run_figure_label_required(self, root)
-
-    def _run_listing_caption_required(self, root: Path) -> ValidationRunResult:
-        """Flag `::: {#lst-X ...}` listing divs missing `lst-cap="..."`.
-
-        Listings are floating elements that must carry a caption so they
-        can be cross-referenced like figures and tables. A `#lst-` label
-        without an `lst-cap` is a malformed listing.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        raw_issues: List[ValidationIssue] = []
-        for file in files:
-            if self._captions_skip_file(file):
-                continue
-            lines = self._read_text(file).splitlines()
-            for idx, line in enumerate(lines, 1):
-                m = self._LST_DIV_OPEN_RE.search(line)
-                if not m:
-                    continue
-                # The opening div may carry attrs across continuation
-                # lines, but in practice the lst-cap=" lives on the same
-                # line. Look on the same line; widen to next 2 lines as a
-                # cheap fallback for unusual line-wrapping.
-                lookahead = line
-                if idx < len(lines):
-                    lookahead += "\n" + lines[idx]
-                if idx + 1 < len(lines):
-                    lookahead += "\n" + lines[idx + 1]
-                if self._LST_CAP_ATTR_RE.search(lookahead):
-                    continue
-                raw_issues.append(ValidationIssue(
-                    file=self._relative_file(file),
-                    line=idx,
-                    code="listing_missing_caption",
-                    message=(
-                        f"Listing {m.group(1)} has no lst-cap=\"...\" "
-                        f"attribute. Add a bold caption so the listing "
-                        f"can be cross-referenced with `@{m.group(1)}` "
-                        f"in prose."
-                    ),
-                    severity="error",
-                    context=line.strip()[:120],
-                ))
-
-        issues = self._apply_captions_baseline(raw_issues, "listing_caption_required")
-        return ValidationRunResult(
-            name="listing-caption-required",
-            description=(
-                "#lst- listing divs must carry lst-cap=\"...\" so the "
-                "listing can be captioned and cross-referenced"
-            ),
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     # ------------------------------------------------------------------
     # Figure div syntax  (ported from check_figure_div_syntax.py)
@@ -5037,37 +4479,6 @@ class ValidateCommand:
         return _import_check_module("footnotes_checks").run_footnote_lead_in_colon_capitalization(self, root)
 
     # ------------------------------------------------------------------
-    # Table content validation  (delegated to validate_tables.py)
-    # ------------------------------------------------------------------
-
-    def _run_table_content(self, root: Path) -> ValidationRunResult:
-        """Validate grid table content (bare pipes, fracs, HTML entities)."""
-        from binder.cli.checks.table_content import validate_file
-
-        t0 = time.time()
-        qmd_files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        for qmd in qmd_files:
-            try:
-                table_issues = validate_file(qmd)
-            except Exception as exc:  # report a crash instead of passing the file
-                issues.append(self._checker_error(self._relative_file(qmd), 0, "content", exc))
-                continue
-            for ti in table_issues:
-                rel = self._display_path(ti.file, root)
-                issues.append(ValidationIssue(
-                    file=rel, line=ti.line, code=ti.code,
-                    message=ti.message, severity=ti.severity,
-                    context=(ti.context or "")[:160],
-                ))
-        return ValidationRunResult(
-            name="table-content",
-            description="Grid table content invariants (bare pipes, fracs, HTML entities)",
-            files_checked=len(qmd_files), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    # ------------------------------------------------------------------
     # Spelling checks
     # ------------------------------------------------------------------
 
@@ -6356,33 +5767,6 @@ class ValidateCommand:
             console.print(f"[red]{payload.get('message', 'Operation failed')}[/red]")
         else:
             console.print(f"[green]{payload.get('message', 'Operation succeeded')}[/green]")
-
-    def _run_grid_tables(self, root: Path) -> ValidationRunResult:
-        """Check for grid tables (prefer pipe tables)."""
-        from binder.cli.checks.grid_tables import check_grid_tables
-
-        t0 = time.time()
-        qmd_files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        for qmd in qmd_files:
-            rel = self._relative_file(qmd)
-            try:
-                grid_hits = check_grid_tables(self._read_text(qmd))
-            except Exception as exc:  # report a crash instead of passing the file
-                issues.append(self._checker_error(rel, 0, "grid-tables", exc))
-                continue
-            for line_num, desc in grid_hits:
-                issues.append(ValidationIssue(
-                    file=rel, line=line_num, code="grid-table",
-                    message=desc, severity="error", context="",
-                    suggestion="Rewrite it as a pipe table (| a | b | rows with a |---| separator).",
-                ))
-        return ValidationRunResult(
-            name="grid-tables",
-            description="Grid tables (prefer pipe tables)",
-            files_checked=len(qmd_files), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
 
     def _run_mitpress_heading_case(self, root: Path) -> ValidationRunResult:
         """Enforce H1/H2 headline case + H3+ sentence case (MIT Press §10.3.1).
@@ -8176,61 +7560,6 @@ class ValidateCommand:
             elif ch == "," and depth == 0:
                 return text[:idx]
         return None
-
-    def _run_table_colwidths_sum(self, root: Path) -> ValidationRunResult:
-        """tables --scope colwidths-sum: width vectors must sum to 100.
-
-        auto-tblwidth.md: "Widths are percentages and must sum to 100."
-        layout.md:        "Widths are integer percentages and should sum to 100."
-
-        Added 2026-08-17: restoring a copyeditor PR wholesale reintroduced four
-        vectors summing to 110 that had previously been normalized.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        pat = re.compile(r'tbl-colwidths="\[([0-9,\s]+)\]"')
-
-        # PR #2094's copyedited Volume I layout deliberately uses these
-        # relative-width vectors. Quarto normalizes them at render time, and
-        # the full 1,010-page visual baseline verifies the resulting layout.
-        # Keep the exceptions exact so other non-100 vectors still fail.
-        approved_layout_vectors = {
-            ("vol1/frontmatter/_conventions.qmd", (17, 85)),
-            ("vol1/introduction/introduction.qmd", (10, 19, 24, 29, 17)),
-            ("vol1/ml_lifecycle/ml_lifecycle.qmd", (16, 44, 50)),
-        }
-
-        for file in files:
-            for idx, line in enumerate(self._read_text(file).splitlines(), 1):
-                for m in pat.finditer(line):
-                    vals = [int(x) for x in m.group(1).split(",") if x.strip()]
-                    if not vals or sum(vals) == 100:
-                        continue
-                    relative_file = self._relative_file(file)
-                    if (relative_file, tuple(vals)) in approved_layout_vectors:
-                        continue
-                    issues.append(
-                        ValidationIssue(
-                            file=relative_file,
-                            line=idx,
-                            code="tbl_colwidths_sum",
-                            message=(
-                                f"tbl-colwidths sums to {sum(vals)}, not 100; "
-                                f"rescale keeping the same proportions"
-                            ),
-                            severity="error",
-                            context=f"[{m.group(1)}]",
-                        )
-                    )
-
-        return ValidationRunResult(
-            name="table-colwidths-sum",
-            description="tbl-colwidths vectors must sum to 100",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     def _run_appendix_opening_shape(self, root: Path) -> ValidationRunResult:
         """structure --scope appendix-opening: appendices open unheaded."""

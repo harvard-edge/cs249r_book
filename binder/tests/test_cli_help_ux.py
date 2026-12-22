@@ -218,14 +218,8 @@ def test_regen_captions_baseline_dry_run_skips_write(tmp_path: Path, monkeypatch
         def __init__(self, config_manager, chapter_discovery):
             pass
 
-        def _run_table_caption_required(self, root):
-            return fake_result
-
-        def _run_figure_label_required(self, root):
-            return SimpleNamespace(issues=[])
-
-        def _run_listing_caption_required(self, root):
-            return SimpleNamespace(issues=[])
+        def _run_group(self, group, scope, root, ns):
+            return [fake_result if group == "tables" else SimpleNamespace(issues=[])]
 
     monkeypatch.setattr(mod, "ValidateCommand", _FakeValidate)
 

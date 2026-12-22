@@ -15,6 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from binder.cli.core.captions import UNCAPTIONED_PAGES, within_baseline
 from binder.cli.core.project_config import resolve_manifest_path
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
@@ -34,6 +35,9 @@ _CAPTION_HEAD_STYLE_RE = re.compile(
 
 _MD_IMAGE_ANY_RE = re.compile(r"!\[[^\]]*\]\s*\([^)]+\)")
 _MD_IMAGE_WITH_LABEL_RE = re.compile(r"!\[[^\]]*\]\s*\([^)]+\)\s*\{[^}]*#fig-")
+_CALLOUT_OPEN_RE = re.compile(r"^:::+\s*\{[^}]*\.callout-")
+_DIV_OPEN_RE = re.compile(r"^:::+\s*\{")
+_DIV_CLOSE_RE = re.compile(r"^:::\s*$")
 _FIG_DIV_OPEN_RE = re.compile(r"^:::+\s*\{[^}]*#fig-[\w-]+")
 # Chapter-opener cover images are decorative and not cross-referenced
 # by convention. They carry fig-alt for accessibility but no #fig-
@@ -338,6 +342,17 @@ def run_figures(vc: Any, root: Path) -> ValidationRunResult:
     )
 
 
+def _is_uncaptioned_page(file: Path) -> bool:
+    """True for front matter, back matter, and shared partials, which need no captions."""
+    path = str(file).replace("\\", "/")
+    return any(part in path for part in UNCAPTIONED_PAGES)
+
+
+def _new_violations(vc: Any, issues: List[ValidationIssue], rule: str) -> List[ValidationIssue]:
+    """Drop violations the caption baseline forgives, unless ``vc`` has it turned off."""
+    return within_baseline(issues, rule) if vc.use_captions_baseline else issues
+
+
 def run_margin_caption_required(vc: Any, root: Path) -> ValidationRunResult:
     """Every `.column-margin` figure carries a one-line italic caption.
 
@@ -357,7 +372,7 @@ def run_margin_caption_required(vc: Any, root: Path) -> ValidationRunResult:
     files = vc._qmd_files(root)
     raw_issues: List[ValidationIssue] = []
     for file in files:
-        if vc._captions_skip_file(file):
+        if _is_uncaptioned_page(file):
             continue
         lines = vc._read_text(file).splitlines()
         idx = 0
@@ -424,9 +439,7 @@ def run_margin_caption_required(vc: Any, root: Path) -> ValidationRunResult:
                     ))
             idx = cursor + 1
 
-    issues = vc._apply_captions_baseline(
-        raw_issues, "margin_caption_required"
-    )
+    issues = _new_violations(vc, raw_issues, "margin_caption_required")
     return ValidationRunResult(
         name="margin-caption-required",
         description=(
@@ -454,7 +467,7 @@ def run_figure_label_required(vc: Any, root: Path) -> ValidationRunResult:
     files = vc._qmd_files(root)
     raw_issues: List[ValidationIssue] = []
     for file in files:
-        if vc._captions_skip_file(file):
+        if _is_uncaptioned_page(file):
             continue
         lines = vc._read_text(file).splitlines()
         # Walk lines tracking div stack tagged by kind: "callout",
@@ -468,13 +481,13 @@ def run_figure_label_required(vc: Any, root: Path) -> ValidationRunResult:
                 continue
             if in_code:
                 continue
-            if vc._CAPTIONS_CALLOUT_OPEN_RE.match(stripped):
+            if _CALLOUT_OPEN_RE.match(stripped):
                 div_stack.append("callout")
                 continue
             if _FIG_DIV_OPEN_RE.match(stripped):
                 div_stack.append("fig")
                 continue
-            if vc._CAPTIONS_DIV_OPEN_RE.match(stripped):
+            if _DIV_OPEN_RE.match(stripped):
                 # Unnumbered margin illustrations live in `.column-margin`
                 # divs and are intentionally label-free marginalia
                 # (figure-margin.md §1/§8): no `{#fig-X}`, never referenced
@@ -482,7 +495,7 @@ def run_figure_label_required(vc: Any, root: Path) -> ValidationRunResult:
                 kind = "margin" if ".column-margin" in stripped else "other"
                 div_stack.append(kind)
                 continue
-            if vc._CAPTIONS_DIV_CLOSE_RE.match(stripped):
+            if _DIV_CLOSE_RE.match(stripped):
                 if div_stack:
                     div_stack.pop()
                 continue
@@ -508,7 +521,7 @@ def run_figure_label_required(vc: Any, root: Path) -> ValidationRunResult:
                 context=line.strip()[:120],
             ))
 
-    issues = vc._apply_captions_baseline(raw_issues, "figure_label_required")
+    issues = _new_violations(vc, raw_issues, "figure_label_required")
     return ValidationRunResult(
         name="figure-label-required",
         description=(

@@ -28,6 +28,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from binder.cli.core.discovery import display_path
+from binder.topics.tables.format import align_tables
 
 console = Console()
 
@@ -37,7 +38,6 @@ _SCRIPT_PATHS = {
     "python": _SCRIPTS_DIR / "content" / "format_python_in_qmd.py",
     "tables": _SCRIPTS_DIR / "content" / "format_tables.py",
     "divs": _SCRIPTS_DIR / "content" / "format_div_spacing.py",
-    "prettify": _SCRIPTS_DIR / "utilities" / "prettify_pipe_tables.py",
 }
 
 
@@ -241,18 +241,12 @@ class FormatCommand:
             return True
 
         python_script = _SCRIPT_PATHS["python"]
-        prettify_script = _SCRIPT_PATHS["prettify"]
         if not python_script.exists():
             console.print(f"[red]pre-commit: Script not found: {python_script}[/red]")
             return False
-        if not prettify_script.exists():
-            console.print(f"[red]pre-commit: Script not found: {prettify_script}[/red]")
-            return False
 
         python_mod = self._load_script_module("_binder_format_python_in_qmd", python_script)
-        prettify_mod = self._load_script_module("_binder_prettify_pipe_tables", prettify_script)
         format_python_blocks = python_mod.format_python_blocks
-        prettify_all_tables = prettify_mod.prettify_all_tables
 
         from binder.cli.checks.percent_tables import fix_text as fix_percent_tables
         from binder.cli.checks.mitpress_terms import (
@@ -292,7 +286,7 @@ class FormatCommand:
                     text = nxt
                     stages_changed.append("mitpress-terms")
 
-            prettified, table_count = prettify_all_tables(text)
+            prettified, table_count = align_tables(text)
             if table_count > 0 and prettified != text:
                 text = prettified
                 stages_changed.append("prettify")
@@ -593,31 +587,10 @@ class FormatCommand:
         return clean
 
     def _run_prettify(self, file_args: List[str], check_only: bool) -> bool:
-        """Prettify pipe tables (align columns)."""
-        script = _SCRIPT_PATHS["prettify"]
-        if not script.exists():
-            console.print(f"[red]prettify: Script not found: {script}[/red]")
-            return False
-
-        cmd = [sys.executable, str(script)]
-        if check_only:
-            cmd.append("--check")
-        if file_args:
-            cmd.extend(file_args)
-        else:
-            content_dir = self.config_manager.book_dir
-            cmd.append(str(content_dir))
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode == 0:
-            return True
-        else:
-            if result.stdout:
-                for line in result.stdout.strip().splitlines()[:10]:
-                    console.print(f"  [yellow]{line}[/yellow]")
-            console.print(f"[yellow]prettify: Tables reformatted (exit {result.returncode})[/yellow]")
-            return False
+        """Align pipe-table columns."""
+        return self._rewrite_files(
+            "prettify", self._resolve_files(file_args), lambda text: align_tables(text)[0], check_only
+        )
 
     # ------------------------------------------------------------------
     # Helpers

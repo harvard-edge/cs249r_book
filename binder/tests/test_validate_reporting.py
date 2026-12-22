@@ -38,21 +38,6 @@ def test_python_syntax_reports_book_relative_path_for_single_file(tmp_path):
     assert result.issues[0].suggestion
 
 
-def test_table_caption_orphan_keeps_scanning_after_tikz_block(tmp_path):
-    qmd = tmp_path / "chapter.qmd"
-    qmd.write_text(
-        "```{.tikz}\n\\draw (0,0) -- (1,1);\n```\n\n"
-        "::: {.content-visible when-format=\"html\"}\n"
-        "::: {tbl-colwidths=\"[50,50]\"}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n:::\n\n"
-        ": **Caption**: text. {#tbl-x}\n\n:::\n",
-        encoding="utf-8",
-    )
-
-    result = _command(tmp_path)._run_table_caption_orphan(qmd)
-
-    assert [issue.code for issue in result.issues] == ["table_caption_orphan"]
-
-
 def test_citations_checks_every_volume_against_shared_bibliography(tmp_path):
     (tmp_path / "references.bib").write_text("@book{known2020,\n  title={T},\n}\n", encoding="utf-8")
     chapter = tmp_path / "vol4" / "01_intro"

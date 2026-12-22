@@ -29,6 +29,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from binder.cli.commands._validation_targets import is_chapter_qmd
 from binder.cli.core.project_config import DEFAULT_RULE_FILES
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
+from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
 
 VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
@@ -846,28 +847,17 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="deleted_image_files",
         ),
 
-        # ---- tables (7 scopes) ----
-        _spec("tables", "grid-tables", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("tables", "content", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "tables",
-            "caption-required",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="captions_baseline_changed",
-        ),
-        _spec("tables", "caption-position", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("tables", "caption-orphan", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("tables", "caption-detached", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("tables", "colwidths-sum", Locality.FILE_LOCAL, "chapter_qmds"),
-
-        # ---- listings (1 scope) ----
-        _spec(
-            "listings",
-            "caption-required",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="captions_baseline_changed",
+        # ---- checks from binder/topics (each reads one page at a time) ----
+        *(
+            _spec(
+                check.group,
+                check.name,
+                Locality.FILE_LOCAL,
+                "chapter_qmds",
+                escalate_on="captions_baseline_changed" if check.baseline else None,
+            )
+            for check in TOPIC_CHECKS
+            if check.default
         ),
 
         # ---- markup (11 scopes) ----
