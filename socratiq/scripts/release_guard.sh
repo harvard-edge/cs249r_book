@@ -9,6 +9,8 @@
 # names it, so `approval` must pass before the job that deploys is scheduled.
 # Run both again just before deploying: approval can take days. A change in
 # the seconds between the last check and the deployment is not detected.
+# This catches missing or weak setup. It cannot stop an administrator, who can
+# change the rules at any time.
 set -euo pipefail
 
 command=${1:?Name a check: approval or current}

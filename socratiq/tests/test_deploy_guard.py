@@ -72,6 +72,7 @@ class ReleaseGuard(unittest.TestCase):
                 policy={"protected_branches": True, "custom_branch_policies": False})},
             "no allowed branch listed": {"policies": {"branch_policies": []}},
             "another branch": {"policies": {"branch_policies": [branch, {"type": "branch", "name": "*"}]}},
+            "only another branch": {"policies": {"branch_policies": [{"type": "branch", "name": "dev"}]}},
             "a tag named main": {"policies": {"branch_policies": [{"type": "tag", "name": "main"}]}},
             "unreadable branch rules": {"policy_status": 1},
         }
@@ -119,6 +120,20 @@ class LiveWorkflows(unittest.TestCase):
         self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
         return found[-1]
 
+    def confirmation(self, job, allowed, refused):
+        """Run the job's first step as GitHub does, with accepted and refused inputs."""
+        step = job["steps"][0]
+        self.assertLessEqual(set(step), {"name", "env", "run"})
+        self.assertEqual(step["env"], {k: "${{ inputs." + k.lower() + " }}" for k in step["env"]})
+        valid = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "ROLLBACK": ""}
+        refused = [*refused, {**allowed[0], "GITHUB_REF": "refs/heads/dev"},
+                   {**allowed[0], "GITHUB_EVENT_NAME": "push"}]
+        for inputs, expected in [(i, True) for i in allowed] + [(i, False) for i in refused]:
+            with self.subTest(inputs=inputs):
+                result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True,
+                                        env={"PATH": os.environ["PATH"], **valid, **inputs})
+                self.assertEqual(result.returncode == 0, expected)
+
     def check(self, name, first_job, environment, needs, condition, push):
         import yaml  # Fail rather than skip if CI stops installing it.
         workflow = yaml.safe_load((WORKFLOWS / name).read_text())
@@ -137,19 +152,32 @@ class LiveWorkflows(unittest.TestCase):
         self.assertEqual(" ".join(deploy["if"].split()), condition)
         target = deploy["environment"]
         self.assertEqual(target["name"] if isinstance(target, dict) else target, environment)
-        pushes = [i for i, step in enumerate(deploy["steps"]) if push in step.get("run", "")]
+        pushes = [i for i, step in enumerate(deploy["steps"])
+                  if step.get("run", "").strip().splitlines()[-1:] == [push]]
         self.assertEqual(len(pushes), 1)
+        # A condition here could deploy after a failed check.
+        self.assertLessEqual(set(deploy["steps"][pushes[0]]), {"name", "env", "run"})
         # Nothing may run between the last checks and the deployment.
         self.assertEqual([self.guard_step(deploy, "approval " + environment),
                           self.guard_step(deploy, "current main")], [pushes[0] - 2, pushes[0] - 1])
+        return first
 
     def test_browser_release(self):
-        self.check("socratiq-browser-publish-live.yml", "confirm", "socratiq-browser-production",
-                   ["confirm", "guard", "build"], BROWSER_CONDITION, "deploy_push.sh gh-pages")
+        confirm = self.check(
+            "socratiq-browser-publish-live.yml", "confirm", "socratiq-browser-production",
+            ["confirm", "guard", "build"], BROWSER_CONDITION, "bash socratiq/scripts/deploy_push.sh gh-pages")
+        self.confirmation(
+            confirm,
+            allowed=[{"CONFIRM": "PUBLISH"}, {"CONFIRM": "ROLLBACK", "ROLLBACK": "0.4.0"}],
+            refused=[{"CONFIRM": ""}, {"CONFIRM": "ROLLBACK"}, {"CONFIRM": "PUBLISH", "ROLLBACK": "0.4.0"},
+                     {"CONFIRM": "ROLLBACK", "ROLLBACK": "latest"}])
 
     def test_gateway_release(self):
-        self.check("socratiq-publish-live.yml", "validate", "socratiq-production",
-                   "validate", GATEWAY_CONDITION, "wrangler deploy --config")
+        validate = self.check(
+            "socratiq-publish-live.yml", "validate", "socratiq-production", "validate",
+            GATEWAY_CONDITION, "wrangler deploy --config socratiq/cloudflare/wrangler.toml")
+        self.confirmation(validate, allowed=[{"CONFIRM": "PUBLISH"}],
+                          refused=[{"CONFIRM": ""}, {"CONFIRM": "publish"}])
 
 
 if __name__ == "__main__":
