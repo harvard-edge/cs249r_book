@@ -219,7 +219,7 @@ Each book has its own progress bar, profile, plan and reports. Open **My progres
 
 The chapter PDF uses current section marks and current prompts. Volume totals count earned chapter badges and saved activity, including work before a course began. The first observed completion date comes from the local device. Earlier awards may be undated. Reports are unsigned self-reports. Students review and upload files themselves. **Print** offers an HTML alternative. Study quizzes keep a separate history.
 
-Optional name, course and student ID appear in reports. Use **Save profile** only on a private device. **Clear profile** removes the current book's saved profile. Profiles from 1.4 are available through **Load shared details** and can be removed separately. Local storage is readable by other scripts on the site. Clearing site data erases plans and profiles. Keep a plan file separately from your progress backup.
+Optional name, course and student ID appear in reports. Use **Save profile** only on a private device. **Clear profile** removes the current book's saved profile. Profiles saved by an earlier preview build are available through **Load shared details** and can be removed separately. Local storage is readable by other scripts on the site. Clearing site data erases plans and profiles. Keep a plan file separately from your progress backup.
 
 ## Reading progress and weekly challenges
 
