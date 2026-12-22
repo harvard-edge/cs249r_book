@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLedger} from '../src_reader/progress/ledger.mjs';
+import {createLedger, parseLedger} from '../src_reader/progress/ledger.mjs';
 
 function fixture() {
   const data = new Map();
@@ -310,8 +310,8 @@ test('other tabs can answer or rewrite practice that this tab set aside', () => 
   const name = 'socratiq_ledger_v1:vol1';
   f.data.set(name, f.data.get(name).replace(',"reviewLater":true', ''));
   assert.match(f.data.get(name), /"result":"reviewed".*"inactive":true/);
-  f.open().mark(kept, true);
-  assert.doesNotMatch(f.data.get(name), /inactive/);
+  // Backups read the stored record without opening the ledger.
+  assert.deepEqual(parseLedger(f.data.get(name))[0].items.map(item => [item.result, item.inactive]), [['reviewed', undefined]]);
 });
 
 test('immediate correction and first success both allow one later recheck without farming', () => {

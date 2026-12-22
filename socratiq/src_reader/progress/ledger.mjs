@@ -24,7 +24,11 @@ export function parseLedger(raw) {
   if (Array.isArray(rows)) for (const row of rows) {
     if (!Array.isArray(row?.items)) continue;
     for (const item of row.items) {
-      if (item?.reviewLater !== true) continue;
+      if (item?.reviewLater !== true) {
+        // An older tab can turn a reminder that was set aside into a plain review.
+        if (item?.result === 'reviewed') delete item.inactive;
+        continue;
+      }
       if (item.result === 'reviewed' && item.firstAttempt === null ||
           item.result === 'practice' && validDay(item.firstAttempt)) {
         item.result = 'deferred';
@@ -342,8 +346,7 @@ function decode(raw, damaged, volume, prefix, mirror, dates) {
       items.set(item.key, {key: item.key, result: item.result,
         ...(validDay(item.recheckAfter) ? {recheckAfter: item.recheckAfter} : {}),
         ...(corrected ? {corrected: true} : {}),
-        // An older tab can turn a reminder that was set aside into a plain review.
-        ...(item.inactive === true && item.result !== 'reviewed' ? {inactive: true} : {}),
+        ...(item.inactive === true ? {inactive: true} : {}),
         firstAttempt: untried ? null : item.firstAttempt,
         lastMiss: item.result === 'missed' && validDay(item.lastMiss) ? item.lastMiss : null,
         recovery: !untried && validDay(item.recovery) && item.recovery > item.firstAttempt

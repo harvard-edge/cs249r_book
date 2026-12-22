@@ -119,6 +119,7 @@ test('a reminder for a section that left the book goes away once its chapter is 
   await button(page, 'Download backup').click();
   const raw = await readFile(await (await pending).path(), 'utf8');
   expect(JSON.parse(raw).volumes[0].sections[0].items[0]).toMatchObject({key: 'recall', inactive: true});
+  await page.evaluate(() => localStorage.removeItem('socratiq_ledger_v1:vol1'));
   await page.getByLabel('Choose backup').setInputFiles({
     name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from(raw),
   });
@@ -126,7 +127,28 @@ test('a reminder for a section that left the book goes away once its chapter is 
   page.once('dialog', dialog => dialog.accept());
   await Promise.all([page.waitForEvent('load'), button(page, 'Restore selected volumes').click()]);
   expect(JSON.parse(await saved())).toEqual(JSON.parse(before));
+  await expect(page.locator('.sq-overview')).toBeVisible();
   await expect(review).toHaveCount(0);
+
+  // Going back to a chapter that the browser kept open checks it again.
+  await page.goto(chapter);
+  await expect(page.locator('#sec-renamed .sq-end')).toBeVisible();
+  await page.evaluate(record => {
+    localStorage.setItem('socratiq_ledger_v1:vol1', record.replaceAll('"inactive":true,', '').replaceAll(',"inactive":true', ''));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+  }, before);
+  await expect.poll(saved).toContain('"inactive":true');
+
+  // An older tab drops the reminder. The volume can still be backed up.
+  await page.goto('/vol1/');
+  await page.evaluate(record => localStorage.setItem('socratiq_ledger_v1:vol1',
+    record.replace(',"reviewLater":true', '')), before);
+  await dashboard(page);
+  await backup(page);
+  const older = page.waitForEvent('download');
+  await button(page, 'Download backup').click();
+  expect(JSON.parse(await readFile(await (await older).path(), 'utf8')).volumes).toHaveLength(1);
+  await page.evaluate(record => localStorage.setItem('socratiq_ledger_v1:vol1', record), before);
 
   // The section returns, and so does the reminder.
   await page.unroute('**' + chapter);
