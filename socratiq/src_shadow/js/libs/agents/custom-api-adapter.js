@@ -1,5 +1,5 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
 
 /**
  * Custom API Adapter for handling user-provided API endpoints
@@ -86,7 +86,8 @@ export class CustomAPIAdapter {
     return settings?.customAPI?.enabled &&
            settings?.customAPI?.endpoint && 
            settings?.customAPI?.provider && 
-           settings?.customAPI?.endpoint.trim() !== '';
+           settings?.customAPI?.endpoint.trim() !== '' &&
+           !byokNeedsKey(settings.customAPI);
   }
   
   /**

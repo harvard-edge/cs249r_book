@@ -168,6 +168,23 @@ export function normalizeFinishReason(reason) {
   return reason || null;
 }
 
+/** The one rule for a complete service: it has a key, or it runs on this computer. */
+export function byokNeedsKey({ provider, endpoint, apiKey } = {}) {
+  return !apiKey && provider !== 'ollama' && !/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(String(endpoint || '').trim());
+}
+
+/**
+ * True when this browser stores a different key from the one this tab was using,
+ * so another tab changed it. Only an explicit request to remember a key replaces it.
+ */
+export function keepsStoredKey(previous, next, localStore = getLocalStorage()) {
+  const keyOf = name => { try { return JSON.parse(localStore.getItem(name)); } catch { return null; } };
+  const legacy = keyOf('userSettings')?.customAPI;
+  const stored = keyOf(BYOK_PERSISTED_KEY)?.apiKey || (legacy?.saveLocally === true && legacy.apiKey) || '';
+  const asksToRemember = next.saveLocally && !(previous.saveLocally && next.apiKey === previous.apiKey);
+  return Boolean(next.enabled && !asksToRemember && stored !== (previous.saveLocally ? previous.apiKey : ''));
+}
+
 export const DECLINED_MESSAGE = 'Your AI provider declined or could not finish this answer. Try rephrasing your question.';
 
 const ALLOWED_HTTPS_KEY_HOSTS = new Set([
@@ -291,8 +308,7 @@ export function validateByokEndpoint(endpoint, provider = '') {
   parsed.password = '';
   parsed.searchParams.delete('key');
   parsed.searchParams.delete('api_key');
-  const allowsLocalLoopback = !rawProvider || normalizedProvider === 'ollama' || rawProvider === 'custom';
-  if (normalizedProvider === 'ollama' || (allowsLocalLoopback && (host === 'localhost' || host === '127.0.0.1'))) {
+  if (normalizedProvider === 'ollama' || host === 'localhost' || host === '127.0.0.1') {
     if ((host === 'localhost' || host === '127.0.0.1') && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
       return { valid: true, url: parsed.toString(), host, isLocal: true };
     }
@@ -335,7 +351,8 @@ export function normalizeByokConfig(raw = {}) {
   }
   const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim().slice(0, 512) : '';
   const saveLocally = raw.saveLocally === true;
-  const enabled = Boolean(raw.enabled && (provider === 'ollama' || apiKey.length > 0));
+  // On without a key stays on: requests stop with a message instead of going to the shared service.
+  const enabled = Boolean(raw.enabled);
   const authMethod = raw.authMethod === 'oauth-pkce' ? 'oauth-pkce' : 'manual';
   return { enabled, provider, model, endpoint, apiKey, saveLocally, authMethod };
 }
@@ -349,6 +366,7 @@ export function readActiveByokConfig(options = {}) {
   const localStore = isWinArg ? (options.localStorage ?? defaultLocalStore) : (options?.localStore !== undefined ? options.localStore : defaultLocalStore);
   const sharedOrigin = isSharedPublicOrigin(win);
   let sessionAccessSucceeded = false;
+  let withoutKey = null;
 
   try {
     if (sessionStore && typeof sessionStore.getItem === 'function') {
@@ -396,24 +414,22 @@ export function readActiveByokConfig(options = {}) {
     } catch { /* Ignore damaged legacy settings */ }
   }
 
-  if (globalThis.__SOCRATIQ_BYOK_SESSION_FALLBACK_ONLY__ === true) {
-    const mem = getMemoryByokConfig();
-    if (mem && mem.enabled && mem.apiKey) return { ...mem };
-  }
-
-  if (sessionAccessSucceeded) {
-    setMemoryByokConfig(null);
-    return { ...normalizeByokConfig({}), enabled: false };
-  }
+  // A session-only key is gone in a new tab, but the reader's choice of a personal model is not.
+  try {
+    const saved = JSON.parse(localStore?.getItem('userSettings') || 'null')?.customAPI;
+    if (saved?.enabled === true) withoutKey = normalizeByokConfig(migrateSavedModel({ ...saved, apiKey: '', saveLocally: false }));
+  } catch { /* Ignore damaged settings */ }
 
   const mem = getMemoryByokConfig();
-  if (mem) return { ...mem };
-  return normalizeByokConfig({});
+  if (mem && (!sessionAccessSucceeded || (globalThis.__SOCRATIQ_BYOK_SESSION_FALLBACK_ONLY__ === true && mem.enabled))) return { ...mem };
+  setMemoryByokConfig(null);
+  return withoutKey || normalizeByokConfig({});
 }
 
 export function saveByokConfig(input, {
   sessionStore = getSessionStorage(),
   localStore = getLocalStorage(),
+  keepStored = false,
 } = {}) {
   const sharedOrigin = isSharedPublicOrigin();
   const config = normalizeByokConfig({
@@ -440,7 +456,7 @@ export function saveByokConfig(input, {
   } catch {}
 
   try {
-    if (config.saveLocally && config.enabled && !sharedOrigin) {
+    if (keepStored) { /* Another tab's key stays as it is. */ } else if (config.saveLocally && config.enabled && !sharedOrigin) {
       localStore?.setItem(BYOK_PERSISTED_KEY, payload);
     } else {
       localStore?.removeItem(BYOK_PERSISTED_KEY);
@@ -459,7 +475,7 @@ export function saveByokConfig(input, {
         saveLocally: config.saveLocally,
       };
     }
-    const rawLegacy = localStore?.getItem('userSettings');
+    const rawLegacy = keepStored ? null : localStore?.getItem('userSettings');
     const legacy = rawLegacy && rawLegacy.length <= 65536 ? JSON.parse(rawLegacy) : null;
     if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
       legacy.customAPI = {
@@ -661,6 +677,9 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   const normalized = normalizeByokConfig(config);
   if (!normalized.enabled) {
     throw new Error('Custom AI provider is not enabled.');
+  }
+  if (byokNeedsKey(normalized)) {
+    throw new Error('Your personal AI model needs its API key. Enter it in model settings, or switch back to the free shared model.');
   }
   const check = validateByokEndpoint(normalized.endpoint, normalized.provider);
   const url = check.url;

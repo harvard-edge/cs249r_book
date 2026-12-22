@@ -17,6 +17,8 @@ import {createReaderTour} from './onboarding.js';
 import {
   BYOK_PROVIDERS,
   BYOK_PERSISTED_KEY,
+  byokNeedsKey,
+  keepsStoredKey,
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
@@ -336,16 +338,26 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
+  // The key this form was filled with, as opposed to one the reader entered.
+  let loadedKey = '';
+
   function refreshByokUI() {
     const cfg = readActiveByokConfig();
     const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
+    loadedKey = cfg.apiKey;
     if (byokProviderSelect) byokProviderSelect.value = cfg.provider;
     if (byokModelInput) byokModelInput.value = cfg.model || spec.defaultModel;
     if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
     if (byokRememberInput) byokRememberInput.checked = Boolean(cfg.saveLocally);
     updateByokPortal(cfg.provider);
+    refreshByokStatus();
+  }
+
+  function refreshByokStatus() {
+    const cfg = readActiveByokConfig();
+    const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
     if (cfg.enabled) {
-      if (modelStatusNode) modelStatusNode.textContent = `Connected: ${spec.shortLabel} (${cfg.model})`;
+      if (modelStatusNode) modelStatusNode.textContent = byokNeedsKey(cfg) ? `${spec.shortLabel} needs its API key` : `Connected: ${spec.shortLabel} (${cfg.model})`;
       if (footnoteLink) footnoteLink.textContent = 'Manage model';
     } else {
       if (modelStatusNode) modelStatusNode.textContent = 'Free shared model';
@@ -397,7 +409,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // A key stays with the address it was saved for, which Study Tools can set.
     const active = readActiveByokConfig();
     const sameKey = active.enabled && active.provider === provider && active.apiKey === apiKey;
-    const saved = saveByokConfig({
+    if (apiKey && apiKey === loadedKey && !sameKey) {
+      loadedKey = byokKeyInput.value = '';
+      refreshByokStatus();
+      byokStatusNode.textContent = `This key is no longer saved here. Paste a key for ${spec.shortLabel}'s own address, or set a custom address in Study tools.`;
+      return;
+    }
+    const next = {
       enabled: true,
       provider,
       model: byokModelInput.value.trim() || spec.defaultModel,
@@ -405,7 +423,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       apiKey,
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',
-    });
+    };
+    const keepStored = keepsStoredKey(active, next);
+    const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
     refreshByokUI();
     const label = `Selected ${spec.shortLabel} (${saved.model}).`;
     byokStatusNode.textContent = label;
@@ -427,6 +447,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   const handleByokChanged = () => refreshByokUI();
   window.addEventListener('socratiq:byok-changed', handleByokChanged);
+  // Another tab can connect or clear the model that the next question would use.
+  window.addEventListener('storage', refreshByokStatus);
 
   if (typeof window !== 'undefined' && window.location?.search?.includes('code=')) {
     void completeOpenRouterPKCE().then((res) => {
@@ -1582,6 +1604,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       window.removeEventListener('socratiq:study-open', suspendForStudy);
       window.removeEventListener('socratiq:close', resumeFromStudy);
       window.removeEventListener('socratiq:byok-changed', handleByokChanged);
+      window.removeEventListener('storage', refreshByokStatus);
       document.getElementById('socratiq-host-layout')?.remove();
       picker?.destroy();
       stopRequest('Response stopped.');

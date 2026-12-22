@@ -263,3 +263,47 @@ test('Focused Reader footer displays Free shared model status and connects/disco
   await byokBox.getByRole('button', {name: 'Use free shared model', exact: true}).click();
   await expect(page.locator('#socratiq-reader .reader-model-status')).toHaveText('Free shared model');
 });
+
+test('A key saved in one tab is never redirected or replaced by a model edit in another', async ({page, context}) => {
+  const oldKey = 'sk-constructed-proxy-key';
+  const record = apiKey => ({version: 1, modelChecked: true, enabled: true, provider: 'openai', model: 'constructed-model', endpoint: 'https://constructed-proxy.invalid/v1', apiKey, saveLocally: true});
+  const store = apiKey => page.evaluate(value => {
+    localStorage.setItem('socratiq_byok_persisted_v1', JSON.stringify(value));
+    localStorage.setItem('userSettings', JSON.stringify({customAPI: value}));
+  }, record(apiKey));
+  const open = async () => {
+    await page.goto('/vol1/chapter/');
+    await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+    await page.getByRole('button', {name: 'Manage model', exact: true}).click();
+  };
+  await page.goto('/vol1/chapter/');
+  await store(oldKey);
+  await open();
+  const box = page.locator('#socratiq-reader .reader-byok-box');
+  const footer = page.locator('#socratiq-reader .reader-model-status');
+  await expect(footer).toHaveText('Connected: OpenAI (constructed-model)');
+
+  // Another tab disconnects. The key's address is gone, so the reader asks for the key.
+  const other = await context.newPage();
+  await other.goto('/vol1/chapter/');
+  await other.evaluate(() => {localStorage.removeItem('socratiq_byok_persisted_v1'); localStorage.removeItem('userSettings');});
+  await expect(footer).toHaveText('Free shared model');
+  await box.locator('.reader-byok-model').fill('constructed-edit');
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  await expect(box.locator('.reader-byok-status')).toContainText('This key is no longer saved here.');
+  await expect(box.locator('.reader-byok-key')).toHaveValue('');
+  expect(await page.evaluate(() => JSON.stringify({...sessionStorage, ...localStorage}))).not.toContain(oldKey);
+
+  // This tab uses its own key while another tab remembers a newer one.
+  await store(oldKey);
+  await open();
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  await store('sk-constructed-newer-key');
+  await box.locator('.reader-byok-model').fill('constructed-edit');
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  await expect(footer).toHaveText('Connected: OpenAI (constructed-edit)');
+  const saved = await page.evaluate(() => [localStorage.getItem('socratiq_byok_persisted_v1'), localStorage.getItem('userSettings'), sessionStorage.getItem('socratiq_byok_session_v1')]);
+  for (const newer of saved.slice(0, 2)) expect(newer).toContain('sk-constructed-newer-key');
+  expect(JSON.parse(saved[2])).toMatchObject({apiKey: oldKey, model: 'constructed-edit', endpoint: 'https://constructed-proxy.invalid/v1', saveLocally: false});
+  await other.close();
+});

@@ -279,6 +279,50 @@ test('Study Tools accepts each normal ending and rejects every other one', async
   }
 });
 
+test('a personal model that is on never falls back to the shared service', async () => {
+  // Ask through the reader and Study Tools, recording every host contacted.
+  const contacted = async ({ sessionStore = makeStore(), localStore }) => {
+    const hosts = [];
+    globalThis.window = undefined;
+    globalThis.sessionStorage = sessionStore;
+    globalThis.localStorage = localStore;
+    globalThis.fetch = async url => { hosts.push(new URL(url).host); return new Response('', { status: 500 }); };
+    globalThis.__SOCRATIQ_BYOK_SESSION_STORE__ = globalThis.__SOCRATIQ_BYOK_LOCAL_STORE__ = null;
+    const messages = [];
+    await createExplanationRequest({ fetchImpl: globalThis.fetch })({ source: { quote: 'Passage' }, question: 'Explain this.' }).catch(error => messages.push(error.message));
+    await tryMultipleProvidersSingle({ prompt: 'Task' }).catch(error => messages.push(error.message));
+    return { hosts, messages };
+  };
+  const session = globalThis.sessionStorage;
+  try {
+    const stores = { sessionStore: makeStore(), localStore: makeStore({ userSettings: '{}' }) };
+    saveByokConfig({ enabled: true, provider: 'openai', endpoint: 'http://localhost:1234/v1/chat/completions' }, stores);
+    assert.deepEqual((await contacted(stores)).hosts, ['localhost:1234', 'localhost:1234']);
+    // Without its key a service cannot be used: here, and in a new tab after a session-only key.
+    saveByokConfig({ enabled: true, provider: 'openai' }, stores);
+    const newTab = makeStore({ userSettings: '{}' });
+    saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY }, { sessionStore: makeStore(), localStore: newTab });
+    for (const incomplete of [stores, { localStore: newTab }]) {
+      const { hosts, messages } = await contacted(incomplete);
+      assert.deepEqual(hosts, []);
+      assert.match(messages[0], /needs its API key/);
+      assert.match(messages[1], /Complete your custom API settings/);
+    }
+  } finally {
+    if (session === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = session;
+  }
+});
+
+test('a session-only key never reaches shared storage', () => {
+  const sessionStore = makeStore();
+  const localStore = makeStore({ userSettings: '{"sliderValue":2}' });
+  saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY, saveLocally: false }, { sessionStore, localStore });
+  assert.equal(JSON.parse(sessionStore.getItem(BYOK_SESSION_KEY)).apiKey, KEY);
+  assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), null);
+  const saved = JSON.parse(localStore.getItem('userSettings'));
+  assert.deepEqual([saved.sliderValue, saved.customAPI.provider, saved.customAPI.apiKey], [2, 'openai', '']);
+});
+
 test('a null content delta is an empty one', () => {
   assert.deepEqual(parseByokEvent(JSON.stringify({ choices: [{ delta: { content: null, refusal: null }, finish_reason: 'length' }] })), { content: '', finishReason: 'length' });
 });
@@ -296,7 +340,7 @@ test('the reader reports a refusal sent in its own field', async () => {
 test('Study Tools reads the text after a thinking block and rejects a cut-off answer', async () => {
   const useProvider = provider => {
     globalThis.window = undefined;
-    globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: { enabled: true, provider, endpoint: 'https://constructed.invalid/chat' } }) });
+    globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: { enabled: true, provider, endpoint: 'https://constructed.invalid/chat', apiKey: KEY, saveLocally: true } }) });
   };
   const single = body => { globalThis.fetch = async () => Response.json(body); return tryMultipleProvidersSingle({ prompt: 'Task' }); };
   useProvider('anthropic');

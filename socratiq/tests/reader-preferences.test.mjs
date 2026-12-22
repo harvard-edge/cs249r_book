@@ -67,6 +67,13 @@ test('custom API opt-out retains session credential but removes it from every se
     assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, 'constructed-session-key');
     manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', false, true);
     assert.equal(manager.settings.customAPI.apiKey, 'constructed-session-key');
+    // Another tab clears a remembered key while this tab saves an unrelated setting.
+    const record = customAPI => local.setItem('userSettings', JSON.stringify({customAPI}));
+    record({provider: 'openai', apiKey: 'constructed-cleared-key', saveLocally: true, enabled: true});
+    globalThis.window = {get location() {record({apiKey: '', saveLocally: false, enabled: false}); return {hostname: ''};}};
+    try {manager.saveSettings();} finally {delete globalThis.window;}
+    assert.deepEqual(JSON.parse(local.getItem('userSettings')).customAPI, {apiKey: '', saveLocally: false, enabled: false});
+    manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', false, true);
     manager.saveSettings();
     assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     assert.equal(JSON.parse(local.getItem('userSettings')).unrelated, 'preserved');

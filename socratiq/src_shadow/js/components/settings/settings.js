@@ -1,7 +1,7 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
@@ -295,8 +295,9 @@ export class SettingsManager {
     // Initialization must not overwrite a damaged backup or partial legacy settings.
     if (this.isInitializing) return;
     try {
-      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, modelChecked: true} : this.storedCustomAPI()};
       const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
+      // Read the stored record last, just before the write.
+      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, modelChecked: true} : this.storedCustomAPI()};
       if (snapshot.customAPI.saveLocally !== true || isGithubIo) snapshot.customAPI.apiKey = '';
       localStorage.setItem("userSettings", JSON.stringify(snapshot));
     } catch (error) {
@@ -358,7 +359,7 @@ export class SettingsManager {
     if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
     if (typeof readActiveByokConfig === "function") {
       const byok = readActiveByokConfig();
-      if (byok?.enabled && (byok.apiKey || byok.provider === "ollama")) {
+      if (byok?.enabled) {
         this.settings.customAPI = {
           provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
           endpoint: byok.endpoint,
@@ -647,9 +648,10 @@ export class SettingsManager {
       const statusNode = this.allShadow?.querySelector?.("#study-model-status");
       const connectBtn = this.allShadow?.querySelector?.("#open-byok-settings");
       if (statusNode) {
-        statusNode.textContent = enabled && provider
-          ? `Connected: ${specOf(provider).shortLabel}${model ? ` (${model})` : ""}`
-          : "Free shared model";
+        const { shortLabel } = specOf(provider);
+        if (!enabled || !provider) statusNode.textContent = "Free shared model";
+        else if (byokNeedsKey(this.settings.customAPI)) statusNode.textContent = `${shortLabel} needs its API key`;
+        else statusNode.textContent = `Connected: ${shortLabel}${model ? ` (${model})` : ""}`;
       }
       if (connectBtn) {
         connectBtn.textContent = enabled && provider ? "Manage model" : "Connect your own Gemini / Claude";
@@ -691,8 +693,7 @@ export class SettingsManager {
     const missingFrom = form => {
       if (!form.provider) return "Choose an AI provider to finish this change.";
       try { CustomAPIAdapter._getEndpointForProvider(form); } catch (error) { return error.message; }
-      const keyless = form.provider === "ollama" || /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(form.endpoint);
-      return form.apiKey || keyless ? "" : "Enter an API key to finish this change.";
+      return byokNeedsKey(form) ? "Enter an API key to finish this change." : "";
     };
 
     // Apply the form in one step once the service has what it needs. Until then
@@ -702,22 +703,23 @@ export class SettingsManager {
       const form = readForm();
       const active = this.settings.customAPI;
       if (Object.keys(form).every(key => form[key] === active[key])) return;
-      if (form.enabled) {
+      // An empty field for the service in use means the reader erased its key.
+      const erased = form.enabled && !form.apiKey && active.enabled && active.apiKey && sameService(serviceOf(form), serviceOf(active));
+      if (erased) {
+        form.saveLocally = false;
+      } else if (form.enabled) {
         const missing = missingFrom(form);
         if (missing) {
           if (!closing) showPopover(this.shadowEle, `${missing} Your current settings stay active until then.`, "info");
           return;
         }
-        // Another tab may have removed this remembered key. Do not store it again.
-        if (form.saveLocally && active.saveLocally && form.apiKey === active.apiKey && !this.isKeyStored(form.apiKey)) {
-          form.saveLocally = saveLocallyCheckbox.checked = false;
-        }
       } else {
         // Turning the personal model off removes its key.
         form.apiKey = apiKeyInput.value = "";
-        form.saveLocally = saveLocallyCheckbox.checked = false;
+        form.saveLocally = false;
       }
-      this.updateCustomAPI(form.provider, form.endpoint, form.model, form.apiKey, form.saveLocally, form.enabled);
+      if (!this.updateCustomAPI(form.provider, form.endpoint, form.model, form.apiKey, form.saveLocally, form.enabled)) return;
+      saveLocallyCheckbox.checked = this.settings.customAPI.saveLocally;
       refreshLabels();
     };
 
@@ -785,13 +787,6 @@ export class SettingsManager {
     }
   }
 
-  // True while this browser still holds a remembered copy of the key.
-  isKeyStored(apiKey) {
-    try {
-      return [BYOK_PERSISTED_KEY, "userSettings"].some(name => localStorage.getItem(name)?.includes(JSON.stringify(apiKey)));
-    } catch { return false; }
-  }
-
   // Handle provider change and auto-fill endpoint and model
   handleProviderChange(provider, modelInput, endpointInput) {
     const defaults = BYOK_PROVIDERS[normalizeProviderId(provider)];
@@ -844,9 +839,10 @@ export class SettingsManager {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
       if (!check.valid) {
         showPopover(this.shadowEle, check.reason, "error");
-        return;
+        return false;
       }
     }
+    const previous = this.settings.customAPI;
     this.settings.customAPI = {
       provider: provider || "",
       endpoint: endpoint || "",
@@ -856,7 +852,10 @@ export class SettingsManager {
       enabled: enabled || false
     };
     
-    this.saveSettings(this.settings.customAPI);
+    // A key that another tab stored since stays, and this tab keeps its own for the session.
+    const keepStored = typeof keepsStoredKey === "function" && keepsStoredKey(previous, this.settings.customAPI);
+    if (keepStored) this.settings.customAPI.saveLocally = false;
+    this.saveSettings(keepStored ? undefined : this.settings.customAPI);
     if (typeof saveByokConfig === "function") {
       this.isSyncingByok = true;
       try {
@@ -866,8 +865,8 @@ export class SettingsManager {
           endpoint: endpoint || "",
           model: model || "",
           apiKey: apiKey || "",
-          saveLocally: Boolean(saveLocally),
-        });
+          saveLocally: this.settings.customAPI.saveLocally,
+        }, { keepStored });
       } finally {
         this.isSyncingByok = false;
       }
@@ -875,11 +874,14 @@ export class SettingsManager {
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     
     // Show success message
-    if (enabled && provider && endpoint) {
+    if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+      showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
+    } else if (enabled && provider && endpoint) {
       showPopover(this.shadowEle, `Custom API configured: ${provider}`, "success");
     } else if (!enabled) {
       showPopover(this.shadowEle, "Using SocratiQ default AI providers", "success");
     }
+    return true;
   }
 }
 

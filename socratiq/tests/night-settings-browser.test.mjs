@@ -87,7 +87,10 @@ test('constructed legacy settings and import corruption preserve stored data', {
     const otherTab = await context.newPage();
     await otherTab.goto('http://127.0.0.1:4193/indexHtml.js');
     const byokModule = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name).find(name => name.includes('byok-provider.js')));
-    await page.exposeFunction('clearKeyInOtherTab', () => otherTab.evaluate(async url => { (await import(url)).clearByokConfig(); }, byokModule));
+    await page.exposeFunction('inOtherTab', apiKey => otherTab.evaluate(async ({ url, apiKey }) => {
+      const { clearByokConfig, saveByokConfig } = await import(url);
+      if (apiKey) saveByokConfig({ enabled: true, provider: 'openai', apiKey, saveLocally: true }); else clearByokConfig();
+    }, { url: byokModule, apiKey }));
     const scenario = (saveLocally, steps) => page.evaluate(async ({ saveLocally, steps, module }) => {
       const { SettingsManager, setupModal } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');
@@ -109,10 +112,10 @@ test('constructed legacy settings and import corruption preserve stored data', {
       const results = [];
       for (const [id, value] of [[], ...steps]) {
         root.querySelectorAll('.popover-socratiq').forEach(popover => popover.remove());
-        if (id === 'other tab clears') {
-          await window.clearKeyInOtherTab();
+        if (id === 'other tab') {
+          await window.inOtherTab(keys[value]);
           // Another tab's storage writes arrive a moment later.
-          for (let wait = 0; wait < 500 && keyIn(localStorage.getItem('userSettings')) !== 'none'; wait++) await new Promise(resolve => setTimeout(resolve, 20));
+          for (let wait = 0; wait < 500 && keyIn(localStorage.getItem('userSettings')) !== (value ?? 'none'); wait++) await new Promise(resolve => setTimeout(resolve, 20));
         }
         else if (id === 'close') field('#modal1 #close-btn').click();
         else if (id && value === undefined) field(id).click();
@@ -177,8 +180,19 @@ test('constructed legacy settings and import corruption preserve stored data', {
 
       // This tab keeps its own session copy, but nothing writes the key back to shared storage.
       const cleared = { ...current, stored: 'none,none,old' };
-      await check('a key cleared in another tab', [['other tab clears'], ['#show-answers'], ['#api-model', 'claude-haiku-5-5 ']],
+      await check('a key cleared in another tab', [['other tab'], ['#show-answers'], ['#api-model', 'claude-haiku-5-5 ']],
         [cleared, cleared, { ...cleared, form: 'anthropic old false', status: 'Connected: Anthropic Claude (claude-haiku-5-5 )' }]);
+      // A newer key that another tab remembered survives edits here.
+      const newer = { ...current, stored: 'new,new,old' };
+      const edited = { ...newer, form: 'anthropic old false', status: 'Connected: Anthropic Claude (typed)' };
+      await check('another tab remembered a newer key', [['other tab', 'new'], ['#api-model', 'typed'], ['#show-answers']], [newer, edited, edited]);
+
+      const erased = { study: 'none', reader: 'anthropic none', form: 'anthropic none false', stored: 'none,none,none', status: 'Anthropic Claude needs its API key', waiting: false };
+      await check('an erased key stays erased', [['#api-key', ''], ['close']], [erased, erased]);
+
+      const local = { study: 'localhost:1234 none', reader: 'openai none', form: 'openai none false', stored: 'none,none,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
+      await check('a local address needs no key for any provider', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#api-endpoint', 'http://localhost:1234/v1/chat/completions'], ['close']],
+        [unfinished('openai'), switched, local, local]);
     }
     await otherTab.close();
 
