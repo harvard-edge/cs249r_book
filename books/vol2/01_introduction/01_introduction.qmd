@@ -54,7 +54,7 @@ Machine learning at scale has a physics of its own. On one node, performance is 
 
 ::: {.callout-learning-objectives}
 
-- Explain why leaving one machine shifts the binding constraint from local memory to the network, energy, and routine failure
+- Explain why leaving one machine shifts the limiting constraint from local memory to the network, energy, and routine failure
 - Explain how empirical scaling laws drive fleet growth and where breakdown conditions bound compute-optimal allocation
 - Diagnose fleet-scale distribution risks using synchronous tight coupling, reliability gaps, consistency-availability trade-offs, and communication intensity
 - Explain how Compute, Communication, and Coordination extend the Data-Algorithm-Machine lens for production fleets
@@ -92,9 +92,9 @@ from mlsysim.core.units import *
 from mlsysim.fmt import check, fmt, fmt_sci
 ```
 
-Machine learning on a single accelerator is governed by local memory hierarchy and arithmetic intensity, the physics of silicon. The boundary of single-machine systems appears when that local machine is no longer the system. As models move from research prototypes to global services, the binding constraints move outward into racks, networks, power delivery, and recovery machinery. That change is not a smooth extrapolation; it is the **scale moment**\index{Scale Moment!definition}, the physical and operational transformation that occurs when models encounter three recurring walls\index{Scale Moment!canonical triad}: memory, network, and energy.
+Machine learning on a single accelerator is governed by local memory hierarchy and arithmetic intensity, the physics of silicon. The boundary of single-machine systems appears when that local machine is no longer the system. As models move from research prototypes to global services, the limiting constraints move outward into racks, networks, power delivery, and recovery machinery. That change is not a smooth extrapolation; it is the **scale moment**\index{Scale Moment!definition}, the physical and operational transformation that occurs when models encounter three recurring walls\index{Scale Moment!canonical triad}: memory, network, and energy.
 
-On one accelerator the memory wall often binds; after distributing a communication-intensive workload across thousands of nodes, the network wall\index{Scale Moment!processor-to-network shift}\index{Network wall!bisection bandwidth bound} can replace local memory as the primary performance bottleneck. Its hard limits are speed-of-light latency and bisection bandwidth\index{Bisection bandwidth!network wall}, the aggregate bandwidth across the narrowest cut that splits the fleet into two equal halves. On a given fabric, adding workers does not raise that bound, so a tightly coupled job whose traffic must cross the cut stops gaining speed once the cut saturates. Serving billions of users around the clock can then encounter the energy wall\index{Scale Moment!output-to-impact shift}\index{Energy wall!thermodynamic limit}, the limit on how much power a facility can deliver and remove as heat, making thermodynamic efficiency a first-order engineering requirement. Crossing those walls also opens a reliability gap\index{Scale Moment!failure certainty}, making hardware failure a routine event rather than a rare exception.
+On one accelerator the memory wall often sets the limit; after distributing a communication-intensive workload across thousands of nodes, the network wall\index{Scale Moment!processor-to-network shift}\index{Network wall!bisection bandwidth bound} can replace local memory as the primary performance bottleneck. Its hard limits are speed-of-light latency and bisection bandwidth\index{Bisection bandwidth!network wall}, the aggregate bandwidth across the narrowest cut that splits the fleet into two equal halves. On a given fabric, adding workers does not raise that bound, so a tightly coupled job whose traffic must cross the cut stops gaining speed once the cut saturates. Serving billions of users around the clock can then encounter the energy wall\index{Scale Moment!output-to-impact shift}\index{Energy wall!thermodynamic limit}, the limit on how much power a facility can deliver and remove as heat, making thermodynamic efficiency a first-order engineering requirement. Crossing those walls also opens a reliability gap\index{Scale Moment!failure certainty}, making hardware failure a routine event rather than a rare exception.
 
 A synchronous distributed training step gives this change a concrete form. Each worker computes part of the update, exchanges model information with other workers, and waits until the required participants can advance together. These activities give the book its C$^3$ lens: Compute is local execution, Communication moves data between workers, and Coordination keeps their progress and state consistent, including after failures. The Fleet Law expresses the corresponding time budget. Dividing a fixed workload across more devices can shorten local computation, but the step also pays for communication and coordination, less whatever work can overlap. Faster accelerators help only when the remaining costs allow the saved compute time to shorten the whole step.
 
@@ -109,7 +109,9 @@ Building on that single-machine foundation, this book's aim is to develop engine
 # │ TRAINING COMPUTE LANDMARKS
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol2-introduction-scale-moment opening paragraph and the
-# │          FLOPs column of @tbl-training-compute-evolution.
+# │          FLOPs column of @tbl-training-compute-evolution,
+# │          @sec-vol2-intro-ai-scaling-laws-a043,
+# │          @fig-cluster-size-explosion.
 # │
 # │ Goal: Pin the order-of-magnitude training-compute anchors to MLSysIM.
 # │ Show: ~10^18 FLOPs (AlexNet), ~10^20 (BERT-Large), ~10^24 (PaLM), ~10^25 (GPT-4-class
@@ -117,13 +119,18 @@ Building on that single-machine foundation, this book's aim is to develop engine
 # │ How: round(log10(flops)) of vol1/01_introduction/data/compute_trend.csv entries.
 # └─────────────────────────────────────────────────────────────────────────────
 from math import floor, log10
-from mlsysim import load_series
-from mlsysim.fmt import check, fmt_math
+from mlsysim import Literature, Models, load_series
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_word, MarkdownStr
 
 class TrainingComputeLandmarks:
     """Order-of-magnitude training-compute anchors from compute_trend.csv."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    alexnet_gpus = Literature.TrainingRuns.AlexNetGpus
+    alexnet_year = Models.Vision.AlexNet.release_year
+    bert_year = Models.Language.BERT_Large.release_year
+    gpt3_year = Models.Language.GPT3.release_year
+    palm_year = Models.Language.PaLM_540B.release_year
     _trend = {e["model"]: e["flops"] for e in load_series("vol1/01_introduction/data/compute_trend.csv").entries}
     alexnet_flops = _trend["AlexNet"]
     bert_flops = _trend["BERT-Large"]
@@ -136,22 +143,44 @@ class TrainingComputeLandmarks:
     palm_exp = floor(log10(palm_flops))
     gpt4_class_exp = round(log10(gpt4_class_flops))
     span_orders = gpt4_class_exp - alexnet_exp
+    span_orders_raw = log10(gpt4_class_flops / alexnet_flops)
+    span_orders_low = floor(span_orders_raw)
+    span_orders_high = span_orders_low + 1
+    _years = {r["model"]: r["year"] for r in load_series("vol1/01_introduction/data/compute_trend.csv").entries}
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(alexnet_gpus == 2, "Prose: AlexNet fit on two GPUs")
+    check(_years["AlexNet"] == alexnet_year, "Prose: AlexNet year matches the model registry")
+    check(_years["BERT-Large"] == bert_year, "Prose: BERT-Large year matches the model registry")
+    check(_years["GPT-3"] == gpt3_year == 2020, "Prose: GPT-3 year matches the model registry")
+    check(_years["PaLM"] == palm_year, "Prose: PaLM year matches the model registry")
     check(alexnet_exp == 18, f"AlexNet should be ~10^18 FLOPs, got 10^{alexnet_exp}")
     check(bert_exp == 20, f"BERT-Large should be ~10^20 FLOPs, got 10^{bert_exp}")
     check(palm_exp == 24, f"PaLM should be ~10^24 FLOPs, got 10^{palm_exp}")
     check(gpt4_class_exp == 25, f"GPT-4-class estimate should be ~10^25 FLOPs, got 10^{gpt4_class_exp}")
     check(span_orders == 7, f"Prose says 'roughly seven orders of magnitude', got {span_orders}")
+    check(span_orders_low == 7, f"Prose says 'seven to eight orders of magnitude', got {span_orders_raw:.2f}")
+    check(_years["AlexNet"] == 2012, "Table: AlexNet in 2012")
+    check(_years["BERT-Large"] == 2018, "Table: BERT-Large in 2018")
+    check(_years["PaLM"] == 2022, "Table: PaLM in 2022")
+    check(abs(_years["GPT-4-class"] - 2023) < 1e-9, "Table: GPT-4-class in 2023")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alexnet_gpus_word_str = fmt_word(alexnet_gpus)
+    alexnet_year_str = fmt_int(alexnet_year, commas=False)
+    bert_year_str = fmt_int(bert_year, commas=False)
+    gpt3_year_str = fmt_int(gpt3_year, commas=False)
+    palm_year_str = fmt_int(palm_year, commas=False)
+    gpt4_class_year_str = fmt_int(_years["GPT-4-class"], commas=False)
     alexnet_flops_oom_math = fmt_math(f"10^{{{alexnet_exp}}}")
     bert_flops_oom_math = fmt_math(f"10^{{{bert_exp}}}")
     palm_flops_oom_math = fmt_math(f"10^{{{palm_exp}}}")
     gpt4_class_flops_oom_math = fmt_math(f"10^{{{gpt4_class_exp}}}")
+    _words = {7: "seven", 8: "eight"}
+    span_orders_range_word_str = MarkdownStr(f"{_words[span_orders_low]} to {_words[span_orders_high]}")
 ```
 
-Tracing that progression starts between 2012 and the mid-2020s, when public and third-party estimates place training compute growth from roughly `{python} TrainingComputeLandmarks.alexnet_flops_oom_math` FLOPs for AlexNet to about `{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` FLOPs for GPT-4-class models in 2023, seven to eight orders of magnitude, and the largest runs since then have climbed higher still (@fig-training-compute-trend). The difference is qualitative, not merely quantitative. A workload that once fit on two GPUs now spans tens of thousands of accelerators. Recent capability leaps have repeatedly come from applying computation at previously impractical scales, and the empirical scaling laws examined in @sec-vol2-intro-ai-scaling-laws-a043 explain why organizations keep paying for each further order of magnitude.
+Tracing that progression starts between `{python} TrainingComputeLandmarks.alexnet_year_str` and the mid-2020s, when public and third-party estimates place training compute growth from roughly `{python} TrainingComputeLandmarks.alexnet_flops_oom_math` FLOPs for AlexNet to about `{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` FLOPs for GPT-4-class models in `{python} TrainingComputeLandmarks.gpt4_class_year_str`, `{python} TrainingComputeLandmarks.span_orders_range_word_str` orders of magnitude, and the largest runs since then have climbed higher still (@fig-training-compute-trend). The difference is qualitative, not merely quantitative. A workload that once fit on `{python} TrainingComputeLandmarks.alexnet_gpus_word_str` GPUs now spans tens of thousands of accelerators. Recent capability leaps have repeatedly come from applying computation at previously impractical scales, and the empirical scaling laws examined in @sec-vol2-intro-ai-scaling-laws-a043 explain why organizations keep paying for each further order of magnitude.
 
 ```{python}
 #| echo: false
@@ -181,6 +210,8 @@ class Gpt4TrainingScenario:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(num_gpus == 25000, f"Expected 25,000 GPUs in GPT-4 scenario, got {num_gpus}")
+    check(gpu_days == 100, f"Expected 100 days in GPT-4 scenario, got {gpu_days}")
+    check(1 < Systems.Reliability.Gpu.mttf_hours / num_gpus < 6, "Prose: interruptions every few hours")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt4_gpus_approx_str = fmt_count(num_gpus, label="GPU", approx=True)
@@ -239,6 +270,7 @@ class LandmarkTrainingRuns:
         abs((palm_phase1_hours + palm_phase2_hours).to(day).magnitude - palm_days_q.to(day).magnitude) < 0.01,
         "PaLM phases sum to its training duration",
     )
+    check(palm_phase2_chips <= palm_chips, "Table: first PaLM chip count is the peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alexnet_gpus_str = fmt_count(alexnet_gpus, label="GPU")
@@ -256,7 +288,7 @@ class LandmarkTrainingRuns:
     msft_openai_gpus_str = fmt_count(msft_openai_gpus, label="GPU")
 ```
 
-This growth unfolded across a sequence of landmark models. AlexNet\index{AlexNet!two-GPU training} trained on two GTX 580 GPUs for approximately `{python} LandmarkTrainingRuns.alexnet_days_range_str` [@krizhevsky2012imagenet]. BERT\index{BERT!TPU cluster training} required `{python} LandmarkTrainingRuns.bert_chips_str` Tensor Processing Unit (TPU)[^fn-tpu-systolic-array] chips for `{python} LandmarkTrainingRuns.bert_days_str`, roughly `{python} LandmarkTrainingRuns.bert_chip_hours_str` chip hours [@devlin2019].
+This growth unfolded across a sequence of landmark models. AlexNet\index{AlexNet!two-GPU training} trained on `{python} TrainingComputeLandmarks.alexnet_gpus_word_str` GTX 580 GPUs for approximately `{python} LandmarkTrainingRuns.alexnet_days_range_str` [@krizhevsky2012imagenet]. BERT\index{BERT!TPU cluster training} required `{python} LandmarkTrainingRuns.bert_chips_str` Tensor Processing Unit (TPU)[^fn-tpu-systolic-array] chips for `{python} LandmarkTrainingRuns.bert_days_str`, roughly `{python} LandmarkTrainingRuns.bert_chip_hours_str` chip hours [@devlin2019].
 
 ```{python}
 #| echo: false
@@ -339,6 +371,7 @@ class Gpt3TrainingScenario:
     check(training_accelerators == 10000, f"GPT-3 training reference should be 10,000 accelerators, got {training_accelerators}")
     check(24 < achieved_rate_q.magnitude < 25.5, f"must reproduce Patterson's measured 24.6 TFLOP/s per GPU, got {achieved_rate_q.magnitude:.1f}")
     check(mfu < 1, f"reference run cannot exceed V100 peak, got MFU {mfu:.2f}")
+    check("V100" in hw_label, "Prose: V100 GPUs trained GPT-3")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gpt3_params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -390,13 +423,13 @@ GPT-3\index{GPT-3!training compute} consumed an estimated `{python} Gpt3Training
 
 Subsequent landmarks pushed cluster scale still further. PaLM\index{PaLM!TPU scale} trained on `{python} LandmarkTrainingRuns.palm_chips_str` TPU v4 chips for `{python} LandmarkTrainingRuns.palm_phase1_days_str` and then on `{python} LandmarkTrainingRuns.palm_phase2_chips_str` for `{python} LandmarkTrainingRuns.palm_phase2_days_str` more, consuming approximately `{python} TrainingComputeLandmarks.palm_flops_oom_math` FLOPs [@chowdhery2022palm]. OpenAI's GPT-4\index{GPT-4!training compute scenario} report did not disclose model size, training hardware, or training compute, so the GPT-4-class scenario in this section should be read as illustrative rather than a published configuration [@openai2023gpt4]. These examples sit within the rapid training-compute growth trend\index{Training!compute evolution} documented by earlier compute-trend studies [@amodei2018ai; @sevilla2022]. Together, these landmarks show training budgets moving from single-machine experiments into distributed systems where hardware count, wall-clock time, and operational coordination are part of the model design (@tbl-training-compute-evolution).
 
-| **Model**                | **Year** |                            **GPUs/TPUs**                            |                          **Training time**                          |                           **Estimated FLOPs**                           |
-|:-------------------------|:--------:|:-------------------------------------------------------------------:|:-------------------------------------------------------------------:|:-----------------------------------------------------------------------:|
-| **AlexNet**              |   2012   |           `{python} LandmarkTrainingRuns.alexnet_gpus_str`          |        `{python} LandmarkTrainingRuns.alexnet_days_range_str`       |       ~`{python} TrainingComputeLandmarks.alexnet_flops_oom_math`       |
-| **BERT-Large**           |   2018   |            `{python} LandmarkTrainingRuns.bert_tpus_str`            |            `{python} LandmarkTrainingRuns.bert_days_str`            |         ~`{python} TrainingComputeLandmarks.bert_flops_oom_math`        |
-| **GPT-3**                |   2020   |   `{python} Gpt3TrainingScenario.gpt3_accelerators_str` (run est.)  |            ~`{python} Gpt3TrainingScenario.gpt3_days_str`           |          `{python} Gpt3TrainingScenario.gpt3_training_ops_str`          |
-| **PaLM**                 |   2022   |         `{python} LandmarkTrainingRuns.palm_tpus_str` (peak)        |            ~`{python} LandmarkTrainingRuns.palm_days_str`           |         ~`{python} TrainingComputeLandmarks.palm_flops_oom_math`        |
-| **GPT-4-class scenario** |   2023   | `{python} Gpt4TrainingScenario.gpt4_gpus_approx_str` (illustrative) | `{python} Gpt4TrainingScenario.gpt4_days_approx_str` (illustrative) | ~`{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` scenario |
+| **Model**                |                         **Year**                        |                            **GPUs/TPUs**                            |                          **Training time**                          |                           **Estimated FLOPs**                           |
+|:-------------------------|:-------------------------------------------------------:|:-------------------------------------------------------------------:|:-------------------------------------------------------------------:|:-----------------------------------------------------------------------:|
+| **AlexNet**              |   `{python} TrainingComputeLandmarks.alexnet_year_str`  |           `{python} LandmarkTrainingRuns.alexnet_gpus_str`          |        `{python} LandmarkTrainingRuns.alexnet_days_range_str`       |       ~`{python} TrainingComputeLandmarks.alexnet_flops_oom_math`       |
+| **BERT-Large**           |    `{python} TrainingComputeLandmarks.bert_year_str`    |            `{python} LandmarkTrainingRuns.bert_tpus_str`            |            `{python} LandmarkTrainingRuns.bert_days_str`            |         ~`{python} TrainingComputeLandmarks.bert_flops_oom_math`        |
+| **GPT-3**                |    `{python} TrainingComputeLandmarks.gpt3_year_str`    |   `{python} Gpt3TrainingScenario.gpt3_accelerators_str` (run est.)  |            ~`{python} Gpt3TrainingScenario.gpt3_days_str`           |          `{python} Gpt3TrainingScenario.gpt3_training_ops_str`          |
+| **PaLM**                 |    `{python} TrainingComputeLandmarks.palm_year_str`    |         `{python} LandmarkTrainingRuns.palm_tpus_str` (peak)        |            ~`{python} LandmarkTrainingRuns.palm_days_str`           |         ~`{python} TrainingComputeLandmarks.palm_flops_oom_math`        |
+| **GPT-4-class scenario** | `{python} TrainingComputeLandmarks.gpt4_class_year_str` | `{python} Gpt4TrainingScenario.gpt4_gpus_approx_str` (illustrative) | `{python} Gpt4TrainingScenario.gpt4_days_approx_str` (illustrative) | ~`{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` scenario |
 
 : **Training Compute Evolution**: Growth in hardware scale and training duration across published landmarks and an illustrative GPT-4-class scenario, showing why distributed systems become central as training budgets move from `{python} TrainingComputeLandmarks.alexnet_flops_oom_math`-scale to the largest training runs. {#tbl-training-compute-evolution}
 
@@ -406,7 +439,9 @@ Subsequent landmarks pushed cluster scale still further. PaLM\index{PaLM!TPU sca
 # │ WHERE TRAINING-COMPUTE GROWTH COMES FROM
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: Paragraph after @tbl-training-compute-evolution,
-# │          @fig-training-compute-trend, and @sec-vol2-intro-empirical-evidence-scaling-laws-0105.
+# │          @fig-training-compute-trend, and @sec-vol2-intro-empirical-evidence-scaling-laws-0105,
+# │          @fig-cluster-size-explosion,
+# │          @fig-compute-trends.
 # │ Goal:    Split training-compute growth into accelerator count, duration, and
 # │          per-accelerator delivered rate across standalone pretraining runs.
 # │ Show:    ~4.0× per year = ~1.7× accelerators × ~1.4× duration × ~1.7× rate
@@ -420,8 +455,8 @@ Subsequent landmarks pushed cluster scale still further. PaLM\index{PaLM!TPU sca
 import datetime as dt
 import math
 import numpy as np
-from mlsysim import Literature, load_series, viz
-from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple, fmt_percent
+from mlsysim import Literature, load_series, Models, viz
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_multiple
 
 def _decimal_year(s):
     d = dt.date.fromisoformat(s)
@@ -430,13 +465,96 @@ def _decimal_year(s):
 def _in_window(rows, first, last):
     return [r for r in rows if r["training_compute_flop"] and first <= r["date"][:4] <= last]
 
+def _check_cluster_inputs(records, landmarks):
+    """Match the exact Epoch variants before fitting either series."""
+    for name, model in (
+        ("VGG16", Models.Vision.VGG16),
+        ("Gopher (280B)", Models.Language.Gopher_280B),
+        ("Chinchilla", Models.Language.Chinchilla_70B),
+    ):
+        years = [dt.date.fromisoformat(r["date"]).year for r in records if r["model"] == name]
+        check(years == [model.release_year], f"{name}: expected one run in {model.release_year}, got {years}")
+
+    # Epoch supplies the March run duration for the fit. The illustrative
+    # GPT-4 scenario uses the upper end of the registry duration estimate.
+    march_counts = [r["hardware_quantity"] for r in records if r["model"] == "GPT-4 (Mar 2023)"]
+    expected_chips = Models.Language.GPT4.training_accelerators_ref.to(count).magnitude
+    check(march_counts == [expected_chips], f"GPT-4 (Mar 2023): expected one run with {expected_chips} accelerators, got {march_counts}")
+
+    epoch_names = {
+        "AlexNet": "AlexNet",
+        "Megatron-LM": "Megatron-LM (8.3B)",
+        "GPT-3": "GPT-3 175B (davinci)",
+        "PaLM": "PaLM (540B)",
+        "LLaMA 1": "LLaMA-65B",
+        "DeepSeek-V3": "DeepSeek-V3",
+        "Llama 3": "Llama 3.1-405B",
+    }
+    for label, year, accelerators, estimated in landmarks:
+        name = epoch_names[label]
+        matches = [r for r in records if r["model"] == name]
+        years = [dt.date.fromisoformat(r["date"]).year for r in matches]
+        check(years == [year], f"{name}: expected one local run in {year}, got {years}")
+        quantity = matches[0]["hardware_quantity"]
+        # The Microsoft machine estimate is not a published run count.
+        if not estimated and quantity not in (None, ""):
+            check(quantity == accelerators, f"{name}: expected {accelerators} accelerators, got {quantity}")
+
+    # Compare Epoch with the table before either fit. PaLM's table entry
+    # reports three significant digits, so allow half its last place.
+    for name, expected, tolerance in (
+        ("AlexNet", TrainingComputeLandmarks.alexnet_flops, 0),
+        ("BERT-Large", TrainingComputeLandmarks.bert_flops, 0),
+        ("PaLM (540B)", TrainingComputeLandmarks.palm_flops, 0.005e24),
+    ):
+        values = [r["training_compute_flop"] for r in records if r["model"] == name]
+        check(
+            len(values) == 1 and values[0] not in (None, "") and math.isclose(values[0], expected, rel_tol=0, abs_tol=tolerance),
+            f"{name}: expected landmark training FLOPs {expected}, got {values}",
+        )
+
+    # Compare training runs independently of the Microsoft machine estimate.
+    run_models = {
+        "BERT-Large": Models.Language.BERT_Large,
+        "GPT-3 175B (davinci)": Models.Language.GPT3,
+        "PaLM (540B)": Models.Language.PaLM_540B,
+    }
+    for name, model in run_models.items():
+        matches = [r for r in records if r["model"] == name]
+        check(len(matches) == 1, f"{name}: expected one training run, got {len(matches)}")
+        run = matches[0]
+        chips = model.training_accelerators_ref.to(count).magnitude
+        hours = model.training_days_ref.to("hour").magnitude
+        quantity = run["hardware_quantity"]
+        duration = run["training_time_hours"]
+        check(quantity == chips, f"{name}: expected {chips} training accelerators, got {quantity}")
+        check(duration not in (None, "") and math.isclose(duration, hours, rel_tol=1e-9), f"{name}: expected {hours} training hours, got {duration}")
+        if name == "GPT-3 175B (davinci)":
+            ops = model.training_ops.to(flop).magnitude
+            compute = run["training_compute_flop"]
+            check(compute not in (None, "") and math.isclose(compute, ops, rel_tol=1e-9), f"{name}: expected {ops} training FLOPs, got {compute}")
+
 class TrainingComputeGrowth:
     """Decomposition of training-compute growth into count, duration, and rate."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Window extended 2026-11-20 to the end of the 2026-10-12 snapshot (last row 2026-09-09).
     first_year, last_year = "2012", "2026"  # Epoch AI notable models, 2012 through the snapshot
-    all_rows = _in_window(viz.load_series("vol2/01_introduction/data/notable_model_training_runs.csv").entries, first_year, last_year)  # figure rows
+    _published = Literature.TrainingRuns
+    machine_year = 2020  # Microsoft, OpenAI supercomputer announcement [@microsoft2020openaiSupercomputer]
+    cluster_rows = [
+        # (label, year, accelerators, estimated)
+        ("AlexNet", Models.Vision.AlexNet.release_year, float(_published.AlexNetGpus), False),
+        ("Megatron-LM", 2019, float(_published.MegatronLm2019Gpus), False),  # Shoeybi et al. (2019), Megatron-LM
+        ("GPT-3", machine_year, float(_published.MicrosoftOpenAI2020Gpus), True),
+        ("PaLM", Models.Language.PaLM_540B.release_year, Models.Language.PaLM_540B.training_accelerators_ref.to(count).magnitude, False),
+        ("LLaMA 1", 2023, float(_published.Llama1_65B_Gpus), False),  # Touvron et al. (2023), LLaMA
+        ("DeepSeek-V3", Models.Language.DeepSeek_V3.release_year, float(_published.DeepSeekV3Gpus), False),
+        ("Llama 3", Models.Language.Llama3_405B.release_year, Models.Language.Llama3_405B.training_accelerators_ref.to(count).magnitude, False),
+    ]
+    _records = list(viz.load_series("vol2/01_introduction/data/notable_model_training_runs.csv").entries)
+    _check_cluster_inputs(_records, cluster_rows)
+    all_rows = _in_window(_records, first_year, last_year)  # figure rows
     _runs = [r for r in all_rows if r["hardware_quantity"] and r["training_time_hours"] and r["standalone_hw_valid"] == 1]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -459,10 +577,20 @@ class TrainingComputeGrowth:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(count_g * duration_g * rate_g / compute_g - 1) < 1e-6, "The three factors must multiply to the compute trend.")
-    check(0.55 <= fleet_share <= 0.62, f"Prose states about 60 percent of growth is count and duration, got {fleet_share:.3f}.")
+    check(math.isclose(rate_share, 0.4033947349274661, rel_tol=1e-9), f"Epoch fit: expected rate_share = 0.4033947349274661, got {rate_share}")
+    check(math.isclose(fleet_share, 0.596605265072534, rel_tol=1e-9), f"Epoch fit: expected fleet_share = 0.596605265072534, got {fleet_share}")
     check(9 <= span_orders < 10, f"Caption says about nine orders from AlexNet (as @sec-sustainable-ai), got {span_orders:.1f}.")
     check(run_count == 132, f"Decomposition rests on 132 standalone runs, 2012 through the snapshot, got {run_count}.")
     check(_largest["model"] == "GPT-6 Astra" and run_count == 132, "fig-alt names GPT-6 Astra and 132 runs; update it with the data.")
+    check(math.isclose(compute_g, 3.958694761000775, rel_tol=1e-9), f"Epoch fit: expected compute_g = 3.958694761000775, got {compute_g}")
+    check(math.isclose(count_g, 1.6590647149872066, rel_tol=1e-9), f"Epoch fit: expected count_g = 1.6590647149872066, got {count_g}")
+    check(math.isclose(duration_g, 1.369743828205931, rel_tol=1e-9), f"Epoch fit: expected duration_g = 1.369743828205931, got {duration_g}")
+    check(math.isclose(rate_g, 1.742004759451545, rel_tol=1e-9), f"Epoch fit: expected rate_g = 1.742004759451545, got {rate_g}")
+    check(math.isclose(span_orders, 9.327945569341145, rel_tol=1e-9), f"Epoch fit: expected span_orders = 9.327945569341145, got {span_orders}")
+    check([r["training_compute_flop"] for r in all_rows].count(_largest["training_compute_flop"]) == 1, "Alt: a unique largest run")
+    check((min(r["date"] for r in all_rows)[:4], str(_last_date.year)) == ("2012", "2026"), "Alt: publication years 2012 to 2026")
+    check(round(math.log10(min(r["training_compute_flop"] for r in all_rows))) == 14, "Alt: minimum near 10^14 FLOPs")
+    check(round(math.log10(max(r["training_compute_flop"] for r in all_rows))) == 27, "Alt: maximum near 10^27 FLOPs")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     run_count_str = fmt_int(run_count)
@@ -470,12 +598,12 @@ class TrainingComputeGrowth:
     count_mult_str = fmt_multiple(count_g, precision=1)
     duration_mult_str = fmt_multiple(duration_g, precision=1)
     rate_mult_str = fmt_multiple(rate_g, precision=1)
-    rate_share_pct_str = fmt_percent(round(rate_share, 2), precision=0, style="prose")
-    fleet_share_pct_str = fmt_percent(round(fleet_share, 2), precision=0, style="prose")
+    rate_share_pct_str = fmt_int(rate_share * 100, suffix=" percent")
+    fleet_share_pct_str = fmt_int(fleet_share * 100, suffix=" percent")
     last_month_str = MarkdownStr(_last_date.strftime("%B %Y"))
 ```
 
-Epoch AI's database of notable models records, for each training run it can document, the compute the run consumed together with how many accelerators it used and for how long [@epochai2026notable]. Plotted run by run, training compute climbs steadily on a logarithmic scale, and it separates early single-node vision models from multi-node transformer training (@fig-training-compute-trend, panel a). Because training compute for a standalone run is the product of the accelerator count, the training duration, and the rate each accelerator delivers, the same records also show where the growth came from once fine-tunes and actor-learner runs with uncounted compute are excluded. Across the `{python} TrainingComputeGrowth.run_count_str` standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three, compute grew about `{python} TrainingComputeGrowth.compute_mult_str` per year. The accelerator count grew `{python} TrainingComputeGrowth.count_mult_str` per year, the duration `{python} TrainingComputeGrowth.duration_mult_str`, and the delivered rate per accelerator, which folds in both faster hardware and better utilization, `{python} TrainingComputeGrowth.rate_mult_str` (@fig-training-compute-trend, panel b). A higher delivered rate per accelerator supplied `{python} TrainingComputeGrowth.rate_share_pct_str` of that growth. More accelerators running for longer supplied the remaining `{python} TrainingComputeGrowth.fleet_share_pct_str`, and that majority share must come from the fleet rather than from any single accelerator.
+Epoch AI's database of notable models records training compute and, when available, the accelerator count and training duration [@epochai2026notable]. Plotted run by run, training compute climbs steadily on a logarithmic scale, and it separates early single-node vision models from multi-node transformer training (@fig-training-compute-trend, panel a). Because training compute for a standalone run is the product of the accelerator count, the training duration, and the rate each accelerator delivers, the same records also show where the growth came from once fine-tunes and actor-learner runs with uncounted compute are excluded. Across the `{python} TrainingComputeGrowth.run_count_str` standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three, compute grew about `{python} TrainingComputeGrowth.compute_mult_str` per year. The accelerator count grew `{python} TrainingComputeGrowth.count_mult_str` per year, the duration `{python} TrainingComputeGrowth.duration_mult_str`, and the delivered rate per accelerator, which folds in both faster hardware and better utilization, `{python} TrainingComputeGrowth.rate_mult_str` (@fig-training-compute-trend, panel b). A higher delivered rate per accelerator supplied `{python} TrainingComputeGrowth.rate_share_pct_str` of that growth. More accelerators running for longer supplied the remaining `{python} TrainingComputeGrowth.fleet_share_pct_str`, and that majority share must come from the fleet rather than from any single accelerator.
 
 ::: {#fig-training-compute-trend fig-env="figure" fig-pos="htb" fig-cap="**Where Training-Compute Growth Comes From**: (a) Training compute of notable models published from 2012 through `{python} TrainingComputeGrowth.last_month_str` on a logarithmic axis, colored by domain, spanning about nine orders of magnitude from AlexNet to the largest runs; the dashed line is a least-squares fit. (b) Annual growth factors fitted to the `{python} TrainingComputeGrowth.run_count_str` standalone runs that report accelerator count and training duration, excluding fine-tunes that inherit parent pretraining FLOPs and distributed RL runs whose hardware counts omit actor CPUs. Compute growth is the product of the other three bars, and the bar lengths are drawn on a logarithmic scale so each factor's share of the growth reads directly as its length. The delivered rate per accelerator includes both hardware speed and utilization. Data from @epochai2026notable; many values are Epoch AI estimates." fig-alt="Two stacked panels. Top: log-scale scatter of training compute from about 10 to the 14 to 10 to the 27 FLOPs against publication dates from 2012 to 2026, with language models in blue, vision models in green, and other domains in gray, and a dashed fitted line rising through them. AlexNet and the largest run, GPT-6 Astra, are labeled. Bottom: four horizontal bars of annual growth factor on a logarithmic axis across 132 standalone runs. Training compute grows about 4.0 times per year; accelerator count about 1.7 times, training duration about 1.4 times, and delivered rate per accelerator about 1.7 times."}
 
@@ -583,34 +711,40 @@ The language-model points pull away from the vision points because compute deman
 # └─────────────────────────────────────────────────────────────────────────────
 from math import log10
 from mlsysim import Literature, load_series, Models
-from mlsysim.fmt import check, fmt_count
+from mlsysim.fmt import check, fmt_count, fmt_int, fmt_math, fmt_multiple, fmt_word
 
 class ClusterSizeLandmarks:
     """Accelerator counts for landmark training runs, 2012 to 2024."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    _runs = Literature.TrainingRuns
-    rows = [
-        # (label, year, accelerators, estimated)
-        ("AlexNet", 2012, float(_runs.AlexNetGpus), False),
-        ("Megatron-LM", 2019, float(_runs.MegatronLm2019Gpus), False),
-        ("GPT-3", 2020, float(_runs.MicrosoftOpenAI2020Gpus), True),
-        ("PaLM", 2022, Models.Language.PaLM_540B.training_accelerators_ref.to(count).magnitude, False),
-        ("LLaMA 1", 2023, float(_runs.Llama1_65B_Gpus), False),
-        ("DeepSeek-V3", 2024, float(_runs.DeepSeekV3Gpus), False),
-        ("Llama 3", 2024, Models.Language.Llama3_405B.training_accelerators_ref.to(count).magnitude, False),
-    ]
+    machine_year = TrainingComputeGrowth.machine_year
+    rows = TrainingComputeGrowth.cluster_rows
     first_gpus = rows[0][2]
     last_gpus = rows[-1][2]
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     growth_orders = log10(last_gpus / first_gpus)
+    _by_model = {r[0]: r for r in rows}
+    _verified = [(y, g) for _, y, g, est in rows if not est]
+    _annual = 10 ** np.polyfit([y for y, g in _verified], [log10(g) for y, g in _verified], 1)[0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(_by_model["GPT-3"][1] == machine_year == 2020, "Prose: Microsoft built the OpenAI machine in 2020")
+    check(_by_model["PaLM"][1] == TrainingComputeLandmarks.palm_year, "PaLM fit year must match the landmark table")
+    check(1.9 < _annual < 2.1, "Prose: the annual cluster growth factor is approximately two")
     check(first_gpus == 2, "Prose spells out 'two GPUs for AlexNet'")
     check(3.5 < growth_orders < 4.5, f"Prose says roughly four orders of magnitude, got {growth_orders:.2f}")
+    check(_by_model["AlexNet"][1:3] == (2012, first_gpus), "Alt: bracket starts at AlexNet in 2012")
+    check(_by_model["Llama 3"][1:3] == (2024, last_gpus), "Alt: bracket ends at Llama 3 in 2024")
+    check(_by_model["Llama 3"][2] == 16384, "Alt: Llama 3 used 16384 accelerators")
+    check([r[0] for r in rows if r[3]] == ["GPT-3"], "Prose: GPT-3 alone is estimated")
+    check(_annual > TrainingComputeGrowth.count_g, "Prose: faster than the average run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    machine_year_str = fmt_int(machine_year, commas=False)
+    growth_orders_word_str = fmt_word(float(fmt_int(growth_orders)))
+    annual_mult_str = fmt_multiple(float(fmt_int(_annual)), precision=0)
+    annual_math = fmt_math(rf"\sim {annual_mult_str}".replace("×", r"\times"))
     llama3_gpus_str = fmt_count(last_gpus, label="H100 GPU", plural_label="H100 GPUs")
 ```
 
@@ -741,7 +875,7 @@ for _v in (ClusterSizeLandmarks.first_gpus, ClusterSizeLandmarks.last_gpus):
 ax.text(
     _bx - 0.25,
     10 ** (np.log10(ClusterSizeLandmarks.first_gpus * ClusterSizeLandmarks.last_gpus) / 2 - 0.6),
-    "four orders\nof magnitude",
+    f"{ClusterSizeLandmarks.growth_orders_word_str} orders\nof magnitude",
     fontsize=10,
     color=COLORS["primary"],
     ha="right",
@@ -755,7 +889,7 @@ plt.close()
 
 :::
 
-Across the four-order-of-magnitude climb charted in @fig-cluster-size-explosion, accelerator counts rise from two GPUs for AlexNet to `{python} ClusterSizeLandmarks.llama3_gpus_str` for Llama 3 along an annual doubling trajectory ($\sim 2\times$ per year). The one estimated point is GPT-3's, placed at the size of the Microsoft supercomputer built for OpenAI in 2020, more than `{python} LandmarkTrainingRuns.msft_openai_gpus_str` [@microsoft2020openaiSupercomputer]. This empirical trajectory is the foundation of the scale moment, because leading models have required far larger accelerator fleets than earlier deep-learning landmarks. The curve alone, however, does not explain which constraint breaks first. Large language-model training, recommendation serving, and federated mobile learning all encounter fleet scale, but each stresses a different part of the system.
+Across the roughly `{python} ClusterSizeLandmarks.growth_orders_word_str`-order-of-magnitude climb charted in @fig-cluster-size-explosion, accelerator counts rise from `{python} TrainingComputeLandmarks.alexnet_gpus_word_str` GPUs for AlexNet to `{python} ClusterSizeLandmarks.llama3_gpus_str` for Llama 3 along an annual doubling trajectory (`{python} ClusterSizeLandmarks.annual_math` per year). The one estimated point is GPT-3's, placed at the size of the Microsoft supercomputer built for OpenAI in `{python} ClusterSizeLandmarks.machine_year_str`, with `{python} LandmarkTrainingRuns.msft_openai_gpus_str` [@microsoft2020openaiSupercomputer]. This empirical trajectory is the foundation of the scale moment, because leading models have required far larger accelerator fleets than earlier deep-learning landmarks. The curve alone, however, does not explain which constraint breaks first. Large language-model training, recommendation serving, and federated mobile learning all encounter fleet scale, but each stresses a different part of the system.
 
 Three **lighthouse archetypes**\index{Lighthouse archetype!definition} turn that growth curve into an engineering question (@sec-vol2-introduction-archetypes develops the full roster and its C$^3$ taxonomy mapping), showing that "more machines" is not one engineering problem because the dominant constraint depends on what must cross the fleet boundary. The same increase in accelerator count can produce a network wall for a large language model split across devices\index{Model parallelism!multi-node partitioning}, either within each layer (tensor parallelism) or by assigning consecutive groups of layers to different devices as pipeline stages (pipeline parallelism\index{Pipeline parallelism!multi-node partitioning}). It can produce a coordination bottleneck for a recommendation model whose embedding tables, which map each user and item to a vector, are spread across hundreds of nodes, so each request must route its sparse lookups to the many nodes that hold its rows. It can also produce a per-device compute ceiling for federated learning, which trains on millions of phones without collecting their raw data and so takes the problem beyond the data center.
 
@@ -763,17 +897,13 @@ Three **lighthouse archetypes**\index{Lighthouse archetype!definition} turn that
 ↪ Data, tensor, and pipeline parallelism, and the traffic each places on the fabric, are developed in @sec-distributed-training-systems.
 :::
 
-::: {.column-margin .margin-pointer}
-↪ Federated rounds across millions of devices, where dropouts, stragglers, and per-device budgets bind, are developed in @sec-edge-intelligence-federated-systems.
-:::
-
 Moving from one machine to many changes the governing physics of the system, not merely its device count. On a single node, memory bandwidth can limit the rate at which accelerators perform useful work. Accelerators on that node may still wait for one another during a collective. A fleet executes across a shared network fabric under a scheduler that places and recovers the job, which exposes the workload to the network wall, to stragglers, and to routine node failures (@fig-scale-moment-discontinuity).
 
-::: {#fig-scale-moment-discontinuity fig-env="figure" fig-pos="htb" fig-cap="**The Scale Discontinuity**: On a single machine (left), the usual binding constraint is the memory wall between the accelerators and their high-bandwidth memory, and synchronization stays within the node. In a fleet (right), nodes exchange state over a shared network fabric under a scheduler that places the job and recovers it, so the three C$^3$ roles appear as separate components. The fabric can become the binding network wall, and failed and slow nodes become routine events that hold back the whole job." fig-alt="Two panels. Left, labeled single machine: one node frame holding four dark accelerator squares above four stacks of HBM layers, each accelerator joined to its stack by a link that crosses a red dashed band labeled memory wall; the label below reads no remote nodes to wait for. Right, labeled fleet: a scheduler and recovery box above a dashed enclosure holding eight small node frames in two rows, each a miniature of the left node with four accelerators; all connect to a central network fabric bar that sits inside a red dashed band labeled network wall. One node is marked failed, one is marked slow with a dashed red border, and the other six are labeled waiting. A legend maps dark blue to compute C1, amber to communication C2, and violet to coordination C3."}
+::: {#fig-scale-moment-discontinuity fig-env="figure" fig-pos="htb" fig-cap="**The Scale Discontinuity**: On a single machine (left), the usual limiting constraint is the memory wall between the accelerators and their high-bandwidth memory, and synchronization stays within the node. In a fleet (right), nodes exchange state over a shared network fabric under a scheduler that places the job and recovers it, so the three C$^3$ roles appear as separate components. Across that fabric, the network wall can become the limiting constraint, and failed and slow nodes become routine events that hold back the whole job." fig-alt="Two panels. Left, labeled single machine: one node frame holding four dark accelerator squares above four stacks of HBM layers, each accelerator joined to its stack by a link that crosses a red dashed band labeled memory wall; the label below reads no remote nodes to wait for. Right, labeled fleet: a scheduler and recovery box above a dashed enclosure holding eight small node frames in two rows, each a miniature of the left node with four accelerators; all connect to a central network fabric bar that sits inside a red dashed band labeled network wall. One node is marked failed, one is marked slow with a dashed red border, and the other six are labeled waiting. A legend maps dark blue to compute C1, amber to communication C2, and violet to coordination C3."}
 ![](images/svg/scale-moment-discontinuity.svg)
 :::
 
-At fleet scale, the binding constraint may shift from local silicon to the network fabric, while resilience joins optimization as a primary concern. The unit of compute is no longer a single server but a **machine learning fleet**\index{Machine learning fleet!definition}, an interconnected distributed system designed to act as a coherent engine.
+At fleet scale, the limiting constraint may shift from local silicon to the network fabric, while resilience joins optimization as a primary concern. The unit of compute is no longer a single server but a **machine learning fleet**\index{Machine learning fleet!definition}, an interconnected distributed system designed to act as a coherent engine.
 
 ::: {#dfn-introduction-machine-learning-fleet .callout-definition title="Machine learning fleet"}
 
@@ -827,6 +957,7 @@ class Llama3PretrainingRecord:
     check(gpus == 16384, f"Llama 3 405B ran on 16,384 GPUs, got {gpus}")
     check(hw_label.startswith("H100"), f"Prose names H100 GPUs, got {hw_label}")
     check(2.5 < hours_per_interruption < 3.5, f"Prose says about one interruption every 3 hours, got {hours_per_interruption:.1f} h")
+    check(round(effective_time_fraction * 100) <= effective_time_fraction * 100 < 100, "Prose: more than the displayed lower bound")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     llama3_gpus_str = fmt_count(gpus, label="H100 GPU", plural_label="H100 GPUs")
@@ -869,6 +1000,8 @@ class InfiniBandScenario:
     from mlsysim.fmt import check, fmt_bandwidth
 
     check(ndr_gbps > hdr_gbps, "NDR bandwidth must be greater than HDR bandwidth")
+    check(200 <= hdr_gbps < 600, "Prose: HDR is a few hundred gigabits per second")
+    check(200 <= ndr_gbps < 600, "Prose: NDR is a few hundred gigabits per second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_hdr_gbit_per_s_str = fmt_bandwidth(hdr, unit=Gbps, precision=0, commas=False)
@@ -887,7 +1020,7 @@ class InfiniBandScenario:
 # │
 # │ Goal: Source the named production fleets from MLSysIM.
 # │ Show: Meta RSC 16,000 A100 GPUs on HDR InfiniBand; Microsoft/OpenAI
-# │       2020 machine with more than 10,000 GPUs.
+# │       2020 machine with 10,000 GPUs.
 # │ How: Systems.Clusters.Meta_RSC_A100_16K; Literature.TrainingRuns.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -965,7 +1098,7 @@ class InfiniBandStackRecap:
 
 Inside one H100 server, NVLink moves tensors between accelerators at `{python} InfiniBandStackRecap.nvlink_h100_perdir_gb_per_s_str` in each direction per accelerator. Once a training job spans racks, the same tensors leave through an InfiniBand NDR port at `{python} InfiniBandStackRecap.ib_ndr_gbit_per_s_str` (`{python} InfiniBandStackRecap.ib_ndr_gb_per_s_str`) in each direction, a bandwidth step down of roughly `{python} InfiniBandStackRecap.step_down_mult_str` for an accelerator served by one such port. That step illustrates a general pattern. The layered structure of an ML system persists across scale, while the physics at each layer changes.
 
-The **fleet stack**\index{Fleet Stack!definition} names the fleet's layers by grouping them into four bands, Infrastructure at the bottom, then Distribution, Serving, and Governance at the top, with two rows in each (@fig-fleet-stack). At the bottom, the hardware substrate of one node grows into the Infrastructure band, whose Facility and Accelerators row houses many nodes and whose Fabric and Storage row joins them with an RDMA fabric spanning racks. There the binding constraint can shift from the memory wall\index{Memory wall!intra-node bound} to the network wall as network congestion and message-passing latency consume a growing share of step time. Efficient data movement inside each node remains a prerequisite, because a fleet of underutilized nodes only multiplies the waste. One layer up, system software (a single CUDA runtime managing PCIe direct memory access (DMA)) becomes the Distribution band. This band holds the NVIDIA Collective Communications Library (NCCL) and RDMA libraries that coordinate thousands of processes across the fabric, together with the schedulers that place distributed jobs and the recovery machinery that restarts them.
+The **fleet stack**\index{Fleet Stack!definition} names the fleet's layers by grouping them into four bands, Infrastructure at the bottom, then Distribution, Serving, and Governance at the top, with two rows in each (@fig-fleet-stack). At the bottom, the hardware substrate of one node grows into the Infrastructure band, whose Facility and Accelerators row houses many nodes and whose Fabric and Storage row joins them with an RDMA fabric spanning racks. There the limiting constraint can shift from the memory wall\index{Memory wall!intra-node bound} to the network wall as network congestion and message-passing latency consume a growing share of step time. Efficient data movement inside each node remains a prerequisite, because a fleet of underutilized nodes only multiplies the waste. One layer up, system software (a single CUDA runtime managing PCIe direct memory access (DMA)) becomes the Distribution band. This band holds the NVIDIA Collective Communications Library (NCCL) and RDMA libraries that coordinate thousands of processes across the fabric, together with the schedulers that place distributed jobs and the recovery machinery that restarts them.
 
 ::: {#fig-fleet-stack fig-env="figure" fig-pos="htb" fig-cap="**The Fleet Stack**: The organizing framework for this book, eight rows grouped into four bands, one band per part. Each band is labeled with its part number and a short functional name for that part, and each row lists what it holds beside the icon that marks it in the chapter margin stacks; the Reliability & Control row, for example, is where orchestration, scheduling, and recovery live. Capabilities decided in a lower band constrain the choices available in the bands above it. The same stack, shaded to show each chapter's focus, appears beside the Purpose of every chapter." fig-alt="Stack of eight rows in four bands, labeled on the left Part I Infrastructure, Part II Distribution, Part III Serving, and Part IV Governance from bottom to top. Rows from bottom: Facility and Accelerators, Fabric and Storage, Distributed Execution, Reliability and Control, Runtime and Serving, Operations, Assurance, and Governance and Sustainability; each row shows its name, a short list of what it holds, and a small line icon at its right end. The bands widen and darken from top to bottom, so Infrastructure forms the widest, darkest foundation and Governance the narrowest, palest top. Short upward arrows join each band to the one above it, and a long upward arrow on the left is labeled lower bands constrain upper ones."}
 ![](images/svg/fleet-stack.svg){width="100%"}
@@ -1058,14 +1191,17 @@ On a single GPU, a dense training step keeps its gradients in local memory, so m
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ GPT-3 GRADIENT FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-introduction-communication-becomes-dominant-e1b6
+# │ Context: @sec-introduction-communication-becomes-dominant-e1b6,
+# │          @sec-vol2-introduction-ci-ratio,
+# │          @sec-introduction-energyscale-invariant-a0d6,
+# │          @sec-vol2-intro-summary-66bb.
 # │
 # │ Goal: Pin GPT-3 FP32 and FP16 gradient tensor footprints.
 # │ Show: 175B parameters; 700 GB FP32 / 350 GB FP16 gradients.
 # │ How: Models.Language.GPT3.parameters × element byte width.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import assert_qty_close, fmt_memory, fmt_params
+from mlsysim.fmt import assert_qty_close, check, fmt_memory, fmt_params
 
 class Gpt3CommunicationScenario:
     """GPT-3 gradient footprint statistics."""
@@ -1079,6 +1215,7 @@ class Gpt3CommunicationScenario:
     gradient_fp16_q = params * BYTES_FP16
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(params == 175 * BILLION, "Prose: the reference model has 175B parameters")
     assert_qty_close(gradient_fp32_q, 700, GB, message="GPT-3 FP32 gradient size should be 700 GB")
     assert_qty_close(gradient_fp16_q, 350, GB, message="GPT-3 FP16 gradient size should be 350 GB")
 
@@ -1088,7 +1225,7 @@ class Gpt3CommunicationScenario:
     gpt3_gradient_fp16_gb_str = fmt_memory(gradient_fp16_q, unit=GB, precision=0, commas=False)
 ```
 
-In distributed data-parallel training, that inter-server exchange synchronizes gradients across workers after each batch: for a `{python} Gpt3CommunicationScenario.gpt3_params_b_str`-parameter model, gradients occupy `{python} Gpt3CommunicationScenario.gpt3_gradient_fp32_gb_str` in FP32 or `{python} Gpt3CommunicationScenario.gpt3_gradient_fp16_gb_str` in FP16. A bandwidth-optimal gradient exchange moves roughly twice the gradient size per worker across the fabric for large worker counts (@sec-communication-collective-operations-collective-operations-ring-allreduce-ffce derives the Ring AllReduce schedule and its $2(\DeviceCount-1)/\DeviceCount$ traffic factor), so on slower interconnects or partitions with little computation per communicated byte, network traffic can consume a large share of each iteration. Example \ref{exmp-introduction-coordination-energy-tax} later prices the gradient exchange of the 175B reference job in seconds per step.
+In distributed data-parallel training, that inter-server exchange synchronizes gradients across workers after each batch: for a `{python} Gpt3CommunicationScenario.gpt3_params_b_str`-parameter model, gradients occupy `{python} Gpt3CommunicationScenario.gpt3_gradient_fp32_gb_str` in FP32 or `{python} Gpt3CommunicationScenario.gpt3_gradient_fp16_gb_str` in FP16. A bandwidth-optimal gradient exchange moves roughly twice the gradient size per worker across the fabric for large worker counts (@sec-communication-collective-operations-collective-operations-ring-allreduce-ffce derives the Ring AllReduce schedule and its $2(\DeviceCount-1)/\DeviceCount$ traffic factor), so on slower interconnects or partitions with little computation per communicated byte, network traffic can consume a large share of each iteration. Example \ref{exmp-introduction-coordination-energy-tax} later prices the gradient exchange of the `{python} Gpt3CommunicationScenario.gpt3_params_b_str` reference job in seconds per step.
 
 ::: {.column-margin .margin-pointer}
 ↪ The $\MessageStartupLatency$-$\LinkBandwidth$ communication model, with the per-interconnect latency and bandwidth parameters that turn a link's specifications into a predicted transfer cost, is developed in @sec-appdx-comm-foundations-alpha-beta.
@@ -1222,7 +1359,9 @@ Splitting a fixed batch across still more accelerators shrinks the local operati
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ REFERENCE JOB COMMUNICATION INTENSITY AT TWO SCALES
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: worked value in @sec-vol2-introduction-ci-ratio.
+# │ Context: worked value in @sec-vol2-introduction-ci-ratio,
+# │          @sec-vol2-intro-computeoptimal-resource-allocation-541a,
+# │          @sec-introduction-energyscale-invariant-a0d6.
 # │
 # │ Goal: Compute the communication intensity of the 175B reference job's
 # │       data-parallel gradient exchange on 1,024 and on 8,192 GPUs, and
@@ -1238,6 +1377,8 @@ Splitting a fixed batch across still more accelerators shrinks the local operati
 # │      Guard ties the bytes to the solver's modeled DP exchange time.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_flop_rate, fmt_math, fmt_memory, fmt_multiple, fmt_percent, sci_latex
+from mlsysim import Literature
+from mlsysim.fmt import fmt_int, fmt_word
 from mlsysim.physics import calc_ring_allreduce_data_factor
 
 class ReferenceJobCiRatio:
@@ -1246,21 +1387,28 @@ class ReferenceJobCiRatio:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     small = Scenarios.DenseLLMPretrainingStep  # shared 175B reference job, 1,024 H100 GPUs
     large = Scenarios.DenseLLMPretrainingStep8K  # the same job and global batch on 8,192 GPUs
-    params = small.replica.workload.parameters.to(param).magnitude
+    small_params = small.replica.workload.parameters
+    large_params = large.replica.workload.parameters
+    params = small_params.to(param).magnitude
     replica_gpus = small.replica.replica_gpus
     grad_bytes_per_param = BYTES_FP16  # 16-bit gradients
-    flops_per_param_token = 6  # forward 2 + backward 4 (@sec-appdx-dam-taxonomy-transformer-arithmetic)
+    forward_flops = Literature.Chinchilla.DecodeConstant
+    ring_factor = Literature.Communication.RingAllreduceFactor
+    flops_per_param_token = Literature.Chinchilla.ComputeConstant  # forward 2 + backward 4 (@sec-appdx-dam-taxonomy-transformer-arithmetic)
     link_bw = small.fleet.fabric.bandwidth  # one NDR port per GPU
     peak = small.fleet.node.accelerator.compute.peak_flops
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    backward_flops = flops_per_param_token - forward_flops
     grad_per_gpu = params * grad_bytes_per_param / replica_gpus
     small_seqs = small.global_batch_sequences // small.data_parallel
     large_seqs = large.global_batch_sequences // large.data_parallel
     small_tokens = small.global_batch_tokens // small.data_parallel
     large_tokens = large.global_batch_tokens // large.data_parallel
-    small_bytes = (calc_ring_allreduce_data_factor(small.data_parallel) * grad_per_gpu).to(GB)
-    large_bytes = (calc_ring_allreduce_data_factor(large.data_parallel) * grad_per_gpu).to(GB)
+    small_factor = calc_ring_allreduce_data_factor(small.data_parallel)
+    large_factor = calc_ring_allreduce_data_factor(large.data_parallel)
+    small_bytes = (small_factor * grad_per_gpu).to(GB)
+    large_bytes = (large_factor * grad_per_gpu).to(GB)
     small_flops = flops_per_param_token * params * small_tokens / replica_gpus
     large_flops = flops_per_param_token * params * large_tokens / replica_gpus
     small_ci = small_bytes.to(byte).magnitude / small_flops
@@ -1272,6 +1420,11 @@ class ReferenceJobCiRatio:
     gpu_growth = large.fleet.total_accelerators / small.fleet.total_accelerators
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(forward_flops == 2, "Prose: two forward FLOPs per parameter per token")
+    check(ring_factor == 2, "Prose: the ring factor approaches two")
+    for _job, _factor in ((small, small_factor), (large, large_factor)):
+        _n = _job.data_parallel
+        check(_factor == ring_factor * (_n - 1) / _n, f"Ring traffic must match the literature factor for {_n} replicas")
     check(replica_gpus == large.replica.replica_gpus == 64, f"Prose divides by a 64-GPU replica, got {replica_gpus}")
     check(small.precision == large.precision == "fp16", "Prose states a 16-bit gradient exchange")
     check((small.global_batch_sequences, small_seqs, large_seqs) == (1536, 96, 12), "Prose states 1,536 sequences: 96, then 12, per replica")
@@ -1285,12 +1438,24 @@ class ReferenceJobCiRatio:
     check(small_to_balance < 0.1, f"Prose says the 1,024-GPU job sits far below balance, got {small_to_balance:.3f}")
     check(0.4 < large_to_balance < 0.7, f"Prose says the 8,192-GPU job sits near half of balance, got {large_to_balance:.3f}")
     check(gpu_growth == 8 and abs(small_flops / large_flops - 8) < 1e-9, "Prose says local work falls by the same 8x as the GPU count")
+    check(small_params == Models.Language.GPT3.parameters == large_params, "Both reference jobs must use the exact GPT-3 parameter count")
+    check(flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
+    check(large.fleet.node.accelerator.compute.peak_flops == peak, "Prose: same peak for the same balance")
+    check(small.global_batch_sequences == large.global_batch_sequences, "Prose: fixed sequence batch")
+    check(small_bytes < large_bytes < 1.1 * small_bytes, "Prose: ring bytes rise by less than a tenth")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    forward_word_str = fmt_word(forward_flops)
+    backward_word_str = fmt_word(backward_flops)
+    ring_factor_word_str = fmt_word(ring_factor)
+    train_word_str = fmt_word(flops_per_param_token)
+    train_factor_str = fmt_int(flops_per_param_token)
+    train_math = fmt_math(rf"\TrainingCompute \approx {train_factor_str}\Parameters \DatasetSize")
     small_gpus_str = fmt_count(small.fleet.total_accelerators, label="H100 GPU", plural_label="H100 GPUs")
     large_gpus_str = fmt_count(large.fleet.total_accelerators)
     replica_gpus_str = fmt_count(replica_gpus)
     batch_seqs_str = fmt_count(small.global_batch_sequences)
+    seq_len_str = fmt_count(small.context_length)
     small_dp_str = fmt_count(small.data_parallel)
     large_dp_str = fmt_count(large.data_parallel)
     small_seqs_str = fmt_count(small_seqs)
@@ -1312,9 +1477,9 @@ class ReferenceJobCiRatio:
     gpu_growth_mult_str = fmt_multiple(gpu_growth, precision=0)
 ```
 
-The 175B reference job gives the ratio a concrete value. @Sec-introduction-archetype-gpt4llama3-b02f fixes that job as Archetype A's running instance, with `{python} ReferenceJobCiRatio.small_gpus_str`, each data-parallel worker a replica of the model spread over `{python} ReferenceJobCiRatio.replica_gpus_str` GPUs, and a global batch of `{python} ReferenceJobCiRatio.batch_seqs_str` sequences per step. Each of the `{python} ReferenceJobCiRatio.small_dp_str` replicas therefore processes `{python} ReferenceJobCiRatio.small_seqs_str` sequences, or `{python} ReferenceJobCiRatio.small_tokens_str` tokens, per step. Dividing both the replica's traffic and its work among its GPUs leaves the ratio unchanged, so it can be computed per GPU. Each GPU's share of the work is about six FLOPs per parameter per token, two in the forward pass and four in the backward pass (@sec-appdx-dam-taxonomy-transformer-arithmetic), or `{python} ReferenceJobCiRatio.small_flops_math` FLOPs, while its 16-bit ring AllReduce of its gradient slice across the replicas sends about `{python} ReferenceJobCiRatio.small_bytes_str` (counting sent bytes against the unidirectional link rate). The communication intensity is therefore about `{python} ReferenceJobCiRatio.small_ci_math` bytes per FLOP. An H100 on one `{python} ReferenceJobCiRatio.link_bw_str` InfiniBand link has a fabric balance of `{python} ReferenceJobCiRatio.balance_math` bytes per FLOP, its per-direction link bandwidth (`{python} ReferenceJobCiRatio.link_bw_gbs_str`) divided by its dense 16-bit peak arithmetic rate (`{python} ReferenceJobCiRatio.peak_str`), so the job sits at about `{python} ReferenceJobCiRatio.small_to_balance_pct_str` of balance. At line rate and peak throughput, the gradient exchange takes only that fraction of the time the computation takes, which leaves the job far from the network wall and dominated by computation.
+The `{python} Gpt3CommunicationScenario.gpt3_params_b_str` reference job gives the ratio a concrete value. @Sec-introduction-archetype-gpt4llama3-b02f fixes that job as Archetype A's running instance, with `{python} ReferenceJobCiRatio.small_gpus_str`, each data-parallel worker a replica of the model spread over `{python} ReferenceJobCiRatio.replica_gpus_str` GPUs, and a global batch of `{python} ReferenceJobCiRatio.batch_seqs_str` sequences of `{python} ReferenceJobCiRatio.seq_len_str` tokens per step. Each of the `{python} ReferenceJobCiRatio.small_dp_str` replicas therefore processes `{python} ReferenceJobCiRatio.small_seqs_str` sequences, or `{python} ReferenceJobCiRatio.small_tokens_str` tokens, per step. Dividing both the replica's traffic and its work among its GPUs leaves the ratio unchanged, so it can be computed per GPU. Each GPU's share of the work is about `{python} ReferenceJobCiRatio.train_word_str` FLOPs per parameter per token, `{python} ReferenceJobCiRatio.forward_word_str` in the forward pass and `{python} ReferenceJobCiRatio.backward_word_str` in the backward pass (@sec-appdx-dam-taxonomy-transformer-arithmetic), or `{python} ReferenceJobCiRatio.small_flops_math` FLOPs, while its 16-bit ring AllReduce of its gradient slice across the replicas sends about `{python} ReferenceJobCiRatio.small_bytes_str` (counting sent bytes against the unidirectional link rate). The communication intensity is therefore about `{python} ReferenceJobCiRatio.small_ci_math` bytes per FLOP. An H100 on one `{python} ReferenceJobCiRatio.link_bw_str` InfiniBand link has a fabric balance of `{python} ReferenceJobCiRatio.balance_math` bytes per FLOP, its per-direction link bandwidth (`{python} ReferenceJobCiRatio.link_bw_gbs_str`) divided by its dense 16-bit peak arithmetic rate (`{python} ReferenceJobCiRatio.peak_str`), so the job sits at about `{python} ReferenceJobCiRatio.small_to_balance_pct_str` of balance. At line rate and peak throughput, the gradient exchange takes only that fraction of the time the computation takes, which leaves the job far from the network wall and dominated by computation.
 
-Spreading the same job over `{python} ReferenceJobCiRatio.large_gpus_str` GPUs moves it toward the wall. With the global batch fixed, each of the `{python} ReferenceJobCiRatio.large_dp_str` replicas processes only `{python} ReferenceJobCiRatio.large_seqs_str` sequences per step, so each GPU's local work shrinks by the same `{python} ReferenceJobCiRatio.gpu_growth_mult_str` as the cluster grows, to `{python} ReferenceJobCiRatio.large_flops_math` FLOPs. Its sent ring traffic barely changes, rising to `{python} ReferenceJobCiRatio.large_bytes_str` as the ring factor approaches two. Communication intensity climbs `{python} ReferenceJobCiRatio.ci_growth_mult_str` to `{python} ReferenceJobCiRatio.large_ci_math` bytes per FLOP, about `{python} ReferenceJobCiRatio.large_to_balance_pct_str` of the same balance, so the exchange now takes about half as long as the computation at peak and must be hidden by overlap or appear in every step. The cost of keeping replicas in step grows with the fleet because each accelerator has less local work to set against an exchange of nearly fixed size.
+Spreading the same job over `{python} ReferenceJobCiRatio.large_gpus_str` GPUs moves it toward the wall. With the global batch fixed, each of the `{python} ReferenceJobCiRatio.large_dp_str` replicas processes only `{python} ReferenceJobCiRatio.large_seqs_str` sequences per step, so each GPU's local work shrinks by the same `{python} ReferenceJobCiRatio.gpu_growth_mult_str` as the cluster grows, to `{python} ReferenceJobCiRatio.large_flops_math` FLOPs. Its sent ring traffic barely changes, rising to `{python} ReferenceJobCiRatio.large_bytes_str` as the ring factor approaches `{python} ReferenceJobCiRatio.ring_factor_word_str`. Communication intensity climbs `{python} ReferenceJobCiRatio.ci_growth_mult_str` to `{python} ReferenceJobCiRatio.large_ci_math` bytes per FLOP, about `{python} ReferenceJobCiRatio.large_to_balance_pct_str` of the same balance, so the exchange now takes about half as long as the computation at peak and must be hidden by overlap or appear in every step. The cost of keeping replicas in step grows with the fleet because each accelerator has less local work to set against an exchange of nearly fixed size.
 
 Both communication-intensity figures are modeled rather than measured, and they count only the data-parallel exchange that crosses the fabric while tensor-parallel traffic stays on each node's NVLink. Even for that cross-fabric traffic, the ratio describes workload demand rather than exposed delay, because the fabric and execution schedule determine how much of that demand slows progress. Methods that send fewer bytes, such as gradient sparsification, lower the ratio itself, whereas overlap leaves the ratio unchanged and only hides exposed time.
 
@@ -1336,7 +1501,7 @@ Communication costs, together with the recovery costs quantified at the scale mo
 
 ## AI Scaling Laws {#sec-vol2-intro-ai-scaling-laws-a043}
 
-The seven to eight orders of magnitude of training compute traced at the scale moment, from AlexNet to GPT-4-class estimates near `{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` FLOPs, were not an accident of ambition. Each order-of-magnitude increase in compute demanded a further expansion of the machine learning fleet, and organizations paid for those expansions because the return on them had become predictable. Predictable is not the same as free. Measured learning curves estimate the quality a training budget buys, while device throughput, execution efficiency, and the completion deadline determine how much fleet capacity that budget requires.
+The `{python} TrainingComputeLandmarks.span_orders_range_word_str` orders of magnitude of training compute traced at the scale moment, from AlexNet to GPT-4-class estimates near `{python} TrainingComputeLandmarks.gpt4_class_flops_oom_math` FLOPs, were not an accident of ambition. Each order-of-magnitude increase in compute demanded a further expansion of the machine learning fleet, and organizations paid for those expansions because the return on them had become predictable. Predictable is not the same as free. Measured learning curves estimate the quality a training budget buys, while device throughput, execution efficiency, and the completion deadline determine how much fleet capacity that budget requires.
 
 Rich Sutton's "bitter lesson" articulated the underlying principle: performance in machine learning is primarily driven by applying general methods at large scale rather than encoding human knowledge into algorithms [@sutton2019bitter]. Scaling laws\index{Scaling laws!power-law formulation} formalize this observation quantitatively. Model loss improves sublinearly as a power-law function of compute, dataset size, and parameters, $\ScalingLawLoss(\ScaledResource) \propto \ScaledResource^{-\ScalingExponent}$ for a resource $\ScaledResource$ (stated in full, with its irreducible floor, in theorem \ref{thrm-introduction-power-law-scaling-formulation}) [@kaplan2020scaling; @hoffmann2022chinchilla]. Each equal-sized loss improvement therefore requires disproportionately more resources, a systems consequence this book later names as the empirical scaling law\index{Empirical scaling law!resource requirements}. Each scaling dimension (parameters, data, and compute) interacts with infrastructure constraints differently, making multi-dimensional efficiency optimization essential at production scale.
 
@@ -1403,8 +1568,8 @@ class Gpt3StatsScenario:
 import datetime as dt
 import math
 import numpy as np
-from mlsysim import Literature, load_series, viz
-from mlsysim.fmt import check, fmt_multiple
+from mlsysim import Hardware, Models, viz
+from mlsysim.fmt import MarkdownStr, check, fmt_multiple
 
 def _trend_year(s):
     d = dt.date.fromisoformat(s)
@@ -1422,16 +1587,35 @@ class ComputeTrendEras:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     break_year, last_year = "2010", "2025"
+    moore_doubling_years = Hardware.Tech.Trend.TransistorsPerChip.doubling_period.to("year").magnitude
+    _expected_years = {
+        "AlexNet": Models.Vision.AlexNet.release_year,
+        "BERT-Large": Models.Language.BERT_Large.release_year,
+        "GPT-3 175B (davinci)": Models.Language.GPT3.release_year,
+        "PaLM (540B)": Models.Language.PaLM_540B.release_year,
+    }
+    _runs = list(viz.load_series("vol2/01_introduction/data/notable_model_training_runs.csv").entries)
+    _check_cluster_inputs(_runs, ClusterSizeLandmarks.rows)
     rows = _trend_window(
-        list(viz.load_series("vol2/01_introduction/data/notable_model_compute_pre2012.csv").entries)
-        + list(viz.load_series("vol2/01_introduction/data/notable_model_training_runs.csv").entries),
+        list(viz.load_series("vol2/01_introduction/data/notable_model_compute_pre2012.csv").entries) + _runs,
         "1950",
         last_year,
     )
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    early = _trend_window(rows, "1950", "2009")
+    _local_years = {}
+    for _run in _runs:
+        if _run["model"] in _expected_years:
+            _local_years.setdefault(_run["model"], []).append(dt.date.fromisoformat(_run["date"]).year)
+    for _name, _year in _expected_years.items():
+        _dates = _local_years.get(_name, [])
+        check(_dates == [_year], f"{_name} must have one local record in its registry release year")
+    early = _trend_window(rows, "1950", str(int(break_year) - 1))
     deep = _trend_window(rows, break_year, last_year)
+    check(
+        len(early) + len(deep) == len(rows) and max(r["date"][:4] for r in early) < break_year <= min(r["date"][:4] for r in deep),
+        "Era windows must partition the records at the break year",
+    )
     early_fit = _trend_fit(early)
     deep_fit = _trend_fit(deep)
     early_g = 10 ** early_fit[0]
@@ -1440,16 +1624,26 @@ class ComputeTrendEras:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(len(early) >= 50 and len(deep) >= 400, "Each era fit rests on its full set of runs")
-    check(1.3 < early_g < 1.7, f"Prose says about 1.5x per year before 2010, got {early_g:.2f}")
+    check(1.3 < early_g < 1.7, f"Prose says about 1.5x per year before {break_year}, got {early_g:.2f}")
     check(1.2 < early_doubling_years < 2.5, f"Prose says close to Moore's law, got a doubling every {early_doubling_years:.1f} years")
-    check(3.5 < deep_g < 5, f"Prose says about 4x per year after 2010, got {deep_g:.2f}")
+    check(3.5 < deep_g < 5, f"Prose says about 4x per year after {break_year}, got {deep_g:.2f}")
+    check((min(r["date"] for r in rows)[:4], max(r["date"] for r in rows)[:4]) == ("1950", "2025"), "Caption: 1950 through 2025")
+    check(break_year == "2010", "Caption: era break in 2010")
+    check(moore_doubling_years == 2, "Caption: Moore reference doubles about every two years")
+    check(math.isclose(early_g, 1.5006257560069902, rel_tol=1e-9), f"Epoch fit: expected early_g = 1.5006257560069902, got {early_g}")
+    check(math.isclose(deep_g, 4.279225738552099, rel_tol=1e-9), f"Epoch fit: expected deep_g = 4.279225738552099, got {deep_g}")
+    check(deep_g > TrainingComputeGrowth.compute_g, "Prose: standalone rate is lower")
+    check("Perceptron Mark I" in [r["model"] for r in rows], "Alt: Perceptron Mark I labeled")
+    check("AlexNet" in [r["model"] for r in rows], "Alt: AlexNet labeled")
+    check(max(rows, key=lambda r: r["training_compute_flop"])["model"] == "Grok 4", "Alt: automatic maximum label is Grok 4")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    early_mult_str = fmt_multiple(round(early_g, 1))
-    deep_mult_str = fmt_multiple(round(deep_g, 1))
+    break_year_str = MarkdownStr(break_year)
+    early_mult_str = fmt_multiple(early_g, precision=1)
+    deep_mult_str = fmt_multiple(deep_g, precision=1)
 ```
 
-The historical record of notable training runs shows when that power-law appetite outgrew single-machine progress. Over the longer history of AI, the growth rate of training compute broke sharply upward around 2010 [@sevilla2022]. A fit to Epoch AI's records of notable models gives growth of about `{python} ComputeTrendEras.early_mult_str` per year before 2010, close to Moore's law, and of about `{python} ComputeTrendEras.deep_mult_str` per year in the deep learning era (@fig-compute-trends). The scale moment already decomposed that post-2012 climb into accelerator count, run duration, and delivered rate per accelerator (@fig-training-compute-trend, panel b); that decomposition's lower rate of about `{python} TrainingComputeGrowth.compute_mult_str` per year comes from fitting only the standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three factors. When compute demand outpaces Moore's law by that much, misallocating a training budget becomes prohibitively expensive, turning empirical scaling laws from a research curiosity into an engineering necessity.
+The historical record of notable training runs shows when that power-law appetite outgrew single-machine progress. Over the longer history of AI, the growth rate of training compute broke sharply upward around `{python} ComputeTrendEras.break_year_str` [@sevilla2022]. A fit to Epoch AI's records of notable models gives growth of about `{python} ComputeTrendEras.early_mult_str` per year before `{python} ComputeTrendEras.break_year_str`, close to Moore's law, and of about `{python} ComputeTrendEras.deep_mult_str` per year in the deep learning era (@fig-compute-trends). The scale moment already decomposed that post-2012 climb into accelerator count, run duration, and delivered rate per accelerator (@fig-training-compute-trend, panel b); that decomposition's lower rate of about `{python} TrainingComputeGrowth.compute_mult_str` per year comes from fitting only the standalone runs from 2012 through `{python} TrainingComputeGrowth.last_month_str` that report all three factors. When compute demand outpaces Moore's law by that much, misallocating a training budget becomes prohibitively expensive, turning empirical scaling laws from a research curiosity into an engineering necessity.
 
 ::: {#fig-compute-trends fig-env="figure" fig-pos="htb" fig-cap="**Model Training Compute Trends**: Training compute of notable models published from 1950 through 2025, on a logarithmic axis, with one least-squares trend fitted to each era. Before 2010 the fitted rate is about `{python} ComputeTrendEras.early_mult_str` per year, close to Moore's law (a doubling about every 2 years); in the deep learning era it is about `{python} ComputeTrendEras.deep_mult_str` per year, far steeper. The fastest stretch was steeper still. Within the 2012--2019 frontier subset measured by an earlier study [@amodei2018ai], compute doubled approximately every 3.4 months. This trajectory explains why efficiency has become a strategic imperative rather than an optional optimization. Data from @epochai2026notable, licensed under CC BY 4.0; many values are Epoch AI estimates, and the era break at 2010 follows @sevilla2022." fig-alt="Log-scale scatter of training compute in FLOPs against publication date from 1950 to 2025, with language models in blue, vision models in green, and other domains in gray. A dashed fitted line rises slowly through the sparse early points and is labeled 1.5 times per year. After 2010, inside a shaded band labeled deep learning era, a much steeper dashed line runs through a dense cloud of points and is labeled 4.3 times per year. Perceptron Mark I, AlexNet, and Grok 4 are labeled."}
 
@@ -1510,7 +1704,7 @@ fig.canvas.draw()
 _p0 = ax.transData.transform((_xt, 10 ** (_k * _xt + _b)))
 _p1 = ax.transData.transform((_xt + 1, 10 ** (_k * (_xt + 1) + _b)))
 ax.annotate(
-    f"{round(_E.early_g, 1):g}× per year",
+    f"{_E.early_mult_str} per year",
     (_xt, 10 ** (_k * _xt + _b)),
     textcoords="offset points",
     xytext=(0, 7),
@@ -1526,7 +1720,7 @@ ax.annotate(
 _k, _b = _E.deep_fit
 _xd = 2012.6
 ax.annotate(
-    f"{round(_E.deep_g, 1):g}× per year",
+    f"{_E.deep_mult_str} per year",
     xy=(_xd, 10 ** (_k * _xd + _b)),
     xytext=(2017.6, 1e10),
     ha="center",
@@ -1660,6 +1854,11 @@ class KaplanFits:
     check(env_ok.all(), "The frontier must cover every model's compute range.")
     check(max(touch_fraction) < 0.5, f"Every model reaches the envelope well before the end of training, got {touch_fraction}")
     check(abs(pf_day - 8.64e19) < 1e15, f"One PF-day must equal 8.64e19 FLOPs, got {pf_day:.3e}")
+    check(len(params_grid) == 7, "Alt: seven curves")
+    check((params_grid.min(), params_grid.max()) == (1e3, 1e9), "Caption: parameter range")
+    check(min_steps == 1e3, "Caption: start at 1000 steps")
+    check(round(np.log10(tokens[-1])) == 11, "Alt: upper token count near 10^11")
+    check(np.all(np.diff(losses, axis=0) < 0), "Alt: larger sizes sit lower throughout")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # @fig-kaplan-scaling plots params_grid, tokens, losses, compute_pf_days,
@@ -1667,9 +1866,9 @@ class KaplanFits:
     pf_day_flops_math = fmt_math(sci_latex(pf_day, precision=2))
 ```
 
-Across parameter scales from $10^3$ to $10^9$, larger models are more sample-efficient, reaching any target loss with substantially fewer training tokens (@fig-kaplan-scaling, panel a). Each token costs a larger model more compute, yet an early-stopped larger model still attains the target loss with less total compute than a smaller model trained to its plateau (panel b). Compute-efficient training therefore stops far short of full convergence.
+Across parameter scales from $10^3$ to $10^9$, larger models are more sample-efficient, reaching any target loss with substantially fewer training tokens (@fig-kaplan-scaling, panel a). Each token costs a larger model more compute, yet an early-stopped larger model can still attain the target loss with less total compute than a smaller model trained to its plateau (panel b). Compute-efficient training therefore stops far short of full convergence.
 
-::: {#fig-kaplan-scaling fig-env="figure" fig-pos="htb" fig-cap="**Scaling Laws and Compute Optimality**: Test loss predicted by the fitted law of Kaplan et al. for models from $10^3$ to $10^9$ parameters. (a) Larger models reach any given loss with fewer training tokens and settle at a lower plateau. (b) The same curves against training compute in petaFLOP-days (PF-days, where one PF-day equals $10^{15}$ FLOP/s sustained for one day, or `{python} KaplanFits.pf_day_flops_math` FLOPs); the dashed line is their lower envelope, the lowest loss any model size reaches at each budget. Each model leaves the envelope long before it converges, so compute-efficient training stops far short of convergence. The curves are drawn from the published fit of loss against parameter count and minimum steps converted to actual steps at the paper's default batch size ($2^{19}$ tokens) via its critical-batch relation, not from training logs, and begin at $10^3$ steps. After @kaplan2020scaling." fig-alt="Two stacked panels. Top: test loss against tokens processed on a log axis from about 5 times 10 to the 8 to 10 to the 11, with seven curves for models from 10 to the 3 to 10 to the 9 parameters, shaded light to dark blue by size; each curve falls and flattens, and larger models sit lower. Bottom: the same curves against compute in PF-days, shifted right with model size, with an orange dashed lower envelope labeled compute-efficient frontier and a note that each model leaves the frontier long before it converges."}
+::: {#fig-kaplan-scaling fig-env="figure" fig-pos="htb" fig-cap="**Scaling Laws and Compute Optimality**: Test loss predicted by the fitted law of Kaplan et al. for models from $10^3$ to $10^9$ parameters. (a) Larger models reach any given loss with fewer training tokens and settle at a lower plateau. (b) The same curves against training compute in petaFLOP-days (PF-days, where one PF-day equals $10^{15}$ FLOP/s sustained for one day, or `{python} KaplanFits.pf_day_flops_math` FLOPs); the dashed line is the lower envelope over a wider range of model sizes, the lowest loss found at each budget. Each model leaves the envelope long before it converges, so compute-efficient training stops far short of convergence. The curves are drawn from the published fit of loss against parameter count and minimum steps converted to actual steps at the paper's default batch size ($2^{19}$ tokens) via its critical-batch relation, not from training logs, and begin at $10^3$ steps. After @kaplan2020scaling." fig-alt="Two stacked panels. Top: test loss against tokens processed on a log axis from about 5 times 10 to the 8 to 10 to the 11, with seven curves for models from 10 to the 3 to 10 to the 9 parameters, shaded light to dark blue by size; each curve falls and flattens, and larger models sit lower. Bottom: the same curves against compute in PF-days, shifted right with model size, with an orange dashed lower envelope labeled compute-efficient frontier and a note that each model leaves the frontier long before it converges."}
 
 ```{python}
 #| echo: false
@@ -1814,6 +2013,16 @@ class ChinchillaFits:
     check(5e23 < projection_flops < 6e23, f"Prose says a little over 5 x 10^23 FLOPs, got {projection_flops:.2e}")
     check(0.5 < projection_tokens_per_param / tokens_per_param_ref < 1.5, "Prose says the projection sits near 20 tokens per parameter")
     check(iso_best.min() > 0 and iso_best.max() < len(params) - 1, "Each IsoFLOP curve has an interior minimum")
+    check(len(budgets) == 9, "Caption: nine budgets")
+    check(float(format(budget_lo, ".0e")) == 6e18, "Alt: 6 times 10 to the 18")
+    check(float(format(budget_hi, ".0e")) == 3e21, "Alt: 3 times 10 to the 21")
+    check(round(gopher_tokens / 1e12, 1) == 1.4, "Alt: 1.4T tokens")
+    check(round(gopher_params / 1e9) == 63, "Alt: 63B parameters")
+    check(np.all(np.diff(params[iso_best]) > 0), "Caption: each valley moves right")
+    check(np.all(np.diff(iso_loss.min(axis=1)) < 0), "Alt: valley loss decreases")
+    check(np.all(opt_tokens > opt_params), "Alt: tokens above parameters at all budgets")
+    check((flops_axis.min(), flops_axis.max()) == (1e18, 1e25), "Alt: compute range 10^18 to 10^25")
+    check(flops_per_param_token == 6, "Prose: six FLOPs per parameter per token")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gopher_params_str = fmt_count(gopher_params, scale="B", precision=0)
@@ -1961,7 +2170,7 @@ class ComputeAllocationAnchors:
     megatron_peak_pct_str = fmt_percent(megatron_peak_fraction, precision=0, style='prose')
 ```
 
-Within the studied regime, the Chinchilla result indicates that model size and training tokens should scale approximately proportionally for compute-optimal training, with a ratio on the order of `{python} ComputeAllocationAnchors.tokens_per_param_str` training tokens per parameter [@hoffmann2022chinchilla]. The allocation is a trade along a fixed product. Training a dense transformer costs about $\TrainingCompute \approx 6\Parameters \DatasetSize$ FLOPs for $\Parameters$ parameters and $\DatasetSize$ training tokens, two per parameter per token in the forward pass and four in the backward pass (@sec-appdx-dam-taxonomy-transformer-arithmetic). A fixed budget therefore fixes the product of model size and tokens, and the ratio chooses the point along it. The projection in @fig-compute-optimal, `{python} ChinchillaFits.gopher_tokens_str` tokens for `{python} ChinchillaFits.gopher_params_str` parameters, or about `{python} ChinchillaFits.projection_ratio_str` tokens per parameter, sits close to that ratio. This proportional-scaling rule corrected earlier guidance that favored making models larger while training them on comparatively fewer tokens. That rule optimizes loss at a fixed training-compute budget. A deployment that serves the model repeatedly must also account for inference cost; its preferred allocation need not minimize training compute alone.
+Within the studied regime, the Chinchilla result indicates that model size and training tokens should scale approximately proportionally for compute-optimal training, with a ratio on the order of `{python} ComputeAllocationAnchors.tokens_per_param_str` training tokens per parameter [@hoffmann2022chinchilla]. The allocation is a trade along a fixed product. Training a dense transformer costs about `{python} ReferenceJobCiRatio.train_math` FLOPs for $\Parameters$ parameters and $\DatasetSize$ training tokens, `{python} ReferenceJobCiRatio.forward_word_str` per parameter per token in the forward pass and `{python} ReferenceJobCiRatio.backward_word_str` in the backward pass (@sec-appdx-dam-taxonomy-transformer-arithmetic). A fixed budget therefore fixes the product of model size and tokens, and the ratio chooses the point along it. The projection in @fig-compute-optimal, `{python} ChinchillaFits.gopher_tokens_str` tokens for `{python} ChinchillaFits.gopher_params_str` parameters, or about `{python} ChinchillaFits.projection_ratio_str` tokens per parameter, sits close to that ratio. This proportional-scaling rule corrected earlier guidance that favored making models larger while training them on comparatively fewer tokens. That rule optimizes loss at a fixed training-compute budget. A deployment that serves the model repeatedly must also account for inference cost; its preferred allocation need not minimize training compute alone.
 
 ```{python}
 #| echo: false
@@ -2022,7 +2231,40 @@ where loss $\ScalingLawLoss$ decreases as resource quantity $\ScaledResource$ in
 
 :::
 
-For a fleet, the exponent is the price list. Halving the reducible term $\ScaleCoefficient \ScaledResource^{-\ScalingExponent}$ requires multiplying the resource $\ScaledResource$ by $2^{1/\ScalingExponent}$, so the smaller the exponent, the larger the multiple of accelerators, tokens, or training time that each further step in quality demands. These power-law predictions find empirical validation in the family of learning curves plotted in @fig-loss-vs-n-d. Across six model scales spanning from 393.2K to 708M parameters, test loss\index{Scaling laws!loss curves} descends predictably as dataset size grows from $10^7$ toward $3\times 10^{10}$ tokens, with smaller architectures flattening into parameter-capacity plateaus while larger models sustain power-law error reduction.
+```{python}
+#| echo: false
+#| label: learning-curve-scales-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LEARNING CURVE MODEL SIZES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Paragraph introducing @fig-loss-vs-n-d.
+# │ Goal: Identify the smallest and largest models in the learning curves.
+# │ Show: Non-embedding parameter counts in thousands and millions.
+# │ How: Take the extrema of the counts from @kaplan2020scaling, Fig. 4.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import load_series
+from mlsysim.fmt import check, fmt_count
+
+class LearningCurveScales:
+    """Parameter range in Kaplan et al.'s learning curves."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    _rows = load_series("vol2/01_introduction/data/kaplan_fig4_loss_vs_tokens.csv").entries
+
+    # ┌── 2. EXECUTE (Computation) ─────────────────────────────────────────────
+    min_params = min(row["params"] for row in _rows)
+    max_params = max(row["params"] for row in _rows)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(min_params - 393_200) < 0.5, "Kaplan Fig. 4: smallest model has 393.2K parameters")
+    check(abs(max_params - 708_000_000) < 0.5, "Kaplan Fig. 4: largest model has 708M parameters")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_params_k_str = fmt_count(min_params, scale="K", precision=1)
+    max_params_m_str = fmt_count(max_params, scale="M", precision=0)
+```
+
+For a fleet, the exponent is the price list. Halving the reducible term $\ScaleCoefficient \ScaledResource^{-\ScalingExponent}$ requires multiplying the resource $\ScaledResource$ by $2^{1/\ScalingExponent}$, so the smaller the exponent, the larger the multiple of accelerators, tokens, or training time that each further step in quality demands. These power-law predictions find empirical validation in the family of learning curves plotted in @fig-loss-vs-n-d. Across six model scales spanning from `{python} LearningCurveScales.min_params_k_str` to `{python} LearningCurveScales.max_params_m_str` parameters, test loss\index{Scaling laws!loss curves} descends predictably as dataset size grows from $10^7$ toward $3\times 10^{10}$ tokens, with smaller architectures flattening into parameter-capacity plateaus while larger models sustain power-law error reduction.
 
 ::: {#fig-loss-vs-n-d fig-env="figure" fig-pos="htb" fig-cap="**Loss vs. Dataset Size across Model Scales**: Test loss curves show how models of different sizes (393.2K to 708M parameters) benefit from increased training data. Larger models achieve lower loss, but all curves exhibit diminishing returns at high token counts. Points and curves are digitized from Figure 4 (left) of @kaplan2020scaling, so values carry the precision of a reading from the published plot." fig-alt="Log-scale scatter plot of loss vs. tokens in dataset. Six curves for model sizes from 393.2K to 708M parameters, shaded from light to dark blue by model size and labeled at their right ends; the three largest also use square, diamond, and triangle markers. Italic labels mark small models: capacity plateau between the two flattest curves, shared power-law descent along the line the larger curves follow together, and large models: lower floor, set under the lowest curve where it levels off below all the others."}
 
@@ -2134,7 +2376,7 @@ The first cut follows which resource runs short. The capacity plateaus in @fig-l
 
 In a compute-limited regime\index{Compute-limited regime!resource allocation}, compute scarcity restricts scaling potential despite abundant training data; measured learning curves guide the allocation between model size and training tokens within that budget. In a data-limited regime\index{Data!limited regime}, computational resources exceed what the available dataset can support, meaning that increasing model size is useful only if validation measurements show that the available data can support additional capacity. Between these extremes lies the optimal regime\index{Optimal regime!Chinchilla frontier}, where compute and data grow in balance following compute-optimal scaling laws, as DeepMind demonstrated with Chinchilla by outperforming much larger models through proportional scaling of model size and training data [@hoffmann2022chinchilla]. Recognizing which regime governs a given project prevents common inefficiencies: over-parameterized models with insufficient training data, or under-parameterized models that waste available compute. For the fleet, the diagnosis decides where the next investment goes. A compute-limited project needs accelerator-hours, while a data-limited one gains more from the storage and data pipelines of @sec-data-storage than from additional accelerators.
 
-The second cut through the operational regimes follows the return on additional data as a dataset grows, which decides when buying data stops paying. On log-log coordinates, dataset scaling passes through three regions (@fig-data-scaling-regimes). In the initial Small Data Region, generalization error lingers near the upper Best Guess Error ceiling, the error of a model that has learned almost nothing from its data. As data volume expands into the central Power-Law Region, error drops sharply along a constant slope where data investment yields predictable returns. Finally, in the Irreducible Error Region, the curve flattens asymptotically against the Bayes noise floor, where further dataset expansion provides negligible gain. That floor is the error that remains even for a perfect predictor, because the inputs do not fully determine the labels. The systems consequence depends on the region. In the Power-Law Region, finite high-quality data, not compute, can become the binding constraint, which is why data efficiency complements brute-force scaling. In the Irreducible Error Region, more data of the same kind stops paying.
+The second cut through the operational regimes follows the return on additional data as a dataset grows, which decides when buying data stops paying. On log-log coordinates, dataset scaling passes through three regions (@fig-data-scaling-regimes). In the initial Small Data Region, generalization error lingers near the upper Best Guess Error ceiling, the error of a model that has learned almost nothing from its data. As data volume expands into the central Power-Law Region, error drops sharply along a constant slope where data investment yields predictable returns. Finally, in the Irreducible Error Region, the curve flattens asymptotically against the Bayes noise floor, where further dataset expansion provides negligible gain. That floor is the error that remains even for a perfect predictor, because the inputs do not fully determine the labels. The systems consequence depends on the region. In the Power-Law Region, finite high-quality data, not compute, can become the limiting constraint, which is why data efficiency complements brute-force scaling. In the Irreducible Error Region, more data of the same kind stops paying.
 
 ::: {.column-margin .margin-pointer}
 ↪ The data wall, and the storage traffic a fleet incurs when it generates, filters, and versions synthetic training data, are developed in @sec-storage-synthetic-fuel.
@@ -2142,7 +2384,7 @@ The second cut through the operational regimes follows the return on additional 
 
 An observed plateau does not by itself establish that the irreducible floor has been reached, however. Limited coverage, insufficient model capacity, and incomplete optimization can also flatten a learning curve, so the engineering task is to rule out these remediable limits before purchasing more data or compute.
 
-::: {#fig-data-scaling-regimes fig-env="figure" fig-pos="htb" fig-cap="**Data Scaling Regimes**: Generalization error as a function of dataset size exhibits three distinct phases. In the small-data regime, error stays near the best-guess ceiling; the power-law regime demonstrates predictable error reduction; the irreducible-error regime represents the fundamental noise floor. Adapted from [@hestness2017deep]; the axes carry no measured values." fig-alt="Log-scale schematic of generalization error vs. dataset size, divided by dashed lines into three regions: small data, power law, and irreducible error. The curve stays at a best-guess ceiling (labeled little gain), falls along a straight power-law segment (labeled predictable returns, with a right-angle slope triangle labeled constant slope), then levels off at an irreducible-error floor (labeled negligible gain); the area below the floor is hatched."}
+::: {#fig-data-scaling-regimes fig-env="figure" fig-pos="htb" fig-cap="**Data Scaling Regimes**: Generalization error as a function of dataset size exhibits three distinct phases. In the small-data regime, error stays near the best-guess ceiling; the power-law regime demonstrates predictable error reduction; the irreducible-error regime represents the fundamental noise floor. Adapted from @hestness2017deep; the axes carry no measured values." fig-alt="Log-scale schematic of generalization error vs. dataset size, divided by dashed lines into three regions: small data, power law, and irreducible error. The curve stays at a best-guess ceiling (labeled little gain), falls along a straight power-law segment (labeled predictable returns, with a right-angle slope triangle labeled constant slope), then levels off at an irreducible-error floor (labeled negligible gain); the area below the floor is hatched."}
 
 ```{python}
 #| echo: false
@@ -2480,6 +2722,7 @@ Here, $\RequiredComponentCount$ is the number of independent components that the
 # │ Show:    Four-nines annual downtime and near-zero all-node availability.
 # │ How:     (1 - 0.9999) × 365 days; (0.999)^N for N=1000 and N=10000.
 # └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import DAYS_PER_YEAR
 from mlsysim.fmt import fmt_int
 
 from mlsysim.fmt import fmt, check, fmt_count, fmt_percent, fmt_time
@@ -2490,6 +2733,7 @@ class ReliabilityGap:
     """
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    year_days = DAYS_PER_YEAR
     _small = Scenarios.NodeAvailability1K  # illustrative 99.9 percent per node, independent failures
     _large = Scenarios.NodeAvailability10K
     _four_nines = Scenarios.FourNinesAvailability10K  # comparison level, not a typical-server claim
@@ -2505,11 +2749,21 @@ class ReliabilityGap:
     a_all_large_four_nines = _four_nines.all_up * 100
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(year_days == 365, "Prose: availability uses a 365-day year")
     check(52.55 < four_nines_downtime.magnitude < 52.57, "Four-nines downtime must be about 52.56 minutes per 365-day year")
     check(a_all_large < 1.0, f"All-required-node availability ({a_all_large:.2f}%) should be near zero.")
     check(abs(a_all_small - a_all_large_four_nines) < 0.1, "Caption says both highlighted points sit at the same all-node availability")
+    check(n_small == 1000, "Alt: n_small is 1000")
+    check(n_large == 10000, "Alt: n_large is 10000")
+    check(_four_nines.n_components == 10000, "Alt: _four_nines.n_components is 10000")
+    check(float(format(100 * a_node, "g")) == 99.9, "Alt: blue label is 99.9 percent")
+    check(_large.availability == a_node, "Alt: same per-node availability on blue curve")
+    check(round(a_all_small, 1) == 36.8, "Alt: a_all_small rounds to 36.8 percent")
+    check(round(a_all_large, 4) == 0.0045, "Alt: a_all_large rounds to 0.0045 percent")
+    check(round(a_all_large_four_nines, 1) == 36.8, "Alt: a_all_large_four_nines rounds to 36.8 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    year_days_str = fmt_int(year_days)
     four_nines_downtime_str = fmt_time(four_nines_downtime, minute, precision=2, style='word')
     node_availability_pct_str = fmt_percent(a_node, precision=1, commas=False, style='prose')
     availability_1k_pct_str = fmt_percent(a_all_small / 100, precision=1, style='prose')
@@ -2520,7 +2774,7 @@ class ReliabilityGap:
     n_large_str = fmt_count(n_large)
 ```
 
-For a single component, `{python} ReliabilityGap.four_nines_pct_str` availability corresponds to `{python} ReliabilityGap.four_nines_downtime_str` of unavailability per 365-day year. This is a time fraction, not a count of failures. If each node has an illustrative `{python} ReliabilityGap.node_availability_pct_str` availability and an unreplicated job requires every node, the probability that all `{python} ReliabilityGap.n_small_str` required nodes are available simultaneously is only `{python} ReliabilityGap.availability_1k_pct_str`. Scale that job to `{python} ReliabilityGap.n_large_str` required nodes, and this probability drops to `{python} ReliabilityGap.availability_10k_pct_str`. Adding a nine to every node only postpones the collapse, because the exponent $\RequiredComponentCount$ eventually overwhelms any per-node availability below one (@fig-reliability-gap-collapse).
+For a single component, `{python} ReliabilityGap.four_nines_pct_str` availability corresponds to `{python} ReliabilityGap.four_nines_downtime_str` of unavailability per `{python} ReliabilityGap.year_days_str`-day year. This is a time fraction, not a count of failures. If each node has an illustrative `{python} ReliabilityGap.node_availability_pct_str` availability and an unreplicated job requires every node, the probability that all `{python} ReliabilityGap.n_small_str` required nodes are available simultaneously is only `{python} ReliabilityGap.availability_1k_pct_str`. Scale that job to `{python} ReliabilityGap.n_large_str` required nodes, and this probability drops to `{python} ReliabilityGap.availability_10k_pct_str`. Adding a nine to every node only postpones the collapse, because the exponent $\RequiredComponentCount$ eventually overwhelms any per-node availability below one (@fig-reliability-gap-collapse).
 
 ::: {#fig-reliability-gap-collapse fig-env="figure" fig-pos="htb" fig-cap="**The Reliability Collapse**: The simultaneous availability of every node required by an unreplicated job, shown as a function of job size for two per-node availability levels under an independence assumption. At `{python} ReliabilityGap.node_availability_pct_str` per-node availability (blue), all-node availability is only `{python} ReliabilityGap.availability_1k_pct_str` for a `{python} ReliabilityGap.n_small_str`-node job and approaches zero for a `{python} ReliabilityGap.n_large_str`-node job. Even `{python} ReliabilityGap.four_nines_pct_str` per-node availability (green) yields `{python} ReliabilityGap.availability_four_nines_10k_pct_str` at `{python} ReliabilityGap.n_large_str`-node scale." fig-alt="Line chart with log-scale x-axis showing simultaneous all-node availability vs. job size from 1 to 10000 required nodes. Two curves decline from 100 percent, labeled 99.9 percent and 99.99 percent per node. The 99.9 percent curve reaches 36.8 percent at 1000 nodes and 0.0045 percent at 10000, with the region under it beyond 1000 shaded red and labeled collapse zone; the 99.99 percent curve reaches the same 36.8 percent at 10000 nodes, and an arrow between the two equal points is labeled one more nine postpones the collapse."}
 
@@ -2696,7 +2950,7 @@ Beyond legal compliance, the machine learning fleet carries ethical obligations.
 
 These questions check whether the scale mindset has shifted from local execution to distributed constraints:
 
-- [ ] **Reliability gap**: explain the reliability gap that prevents a 10,000-GPU cluster from remaining "perfectly healthy."
+- [ ] **Reliability gap**: explain the reliability gap that prevents a `{python} ReliabilityGap.n_large_str`-node cluster from remaining "perfectly healthy."
 - [ ] **Consistency vs. availability**: explain how synchronous and asynchronous training make opposite choices when a worker becomes unreachable during a step.
 - [ ] **Governance control plane**: explain why security defenses, data lineage, and responsible-AI invariants must be built into fleet infrastructure rather than added after deployment.
 
@@ -2714,13 +2968,13 @@ An idle accelerator does not identify its own bottleneck. It may be waiting for 
 
 When workloads stretch across thousands of interconnected nodes, the execution bottleneck shifts. Data-center hardware is procured and cabled around three physical pillars: Compute, Network, and Storage. At runtime, however, distributed execution spends wall-clock time in three distinct operational dimensions: Compute ($\OperationalTaxonomyDimension_1$), Communication ($\OperationalTaxonomyDimension_2$), and Coordination ($\OperationalTaxonomyDimension_3$). Together, they form the C$^3$ taxonomy\index{C³ taxonomy!operational dimensions}. Storage is not absent from this runtime model. It serves as the persistent physical substrate spanning all three dimensions: an extension of the node memory hierarchy in Compute ($\OperationalTaxonomyDimension_1$), a high-throughput streaming pipeline across Communication ($\OperationalTaxonomyDimension_2$), and the durable checkpointing engine required for fault-tolerant Coordination ($\OperationalTaxonomyDimension_3$).
 
-Each dimension leaves different evidence. Suppose a training job's step time grows by half after its cluster doubles. If time inside each node's kernels grew while their model FLOPs utilization (MFU)\index{Model FLOPs utilization!compute-axis evidence}, the fraction of peak arithmetic throughput spent on the model's own operations, fell and memory-bandwidth counters saturated, local execution is responsible. If link utilization and collective timing rose, transfers are; if barrier waiting and recovery records grew, coordination is. The three diagnoses call for different interventions, and optimizing the wrong mechanism leaves the end-to-end bottleneck in place. As in single-machine systems, the governing limit is the *binding constraint*: the bottleneck whose relaxation yields an end-to-end reduction in training time or serving latency. The C$^3$ taxonomy is therefore an operational diagnostic loop: identify the binding axis, apply the appropriate systems intervention, and remeasure, because relaxing one limit frequently shifts the bottleneck to another.
+Each dimension leaves different evidence. Suppose a training job's step time grows by half after its cluster doubles. If time inside each node's kernels grew while their model FLOPs utilization (MFU)\index{Model FLOPs utilization!compute-axis evidence}, the fraction of peak arithmetic throughput spent on the model's own operations, fell and memory-bandwidth counters saturated, local execution is responsible. If link utilization and collective timing rose, transfers are; if barrier waiting and recovery records grew, coordination is. The three diagnoses call for different interventions, and optimizing the wrong mechanism leaves the end-to-end bottleneck in place. As in single-machine systems, the target of optimization is the *limiting constraint*: the bottleneck whose relaxation yields an end-to-end reduction in training time or serving latency. The C$^3$ taxonomy is therefore an operational diagnostic loop: identify the limiting axis, apply the appropriate systems intervention, and remeasure, because relaxing one limit frequently shifts the bottleneck to another.
 
 ::: {#dfn-introduction-c3-taxonomy .callout-definition title="The C³ taxonomy"}
 
-***C$^3$ taxonomy***\index{C³ taxonomy!definition} is a diagnostic framework that classifies distributed machine learning execution time and system bottlenecks along three operational dimensions: Compute ($\OperationalTaxonomyDimension_1$, the math), Communication ($\OperationalTaxonomyDimension_2$, the wire), and Coordination ($\OperationalTaxonomyDimension_3$, the logic). The goal is to identify which dimension binds fleet-scale performance.
+***C$^3$ taxonomy***\index{C³ taxonomy!definition} is a diagnostic framework that classifies distributed machine learning execution time and system bottlenecks along three operational dimensions: Compute ($\OperationalTaxonomyDimension_1$, the math), Communication ($\OperationalTaxonomyDimension_2$, the wire), and Coordination ($\OperationalTaxonomyDimension_3$, the logic). The goal is to identify which dimension limits fleet-scale performance.
 
-1.  **Significance**: The diagnostic power is concrete even before inspecting complex distributed traces. If accelerators are computing at low MFU because tensor cores starve for local operands or un-fused kernels, the binding axis is Compute ($\OperationalTaxonomyDimension_1$). If accelerators sit idle waiting for AllReduce gradient transfers or activation tensors across the network fabric, the binding axis is Communication ($\OperationalTaxonomyDimension_2$). If progress halts due to straggler-induced barrier waiting, node recovery rollbacks, or preemptions under gang scheduling (which allocates all of a job's workers at once or none of them), the binding axis is Coordination ($\OperationalTaxonomyDimension_3$).
+1.  **Significance**: The diagnostic power is concrete even before inspecting complex distributed traces. If accelerators are computing at low MFU because tensor cores starve for local operands or un-fused kernels, the limiting axis is Compute ($\OperationalTaxonomyDimension_1$). If accelerators sit idle waiting for AllReduce gradient transfers or activation tensors across the network fabric, the limiting axis is Communication ($\OperationalTaxonomyDimension_2$). If progress halts due to straggler-induced barrier waiting, node recovery rollbacks, or preemptions under gang scheduling (which allocates all of a job's workers at once or none of them), the limiting axis is Coordination ($\OperationalTaxonomyDimension_3$).
 2.  **Distinction**: Unlike data center procurement categories (Compute, Network, Storage), which classify physical hardware assets, the C$^3$ taxonomy classifies runtime execution cost. Storage does not execute model arithmetic; rather, it serves as the persistent physical substrate across all three dimensions (local NVMe in $\OperationalTaxonomyDimension_1$, remote dataset streaming in $\OperationalTaxonomyDimension_2$, and durable checkpointing in $\OperationalTaxonomyDimension_3$).
 3.  **Common pitfall**: Treating the three dimensions as independent variables. Upgrading to faster accelerators ($\OperationalTaxonomyDimension_1$) often converts a compute-bound job into a communication-bound job ($\OperationalTaxonomyDimension_2$). Sharding model states to eliminate memory redundancy ($\OperationalTaxonomyDimension_1$) increases collective communication volume ($\OperationalTaxonomyDimension_2$) and state coordination complexity ($\OperationalTaxonomyDimension_3$). The dimensions move together.
 
@@ -2732,7 +2986,7 @@ Each dimension of the C$^3$ taxonomy governs a distinct physical layer of the fl
 
 #### Node compute substrate {#sec-vol2-introduction-dim-compute}
 
-When operands cannot reach a node's arithmetic units fast enough to keep tensor cores busy, the memory wall\index{Memory wall!in compute axis} binds Compute ($\OperationalTaxonomyDimension_1$, the math)\index{C³ taxonomy!compute}. This axis covers execution within the server node across arithmetic units, high-bandwidth memory, and local Non-Volatile Memory Express (NVMe) storage. Improving MFU on this axis requires reducing local data movement, for example through operator fusion, rather than merely increasing peak arithmetic throughput.
+When operands cannot reach a node's arithmetic units fast enough to keep tensor cores busy, the memory wall\index{Memory wall!in compute axis} limits Compute ($\OperationalTaxonomyDimension_1$, the math)\index{C³ taxonomy!compute}. This axis covers execution within the server node across arithmetic units, high-bandwidth memory, and local Non-Volatile Memory Express (NVMe) storage. Improving MFU on this axis requires reducing local data movement, for example through operator fusion, rather than merely increasing peak arithmetic throughput.
 
 ::: {.column-margin .margin-pointer}
 ↪ The memory wall, from high-bandwidth memory (HBM) bandwidth to the Roofline Model that locates it for one accelerator, is developed in @sec-compute-memory-wall.
@@ -2768,7 +3022,7 @@ At the center ($\OperationalTaxonomyDimension_1 \cap \OperationalTaxonomyDimensi
 ![](images/svg/c3-taxonomy.svg){width="90%"}
 :::
 
-The diagram organizes competing explanations for the same observed delay. A diagnosis may begin with one dimension or with a coupled mechanism, such as checkpoint traffic delaying a collective. The evidence determines which interaction to investigate; the diagram does not prescribe an order in which the dimensions must be optimized. Every chapter ahead uses the C$^3$ figure the same way, diagnosing which intersection binds before intervening.
+The diagram organizes competing explanations for the same observed delay. A diagnosis may begin with one dimension or with a coupled mechanism, such as checkpoint traffic delaying a collective. The evidence determines which interaction to investigate; the diagram does not prescribe an order in which the dimensions must be optimized. Every chapter ahead uses the C$^3$ figure the same way, diagnosing which intersection sets the limit before intervening.
 
 Surrounding those three operational dimensions are the non-negotiable operating invariants developed across Part IV, the Governance band of the fleet stack. Data centers must stay within thermodynamic energy and cooling limits, and distributed pipelines must uphold adversarial security and differential privacy guarantees. Deployed systems must also remain robust against silent corruption (a fault that changes a result without raising any error) and distribution shift (live inputs that move away from the training data), while meeting the systemic governance, auditing, and safety invariants needed when operating at societal scale.
 
@@ -2906,19 +3160,16 @@ where $\UsefulModelFlops$ is useful work in FLOPs. The three energy terms cover 
 # │      energy = ring bits per GPU x GPUs x
 # │      Systems.NetworkEnergy.InfiniBandEnergyPerBit.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios, Systems
+from mlsysim import Systems
 from mlsysim.fmt import check, fmt, fmt_count, fmt_energy, fmt_energy_per_bit, fmt_multiple, fmt_percent, fmt_time
-from mlsysim.physics import calc_ring_allreduce_data_factor
 
 class ReferenceStepAtScale:
     """Modeled time and energy of one reference-job step on 1,024 and 8,192 GPUs."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    small = Scenarios.DenseLLMPretrainingStep  # shared 175B reference job, 1,024 H100 GPUs
-    large = Scenarios.DenseLLMPretrainingStep8K  # the same job and global batch on 8,192 GPUs
+    small = ReferenceJobCiRatio.small
+    large = ReferenceJobCiRatio.large
     energy_per_bit = Systems.NetworkEnergy.InfiniBandEnergyPerBit
-    params = small.replica.workload.parameters.to(param).magnitude
-    grad_per_gpu = params * BYTES_FP16 / small.replica.replica_gpus  # 16-bit gradient slice per GPU
     small_to_balance = ReferenceJobCiRatio.small_to_balance  # @sec-vol2-introduction-ci-ratio
     large_to_balance = ReferenceJobCiRatio.large_to_balance
 
@@ -2946,8 +3197,8 @@ class ReferenceStepAtScale:
     large_bubble_share = (large_bubble / large_step).to("").magnitude
     step_speedup = (small_step / large_step).to("").magnitude
     gpu_growth = large.fleet.total_accelerators / small.fleet.total_accelerators
-    small_bits = (calc_ring_allreduce_data_factor(small.data_parallel) * grad_per_gpu).to(bit) * small.fleet.total_accelerators
-    large_bits = (calc_ring_allreduce_data_factor(large.data_parallel) * grad_per_gpu).to(bit) * large.fleet.total_accelerators
+    small_bits = ReferenceJobCiRatio.small_bytes.to(bit) * small.fleet.total_accelerators
+    large_bits = ReferenceJobCiRatio.large_bytes.to(bit) * large.fleet.total_accelerators
     small_net_energy = (small_bits * energy_per_bit).to(joule)
     large_net_energy = (large_bits * energy_per_bit).to(joule)
     small_gpu_seconds = small.fleet.total_accelerators * small_step.to(second).magnitude
@@ -2982,6 +3233,10 @@ class ReferenceStepAtScale:
     )
     check(gpu_growth == 8 and round(step_speedup, 1) == 5.0, f"Prose states a 5.0x speedup for 8x the GPUs, got {step_speedup:.2f}")
     check(1.59 < large_gpu_seconds / small_gpu_seconds < 1.61, "Prose says GPU-seconds per update rise by about 60 percent")
+    check(round(large_bubble_share * 100) == 33, "Alt: bubble fills 33 percent")
+    check(large_tp < small_tp, "Prose: tensor-parallel time falls")
+    check(large_dp >= small_dp, "Prose: gradient exchange does not shrink")
+    check(large_comm_share > small_comm_share, "Prose: exposed communication share grows")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     small_gpus_str = fmt_count(small.fleet.total_accelerators)
@@ -3022,55 +3277,14 @@ class ReferenceStepAtScale:
     large_gpu_seconds_str = fmt_count(round(large_gpu_seconds))
 ```
 
-The 175B reference job connects the time and energy accounts, because every second of exposed communication or pipeline idle time both delays the step and keeps accelerators and links drawing power. Example \ref{exmp-introduction-coordination-energy-tax} computes both costs for that job on `{python} ReferenceStepAtScale.small_gpus_str` and on `{python} ReferenceStepAtScale.large_gpus_str` GPUs.
-
-::: {.column-margin}
-![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The 1,024-GPU bar, labeled 8.9 s, is 81 percent blue compute with amber communication and violet pipeline-bubble segments at the right. The 8,192-GPU bar, labeled 1.8 s, is 51 percent compute, with an amber communication segment and a violet bubble segment filling 33 percent of the bar. A key names the amber and violet segments."}
-
-*Spreading the same batch over `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs cuts compute to `{python} ReferenceStepAtScale.large_fraction_pct_str` of the modeled step, from `{python} ReferenceStepAtScale.small_fraction_pct_str`.*
-:::
-
-::: {#exmp-introduction-coordination-energy-tax .callout-example title="The time and energy cost of scaling out"}
-
-**Scenario**: The 175B reference job runs on `{python} ReferenceStepAtScale.small_gpus_str` H100 GPUs as `{python} ReferenceStepAtScale.small_replicas_str` replicas of `{python} ReferenceStepAtScale.replica_gpus_str` GPUs (8 tensor-parallel GPUs per node across an 8-stage pipeline; @sec-introduction-archetype-gpt4llama3-b02f), with a global batch of `{python} ReferenceStepAtScale.batch_seqs_str` sequences per step. On `{python} ReferenceStepAtScale.large_gpus_str` GPUs, the same batch spreads over `{python} ReferenceStepAtScale.large_replicas_str` replicas of `{python} ReferenceStepAtScale.large_seqs_str` sequences each instead of `{python} ReferenceStepAtScale.small_seqs_str`. The step model divides each step into the replica's local computation, the tensor-parallel exchanges inside each node, the data-parallel gradient exchange across the fabric, and the pipeline bubble, the time stages sit idle while the pipeline fills and drains. The gradient exchange runs once per optimizer update, so only the final microbatch's backward pass can overlap it; the model hides `{python} ReferenceStepAtScale.dp_hidden_pct_str` of the exchange at `{python} ReferenceStepAtScale.small_gpus_str` GPUs and `{python} ReferenceStepAtScale.large_dp_hidden_pct_str` at `{python} ReferenceStepAtScale.large_gpus_str` GPUs, leaving the rest exposed. These are modeled values, not measurements.
-
-**Diagnosis**: On `{python} ReferenceStepAtScale.small_gpus_str` GPUs, local computation takes `{python} ReferenceStepAtScale.small_compute_str` of the `{python} ReferenceStepAtScale.small_step_str` step. Tensor-parallel exchanges add `{python} ReferenceStepAtScale.small_tp_str` and the bubble `{python} ReferenceStepAtScale.small_bubble_str`, while only `{python} ReferenceStepAtScale.small_dp_exposed_str` of the `{python} ReferenceStepAtScale.small_dp_str` gradient exchange is exposed. The compute-time fraction is `{python} ReferenceStepAtScale.small_fraction_pct_str`. On `{python} ReferenceStepAtScale.large_gpus_str` GPUs, local computation falls to `{python} ReferenceStepAtScale.large_compute_str` and tensor-parallel traffic to `{python} ReferenceStepAtScale.large_tp_str`, because each replica carries fewer sequences. The gradient exchange stays near `{python} ReferenceStepAtScale.large_dp_str`, and the bubble still rounds to `{python} ReferenceStepAtScale.small_bubble_str`, because the time one sequence spends in each stage changes little. With fewer sequences to keep the pipeline busy, that fixed idle time fills `{python} ReferenceStepAtScale.large_bubble_share_pct_str` of the step. The step shrinks only to `{python} ReferenceStepAtScale.large_step_str`, a `{python} ReferenceStepAtScale.step_speedup_mult_str` speedup for `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs, and the compute-time fraction falls to `{python} ReferenceStepAtScale.large_fraction_pct_str`. Because the compute term is the replica's whole local workload, this fraction is also the step's scaling efficiency, `{python} ReferenceStepAtScale.small_eff_str` and `{python} ReferenceStepAtScale.large_eff_str`.
-
-Both clusters perform the same optimizer update, so the useful FLOPs in @eq-energy-scale-invariant are identical. Charging each transmitted bit once at `{python} ReferenceStepAtScale.energy_per_bit_pj_per_bit_str`, the gradient exchange costs about `{python} ReferenceStepAtScale.small_net_energy_str` of fabric energy per step on the smaller cluster and about `{python} ReferenceStepAtScale.large_net_energy_str` on the larger, because `{python} ReferenceStepAtScale.gpu_growth_mult_str` as many GPUs each send nearly the same gradient slice. The accelerators matter more. The step occupies `{python} ReferenceStepAtScale.small_gpu_seconds_str` GPU-seconds on the smaller cluster and `{python} ReferenceStepAtScale.large_gpu_seconds_str` on the larger, and an accelerator idle in the bubble or waiting on an exchange still draws power. If each accelerator draws similar power whether it computes, exchanges, or waits in the bubble, fleet energy per step grows with those GPU-seconds, so energy productivity falls as the fleet grows, even though each step finishes sooner.
-
-**Systems lesson**: The model prices links at line rate, caps gradient-exchange overlap at the final microbatch's backward window, treats tensor-parallel exchanges as unoverlapped, and ignores stragglers, so a measured step at either scale can differ. The trend is the lesson. Adding accelerators to a fixed batch shrinks the compute term in proportion, while the bubble and the gradient exchange do not shrink, so exposed communication and pipeline idle time claim a growing share of each step. @Sec-vol2-introduction-ci-ratio found the same pressure on the network side, where the gradient exchange climbs from `{python} ReferenceStepAtScale.small_to_balance_pct_str` to `{python} ReferenceStepAtScale.large_to_balance_pct_str` of fabric balance.
-
-:::
-
-::: {.column-margin .margin-pointer}
-↪ Why the pipeline bubble grows as each replica receives fewer microbatches is developed in @sec-distributed-training-systems-systems-pipeline-parallelism-8748.
-:::
-
-::: {.column-margin .margin-pointer}
-↪ The energy that exposed collectives and idle, synchronization-stalled accelerators add to a distributed training run is measured in @sec-sustainable-ai-distributed-systems-energy-optimization-5e83.
-:::
-
-## The Fleet Stack and the Lighthouse Archetypes {#sec-vol2-introduction-foundational-concepts}
-
-When a distributed step stalls on exposed communication or synchronization, the Fleet Law and the C$^3$ dimensions tell us which cost dominates, but not which layer of the system caused it or which workloads will trigger it next. Three architectural maps work together to close that gap: the fleet stack locates system responsibility, C$^3$ and the Fleet Law diagnose execution cost, and the lighthouse archetypes test those costs across representative production workloads. The fleet stack, traced upward from the hardware of one node in @sec-vol2-introduction-engineering-crux, arranges the fleet into eight rows grouped into four ascending bands (@fig-fleet-stack). From the bottom, those rows are Facility and Accelerators, Fabric and Storage, Distributed Execution, Reliability and Control, Runtime and Serving, Operations, Assurance, and Governance and Sustainability. Capabilities fixed in the lower rows, from facility cooling and RDMA fabrics up through distributed execution, constrain the serving runtimes and governance mechanisms above them. Those four bands correspond to the book's four parts: the physical fleet, distributed ML, the fleet in production, and the responsible fleet. The chapter map at @sec-vol2-introduction-structure follows that dependency order.
-
-Six **engineering practices**\index{Engineering practices!fleet scale} guide decisions at every band of the stack: instrument first, reserve headroom for recovery and tail latency, expect bottlenecks to migrate, treat failure as steady state, compound small efficiency gains across the fleet, and co-design hardware with algorithms. For example, faster accelerators can expose a network bottleneck; instrumentation identifies that migration, and hardware co-design\index{Hardware-software co-design!engineering practice} aligns the fabric with the workload. The practices describe how a fleet engineer works. The principles of distributed ML systems, among them that communication can dominate a step and that failure is routine, describe what the physics of the fleet makes true, whatever the practice. Each part of this book establishes its share of those principles. @Sec-conclusion-six-principles-distributed-ml-systems-746a gathers them into six, one or two for each part, and pairs each with the practice it demands.
-
-### Three systems archetypes {#sec-vol2-introduction-archetypes}
-
-A single benchmark workload cannot test every band of the fleet stack, because a dense language model, a sparse recommendation service, and an on-device federated learner fail in completely different places. Three lighthouse archetypes at scale\index{Lighthouse archetype!at scale} recur across the book where they illuminate a chapter's central constraint; no chapter must force all three into its argument. Together they sample distinct C$^3$ regimes by stressing communication, coordination, or compute in different ways.
-
-#### Archetype A (GPT-4/Llama-3) {#sec-introduction-archetype-gpt4llama3-b02f}
-
-The first archetype begins where the training state of a dense language model with hundreds of billions of parameters cannot fit in the accelerator memory of a single server. Splitting the model across thousands of accelerators using 3D parallelism (data, tensor, and pipeline) risks exposing enough gradient and activation traffic to make the network the binding bottleneck. GPT-4 and Llama 3, the autoregressive transformer architectures behind this archetype, generate text one token at a time. At single-accelerator scale, autoregressive language models are memory-bandwidth probes. At the scale of hundreds of billions of parameters, and in some proprietary systems potentially more, training demands EFLOP/s of sustained compute distributed across thousands to tens of thousands of accelerators. Serving requires memory bandwidth sufficient to load billions of weights for every generated token. Because gradient and activation traffic crosses the network every step, Archetype A probes the communication dimension of C$^3$, although its actual dominant term depends on the model, partition, topology, and degree of overlap.
-
 ```{python}
 #| echo: false
 #| label: archetype-a-reference
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ARCHETYPE A RUNNING INSTANCE
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-introduction-archetype-gpt4llama3-b02f
+# │ Context: @sec-introduction-archetype-gpt4llama3-b02f,
+# │          @sec-introduction-energyscale-invariant-a0d6.
 # │
 # │ Goal: Fix the reference model, cluster, layout, and training step that
 # │       later chapters vary.
@@ -3137,6 +3351,7 @@ class ArchetypeAReference:
     check(abs(state_per_gpu_q.magnitude - 43.75) < 0.01, f"Prose states 43.8 GB per GPU, got {state_per_gpu_q}")
     check(state_per_gpu_q < hbm_capacity, "Prose says the unsharded state fits one H100's memory")
     check(round(step_time_q.magnitude, 1) == 8.9, f"Prose states a modeled step of about 8.9 s, got {step_time_q}")
+    check(train_state_q > gpus_per_node * hbm_capacity, "Prose: full state exceeds one server")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     params_b_str = fmt_params(params_q, scale="B", precision=0, commas=False)
@@ -3152,12 +3367,57 @@ class ArchetypeAReference:
     dp_str = fmt_count(dp)
     replica_gpus_str = fmt_count(replica_gpus)
     batch_seqs_str = fmt_count(batch_seqs)
+    seq_len_str = fmt_count(scenario.context_length)
     batch_tokens_str = fmt_count(batch_tokens)
     state_per_gpu_gb_str = fmt_memory(state_per_gpu_q, unit=GB, precision=1)
     step_time_s_str = fmt_time(step_time_q, second, precision=1)
 ```
 
-Where a chapter needs a concrete instance, Archetype A is a `{python} ArchetypeAReference.params_b_str`-parameter dense transformer of the GPT-3 class, chosen because its configuration is published while GPT-4's is not, trained with mixed precision and the Adaptive Moment Estimation (Adam) optimizer. Its training state occupies `{python} ArchetypeAReference.state_bytes_str` bytes per parameter (BF16 weights and gradients, FP32 master weights, and two FP32 Adam moments), or `{python} ArchetypeAReference.train_state_tb_str`. A resumable checkpoint omits the gradients and needs `{python} ArchetypeAReference.ckpt_bytes_str` bytes per parameter, or `{python} ArchetypeAReference.ckpt_tb_str`. The reference cluster is `{python} ArchetypeAReference.num_gpus_str`, arranged as `{python} ArchetypeAReference.num_nodes_str` nodes of `{python} ArchetypeAReference.gpus_per_node_str` accelerators each. Each data-parallel worker is one replica of the model spread over `{python} ArchetypeAReference.replica_gpus_str` GPUs, with tensor parallelism across the `{python} ArchetypeAReference.tp_str` GPUs of a node and a pipeline `{python} ArchetypeAReference.pp_str` nodes deep, so the cluster holds `{python} ArchetypeAReference.dp_str` replicas. Without sharding, the training state then comes to `{python} ArchetypeAReference.state_per_gpu_gb_str` per GPU, which fits in one H100's memory. One training step is one optimizer update over a global batch of `{python} ArchetypeAReference.batch_seqs_str` sequences (`{python} ArchetypeAReference.batch_tokens_str` tokens), with one gradient reduction across the replicas, and the modeled step takes about `{python} ArchetypeAReference.step_time_s_str`. A chapter that studies a larger cluster or a different model says explicitly how it varies this reference.
+The `{python} Gpt3CommunicationScenario.gpt3_params_b_str` reference job connects the time and energy accounts, because every second of exposed communication or pipeline idle time both delays the step and keeps accelerators and links drawing power. Example \ref{exmp-introduction-coordination-energy-tax} computes step time, accelerator occupancy, and gradient exchange energy for that job on `{python} ReferenceStepAtScale.small_gpus_str` and on `{python} ReferenceStepAtScale.large_gpus_str` GPUs.
+
+::: {.column-margin .margin-pointer}
+↪ The energy that exposed collectives and idle, synchronization-stalled accelerators add to a distributed training run is measured in @sec-sustainable-ai-distributed-systems-energy-optimization-5e83.
+:::
+
+::: {.column-margin}
+![](images/svg/vol2_introduction_coordination_tax.svg){width="100%" fig-alt="Two horizontal bars, each one modeled training step of the same job scaled to full width. The 1,024-GPU bar, labeled 8.9 s, is 81 percent blue compute with amber communication and violet pipeline-bubble segments at the right. The 8,192-GPU bar, labeled 1.8 s, is 51 percent compute, with an amber communication segment and a violet bubble segment filling 33 percent of the bar. A key names the amber and violet segments."}
+
+*Spreading the same batch over `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs cuts compute to `{python} ReferenceStepAtScale.large_fraction_pct_str` of the modeled step, from `{python} ReferenceStepAtScale.small_fraction_pct_str`.*
+:::
+
+::: {#exmp-introduction-coordination-energy-tax .callout-example title="The time and energy cost of scaling out"}
+
+**Scenario**: The `{python} Gpt3CommunicationScenario.gpt3_params_b_str` reference job runs on `{python} ReferenceStepAtScale.small_gpus_str` H100 GPUs as `{python} ReferenceStepAtScale.small_replicas_str` replicas of `{python} ReferenceStepAtScale.replica_gpus_str` GPUs (`{python} ArchetypeAReference.tp_str` tensor-parallel GPUs per node across an `{python} ArchetypeAReference.pp_str`-stage pipeline; @sec-introduction-archetype-gpt4llama3-b02f), with a global batch of `{python} ReferenceStepAtScale.batch_seqs_str` sequences per step. On `{python} ReferenceStepAtScale.large_gpus_str` GPUs, the same batch spreads over `{python} ReferenceStepAtScale.large_replicas_str` replicas of `{python} ReferenceStepAtScale.large_seqs_str` sequences each instead of `{python} ReferenceStepAtScale.small_seqs_str`. The step model divides each step into the replica's local computation, the tensor-parallel exchanges inside each node, the data-parallel gradient exchange across the fabric, and the pipeline bubble, the time stages sit idle while the pipeline fills and drains. The gradient exchange runs once per optimizer update, so only the final microbatch's backward pass can overlap it; the model hides `{python} ReferenceStepAtScale.dp_hidden_pct_str` of the exchange at `{python} ReferenceStepAtScale.small_gpus_str` GPUs and `{python} ReferenceStepAtScale.large_dp_hidden_pct_str` at `{python} ReferenceStepAtScale.large_gpus_str` GPUs, leaving the rest exposed. These are modeled values, not measurements.
+
+**Diagnosis**: On `{python} ReferenceStepAtScale.small_gpus_str` GPUs, local computation takes `{python} ReferenceStepAtScale.small_compute_str` of the `{python} ReferenceStepAtScale.small_step_str` step. Tensor-parallel exchanges add `{python} ReferenceStepAtScale.small_tp_str` and the bubble `{python} ReferenceStepAtScale.small_bubble_str`, while only `{python} ReferenceStepAtScale.small_dp_exposed_str` of the `{python} ReferenceStepAtScale.small_dp_str` gradient exchange is exposed. The compute-time fraction is `{python} ReferenceStepAtScale.small_fraction_pct_str`. On `{python} ReferenceStepAtScale.large_gpus_str` GPUs, local computation falls to `{python} ReferenceStepAtScale.large_compute_str` and tensor-parallel exchange time to `{python} ReferenceStepAtScale.large_tp_str`, because each replica carries fewer sequences. The gradient exchange stays near `{python} ReferenceStepAtScale.large_dp_str`, and the bubble still rounds to `{python} ReferenceStepAtScale.small_bubble_str`, because the time one sequence spends in each stage changes little. With fewer sequences to keep the pipeline busy, that fixed idle time fills `{python} ReferenceStepAtScale.large_bubble_share_pct_str` of the step. The step shrinks only to `{python} ReferenceStepAtScale.large_step_str`, a `{python} ReferenceStepAtScale.step_speedup_mult_str` speedup for `{python} ReferenceStepAtScale.gpu_growth_mult_str` the GPUs, and the compute-time fraction falls to `{python} ReferenceStepAtScale.large_fraction_pct_str`. Because the model takes ideal throughput to be each replica's local compute throughput times the number of replicas, this fraction equals the modeled scaling efficiency, `{python} ReferenceStepAtScale.small_eff_str` and `{python} ReferenceStepAtScale.large_eff_str`.
+
+Both clusters perform the same optimizer update, so the useful FLOPs in @eq-energy-scale-invariant are identical. Charging each transmitted bit once at `{python} ReferenceStepAtScale.energy_per_bit_pj_per_bit_str`, the gradient exchange costs about `{python} ReferenceStepAtScale.small_net_energy_str` of fabric energy per step on the smaller cluster and about `{python} ReferenceStepAtScale.large_net_energy_str` on the larger, because `{python} ReferenceStepAtScale.gpu_growth_mult_str` as many GPUs each send nearly the same gradient slice. The accelerators matter more. The step occupies `{python} ReferenceStepAtScale.small_gpu_seconds_str` GPU-seconds on the smaller cluster and `{python} ReferenceStepAtScale.large_gpu_seconds_str` on the larger, and an accelerator idle in the bubble or waiting on an exchange still draws power. If each accelerator draws similar power whether it computes, exchanges, or waits in the bubble, fleet energy per step grows with those GPU-seconds, so energy productivity falls as the fleet grows, even though each step finishes sooner.
+
+**Systems lesson**: The model prices links at line rate, caps gradient-exchange overlap at the final microbatch's backward window, treats tensor-parallel exchanges as unoverlapped, and ignores stragglers, so a measured step at either scale can differ. The trend is the lesson. Adding accelerators to a fixed batch shrinks the compute term in proportion, while the bubble and the gradient exchange do not shrink, so exposed communication and pipeline idle time claim a growing share of each step. @Sec-vol2-introduction-ci-ratio found the same pressure on the network side, where the gradient exchange climbs from `{python} ReferenceStepAtScale.small_to_balance_pct_str` to `{python} ReferenceStepAtScale.large_to_balance_pct_str` of fabric balance.
+
+:::
+
+::: {.column-margin .margin-pointer}
+↪ Why the pipeline bubble grows as each replica receives fewer microbatches is developed in @sec-distributed-training-systems-systems-pipeline-parallelism-8748.
+:::
+
+The C$^3$ taxonomy, the Fleet Law, and the energy accounting boundary price every exposed transfer and idle interval in both seconds and joules. Isolating what a slowdown costs, however, does not by itself show how to remove it.
+
+## The Fleet Stack and the Lighthouse Archetypes {#sec-vol2-introduction-foundational-concepts}
+
+When a distributed step stalls on exposed communication or synchronization, the Fleet Law and the C$^3$ dimensions tell us which cost dominates, but not which layer of the system caused it or which workloads will trigger it next. Three architectural maps work together to close that gap: the fleet stack locates system responsibility, C$^3$ and the Fleet Law diagnose execution cost, and the lighthouse archetypes test those costs across representative production workloads. The fleet stack, traced upward from the hardware of one node in @sec-vol2-introduction-engineering-crux, arranges the fleet into eight rows grouped into four ascending bands (@fig-fleet-stack). From the bottom, those rows are Facility and Accelerators, Fabric and Storage, Distributed Execution, Reliability and Control, Runtime and Serving, Operations, Assurance, and Governance and Sustainability. Capabilities fixed in the lower rows, from facility cooling and RDMA fabrics up through distributed execution, constrain the serving runtimes and governance mechanisms above them. Those four bands correspond to the book's four parts: the physical fleet, distributed ML, the fleet in production, and the responsible fleet. The chapter map at @sec-vol2-introduction-structure follows that dependency order.
+
+Six **engineering practices**\index{Engineering practices!fleet scale} guide decisions at every band of the stack: instrument first, reserve headroom for recovery and tail latency, expect bottlenecks to migrate, treat failure as steady state, compound small efficiency gains across the fleet, and co-design hardware with algorithms. For example, faster accelerators can expose a network bottleneck; instrumentation identifies that migration, and hardware co-design\index{Hardware-software co-design!engineering practice} aligns the fabric with the workload. The practices describe how a fleet engineer works. The principles of distributed ML systems, among them that communication can dominate a step and that failure is routine, describe what the physics of the fleet makes true, whatever the practice. Each part of this book establishes its share of those principles. @Sec-conclusion-six-principles-distributed-ml-systems-746a gathers them into six, one or two for each part, and pairs each with the practice it demands.
+
+### Three systems archetypes {#sec-vol2-introduction-archetypes}
+
+A single benchmark workload cannot test every band of the fleet stack, because a dense language model, a sparse recommendation service, and an on-device federated learner fail in completely different places. Three lighthouse archetypes at scale\index{Lighthouse archetype!at scale} recur across the book where they illuminate a chapter's central constraint; no chapter must force all three into its argument. Together they sample distinct C$^3$ regimes by stressing communication, coordination, or compute in different ways.
+
+#### Archetype A (GPT-4/Llama-3) {#sec-introduction-archetype-gpt4llama3-b02f}
+
+The first archetype begins where the training state of a dense language model with hundreds of billions of parameters cannot fit in the accelerator memory of a single server. Splitting the model across thousands of accelerators using 3D parallelism (data, tensor, and pipeline) risks exposing enough gradient and activation traffic to make the network the bottleneck. GPT-4 and Llama 3, the autoregressive transformer architectures behind this archetype, generate text one token at a time. At single-accelerator scale, autoregressive language models are memory-bandwidth probes. At the scale of hundreds of billions of parameters, and in some proprietary systems potentially more, training demands EFLOP/s of sustained compute distributed across thousands to tens of thousands of accelerators. Serving requires memory bandwidth sufficient to load billions of weights for every generated token. Because gradient and activation traffic crosses the network every step, Archetype A probes the communication dimension of C$^3$, although its actual dominant term depends on the model, partition, topology, and degree of overlap.
+
+Where a chapter needs a concrete instance, Archetype A is a `{python} ArchetypeAReference.params_b_str`-parameter dense transformer of the GPT-3 class, chosen because its configuration is published while GPT-4's is not, trained with mixed precision and the Adaptive Moment Estimation (Adam) optimizer. Its training state occupies `{python} ArchetypeAReference.state_bytes_str` bytes per parameter (BF16 weights and gradients, FP32 master weights, and two FP32 Adam moments), or `{python} ArchetypeAReference.train_state_tb_str`. A resumable checkpoint omits the gradients and needs `{python} ArchetypeAReference.ckpt_bytes_str` bytes per parameter, or `{python} ArchetypeAReference.ckpt_tb_str`. The reference cluster is `{python} ArchetypeAReference.num_gpus_str`, arranged as `{python} ArchetypeAReference.num_nodes_str` nodes of `{python} ArchetypeAReference.gpus_per_node_str` accelerators each. Each data-parallel worker is one replica of the model spread over `{python} ArchetypeAReference.replica_gpus_str` GPUs, with tensor parallelism across the `{python} ArchetypeAReference.tp_str` GPUs of a node and a pipeline `{python} ArchetypeAReference.pp_str` nodes deep, so the cluster holds `{python} ArchetypeAReference.dp_str` replicas. Without sharding, the training state then comes to `{python} ArchetypeAReference.state_per_gpu_gb_str` per GPU, which fits in one H100's memory. One training step is one optimizer update over a global batch of `{python} ArchetypeAReference.batch_seqs_str` sequences of `{python} ArchetypeAReference.seq_len_str` tokens each (`{python} ArchetypeAReference.batch_tokens_str` in total), with one gradient reduction across the replicas, and the modeled step takes about `{python} ArchetypeAReference.step_time_s_str`. A chapter that studies a larger cluster or a different model says explicitly how it varies this reference.
 
 #### Archetype B (DLRM at Scale) {#sec-introduction-archetype-b-dlrm-scale-fa6d}
 
@@ -3193,6 +3453,10 @@ class ArchetypeBReference:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1e6 <= qps < 1e8, f"Prose describes millions of queries per second, got {qps:.3g}")
     check(embedding_table.to(TB).magnitude >= 1, "Prose says the tables exceed any single accelerator's memory")
+    check(
+        embedding_table > 4 * max(h.memory.capacity for h in Hardware.Cloud.list() if (h.accelerator_count or 1) == 1),
+        "Prose: far exceeds single-device memory by several multiples",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     embedding_table_tb_str = fmt_memory(embedding_table, unit=TB, precision=0)
@@ -3200,7 +3464,7 @@ class ArchetypeBReference:
     p99_slo_ms_str = fmt_time(p99_slo, ms, precision=0)
 ```
 
-Where a dense language model spends most of its memory on weights that every token uses, a production recommender spends its memory on sparse embedding tables that reach `{python} ArchetypeBReference.embedding_table_tb_str` or more across hundreds of nodes. It serves roughly `{python} ArchetypeBReference.platform_qps_million_str` queries per second (QPS) within a <`{python} ArchetypeBReference.p99_slo_ms_str` tail-latency budget. DLRM\index{DLRM!lighthouse archetype}, the deep learning recommendation model that Meta published as a reference architecture for personalized content ranking, derives its capacity from dense matrix multiplications, as LLMs do, and also from large embedding tables that map billions of user and item features into dense vectors. Those tables far exceed any single accelerator's memory, so they are sharded across devices while each worker processes its own slice of the request batch for the dense layers.
+Where a dense language model spends most of its memory on weights that every token uses, a production recommender spends its memory on sparse embedding tables that reach `{python} ArchetypeBReference.embedding_table_tb_str` or more across hundreds of nodes. The design target is roughly `{python} ArchetypeBReference.platform_qps_million_str` queries per second (QPS) with end-to-end p99 latency of at most `{python} ArchetypeBReference.p99_slo_ms_str`. DLRM\index{DLRM!lighthouse archetype}, the deep learning recommendation model that Meta published as a reference architecture for personalized content ranking, derives its capacity from dense matrix multiplications, as LLMs do, and also from large embedding tables that map billions of user and item features into dense vectors. Those tables far exceed any single accelerator's memory, so they are sharded across devices while each worker processes its own slice of the request batch for the dense layers.
 
 Because a worker's requests reference embedding rows stored on many other devices, serving and training must coordinate AllToAll exchanges, collective operations in which every worker sends a distinct subset of looked-up vectors to every other worker across $\mathcal{O}(\DeviceCount^2)$ potential communicating pairs. The resulting byte volume and contention depend on the request batch, partitioning, and network topology. In the C$^3$ taxonomy, the AllToAll bytes are measured as Communication, but Archetype B stresses coordination, because sparse feature routing, shard placement, request scheduling, and embedding-update consistency determine whether that traffic can be served within tail-latency limits.
 
@@ -3238,6 +3502,7 @@ class ArchetypeCReference:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sustained_high.to(watt).magnitude <= 5, "Prose says a few watts sustained")
     check(burst_headroom > 2, "Prose frames bursts as well above the sustained budget")
+    check(1 * watt <= sustained_low <= sustained_high, "Prose: watt-scale lower endpoint within sustained budget")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sustained_low_w_str = fmt_power(sustained_low, unit=watt, precision=0)
@@ -3248,15 +3513,19 @@ Both of those workloads run inside managed data centers. Federated learning inst
 
 In the C$^3$ taxonomy, Archetype C probes the per-device compute envelope: local execution must fit within the device's power, memory, and thermal limits. That local constraint does not by itself determine the bottleneck of a federated round. Uploading updates can expose communication limits, while selecting available participants and waiting for their results can expose coordination limits. The fleet challenge is coordinating model updates across millions of such compute-constrained, unreliable devices using federated averaging, which periodically averages device updates at a coordinator. Data distributions that are not independent and identically distributed (i.i.d.) and intermittent participation affect the resulting learning process; convergence claims must state the assumptions under which they hold.
 
+::: {.column-margin .margin-pointer}
+↪ Federated rounds across millions of devices, where dropouts, stragglers, and per-device budgets limit progress, are developed in @sec-edge-intelligence-federated-systems.
+:::
+
 The three archetypes are constraint probes, not a catalog of model families. The LLM case asks whether dense synchronization can keep thousands of accelerators useful, the DLRM case asks whether sparse feature routing can meet tail-latency budgets, and the federated MobileNet case asks whether local device constraints can be coordinated into a statistically coherent update. Each of the three canonical workloads pairs a C$^3$ diagnostic regime with the fleet challenge it raises (@tbl-vol2-lighthouse-archetypes), and @sec-vol2-introduction-structure traces how the chapters climb the fleet stack to meet them.
 
-| **Archetype**                                                               | **C$^3$ diagnostic regime**          | **Fleet challenge**                                                                                                                                                                                                                                                                                                         |
-|:----------------------------------------------------------------------------|:-------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Archetype A (GPT-4/Llama-3)**\index{Llama-3!lighthouse archetype}         | Communication (fleet-wide)           | Partition hundreds of billions of parameters, and potentially larger proprietary models, across thousands to tens of thousands of GPUs using 3D parallelism without the network becoming the bottleneck.                                                                                                                    |
-| **Archetype B (DLRM at Scale)**                                             | Coordination (routing and placement) | Shard `{python} ArchetypeBReference.embedding_table_tb_str`+ embedding tables across hundreds of nodes; process millions of QPS with <`{python} ArchetypeBReference.p99_slo_ms_str` tail latency while managing sparse feature routing, shard placement, and exchanges among $\mathcal{O}(\DeviceCount^2)$ potential pairs. |
-| **Archetype C (Federated MobileNet)**\index{MobileNet!lighthouse archetype} | Compute (per-device envelope)        | Coordinate learning across millions of compute-constrained, unreliable edge devices using federated updates; raw data cannot leave the device.                                                                                                                                                                              |
+| **Archetype**                                                               | **C$^3$ diagnostic regime**          | **Fleet challenge**                                                                                                                                                                                                                                                                                                                             |
+|:----------------------------------------------------------------------------|:-------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Archetype A (GPT-4/Llama-3)**\index{Llama-3!lighthouse archetype}         | Communication (fleet-wide)           | Partition hundreds of billions of parameters, and potentially larger proprietary models, across thousands to tens of thousands of GPUs using 3D parallelism without the network becoming the bottleneck.                                                                                                                                        |
+| **Archetype B (DLRM at Scale)**                                             | Coordination (routing and placement) | Shard `{python} ArchetypeBReference.embedding_table_tb_str`+ embedding tables across hundreds of nodes; process millions of QPS with end-to-end p99 latency of at most `{python} ArchetypeBReference.p99_slo_ms_str` while managing sparse feature routing, shard placement, and exchanges among $\mathcal{O}(\DeviceCount^2)$ potential pairs. |
+| **Archetype C (Federated MobileNet)**\index{MobileNet!lighthouse archetype} | Compute (per-device envelope)        | Coordinate learning across millions of compute-constrained, unreliable edge devices using federated updates; raw data cannot leave the device.                                                                                                                                                                                                  |
 
-: **Lighthouse Archetypes at Scale**: The three canonical workloads in representative diagnostic regimes, with the fleet-scale challenge each raises. These are constraint probes, not invariant bottleneck assignments; workload, partitioning, topology, and overlap determine the binding cost. The MobileNet row describes the local device envelope, not the bottleneck of a complete federated round. {#tbl-vol2-lighthouse-archetypes}
+: **Lighthouse Archetypes at Scale**: The three canonical workloads in representative diagnostic regimes, with the fleet-scale challenge each raises. These are constraint probes, not invariant bottleneck assignments; workload, partitioning, topology, and overlap determine the limiting cost. The MobileNet row describes the local device envelope, not the bottleneck of a complete federated round. {#tbl-vol2-lighthouse-archetypes}
 
 ## The Structure of This Textbook {#sec-vol2-introduction-structure}
 
@@ -3270,7 +3539,7 @@ The infrastructure arc begins with a limit no algorithm can ignore, because no s
 
 The distribution arc begins once the physical fleet exists and coordination costs become unavoidable. Splitting math across machines creates two new problems: replicas must exchange state fast enough to behave like one optimizer, and failures become routine rather than exceptional. @Sec-collective-communication develops the communication primitives that bind independent nodes into a coherent computer and prices each exchange. @Sec-distributed-training-systems uses them to build partitioning strategies for models with hundreds of billions to trillions of parameters. @Sec-fault-tolerance-reliability treats recovery speed as more important than individual-node uptime. @Sec-fleet-orchestration manages the multi-tenant cluster where those jobs must be placed, isolated, and rescheduled.
 
-The production arc puts the built fleet to work on real jobs and live traffic. Once a fleet runs in production, the binding question is no longer only time-to-train; it is whether utilization, latency, and lifetime serving cost stay inside the operating envelope. @Sec-performance-engineering measures how much of the fleet's capacity becomes useful work, in a training step and a serving replica alike, and charges each loss to scheduling, runtime, or the program. @Sec-inference-scale turns each replica's measured capacity into admission, batching, and routing policy for millions of users. @Sec-edge-intelligence moves learning onto phone-class devices whose memory, battery, and thermal budgets decide what adaptation they can afford. @Sec-ops-scale develops the shared controls (registries, release gates, monitoring, and cost accounting) that govern hundreds of models as one fleet.
+The production arc puts the built fleet to work on real jobs and live traffic. Once a fleet runs in production, the governing question is no longer only time-to-train; it is whether utilization, latency, and lifetime serving cost stay inside the operating envelope. @Sec-performance-engineering measures how much of the fleet's capacity becomes useful work, in a training step and a serving replica alike, and charges each loss to scheduling, runtime, or the program. @Sec-inference-scale turns each replica's measured capacity into admission, batching, and routing policy for millions of users. @Sec-edge-intelligence moves learning onto phone-class devices whose memory, battery, and thermal budgets decide what adaptation they can afford. @Sec-ops-scale develops the shared controls (registries, release checks, monitoring, and cost accounting) that govern hundreds of models as one fleet.
 
 The governance arc treats responsibility as an engineering layer rather than an afterword. At global scale, technical bugs become societal hazards: adversaries can poison data or extract weights, open-world inputs can break brittle models, energy use becomes a fleet constraint, and governance failures can turn technical capability into social harm. @Sec-security-privacy, @sec-robust-ai, @sec-sustainable-ai, and @sec-responsible-ai develop those obligations as system properties that must be designed, measured, and operated.
 
@@ -3345,6 +3614,7 @@ class FasterAcceleratorFallacy:
     )
     check(1.75 < step_speedup < 1.85, f"Prose states about a 1.8x speedup, got {step_speedup:.3f}")
     check(round(step_after.to(second).magnitude, 1) == 5.1, f"Prose states about 5.1 s, got {step_after}")
+    check(accel_speedup == 2, "Prose: twice as fast halves arithmetic time")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_compute_str = fmt_time(t_compute, second, precision=2)
@@ -3358,7 +3628,7 @@ class FasterAcceleratorFallacy:
     step_speedup_mult_str = fmt_multiple(step_speedup, precision=1)
 ```
 
-An accelerator upgrade that changes only arithmetic throughput shrinks the $\IronLawComputeTime/\DeviceCount$ term of the Fleet Law while leaving raw communication transfer times unchanged. On the `{python} ReferenceStepAtScale.small_gpus_str`-GPU reference job of example \ref{exmp-introduction-coordination-energy-tax}, local computation takes `{python} FasterAcceleratorFallacy.t_compute_str` of the `{python} FasterAcceleratorFallacy.step_before_str` modeled step, and the pipeline bubble adds `{python} FasterAcceleratorFallacy.t_bubble_str`. Accelerators `{python} FasterAcceleratorFallacy.accel_speedup_mult_str` faster halve the arithmetic time. Each pipeline stage still performs its tensor-parallel exchange, so the bubble falls to `{python} FasterAcceleratorFallacy.bubble_after_str`. Meanwhile, the shorter final-microbatch backward pass hides less of the gradient exchange, nudging exposed tensor-parallel and gradient communication from `{python} FasterAcceleratorFallacy.t_comm_str` to `{python} FasterAcceleratorFallacy.t_comm_after_str`, so the step falls only to about `{python} FasterAcceleratorFallacy.step_after_str`, a `{python} FasterAcceleratorFallacy.step_speedup_mult_str` speedup rather than `{python} FasterAcceleratorFallacy.accel_speedup_mult_str`. The larger the share of the step that communication occupies, the further the gain falls short. The direction of the effect is general: relieving the Compute axis tends to expose Communication or Coordination as the binding cost, the displacement of overhead described with the Fleet Law. A real upgrade may also change memory capacity, transfer rates, or available overlap. An accelerator purchase must therefore be judged against the fleet's measured step decomposition, not against the datasheet ratio.
+An accelerator upgrade that changes only arithmetic throughput shrinks the $\IronLawComputeTime/\DeviceCount$ term of the Fleet Law while leaving raw communication transfer times unchanged. On the `{python} ReferenceStepAtScale.small_gpus_str`-GPU reference job of example \ref{exmp-introduction-coordination-energy-tax}, local computation takes `{python} FasterAcceleratorFallacy.t_compute_str` of the `{python} FasterAcceleratorFallacy.step_before_str` modeled step, and the pipeline bubble adds `{python} FasterAcceleratorFallacy.t_bubble_str`. Accelerators `{python} FasterAcceleratorFallacy.accel_speedup_mult_str` faster halve the arithmetic time. Each pipeline stage still performs its tensor-parallel exchange, so the bubble falls to `{python} FasterAcceleratorFallacy.bubble_after_str`. Meanwhile, the shorter final-microbatch backward pass hides less of the gradient exchange, nudging exposed tensor-parallel and gradient communication from `{python} FasterAcceleratorFallacy.t_comm_str` to `{python} FasterAcceleratorFallacy.t_comm_after_str`, so the step falls only to about `{python} FasterAcceleratorFallacy.step_after_str`, a `{python} FasterAcceleratorFallacy.step_speedup_mult_str` speedup rather than `{python} FasterAcceleratorFallacy.accel_speedup_mult_str`. The larger the share of the step that communication occupies, the further the gain falls short. The direction of the effect is general: relieving the Compute axis tends to expose Communication or Coordination as the limiting cost, the displacement of overhead described with the Fleet Law. A real upgrade may also change memory capacity, transfer rates, or available overlap. An accelerator purchase must therefore be judged against the fleet's measured step decomposition, not against the datasheet ratio.
 
 :::
 
@@ -3410,6 +3680,7 @@ class EdgeLatencyDistance:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(distance_m - 3.3333) < 0.01, f"Expected about 3.33 m, got {distance_m}")
+    check(throttled_latency_ms > cloud_latency_ms, "Prose: throttling increases latency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     speed_kmh_str = fmt_rate(speed_kmh, "km/h", precision=0, commas=False)
@@ -3420,7 +3691,7 @@ class EdgeLatencyDistance:
     throttled_latency_str = fmt_time(throttled_latency_ms, 'millisecond', precision=0, commas=False)
 ```
 
-The fallacy treats edge systems as resource-constrained cloud systems\index{Edge deployment!scaled-down cloud fallacy}. Edge devices face qualitatively different constraints. For example, an autonomous vehicle traveling at `{python} EdgeLatencyDistance.speed_kmh_str` covers `{python} EdgeLatencyDistance.distance_m_str` during every `{python} EdgeLatencyDistance.delay_ms_str` of processing delay, adding that distance to its reaction distance. While cloud deployments scale to kilowatts, a phone-class device of the kind Archetype C models sustains only a few watts. A cloud-optimized model with `{python} EdgeLatencyDistance.cloud_accuracy_pct_str` accuracy and `{python} EdgeLatencyDistance.cloud_latency_str` latency might be unusable on an edge device where thermal throttling increases latency to `{python} EdgeLatencyDistance.throttled_latency_str` and drains the battery in under an hour.
+The fallacy treats edge systems as resource-constrained cloud systems\index{Edge deployment!scaled-down cloud fallacy}. Edge devices face qualitatively different constraints. For example, an autonomous vehicle traveling at `{python} EdgeLatencyDistance.speed_kmh_str` covers `{python} EdgeLatencyDistance.distance_m_str` during every `{python} EdgeLatencyDistance.delay_ms_str` of processing delay, adding that distance to its reaction distance. While cloud deployments scale to kilowatts, a phone-class device of the kind Archetype C models sustains only a few watts. A cloud-optimized model with `{python} EdgeLatencyDistance.cloud_accuracy_pct_str` accuracy and `{python} EdgeLatencyDistance.cloud_latency_str` latency might be unusable on an edge device where thermal throttling increases latency to `{python} EdgeLatencyDistance.throttled_latency_str`.
 
 :::
 
@@ -3476,13 +3747,13 @@ Single-machine diagnostic skills remain necessary at fleet scale, but the engine
 
 As a fixed workload is divided across more devices, communication and coordination can consume a growing share of each step. In the data-parallel example, each worker performs less computation but sends nearly the same volume of gradients, leaving less computation to hide the exchange. An accelerator that waits on an exchange or sits idle in a pipeline bubble still draws power, so a larger fleet can finish each step sooner while its energy productivity falls.
 
-Because these costs are coupled, relieving one tends to expose another. When only arithmetic throughput improves, raw transfer times stay unchanged, so exposed communication limits the speedup. Which cost binds first also depends on what must cross the fleet boundary, since a dense language model, a sharded recommendation model, and a federated learner each stress a different part of the system. The C$^3$ taxonomy therefore works as a diagnostic loop that identifies the binding axis among compute, communication, and coordination, applies the intervention for that axis, and remeasures.
+Because these costs are coupled, relieving one tends to expose another. When only arithmetic throughput improves, raw transfer times stay unchanged, so exposed communication limits the speedup. Which cost dominates first also depends on what must cross the fleet boundary, since a dense language model, a sharded recommendation model, and a federated learner each stress a different part of the system. The C$^3$ taxonomy therefore works as a diagnostic loop that identifies the limiting axis among compute, communication, and coordination, applies the intervention for that axis, and remeasures.
 
 ::: {.callout-takeaways title="Scale makes a new machine"}
 
 * **More devices change the engineering boundary**: Distributing work introduces shared network and failure dependencies. Synchronous training couples every worker to one shared step, so a single slow or failed participant holds back the whole job. Local performance remains necessary, but fleet decisions must also account for synchronization, recovery, power delivery, and governance across that wider boundary.
-* **Communication can consume the speedup**: Dividing fixed work across accelerators shortens ideal local compute time while exposing communication and coordination costs. A 175B-parameter model can move hundreds of gigabytes of gradients per step. Comparing communication intensity, the bytes moved per local operation, with the fabric's balance point shows whether local computation or the network sets the step time.
-* **Failure becomes steady state**: An unreplicated synchronous job needs every required component at once, so with independent component failures its availability falls exponentially with job size, to only `{python} ReliabilityGap.availability_1k_pct_str` for `{python} ReliabilityGap.n_small_str` required nodes at an illustrative `{python} ReliabilityGap.node_availability_pct_str` each. In the modeled `{python} Gpt4TrainingScenario.gpt4_gpus_count_str`-GPU job, those failures interrupt tightly coupled training every few hours despite long per-GPU lifetimes, so checkpointing, recovery, and observability must be designed into normal operation.
+* **Communication can consume the speedup**: Dividing fixed work across accelerators shortens ideal local compute time while exposing communication and coordination costs. A `{python} Gpt3CommunicationScenario.gpt3_params_b_str`-parameter model can move hundreds of gigabytes of gradients per step. Comparing communication intensity, the bytes moved per local operation, with the fabric's balance point shows whether local computation or the network sets the step time.
+* **Failure becomes steady state**: An unreplicated synchronous job needs every required component at once, so with independent component failures its availability falls exponentially with job size, to only `{python} ReliabilityGap.availability_1k_pct_str` for `{python} ReliabilityGap.n_small_str` required nodes at an illustrative `{python} ReliabilityGap.node_availability_pct_str` each. In Meta's measured Llama 3 405B run on `{python} Llama3PretrainingRecord.llama3_gpus_str`, unexpected interruptions arrived roughly once every `{python} Llama3PretrainingRecord.hours_per_interruption_str` (`{python} Llama3PretrainingRecord.unexpected_interruptions_str` over a `{python} Llama3PretrainingRecord.snapshot_days_str` snapshot), so checkpointing, recovery, and observability must be designed into normal operation.
 * **Scaling laws set the demand; the Fleet Law sets the price**: Within a validated regime, loss falls as a power law in compute, data, and parameters, so each equal quality gain needs disproportionately more resources, and compute-optimal plans grow parameters and tokens together. Those laws say how much work is worth buying; the Fleet Law says how long the fleet takes to deliver it. Task-level evaluation, not loss alone, establishes whether the predicted gain justifies the resources, and training-compute optimality alone does not establish the lowest lifetime serving cost.
 * **C$^3$ extends local intuition**: The Data, Algorithm, Machine lens describes the workload and substrate; Compute, Communication, and Coordination expose the costs of fleet execution. The Fleet Law connects useful local work to transfer, synchronization, and overlap costs as device count changes, and the fleet stack locates the layer where each decision belongs.
 * **Impact needs a control plane**: Foundation-scale systems amplify security, privacy, fairness, and policy failures across large user populations. Governance is not an appendix to infrastructure; it is the mechanism that decides what the fleet is permitted to optimize and deploy.
@@ -3493,7 +3764,7 @@ A local speedup is evidence about one component, not yet evidence that the fleet
 
 ::: {.callout-chapter-connection title="From requirements to physical infrastructure"}
 
-The scaling laws set how much work a frontier model demands, the walls of the scale moment mark where that demand meets physical limits, and the Fleet Law prices each distributed step. Those instruments state what the fleet must sustain, not what physical substrate can supply it. Part I builds that substrate across the Infrastructure band of the fleet stack (@fig-fleet-stack)—its Facility and Accelerators and Fabric and Storage rows—moving from compute silicon, power, and cooling through network fabrics to the storage hierarchy. It opens with the physical principles that bound every layer of that hardware foundation before @sec-compute-infrastructure examines the accelerators, nodes, racks, and pods where those limits first bind.
+The scaling laws set how much work a frontier model demands, the walls of the scale moment mark where that demand meets physical limits, and the Fleet Law prices each distributed step. Those instruments state what the fleet must sustain, not what physical substrate can supply it. Part I builds that substrate across the Infrastructure band of the fleet stack (@fig-fleet-stack)—its Facility and Accelerators and Fabric and Storage rows—moving from compute silicon, power, and cooling through network fabrics to the storage hierarchy. It opens with the physical principles that bound every layer of that hardware foundation before @sec-compute-infrastructure examines the accelerators, nodes, racks, and pods where those limits first take effect.
 
 :::
 

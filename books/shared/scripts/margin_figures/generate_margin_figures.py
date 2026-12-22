@@ -441,8 +441,8 @@ def ch03_prefill_decode_envelope():
         ax.text(sx(tot) + 0.02, y, f"{tot:.0f} ms", ha="left", va="center", color=INK, fontsize=4.7)
     ax.text((x0 + sx(pre)) / 2, 0.62, "prefill", ha="center", va="center", color="white", fontsize=4.0)
     ax.text((sx(pre) + sx(tot16)) / 2, 0.62, "decode", ha="center", va="center", color="white", fontsize=4.3)
-    # the period line breaks around the INT4 total so the label is not struck through
-    for y0, y1 in ((0.45, 0.76), (0.18, 0.24)):
+    # the period line breaks around the FP16 decode bar and INT4 total so labels are not struck through
+    for y0, y1 in ((0.62 + h / 2 + 0.015, 0.78), (0.45, 0.62 - h / 2 - 0.015), (0.18, 0.24)):
         ax.plot([sx(per), sx(per)], [y0, y1], color=NEUTRAL, lw=0.7, ls="--")
     ax.text(sx(per), 0.86, f"{per:.0f} ms period", ha="center", va="center", color=NEUTRAL, fontsize=4.7,
             bbox=dict(boxstyle="square,pad=0.1", fc="white", ec="none"))
@@ -749,11 +749,11 @@ def ch06_decoder_deadlines_envelope():
                              mag(D.t_ddim, "millisecond"))
     t_step, t_renew = mag(D.t_step, "millisecond"), mag(D.t_renew, "millisecond")
     fig, ax = new_fig("budget-envelope")
-    fig.set_size_inches(1.32, 0.85)
+    fig.set_size_inches(1.32, 1.02)
     budget_envelope(ax, rows=[("ACT", t_act, COMP), (f"Flow, {D.k_flow} steps", t_flow, COMP),
                               (f"DDIM, {D.k_ddim} steps", t_ddim, COMP)],
                     limit=t_step, style="burn", limit_label=f"{t_step:.0f} ms setpoint",
-                    marks=[(t_renew, f"{t_renew:.0f} ms renewal", TIME)], value_fmt="{:.0f}")
+                    marks=[(t_renew, f"{t_renew:.0f} ms\nrenewal", TIME)], value_fmt="{:.0f}")
     # Placed in #sec-training-decoder-costs (2026-09-29); also the preface gallery sample.
     return fig, [f"{t_act:.0f} milliseconds", f"{t_flow:.0f} milliseconds", f"{t_ddim:.0f} milliseconds",
                  f"{t_step:.0f} millisecond", f"{t_renew:.0f} millisecond"]
@@ -834,7 +834,8 @@ def ch07_reliability_ladder():
 
 
 @margin("07_evaluation", "margin_exposure_wall_ladder", "hierarchy-ladder",
-        sources=("DoorCycle.t_target", "MtbfCampaign.t_continuous", "ExposureWall.t_e6", ".t_e9"))
+        sources=("DoorCycle.t_target", "MtbfCampaign.t_continuous", "MtbfCampaign.rate",
+                 "ExposureWall.t_e6", ".t_e9", ".rate_e6", ".rate_e9"))
 def ch07_exposure_wall_ladder():
     # Failure-free exposure a zero-event test needs, from the door campaign's
     # 99.9 percent trial count (in test-cell hours) to the 1e-9 per hour wall
@@ -845,11 +846,14 @@ def ch07_exposure_wall_ladder():
     h_door = mag(D.t_target, "hour")
     h_mtbf = mag(M.t_continuous, "hour")
     h_e6, h_e9 = mag(E.t_e6, "hour"), mag(E.t_e9, "hour")
+    # Each tier's hazard-rate exponent comes from its rate, not a typed label
+    # (2026-12-18, Codex gate 26 S2-1).
+    x4, x6, x9 = (round(np.log10(mag(r, "1/hour"))) for r in (M.rate, E.rate_e6, E.rate_e9))
     fig, ax = new_fig("hierarchy-ladder")
     fig.set_size_inches(1.25, 1.5)
-    ladder(ax, [(f"$10^{{-9}}$/h\n{h_e9 / 1e9:.1f}" + r"$\times10^{9}$ h", h_e9),
-                (f"$10^{{-6}}$/h\n{h_e6 / 1e6:.1f}" + r"$\times10^{6}$ h", h_e6),
-                (f"$10^{{-4}}$/h\n{h_mtbf:,.0f} h", h_mtbf), (f"door 99.9%\n{h_door:.1f} h", h_door)],
+    ladder(ax, [(f"$10^{{{x9}}}$/h\n{h_e9 / 1e9:.1f}" + r"$\times10^{9}$ h", h_e9),
+                (f"$10^{{{x6}}}$/h\n{h_e6 / 1e6:.1f}" + r"$\times10^{6}$ h", h_e6),
+                (f"$10^{{{x4}}}$/h\n{h_mtbf:,.0f} h", h_mtbf), (f"door 99.9%\n{h_door:.1f} h", h_door)],
            domain="time")
     return fig, [f"{h_door:.1f} hours", f"{h_mtbf:,.0f} hours", f"{h_e6 / 1e6:.1f} million hours",
                  f"{h_e9 / 1e9:.1f} billion hours"]
@@ -1747,8 +1751,8 @@ def ch16_silent_proposer_strip():
                  ".a_dry", ".a_insp", ".a_oil"))
 def ch17_friction_floor_knee():
     # Credible deceleration a = min(a_brake, mu g) against floor friction:
-    # flat where the brake binds, a straight line through the origin where the
-    # floor binds. Dots at the three floors the chapter names; the film is the
+    # flat where the brake limits, a straight line through the origin where the
+    # floor limits. Dots at the three floors the chapter names; the film is the
     # hazard (red), the dry floor sits on the flat part.
     O = lego("18_frontier", "OilFilm")
     acc = lambda q: mag(q, "meter / second ** 2")
@@ -1763,9 +1767,9 @@ def ch17_friction_floor_knee():
     ax.plot(mus, a, color=MECHANICAL, lw=1.3)
     ax.plot([mu_min, mu_min], [0, a_b], color=NEUTRAL, lw=0.6, ls=(0, (2, 1.5)))
     ax.text(mu_min, -0.06, f"μ {mu_min:.3f}", color=NEUTRAL, fontsize=4.5, ha="center", va="top")
-    ax.text(0.5 * (mu_min + mus[-1]), a_b + 0.07, f"brake binds, {a_b:.0f} m/s²", color=INK, fontsize=4.4,
+    ax.text(0.5 * (mu_min + mus[-1]), a_b + 0.07, f"brake limits, {a_b:.0f} m/s²", color=INK, fontsize=4.4,
             ha="center", va="bottom")
-    ax.text(mu_min * 0.5, a_b + 0.07, "floor binds", color=RED, fontsize=4.4, ha="center", va="bottom")
+    ax.text(mu_min * 0.5, a_b + 0.07, "floor limits", color=RED, fontsize=4.4, ha="center", va="bottom")
     pts = ((mu_dry, a_dry, MECHANICAL), (mu_insp, a_insp, MECHANICAL), (mu_oil, a_oil, RED))
     for x, y, c in pts:
         ax.plot(x, y, "o", color=c, ms=2.6, zorder=5)

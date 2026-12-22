@@ -184,7 +184,7 @@ If data defines behavior, improving the data is a direct way to improve the syst
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, fmt, check, fmt_time, fmt_math
+from mlsysim.fmt import fmt_int, fmt, check, fmt_time, fmt_math, fmt_word
 
 class VerificationGap:
     """
@@ -204,8 +204,12 @@ class VerificationGap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(digits > 300_000, f"Verification gap ({digits:.0f} digits) unexpectedly small.")
+    check((space.dataset.image_width, space.dataset.image_height) == (224, 224), "Prose: 224 by 224 inputs")
+    check(space.dataset.image_channels == 3, "Prose: three color values per pixel")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    input_size_math = fmt_math(rf"{space.dataset.image_width}{{\times}}{space.dataset.image_height}")
+    channels_word_str = fmt_word(space.dataset.image_channels)
     vg_digits_str = fmt_int(digits, commas=True)
     imagenet_validation_images_str = fmt(validation_size, precision=0, commas=True)
     space_size_math = fmt_math(rf"{int(depth)}^{{{format(int(total_pixels), ',').replace(',', '{,}')}}}")
@@ -213,9 +217,75 @@ class VerificationGap:
 
 Data-defined behavior adds a testing obligation: assessing predictive quality over the population of inputs the system will encounter. Conventional software can also have input spaces too large to enumerate, so exhaustive testing is not a realistic expectation for either kind of system. The difference lies in what a passing test establishes. A unit assertion checks a specified condition for the tested input and state, while a predictive-quality claim describes aggregate performance over a population that can change over time.
 
-In the 2012 ImageNet challenge, AlexNet's decisive win[^fn-alexnet-first-mention] helped set the deep learning era in motion, yet the benchmark could evaluate only a vanishing fraction of the inputs the model might encounter. Each input is a $224{\times}224$ RGB image with `{python} VerificationGap.space_size_math` possible pixel configurations, a number with `{python} VerificationGap.vg_digits_str` digits. The base of that power is the number of intensity levels each color value can take, and the exponent is the number of color values in the image, three per pixel. Real photographs occupy only a tiny region of that space, but even that region is far too large to enumerate. The ImageNet Large Scale Visual Recognition Challenge (ILSVRC) validation set contains only `{python} VerificationGap.imagenet_validation_images_str` images [@krizhevsky2012imagenet; @russakovsky2015]. The ratio of evaluated inputs to possible configurations ($\text{Test Set Coverage} / \text{Total Input Space}$) is effectively zero. That disparity between what any test set can cover and what a deployed system will meet is the **verification gap**\index{Verification gap!definition}.
+```{python}
+#| echo: false
+#| label: alexnet-breakthrough
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ALEXNET BREAKTHROUGH STATISTICS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "Deep Learning Era" section and @fig-alexnet caption
+# │
+# │ Goal: Demonstrate AlexNet's breakthrough as a systems co-design achievement.
+# │ Show: The winning ensemble's relative reduction in top-5 test error.
+# │ How: Calculate top-5 error improvement over second place.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Models, Hardware, Literature, load_series
+from mlsysim import FP32_BITS
+from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_memory, fmt_memory_capacity, check, fmt_int, fmt_word
+from mlsysim.core.units import Mparam, param, GB, GiB, MB, BYTES_FP32
 
-[^fn-alexnet-first-mention]: **AlexNet**\index{AlexNet!ImageNet breakthrough}: Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton trained this image-recognition network across two GPUs. Their winning ILSVRC 2012 entry averaged the predictions of seven networks. The correct class fell outside the top five predictions on 15.3 percent of test images, compared with 26.2 percent for the runner-up [@krizhevsky2012imagenet]. @Sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02 returns to its architecture and systems co-design.
+class AlexNetBreakthrough:
+    """
+    Namespace for AlexNet breakthrough statistics.
+    Scenario: ImageNet 2012 competition results.
+    """
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    gpu_count = Literature.TrainingRuns.AlexNetGpus
+    training_days = Literature.TrainingRuns.AlexNetTrainingDaysHigh
+    parameter_bits = FP32_BITS
+    model = Models.Vision.AlexNet
+    alexnet_top5_error = 15.3  # Krizhevsky et al. (2012), Table 2, seven-CNN ensemble, test split
+    second_place_error = 26.2  # Krizhevsky et al. (2012), Table 2, runner-up, test split
+    vram_per_gpu = Hardware.Workstation.GTX580_3GB.memory.capacity
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    relative_improvement = (second_place_error - alexnet_top5_error) / second_place_error * 100
+    params_m = model.parameters.to(Mparam).magnitude
+    weights_fp32 = model.size_in_bytes(BYTES_FP32)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((alexnet_top5_error, second_place_error) == (15.3, 26.2), "Prose: top-five test errors for the winner and runner-up")
+    check(gpu_count == 2 and training_days == 6, "Prose: up to six days on two GPUs")
+    check(model.release_year == 2012, "Prose: AlexNet dates to 2012")
+    check(parameter_bits == 32, "Prose: FP32 parameters use 32 bits")
+    check(relative_improvement >= 40, f"AlexNet improvement should be ~42%, got {relative_improvement:.1f}%")
+    check(weights_fp32 < vram_per_gpu / 2, "Prose: weights fit well within one card with more than half free")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    runner_up_error_pct_str = fmt_percent(second_place_error / 100, precision=1, style="prose")
+    gpu_count_word_str = fmt_word(gpu_count)
+    gpu_count_str = fmt_int(gpu_count)
+    training_days_word_str = fmt_word(training_days)
+    training_days_str = fmt_int(training_days)
+    release_year_str = fmt_int(model.release_year, commas=False)
+    parameter_bits_str = fmt_int(parameter_bits)
+    alexnet_top5_error_pct_str = fmt_percent(alexnet_top5_error / 100, precision=1, style='prose')
+    weights_fp32_mb_str = fmt_memory(weights_fp32, unit=MB, precision=0, commas=False)
+    vram_per_gpu_gb_str = fmt_memory_capacity(vram_per_gpu, unit=GiB, precision=0, commas=False)
+    alexnet_relative_improvement_pct_str = fmt_percent(relative_improvement / 100, precision=1, style='prose')
+    alexnet_params_m_str = fmt_count(
+        model.parameters,
+        scale="M",
+        precision=0,
+        scale_style="word",
+    )
+```
+
+In the 2012 ImageNet challenge, AlexNet's decisive win[^fn-alexnet-first-mention] helped set the deep learning era in motion, yet the benchmark could evaluate only a vanishing fraction of the inputs the model might encounter. Each input is a `{python} VerificationGap.input_size_math` RGB image with `{python} VerificationGap.space_size_math` possible pixel configurations, a number with `{python} VerificationGap.vg_digits_str` digits. The base of that power is the number of intensity levels each color value can take, and the exponent is the number of color values in the image, `{python} VerificationGap.channels_word_str` per pixel. Real photographs occupy only a tiny region of that space, but even that region is far too large to enumerate. The ImageNet Large Scale Visual Recognition Challenge (ILSVRC) validation set contains only `{python} VerificationGap.imagenet_validation_images_str` images [@krizhevsky2012imagenet; @russakovsky2015]. The ratio of evaluated inputs to possible configurations ($\text{Test Set Coverage} / \text{Total Input Space}$) is effectively zero. That disparity between what any test set can cover and what a deployed system will meet is the **verification gap**\index{Verification gap!definition}.
+
+[^fn-alexnet-first-mention]: **AlexNet**\index{AlexNet!ImageNet breakthrough}: Alex Krizhevsky, Ilya Sutskever, and Geoffrey Hinton trained this image-recognition network across `{python} AlexNetBreakthrough.gpu_count_word_str` GPUs. Their winning ILSVRC 2012 entry averaged the predictions of seven networks. The correct class fell outside the top five predictions on `{python} AlexNetBreakthrough.alexnet_top5_error_pct_str` of test images, compared with `{python} AlexNetBreakthrough.runner_up_error_pct_str` for the runner-up [@krizhevsky2012imagenet]. @Sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02 returns to its architecture and systems co-design.
 
 This disparity does not make evaluation futile; it changes what testing can establish. Predeployment evaluation provides statistical evidence over sampled inputs, while continuous production monitoring verifies whether the operating population and observed outcomes continue to support that empirical baseline. Statistical confidence replaces any expectation of exhaustive proof. @Sec-benchmarking and the deployment chapters return to this gap and bound it statistically over a specified operating population.
 
@@ -446,63 +516,13 @@ Moving from faces to pedestrians or another domain meant redesigning the feature
 
 [^fn-viola-jones-earlyexit]: **Viola-Jones algorithm**\index{Viola-Jones algorithm!compute efficiency}: The detector applied a sequence of classifiers, rejecting likely nonface regions early and spending more computation on promising regions. On the reported test set, it evaluated an average of ten features per candidate image region, although the complete cascade contained over 6,000 features [@viola2001]. Its speed depended on how little work most inputs required, not just on how fast each operation ran.
 
-```{python}
-#| echo: false
-#| label: alexnet-breakthrough
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ALEXNET BREAKTHROUGH STATISTICS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Deep Learning Era" section and @fig-alexnet caption
-# │
-# │ Goal: Demonstrate AlexNet's breakthrough as a systems co-design achievement.
-# │ Show: The winning ensemble's relative reduction in top-5 test error.
-# │ How: Calculate top-5 error improvement over second place.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, Hardware, Literature, load_series
-from mlsysim.fmt import fmt, fmt_count, fmt_percent, fmt_memory, fmt_memory_capacity, check
-from mlsysim.core.units import Mparam, param, GB, GiB, MB, BYTES_FP32
-
-class AlexNetBreakthrough:
-    """
-    Namespace for AlexNet breakthrough statistics.
-    Scenario: ImageNet 2012 competition results.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    model = Models.Vision.AlexNet
-    alexnet_top5_error = 15.3  # Krizhevsky et al. (2012), Table 2, seven-CNN ensemble, test split
-    second_place_error = 26.2  # Krizhevsky et al. (2012), Table 2, runner-up, test split
-    vram_per_gpu = Hardware.Workstation.GTX580_3GB.memory.capacity
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    relative_improvement = (second_place_error - alexnet_top5_error) / second_place_error * 100
-    params_m = model.parameters.to(Mparam).magnitude
-    weights_fp32 = model.size_in_bytes(BYTES_FP32)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(relative_improvement >= 40, f"AlexNet improvement should be ~42%, got {relative_improvement:.1f}%")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    alexnet_top5_error_pct_str = fmt_percent(alexnet_top5_error / 100, precision=1, style='prose')
-    weights_fp32_mb_str = fmt_memory(weights_fp32, unit=MB, precision=0, commas=False)
-    vram_per_gpu_gb_str = fmt_memory_capacity(vram_per_gpu, unit=GiB, precision=0, commas=False)
-    alexnet_relative_improvement_pct_str = fmt_percent(relative_improvement / 100, precision=1, style='prose')
-    alexnet_params_m_str = fmt_count(
-        model.parameters,
-        scale="M",
-        precision=0,
-        scale_style="word",
-    )
-```
-
 ### The deep learning era and the infrastructure bottleneck {#sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02}
 
 \index{Convolutional neural network|see{CNN}}
 \index{High bandwidth memory|see{HBM}}\index{Large language model|see{LLM}}\index{Mixture-of-experts|see{MoE}}\index{Neural architecture search|see{NAS}}\index{Tensor Processing Unit|see{TPU}}\index{Graphics processing unit|see{GPU}}\index{Dynamic random access memory|see{DRAM}}\index{Static random access memory|see{SRAM}}\index{Peripheral component interconnect express|see{PCIe}}\index{Application-specific integrated circuit|see{ASIC}}\index{Field-programmable gate array|see{FPGA}}\index{Floating-point operations per second|see{FLOP/s}}\index{Non-uniform memory access|see{NUMA}}\index{Multi-instance GPU|see{MIG}}\index{Single instruction multiple data|see{SIMD}}\index{Direct memory access|see{DMA}}\index{Single instruction multiple thread|see{SIMT}}\index{Recurrent neural network|see{RNN}}\index{Multilayer perceptron|see{MLP}}\index{Generative adversarial network|see{GAN}}\index{ViT|see{Vision transformer}}\index{IB|see{InfiniBand}}\index{AOT|see{Ahead-of-time optimization}}\index{DAM taxonomy|see{D·A·M taxonomy}}\index{Query key value|see{Query-key-value}}\index{Dynamic voltage and frequency scaling|see{DVFS}}\index{Channelwise quantization|see{Quantization}}\index{Layerwise quantization|see{Quantization}}\index{Static quantization|see{Quantization}}\index{Hardware accelerator|see{Accelerator}}\index{Quantization granularity|see{Quantization}}\index{Machine learning framework|see{ML framework}}\index{Mini-batch gradient descent|see{Stochastic gradient descent}}
 Redesigning hand-crafted feature extractors for every new domain could not scale, so **deep learning**\index{Deep learning!first use} [@lecun2015] moved feature extraction inside the model itself. A neural network computes in layers, stages of arithmetic on learned weights in which each layer transforms the output of the one before. Instead of receiving features designed by humans, deep networks with many such layers learned representations directly from raw inputs such as pixels and audio waveforms. The training process could now shape both the representation and the decision boundary, enabling "end-to-end" learning.
 
-The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs), whose convolutional layers slide small learned weight patterns called filters across an image to detect the same feature at every position, existed earlier [@lecun1989; @lecun1998]. What AlexNet added was to pair architecture and training with **systems co-design**\index{Systems co-design!definition}, choosing the model, training procedure, and hardware mapping together [@krizhevsky2012imagenet]. Its parallel matrix operations matched GPU capabilities. The team split one network with `{python} AlexNetBreakthrough.alexnet_params_m_str` parameters across two GTX 580 GPUs\index{GTX 580!AlexNet training} (@fig-alexnet). For the competition, the team averaged the predictions of seven CNNs. This ensemble achieved `{python} AlexNetBreakthrough.alexnet_top5_error_pct_str` top-5 test error, a `{python} AlexNetBreakthrough.alexnet_relative_improvement_pct_str` relative reduction in error compared with the runner-up.
+The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs), whose convolutional layers slide small learned weight patterns called filters across an image to detect the same feature at every position, existed earlier [@lecun1989; @lecun1998]. What AlexNet added was to pair architecture and training with **systems co-design**\index{Systems co-design!definition}, choosing the model, training procedure, and hardware mapping together [@krizhevsky2012imagenet]. Its parallel matrix operations matched GPU capabilities. The team split one network with `{python} AlexNetBreakthrough.alexnet_params_m_str` parameters across `{python} AlexNetBreakthrough.gpu_count_word_str` GTX 580 GPUs\index{GTX 580!AlexNet training} (@fig-alexnet). For the competition, the team averaged the predictions of seven CNNs. This ensemble achieved `{python} AlexNetBreakthrough.alexnet_top5_error_pct_str` top-5 test error, a `{python} AlexNetBreakthrough.alexnet_relative_improvement_pct_str` relative reduction in error compared with the runner-up.
 
 ::: {#fig-alexnet fig-env="figure" fig-pos="H" fig-cap="**AlexNet Architecture**: Two parallel GPU streams process $224{\times}224$ input images through convolutional layers (green blocks) that extract spatial features at decreasing resolutions, converging through three fully connected layers to 1,000 output classes. Because each stream holds half of the network, the figure also shows how the model was partitioned across two GPUs. Adapted from @krizhevsky2012imagenet." fig-alt="3D diagram of AlexNet with two parallel GPU streams. Green blocks show convolutional layers decreasing from 224x224 input. Red kernels overlay green blocks. Right side shows three dense layers converging to 1000 outputs."}
 
@@ -512,7 +532,7 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
   % ----------------------------------------------------------
   % Clipping region
   % ----------------------------------------------------------
-\clip (-11.2,-1.7) rectangle (15.5,6.4);
+\clip (-11.2,-1.7) rectangle (15.5,9.5);
 %\draw[red](-11.2,-1.7) rectangle (15.5,5.5);
 
   % ----------------------------------------------------------
@@ -627,9 +647,9 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \def\nc{4VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{192} (B\nc) --
-        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1]{13} (A\nc)
+        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.18]{13} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1]{13} (H\nc);
+        (D\nc) -- node[right,text=black,text opacity=1,pos=0.62]{13} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
@@ -675,9 +695,9 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \def\nc{5VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{192} (B\nc) --
-        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1]{13} (A\nc)
+        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.80]{13} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1]{13} (H\nc);
+        (D\nc) -- node[right,text=black,text opacity=1,pos=0.68]{13} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
@@ -1020,10 +1040,10 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
 
 :::
 
-Hardware still shaped what could be learned. In 2012, storing AlexNet's `{python} AlexNetBreakthrough.alexnet_params_m_str` 32-bit parameters required roughly `{python} AlexNetBreakthrough.weights_fp32_mb_str`, well within a single card's capacity. Training needs more memory than the stored weights alone, because it also holds the intermediate results of every layer and the bookkeeping used to adjust each parameter, both developed in @sec-neural-computation. That working memory grows with the number of images processed together. Each GTX 580 offered only `{python} AlexNetBreakthrough.vram_per_gpu_gb_str` of video random-access memory (VRAM), and the original paper reports that this limit made the network too large to train on one card [@krizhevsky2012imagenet]. AlexNet therefore divided its layers between two GPU streams that exchanged intermediate results only at selected layers, limiting traffic over the PCIe bus, the host's general-purpose peripheral interconnect. The two streams are the upper and lower rows of @fig-alexnet, and the diagonal connections crossing between rows at the middle convolutional stage and the final dense layers are those exchanges. The translucent red overlays mark the sliding convolutional filters. Layer operations shown in the diagram, such as stride and max pooling, are developed in @sec-network-architectures. Model structure and machine organization were designed together in an early model-parallel layout that foreshadowed modern multi-GPU training. Deep learning reduced the need for hand-crafted features, but it moved the limiting constraint to the infrastructure required to store data, move parameters, and coordinate computation.
+Hardware still shaped what could be learned. In `{python} AlexNetBreakthrough.release_year_str`, storing AlexNet's `{python} AlexNetBreakthrough.alexnet_params_m_str` `{python} AlexNetBreakthrough.parameter_bits_str`-bit parameters required roughly `{python} AlexNetBreakthrough.weights_fp32_mb_str`, well within a single card's capacity. Training needs more memory than the stored weights alone, because it also holds the intermediate results of every layer and the bookkeeping used to adjust each parameter, both developed in @sec-neural-computation. That working memory grows with the number of images processed together. Each GTX 580 offered only `{python} AlexNetBreakthrough.vram_per_gpu_gb_str` of video random-access memory (VRAM), and the original paper reports that this limit made the network too large to train on one card [@krizhevsky2012imagenet]. AlexNet therefore divided its layers between `{python} AlexNetBreakthrough.gpu_count_word_str` GPU streams that exchanged intermediate results only at selected layers, limiting traffic over the PCIe bus, the host's general-purpose peripheral interconnect. The two streams are the upper and lower rows of @fig-alexnet, and the diagonal connections crossing between rows at the middle convolutional stage and the final dense layers are those exchanges. The translucent red overlays mark the sliding convolutional filters. Layer operations shown in the diagram, such as stride and max pooling, are developed in @sec-network-architectures. Model structure and machine organization were designed together in an early model-parallel layout that foreshadowed modern multi-GPU training. Deep learning reduced the need for hand-crafted features, but it moved the limiting constraint to the infrastructure required to store data, move parameters, and coordinate computation.
 
 ::: {.column-margin .margin-pointer}
-↪ Model parallelism, which partitions a model across accelerators when it outgrows one device's memory, as AlexNet's two-GPU split did, is developed in @sec-model-training-model-parallelism-c97e.
+↪ Model parallelism, which partitions a model across accelerators when it outgrows one device's memory, as AlexNet's `{python} AlexNetBreakthrough.gpu_count_word_str`-GPU split did, is developed in @sec-model-training-model-parallelism-c97e.
 :::
 
 ```{python}
@@ -1041,7 +1061,7 @@ Hardware still shaped what could be learned. In 2012, storing AlexNet's `{python
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models
-from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_memory, fmt_params, fmt_tokens, check, MarkdownStr
+from mlsysim.fmt import fmt_int, fmt, fmt_count, fmt_memory, fmt_params, fmt_tokens, check, MarkdownStr, fmt_word
 from mlsysim.core.units import Bparam, Btoken, ZFLOPs, byte, GB, count, year
 
 class GPT3Scale:
@@ -1059,6 +1079,7 @@ class GPT3Scale:
     token_id_bytes = 2
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    years_since_alexnet = model.release_year - Models.Vision.AlexNet.release_year
     tokens_b = training_tokens.to(Btoken).magnitude
     params_b = model.parameters.to(Bparam).magnitude
     training_zflops = model.training_ops.to(ZFLOPs).magnitude
@@ -1066,12 +1087,15 @@ class GPT3Scale:
     data_volume = training_tokens * token_id_bytes * byte
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(years_since_alexnet == 8, "Prose: GPT-3 followed AlexNet by eight years")
     check(params_b == 175, f"GPT-3 should be 175 billion parameters, got {params_b}")
     check(tokens_b == 300, f"GPT-3 training should be 300B tokens, got {tokens_b}")
     check(380 < gpu_years < 430, f"GPT-3 reference run should be ~400 V100 GPU-years, got {gpu_years:.0f}")
     check(model.training_hardware_label == "V100", "prose names V100 time; the GPT-3 reference run must be the V100 run")
+    check(abs(training_zflops / (6 * params_b * tokens_b / 1000) - 1) <= 0.1, "Prose: reported compute agrees roughly with dense 6ND")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    years_since_alexnet_word_str = fmt_word(years_since_alexnet, capitalize=True)
     gpt3_params_billion_str = fmt_params(
         model.parameters,
         scale="billion",
@@ -1085,7 +1109,7 @@ class GPT3Scale:
     gpt3_v100_gpu_years_str = fmt_count(round(gpu_years), commas=True, label="V100 GPU-year")
 ```
 
-This shift produced the **infrastructure bottleneck**\index{Infrastructure bottleneck!definition}, in which physical memory capacity, interconnect bandwidth, and hardware orchestration dictate the boundaries of what models can learn. Eight years after AlexNet, GPT-3 (Generative Pre-trained Transformer 3)\index{GPT-3!training scale}, with `{python} GPT3Scale.gpt3_params_billion_str` parameters, was trained on roughly `{python} GPT3Scale.gpt3_training_tokens_billion_str` tokens (the word fragments a language model reads and predicts) curated from filtered web text, books, and Wikipedia [@brown2020language].
+This shift produced the **infrastructure bottleneck**\index{Infrastructure bottleneck!definition}, in which physical memory capacity, interconnect bandwidth, and hardware orchestration dictate the boundaries of what models can learn. `{python} GPT3Scale.years_since_alexnet_word_str` years after AlexNet, GPT-3 (Generative Pre-trained Transformer 3)\index{GPT-3!training scale}, with `{python} GPT3Scale.gpt3_params_billion_str` parameters, was trained on roughly `{python} GPT3Scale.gpt3_training_tokens_billion_str` tokens (the word fragments a language model reads and predicts) curated from filtered web text, books, and Wikipedia [@brown2020language].
 
 Training at that scale requires a predictable amount of arithmetic. GPT-3 is a dense model, one in which every parameter takes part in processing every token. For such models, the dense-training approximation [@kaplan2020scaling] estimates $\Operations \approx 6 \cdot \Parameters \cdot \DatasetSize$ operations for a model with $\Parameters$ parameters trained on $\DatasetSize$ tokens, counting both the forward pass that computes a prediction and the backward pass that works out how to adjust each parameter. This estimate agrees with the roughly `{python} GPT3Scale.gpt3_training_zflops_str` zettaFLOPs of total computation that the GPT-3 authors report, where one zettaFLOP is $10^{21}$ floating-point operations (FLOPs). A retrospective audit by @patterson2021carbon estimated that this single training run consumed roughly `{python} GPT3Scale.gpt3_v100_gpu_years_str`, where one GPU-year is one graphics processor running for a full year.
 
@@ -1135,13 +1159,15 @@ Expert systems invested engineering effort in encoding domain knowledge; deep le
 # │      mlsysim GPT-4-class GPU-day reference anchor.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt, fmt_count, check
+from mlsysim import HOURS_PER_DAY
+from mlsysim.fmt import fmt, fmt_count, check, fmt_int, fmt_time
 from mlsysim.core.units import count, day
 
 class GPT4ScaleEstimate:
     """Public-estimate scale anchor for GPT-4-class training; not an official disclosure."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    hours_per_day = HOURS_PER_DAY
     a100_class_gpu_count = Models.Language.GPT4.training_accelerators_ref.to(count).magnitude
     training_days = Models.Language.GPT4.training_days_ref.to(day).magnitude
     a100_gpu_days = Models.Language.GPT4.training_gpu_days
@@ -1152,6 +1178,7 @@ class GPT4ScaleEstimate:
     estimate_ratio = illustrative_gpu_days / a100_gpu_days
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(hours_per_day == 24, "Prose: one accelerator-day spans 24 hours")
     check(a100_gpu_days_m > 1.0, "GPT-4-class public estimate should be million-GPU-day scale.")
     check(
         abs(estimate_ratio - 1) < 0.01,
@@ -1159,6 +1186,7 @@ class GPT4ScaleEstimate:
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    hours_per_day_str = fmt_int(hours_per_day)
     a100_class_gpu_count_str = fmt(a100_class_gpu_count, precision=0, commas=True)
     training_days_str = fmt_time(training_days, "day", precision=0, commas=False, style="word")
     a100_gpu_days_million_str = fmt_count(
@@ -1172,7 +1200,7 @@ class GPT4ScaleEstimate:
     )
 ```
 
-If general methods win by using more computation, the amount of computation each era used becomes the quantity to track. At the frontier, that amount is often stated in **accelerator-days**\index{Accelerator-day!definition} (GPU-days when the accelerator is a GPU): one reference accelerator running continuously for 24 hours. @Tbl-ai-evolution-performance pairs representative benchmark milestones with their hardware. Its final column runs from CPU-based learning to multi-thousand-accelerator clusters, using `{python} GPT4ScaleEstimate.a100_gpu_days_million_str` as an estimated frontier-training anchor [@semianalysisGPT4].
+If general methods win by using more computation, the amount of computation each era used becomes the quantity to track. At the frontier, that amount is often stated in **accelerator-days**\index{Accelerator-day!definition} (GPU-days when the accelerator is a GPU): one reference accelerator running continuously for `{python} GPT4ScaleEstimate.hours_per_day_str` hours. @Tbl-ai-evolution-performance pairs representative benchmark milestones with their hardware. Its final column runs from CPU-based learning to multi-thousand-accelerator clusters, using `{python} GPT4ScaleEstimate.a100_gpu_days_million_str` as an estimated frontier-training anchor [@semianalysisGPT4].
 
 ```{python}
 #| echo: false
@@ -1208,16 +1236,16 @@ class AlexNetEvolutionTable:
 \Needspace{24\baselineskip}
 ```
 
-| **Era**                          | **Approach**                            | **Representative Task**       | **Performance**                                                                   | **Computational Resources**                                                                                                                                                                                                         |
-|:---------------------------------|:----------------------------------------|:------------------------------|:----------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Statistical ML (1990s–2000s)** | Feature engineering + learning          | Handwritten digit recognition | about 98–99% on MNIST-era benchmarks [@lecun1998]                                 | CPU-era feature pipelines; resources varied by implementation                                                                                                                                                                       |
-| **Deep Learning (2012)**         | End-to-end neural networks              | ImageNet top-5 accuracy       | `{python} AlexNetEvolutionTable.alexnet_top5_accuracy_pct_str` (AlexNet ensemble) | About 6 days on 2 GPUs for one network [@krizhevsky2012imagenet]                                                                                                                                                                    |
-| **Modern Deep Learning (2020+)** | Large-scale transformers [@vaswani2017] | ImageNet top-1 accuracy       | 88.55% (ViT-H/14) [@dosovitskiy2021image]                                         | Large-scale Tensor Processing Unit (TPU) pretraining                                                                                                                                                                                |
-| **Modern Deep Learning (2023)**  | Foundation models                       | MMLU benchmark                | 86.4% (GPT-4) [@openai2023gpt4]                                                   | Estimated ~`{python} GPT4ScaleEstimate.a100_gpu_days_million_str` (on the order of `{python} GPT4ScaleEstimate.a100_class_gpu_count_str` reference GPUs run for `{python} GPT4ScaleEstimate.training_days_str`) [@semianalysisGPT4] |
+| **Era**                                                             | **Approach**                            | **Representative Task**       | **Performance**                                                                   | **Computational Resources**                                                                                                                                                                                                         |
+|:--------------------------------------------------------------------|:----------------------------------------|:------------------------------|:----------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Statistical ML (1990s–2000s)**                                    | Feature engineering + learning          | Handwritten digit recognition | about 98–99% on MNIST-era benchmarks [@lecun1998]                                 | CPU-era feature pipelines; resources varied by implementation                                                                                                                                                                       |
+| **Deep Learning (`{python} AlexNetBreakthrough.release_year_str`)** | End-to-end neural networks              | ImageNet top-5 accuracy       | `{python} AlexNetEvolutionTable.alexnet_top5_accuracy_pct_str` (AlexNet ensemble) | About `{python} AlexNetBreakthrough.training_days_str` days on `{python} AlexNetBreakthrough.gpu_count_str` GPUs for one network [@krizhevsky2012imagenet]                                                                          |
+| **Modern Deep Learning (2020+)**                                    | Large-scale transformers [@vaswani2017] | ImageNet top-1 accuracy       | 88.55% (ViT-H/14) [@dosovitskiy2021image]                                         | Large-scale Tensor Processing Unit (TPU) pretraining                                                                                                                                                                                |
+| **Modern Deep Learning (2023)**                                     | Foundation models                       | MMLU benchmark                | 86.4% (GPT-4) [@openai2023gpt4]                                                   | Estimated ~`{python} GPT4ScaleEstimate.a100_gpu_days_million_str` (on the order of `{python} GPT4ScaleEstimate.a100_class_gpu_count_str` reference GPUs run for `{python} GPT4ScaleEstimate.training_days_str`) [@semianalysisGPT4] |
 
 : **AI Performance Evolution Across Paradigms**: Representative systems illustrate the growth in computational scale across eras. GPT-4 training details are estimated reference anchors rather than official disclosures. {#tbl-ai-evolution-performance tbl-colwidths="[16,15,16,23,30]"}
 
-Digit recognition, ImageNet classification, and Massive Multitask Language Understanding (MMLU) measure different capabilities under separate metrics, so @tbl-ai-evolution-performance does not compare methods on one task. Its later rows reflect newer model families: transformers are attention-based networks developed in @sec-network-architectures, vision transformer (ViT) models such as ViT-H/14 apply that design to images, and foundation models are large models trained on broad data and then adapted to many tasks. The table shows instead that each new capability threshold demanded orders of magnitude more hardware, from single-node CPU routines to multi-megawatt accelerator clusters. Testing Sutton's lesson, whether general methods powered by raw computation surpass hand-engineered representations, requires holding the task fixed and comparing competing approaches within one domain.
+Digit recognition, ImageNet classification, and Massive Multitask Language Understanding (MMLU) measure different capabilities under separate metrics, so @tbl-ai-evolution-performance does not compare methods on one task. Its later rows reflect newer model families: transformers are attention-based networks developed in @sec-network-architectures, vision transformer (ViT) models such as ViT-H/14 apply that design to images, and foundation models are large models trained on broad data and then adapted to many tasks. The table shows instead that the computational scale behind representative systems grew by orders of magnitude, from single-node CPU routines to multi-megawatt accelerator clusters. Testing Sutton's lesson, whether general methods powered by raw computation surpass hand-engineered representations, requires holding the task fixed and comparing competing approaches within one domain.
 
 Game playing provides that fixed-domain test while separating the roles of search and learning. In chess, IBM's Deep Blue\index{Deep Blue}[^fn-deepblue-compute-scale] defeated world champion Garry Kasparov in 1997 by combining custom chess hardware, large-scale search, and chess-specific evaluation knowledge. In Go, DeepMind's AlphaGo\index{AlphaGo} learned from expert games and self-play, using neural networks to guide tree search, but still used some engineered input features [@silver2016]. AlphaGo Zero[^fn-alphago-compute-scale] provides the clearer example of Sutton's lesson: it learned through self-play without human game records or those hand-engineered features [@silver2017]. The advance depended on methods that could turn computation into improved play, not merely on a faster machine.
 
@@ -1248,17 +1276,21 @@ class GPT3TrainingEnergy:
     """Energy scale conversion for the Patterson et al. GPT-3 estimate."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    emissions = Models.Language.GPT3.training_co2e
     energy = Models.Language.GPT3.training_energy_mwh
     household_mwh_year = ReferenceStats.EnergyAnchors.USHouseholdAnnualElectricity
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    emissions_tons = emissions.to("metric_ton").magnitude
     households = (energy / household_mwh_year).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(emissions_tons == 552, "Prose: GPT-3 training emitted 552 metric tons of CO2 equivalent")
     check(1_000 <= energy.to(MWh).magnitude <= 1_500, "GPT-3 training energy estimate should remain MWh-scale.")
     check(100 <= households <= 140, "Household-year comparison should be roughly 120 homes.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    emissions_tons_str = fmt_int(emissions_tons)
     energy_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
     energy_gwh_str = fmt_energy(energy, unit=GWh, precision=1, commas=False)
     households_str = fmt_int(households, commas=False)
@@ -1267,7 +1299,7 @@ class GPT3TrainingEnergy:
 
 Learning at scale is itself an engineering problem. Modern language models such as GPT-4 [@openai2023gpt4] and image generators such as DALL-E [@ramesh2021zero] learn much of their behavior from large datasets rather than from explicit linguistic or artistic rules. Training GPT-3 alone was estimated to consume roughly `{python} GPT3TrainingEnergy.energy_gwh_str` of energy[^fn-gpt3-training-energy] [@patterson2021carbon], and serving these models to millions of users turns inference into a continuous data-center power, cooling, and capacity-planning problem.
 
-[^fn-gpt3-training-energy]: **GPT-3 training energy**\index{GPT-3!training energy}: @patterson2021carbon estimated that GPT-3's training consumed approximately `{python} GPT3TrainingEnergy.energy_mwh_str` and produced 552 metric tons of CO~2~-equivalent emissions. The energy estimate corresponds to the annual electricity use of about `{python} GPT3TrainingEnergy.households_str` US households at a baseline of `{python} GPT3TrainingEnergy.household_mwh_year_str`. Emissions also depend on how that electricity is generated.
+[^fn-gpt3-training-energy]: **GPT-3 training energy**\index{GPT-3!training energy}: @patterson2021carbon estimated that GPT-3's training consumed approximately `{python} GPT3TrainingEnergy.energy_mwh_str` and produced `{python} GPT3TrainingEnergy.emissions_tons_str` metric tons of CO~2~-equivalent emissions. The energy estimate corresponds to the annual electricity use of about `{python} GPT3TrainingEnergy.households_str` US households at a baseline of `{python} GPT3TrainingEnergy.household_mwh_year_str`. Emissions also depend on how that electricity is generated.
 
 When model capability scales with raw computation, the limiting constraints shift to physical infrastructure: memory bandwidth,[^fn-memory-bandwidth-bottleneck] interconnect latency, thermal dissipation, and data pipeline throughput. Data movement, arithmetic throughput, and operational reliability must therefore be designed as one problem. The bitter lesson thus explains the direction of the bottleneck migration traced in the history: once general methods turn computation into capability, the limit moves off encoded human knowledge and onto the machine.
 
@@ -1825,6 +1857,8 @@ At the center, all three questions must be answered together. Data selection and
 ↪ How pruning shrinks a model's memory footprint, and why its effect on speed depends on the sparsity pattern the hardware can exploit, is developed in @sec-model-compression-pruning-d1cb.
 :::
 
+The D·A·M triad locates where coupled bottlenecks sit, but locating an axis is only qualitative. Answering the two halves of the dual mandate requires measuring both how quickly predictions fail when the data axis shifts and where execution time goes on the machine, beginning with silent quality loss after deployment.
+
 ## When ML Systems Fail Silently {#sec-introduction-ml-vs-traditional-software-e19a}
 
 ```{python}
@@ -1873,7 +1907,7 @@ class PedestrianRecallDrift:
     frames_per_window_str = fmt_int(frames_per_window, commas=False)
 ```
 
-Even when every component executes without error, a shift on the data axis can still degrade predictions silently. That vulnerability governs the first half of the dual mandate: keeping learned behavior trustworthy after deployment. In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
+In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
 
 In this example, the miss rate triples, from `{python} PedestrianRecallDrift.misses_before_str` in `{python} PedestrianRecallDrift.frames_per_window_str` pedestrian frames to `{python} PedestrianRecallDrift.misses_after_str` in `{python} PedestrianRecallDrift.frames_per_window_str`. That is a substantial change in detection quality, but it does not imply a tripling of vehicle-level safety risk, because other parts of the vehicle's system also shape how a missed detection affects a driving decision. Correct execution and predictive quality are separate properties, and an ML system must be engineered and monitored for both.
 
@@ -1928,6 +1962,10 @@ A real machine does not achieve the datasheet minimum of $1/\PeakRate$ seconds p
 $$\Time = \underbrace{\frac{\DataVolume}{\Bandwidth}}_{\text{Memory Time}} + \underbrace{\frac{\Operations}{\PeakRate \cdot \EfficiencyHw}}_{\text{Compute Time}} + \underbrace{\Latency}_{\text{Latency Overhead}}$$ {#eq-intro-iron-law}
 
 Dividing that sum by the operations performed, $\Operations$, gives the realized $\text{Seconds/FLOP}$ of the Machine factor in @eq-intro-dam-iron-law, so all three terms set its value. The product and the sum are therefore two forms of the same iron law, one factoring the work and the other unpacking the Machine factor. A workload whose memory term is large relative to its operation count has a large realized $\text{Seconds/FLOP}$, however fast its arithmetic units are.
+
+::: {.column-margin .margin-pointer}
+↪ The term-by-term unit check showing that every iron-law term is measured in seconds, and its use as a test for any performance equation, are collected for reference in @sec-appdx-machine-foundations-dimensional-analysis-76b3.
+:::
 
 Together, @eq-intro-dam-iron-law and @eq-intro-iron-law account for the physical-execution half of the dual mandate introduced in @sec-introduction-ai-moment-37f1:
 
@@ -2002,7 +2040,7 @@ Accounting for that data-movement term requires distinguishing how data enters @
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Literature
 from mlsysim.core.units import BYTES_FP16, TB, TFLOPs, flop, byte, second
-from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate, fmt_multiple, fmt_percent, check
+from mlsysim.fmt import fmt_bandwidth, fmt_flop_rate, fmt_multiple, fmt_percent, check, fmt_word
 
 class IronLawCoupling:
     """The same accelerator's modeled seconds per FLOP under two workloads."""
@@ -2012,7 +2050,7 @@ class IronLawCoupling:
     peak = accelerator.compute.peak_flops
     bandwidth = accelerator.memory.bandwidth
     training_utilization = Literature.Training.MfuHigh.value
-    decode_flops_per_param = 2 * flop  # one multiply and one add per weight per token
+    decode_flops_per_param = Literature.Chinchilla.DecodeConstant * flop  # one multiply and one add per weight per token
     decode_bytes_per_param = BYTES_FP16  # each 16-bit weight read once per token
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -2024,10 +2062,13 @@ class IronLawCoupling:
     ratio = (decode_s_per_flop / training_s_per_flop).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(decode_bytes_per_param.to(byte).magnitude == 2, "Prose: each weight occupies two bytes")
     check(decode_intensity.to(flop / byte).magnitude == 1, f"Expected 1 FLOP/byte, got {decode_intensity}")
     check(100 < ratio < 200, f"Unexpected training-to-generation rate ratio of {ratio:.0f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weight_bytes_word_str = fmt_word(decode_bytes_per_param.to(byte).magnitude)
+    intensity_word_str = fmt_word(decode_intensity.to(flop / byte).magnitude)
     training_utilization_pct_str = fmt_percent(training_utilization, precision=0, style="prose")
     peak_tflop_per_s_str = fmt_flop_rate(peak, unit=TFLOPs / second, precision=0)
     training_tflop_per_s_str = fmt_flop_rate(training_rate, unit=TFLOPs / second, precision=1)
@@ -2042,7 +2083,7 @@ The name "iron law" follows the processor performance equation of Patterson and 
 
 In both laws the three factors are coupled. Cycles per instruction depends on a program's instruction mix as well as on the processor, and realized $\text{Seconds/FLOP}$ depends on how a workload uses the machine as well as on the machine itself. Reducing $\text{FLOPs/Sample}$ (for example, by removing individual weights scattered across the model) can therefore still slow down execution if the resulting irregular memory accesses inflate $\text{Seconds/FLOP}$, just as complex CPU instructions that cut instruction count can lose performance by inflating cycles per instruction.
 
-Suppose large-batch training sustains `{python} IronLawCoupling.training_utilization_pct_str` of an accelerator's `{python} IronLawCoupling.peak_tflop_per_s_str` peak, or `{python} IronLawCoupling.training_tflop_per_s_str`. For a single request, assume a dense language model reads each two-byte weight once per generated token for one multiply and one add. Counting only weight reads gives one FLOP per byte. At the same accelerator's peak memory bandwidth of `{python} IronLawCoupling.bandwidth_tb_per_s_str`, generation can therefore sustain at most `{python} IronLawCoupling.decode_tflop_per_s_str`. The reciprocal of each rate gives seconds per FLOP. In this model, even at peak bandwidth, generation takes about `{python} IronLawCoupling.ratio_mult_str` as much time per FLOP as training. Batching requests lets the model reuse each weight across several tokens per read.
+Suppose large-batch training sustains `{python} IronLawCoupling.training_utilization_pct_str` of an accelerator's `{python} IronLawCoupling.peak_tflop_per_s_str` peak, or `{python} IronLawCoupling.training_tflop_per_s_str`. For a single request, assume a dense language model reads each `{python} IronLawCoupling.weight_bytes_word_str`-byte weight once per generated token for one multiply and one add. Counting only weight reads gives `{python} IronLawCoupling.intensity_word_str` FLOP per byte. At the same accelerator's peak memory bandwidth of `{python} IronLawCoupling.bandwidth_tb_per_s_str`, generation can therefore sustain at most `{python} IronLawCoupling.decode_tflop_per_s_str`. The reciprocal of each rate gives seconds per FLOP. In this model, even at peak bandwidth, generation takes about `{python} IronLawCoupling.ratio_mult_str` as much time per FLOP as training. Batching requests lets the model reuse each weight across several tokens per read.
 
 :::
 
@@ -2055,7 +2096,7 @@ Even as a sum, the iron law identifies which physical constraint dominates befor
 Whether the memory term or the compute term dominates depends on the workload's arithmetic intensity\index{Arithmetic intensity!first use} $(\ArithmeticIntensity = \Operations/\DataVolume)$, the operations it performs per byte it moves. A workload that performs few operations per byte, relative to what the machine's arithmetic units could process in the time each byte takes to arrive, waits on memory; one that performs many waits on computation. Improving the smaller of the two terms yields a limited end-to-end gain, while overhead $(\Latency)$ sits outside this comparison and can dominate small requests. The single-accelerator estimate below describes a workload that waits on memory, whose movement term outweighs its compute term.
 
 ::: {.column-margin .margin-pointer}
-↪ The roofline model, which bounds attainable throughput by arithmetic intensity and locates the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
+↪ The Roofline Model, which bounds attainable throughput by arithmetic intensity and locates the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
 :::
 
 ```{python}
@@ -2134,15 +2175,7 @@ class LocalExecution:
 
 Large training runs specialize the D·A·M product form of @eq-intro-dam-iron-law by folding memory stalls, synchronization, and overhead into a single end-to-end utilization factor across parallel accelerators. Estimating multi-day training schedules from operation counts and realized utilization is developed once the training loop and its bottlenecks are established in @sec-model-training-iron-law-training-performance-a53f.
 
-::: {.column-margin .margin-pointer}
-↪ The training-time form of the iron law, which converts an operation count into days of training at a realized utilization, is developed in @sec-model-training-iron-law-training-performance-a53f.
-:::
-
 Every term of the iron law is measured in seconds, but time is not the only physical constraint. For battery-powered edge devices and data-center servers alike, energy dissipation and thermal limits often cap the system before throughput limits are reached. Moving bits across the memory hierarchy also costs **data-movement energy**\index{Data-movement energy!definition}, which parallels the delay of the memory term: fetching bytes from off-chip DRAM consumes orders of magnitude more energy than performing local arithmetic [@horowitz2014], so minimizing avoidable data movement ($\DataVolume$) improves both execution time and energy efficiency.
-
-::: {.column-margin .margin-pointer}
-↪ The term-by-term unit check showing that every iron-law term is measured in seconds, and its use as a test for any performance equation, are collected for reference in @sec-appdx-machine-foundations-dimensional-analysis-76b3.
-:::
 
 ::: {.column-margin .margin-pointer}
 ↪ The energy ladder from on-chip arithmetic to off-chip memory, and why its gap makes data movement a primary target for accelerator design, are developed in @sec-hardware-acceleration-machine-learning-hardware-specialization-09c5.
@@ -2179,7 +2212,7 @@ These five are deliberately not the newest models. Each marks a point where the 
 The iron law makes these differences actionable under the stated workload conditions. Raising peak compute $\PeakRate$ helps convolutions when arithmetic dominates, while increasing memory bandwidth $\Bandwidth$ helps generation when weight transfers dominate. Batch size, reuse, and serving patterns can change that diagnosis, so the bottleneck belongs to the workload on a particular machine rather than to the model name alone. For that reason, @tbl-lighthouse-examples identifies each lighthouse by the regime it probes.
 
 ::: {.column-margin}
-![](images/svg/introduction_iron_law_bars.svg){width="100%" fig-alt="Two horizontal bars split into memory, compute, and latency terms: ResNet-50's compute segment fills most of its bar; GPT-2 decode's memory segment fills most of its bar."}
+![](images/svg/introduction_iron_law_bars.svg){width="100%" fig-alt="Two horizontal bars split into memory, compute, and latency terms: ResNet-50's compute segment fills most of its bar; GPT-2 generation's memory segment fills most of its bar."}
 
 *Same iron law, opposite dominant term, opposite fix.*
 :::
@@ -2230,15 +2263,19 @@ class ImageNetStats:
     """
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    full_images = Datasets.ImageNet.full_examples
     images_raw = Datasets.ImageNet.training_examples
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    full_images_million = full_images.to(count).magnitude / MILLION
     images_million = images_raw.to(count).magnitude / MILLION
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(round(full_images_million, 1) == 14.2, "Prose: full ImageNet contains about 14.2 million images")
     check(1.0 <= images_million <= 1.5, f"ImageNet training split should be about 1.3M images, got {images_million:.2f}M.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    full_images_str = fmt_count(full_images, scale="million", scale_style="word", precision=1)
     images_m_str = fmt_count(images_raw.to(count).magnitude, scale="M", precision=1, commas=False)
 ```
 
@@ -2260,7 +2297,7 @@ from mlsysim import Literature, load_series
 from mlsysim.fmt import fmt, check
 
 class TrainingScaleTransition:
-    """Seven-order training-scale gap cited at the Iron Law → Efficiency transition."""
+    """AlexNet to GPT-4-class training-scale gap cited at the Iron Law → Efficiency transition."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     alexnet_training_flops = next(e["flops"] for e in load_series("vol1/01_introduction/data/compute_trend.csv").entries if e["model"] == "AlexNet")
@@ -2278,11 +2315,14 @@ class TrainingScaleTransition:
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compute_growth_order_str = fmt(compute_growth_order, precision=0, commas=False)
+    compute_growth_order_word_str = MarkdownStr(
+        {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}[compute_growth_order]
+    )  # prose spells counts under ten
 ```
 
-The ImageNet challenge training split contained about `{python} ImageNetStats.images_m_str` labeled images[^fn-imagenet-dataset-scale] [@deng2009; @russakovsky2015]. Training one AlexNet model in 2012 (@sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02) took about six days on two consumer GPUs [@krizhevsky2012imagenet], a budget a university laboratory could afford. Modern foundation models demand training compute roughly `{python} TrainingScaleTransition.compute_growth_order_str` orders of magnitude larger.
+The ImageNet challenge training split contained about `{python} ImageNetStats.images_m_str` labeled images[^fn-imagenet-dataset-scale] [@deng2009; @russakovsky2015]. Training one AlexNet model in `{python} AlexNetBreakthrough.release_year_str` (@sec-introduction-deep-learning-era-infrastructure-bottleneck-2f02) took about `{python} AlexNetBreakthrough.training_days_word_str` days on `{python} AlexNetBreakthrough.gpu_count_word_str` consumer GPUs [@krizhevsky2012imagenet], a budget a university laboratory could afford. A GPT-4-class model demands training compute roughly `{python} TrainingScaleTransition.compute_growth_order_word_str` orders of magnitude larger.
 
-[^fn-imagenet-dataset-scale]: **ImageNet**\index{ImageNet!scale}: The full image collection grew from 3.2 million images reported in the initial paper to about 14.2 million across thousands of labeled categories [@deng2009; @russakovsky2015]. The 2012 challenge used a subset of this collection; AlexNet's training split contained about `{python} ImageNetStats.images_m_str` labeled images. Distinguishing the full collection from a benchmark split matters when comparing dataset sizes and training costs.
+[^fn-imagenet-dataset-scale]: **ImageNet**\index{ImageNet!scale}: The full image collection grew from 3.2 million images reported in the initial paper to about `{python} ImageNetStats.full_images_str` across thousands of labeled categories [@deng2009; @russakovsky2015]. The 2012 challenge used a subset of this collection; AlexNet's training split contained about `{python} ImageNetStats.images_m_str` labeled images. Distinguishing the full collection from a benchmark split matters when comparing dataset sizes and training costs.
 
 Scale drives AI progress, as the bitter lesson (@sec-introduction-bitter-lesson-79c7) argued, but ever-larger datasets and compute budgets narrow participation to the most resource-rich organizations. Even those organizations eventually meet physical limits in data center power, memory bandwidth, and the diminishing returns of adding more parameters. Using existing compute more efficiently, so that reaching a given capability costs less, is therefore a second path to progress.
 
@@ -2309,8 +2349,8 @@ The optimization chapters (@sec-data-selection, @sec-model-compression, and @sec
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 import numpy as np
-from mlsysim import load_series
-from mlsysim.fmt import fmt_int, fmt, fmt_multiple, fmt_time, check
+from mlsysim import Hardware, Literature, load_series
+from mlsysim.fmt import fmt_int, fmt, fmt_multiple, fmt_time, check, fmt_word
 
 class EfficiencyGainsMetrics:
     """
@@ -2324,10 +2364,13 @@ class EfficiencyGainsMetrics:
     _efficientnet_tfs = next(e["tfs_days"] for e in _ae_entries if e["model"] == "EfficientNet-B0")
     _frontier_entries = [e for e in _ae_entries if e["frontier"] == 1]
     efficiency_window_years = 2019 - 2012
-    moores_doubling_months = 24  # Silicon scaling
-    ai_compute_doubling_months = 3.4  # Training compute scaling (Amodei 2018)
+    moores_period = Hardware.Tech.Trend.TransistorsPerChip.doubling_period  # Moore (1975)
+    ai_compute_doubling_months = Literature.TrainingRuns.AiComputeDoublingMonths  # Amodei and Hernandez (2018)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    moores_doubling_months = moores_period.to("month").magnitude
+    moores_doubling_years = moores_period.to("year").magnitude
+    comparison_count = sum(e["frontier"] == 0 for e in _ae_entries)
     algo_efficiency_max = _alexnet_tfs / _efficientnet_tfs
     _f_years = np.array([e["year"] for e in _frontier_entries], dtype=float)
     _f_tfs = np.array([e["tfs_days"] for e in _frontier_entries], dtype=float)
@@ -2337,8 +2380,10 @@ class EfficiencyGainsMetrics:
     efficiency_window_months = efficiency_window_years * 12
     moores_window_speedup = 2 ** (efficiency_window_months / moores_doubling_months)
     growth_gap_ratio = moores_doubling_months / ai_compute_doubling_months
+    _comparison_costs = [(e["year"], e["tfs_days"]) for e in _ae_entries if e["frontier"] == 0]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(moores_doubling_years == 2, "Prose: transistor counts double roughly every two years")
     check(40 <= algo_efficiency_max <= 50, f"AlexNet-to-EfficientNet-B0 reduction should be about 44x, got {algo_efficiency_max:.1f}.")
     check(15 <= algo_halving_months <= 17, f"Frontier algorithmic halving period should be about 16 months, got {algo_halving_months:.1f}.")
     check(10 <= moores_window_speedup <= 12, f"Seven-year Moore's-law speedup should be about 11x, got {moores_window_speedup:.1f}.")
@@ -2346,13 +2391,40 @@ class EfficiencyGainsMetrics:
         growth_gap_ratio >= 5,
         f"AI growth ({ai_compute_doubling_months}mo) is not significantly faster than Moore's Law ({moores_doubling_months}mo). Gap: {growth_gap_ratio:.1f}x",
     )
+    check(len(_frontier_entries) == len({e["model"] for e in _frontier_entries}) == 6, "Prose: six distinct frontier models in fit")
+    check(
+        sorted(e["model"] for e in _ae_entries if e["frontier"] == 0) == ["DenseNet-121", "MobileNet-v2", "ResNet-18", "VGG-11"],
+        "Caption: four named comparison diamonds",
+    )
+    check(
+        all(
+            cost > min((p["tfs_days"] for p in frontier if p["year"] <= yr), default=math.inf)
+            for frontier, comparisons in [(_frontier_entries, _comparison_costs)]
+            for yr, cost in comparisons
+        ),
+        "Prose: each comparison trails the best preceding frontier model",
+    )
+    check(next(e["tfs_days"] for e in _ae_entries if e["model"] == "VGG-11") > _alexnet_tfs, "Alt: VGG-11 below 1x")
+    check(round(algo_efficiency_max) == 44, "Alt: the EfficientNet-B0 gain is about 44x")
+    check(round(algo_halving_months) == 16, "Alt: frontier doubling rounds to 16 months")
+    check(
+        {e["model"]: int(e["year"]) for e in _frontier_entries if e["model"] in ("AlexNet", "EfficientNet-B0")}
+        == {"AlexNet": 2012, "EfficientNet-B0": 2019},
+        "Prose: named frontier endpoints in 2012 and 2019",
+    )
+    check(all(2012 <= e["year"] <= 2020 for e in _ae_entries), "Alt: all plotted years within 2012 to 2020")
+    check(ai_compute_doubling_months == 3.4, "Prose: the earlier study reports compute doubling every 3.4 months")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    moores_years_word_str = fmt_word(moores_doubling_years)
+    compute_months_str = fmt(ai_compute_doubling_months, precision=1, commas=False)
+    frontier_count_word_str = fmt_word(len(_frontier_entries))
+    comparison_count_word_str = fmt_word(comparison_count, capitalize=True)
     algo_efficiency_max_mult_str = fmt_multiple(round(algo_efficiency_max), precision=0)  # paper reports "44x"
     algo_halving_months_str = fmt_time(round(algo_halving_months), "month", precision=0, commas=False, style="word")
 ```
 
-Algorithmic efficiency has the clearest measured history. @hernandez2020measuring held accuracy fixed at the AlexNet level and asked how much training computation successive architectures needed to reach it. Because they counted operations rather than seconds, hardware speed does not enter the measurement. Between AlexNet in 2012 and EfficientNet-B0 in 2019, the required compute fell by `{python} EfficiencyGainsMetrics.algo_efficiency_max_mult_str`, and a least-squares exponential fit across the six efficiency-frontier architectures halves required compute roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str` (@fig-algo-efficiency). Four widely adopted comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) sit below that frontier because they traded training efficiency at AlexNet accuracy for higher peak capacity or simpler building blocks. Comparing this algorithmic reduction with hardware progress would require a matching measure of useful throughput or energy efficiency; Moore's law describes transistor integration,[^fn-moores-law-baseline] which alone does not determine either quantity.
+Algorithmic efficiency has the clearest measured history. @hernandez2020measuring held accuracy fixed at the AlexNet level and asked how much training computation successive architectures needed to reach it. Because they counted operations rather than seconds, hardware speed does not enter the measurement. Between AlexNet in `{python} AlexNetBreakthrough.release_year_str` and EfficientNet-B0 in 2019, the required compute fell by `{python} EfficiencyGainsMetrics.algo_efficiency_max_mult_str`, and a least-squares exponential fit across the `{python} EfficiencyGainsMetrics.frontier_count_word_str` efficiency-frontier architectures halves required compute roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str` (@fig-algo-efficiency). `{python} EfficiencyGainsMetrics.comparison_count_word_str` widely adopted comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) sit below that frontier because they traded training efficiency at AlexNet accuracy for higher peak capacity or simpler building blocks. Comparing this algorithmic reduction with hardware progress would require a matching measure of useful throughput or energy efficiency; Moore's law describes transistor integration,[^fn-moores-law-baseline] which alone does not determine either quantity.
 
 ::: {#fig-algo-efficiency fig-env="figure" fig-pos="htb" fig-cap="**Algorithmic Efficiency Trajectory**: Each point shows how much less training compute an ImageNet architecture needed than AlexNet to reach AlexNet-level accuracy, isolating algorithmic progress from hardware speed. Solid red circles mark the six efficiency-frontier models from @hernandez2020measuring, and open gray diamonds mark four widely taught comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) that sit off the AlexNet-level efficiency frontier. The dashed line is a least-squares exponential fit to the six frontier models, matching the doubling time of roughly `{python} EfficiencyGainsMetrics.algo_halving_months_str` reported by @hernandez2020measuring." fig-alt="Scatter plot of training efficiency factors relative to AlexNet from 2012 to 2020. Six solid red circles trace efficiency-frontier architectures from AlexNet at 1x to EfficientNet-B0 at about 44x, four open gray diamonds mark off-frontier comparison models including VGG-11 below 1x, and a dashed exponential trend line fit to the six frontier models doubles roughly every 16 months."}
 
@@ -2462,9 +2534,9 @@ plt.close()
 
 :::
 
-[^fn-moores-law-baseline]: **Moore’s law**\index{Moore's law!vs. AI growth}: Gordon Moore’s 1965 observation described rapid growth in the number of components that could be economically integrated on a chip [@moore1998]; later industry summaries often expressed the cadence as roughly a two-year doubling.
+[^fn-moores-law-baseline]: **Moore’s law**\index{Moore's law!vs. AI growth}: Gordon Moore’s 1965 observation described rapid growth in the number of components that could be economically integrated on a chip [@moore1998]; later industry summaries often expressed the cadence as roughly a `{python} EfficiencyGainsMetrics.moores_years_word_str`-year doubling.
 
-Architecture-by-architecture gains tell only half the story, because over the same years aggregate training compute in published frontier runs climbed far faster than algorithms could offset. @Fig-ai-training-compute-growth charts that climb on a logarithmic scale, from early deep learning models near $10^{18}$ FLOPs to frontier systems beyond $10^{25}$ FLOPs. @sevilla2022 measured a doubling time of roughly six months across the deep learning era, and a least-squares fit to the runs in the figure gives a similar cadence. An earlier study over 2012 through 2018 found a 3.4-month doubling [@amodei2018aicompute]; different windows and sets of runs yield different estimates. Both studies found training compute growing faster than the roughly two-year doubling of transistor counts associated with Moore's law. This divergence motivates efficiency improvements across algorithms, software runtimes, and hardware architectures, helping keep useful systems within reach as workload demands grow.
+Architecture-by-architecture gains tell only half the story, because over the same years the training compute of landmark frontier runs climbed far faster than algorithms could offset. @Fig-ai-training-compute-growth charts that climb on a logarithmic scale, from early deep learning models near $10^{18}$ FLOPs to frontier systems beyond $10^{25}$ FLOPs. @sevilla2022 measured a doubling time of roughly six months across the deep learning era, and a least-squares fit to the runs in the figure gives a similar cadence. An earlier study over 2012 through 2018 found a `{python} EfficiencyGainsMetrics.compute_months_str`-month doubling [@amodei2018aicompute]; different windows and sets of runs yield different estimates. Both studies found training compute growing faster than the roughly `{python} EfficiencyGainsMetrics.moores_years_word_str`-year doubling of transistor counts associated with Moore's law. This divergence motivates efficiency improvements across algorithms, software runtimes, and hardware architectures, helping keep useful systems within reach as workload demands grow.
 
 ```{python}
 #| echo: false
@@ -2501,11 +2573,23 @@ class TrainingComputeGrowthFigure:
     _log2_flops = np.log2([e["flops"] for e in load_series("vol1/01_introduction/data/compute_trend.csv").entries])
     fit_doublings_per_year, fit_intercept = np.polyfit(_years, _log2_flops, 1)
     doubling_months = 12 / fit_doublings_per_year
+    _landmarks = load_series("vol1/01_introduction/data/compute_trend.csv").entries
+    _large = [e["model"] for e in sorted(_landmarks, key=lambda r: r["year"]) if e["era"] == "Large Scale"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(4 <= doubling_months <= 7, f"Fitted doubling time should be near Sevilla et al.'s six months, got {doubling_months:.1f}.")
     check(3e7 <= compute_growth_ratio <= 6e7, f"Expected about 4.5 x 10^7 growth, got {compute_growth_ratio:.2e}.")
     check(compute_growth_order == 8, f"Expected roughly eight orders of magnitude, got {compute_growth_order}.")
+    check(len(_landmarks) == len({e["model"] for e in _landmarks}) == 17, "Caption: 17 distinct landmark runs")
+    check((min(_years), max(_years)) == (2012, 2025), "Alt: 2012 to 2025 window")
+    check({e["era"] for e in _landmarks} == {"Deep Learning", "Large Scale"}, "Caption: all runs fall into the two plotted eras")
+    check(all(y.is_integer() for y in _years), "Caption: integer publication years")
+    check(
+        {e["model"]: e["year"] for e in _landmarks if e["model"] in ("AlexNet", "GPT-4-class")} == {"AlexNet": 2012, "GPT-4-class": 2023},
+        "Caption: named endpoints in 2012 and 2023",
+    )
+    check(_large[:2] + _large[-1:] == ["AlphaGoZero", "T5-11 billion", "Grok-3"], "Alt: first two and last large-scale runs")
+    check(round(doubling_months) == 5, "Alt: fitted doubling rounds to 5 months")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     compute_growth_order_str = fmt(compute_growth_order, precision=0, commas=False)
@@ -2707,6 +2791,8 @@ class RocComparison:
     check(roc_b < roc_break_even, "Option B must fall below the break-even RoC.")
     check(gain_b > gain_a, "Prose says option B gains more accuracy.")
     check(roc_b_over_a < roc_b, "B's increment over A must return less than B over the baseline.")
+    check(roc_a == 1, "Prose: one point per reporting unit for data")
+    check(gain_b - gain_a == 1, "Prose: one more point over A")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     gain_a_str = fmt(gain_a, precision=0)
@@ -2735,7 +2821,7 @@ class RocComparison:
 
 :::
 
-A cost saving is not itself a return on compute, but it can pay for work that RoC then evaluates. The single-node execution estimate in napkin math \ref{nbk-introduction-local-execution} shows such a saving: relieving the memory bottleneck lowers sequential execution time from `{python} LocalExecution.sequential_ms_str` to `{python} LocalExecution.upgraded_sequential_ms_str` for the same workload. The freed compute budget can fund another experiment, whose incremental accuracy and cost must then be measured. The iron law helps estimate what computation costs; RoC asks whether an additional investment is worthwhile. Efficiency choices must therefore be evaluated against the system's goals and deployment constraints.
+A cost saving is not itself a return on compute, but it can pay for work that RoC then evaluates. The single-node execution estimate in napkin math \ref{nbk-introduction-local-execution} shows such a saving in time, which becomes a saving in cost at a fixed price per accelerator-hour. Relieving the memory bottleneck lowers sequential execution time from `{python} LocalExecution.sequential_ms_str` to `{python} LocalExecution.upgraded_sequential_ms_str` for the same workload. The freed compute budget can fund another experiment, whose incremental accuracy and cost must then be measured. The iron law helps estimate what computation costs; RoC asks whether an additional investment is worthwhile. Efficiency choices must therefore be evaluated against the system's goals and deployment constraints.
 
 ## AI Engineering as a Discipline {#sec-introduction-defining-ai-engineering-19ce}
 
@@ -2759,15 +2845,7 @@ Because the definition rests on statistical evidence, a requirement can be fixed
 
 Shipping a trained model to production does not end the engineering work, because the evidence behind it must be reassessed as conditions change. Unlike conventional software, where version control and continuous integration track code-defined behavior alone, learned behavior couples code, dataset versions, model artifacts, and live monitoring evidence in a recurring lifecycle from problem definition through data collection, preparation, training, evaluation, deployment, and monitoring\index{ML development lifecycle!vs. traditional software}. When evaluation fails or production quality degrades, evidence routes work back to earlier stages rather than ending at release, a workflow developed in @sec-ml-workflow-understanding-ml-lifecycle-ca87.
 
-::: {.column-margin .margin-pointer}
-↪ The workflow controls that learned behavior adds to established software practice are developed in @sec-ml-workflow-understanding-ml-lifecycle-ca87.
-:::
-
 Those lifecycle stages operate across four **deployment paradigms**\index{Deployment paradigm!definition}—cloud\index{Cloud ML}, edge\index{Edge ML!latency and bandwidth}, mobile\index{Mobile ML!resource constraints}, and TinyML\index{TinyML}—whose compute, memory, and power envelopes span orders of magnitude. Cloud servers trade large compute budgets against infrastructure cost and operational complexity, whereas edge, mobile, and microcontroller deployments constrain memory, latency, connectivity, and battery life directly on the device. Because each tier sets which models fit, how often weights can be updated, and where data may move, the physical limits that separate these four regimes are developed in @sec-ml-systems-deployment-spectrum-71be.
-
-::: {.column-margin .margin-pointer}
-↪ The light barrier, power wall, and memory wall that shape these operating envelopes are developed in @sec-ml-systems-deployment-spectrum-71be.
-:::
 
 In every deployment context, the model eventually meets inputs its evaluation never sampled. In autonomous driving, perception runs on the vehicle while cloud clusters train updated weights on logged fleet data. The Waymo Open Dataset\index{Waymo!domain gaps} shows pronounced domain gaps among San Francisco, Phoenix, and Mountain View [@sun2020waymo], and models that score well on benchmarks often lose accuracy when deployment inputs shift [@koh2021wilds]. Every remote update must therefore be revalidated against the population it will actually serve.
 
@@ -2837,6 +2915,7 @@ A benchmark score describes performance on a stated dataset under an evaluation 
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
+from mlsysim.fmt import fmt_time, fmt_word
 
 class AmdahlsPitfall:
     """
@@ -2869,8 +2948,12 @@ class AmdahlsPitfall:
     check(overall_speedup <= 1.5, f"System speedup ({overall_speedup:.2f}x) is too high for a 'Pitfall'.")
     check((improvement_pct / naive_pct) <= 0.5, "The discrepancy between naive and actual improvement is too small.")
     check(s_inf == 3, "Margin caption says 'three times faster'.")
+    check(round(t_total) == 130, "Alt: before latency 130 ms")
+    check(round(t_total_new) == 100, "Alt: after latency 100 ms")
+    check(path.stage == "model", "Alt: the model is the accelerated stage")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    speedup_word_str = fmt_word(s_inf)
     from mlsysim.fmt import fmt_int, fmt, fmt_percent
 
     t_inference_ms_str = fmt_time(t_inference, 'millisecond', precision=0, commas=False)
@@ -2897,7 +2980,7 @@ Amdahl's law, which holds that the untouched share of a task caps the speedup of
 ```
 ![](images/svg/vol1_introduction_margin_004.svg){width="100%" fig-alt="Two latency bars, before (130 ms) and after (100 ms): the orange model segment shrinks threefold while the gray pre- and post-processing segments are unchanged."}
 
-*Making the model three times faster trims end-to-end latency by only `{python} AmdahlsPitfall.improv_pct_str`.*
+*Making the model `{python} AmdahlsPitfall.speedup_word_str` times faster trims end-to-end latency by only `{python} AmdahlsPitfall.improv_pct_str`.*
 :::
 
 ```{python}
@@ -2947,7 +3030,7 @@ class DriftFallacy:
 
 **Fallacy**: *ML systems can be deployed once and left to run indefinitely.*
 
-Deployed ML systems cannot assume static performance over time: environmental distribution shifts can degrade a frozen model even when underlying execution code remains untouched. In this illustrative scenario, a recommendation system deployed at `{python} DriftFallacy.acc_initial_pct_str` accuracy drops to `{python} DriftFallacy.acc_final_pct_str` within `{python} DriftFallacy.months_str` as purchasing patterns shift, losing `{python} DriftFallacy.acc_drop_str` without any code changes. The ML lifecycle (@sec-introduction-defining-ai-engineering-19ce) therefore treats outcome monitoring and evidence-based retraining as operational requirements. Without continuous monitoring, systems can appear healthy while prediction quality silently erodes.
+Deployed ML systems cannot assume static performance over time: environmental distribution shifts can degrade a frozen model even when underlying execution code remains untouched. In an illustrative scenario, a recommendation system deployed at `{python} DriftFallacy.acc_initial_pct_str` accuracy drops to `{python} DriftFallacy.acc_final_pct_str` within `{python} DriftFallacy.months_str` as purchasing patterns shift, losing `{python} DriftFallacy.acc_drop_str` without any code changes. The ML lifecycle (@sec-introduction-defining-ai-engineering-19ce) therefore treats outcome monitoring and evidence-based retraining as operational requirements. Without continuous monitoring, systems can appear healthy while prediction quality silently erodes.
 
 :::
 
@@ -3044,6 +3127,7 @@ class AmdahlsPitfallRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(overall_speedup <= 1.5, f"System speedup ({overall_speedup:.2f}x) is too high for a recap pitfall.")
+    check(path.stage == "model", "Recap: inference is the stage being cut")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_inference_ms_str = fmt_time(t_inference, 'millisecond', precision=0, commas=False)

@@ -28,6 +28,7 @@ __all__ = [
     "FP32_BITS", "INT8_BITS", "SIMD_REGISTER_BITS", "PRECISION_MAP",
     "FLOAT_FORMAT_BITS", "INT16_BITS",  # number-format layouts (added 2026-10-20)
     "FP8_FORMAT_BITS", "INT4_BITS",  # quantization formats (added 2026-10-20)
+    "FP4_FORMAT_BITS", "FLOAT_SIGN_BITS", "float_format_width", "BYTES_FP64",  # (added 2026-12-20)
     "normalize_precision", "resolve_precision",
     "COLOR_DEPTH_8BIT", "IMAGE_CHANNELS_RGB", "VIDEO_BYTES_PER_PIXEL_RGB",
     "VIDEO_1080P_WIDTH", "VIDEO_1080P_HEIGHT",
@@ -111,6 +112,7 @@ TB = ureg.TB
 PB = ureg.PB
 
 # Common precision sizes
+BYTES_FP64 = 8 * byte  # IEEE 754 binary64 (added 2026-12-20)
 BYTES_FP32 = 4 * byte
 BYTES_INT32 = 4 * byte
 BYTES_INT64 = 8 * byte  # integer class labels, indices (added 2026-10-20)
@@ -146,10 +148,13 @@ INT16_BITS = 16
 # physics.numerics.calc_float_range derives each format's range from these.
 # (added 2026-10-20)
 FLOAT_FORMAT_BITS = {
+    "fp64": (11, 52),  # IEEE 754-2019 binary64 (added 2026-12-20)
     "fp32": (8, 23),
+    "tf32": (8, 10),   # NVIDIA A100 Tensor Core whitepaper (2020): FP32 range, FP16 precision (added 2026-12-20)
     "bf16": (8, 7),
     "fp16": (5, 10),
 }
+FLOAT_SIGN_BITS = 1  # one sign bit in every layout above (added 2026-12-20)
 # FP8 layouts (Micikevicius et al. 2022, Table 1). E5M2 follows IEEE 754
 # conventions; E4M3 keeps its top exponent for normal values (one NaN pattern,
 # no infinities), so its values come from
@@ -159,6 +164,22 @@ FP8_FORMAT_BITS = {
     "e5m2": (5, 2),
 }
 INT4_BITS = 4  # (added 2026-10-20)
+# FP4 element layout (OCP Microscaling Formats specification v1.0, 2023, Table 1):
+# E2M1, the MXFP4 element and the NVFP4 element (added 2026-12-20).
+FP4_FORMAT_BITS = {
+    "e2m1": (2, 1),
+}
+
+
+def float_format_width(layout: tuple) -> int:
+    """Total bits of a binary floating-point layout ``(exponent, fraction)``.
+
+    Adds the sign bit: ``float_format_width(FLOAT_FORMAT_BITS["tf32"])`` is 19,
+    ``float_format_width(FP4_FORMAT_BITS["e2m1"])`` is 4. Storage width can exceed
+    this (TF32 occupies 32-bit registers), so byte widths stay in PRECISION_MAP.
+    """
+    exponent_bits, fraction_bits = layout
+    return FLOAT_SIGN_BITS + exponent_bits + fraction_bits
 
 # Precision string -> byte width. Shared by Engine, ServingModel, SynthesisSolver.
 PRECISION_MAP = {

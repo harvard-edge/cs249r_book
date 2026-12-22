@@ -38,7 +38,8 @@ describe("Simulator Logic", () => {
     const result2 = simulate({ ...baseConfig, seqLen: 4096 });
     
     // In lib/simulator.ts we use camelCase: modelMemoryGb, memoryPerGpu
-    const constantPart = (result1.modelMemoryGb + (llama70b.params_b * 12)) / (baseConfig.tpDegree * baseConfig.ppDegree);
+    // Weights + gradients (same width) + 12 bytes/param of Adam state.
+    const constantPart = (2 * result1.modelMemoryGb + (llama70b.params_b * 12)) / (baseConfig.tpDegree * baseConfig.ppDegree);
     const act1 = result1.memoryPerGpu - constantPart;
     const act2 = result2.memoryPerGpu - constantPart;
     

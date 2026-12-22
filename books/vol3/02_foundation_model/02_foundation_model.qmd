@@ -186,9 +186,82 @@ Leading indentation or an unusual identifier in `src/pool.py` can change the pro
 
 [^fn-bpe-compression-origin]: **Byte-Pair Encoding (BPE)**: The algorithm began as a data-compression scheme that repeatedly replaces the most frequent pair of adjacent bytes with an unused symbol [@gage1994bpe]; @sennrich2016subword repurposed the same merge rule to build open vocabularies for neural translation. Because the merges are learned from the training corpus's frequencies, the token cost of a string reflects how common it was in that corpus, so an unusual identifier or path can split into more tokens than a common word of the same length, and the runtime must count rather than estimate. \index{Byte-pair encoding!compression origin}
 
-Indentation alone alters the resulting sequence. Under one widely used byte-pair vocabulary, `cl100k_base`, for example, the unindented line `def get_user_id():` encodes as five tokens beginning with `def` (identifier 755). Indenting that exact line by four spaces yields six tokens: three leading spaces (262), followed by ` def` with the fourth space fused to the keyword (711), and finally the remaining four tokens. A compiler lexer records indentation as block structure and emits the same keyword token at both levels; the model instead receives a different opening sequence of integer identifiers, with only the four tokens after the keyword shared (@fig-vol3-token-ast-mismatch).
+```{python}
+#| echo: false
+#| label: calc-vol3-invocation-token-budget
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ADMISSION HEADROOM FOR AN INSPECTION REQUEST
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-foundation-model-tokenization, token and image budgets.
+# │ Goal: Separate input admission from reserved generation capacity.
+# │ Show: Remaining input room and the effect of a model-specific image charge.
+# │ How: Use hypothetical service counts; subtract reserved output and input
+# │      from the combined window, then add the image contribution.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import *
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_word
 
-::: {#fig-vol3-token-ast-mismatch fig-env="figure" fig-pos="htb" fig-cap="**One Keyword, Two Token Sequences**: The same Python line, unindented and indented by four spaces, drawn on one character grid, with a compiler lexer's tokens above the characters and a byte-pair tokenizer's tokens below. The lexer records indentation as block structure and emits the same keyword and identifier for both lines. The tokenizer absorbs the fourth space into the keyword, so the indented line opens with two tokens that do not appear in the unindented one; only the four tokens after the keyword are shared. Identifiers are from the `cl100k_base` vocabulary." fig-alt="Two stacked blocks, unindented and indented by four spaces. Each block shows a row of character cells for the line def get_user_id():, with lexer tokens above and byte-pair tokens below, each token spanning the characters it covers. Lexer tokens are def, get_user_id, open parenthesis, close parenthesis, and colon; the indented line adds a dashed indent token over the four spaces. Byte-pair tokens for the unindented line are def 755, space get 636, _user 3398, _id 851, and parentheses colon 4658, labeled 5 tokens. For the indented line they are three spaces 262, space def 711, and the same four tokens, labeled 6 tokens. Tokens 755, 262, and 711 are filled dark; a dashed line marks where the lexer splits the indent from def, which the 711 token straddles. Brackets below mark the two leading tokens, where the fourth space joins the keyword, and the four tokens shared by both lines."}
+class InvocationTokenBudget:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    scenario = Scenarios.MultimodalContextAdmission  # hypothetical service counts
+    def_id = 755  # cl100k_base, unindented def get_user_id():
+    indented_prefix = (262, 711)  # cl100k_base, three spaces then space plus def
+    shared_ids = (636, 3398, 851, 4658)  # cl100k_base, remaining pieces of get_user_id():
+    indent_spaces = 4  # scenario assumption: four-space Python indentation
+    window = scenario.window  # combined context limit, tokens
+    output = scenario.output_reserve  # reserved generation allowance, tokens
+    text_input = scenario.text_tokens  # complete serialized text request, tokens
+    image_input = scenario.image_tokens  # service-reported additional image charge
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    shared_count = len(shared_ids)
+    plain_count = 1 + shared_count
+    indented_count = len(indented_prefix) + shared_count
+    leading_spaces = indent_spaces - 1
+    admission = scenario.result
+    input_ceiling = admission.input_ceiling
+    headroom = admission.headroom
+    multimodal_total = admission.total_demand
+    excess = admission.excess
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check((plain_count, indented_count) == (5, 6), "Prose: indentation changes five tokens to six")
+    check(leading_spaces == 3, "Prose: three spaces precede the fused keyword")
+    check(input_ceiling == 7_168, "Unexpected input ceiling")
+    check(headroom == 1_168, "Unexpected remaining input headroom")
+    check(multimodal_total == 9_072, "Unexpected multimodal total")
+    check(excess == 880, "The image must exceed the reserved request budget")
+    check(def_id == 755, "Prose: unindented keyword ID is 755")
+    check(indented_prefix == (262, 711), "Prose: indented opening IDs are 262 then 711")
+    check(shared_ids == (636, 3398, 851, 4658), "Prose: four shared suffix IDs match the tokenizer diagram")
+    check(indent_spaces == 4, "The fused space must be the fourth indentation character")
+    check(len(indented_prefix) == 2, "Caption: the indented line opens with two tokens absent from the unindented one")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Token IDs are identifiers, not quantities: print the digits without grouping.
+    def_id_str = fmt_int(def_id, commas=False)
+    spaces_id_str = fmt_int(indented_prefix[0], commas=False)
+    fused_id_str = fmt_int(indented_prefix[1], commas=False)
+    plain_word_str = fmt_word(plain_count)
+    indented_word_str = fmt_word(indented_count)
+    indent_word_str = fmt_word(indent_spaces)
+    indent_ordinal_str = fmt_word(indent_spaces, ordinal=True)
+    prefix_word_str = fmt_word(len(indented_prefix))
+    leading_word_str = fmt_word(leading_spaces)
+    shared_word_str = fmt_word(shared_count)
+    window_str = fmt_int(window)
+    output_str = fmt_int(output)
+    text_input_str = fmt_int(text_input)
+    image_input_str = fmt_int(image_input)
+    input_ceiling_math = fmt_math(rf"\ContextWindow - \OutputLimit = {window:,} - {output:,} = {input_ceiling:,}")
+    headroom_math = fmt_math(rf"{input_ceiling:,} - {text_input:,} = {headroom:,}")
+    multimodal_math = fmt_math(rf"{text_input:,} + {image_input:,} + {output:,} = {multimodal_total:,}")
+    excess_str = fmt_int(excess)
+```
+
+Indentation alone alters the resulting sequence. Under one widely used byte-pair vocabulary, `cl100k_base`, for example, the unindented line `def get_user_id():` encodes as `{python} InvocationTokenBudget.plain_word_str` tokens beginning with `def` (identifier `{python} InvocationTokenBudget.def_id_str`). Indenting that exact line by `{python} InvocationTokenBudget.indent_word_str` spaces yields `{python} InvocationTokenBudget.indented_word_str` tokens: `{python} InvocationTokenBudget.leading_word_str` leading spaces (`{python} InvocationTokenBudget.spaces_id_str`), followed by ` def` with the `{python} InvocationTokenBudget.indent_ordinal_str` space fused to the keyword (`{python} InvocationTokenBudget.fused_id_str`), and finally the remaining `{python} InvocationTokenBudget.shared_word_str` tokens. A compiler lexer records indentation as block structure and emits the same keyword token at both levels; the model instead receives a different opening sequence of integer identifiers, with only the `{python} InvocationTokenBudget.shared_word_str` tokens after the keyword shared (@fig-vol3-token-ast-mismatch).
+
+::: {#fig-vol3-token-ast-mismatch fig-env="figure" fig-pos="htb" fig-cap="**One Keyword, Two Token Sequences**: The same Python line, unindented and indented by `{python} InvocationTokenBudget.indent_word_str` spaces, drawn on one character grid, with a compiler lexer's tokens above the characters and a byte-pair tokenizer's tokens below. The lexer records indentation as block structure and emits the same keyword and identifier for both lines. The tokenizer absorbs the `{python} InvocationTokenBudget.indent_ordinal_str` space into the keyword, so the indented line opens with `{python} InvocationTokenBudget.prefix_word_str` tokens that do not appear in the unindented one; only the `{python} InvocationTokenBudget.shared_word_str` tokens after the keyword are shared. Identifiers are from the `cl100k_base` vocabulary." fig-alt="Two stacked blocks, unindented and indented by four spaces. Each block shows a row of character cells for the line def get_user_id():, with lexer tokens above and byte-pair tokens below, each token spanning the characters it covers. Lexer tokens are def, get_user_id, open parenthesis, close parenthesis, and colon; the indented line adds a dashed indent token over the four spaces. Byte-pair tokens for the unindented line are def 755, space get 636, _user 3398, _id 851, and parentheses colon 4658, labeled 5 tokens. For the indented line they are three spaces 262, space def 711, and the same four tokens, labeled 6 tokens. Tokens 755, 262, and 711 are filled dark; a dashed line marks where the lexer splits the indent from def, which the 711 token straddles. Brackets below mark the two leading tokens, where the fourth space joins the keyword, and the four tokens shared by both lines."}
 ![](images/svg/token_ast_mismatch.svg)
 :::
 
@@ -209,52 +282,6 @@ This inequality guarantees that an incoming prompt cannot fill the context buffe
 ::: {.column-margin .margin-pointer}
 ↪ How reasoning models spend generated tokens on intermediate work, and how the runtime budgets them, is developed in @sec-vol3-test-time-compute-reasoning-models.
 :::
-
-```{python}
-#| echo: false
-#| label: calc-vol3-invocation-token-budget
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ADMISSION HEADROOM FOR AN INSPECTION REQUEST
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-vol3-foundation-model-tokenization, token and image budgets.
-# │ Goal: Separate input admission from reserved generation capacity.
-# │ Show: Remaining input room and the effect of a model-specific image charge.
-# │ How: Use hypothetical service counts; subtract reserved output and input
-# │      from the combined window, then add the image contribution.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-
-class InvocationTokenBudget:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    scenario = Scenarios.MultimodalContextAdmission  # hypothetical service counts
-    window = scenario.window  # combined context limit, tokens
-    output = scenario.output_reserve  # reserved generation allowance, tokens
-    text_input = scenario.text_tokens  # complete serialized text request, tokens
-    image_input = scenario.image_tokens  # service-reported additional image charge
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    admission = scenario.result
-    input_ceiling = admission.input_ceiling
-    headroom = admission.headroom
-    multimodal_total = admission.total_demand
-    excess = admission.excess
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(input_ceiling == 7_168, "Unexpected input ceiling")
-    check(headroom == 1_168, "Unexpected remaining input headroom")
-    check(multimodal_total == 9_072, "Unexpected multimodal total")
-    check(excess == 880, "The image must exceed the reserved request budget")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    window_str = fmt_int(window)
-    output_str = fmt_int(output)
-    text_input_str = fmt_int(text_input)
-    image_input_str = fmt_int(image_input)
-    input_ceiling_math = fmt_math(rf"\ContextWindow - \OutputLimit = {window:,} - {output:,} = {input_ceiling:,}")
-    headroom_math = fmt_math(rf"{input_ceiling:,} - {text_input:,} = {headroom:,}")
-    multimodal_math = fmt_math(rf"{text_input:,} + {image_input:,} + {output:,} = {multimodal_total:,}")
-    excess_str = fmt_int(excess)
-```
 
 Suppose the repair interface has a combined window of `{python} InvocationTokenBudget.window_str` tokens, and the runtime reserves `{python} InvocationTokenBudget.output_str` tokens for generation. Its input ceiling is `{python} InvocationTokenBudget.input_ceiling_math` tokens. If the fully serialized request occupies `{python} InvocationTokenBudget.text_input_str` tokens, `{python} InvocationTokenBudget.headroom_math` tokens of room remain for additional input while preserving the response allowance. The limits are scenario values, not a named model's specification.
 
@@ -296,7 +323,7 @@ $$\LogitVector_t = \NextTokenLogitFunction(\InputTokenSequence, \OutputTokenPref
 
 A decoding rule selects a token from these scores and appends it to the prefix for position $\TokenIndex+1$, so early token choices cascade through the rest of the sequence. In an inference serving engine, the decode loop reads the prompt, computes next-token logits, picks an output token, appends it to the prefix, and repeats until a stop condition fires. Generation ends normally when the model emits an end-of-sequence token or matches a caller-supplied stop sequence. It can also stop early at the output token ceiling, or abort on a timeout or network drop. Serving interfaces must report which stop condition fired: an incomplete JSON object cut off at the token limit needs different handling than a finished tool call, and even a clean stop sequence says only that generation ended, not that the task succeeded.
 
-Production Transformer implementations [@vaswani2017] avoid recomputing earlier tokens at every decode step by keeping a *key-value (KV) cache*:[^fn-kv-cache-derived] memory buffers holding the attention keys and values already computed for earlier positions. For a given full-attention architecture and precision, keeping more tokens in flight takes more cache memory. That cache is transient serving state, not an audit log of which tools ran or what they changed. @Sec-vol3-kv-cache covers cache layout and sizing; for a single call, the key point is that both prompt tokens and generated tokens occupy memory during the call.
+Production transformer implementations [@vaswani2017] avoid recomputing earlier tokens at every decode step by keeping a *key-value (KV) cache*:[^fn-kv-cache-derived] memory buffers holding the attention keys and values already computed for earlier positions. For a given full-attention architecture and precision, keeping more tokens in flight takes more cache memory. That cache is transient serving state, not an audit log of which tools ran or what they changed. @Sec-vol3-kv-cache covers cache layout and sizing; for a single call, the key point is that both prompt tokens and generated tokens occupy memory during the call.
 
 [^fn-kv-cache-derived]: **Key-Value (KV) Cache**: In causal attention, key and value vectors at a given position depend solely on that token and its predecessors, so once computed they remain static throughout subsequent sequence expansion. Retaining them in device memory turns each new decode step from full-sequence recomputation into a single new row projection per layer alongside a read of stored rows. Consequently, cache capacity and memory bandwidth, rather than floating-point arithmetic, become the primary operational constraints as context windows expand. \index{KV cache!why reuse is exact}
 
@@ -320,12 +347,6 @@ Sampling can also restrict which tokens remain eligible. **Top-$\TopTokenSampleC
 
 Neither filter tells valid file paths, true claims, or safe commands from wrong ones. A rare token may be the exact identifier a patch needs, while a high-probability continuation may name a file that does not exist. Truncation filters change which candidates reach the runtime; only checks against the environment and task contract tell whether that change helps.
 
-::: {.column-margin}
-![](images/svg/nucleus_truncation_margin.svg){width="100%" fig-alt="Five probability bars for tokens v1 to v5 at unit temperature. v1 is labeled 78 percent and v2 17 percent, both in blue under a bracket labeled top-p 0.90. v3 is a short gray bar at about 4 percent and v4 and v5 are gray hairlines, together marked by the label tail cut, which top-p discards before renormalizing."}
-
-*Nucleus truncation keeps the two tokens whose mass reaches 0.90 and zeroes the gray tail.*
-:::
-
 ```{python}
 #| echo: false
 #| label: lego-logit-scaling-truncation
@@ -338,7 +359,7 @@ Neither filter tells valid file paths, true claims, or safe commands from wrong 
 # │ How: Normalize exponentials, select a cumulative-probability prefix, renormalize.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_math, fmt_multiple, fmt_percent, fmt_word
 
 class LogitScalingTruncation:
     """Sampling transformations for a fixed hypothetical vocabulary."""
@@ -354,9 +375,9 @@ class LogitScalingTruncation:
     sampled = scenario.result
     sum_exp_tau1 = sampled.partition_sum
     probs_tau1 = sampled.base_probabilities
+    nucleus_count = sampled.nucleus_size
     probs_tau05 = sampled.sharp_probabilities
     sum_nuc = sampled.nucleus_mass
-    p_nuc_v1, p_nuc_v2 = sampled.nucleus_probabilities
     tail_base = sampled.base_tail  # probability of drawing any non-top token
     tail_sharp = sampled.sharp_tail
     tail_ratio = sampled.tail_ratio
@@ -365,6 +386,9 @@ class LogitScalingTruncation:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(sum(probs_tau1) - 1.0) < 1e-12, "Baseline distribution must normalize")
     check(abs(sum(probs_tau05) - 1.0) < 1e-12, "Sharpened distribution must normalize")
+    check(nucleus_count == 2, "The solver must retain two tokens")
+    check(list(probs_tau1) == sorted(probs_tau1, reverse=True), "Diagram tokens must follow descending probability order")
+    p_nuc_v1, p_nuc_v2 = sampled.nucleus_probabilities
     check(abs(probs_tau1[0] - 0.7840) < 0.001, "Unexpected tau=1.0 top prob")
     check(abs(probs_tau05[0] - 0.950324648968) < 1e-9, "Unexpected tau=0.5 top prob")
     check(abs(sum_nuc - 0.9589) < 0.001, "Unexpected nucleus denominator")
@@ -375,8 +399,12 @@ class LogitScalingTruncation:
     check(3 < tail_ratio < 6, "Halving temperature should shrink the non-top tail several-fold")
     check(abs(outer_tail - sum(probs_tau1[2:])) < 1e-12, "Outer tail must match excluded tokens")
     check(p_nuc_v2 > tail_sharp, "Nucleus truncation keeps more non-top mass than halving temperature here")
+    check(len(logits) == 5, "Prose: vocabulary contains five tokens")
+    check(p_nucleus == 0.90, "Prose: diagram threshold is 0.90")
+    check(round(100 * probs_tau1[2]) == 4, "Prose: third bar rounds to four percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nucleus_count_word_str = fmt_word(nucleus_count)
     logits_math = fmt_math(rf"\LogitVector_t = [{', '.join(f'{v:g}' for v in logits)}]")
     base_vector_math = fmt_math(rf"\UnitTemperatureProbabilityVector \approx [{', '.join(f'{v:.4f}' for v in probs_tau1)}]")
     sharp_first_str = fmt(probs_tau05[0], precision=4, commas=False)
@@ -396,6 +424,12 @@ class LogitScalingTruncation:
     tail_ratio_mult_str = fmt_multiple(tail_ratio, precision=1)
     outer_tail_pct_str = fmt_percent(outer_tail, precision=1, style="prose")
 ```
+
+::: {.column-margin}
+![](images/svg/nucleus_truncation_margin.svg){width="100%" fig-alt="Five probability bars for tokens v1 to v5 at unit temperature. v1 is labeled 78 percent and v2 17 percent, both in blue under a bracket labeled top-p 0.90. v3 is a short gray bar at about 4 percent and v4 and v5 are gray hairlines, together marked by the label tail cut, which top-p discards before renormalizing."}
+
+*Nucleus truncation keeps the `{python} LogitScalingTruncation.nucleus_count_word_str` tokens whose mass reaches `{python} LogitScalingTruncation.p_nucleus_str` and zeroes the gray tail.*
+:::
 
 ::: {#nbk-02-logit-scaling-and-truncation-on .callout-notebook title="Temperature and truncation on the same logits"}
 
@@ -522,7 +556,7 @@ Because different model APIs report stop reasons, error codes, and transport fai
 
 For a `read_file` request, `kind="tool_request"` tells the runtime which schema to check, while `status="COMPLETED"` confirms that generation finished normally. Neither field says that the tool ran or that the file read succeeded; completion describes generation, whereas tool execution and task acceptance are separate runtime decisions.
 
-Applying invariant closure (principle \ref{pri-invariant-closure}) to the status field gives a hard gate: the **quarantining rule**\index{Quarantining rule!definition}. Under this rule, no payload whose status is anything other than `COMPLETED` may enter the candidate validation or tool-dispatch path. The runtime checks `status` before parsing or dispatching the payload. It can log an interrupted or malformed fragment for diagnosis, but that log entry cannot trigger a tool call or be promoted to a finished proposal. When later chapters sample several candidates for one task, any candidate cut off by a token limit obeys the same rule: a truncated payload is a diagnosable failure, never a partial action.
+Applying invariant closure (principle \ref{pri-invariant-closure}) to the status field enforces a strict admission check: the **quarantining rule**\index{Quarantining rule!definition}. Under this rule, no payload whose status is anything other than `COMPLETED` may enter the candidate validation or tool-dispatch path. The runtime checks `status` before parsing or dispatching the payload. It can log an interrupted or malformed fragment for diagnosis, but that log entry cannot trigger a tool call or be promoted to a finished proposal. When later chapters sample several candidates for one task, any candidate cut off by a token limit obeys the same rule: a truncated payload is a diagnosable failure, never a partial action.
 
 A destructive shell command shows why parsing alone cannot replace this status check. Suppose the complete intended command is
 
@@ -570,16 +604,20 @@ Rejection and cancellation are distinct events. When the stream monitor spots a 
 # │      the same floor that CallPrice uses in @sec-vol3-foundation-model-cost.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_time
+from mlsysim.core.units import BITS_PER_BYTE, INT8_BITS, PRECISION_MAP
+from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_int, fmt_memory, fmt_time
 
 class StreamCancel:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     scenario = Scenarios.CanceledStreamDecodeSavings  # Llama-3 70B, 8-bit weights, one H100
+    weight_bytes = PRECISION_MAP[scenario.floors.precision]
     k_cap = scenario.output_allowance  # output allowance of the canceled call (as drawn in the figure)
     k_cut = scenario.reject_step  # decode step at which the stream monitor rejects (as drawn)
     bandwidth = scenario.floors.hardware.memory.bandwidth
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    storage_bytes = weight_bytes.to("byte").magnitude
+    weight_bits = storage_bytes * BITS_PER_BYTE
     floor = scenario.floors.result
     weights = floor.weight_bytes
     t_dec = floor.memory_time.to(second)
@@ -587,11 +625,16 @@ class StreamCancel:
     cancel_s = scenario.decode_time_avoided
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(weight_bits == INT8_BITS == 8 and storage_bytes == 1, "Stream weights must occupy one eight-bit byte")
     check(cancel_steps == 4_000, "The figure labels 4,000 decode steps not run")
     check(cancel_s > 10 * second, "Early cancellation should spare tens of seconds of decode")
     check(abs((weights / bandwidth - t_dec).to(second).magnitude) < 1e-12, "Decode floor equals weights / bandwidth")
+    check(k_cap == 4096, "Prose: illustrated allowance is 4096 steps")
+    check(scenario.floors.precision in ("int8", "fp8"), "Prose: weight precision is eight bits")
+    check(scenario.floors.batch_size == 1, "Prose: cancellation assumes a single stream")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weight_bits_str = fmt_int(weight_bits)
     k_cap_str = fmt_count(k_cap)
     k_cut_str = fmt_count(k_cut)
     cancel_steps_str = fmt_count(cancel_steps)
@@ -607,7 +650,7 @@ Consider a call with an output allowance of `{python} StreamCancel.k_cap_str` to
 ![](images/svg/streaming_token_cancellation.svg)
 :::
 
-The skipped-step count shown is an upper bound that requires provider cooperation. If the serving engine processes the cancellation promptly, it skips up to $\OutputLimit - \RejectionDecodeStep =$ `{python} StreamCancel.cancel_steps_str` autoregressive decode steps. In an unbatched deployment, each decode step streams the model weights from accelerator memory, giving the reference per-token floor priced in @sec-vol3-foundation-model-cost (`{python} StreamCancel.weights_gb_str` of 8-bit weights at `{python} StreamCancel.bandwidth_str`, or `{python} StreamCancel.t_dec_ms_str` per generated token). At that modeled bandwidth floor, skipping all `{python} StreamCancel.cancel_steps_str` remaining steps corresponds to an estimated `{python} StreamCancel.cancel_s_str` of avoided decode time (an estimate at the floor rather than a wall-clock upper bound, because actual decode steps take at least the bandwidth floor) while freeing the call's batch slot and KV-cache allocations. If the remote service ignores the cancel request, local quarantine still holds, though the service may decode and bill up to $\OutputLimit$.
+The skipped-step count shown is an upper bound that requires provider cooperation. If the serving engine processes the cancellation promptly, it skips up to $\OutputLimit - \RejectionDecodeStep =$ `{python} StreamCancel.cancel_steps_str` autoregressive decode steps. In an unbatched deployment, each decode step streams the model weights from accelerator memory, giving the reference per-token floor priced in @sec-vol3-foundation-model-cost (`{python} StreamCancel.weights_gb_str` of `{python} StreamCancel.weight_bits_str`-bit weights at `{python} StreamCancel.bandwidth_str`, or `{python} StreamCancel.t_dec_ms_str` per generated token). At that modeled bandwidth floor, skipping all `{python} StreamCancel.cancel_steps_str` remaining steps corresponds to an estimated `{python} StreamCancel.cancel_s_str` of avoided decode time (an estimate at the floor rather than a wall-clock upper bound, because actual decode steps take at least the bandwidth floor) while freeing the call's batch slot and KV-cache allocations. If the remote service ignores the cancel request, local quarantine still holds, though the service may decode and bill up to $\OutputLimit$.
 
 ::: {.column-margin .margin-pointer}
 ↪ Harness-level cancellation policy, operator stop latency, and budget reservation cleanup across in-flight calls are developed in @sec-vol3-agent-harness-admission-boundaries.
@@ -623,7 +666,7 @@ Once a completed proposal enters the candidate path, neither high token probabil
 
 A model often assigns high probability to an obsolete or nonexistent file path because that path matches common directory naming patterns in its training corpus. Autoregressive generation scores tokens by how well they fit training data and prompt context, not by whether a path exists on disk, whether the caller has permission to read it, or whether an edited function preserves a lock invariant.
 
-Checking a candidate therefore means pairing each required property with the tool or gate that actually tests it. For a `read_file` proposal, a schema validator checks that the payload has only allowed keys and a string-valued `path`. Passing that check proves schema conformance, provided the validator implements the schema dialect faithfully and inspects the exact object passed to execution. Proving that the target file exists requires checking the filesystem, and proving permission requires checking the task's capability grant against the host policy.
+Checking a candidate therefore means pairing each required property with the tool or validator that actually tests it. For a `read_file` proposal, a schema validator checks that the payload has only allowed keys and a string-valued `path`. Passing that check proves schema conformance, provided the validator implements the schema dialect faithfully and inspects the exact object passed to execution. Proving that the target file exists requires checking the filesystem, and proving permission requires checking the task's capability grant against the host policy.
 
 Static checks and dynamic tests likewise establish different claims. A compiler checks types and syntax under fixed flags, while a linter flags suspect patterns with static rules. Dynamic tests run concrete code paths and check runtime assertions, so a passing single-threaded checkout test says nothing about how the connection pool behaves under concurrent contention.
 
@@ -639,7 +682,7 @@ Because each check covers only its own scope, the runtime must treat model outpu
 
 Asking a model to review or refine its own patch can catch surface syntax mistakes or missing edge cases, yet self-review is just another generation step drawn from the same weights and conditioned on the same incomplete context. When the model starts from a mistaken assumption about an API or lock protocol, prompting it to critique its own answer usually repeats that assumption rather than catching it. Re-prompting does not create an independent check: across reasoning benchmarks, models asked to grade and revise their own answers without new external evidence rarely improve accuracy and often turn right answers into wrong ones [@huang2024cannot].
 
-Refining a candidate and certifying a property must therefore stay separate. A model's critique can guide the next search step, but external tools (compilers, linters, sandboxed test runners, and kernel permission checks) must supply the evidence for the properties they test. No model critique, whether from the generator itself or from a separate **learned judge** (a second model prompted or trained to score the first model's output), carries authority to clear a security boundary or approve a release. When a pipeline uses a learned judge to rank or filter candidates, the runtime should treat its verdicts as noisy scores with measurable false-accept rates and known biases, such as favoring longer answers or particular list positions [@zheng2023judging]. Even when a check returns a passing verdict, a conditional-probability calculation shows how much defect risk remains when the checker itself can pass a defective patch.
+Refining a candidate and certifying a property must therefore stay separate. A model's critique can guide the next search step, but external tools (compilers, linters, sandboxed test runners, and kernel permission checks) must supply the evidence for the properties they test. No model critique, whether from the generator itself or from a separate **learned judge** (a second model prompted or trained to score the first model's output), carries authority to clear a security boundary or approve a release. When a pipeline uses a learned judge to rank or filter candidates, the runtime should treat its verdicts as noisy scores with measurable false-acceptance rates and known biases, such as favoring longer answers or particular list positions [@zheng2023judging]. Even when a check returns a passing verdict, a conditional-probability calculation shows how much defect risk remains when the checker itself can pass a defective patch.
 
 ```{python}
 #| echo: false
@@ -674,6 +717,9 @@ class CandidateCheckerPosterior:
     check(abs(posterior - 0.1437346437346437) < 1e-12, "The assumed rates must leave about 14.37 percent defective passes")
     check(0 < posterior < defect_rate, "This checker reduces but does not eliminate the assumed defect rate")
     check(posterior_half < posterior / 1.5, "Halving false accepts must cut the residual substantially")
+    check(2 * fa_half == false_accept_rate, "Prose: comparison halves false acceptance")
+    check(halved.defect_rate == defect_rate, "Prose: isolating the false-accept effect holds prevalence fixed")
+    check(halved.valid_accept_rate == valid_accept_rate, "Prose: isolating the false-accept effect holds valid acceptance fixed")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     defect_pct_str = fmt_percent(defect_rate, precision=0, style="prose")
@@ -694,13 +740,13 @@ class CandidateCheckerPosterior:
 
 ::: {#psp-02-the-fallacy-of-correlated-self-verification .callout-perspective title="What a passing verdict leaves unresolved"}
 
-Let $\CandidateDefectRate$ denote the defect rate, the share of generated patches that violate a specified behavioral property (a local symbol here, distinct from the per-turn error rate of horizon compounding), and let $\VerifierFalseAcceptanceRate$ denote the checker's false-accept rate, the probability that it passes a defective patch. Suppose $\CandidateDefectRate =$ `{python} CandidateCheckerPosterior.defect_pct_str`, $\VerifierFalseAcceptanceRate =$ `{python} CandidateCheckerPosterior.false_accept_str`, and the checker passes valid patches with probability `{python} CandidateCheckerPosterior.valid_accept_str`. Bayes' rule gives the fraction of defective patches among the passing results:
+Let $\CandidateDefectRate$ denote the defect rate, the share of generated patches that violate a specified behavioral property (a local symbol here, distinct from the per-turn error rate of horizon compounding), and let $\VerifierFalseAcceptanceRate$ denote the checker's false-acceptance rate, the probability that it passes a defective patch. Suppose $\CandidateDefectRate =$ `{python} CandidateCheckerPosterior.defect_pct_str`, $\VerifierFalseAcceptanceRate =$ `{python} CandidateCheckerPosterior.false_accept_str`, and the checker passes valid patches with probability `{python} CandidateCheckerPosterior.valid_accept_str`. Bayes' rule gives the fraction of defective patches among the passing results:
 
 $$\Pr(\text{Defective} \mid \text{PASS}) = \frac{\VerifierFalseAcceptanceRate \cdot \CandidateDefectRate}{\VerifierFalseAcceptanceRate \cdot \CandidateDefectRate + \Pr(\text{PASS} \mid \text{Valid}) \cdot (1 - \CandidateDefectRate)}$$ {#eq-vol3-fm-checker-posterior}
 
-Substituting the assumed rates gives `{python} CandidateCheckerPosterior.substitution_math`. The defect share among passing patches falls only from `{python} CandidateCheckerPosterior.defect_pct_str` to `{python} CandidateCheckerPosterior.posterior_pct_str`, because the checker rejects `{python} CandidateCheckerPosterior.catch_pct_str` of defective patches while also rejecting `{python} CandidateCheckerPosterior.valid_reject_pct_str` of valid ones. The lever is $\VerifierFalseAcceptanceRate$: a checker with half the false-accept rate, `{python} CandidateCheckerPosterior.fa_half_str`, lowers the residual to `{python} CandidateCheckerPosterior.posterior_half_pct_str`. Repeating the same check buys no such guarantee, because its behavior on the surviving candidates is correlated with the first pass. Every defective patch that passes also inflates the apparent acceptance probability $\AcceptanceProbability$ in the cost per accepted task (@eq-vol3-cost-per-accepted-task).
+Substituting the assumed rates gives `{python} CandidateCheckerPosterior.substitution_math`. The defect share among passing patches falls only from `{python} CandidateCheckerPosterior.defect_pct_str` to `{python} CandidateCheckerPosterior.posterior_pct_str`, because the checker rejects `{python} CandidateCheckerPosterior.catch_pct_str` of defective patches while also rejecting `{python} CandidateCheckerPosterior.valid_reject_pct_str` of valid ones. The lever is $\VerifierFalseAcceptanceRate$: a checker with half the false-acceptance rate, `{python} CandidateCheckerPosterior.fa_half_str`, lowers the residual to `{python} CandidateCheckerPosterior.posterior_half_pct_str`. Repeating the same check buys no such guarantee, because its behavior on the surviving candidates is correlated with the first pass. Every defective patch that passes also inflates the apparent acceptance probability $\AcceptanceProbability$ in the cost per accepted task (@eq-vol3-cost-per-accepted-task).
 
-A sound checker for the exact property drives $\VerifierFalseAcceptanceRate$ to zero under its assumptions. Determinism alone does not supply soundness, and soundness for schema membership does not extend to patch behavior. The residual in @eq-vol3-fm-checker-posterior is one minus the precision $\VerifierPrecision$ of a passing verdict in the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}), written there with valid-candidate rate $\ValidCandidateRate = 1 - \CandidateDefectRate$ and false-reject rate $\VerifierFalseRejectionRate = 1 - \Pr(\text{PASS} \mid \text{Valid})$. That principle holds that producing a candidate, selecting it, and establishing that it satisfies the task are different events, and it yields a design rule. Select each validation gate for the specific property it establishes and its false-accept rate, and let the task contract determine what residual defect rate the system can tolerate.
+A sound checker for the exact property drives $\VerifierFalseAcceptanceRate$ to zero under its assumptions. Determinism alone does not supply soundness, and soundness for schema membership does not extend to patch behavior. The residual in @eq-vol3-fm-checker-posterior is one minus the precision $\VerifierPrecision$ of a passing verdict in the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}), written there with valid-candidate rate $\ValidCandidateRate = 1 - \CandidateDefectRate$ and false-rejection rate $\VerifierFalseRejectionRate = 1 - \Pr(\text{PASS} \mid \text{Valid})$. That principle holds that producing a candidate, selecting it, and establishing that it satisfies the task are different events, and it yields a design rule. Select each validation check for the specific property it establishes and its false-acceptance rate, and let the task contract determine what residual defect rate the system can tolerate.
 
 :::
 
@@ -708,7 +754,7 @@ A sound checker for the exact property drives $\VerifierFalseAcceptanceRate$ to 
 
 Running full end-to-end integration tests or sandboxed reproduction scripts on every model output is orders of magnitude more expensive than parsing JSON or running a static linter. The runtime therefore stages candidate checks from cheapest to most expensive, rejecting malformed or unauthorized requests early before spending compute on behavioral tests. Ordering the four layers of @tbl-verification-layers by cost improves throughput, yet each check establishes a distinct property rather than a tighter approximation of overall correctness, and its passing verdict leaves every later layer's claim open.
 
-| Verification layer        | Gate mechanism                                   | Property or evidence                                             | Cost to account for                            | Limit of the claim                                                |
+| Verification layer        | Check mechanism                                  | Property or evidence                                             | Cost to account for                            | Limit of the claim                                                |
 |:--------------------------|:-------------------------------------------------|:-----------------------------------------------------------------|:-----------------------------------------------|:------------------------------------------------------------------|
 | **Syntax and schema**     | Parser and schema validator                      | Required fields, supported types, and declared value constraints | Parsing and validation                         | Does not establish permission or correct values beyond the schema |
 | **Authorization**         | Task permission check and enforcing tool handler | Requested operation and target fall within the current grant     | Policy lookup and mediation                    | Permission does not establish that the operation serves the goal  |
@@ -716,7 +762,7 @@ Running full end-to-end integration tests or sandboxed reproduction scripts on e
 | **Behavioral evaluation** | Controlled execution and designated tests        | Observed outcomes for the exercised inputs and conditions        | Environment preparation and execution          | Passing cases do not establish untested behavior                  |
 : **Scoped candidate checks**: A passing result supports a named claim, not every property needed for task acceptance. The runtime preserves these distinctions when composing the checks. {#tbl-verification-layers tbl-colwidths="[17,19,24,16,24]"}
 
-Consider how this pipeline handles an inspection request versus a patch. Behind the status gate of @sec-vol3-foundation-model-contract, a `read_file` proposal needs only the first two rows of @tbl-verification-layers before dispatch, because reading the file supplies an observation for the next turn rather than finishing the repair. When evaluating a proposed patch, by contrast, the pipeline checks patch syntax and target paths, applies the diff in an isolated scratch workspace, and runs the required unit and stress tests. Final acceptance follows the task contract's evidence standard, escalating to human review when automated checks cannot settle safety or correctness.
+Consider how this pipeline handles an inspection request versus a patch. After the status check of @sec-vol3-foundation-model-contract, a `read_file` proposal needs only the first two rows of @tbl-verification-layers before dispatch, because reading the file supplies an observation for the next turn rather than finishing the repair. When evaluating a proposed patch, by contrast, the pipeline checks patch syntax and target paths, applies the diff in an isolated scratch workspace, and runs the required unit and stress tests. Final acceptance follows the task contract's evidence standard, escalating to human review when automated checks cannot settle safety or correctness.
 
 Every layer in @tbl-verification-layers inspects tokens the model has already emitted. Even when a streaming monitor aborts a broken response early, the offending token has already been chosen, leaving open whether the first layer's structural rules can be enforced during generation itself.
 
@@ -824,7 +870,7 @@ $$\CallLatency = \CallPreparationTime + \RequestQueueTime + \PrefillTime + \Deco
 
 Each term in @eq-vol3-call-latency is an elapsed time in seconds, measured with timestamps rather than estimated backward from token counts. When network transfer or local preparation overlaps server execution, the spans track non-overlapping intervals so nothing is counted twice.
 
-The first generated token needs careful accounting so it is not charged to both prefill and decode. In a standard Transformer, the prefill pass reads the whole prompt and produces the logits from which the first output token is drawn. On the client side, the time from sending the request to receiving that first token is the **time to first token** (TTFT)\index{Time to first token!definition}, and the average spacing between later tokens is the **time per output token** (TPOT)\index{Time per output token!definition}. Serving systems track TTFT and TPOT as separate objectives because prefill and decode contend for the same accelerator compute and memory bandwidth; disaggregated serving systems go further and run prefill and decode on separate accelerator pools so neither stalls the other [@zhong2024distserve].
+The first generated token needs careful accounting so it is not charged to both prefill and decode. In a standard transformer, the prefill pass reads the whole prompt and produces the logits from which the first output token is drawn. On the client side, the time from sending the request to receiving that first token is the **time to first token** (TTFT)\index{Time to first token!definition}, and the average spacing between later tokens is the **time per output token** (TPOT)\index{Time per output token!definition}. Serving systems track TTFT and TPOT as separate objectives because prefill and decode contend for the same accelerator compute and memory bandwidth; disaggregated serving systems go further and run prefill and decode on separate accelerator pools so neither stalls the other [@zhong2024distserve].
 
 When client-measured TTFT includes sampling and delivering that initial token, the remaining decode interval covers only the next $\OutputLength-1$ tokens in a completion of length $\OutputLength$ (@fig-vol3-first-token-accounting). For a streamed reply, adding client-measured TTFT, the $\OutputLength-1$ inter-token intervals, and final deserialization gives the full call latency without double-counting the first token. Client-measured TTFT exceeds server prefill time because it also includes network transit, queueing, and first-token sampling and delivery, and because servers and networks often batch several streamed tokens into one network chunk, chunk arrival times on the client do not always match per-token step times on the accelerator.
 
@@ -863,15 +909,29 @@ Capping `max_output_tokens` bounds how many tokens the model can emit, not how f
 # │          earlier cell.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.core.units import BYTES_INT8, flop
-from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_flop_rate, fmt_flops, fmt_math, fmt_memory, fmt_multiple, fmt_percent, fmt_time
+from mlsysim.core.units import BITS_PER_BYTE, INT8_BITS, PRECISION_MAP, flop
+from mlsysim.fmt import (
+    check,
+    fmt_bandwidth,
+    fmt_count,
+    fmt_flop_rate,
+    fmt_flops,
+    fmt_int,
+    fmt_math,
+    fmt_memory,
+    fmt_multiple,
+    fmt_percent,
+    fmt_time,
+    fmt_word,
+)
 
 class CallPrice:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     floors = Scenarios.Llama3_70B_Int8DecodeH100  # 8-bit weights, FP8 peak, batch 1
+    peak_bytes = PRECISION_MAP[floors.peak_precision]
     model = floors.workload
     accel = floors.hardware
-    weight_bytes = BYTES_INT8
+    weight_bytes = PRECISION_MAP[floors.precision]
     resend = Scenarios.CodingAgentResend30Turns  # scenario token counts; horizon = harness step budget
     resend_2x = Scenarios.CodingAgentResend60Turns  # sensitivity: doubled horizon
     resend_3x = Scenarios.CodingAgentResend90Turns  # checkpoint horizon (answer left to the reader)
@@ -891,6 +951,11 @@ class CallPrice:
     fix_rate = diff_edit.stage_success["passes tests"]  # test-pass fraction conditional on applying
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    storage_bytes = weight_bytes.to("byte").magnitude
+    weight_bits = storage_bytes * BITS_PER_BYTE
+    peak_bits = peak_bytes.to("byte").magnitude * BITS_PER_BYTE
+    reply_hundreds = first_call.output_tokens / 100
+    prompt_thousands = first_call.prompt_tokens / 1_000
     floor = floors.result
     weights = floor.weight_bytes
     t_dec = floor.memory_time.to(second)
@@ -916,7 +981,7 @@ class CallPrice:
     speedup = (t_full / t_diff).to("").magnitude
     pass_diff = diff.acceptance
     ratio = floor.bound_ratio
-    ratio_closed = (accel.compute.precision_flops["fp8"] * weight_bytes / (2 * flop * accel.memory.bandwidth)).to("").magnitude
+    ratio_closed = (accel.compute.precision_flops[floors.peak_precision] * weight_bytes / (2 * flop * accel.memory.bandwidth)).to("").magnitude
     call1_out_share = call1.output_time_share  # output share of first-turn work
     call1_tok_share = call1.output_token_share  # output share of first-turn tokens
     full_out_share = full.output_time_share  # output share of whole-file work
@@ -927,6 +992,9 @@ class CallPrice:
     turns_3x = resend_3x.turns
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(weight_bits == INT8_BITS == 8 and storage_bytes == 1, "Call weights must occupy one eight-bit byte")
+    check(floors.peak_precision == "fp8" and peak_bits == 8, "The peak must use eight-bit FP8 arithmetic")
+    check(reply_hundreds == 2 and prompt_thousands == 8, "Prose: two hundred reply tokens and eight thousand prompt tokens")
     check(
         71e-6 < t_pre.to(second).magnitude < 72e-6 and 21.0e-3 < t_dec.to(second).magnitude < 21.2e-3,
         "Prose gives a prefill floor of about 71 microseconds per prompt token and a decode floor of about 21 ms per output token",
@@ -942,10 +1010,52 @@ class CallPrice:
     check(call1_out_share > 0.8 and call1_tok_share < 0.05, "Output dominates first-turn work but not its tokens")
     check(full_out_share > 0.95, "Whole-file work is almost all generation")
     check(growth_nocache > 3 and growth_cache < 2, "Reuse turns quadratic growth near-linear")
+    check(k_turn == 200, "Prose: example reply contains 200 tokens")
+    check(s0 == 8000, "Prose: example prompt contains 8000 tokens")
+    check(call1.prompt_tokens == s0, "Prose: first-call prefill uses the stated prompt length")
+    check(call1.output_tokens == k_turn, "Prose: first-call decode uses the stated reply length")
+    check(
+        (first_call.floors.result.compute_time, first_call.floors.result.memory_time) == (t_pre, t_dec),
+        "Prose: first_call uses the reference pair of token costs",
+    )
+    check(turns == 30, "Prose: curves end at turn thirty")
+    check(round(sent_nocache / 1000, 1) == 892.5, "Prose: re-sent endpoint rounds to 892.5 thousand")
+    check(round(sent_cache / 1000, 1) == 51.5, "Prose: fresh endpoint rounds to 51.5 thousand")
+    check(
+        (resend.floors.result.compute_time, resend.floors.result.memory_time) == (t_pre, t_dec),
+        "Prose: resend uses the reference pair of token costs",
+    )
+    check(turns_2x == 2 * turns, "Prose: sensitivity doubles the baseline horizon")
+    check(resend_2x.first_prompt == s0, "Prose: doubling holds first_prompt fixed")
+    check(resend_2x.appended == delta, "Prose: doubling holds appended fixed")
+    check(dec_total > pre_nocache, "Prose: trajectory decode exceeds prefill without reuse")
+    check(turns_3x == 3 * turns, "Prose: checkpoint triples the horizon")
+    check(deadline == 15 * second, "Prose: figure threshold is fifteen seconds")
+    check(round(t_full.to(second).magnitude, 1) == 39.6, "Prose: full_edit bar ends at 39.6 seconds")
+    check(round(t_diff.to(second).magnitude, 1) == 2.3, "Prose: diff_edit bar ends at 2.3 seconds")
+    check(full_edit.prompt_tokens == s0, "Prose: full_edit uses the stated baseline context")
+    check(diff_edit.prompt_tokens == s0, "Prose: diff_edit uses the stated baseline context")
+    check(
+        (full_edit.floors.result.compute_time, full_edit.floors.result.memory_time) == (t_pre, t_dec),
+        "Prose: full_edit uses the reference pair of token costs",
+    )
+    check(
+        (diff_edit.floors.result.compute_time, diff_edit.floors.result.memory_time) == (t_pre, t_dec),
+        "Prose: diff_edit uses the reference pair of token costs",
+    )
+    check(round(100 * syntax_ok) < 100, "Prose: only a subset applies at printed precision")
+    check(round(round(syntax_ok, 2) * round(fix_rate, 2), 2) == round(pass_diff, 2), "Prose: displayed stage rates reproduce the printed yield")
+    check(abs(pass_diff - syntax_ok * fix_rate) < 1e-12, "Prose: yield is the product of the two stated stages")
+    check(diff_edit.deadline == deadline, "Prose: local margin uses the same deadline")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    weight_bits_str = fmt_int(weight_bits)
+    peak_bits_str = fmt_int(peak_bits)
+    storage_math = fmt_math(rf"\ElementStorageSize = {fmt_int(storage_bytes)}")
+    reply_hundreds_word_str = fmt_word(reply_hundreds)
+    prompt_thousands_word_str = fmt_word(prompt_thousands)
     params_str = fmt_count(model.parameters, scale="B", precision=1)
-    peak_fp8_str = fmt_flop_rate(accel.compute.precision_flops["fp8"], unit=TFLOP / second, precision=0, commas=True)
+    peak_fp8_str = fmt_flop_rate(accel.compute.precision_flops[floors.peak_precision], unit=TFLOP / second, precision=0, commas=True)
     bandwidth_str = fmt_bandwidth(accel.memory.bandwidth, unit=TB / second, precision=2)
     weights_gb_str = fmt_memory(weights, unit=GB, precision=1)
     token_flops_str = fmt_flops(model.inference_flops, unit=GFLOP, precision=1)
@@ -995,9 +1105,9 @@ class CallPrice:
     growth_cache_mult_str = fmt_multiple(growth_cache, precision=1)
 ```
 
-Counting input and output tokens together hides why a two-hundred-token reply can take longer on the accelerator than an eight-thousand-token prompt. Input processing and output generation hit different hardware bottlenecks, so a baseline work model gives them separate per-token time floors. A dense Transformer with $\Parameters$ parameters executes approximately $2\Parameters$ floating-point operations for each token it processes, in prefill and decode alike. What differs is how often the weights must be read. Prefill reads each weight tensor from accelerator memory once per call and reuses it across all $\SequenceLength$ prompt positions, so a long prompt spreads one weight read over thousands of tokens of arithmetic, and each prompt token costs about $2\Parameters$ operations at the peak arithmetic rate $\PeakRate$. Single-stream decode produces one token per step, so it reads every weight once per generated token. Each output token therefore moves the full weight payload of $\Parameters\,\ElementStorageSize$ bytes (with $\ElementStorageSize$ bytes per parameter) across a memory interface of bandwidth $\Bandwidth$, and its arithmetic finishes long before those bytes arrive.
+Counting input and output tokens together hides why a `{python} CallPrice.reply_hundreds_word_str`-hundred-token reply can take longer on the accelerator than an `{python} CallPrice.prompt_thousands_word_str`-thousand-token prompt. Input processing and output generation hit different hardware bottlenecks, so a baseline work model gives them separate per-token time floors. A dense transformer with $\Parameters$ parameters executes approximately $2\Parameters$ floating-point operations for each token it processes, in prefill and decode alike. What differs is how often the weights must be read. Prefill reads each weight tensor from accelerator memory once per call and reuses it across all $\SequenceLength$ prompt positions, so a long prompt spreads one weight read over thousands of tokens of arithmetic, and each prompt token costs about $2\Parameters$ operations at the peak arithmetic rate $\PeakRate$. Single-stream decode produces one token per step, so it reads every weight once per generated token. Each output token therefore moves the full weight payload of $\Parameters\,\ElementStorageSize$ bytes (with $\ElementStorageSize$ bytes per parameter) across a memory interface of bandwidth $\Bandwidth$, and its arithmetic finishes long before those bytes arrive.
 
-These two regimes are the two limbs of the roofline model [@williams2009], which bounds attainable throughput by the lesser of the peak arithmetic rate and the memory bandwidth multiplied by the work done per byte moved. Prefill does much work per byte and sits under the arithmetic limb; low-batch decode does little and sits under the bandwidth limb, a split that empirical evaluations of Transformer inference confirm [@pope2023efficiently]. The two floors are
+These two regimes are the two limbs of the Roofline Model [@williams2009], which bounds attainable throughput by the lesser of the peak arithmetic rate and the memory bandwidth multiplied by the work done per byte moved. Prefill does much work per byte and sits under the arithmetic limb; low-batch decode does little and sits under the bandwidth limb, a split that empirical evaluations of transformer inference confirm [@pope2023efficiently]. The two floors are
 
 $$\PerTokenPrefillTime \approx \frac{2\Parameters}{\PeakRate}, \qquad \PerTokenDecodeTime \ge \frac{\Parameters\,\ElementStorageSize}{\Bandwidth}$$ {#eq-vol3-fm-token-floors}
 
@@ -1005,7 +1115,7 @@ The lowercase symbols are per-token floors. The analytical budget uses the allow
 
 $$\frac{\PerTokenDecodeTime}{\PerTokenPrefillTime} \approx \frac{\PeakRate \, \ElementStorageSize}{2 \, \Bandwidth}$$ {#eq-vol3-fm-floor-ratio}
 
-Consider a concrete reference deployment: a dense model with `{python} CallPrice.params_str` parameters stored in 8-bit precision ($\ElementStorageSize = 1$ byte) on a single accelerator with an 8-bit peak rate of `{python} CallPrice.peak_fp8_str` and a memory bandwidth of `{python} CallPrice.bandwidth_str`. Each token costs `{python} CallPrice.token_flops_str` of arithmetic, and dividing by the peak rate gives a prefill floor of `{python} CallPrice.t_pre_us_str` per prompt token. Each decode step reads `{python} CallPrice.weights_gb_str` of weights, and dividing by the bandwidth gives a decode floor of `{python} CallPrice.t_dec_ms_str` per generated token. Under @eq-vol3-fm-floor-ratio, decoding a single output token therefore takes the same hardware time as ingesting roughly `{python} CallPrice.ratio_str` prompt tokens. This asymmetry is the content of output-bound latency (principle \ref{pri-vol3-memory-bandwidth-decoding})\index{Principle!output-bound latency}, under which each plain, unbatched decode step incurs a full weight read in this model, so output volume can dominate call latency. The ratio reflects weight-dominated, unbatched decode against peak-throughput prefill, not a measured cloud service rate or a commercial billing tier. @Sec-vol3-appendix-inference-assumptions tabulates these reference model and accelerator inputs so a reader can substitute different hardware.
+Consider a concrete reference deployment: a dense model with `{python} CallPrice.params_str` parameters stored in `{python} CallPrice.weight_bits_str`-bit precision (`{python} CallPrice.storage_math` byte) on a single accelerator with an `{python} CallPrice.peak_bits_str`-bit peak rate of `{python} CallPrice.peak_fp8_str` and a memory bandwidth of `{python} CallPrice.bandwidth_str`. Each token costs `{python} CallPrice.token_flops_str` of arithmetic, and dividing by the peak rate gives a prefill floor of `{python} CallPrice.t_pre_us_str` per prompt token. Each decode step reads `{python} CallPrice.weights_gb_str` of weights, and dividing by the bandwidth gives a decode floor of `{python} CallPrice.t_dec_ms_str` per generated token. Under @eq-vol3-fm-floor-ratio, decoding a single output token therefore takes the same hardware time as ingesting roughly `{python} CallPrice.ratio_str` prompt tokens. This asymmetry is the content of output-bound latency (principle \ref{pri-vol3-memory-bandwidth-decoding})\index{Principle!output-bound latency}, under which each plain, unbatched decode step incurs a full weight read in this model, so output volume can dominate call latency. The ratio reflects weight-dominated, unbatched decode against peak-throughput prefill, not a measured cloud service rate or a commercial billing tier. @Sec-vol3-appendix-inference-assumptions tabulates these reference model and accelerator inputs so a reader can substitute different hardware.
 
 ::: {.column-margin .margin-pointer}
 ↪ Both execution floors and their operating boundaries are developed in @sec-vol3-appendix-inference-roofline.
@@ -1089,6 +1199,11 @@ class LatencyByArchetype:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(sup_prefill < 1 * second < sup_reply_t, "Prefill well under a second; full reply takes seconds")
     check(sup_prefill_cached < sup_prefill / 3, "Shared-prefix reuse removes most support prefill")
+    check(
+        (scenario.floors.result.compute_time, scenario.floors.result.memory_time)
+        == (Scenarios.Llama3_70B_Int8DecodeH100.result.compute_time, Scenarios.Llama3_70B_Int8DecodeH100.result.memory_time),
+        "Prose: support turn uses both reference token costs",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     sup_prompt_str = fmt_count(sup_prompt)
@@ -1103,11 +1218,11 @@ class LatencyByArchetype:
 
 ::: {#lhs-02-call-latency-by-archetype .callout-lighthouse title="Call latency for two lighthouses"}
 
-**Support agent**: A customer-operations turn submits an `{python} LatencyByArchetype.sup_prompt_str`-token prompt (consisting of policy documentation, customer account history, and recent dialogue) and streams a `{python} LatencyByArchetype.sup_reply_str`-token response to a human user in a live chat interface. At the chapter's reference hardware floors, prefill takes `{python} LatencyByArchetype.sup_prefill_str` and generating the full reply requires `{python} LatencyByArchetype.sup_reply_t_str`. However, token streaming displays the initial words immediately following queueing and prefill; the remaining tokens arrive at approximately `{python} LatencyByArchetype.stream_rate_str` tokens per second, faster than a person reads. Under these lengths and streaming rates, TTFT governs how soon the user can begin reading. When `{python} LatencyByArchetype.sup_shared_str` prompt tokens represent a common prefix of system instructions, organizational policies, and tool definitions shared across all concurrent sessions, prefix caching leaves only `{python} LatencyByArchetype.sup_fresh_str` tokens of fresh prefill, which takes just `{python} LatencyByArchetype.sup_prefill_cached_str`. In a loaded cluster, admission queueing becomes the dominant contributor to first-token latency.
+**Support agent**: A customer-operations turn submits an `{python} LatencyByArchetype.sup_prompt_str`-token prompt (consisting of policy documentation, customer account history, and recent dialogue) and streams a `{python} LatencyByArchetype.sup_reply_str`-token response to a human user in a live chat interface. At the chapter's reference hardware floors, prefill takes `{python} LatencyByArchetype.sup_prefill_str` and generating the full reply requires `{python} LatencyByArchetype.sup_reply_t_str`. However, token streaming displays the initial words immediately following queueing and prefill; the model generates the remaining tokens at approximately `{python} LatencyByArchetype.stream_rate_str` tokens per second, faster than a person reads. Under these lengths and streaming rates, TTFT governs how soon the user can begin reading. When `{python} LatencyByArchetype.sup_shared_str` prompt tokens represent a common prefix of system instructions, organizational policies, and tool definitions shared across all concurrent sessions, prefix caching leaves only `{python} LatencyByArchetype.sup_fresh_str` tokens of fresh prefill, which takes just `{python} LatencyByArchetype.sup_prefill_cached_str`. In a loaded cluster, admission queueing can become the dominant contributor to first-token latency.
 
 **Repair agent**: The initial repair turn commits `{python} CallPrice.call1_out_pct_str` of its estimated hardware work to generating a `{python} CallPrice.k_turn_str`-token response. The agent runtime can parse, validate, and execute the generated patch only after receiving the entire payload. Decode duration dominates this repair estimate, making the compactness of the requested code representation its primary optimization lever.
 
-**Systems insight**: The illustrated support turn prioritizes TTFT because the user can read while the remaining tokens arrive, whereas output volume dominates the illustrated repair call, whose consumer waits for a complete patch. Shortening the support reply does not directly remove queueing or prefill from first-token latency. Caching the repair prompt reduces its input work and input cost, but that saving contributes little to this output-dominated estimate. Different prompt lengths, streaming rates, or serving load can change the binding term; measured phase durations and queueing determine which intervention improves the latency the consumer waits on.
+**Systems insight**: The illustrated support turn prioritizes TTFT because the user can read while the remaining tokens arrive, whereas output volume dominates the illustrated repair call, whose consumer waits for a complete patch. Shortening the support reply does not directly remove queueing or prefill from first-token latency. Caching the repair prompt reduces its input work and input cost, but that saving contributes little to this output-dominated estimate. Different prompt lengths, streaming rates, or serving load can change the limiting term; measured phase durations and queueing determine which intervention improves the latency the consumer waits on.
 
 :::
 
@@ -1123,7 +1238,7 @@ Billed dollars form a third account, separate from latency and hardware work. Pr
 
 A call's token count and its elapsed execution time quantify distinct facets of the overall system budget.
 
-- [ ] **Measurement boundary**: If the time to first token already accounts for sampling and delivering the initial token, how many subsequent token-generation intervals remain in a completed completion of length $\OutputLength$?
+- [ ] **Measurement boundary**: If the time to first token already accounts for sampling and delivering the initial token, how many subsequent token-generation intervals remain in a completed response of length $\OutputLength$?
 - [ ] **Horizon estimate**: If an agent trajectory triples to `{python} CallPrice.turns_3x_str` turns under fixed $\BasePromptLength$ and $\TurnAppendLength$, estimate the growth factor for uncached re-sent input vs. fresh prefill under prefix caching. Which term dictates whether scaling to longer trajectories remains computationally viable?
 - [ ] **Reuse assumptions**: How does the analytical work estimate change if the inference server evicts the cached prefix from accelerator memory during a blocking tool execution?
 - [ ] **Cost denominator**: Why does an overwhelming majority of input tokens fail to produce an equivalent majority of financial cost when providers bill cached input and generated output at starkly different rates?
@@ -1137,7 +1252,7 @@ Breaking down a call's cost shows two main sources of waste: generating unchange
 
 When the repair agent proposes a fix to the connection-pool locking logic in `src/pool.py`, its output payload does not need to repeat the entire source file. The model could emit a fully rewritten file, or it could target a specific code block and emit only the replacement text. Emitting a localized edit consumes far fewer generation tokens by omitting unchanged code, but it creates an operational dependency: the execution runtime must locate the exact target coordinates in the target file. The interface therefore determines both the computational cost of generating a candidate and the operational preconditions required for the runtime to apply it.
 
-High schema parse rates alone cannot validate an interface design. A whole-file replacement might parse into valid JSON yet arrive long after the service deadline because the model spent tens of seconds generating unchanged lines. Conversely, a compact diff might arrive in about `{python} CallPrice.t_diff_str` yet fail to match its target anchors against current repository state. Neither outcome delivers an accepted repair. A rigorous empirical comparison must track the model call's completion status, account for all compute resources consumed across retries, and validate the resulting artifact against uniform acceptance criteria.
+High schema parse rates alone cannot validate an interface design. A whole-file replacement might parse into valid JSON yet arrive long after the service deadline because the model spent tens of seconds generating unchanged lines. Conversely, a compact diff might require about `{python} CallPrice.t_diff_str` of inference time yet fail to match its target anchors against current repository state. Neither outcome delivers an accepted repair. A rigorous empirical comparison must track the model call's completion status, account for all compute resources consumed across retries, and validate the resulting artifact against uniform acceptance criteria.
 
 ### Three choices in an output interface {#sec-vol3-foundation-model-interface-design-dimensions}
 
@@ -1172,7 +1287,7 @@ The final row of @tbl-vol3-interface-evaluation closes the accounting loop acros
 
 ### Choosing an edit format under a deadline {#sec-vol3-foundation-model-deadline-representation-choice}
 
-When a repair call must finish inside a fifteen-second deadline, asking the model to rewrite an entire source file exceeds the entire deadline copying unchanged lines before a single test can run. The per-token floors of @sec-vol3-foundation-model-per-call-work-estimate put a concrete price on that unchanged text, and that price falls on edit granularity rather than on the outer wrapper format.
+In the repair example below, rewriting the entire source file, including unchanged lines, exceeds the `{python} CallPrice.deadline_str` deadline before a single test can run. The per-token floors of @sec-vol3-foundation-model-per-call-work-estimate put a concrete price on that unchanged text, and that price falls on edit granularity rather than on the outer wrapper format.
 
 ::: {.column-margin}
 ![](images/svg/representation_deadline_margin.svg){width="100%" fig-alt="Two horizontal bars against a dashed red 15 s deadline line with a pale red zone beyond it. Whole file: a thin light-blue prompt segment and a long dark-blue output segment totaling 39.6 s. Local edit: short segments totaling 2.3 s, with a leader labeling its light segment as prompt."}
@@ -1237,13 +1352,13 @@ A status of `COMPLETED` says only that the serving engine finished generating to
 ::: {.fallacy-pitfall}
 **Fallacy**: *Valid JSON means a safe and correct tool call.*
 
-A JSON object passes schema validation whenever its fields match the declared types, whether the payload is safe, authorized, or sensible. A tool call with a string `path` passes schema checks whether that path names the intended file, a stale file, or a sensitive directory outside the workspace. As @tbl-verification-layers shows, schema validation checks structure, while permission gates and task checks govern safety and correctness. The same gap holds for behavioral checks: a test runner with a false-accept rate of `{python} CandidateCheckerPosterior.false_accept_str` on defective patches still leaves `{python} CandidateCheckerPosterior.posterior_pct_str` of its passing candidates defective under the assumed rates. Even under grammar-constrained decoding, a call cut off at the token limit remains an unfinished fragment even though every token emitted before truncation was legal.
+A JSON object passes schema validation whenever its fields match the declared types, whether the payload is safe, authorized, or sensible. A tool call with a string `path` passes schema checks whether that path names the intended file, a stale file, or a sensitive directory outside the workspace. As @tbl-verification-layers shows, schema validation checks structure, while permission and task checks govern safety and correctness. The same gap holds for behavioral checks: a test runner with a false-acceptance rate of `{python} CandidateCheckerPosterior.false_accept_str` on defective patches still leaves `{python} CandidateCheckerPosterior.posterior_pct_str` of its passing candidates defective under the assumed rates. Even under grammar-constrained decoding, a call cut off at the token limit remains an unfinished fragment even though every token emitted before truncation was legal.
 :::
 
 ::: {.fallacy-pitfall}
 **Pitfall**: *Collapsing every unsuccessful outcome into the same retry.*
 
-Retrying a failed call with the exact same request repeats the cause of the failure when the fault is not transient. If a whole-file request misses a `{python} CallPrice.deadline_str` deadline, resending the identical prompt spends another `{python} CallPrice.t_full_str` of estimated work only to time out again, while the first call may still be running and billed on the server, since a local timeout leaves the remote outcome unknown. A blind retry leaves `max_output_tokens` and the safety policy unchanged. A different completion may fit, but the call can truncate again or draw another refusal. Instead of treating every failure like a dropped packet, the runtime should route on the normalized status: bounded backoff for transient service faults, a larger output allowance or more compact output format for truncation, and a fresh file read when an edit anchor fails to match. @Sec-vol3-failure-recovery-recovery-actions develops which recovery action fits each failure class.
+Retrying a failed call with the exact same request repeats the cause of the failure when the fault is not transient. If a whole-file request misses a `{python} CallPrice.deadline_str` deadline, a retry that generates the same response would need another `{python} CallPrice.t_full_str` to finish and would time out again. The first call may still be running and billed on the server, since a local timeout leaves the remote outcome unknown. A blind retry leaves `max_output_tokens` and the safety policy unchanged. A different completion may fit, but the call can truncate again or draw another refusal. Instead of treating every failure like a dropped packet, the runtime should route on the normalized status: bounded backoff for transient service faults, a larger output allowance or more compact output format for truncation, and a fresh file read when an edit anchor fails to match. @Sec-vol3-failure-recovery-recovery-actions develops which recovery action fits each failure class.
 :::
 
 ::: {.column-margin .margin-pointer}
@@ -1253,7 +1368,7 @@ Retrying a failed call with the exact same request repeats the cause of the fail
 ::: {.fallacy-pitfall}
 **Fallacy**: *Greedy decoding makes a served call reproducible.*
 
-Greedy selection fixes the token choice for a given logit vector, but the serving infrastructure computes that vector, and two distinct causes can change it. The first operates even on a healthy serving path, where batch-dependent floating-point reduction order shifts closely contested logits in their least significant bits, enough to flip an argmax and redirect every later token. The second is a change to the serving path itself. In war story \ref{ws-02-anthropic-serving-bugs-2025}, misrouting and a miscompiled top-$\TopTokenSampleCount$ operation changed model outputs for identical requests, affecting `{python} ServingPostmortem.worst_hour_pct_str` of one model's requests at peak impact, so an identical prompt succeeded on one attempt and failed on the next. Pinning the temperature addresses neither cause. Systems engineers should record the model revision and serving configuration with every invocation, and replay recorded responses whenever the goal is to reproduce downstream runtime behavior deterministically.
+Greedy selection fixes the token choice for a given logit vector, but the serving infrastructure computes that vector, and two distinct causes can change it. The first operates even on a healthy serving path, where batch-dependent floating-point reduction order shifts closely contested logits in their least significant bits, enough to flip an argmax and redirect every later token. The second is a change to the serving path itself. In war story \ref{ws-02-anthropic-serving-bugs-2025}, misrouting and a miscompiled top-$\TopTokenSampleCount$ operation changed model outputs for identical requests, so an identical prompt could succeed on one attempt and fail on the next. At peak impact, misrouting alone affected `{python} ServingPostmortem.worst_hour_pct_str` of one model's requests. Pinning the temperature addresses neither cause. Systems engineers should record the model revision and serving configuration with every invocation, and replay recorded responses whenever the goal is to reproduce downstream runtime behavior deterministically.
 :::
 
 Each of these traps blurs two separate runtime records: token usage measures spend, completion status tracks whether generation finished, schema validation checks form, and acceptance tests check the result. Keeping those records separate lets higher-level loops compose single model calls without mistaking a clean response envelope for a working repair.
@@ -1291,11 +1406,11 @@ The same records price the call. Usage counts price each call within $\AttemptCo
 
 :::
 
-Output-bound latency (principle \ref{pri-vol3-memory-bandwidth-decoding}) and the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) each become a design rule at the scale of one call. When the consumer waits for the whole payload and decoding dominates latency, the output representation is the first lever on a missed deadline, and the evidence in the prompt is the last thing to cut. The share of defective candidates among those that pass depends on the initial defect rate and on how often the gate passes defective and valid candidates, not on how many times the same check ran, so each gate is chosen for the property it establishes, and the task contract sets the residual the system can tolerate.
+Output-bound latency (principle \ref{pri-vol3-memory-bandwidth-decoding}) and the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) each become a design rule at the scale of one call. When the consumer waits for the whole payload and decoding dominates latency, the output representation is the first lever on a missed deadline, and the evidence in the prompt is the last thing to cut. The share of defective candidates among those that pass depends on the initial defect rate and on how often the checker passes defective and valid candidates, not on how many times the same check ran, so each check is chosen for the property it establishes, and the task contract sets the residual the system can tolerate.
 
 ## Historical Perspective and Further Reading {#sec-vol3-foundation-model-history}
 
-The foundation model call joins two intellectual lineages that developed independently for decades. The first is statistical language modeling. @shannon1948 framed natural language as a discrete stochastic process, treating English as a sequence of symbols drawn from conditional probability distributions and generating text from successively longer context windows. @bengio2003neural replaced high-dimensional count tables with a continuous neural function over distributed word representations, while keeping the autoregressive next-token factorization that count-based models already used and modern architectures retain. The Transformer made that formulation parallelizable across token positions during training [@vaswani2017]. In production serving, that same architectural choice creates an operational split: an initial prompt prefill phase often limited by arithmetic throughput, followed by a small-batch autoregressive generation loop often limited by memory bandwidth [@pope2023efficiently]. Subword tokenization algorithms borrowed from data compression solved the out-of-vocabulary dilemma [@gage1994bpe; @sennrich2016subword], and scaling laws subsequently produced models capable of task execution directly from natural language prompts [@brown2020language]. @bommasani2021opportunities formalized the concept of foundation models while warning of their central systems risk: when hundreds of applications build on a single upstream base model, any flaw, bias, or failure mode in that model propagates throughout the entire software stack.
+The foundation model call joins two intellectual lineages that developed independently for decades. The first is statistical language modeling. @shannon1948 framed natural language as a discrete stochastic process, treating English as a sequence of symbols drawn from conditional probability distributions and generating text from successively longer context windows. @bengio2003neural replaced high-dimensional count tables with a continuous neural function over distributed word representations, while keeping the autoregressive next-token factorization that count-based models already used and modern architectures retain. The transformer made that formulation parallelizable across token positions during training [@vaswani2017]. In production serving, that same architectural choice creates an operational split: an initial prompt prefill phase often limited by arithmetic throughput, followed by a small-batch autoregressive generation loop often limited by memory bandwidth [@pope2023efficiently]. Subword tokenization algorithms borrowed from data compression solved the out-of-vocabulary dilemma [@gage1994bpe; @sennrich2016subword], and scaling laws subsequently produced models capable of task execution directly from natural language prompts [@brown2020language]. @bommasani2021opportunities formalized the concept of foundation models while warning of their central systems risk: when hundreds of applications build on a single upstream base model, any flaw, bias, or failure mode in that model propagates throughout the entire software stack.
 
 Decoding strategies evolved alongside model scale to mitigate systematic failure modes in generation. Early inference relied on greedy search or beam search to maximize likelihood, but these objectives frequently trapped models in bland, repetitive loops. Truncated sampling addressed this degeneration by restricting candidates to the head of the output distribution, first through a fixed token count in top-$\TopTokenSampleCount$ sampling [@fan2018hierarchical] and subsequently through top-$\NucleusProbabilityMass$ (nucleus) sampling, which adapts the truncation boundary dynamically to the distribution's cumulative probability mass [@holtzman2020curious]. Speculative decoding reduced the number of sequential target-model passes per generated token by using a lightweight draft model to generate token candidates that the larger target model verifies in parallel [@leviathan2023fast; @chen2023accelerating]. At the infrastructure level, serving engines moved beyond rigid static batching: Orca introduced iteration-level scheduling to interleave prefill and decode phases dynamically [@yu2022orca], while SGLang demonstrated how prefix caching across requests amortizes repetitive prompt computations [@zheng2024sglang]. Together, these runtime innovations transformed the per-token computational costs analyzed in this chapter into shared, schedulable execution pipelines.
 
@@ -1308,7 +1423,7 @@ The following six papers provide essential reading on the conceptual and systems
 - @birrell1984rpc introduces the mechanics of remote procedure calls and catalogs their failure semantics. It remains the classic reference for why invocation contracts across process boundaries must handle network partitions, cancellations, and undecidable execution states.
 - @saltzer1984endtoend presents the end-to-end argument in system design, articulating why lower architectural layers cannot reliably guarantee higher-level application correctness. It underpins why an agent runtime cannot treat external service status codes (such as `COMPLETED`) as substitutes for independent outcome validation.
 - @holtzman2020curious analyzes the degeneration of likelihood-maximizing decoding in open-ended text generation and introduces nucleus (top-$\NucleusProbabilityMass$) sampling. It demonstrates that decoding algorithms represent deliberate engineering trade-offs that govern output entropy, coherence, and candidate diversity.
-- @pope2023efficiently develops an analytical roofline model of Transformer serving that separates compute-bound prompt prefill from memory-bandwidth-bound autoregressive decoding. It establishes the quantitative foundation for per-token latency floors, KV cache memory footprints, and batching trade-offs.
+- @pope2023efficiently develops an analytical roofline model of transformer serving that separates compute-bound prompt prefill from memory-bandwidth-bound autoregressive decoding. It establishes the quantitative foundation for per-token latency floors, KV cache memory footprints, and batching trade-offs.
 - @willard2023outlines introduces efficient constrained decoding by compiling regular expressions into finite-state machines indexed over the model's token vocabulary and combining incremental pushdown parsing with vocabulary-indexed lexical masks for context-free grammars. It demonstrates how to enforce strict structural schemas at runtime with minimal per-token computational overhead.
 - @bommasani2021opportunities surveys the technical capabilities and architectural risks of foundation models. Its analysis of model homogenization clarifies why centralized upstream dependencies require strict isolation boundaries, independent validation, and runtime guardrails across downstream applications.
 
@@ -1316,7 +1431,38 @@ The following six papers provide essential reading on the conceptual and systems
 
 All quantities in these exercises are hypothetical problem givens, chosen to be round, and describe no particular model, accelerator, or service. Where a problem uses the per-token work floors of @eq-vol3-fm-token-floors, take them as floors in the chapter's sense, which exclude queueing, transfer, attention-dependent work, and serving overhead.
 
-**1. Admitting a request with a long observation (Basic).** A repair call runs against an interface with a combined context window $\ContextWindow = 32{,}768$ tokens, and the runtime reserves $\OutputLimit = 4{,}096$ tokens of output headroom. System instructions and tool definitions serialize to 3,200 tokens and the retained conversation to 18,000. The newest tool observation, a test log, was estimated at 9,500 tokens by dividing its 38,000 characters by four.
+```{python}
+#| echo: false
+#| label: calc-vol3-log-token-estimate
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LOG TOKEN ESTIMATE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-foundation-model-exercises
+# │ Goal: Estimate the size of a test log.
+# │ Show: Character count, characters per token and estimated tokens.
+# │ How: Divide log length by the assumed characters per token.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_word
+
+class LogEstimate:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    characters = 38_000  # scenario assumption: test log length
+    chars_per_token = 4  # scenario assumption: average characters per token
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    tokens = characters / chars_per_token
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(characters == 38_000 and chars_per_token == 4, "Prose: 38,000 characters at four per token")
+    check(tokens == 9_500, "Prose: the log estimate is 9,500 tokens")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    characters_str = fmt_int(characters)
+    ratio_word_str = fmt_word(chars_per_token)
+    tokens_str = fmt_int(tokens)
+```
+
+**1. Admitting a request with a long observation (Basic).** A repair call runs against an interface with a combined context window $\ContextWindow = 32{,}768$ tokens, and the runtime reserves $\OutputLimit = 4{,}096$ tokens of output headroom. System instructions and tool definitions serialize to 3,200 tokens and the retained conversation to 18,000. The newest tool observation, a test log, was estimated at `{python} LogEstimate.tokens_str` tokens by dividing its `{python} LogEstimate.characters_str` characters by `{python} LogEstimate.ratio_word_str`.
 
 (a) Compute $\SequenceLength$, the input ceiling, and whether the request is admitted. If not, find the largest observation that fits with the reservation unchanged.
 (b) A teammate proposes halving $\OutputLimit$ instead of shortening the log. Does the request then fit? Past proposals in this workload have run to 3,000 output tokens; state what the smaller reservation risks and which status the runtime would then record.
@@ -1352,11 +1498,45 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 (b) Compute the daily decode time the service spends on failed attempts under post-hoc validation and under streaming validation with an honored cancel. How does the second figure change if the service ignores cancellation, and which of the runtime's guarantees survive?
 (c) Find the per-token mask overhead at which grammar-constrained decoding ties streaming validation on expected latency. Then argue which design to ship, naming one property none of the three establishes.
 
-**7. The same method, a different binding term (Intermediate; second lighthouse).** The research agent answers one question with 8 parallel workers. Each worker makes $\TurnHorizon = 12$ calls, starts from $\BasePromptLength = 6{,}000$ tokens, and on every turn appends a 5,000-token retrieved page plus its own 100-token output, so $\TurnAppendLength = 5{,}100$. Use the floors and prices of problems 2 and 4, and ignore prefix reuse throughout.
+```{python}
+#| echo: false
+#| label: calc-vol3-research-turn-tokens
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RESEARCH TURN TOKENS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-foundation-model-exercises
+# │ Goal: Compute the growth of a research worker’s prompt.
+# │ Show: Page, reply and appended token counts and the shorter reply.
+# │ How: Add page and reply lengths, then halve the original reply.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class ResearchTurn:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    page = 5_000  # scenario assumption: retrieved page length in tokens
+    reply = 100  # scenario assumption: worker output in tokens
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    appended = page + reply
+    short_reply = reply / 2
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(page == 5_000 and reply == 100, "Prose: a 5,000-token page and a 100-token reply")
+    check(appended == 5_100, "Prose: each turn adds 5,100 tokens")
+    check(short_reply == 50, "Prose: halving the reply leaves 50 tokens")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    page_str = fmt_int(page)
+    reply_str = fmt_int(reply)
+    append_math = fmt_math(rf"\TurnAppendLength = {fmt_int(appended).replace(',', '{,}')}")
+    short_reply_str = fmt_int(short_reply)
+```
+
+**7. The same method, a different limiting term (Intermediate; second lighthouse).** The research agent answers one question with 8 parallel workers. Each worker makes $\TurnHorizon = 12$ calls, starts from $\BasePromptLength = 6{,}000$ tokens, and on every turn appends a `{python} ResearchTurn.page_str`-token retrieved page plus its own `{python} ResearchTurn.reply_str`-token output, so `{python} ResearchTurn.append_math`. Use the floors and prices of problems 2 and 4, and ignore prefix reuse throughout.
 
 (a) Compute the prompt tokens supplied per worker and across the question, the output tokens across the question, and input's share of the uncached dollars.
-(b) For a worker's final call, compute the prefill and decode times at the floors. Which term of @eq-vol3-call-latency binds, and how does that compare with the repair agent's first turn in this chapter?
-(c) One proposal copies the repair agent's lever and halves every output to 50 tokens. Another keeps each retrieved page in full only for the call that reads it and replaces it afterward with a 400-token note. Compute the dollars each saves per question and choose one. What constraint of this lighthouse does neither calculation address?
+(b) For a worker's final call, compute the prefill and decode times at the floors. Which term of @eq-vol3-call-latency dominates, and how does that compare with the repair agent's first turn in this chapter?
+(c) One proposal copies the repair agent's lever and halves every output to `{python} ResearchTurn.short_reply_str` tokens. Another keeps each retrieved page in full only for the call that reads it and replaces it afterward with a 400-token note. Compute the dollars each saves per question and choose one. What constraint of this lighthouse does neither calculation address?
 
 **8. Choosing a representation when the deadline moves (Advanced).** A repair call starts from 9,000 context tokens, with the floors of problem 2 and the prices of problem 4. A whole-file response adds 300 instruction tokens and generates 1,200 output tokens; 98 percent apply to the expected version, and 60 percent of those pass the repair checks. A localized edit adds 100 instruction tokens and generates 120; 85 percent identify an applicable target, and 55 percent of those pass. Every attempt, whatever its outcome, also incurs a \$0.05 check charge.
 
@@ -1368,7 +1548,7 @@ All quantities in these exercises are hypothetical problem givens, chosen to be 
 
 (a) Compute the expected wrong changes and loss per month for a runtime that dispatches anything that parses, and for one that applies the quarantining rule of @sec-vol3-foundation-model-contract.
 (b) For a truncated call, a blind retry at the same allowance truncates again with probability 0.9; a retry at a doubled allowance truncates with probability 0.1. Treating retries as independent and charging each attempt its full allowance as an upper bound, compute the expected attempts and decode time until a completed candidate under each policy.
-(c) A colleague proposes a "repair parser" that closes truncated fragments so they can proceed without a retry. Critique the proposal using this lighthouse's binding constraint, and redesign the runtime's handling of `TRUNCATED` for this agent, stating what evidence a completed command still needs before it may execute.
+(c) A colleague proposes a "repair parser" that closes truncated fragments so they can proceed without a retry. Critique the proposal using this lighthouse's limiting constraint, and redesign the runtime's handling of `TRUNCATED` for this agent, stating what evidence a completed command still needs before it may execute.
 
 ::: {.callout-chapter-connection title="From one candidate to deliberate computation"}
 

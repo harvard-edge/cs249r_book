@@ -323,11 +323,11 @@ The retrieval contract establishes the operational bounds, provenance requiremen
 
 ## Agentic Retrieval {#sec-vol3-long-term-memory-agentic-retrieval}
 
-Predicting every file the repair agent will need before invoking the model either stuffs the prompt with irrelevant code or misses a helper dependency that becomes visible only after reading the first stack frame. Forcing the model to search interactively for files the task already named, however, wastes an entire inference turn on a predictable lookup. Two retrieval architectures divide this work differently. In a pre-staged architecture, the runtime predicts which artifacts will be necessary (such as `src/pool.py`, `tests/test_pool.py`, and a stack trace from a prior run) and injects them directly into the prompt before model execution begins. In an agentic architecture, the runtime equips the model with bounded text search, file reading, and symbol-navigation tools, allowing the agent to locate notification logic, inspect the test harness, and follow cross-file references as intermediate discoveries dictate. Both architectures operate over the same underlying storage systems and share identical security boundaries.
+Predicting every file the repair agent will need before invoking the model either stuffs the prompt with irrelevant code or misses a helper dependency that becomes visible only after reading the first stack frame. Forcing the model to search interactively for files the task already named, however, wastes an entire inference turn on a predictable lookup. Two retrieval architectures divide this work differently. In a pre-staged architecture, the runtime predicts which artifacts will be necessary (such as candidate source modules, accompanying test files, and a stack trace from a prior run) and injects them directly into the prompt before model execution begins. In an agentic architecture, the runtime equips the model with bounded text search, file reading, and symbol-navigation tools, allowing the agent to locate notification logic, inspect the test harness, and follow cross-file references as intermediate discoveries dictate. Both architectures operate over the same underlying storage systems and share identical security boundaries.
 
 Pre-staging implements standard **retrieval-augmented generation**\index{Retrieval-augmented generation!definition} (RAG), where the host system selects external documents and packages them alongside the prompt before inference begins [@lewis2020retrieval]. By contrast, **agentic retrieval**\index{Agentic retrieval!definition} delegates query formulation to the model during the execution loop, interleaving environment observations with subsequent reasoning and action steps [@yao2023react]. Autonomous systems designed for repository-scale software engineering [@jimenez2024swebench] rely on this interactive loop, because search and navigation commands shaped for code inspection prove far more adaptable than a single, static set of top-$\RetrievalCutoffCount$ retrieved passages staged up front [@yang2024sweagent]. Rather than mutually exclusive alternatives, these two patterns represent complementary policies operating over the same underlying data stores.
 
-That trade-off sets the operating envelope of each policy. When the required files are known from the task description or project layout, pre-staging them into the initial prompt avoids spending a full model turn on discovery. When a failing assertion in `tests/test_pool.py` names an internal helper whose definition resides in another module, model-directed search lets that intermediate observation shape the next query instead of guessing the transitive dependency graph up front. Interactive exploration, however, introduces its own failure modes: an agent can chase unpromising leads, issue redundant searches across familiar directories, or stop probing before gathering enough evidence to verify a fix.
+That trade-off sets the operating envelope of each policy. When the task description already names the required files, a direct read stages them immediately; when likely files are predictable from project layout without being named, pre-staging them into the initial prompt avoids spending a full model turn on discovery. When a failing assertion in `tests/test_pool.py` names an internal helper whose definition resides in another module, model-directed search lets that intermediate observation shape the next query instead of guessing the transitive dependency graph up front. Interactive exploration, however, introduces its own failure modes: an agent can chase unpromising leads, issue redundant searches across familiar directories, or stop probing before gathering enough evidence to verify a fix.
 
 When an agent probes its environment, the runtime can optimize query execution through parallelism. A single model turn can emit several independent tool calls that the runtime batches or executes concurrently across threads. Only queries that strictly depend on earlier observations must block for sequential resolution. @Tbl-vol3-long-term-memory-staged-vs-agentic summarizes the core trade-offs between runtime pre-staging and model-directed probing.
 
@@ -453,7 +453,7 @@ To compare those policies quantitatively on the repair agent, suppose each model
 
 - **Named target** (`src/pool.py` and `tests/test_pool.py`, 2 records): Direct read finishes in 1 round (`{python} QueryFormulationPolicies.named_direct_time_str`) with `{python} QueryFormulationPolicies.named_direct_tokens_str` staged tokens. Pre-staging captures both with probability 0.9 and needs 1 fallback probe on a miss, averaging `{python} QueryFormulationPolicies.named_pre_time_str` and `{python} QueryFormulationPolicies.named_pre_tokens_str` staged tokens (more than triple the context for slightly worse latency). Directed probing needs 2 rounds (`{python} QueryFormulationPolicies.named_probe_time_str`) and `{python} QueryFormulationPolicies.named_probe_tokens_str` tokens. Direct read dominates on both axes.
 - **Predictable unnamed set** (3 unnamed test and helper files for the pool module): Pre-staging captures all three with probability 0.85 and needs 1 fallback probe on a miss, averaging `{python} QueryFormulationPolicies.pred_pre_time_str` and `{python} QueryFormulationPolicies.pred_pre_tokens_str` expected tokens (`{python} QueryFormulationPolicies.pred_pre_worst_tokens_str` worst case). Directed probing needs 2 probe rounds plus the answer round, taking `{python} QueryFormulationPolicies.pred_probe_time_str` and `{python} QueryFormulationPolicies.pred_probe_tokens_str` tokens. Pre-staging cuts latency by more than half at the price of `{python} QueryFormulationPolicies.pred_extra_tokens_str` extra expected tokens.
-- **Three-hop dependent chain** (named `tests/test_pool.py` leading through three further files revealed one hop at a time): Pre-staging includes `tests/test_pool.py` but captures the full chain with probability `{python} QueryFormulationPolicies.chain_hit_prob_str`, needing 3 fallback probes on a miss; it averages `{python} QueryFormulationPolicies.chain_pre_time_str` and `{python} QueryFormulationPolicies.chain_pre_tokens_str` expected tokens (`{python} QueryFormulationPolicies.chain_pre_worst_tokens_str` worst case), spending most of its context budget on irrelevant upfront files. Pure directed probing needs 4 probe rounds plus the answer round, taking `{python} QueryFormulationPolicies.chain_probe_time_str` and `{python} QueryFormulationPolicies.chain_probe_tokens_str` tokens. A hybrid that directly reads `tests/test_pool.py` (`{python} QueryFormulationPolicies.record_tokens_str` tokens) and probes the remaining three hops takes 4 rounds (`{python} QueryFormulationPolicies.chain_hybrid_time_str`) and `{python} QueryFormulationPolicies.chain_hybrid_tokens_str` tokens. Neither the hybrid nor pre-staging dominates the other on both axes: the hybrid cuts `{python} QueryFormulationPolicies.chain_token_saving_str` expected tokens from pre-staging while running `{python} QueryFormulationPolicies.chain_latency_diff_str` slower in expectation, and it beats pure probing on both axes by saving one full model round.
+- **Three-hop dependent chain** (named `tests/test_pool.py` leading through three further files revealed one hop at a time): Pre-staging includes `tests/test_pool.py` but captures the full chain with probability `{python} QueryFormulationPolicies.chain_hit_prob_str`, needing 3 fallback probes on a miss; it averages `{python} QueryFormulationPolicies.chain_pre_time_str` and `{python} QueryFormulationPolicies.chain_pre_tokens_str` expected tokens (`{python} QueryFormulationPolicies.chain_pre_worst_tokens_str` worst case), spending most of its expected tokens on upfront files. Pure directed probing needs 4 probe rounds plus the answer round, taking `{python} QueryFormulationPolicies.chain_probe_time_str` and `{python} QueryFormulationPolicies.chain_probe_tokens_str` tokens. A hybrid that directly reads `tests/test_pool.py` (`{python} QueryFormulationPolicies.record_tokens_str` tokens) and probes the remaining three hops takes 4 rounds (`{python} QueryFormulationPolicies.chain_hybrid_time_str`) and `{python} QueryFormulationPolicies.chain_hybrid_tokens_str` tokens. Neither the hybrid nor pre-staging dominates the other on both axes: the hybrid cuts `{python} QueryFormulationPolicies.chain_token_saving_str` expected tokens from pre-staging while running `{python} QueryFormulationPolicies.chain_latency_diff_str` slower in expectation, and it beats pure probing on both axes by saving one full model round.
 
 ::: {#chk-06-query-formulation .callout-checkpoint title="Choosing a query formulation policy"}
 
@@ -465,7 +465,7 @@ To compare those policies quantitatively on the repair agent, suppose each model
 
 Whichever component formulates the query, an engineer should benchmark against a live-source baseline before introducing an auxiliary index such as an inverted text index or a vector store. Bounded substring searches and direct file reads inspect the target workspace directly on disk, introducing no external index that can lag behind ongoing edits. When a problem description already specifies exact filenames or literal error strings, these live-source primitives often supply all the retrieval capability the agent requires. Direct filesystem access, however, presents two systems trade-offs. Live reads observe whichever version of a file exists at the exact moment of execution, so if concurrent processes modify the workspace, separate reads executed across successive turns can straddle modifications and observe inconsistent snapshots. Raw literal searches also locate character matches without semantic or syntactic awareness, failing to distinguish an active symbol definition from an obsolete comment or an unrelated log message.
 
-An auxiliary index therefore justifies its memory footprint, construction time, and synchronization overhead only when it measurably amortizes repetitive scanning costs across long trajectories, resolves vocabulary mismatches through semantic embeddings, or accelerates traversal over structural relationships such as call graphs derived from abstract syntax trees (ASTs). An evaluation must charge the cost of building and refreshing the index directly against those query-time savings, a calculation the chapter completes once lexical, dense, and graph indexes are in hand (napkin math \ref{nbk-06-storage-amplification}). Each index family answers a different kind of information need, beginning with exact lookup, lexical ranking, and program structure.
+An auxiliary index therefore justifies its memory footprint, construction time, and synchronization overhead only when it measurably amortizes repetitive scanning costs across long trajectories, resolves vocabulary mismatches through semantic embeddings, or accelerates traversal over structural relationships such as call graphs derived from abstract syntax trees (ASTs). An evaluation must charge the cost of building and refreshing the index directly against those query-time savings, and a later comparison of two index designs prices the storage and refresh side (napkin math \ref{nbk-06-storage-amplification}). Each index family answers a different kind of information need, beginning with exact lookup, lexical ranking, and program structure.
 
 ## Lexical and Structural Retrieval {#sec-vol3-persistent-bm25}
 
@@ -539,6 +539,8 @@ class BM25Ranking:
         short_score > long_score and long_frequency > short_frequency,
         "Prose: the short candidate ranks first despite the long candidate's extra occurrences",
     )
+    check(matching_documents >= 2, "Prose: both candidates contain the query term (L561)")
+    check(short_frequency == 1, "Prose: singular occurrence in the short candidate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Presentation values for all displayed scenario quantities.
@@ -630,9 +632,21 @@ The resource requirements of an exact scan follow directly from dimensional arit
 # │ Show: 1 FLOP/byte at FP16 vs a 20 FLOP/byte host ridge; 307.2 ms floor.
 # │ How: Hypothetical corpus; host bandwidth and peak rate from the registry.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
+import math
+from mlsysim import BYTES_FP16, Scenarios
 from mlsysim.core.units import GB, GFLOP, byte, millisecond, second
-from mlsysim.fmt import check, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate, fmt_flops, fmt_int, fmt_memory, fmt_time
+from mlsysim.fmt import (
+    check,
+    fmt_arithmetic_intensity,
+    fmt_bandwidth,
+    fmt_display_math,
+    fmt_flop_rate,
+    fmt_flops,
+    fmt_int,
+    fmt_math,
+    fmt_memory,
+    fmt_time,
+)
 
 class VectorScanLatencyFloor:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -642,12 +656,14 @@ class VectorScanLatencyFloor:
     n_vectors = scenario.vectors
     d_dim = scenario.dimension
     bytes_per_val = scenario.bytes_per_value
+    fp16_bytes = BYTES_FP16.to(byte).magnitude
     n_probes = scenario.searches  # stipulated searches in one trajectory
     n_filtered = scenario.filtered_vectors  # stipulated eligible set after a selective scope filter
     t_budget = scenario.budget  # stipulated per-search latency budget
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Bytes, FLOPs, intensity, and the two time floors
+    vector_exponent = math.log10(n_vectors)
     r = scenario.result
     bw = host.memory.bandwidth
     peak = host.compute.peak_flops
@@ -663,17 +679,30 @@ class VectorScanLatencyFloor:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(footprint.to(GB).magnitude - 15.36) < 1e-9, "vector bytes")
+    check(n_vectors == 10_000_000 and vector_exponent == 7, "Prose: ten million eligible vectors")
+    check(d_dim == 768, "Prose: each vector has 768 elements")
+    check(bytes_per_val == BYTES_FP16 and fp16_bytes == 2, "Prose: each FP16 element occupies two bytes")
     check(abs(flops_total.to(GFLOP).magnitude - 15.36) < 1e-9, "scan FLOPs")
     check(abs(intensity.magnitude - 1.0) < 1e-12, "one FLOP per byte at FP16")
     check(ridge > 10 * intensity, "scan sits far below the host ridge")
     check(t_mem > 10 * t_arith, "bandwidth term dominates")
     check(t_filtered < t_budget < t_mem, "filtered scan meets the budget; full scan does not")
     check(n_filtered < n_budget < n_vectors, "budget crossover lies between the two sets")
+    check(n_filtered == 10_000, "Alt: filtered point represents ten thousand candidates")
+    check(round(t_filtered.to(millisecond).magnitude, 2) == 0.31, "Alt: green point rounds to 0.31 ms")
+    check(round(t_mem.to(millisecond).magnitude, 1) == 307.2, "Alt: full scan rounds to 307.2 ms")
+    check(round(t_budget.to(millisecond).magnitude) == 10, "Alt: budget line rounds to ten milliseconds")
+    check(round(n_budget, -3) == 326_000, "Alt: nearest thousand at the crossover is 326k")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_vectors_str = fmt_int(n_vectors)
     d_dim_str = fmt_int(d_dim)
     width_str = fmt_memory(bytes_per_val, unit=byte, precision=0)
+    fp16_width_math = fmt_math(rf"\ElementStorageSize = {fmt_int(fp16_bytes)}")
+    scan_bytes_math = fmt_display_math(
+        rf"\EligibleVectorCount \EmbeddingDimension\ElementStorageSize = 10^{fmt_int(vector_exponent)}"
+        rf" \times {d_dim_str} \times {fmt_int(fp16_bytes)}\ \text{{bytes}}."
+    )
     footprint_str = fmt_memory(footprint, unit=GB, precision=2)
     work_str = fmt_flops(flops_total, unit=GFLOP, precision=2)
     intensity_str = fmt_arithmetic_intensity(intensity, precision=0)
@@ -687,7 +716,7 @@ class VectorScanLatencyFloor:
     n_filtered_str = fmt_int(n_filtered)
     t_filtered_str = fmt_time(t_filtered, unit=millisecond, precision=2)
     t_budget_str = fmt_time(t_budget, unit=millisecond, precision=0)
-    n_budget_str = fmt_int(round(n_budget, -3), approx=True)
+    n_budget_str = fmt_int(n_budget // 1000 * 1000, approx=True)  # floor: the value is a ceiling
 ```
 
 ::: {#nbk-06-memory-bandwidth-and-latency-floor .callout-notebook title="Why an exact vector scan is bandwidth-bound"}
@@ -695,11 +724,9 @@ class VectorScanLatencyFloor:
 
 **Math**: Multiply the vector count by the dimension and component width:
 
-$$
-\EligibleVectorCount \EmbeddingDimension\ElementStorageSize = 10^7 \times 768 \times 2\ \text{bytes}.
-$$
+`{python} VectorScanLatencyFloor.scan_bytes_math`
 
-The raw vectors occupy `{python} VectorScanLatencyFloor.footprint_str`. Counting two FLOPs per multiply-add gives $2\EligibleVectorCount \EmbeddingDimension$, or `{python} VectorScanLatencyFloor.work_str` per scan. Arithmetic intensity, the FLOPs performed per byte moved from memory, is therefore $2\EligibleVectorCount \EmbeddingDimension/(\EligibleVectorCount \EmbeddingDimension\ElementStorageSize) = 2/\ElementStorageSize$, which is `{python} VectorScanLatencyFloor.intensity_str` at FP16 whatever the corpus size or dimension. The reference host delivers `{python} VectorScanLatencyFloor.peak_str` and `{python} VectorScanLatencyFloor.bw_str`, a ridge point of `{python} VectorScanLatencyFloor.ridge_str`, the intensity below which memory bandwidth rather than arithmetic limits the rate. The scan sits far below the ridge, so bandwidth sets its floor. Streaming the vectors takes at least `{python} VectorScanLatencyFloor.t_mem_str`, while the arithmetic alone would take `{python} VectorScanLatencyFloor.t_arith_str`. A trajectory that issues `{python} VectorScanLatencyFloor.n_probes_str` such searches spends at least `{python} VectorScanLatencyFloor.t_probes_str` moving vectors. Because the floor is linear in the eligible count, a scope filter that leaves `{python} VectorScanLatencyFloor.n_filtered_str` vectors has a streaming floor of `{python} VectorScanLatencyFloor.t_filtered_str`. A `{python} VectorScanLatencyFloor.t_budget_str` search budget sets an optimistic maximum of `{python} VectorScanLatencyFloor.n_budget_str` vectors on this host before accounting for the rest of the request.
+The raw vectors occupy `{python} VectorScanLatencyFloor.footprint_str`. Counting two FLOPs per multiply-add gives $2\EligibleVectorCount \EmbeddingDimension$, or `{python} VectorScanLatencyFloor.work_str` per scan. Arithmetic intensity, the FLOPs performed per byte moved from memory, is therefore $2\EligibleVectorCount \EmbeddingDimension/(\EligibleVectorCount \EmbeddingDimension\ElementStorageSize) = 2/\ElementStorageSize$, which is `{python} VectorScanLatencyFloor.intensity_str` at FP16 whatever the corpus size or dimension. The reference host has a peak compute rate of `{python} VectorScanLatencyFloor.peak_str` and a memory bandwidth of `{python} VectorScanLatencyFloor.bw_str`, a ridge point of `{python} VectorScanLatencyFloor.ridge_str`, the intensity below which memory bandwidth rather than arithmetic limits the rate. The scan sits far below the ridge, so bandwidth sets its floor. Streaming the vectors takes at least `{python} VectorScanLatencyFloor.t_mem_str`, while the arithmetic alone would take `{python} VectorScanLatencyFloor.t_arith_str`. A trajectory that issues `{python} VectorScanLatencyFloor.n_probes_str` such searches spends at least `{python} VectorScanLatencyFloor.t_probes_str` moving vectors. Because the floor is linear in the eligible count, a scope filter that leaves `{python} VectorScanLatencyFloor.n_filtered_str` vectors has a streaming floor of `{python} VectorScanLatencyFloor.t_filtered_str`. A `{python} VectorScanLatencyFloor.t_budget_str` search budget sets an optimistic maximum of `{python} VectorScanLatencyFloor.n_budget_str` vectors on this host before accounting for the rest of the request.
 
 **Systems insight**: For one query with no vector reuse, the component width fixes the arithmetic intensity. At fixed memory bandwidth, more arithmetic capacity alone cannot lower the streaming floor. Batching queries can raise intensity by reusing each vector across queries. For a single query, compression reduces bytes per vector, while a narrower eligible set or an approximate index reduces the number of vectors read. The bandwidth floor screens out exact scans that cannot meet the search budget. When that floor fits, benchmark the complete request, including query encoding, top-$\RetrievalCutoffCount$ selection, and record fetches. Choose an exact scan when its measured request latency meets the budget. An approximate index must justify its maintenance cost and recall loss against that baseline.
 :::
@@ -736,24 +763,20 @@ $$ {#eq-vol3-pq-adc}
 
 @Eq-vol3-pq-adc transforms a bandwidth-bound $\EmbeddingDimension$-component distance computation into $\PqSubvectorCount$ single-byte reads and table lookups (the same additive decomposition replaces a $\EmbeddingDimension$-component dot product when the lookup table stores subvector inner products instead of squared distances). Because the lookup table is small enough to stay in processor cache, each scored vector costs $\PqSubvectorCount$ bytes of memory traffic instead of $\EmbeddingDimension\ElementStorageSize$, a reduction by the factor $\EmbeddingDimension\ElementStorageSize/\PqSubvectorCount$ in exactly the term that bounded the exact scan. The parameter $\ProbedCellCount$ balances recall against the number of cells scanned, while the subvector count $\PqSubvectorCount$ trades distance fidelity against bytes per code. Systems commonly recover distance accuracy by re-scoring a short candidate list against full-precision vectors stored on secondary media or remote memory. The same design scales to billions of vectors on accelerators [@johnson2019billion]. The quantization codebooks and coarse centroids, however, are calibrated on the vector distribution present during index construction. As the corpus drifts or the embedding model changes, quantization error grows until the index is retrained.
 
-::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into $\PqSubvectorCount = 64$ subvectors, each replaced by the one-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the exact-scan notebook's corpus." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
-![](images/svg/episodic_ivf_pq.svg)
-:::
-
 ```{python}
 #| echo: false
 #| label: lego-06-ann-footprint
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ ANN INDEX FOOTPRINT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-vol3-ann-tradeoffs and the cost line before it.
+# │ Context: @fig-vol3-ivf-pq caption, @tbl-vol3-ann-tradeoffs, and the cost line before it.
 # │ Goal: Size HNSW links and PQ codes for the exact-scan notebook's corpus.
 # │ Show: 2.56 GB of links beside 15.36 GB of vectors; 0.64 GB of codes (24x).
 # │ How: Stipulated M=32 links of 8 bytes; m=64 one-byte PQ subcodes.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, KB
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_memory, fmt_multiple, fmt_word
 
 class AnnFootprint:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -776,37 +799,50 @@ class AnnFootprint:
     ratio = r.compression
     lut = r.lookup_table
     sub_dim = r.sub_dim
+    vectors_millions = n / 1e6
+    link_width = link_bytes.to("byte").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(d % pq_subvectors == 0, "subvectors tile the dimension")
+    check(n == VectorScanLatencyFloor.n_vectors and vectors_millions == 10, "Prose: the same ten million vectors")
+    check(link_width == 8, "Prose: eight bytes per graph link")
     check(abs(graph.to(GB).magnitude - 2.56) < 1e-9, "graph links")
     check(abs(codes.to(GB).magnitude - 0.64) < 1e-9, "PQ codes")
     check(ratio == 24, "FP16 vectors to PQ codes")
+    check(pq_subvectors == 64 and code_bytes_per_sub.to("byte").magnitude == 1, "Caption and alt: 64 one-byte subcodes")
     check(abs(lut.magnitude - 65.536) < 1e-9, "lookup table size (64 x 256 x 4 bytes)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     links_str = fmt_int(links_per_node)
     graph_str = fmt_memory(graph, unit=GB, precision=2)
+    vectors_millions_str = fmt_int(vectors_millions)
+    link_width_word_str = fmt_word(link_width)
     total_hnsw_str = fmt_memory(raw + graph, unit=GB, precision=2)
     code_str = fmt_int(pq_subvectors)
+    pq_count_math = fmt_math(rf"\PqSubvectorCount = {pq_subvectors}")
+    code_byte_word_str = fmt_word(code_bytes_per_sub.to("byte").magnitude)
     sub_dim_str = fmt_int(sub_dim)
     codes_str = fmt_memory(codes, unit=GB, precision=2)
     ratio_mult_str = fmt_multiple(ratio, precision=0)
     lut_str = fmt_memory(lut, unit=KB, precision=1)
 ```
 
-Sizing both designs for the 10-million-vector corpus of the exact-scan notebook shows what each one costs in memory. With `{python} AnnFootprint.links_str` eight-byte links per node, an HNSW graph adds `{python} AnnFootprint.graph_str` of edge topology to `{python} VectorScanLatencyFloor.footprint_str` of vectors. Because greedy routing traverses arbitrary graph links, memory access patterns are dominated by dependent random reads, requiring both the graph and the vectors to remain memory-resident. Product quantization with `{python} AnnFootprint.code_str` subvectors of `{python} AnnFootprint.sub_dim_str` dimensions stores `{python} AnnFootprint.codes_str` of codes, `{python} AnnFootprint.ratio_mult_str` smaller than the FP16 vectors, and its per-query lookup table occupies only `{python} AnnFootprint.lut_str`. @Tbl-vol3-ann-tradeoffs sets the three designs side by side.
+::: {#fig-vol3-ivf-pq fig-env="figure" fig-pos="htb" fig-cap="**IVF-PQ Build and Query**: At build time each stored vector is split into `{python} AnnFootprint.pq_count_math` subvectors, each replaced by the `{python} AnnFootprint.code_byte_word_str`-byte index of its nearest centroid in that subspace's codebook, and the code is appended to the inverted list of its nearest coarse cell. At query time the full-precision query selects the $\ProbedCellCount$ nearest cells, fills a table of squared distances to every subspace centroid, and scores each stored code with $\PqSubvectorCount$ table lookups. Sizes follow the 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor}." fig-alt="Three tiers. The top band, labeled build, shows the stored vector x of 768 FP16 dimensions as a bar of 64 subvector segments with segment j highlighted; an arrow leads down to codebook j, a row of centroid squares with one highlighted, and a second arrow labeled c j leads down to the matching cell of the code for x, a short, thin row of 64 one-byte indices, much smaller than the vector bar, whose cell j sits directly below subvector j, noted as 24 times fewer bytes than the FP16 vector. An arrow appends the code to cell C. The middle row shows inverted lists for cells 1 through 4 and cell C, each holding short code entries, with cells 3 and C shaded blue; a key swatch below the cells labels the blue shading probed: n probe nearest to q. The bottom band, labeled query, shows query q in full precision, choose cells, a lookup-table grid labeled LUT j, c of 64 by 256 squared distances with one cell highlighted per row, and score each code as the sum over j of LUT j, c j with 64 lookups and adds; an arrow labeled scan codes runs from cell C into the scoring box."}
+![](images/svg/episodic_ivf_pq.svg)
+:::
 
-| **Property**                  | **Exact scan**                                  | **IVF-PQ**                                                               | **HNSW**                                                                 |
-|:------------------------------|:------------------------------------------------|:-------------------------------------------------------------------------|:-------------------------------------------------------------------------|
-| **Work per query**            | Every eligible vector                           | $\CoarseCellCount$ centroids plus the codes in $\ProbedCellCount$ cells  | Distances along a greedy path and a beam of width $\HnswSearchBeamWidth$ |
-| **Resident bytes (notebook)** | `{python} VectorScanLatencyFloor.footprint_str` | `{python} AnnFootprint.codes_str` of codes, plus centroids and codebooks | `{python} AnnFootprint.total_hnsw_str` of vectors and links              |
-| **Distance fidelity**         | Exact under the metric                          | Approximate; re-scoring a short list recovers it                         | Exact for each visited vector; misses come from unvisited ones           |
-| **Recall knob**               | None needed                                     | $\ProbedCellCount$, $\PqSubvectorCount$                                  | $\HnswSearchBeamWidth$, $\HnswMaximumConnectionCount$                    |
-| **Insert and delete**         | Append; delete by exclusion                     | Cheap append; centroids and codebooks age as the corpus drifts           | Insert runs a search and relinks neighbors; delete leaves a marked node  |
-| **Memory access**             | Sequential streaming, bandwidth-bound           | Short sequential scans of small codes                                    | Dependent random reads, one per hop                                      |
+Sizing both designs for the `{python} AnnFootprint.vectors_millions_str`-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor} shows what each one costs in memory. With `{python} AnnFootprint.links_str` `{python} AnnFootprint.link_width_word_str`-byte links per node, an HNSW graph adds `{python} AnnFootprint.graph_str` of edge topology to `{python} VectorScanLatencyFloor.footprint_str` of vectors. Because greedy routing traverses arbitrary graph links, memory access patterns are dominated by dependent random reads, requiring both the graph and the vectors to remain memory-resident. Product quantization with `{python} AnnFootprint.code_str` subvectors of `{python} AnnFootprint.sub_dim_str` dimensions stores `{python} AnnFootprint.codes_str` of codes, `{python} AnnFootprint.ratio_mult_str` smaller than the FP16 vectors, and its per-query lookup table occupies only `{python} AnnFootprint.lut_str`. @Tbl-vol3-ann-tradeoffs sets the three designs side by side.
 
-: **Exact and approximate vector search**: Each design trades the bytes a query touches against recall and update cost. Footprints use the exact-scan notebook's hypothetical corpus and the stipulated index shapes above; measured latency and recall depend on the data, queries, and settings. {#tbl-vol3-ann-tradeoffs tbl-colwidths="[20,22,29,29]"}
+| **Property**                    | **Exact scan**                                  | **IVF-PQ**                                                               | **HNSW**                                                                 |
+|:--------------------------------|:------------------------------------------------|:-------------------------------------------------------------------------|:-------------------------------------------------------------------------|
+| **Work per query**              | Every eligible vector                           | $\CoarseCellCount$ centroids plus the codes in $\ProbedCellCount$ cells  | Distances along a greedy path and a beam of width $\HnswSearchBeamWidth$ |
+| **Resident bytes (10M corpus)** | `{python} VectorScanLatencyFloor.footprint_str` | `{python} AnnFootprint.codes_str` of codes, plus centroids and codebooks | `{python} AnnFootprint.total_hnsw_str` of vectors and links              |
+| **Distance fidelity**           | Exact under the metric                          | Approximate; re-scoring a short list recovers it                         | Exact for each visited vector; misses come from unvisited ones           |
+| **Recall knob**                 | None needed                                     | $\ProbedCellCount$, $\PqSubvectorCount$                                  | $\HnswSearchBeamWidth$, $\HnswMaximumConnectionCount$                    |
+| **Insert and delete**           | Append; delete by exclusion                     | Cheap append; centroids and codebooks age as the corpus drifts           | Insert runs a search and relinks neighbors; delete leaves a marked node  |
+| **Memory access**               | Sequential streaming, bandwidth-bound           | Short sequential scans of small codes                                    | Dependent random reads, one per hop                                      |
+
+: **Exact and approximate vector search**: Each design trades the bytes a query touches against recall and update cost. Footprints use the hypothetical 10-million-vector corpus of napkin math \ref{nbk-06-memory-bandwidth-and-latency-floor} and the stipulated index shapes above; measured latency and recall depend on the data, queries, and settings. {#tbl-vol3-ann-tradeoffs tbl-colwidths="[20,22,29,29]"}
 
 Selecting among these index structures requires evaluating them against the specific record volumes, query distributions, and latency budgets the agent encounters. Two evaluation metrics answer different questions here. Recall against an exact scan measures algorithmic fidelity to the mathematical distance metric, whereas end-to-end task success measures whether the retrieved records contain the requisite causal evidence to resolve the agent's objective.
 
@@ -845,14 +881,14 @@ A candidate absent from a given list contributes zero from that source. Increasi
 # │          candidate ID.
 # └─────────────────────────────────────────────────────────────────────────────
 from fractions import Fraction
-from mlsysim.fmt import check, fmt_int, fmt_ratio
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_ratio
+from mlsysim.physics import RRF_RANK_OFFSET
 
 class HybridRankFusion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Assumed input ranks, not measurements of either retriever's quality.
-    k = 60
-    lexical = {"B": 1, "A": 2, "D": 3}
-    dense = {"C": 1, "A": 2, "E": 3}
+    k = RRF_RANK_OFFSET  # @cormack2009reciprocal (registry): RRF rank offset
+    lexical = {"B": 1, "A": 2, "D": 3}  # scenario assumption: lexical ranks for the repair query
+    dense = {"C": 1, "A": 2, "E": 3}  # scenario assumption: dense ranks for the repair query
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Missing candidates contribute zero.
@@ -867,14 +903,26 @@ class HybridRankFusion:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Check agreement benefit and explicitly deterministic tied pairs.
+    check(k == 60, "Prose: rank fusion uses a smoothing constant of 60")
     check(scores["A"] == Fraction(1, 31), "two second-place contributions")
     check(scores["B"] == scores["C"], "first-place tie")
     check(scores["D"] == scores["E"], "third-place tie")
     check(list(fused_ranks) == ["A", "B", "C", "D", "E"], "stable tie order")
+    check(lexical == {"B": 1, "A": 2, "D": 3}, "Table and alt: lexical order B then A then D")
+    check(dense == {"C": 1, "A": 2, "E": 3}, "Table and alt: dense order C then A then E")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Derived scores and final positions feed the table directly.
     k_str = fmt_int(k)
+    smoothing_math = fmt_math(rf"\RankFusionSmoothingConstant = {k_str}")
+    a_lexical_rank_str = fmt_int(lexical["A"])
+    a_dense_rank_str = fmt_int(dense["A"])
+    b_lexical_rank_str = fmt_int(lexical["B"])
+    c_dense_rank_str = fmt_int(dense["C"])
+    d_lexical_rank_str = fmt_int(lexical["D"])
+    e_dense_rank_str = fmt_int(dense["E"])
+    a_terms_math = fmt_math(rf"1/({k_str}+{a_lexical_rank_str}) + 1/({k_str}+{a_dense_rank_str})")
+    b_term_math = fmt_math(rf"1/({k_str}+{b_lexical_rank_str})")
     a_score_str = fmt_ratio(float(scores["A"]), precision=5)
     b_score_str = fmt_ratio(float(scores["B"]), precision=5)
     c_score_str = fmt_ratio(float(scores["C"]), precision=5)
@@ -887,15 +935,15 @@ class HybridRankFusion:
     e_rank_str = fmt_int(fused_ranks["E"])
 ```
 
-To see how RRF rewards consensus across divergent retrieval mechanisms, consider an illustrative repair query evaluated on the authorized `r18` snapshot. Let A be the return-and-notify implementation span, B the reproducer test, and C, D, and E three additional candidate records. Suppose lexical search produces the ranking B, A, D, while dense retrieval produces C, A, E. With the standard choice $\RankFusionSmoothingConstant =$ `{python} HybridRankFusion.k_str`, @eq-vol3-reciprocal-rank-fusion assigns candidate A two second-place contributions, $1/(60+2) + 1/(60+2)$, whereas candidate B receives only a single first-place contribution of $1/(60+1)$. Summing every candidate's contributions in @tbl-vol3-rrf-scoring puts candidate A at the top fused rank on consensus across both retrieval paths, even though neither individual retriever ranked it first.
+To see how RRF rewards consensus across divergent retrieval mechanisms, consider an illustrative repair query evaluated on the authorized `r18` snapshot. Let A be the return-and-notify implementation span, B the reproducer test, and C, D, and E three additional candidate records. Suppose lexical search produces the ranking B, A, D, while dense retrieval produces C, A, E. With the standard choice $\RankFusionSmoothingConstant =$ `{python} HybridRankFusion.k_str`, @eq-vol3-reciprocal-rank-fusion assigns candidate A two second-place contributions, `{python} HybridRankFusion.a_terms_math`, whereas candidate B receives only a single first-place contribution of `{python} HybridRankFusion.b_term_math`. Summing every candidate's contributions in @tbl-vol3-rrf-scoring puts candidate A at the top fused rank on consensus across both retrieval paths, even though neither individual retriever ranked it first.
 
-| Candidate | Lexical rank | Dense rank |                               RRF score |                         Fused position |
-|:----------|-------------:|-----------:|----------------------------------------:|---------------------------------------:|
-| A         |            2 |          2 | `{python} HybridRankFusion.a_score_str` | `{python} HybridRankFusion.a_rank_str` |
-| B         |            1 |          — | `{python} HybridRankFusion.b_score_str` | `{python} HybridRankFusion.b_rank_str` |
-| C         |            — |          1 | `{python} HybridRankFusion.c_score_str` | `{python} HybridRankFusion.c_rank_str` |
-| D         |            3 |          — | `{python} HybridRankFusion.d_score_str` | `{python} HybridRankFusion.d_rank_str` |
-| E         |            — |          3 | `{python} HybridRankFusion.e_score_str` | `{python} HybridRankFusion.e_rank_str` |
+| Candidate |                                   Lexical rank |                                   Dense rank |                               RRF score |                         Fused position |
+|:----------|-----------------------------------------------:|---------------------------------------------:|----------------------------------------:|---------------------------------------:|
+| A         | `{python} HybridRankFusion.a_lexical_rank_str` | `{python} HybridRankFusion.a_dense_rank_str` | `{python} HybridRankFusion.a_score_str` | `{python} HybridRankFusion.a_rank_str` |
+| B         | `{python} HybridRankFusion.b_lexical_rank_str` |                                            — | `{python} HybridRankFusion.b_score_str` | `{python} HybridRankFusion.b_rank_str` |
+| C         |                                              — | `{python} HybridRankFusion.c_dense_rank_str` | `{python} HybridRankFusion.c_score_str` | `{python} HybridRankFusion.c_rank_str` |
+| D         | `{python} HybridRankFusion.d_lexical_rank_str` |                                            — | `{python} HybridRankFusion.d_score_str` | `{python} HybridRankFusion.d_rank_str` |
+| E         |                                              — | `{python} HybridRankFusion.e_dense_rank_str` | `{python} HybridRankFusion.e_score_str` | `{python} HybridRankFusion.e_rank_str` |
 
 : **Fusion of hypothetical candidate rankings**: A benefits from appearing in both lists. A dash means absence from that truncated list and contributes zero. Equal scores are ordered by candidate ID, not by inferred relevance. {#tbl-vol3-rrf-scoring}
 
@@ -995,7 +1043,7 @@ Depth, more than node size, decides whether a neighborhood fits the context budg
 # │          budget (Scenarios.TypedTraversalDepthThree).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import check, fmt_int, fmt_math
 
 class GraphNeighborhoodExpansion:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1011,6 +1059,10 @@ class GraphNeighborhoodExpansion:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Integer token accounting
+    levels = depth + 1
+    seed = children**0
+    second_level = children**2
+    leaves = children**depth
     r = scenario.result
     allowance = r.allowance
     nodes = r.nodes
@@ -1023,6 +1075,9 @@ class GraphNeighborhoodExpansion:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(allowance == 6_144, "Match the chapter's retrieval allowance")
     check(nodes == 40 and required == 7_300, "Include seed and every level")
+    check(children == 3 and levels == 4, "Prose: three children per internal node across four levels")
+    check((seed, second_level, leaves) == (1, 9, 27), "Prose: seed, second level and leaf counts")
+    check(edge_envelope_tokens == 100 and node_tokens == 180, "Prose: reserve 100 tokens and charge 180 per node")
     check(fit == 33 and packed <= allowance, "Packing must fit")
     check(packed + node_tokens > allowance, "One more complete node cannot fit")
     check(required > allowance, "Full neighborhood exceeds the payload budget")
@@ -1040,6 +1095,11 @@ class GraphNeighborhoodExpansion:
     shallow_depth_str = fmt_int(depth - 1)
     shallow_nodes_str = fmt_int(shallow_nodes)
     shallow_required_str = fmt_int(shallow_required)
+    geometric_sum_math = fmt_math(
+        rf"{fmt_int(seed)} + {children_str} + {fmt_int(second_level)} + {fmt_int(leaves)}"
+        rf" = ({children_str}^{{{fmt_int(levels)}}}-1)/({children_str}-1) ="
+    )
+    packing_math = fmt_math(rf"\lfloor({allowance_str.replace(',', '{,}')} - {edge_tokens_str})/{node_tokens_str}\rfloor =")
 ```
 
 ::: {#nbk-06-graph-neighborhood-expansion-vs-context .callout-notebook title="Graph expansion and the evidence budget"}
@@ -1048,7 +1108,7 @@ class GraphNeighborhoodExpansion:
 
 **Variables**: Suppose the neighborhood is a tree with exactly `{python} GraphNeighborhoodExpansion.children_str` children per internal node, explored through depth `{python} GraphNeighborhoodExpansion.depth_str`, with the seed at depth zero and no repeated nodes. Each complete node record occupies `{python} GraphNeighborhoodExpansion.node_tokens_str` serialized tokens, including its local provenance. Reserve `{python} GraphNeighborhoodExpansion.edge_tokens_str` tokens total for edge descriptions and the result envelope. All counts are hypothetical fixed serialization sizes.
 
-**Math**: Counting the seed and all levels gives the geometric sum $1 + 3 + 9 + 27 = (3^{4}-1)/(3-1) =$ `{python} GraphNeighborhoodExpansion.nodes_str` nodes. With more than one child per internal node, the general count is $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$. With one child, the count is the depth plus one. Staging the example requires `{python} GraphNeighborhoodExpansion.nodes_str` $\times$ `{python} GraphNeighborhoodExpansion.node_tokens_str` $+$ `{python} GraphNeighborhoodExpansion.edge_tokens_str` $=$ `{python} GraphNeighborhoodExpansion.required_str` tokens, exceeding the allowance. With the same envelope reservation, the maximum number of complete equal-sized nodes is $\lfloor(6{,}144 - 100)/180\rfloor =$ `{python} GraphNeighborhoodExpansion.fit_str`.
+**Math**: Counting the seed and all levels gives the geometric sum `{python} GraphNeighborhoodExpansion.geometric_sum_math` `{python} GraphNeighborhoodExpansion.nodes_str` nodes. With more than one child per internal node, the general count is $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$. With one child, the count is the depth plus one. Staging the example requires `{python} GraphNeighborhoodExpansion.nodes_str` $\times$ `{python} GraphNeighborhoodExpansion.node_tokens_str` $+$ `{python} GraphNeighborhoodExpansion.edge_tokens_str` $=$ `{python} GraphNeighborhoodExpansion.required_str` tokens, exceeding the allowance. With the same envelope reservation, the maximum number of complete equal-sized nodes is `{python} GraphNeighborhoodExpansion.packing_math` `{python} GraphNeighborhoodExpansion.fit_str`.
 
 Stopping one level earlier, at depth `{python} GraphNeighborhoodExpansion.shallow_depth_str`, stages all `{python} GraphNeighborhoodExpansion.shallow_nodes_str` nodes in `{python} GraphNeighborhoodExpansion.shallow_required_str` tokens.
 
@@ -1122,13 +1182,13 @@ Which of those limits dominates depends on the workload. Whereas the repair agen
 
 @Tbl-vol3-memory-by-archetype sets the three workloads side by side, from the record each one keeps to the policy it leans on.
 
-| **Lighthouse**     | **Dominant durable record**                             | **Source of record**                                   | **Binding hazard**                                              | **Write-policy emphasis**                                                     |
+| **Lighthouse**     | **Dominant durable record**                             | **Source of record**                                   | **Dominant hazard**                                             | **Write-policy emphasis**                                                     |
 |:-------------------|:--------------------------------------------------------|:-------------------------------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------------------|
 | **Repair agent**   | Test observations and progress notes tied to revisions  | The repository at a source generation                  | Its own edits make indexed copies stale                         | Tag every observation with its revision; invalidate on the agent's own writes |
 | **Research agent** | Notes and summaries distilled from fetched pages        | Each external page as fetched, with its time           | Untrusted text becomes a confident lesson through summarization | Admit distilled claims as hypotheses with links to the fetched pages          |
 | **Support agent**  | Customer history, preferences, and answers about policy | The customer record and the published policy documents | A superseded preference or ungrounded policy answer is reused   | Supersede by explicit replacement; propagate deletion to every derived copy   |
 
-: **Persistent memory by archetype**: The binding hazard, not the storage technology, decides which part of the write policy each workload stresses. {#tbl-vol3-memory-by-archetype tbl-colwidths="[14,22,20,22,22]"}
+: **Persistent memory by archetype**: The dominant hazard, not the storage technology, decides which part of the write policy each workload stresses. {#tbl-vol3-memory-by-archetype tbl-colwidths="[14,22,20,22,22]"}
 
 **Systems insight**: The repair agent's memory hazard comes from its own writes, the research agent's from other people's text, and the support agent's from time. One retrieval contract serves all three, and the write policy is where they diverge.
 
@@ -1136,9 +1196,9 @@ Which of those limits dominates depends on the workload. Whereas the repair agen
 
 ### Admission before deduplication {#sec-vol3-memory-admission-gate}
 
-When a model can commit notes directly to durable storage without a runtime check, or when the write pipeline deduplicates candidates by cosine similarity before inspecting their claims, a speculative guess enters the store as fact while a preference revision from "no meetings before 10:00" to "no meetings before 11:00" is discarded as a near-duplicate. Even when an architecture allows the language model to manage its active context by paging memory entries explicitly [@packer2023memgpt], context paging controls only working set occupancy; durable admission remains the exclusive responsibility of the storage runtime. The **admission gate**\index{Memory admission!definition} validates write permissions, confirms that the target store allows persistent retention for the active session, classifies the record type, and verifies that attached evidence satisfies the schema before any deduplication check runs. Structural schema validation checks required fields such as timestamps and provenance identifiers, while content classification scrubs sensitive data such as credentials and private identifiers that regular-expression filters miss in unstructured disclosures.
+When a model can commit notes directly to durable storage without a runtime check, or when the write pipeline deduplicates candidates by cosine similarity before inspecting their claims, a speculative guess enters the store as fact while a preference revision from "no meetings before 10:00" to "no meetings before 11:00" is discarded as a near-duplicate. Even when an architecture allows the language model to manage its active context by paging memory entries explicitly [@packer2023memgpt], context paging controls only working set occupancy; durable admission remains the exclusive responsibility of the storage runtime. The **admission check**\index{Memory admission!definition} validates write permissions, confirms that the target store allows persistent retention for the active session, classifies the record type, and verifies that attached evidence satisfies the schema before deduplication runs. Structural schema validation checks required fields such as timestamps and provenance identifiers, while content classification scrubs sensitive data such as credentials and private identifiers that regular-expression filters miss in unstructured disclosures.
 
-Semantic fidelity, the requirement that the proposed record asserts nothing absent from the raw transcript, needs a check of its own, and that check is a verifier with error rates like any other. A deterministic check can validate a constrained structured input against the proposed record's owner, relation, value, and scope. Finding “11:00” in free-form text establishes only its occurrence; “11:00 applies only on Fridays” does not support an unrestricted scheduling preference. For free-text summaries, a calibrated model-based judge is one fallible fidelity check, and its false acceptance rate (@sec-vol3-test-time-compute-check-precision) measures how often unsupported claims pass that check into durable storage, where every later session can retrieve them. Generating a summary and establishing that it is faithful are different events, which is the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) applied to memory admission. When an agent proposes an interpretive conclusion lacking direct observational backing, the admission gate must either reject the candidate or downgrade it to an explicitly tagged hypothesis, preventing it from masquerading as a validated preference or concrete observation.
+Semantic fidelity, the requirement that the proposed record asserts nothing absent from the raw transcript, needs a check of its own, and that check is a verifier with error rates like any other. A deterministic check can validate a constrained structured input against the proposed record's owner, relation, value, and scope. Finding “11:00” in free-form text establishes only its occurrence; “11:00 applies only on Fridays” does not support an unrestricted scheduling preference. For free-text summaries, a calibrated model-based judge is one fallible fidelity check, and its false acceptance rate (@sec-vol3-test-time-compute-check-precision) measures how often unsupported claims pass that check into durable storage, where every later session can retrieve them. Generating a summary and establishing that it is faithful are different events, which is the verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) applied to memory admission. When an agent proposes an interpretive conclusion lacking direct observational backing, the admission pipeline must either reject the candidate or downgrade it to an explicitly tagged hypothesis, preventing it from masquerading as a validated preference or concrete observation.
 
 Only after passing admission validation does the runtime evaluate whether the candidate record inserts a new entry, updates an existing record, or duplicates existing knowledge. Vector similarity in an embedding space is useful for candidate retrieval, but it cannot resolve write semantics. Because distance thresholds would treat the 10:00-to-11:00 revision as an uninformative repeat, deduplication and update routing must match on entity identity, scope, and record kind first.
 
@@ -1166,11 +1226,13 @@ Once a record is committed, its status changes as its supporting evidence and op
 
 Records built from a user's own data carry an obligation that records about source code do not, because the person they describe has a say in whether and how long they persist. Permission to read a message during reasoning does not grant permission to retain it (@sec-vol3-long-term-memory-record-scope). Each admitted user record should therefore carry the consent under which it was admitted and a retention period after which it must be deleted rather than merely excluded from retrieval. A store can honor a withdrawal of consent only if it can list every record that describes the user, derived summaries included, together with the consent recorded for each. Withdrawal of consent, an elapsed retention period, and an explicit deletion request all start the same deletion procedure.
 
-Deletion addresses the physical and logical lifecycle of the stored data. When a user revokes consent or asks to delete a preference, purging the primary database row is only the initial step. Stale representations frequently linger in secondary indexes, dense vector stores, consolidated episodic summaries, key-value caches, and pre-staged prompt templates managed by the runtime. The key-value case is easy to miss, because a cached prefix that contains the deleted preference still matches any request that repeats those tokens, and a prefix match certifies identical tokens, not current facts. The runtime must therefore evict that prefix or change the prompt so it no longer matches. A comprehensive deletion procedure must identify every downstream derivative, revoke its retrieval eligibility immediately, and schedule background reclamation or re-indexing under the governing data retention policy. To bridge the latency between request receipt and asynchronous garbage collection, systems write the storage counterpart of the marker that context invalidation places in a prompt. This **tombstone**\index{Tombstone!definition}[^fn-tombstone-death-certificate] is a durable exclusion record that filters the entity out of all active query paths before physical purging completes.
+Deletion addresses the physical and logical lifecycle of the stored data. When a user revokes consent or asks to delete a preference, purging the primary database row is only the initial step. Stale representations frequently linger in secondary indexes, dense vector stores, consolidated episodic summaries, key-value caches, and pre-staged prompt templates managed by the runtime. The key-value case is easy to miss, because a cached prefix that contains the deleted preference still matches any request that repeats those tokens, and a prefix match certifies identical tokens, not current facts. The runtime must therefore evict that prefix or change the prompt so it no longer matches. A comprehensive deletion procedure must identify every downstream derivative, revoke its retrieval eligibility immediately, and schedule background reclamation or re-indexing under the governing data retention policy.
 
 ::: {.column-margin .margin-pointer}
 ↩ Why a prefix-cache hit verifies identical tokens rather than fresh evidence is established in @sec-vol3-kv-cache-prefix-compatibility.
 :::
+
+To bridge the latency between request receipt and asynchronous garbage collection, systems write the storage counterpart of the marker that context invalidation places in a prompt. This **tombstone**\index{Tombstone!definition}[^fn-tombstone-death-certificate] is a durable exclusion record that filters the entity out of all active query paths before physical purging completes.
 
 ::: {.column-margin .margin-pointer}
 ↩ Tombstones as masking records that log-structured storage engines keep until compaction, and their contrast with an advisory notice in a prompt, are established in @sec-vol3-context-engineering-invalidation-choice.
@@ -1344,6 +1406,8 @@ class IndexMaintenanceCost:
     check(abs(t_remote.magnitude - 210) < 1e-9, "remote batched path")
     check(abs(t_serial.magnitude - 1.26) < 1e-9, "remote per-file path")
     check(t_local.to(microsecond) > 1e4 * t_write, "local metadata work is orders of magnitude cheaper")
+    check(round(t_write.to(microsecond).magnitude, 1) == 0.4, "Alt: total exclusion updates round to 0.4 µs")
+    check(round(t_read.to(microsecond).magnitude, 1) == 1.5, "Alt: candidate checks total 1.5 µs after rounding")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     files_str = fmt_int(files)
@@ -1376,7 +1440,7 @@ Those write-path costs pair with three distinct visibility timelines for any que
 
 <!-- Synced with calc-vol3-memory-index-maintenance-cost (IndexMaintenanceCost: +88 ms local, +1.26 s serial remote, +0.4 us/write, +1.5 us/query) -->
 
-::: {#fig-vol3-index-invalidation data-explore="original-v3-vol3-index-invalidation" data-explore-key="vol3:fig-vol3-index-invalidation" fig-env="figure" fig-pos="htb" fig-cap="**Three Responses to a Source Edit**: Synchronous re-indexing blocks the write until r18 entries exist, adding `{python} IndexMaintenanceCost.t_local_str` to `{python} IndexMaintenanceCost.t_serial_str` under the notebook's stipulated costs. Background re-indexing without a generation check returns after the source commit but admits r17 entries as current until the rebuild finishes. Background re-indexing with coordinated exclusion returns before rebuilding finishes; a query in the interval sees r17 excluded and receives a direct read or a partial result, and the worker publishes only if its generation is still current. The cost labels compare incremental indexing and local metadata work, excluding the common durable commit and coordination costs and any fallback retrieval. The time axis is schematic." fig-alt="Three stacked timelines on a shared time axis marked r18 committed and r18 entries ready, with the shaded refresh window between them; each timeline has rows for agent, worker, and index serves. Synchronous re-index, noted as incremental indexing work of 88 ms (local) to 1.26 s (remote, per file): after edit r18 the agent's write is blocked while the worker parses, updates postings, and embeds r18, the index serves r17 entries until r18 entries are ready, and a later query gets r18. Background re-index with no generation check, noted as rebuild off the write path: during the window a red query bar reads query gets r17 as current while the index row reads r17 admitted as current. Background re-index with exclusion, noted as local metadata work of 0.4 microseconds per write and 1.5 microseconds per query: during the window the index row reads r17 excluded, an amber query bar reads query: direct read or partial, and the worker row ends with publish if current."}
+::: {#fig-vol3-index-invalidation data-explore="original-v3-vol3-index-invalidation" data-explore-key="vol3:fig-vol3-index-invalidation" fig-env="figure" fig-pos="htb" fig-cap="**Three Responses to a Source Edit**: Synchronous re-indexing blocks the write until r18 entries exist, adding `{python} IndexMaintenanceCost.t_local_str` to `{python} IndexMaintenanceCost.t_serial_str` under the stipulated costs of napkin math \ref{nbk-06-index-maintenance-cost}. Background re-indexing without a generation check returns after the source commit but admits r17 entries as current until the rebuild finishes. Background re-indexing with coordinated exclusion returns before rebuilding finishes; a query in the interval sees r17 excluded and receives a direct read or a partial result, and the worker publishes only if its generation is still current. The cost labels compare incremental indexing and local metadata work, excluding the common durable commit and coordination costs and any fallback retrieval. The time axis is schematic." fig-alt="Three stacked timelines on a shared time axis marked r18 committed and r18 entries ready, with the shaded refresh window between them; each timeline has rows for agent, worker, and index serves. Synchronous re-index, noted as incremental indexing work of 88 ms (local) to 1.26 s (remote, per file): after edit r18 the agent's write is blocked while the worker parses, updates postings, and embeds r18, the index serves r17 entries until r18 entries are ready, and a later query gets r18. Background re-index with no generation check, noted as rebuild off the write path: during the window a red query bar reads query gets r17 as current while the index row reads r17 admitted as current. Background re-index with exclusion, noted as local metadata work of 0.4 microseconds per write and 1.5 microseconds per query: during the window the index row reads r17 excluded, an amber query bar reads query: direct read or partial, and the worker row ends with publish if current."}
 ![](images/svg/episodic_wal_flow.svg)
 :::
 
@@ -1576,10 +1640,10 @@ class StorageAmplification:
 
 Store B carries `{python} StorageAmplification.bytes_ratio_mult_str` the auxiliary bytes of Store A and takes `{python} StorageAmplification.time_ratio_mult_str` as long to re-index.
 
-**Systems insight**: Dense vectors dominate both the bytes and the maintenance time, because each chunk becomes hundreds of floating-point components produced by a model pass. Compressing the vectors attacks the byte term, and storing them at FP16 would halve the vector bytes. Only a faster encoder or fewer re-embedded chunks attacks the time term, which sets the stale window after every edit. The time ratio therefore depends on the stipulated encoder throughput and shrinks with a faster encoder, while the byte ratio does not depend on it. A dense index is worth its order of magnitude only when it raises task acceptance enough to repay that maintenance in the cost per accepted task. The live-source baseline of @sec-vol3-long-term-memory-agentic-retrieval pays neither term, which is why it is the comparison every added index must beat.
+**Systems insight**: Dense vectors dominate both the bytes and the maintenance time, because each chunk becomes hundreds of floating-point components produced by a model pass. Compressing the vectors attacks the byte term, and storing them at FP16 would halve the vector bytes. Only a faster encoder or fewer re-embedded chunks attacks the time term, which dominates the re-indexing time for this edit. The time ratio therefore depends on the stipulated encoder throughput and shrinks with a faster encoder, while the byte ratio does not depend on it. A dense index is worth its order of magnitude only when it raises task acceptance enough to repay that maintenance in the cost per accepted task. The live-source baseline of @sec-vol3-long-term-memory-agentic-retrieval pays neither term, which is why it is the comparison every added index must beat.
 :::
 
-Benign workload trials therefore map a multidimensional trade-off space rather than a single scalar benchmark score. A more expansive memory store retains helpful edge-case experiences, but it also accumulates obsolete or contradictory records. Conversely, a strict admission gate shields the agent from spurious lessons at the expense of rejecting valuable domain context. Varying read and write policies under identical operational budgets separates whether accepted task outcomes change because of evidence coverage, temporal applicability, lifecycle maintenance, or compute and storage costs, before testing how those same policies hold up when retrieved content is actively hostile.
+Benign workload trials therefore map a multidimensional trade-off space rather than a single scalar benchmark score. A more expansive memory store retains helpful edge-case experiences, but it also accumulates obsolete or contradictory records. Conversely, a strict admission check shields the agent from spurious lessons at the expense of rejecting valuable domain context. Varying read and write policies under identical operational budgets separates whether accepted task outcomes change because of evidence coverage, temporal applicability, lifecycle maintenance, or compute and storage costs, before testing how those same policies hold up when retrieved content is actively hostile.
 
 ### Adversarial boundary tests {#sec-vol3-long-term-memory-adversarial-tests}
 
@@ -1605,12 +1669,12 @@ A proposed memory policy raises retrieval scores on a static snapshot. Its autho
 
 ## Fallacies and Pitfalls {#sec-vol3-long-term-memory-fallacies}
 
-Persistent memory systems fail when they grant a stored representation more operational authority than its underlying provenance supports, or when they treat write-time admission as a permanent guarantee of validity. Each fallacy or pitfall that follows is a design shortcut that produces silent state corruption, latency spikes, or decisions made on stale evidence, and most carry a cost that one of the chapter's notebooks quantifies.
+Persistent memory systems fail when they grant a stored representation more operational authority than its underlying provenance supports, or when they treat write-time admission as a permanent guarantee of validity. Each fallacy or pitfall that follows is a design shortcut that produces silent state corruption, latency spikes, or decisions made on stale evidence, and most carry a cost that one of the chapter's worked estimates quantifies.
 
 ::: {.fallacy-pitfall}
 **Fallacy**: *A near-duplicate memory carries no new information.*
 
-The 10:00-to-11:00 revision at the admission gate (@sec-vol3-memory-admission-gate) is one instance of a wider class. A flipped flag ("notify me of failures" becoming "do not notify me of failures") and a scoped exception ("no meetings before 11:00 on Fridays") also land beside the record they modify in embedding space. Yet the first reverses it and the second must coexist with it. A similarity threshold fails differently on each, dropping the reversal as a repeat and collapsing the exception into the general rule, so the agent either keeps the prohibited behavior or loses the narrower constraint. High geometric proximity does not imply semantic equivalence. An admission pipeline must first establish entity identity, scope, record kind, and explicit update semantics. Geometric similarity should deduplicate storage only after verifying that the new record asserts no state change and no change of scope.
+The 10:00-to-11:00 revision screened by the admission check (@sec-vol3-memory-admission-gate) is one instance of a wider class. A flipped flag ("notify me of failures" becoming "do not notify me of failures") and a scoped exception ("no meetings before 11:00 on Fridays") also land beside the record they modify in embedding space. Yet the first reverses it and the second must coexist with it. A similarity threshold fails differently on each, dropping the reversal as a repeat and collapsing the exception into the general rule, so the agent either keeps the prohibited behavior or loses the narrower constraint. High geometric proximity does not imply semantic equivalence. An admission pipeline must first establish entity identity, scope, record kind, and explicit update semantics. Geometric similarity should deduplicate storage only after verifying that the new record asserts no state change and no change of scope.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1640,7 +1704,7 @@ Flat, exact vector scans scale linearly with the number of candidate vectors, bu
 ::: {.fallacy-pitfall}
 **Pitfall**: *Evaluating memory on a static snapshot.*
 
-Benchmarking a memory subsystem against a static snapshot conceals the operational costs and failure modes that emerge under continuous mutation. Snapshot benchmarks ignore index drift, synchronization lag, compaction overhead, and stale-read anomalies. In napkin math \ref{nbk-06-storage-amplification}, modifying `{python} StorageAmplification.edited_str` files leaves a dense vector store without current entries for `{python} StorageAmplification.t_b_str`, compared to `{python} StorageAmplification.t_a_str` for a lexical and structural store. During that window, a query that needs the edited files must fall back to a direct read or return a partial result. Static tests also miss race conditions such as a delayed worker republishing superseded state or an explicitly deleted user preference persisting inside a rolled-up summary. Evaluate memory architectures using dynamic lifecycle fixtures (@sec-vol3-persistent-governance-eval), measuring end-to-end task completion, synchronization latency, and storage amplification across realistic write-read-delete workloads.
+Benchmarking a memory subsystem against a static snapshot conceals the operational costs and failure modes that emerge under continuous mutation. Snapshot benchmarks ignore index drift, synchronization lag, compaction overhead, and stale-read anomalies. Assume each store starts updating immediately and publishes all changes at completion. In napkin math \ref{nbk-06-storage-amplification}, modifying `{python} StorageAmplification.edited_str` files leaves a dense vector store without current entries for `{python} StorageAmplification.t_b_str`, compared to `{python} StorageAmplification.t_a_str` for a lexical and structural store. During that window, a query that needs the edited files must fall back to a direct read or return a partial result. Static tests also miss race conditions such as a delayed worker republishing superseded state or an explicitly deleted user preference persisting inside a rolled-up summary. Evaluate memory architectures using dynamic lifecycle fixtures (@sec-vol3-persistent-governance-eval), measuring end-to-end task completion, synchronization latency, and storage amplification across realistic write-read-delete workloads.
 :::
 
 ## Summary {#sec-vol3-long-term-memory-summary}
@@ -1652,18 +1716,18 @@ Every stored record is therefore a fallible claim, and a runtime rule below the 
 
 Validity also changes after a record is written, as sources advance and users revise or withdraw their earlier statements. The write path decides what can become a candidate and what each record claims. Every summary, lesson, vector, and index entry derived from a record depends on that record's support. Any change to that support must propagate to every derived artifact, and a lagging index must stop serving a superseded entry as current evidence when the source commits rather than when its replacement is ready. @Tbl-vol3-long-term-memory-key-equations collects the relations that size these reads and writes and decide when a record may be used.
 
-| **Equation**                                                                                                                                                                                                                                                                                                                                                                                            | **What it bounds or decides**                                                                                                                                | **Where derived**                    |
-|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------|
-| $\operatorname{score}(\LexicalDocument,\LexicalQuery)=\sum_{\QueryWord\in \LexicalQuery}\operatorname{IDF}(\QueryWord)\frac{\QueryWordFrequency(\QueryWord,\LexicalDocument)(\LexicalFrequencySaturation+1)}{\QueryWordFrequency(\QueryWord,\LexicalDocument)+\LexicalFrequencySaturation(1-\LexicalLengthNormalization+\LexicalLengthNormalization\lvert \LexicalDocument\rvert/\MeanDocumentLength)}$ | Lexical rank order; saturation ($\LexicalFrequencySaturation$) and length normalization ($\LexicalLengthNormalization$) outweigh raw repetition              | @eq-vol3-bm25                        |
-| $\EligibleVectorCount \EmbeddingDimension\ElementStorageSize$ bytes, $2\EligibleVectorCount \EmbeddingDimension$ FLOPs, intensity $2/\ElementStorageSize$                                                                                                                                                                                                                                               | Exact-scan time floor $\EligibleVectorCount \EmbeddingDimension\ElementStorageSize/\Bandwidth$ and an optimistic eligible-set ceiling under a latency budget | @sec-vol3-persistent-dense-retrieval |
-| $\PqApproximateDistance(\SearchQueryEmbedding, \StoredIndexVector) = \sum_{j=1}^{\PqSubvectorCount} \text{LUT}[\PqSubspaceIndex, \PqCentroidCode_j]$                                                                                                                                                                                                                                                    | Approximate squared distance and bytes touched per scored vector under IVF-PQ; $\PqSubvectorCount$ trades fidelity against code size                         | @eq-vol3-pq-adc                      |
-| $\operatorname{RRF}(\FusionCandidate) = \sum_{i:\,\FusionCandidate\in \FusionInputList_i} 1/(\RankFusionSmoothingConstant + \FusionInputRank_i(\FusionCandidate))$                                                                                                                                                                                                                                      | Fused candidate order across methods whose scores share no scale                                                                                             | @eq-vol3-reciprocal-rank-fusion      |
-| $\lfloor(\text{allowance} - \text{envelope})/(\text{body} + \text{metadata})\rfloor$                                                                                                                                                                                                                                                                                                                    | Complete records that fit a retrieval allowance once output and envelope are reserved                                                                        | @sec-vol3-persistent-quarantine      |
-| $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$                                                                                                                                                                                                                                                                                                                                              | Node count in a full tree with fixed branching factor greater than one                                                                                       | @sec-vol3-persistent-graphrag        |
-| $\text{IsValid}(\DerivedMemoryEntry, \QueryWorkspaceGeneration) = \big(\MemoryEntryBirthGeneration(\DerivedMemoryEntry) \le \QueryWorkspaceGeneration < \MemoryEntryDeathGeneration(\DerivedMemoryEntry)\big)$                                                                                                                                                                                          | Whether a derived entry may answer a query that requires generation $\QueryWorkspaceGeneration$                                                              | @eq-vol3-index-validity              |
-| $\TombstonedRecordFraction = \lvert \TombstonedNodeSet\rvert/\lvert \IndexGraphNodeSet\rvert$                                                                                                                                                                                                                                                                                                           | When tombstoned entries cost enough memory and recall to trigger compaction                                                                                  | @sec-vol3-persistent-invalidation    |
-| $\text{P}@\RetrievalCutoffCount = \lvert\RetrievedRecordSet_{\RetrievalCutoffCount} \cap \RelevantRecordSet\rvert/\RetrievalCutoffCount$, $\text{Recall}@\RetrievalCutoffCount = \lvert\RetrievedRecordSet_{\RetrievalCutoffCount} \cap \RelevantRecordSet\rvert/\lvert\RelevantRecordSet\rvert$                                                                                                        | Retrieval quality against a declared relevant set, with precision over the requested $\RetrievalCutoffCount$ and the stale-return rate beside it             | @eq-vol3-precision-at-k              |
-| $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                                                                                                                                                                                                                                | Whether a memory policy's added retrieval and maintenance cost is repaid in accepted tasks                                                                   | @eq-vol3-cost-per-accepted-task      |
+| **Equation**                                                                                                                                                                                                                                                                                                                                                                                            | **What it bounds or decides**                                                                                                                                | **Where derived**                             |
+|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------|
+| $\operatorname{score}(\LexicalDocument,\LexicalQuery)=\sum_{\QueryWord\in \LexicalQuery}\operatorname{IDF}(\QueryWord)\frac{\QueryWordFrequency(\QueryWord,\LexicalDocument)(\LexicalFrequencySaturation+1)}{\QueryWordFrequency(\QueryWord,\LexicalDocument)+\LexicalFrequencySaturation(1-\LexicalLengthNormalization+\LexicalLengthNormalization\lvert \LexicalDocument\rvert/\MeanDocumentLength)}$ | Lexical rank order; saturation ($\LexicalFrequencySaturation$) and length normalization ($\LexicalLengthNormalization$) outweigh raw repetition              | @eq-vol3-bm25                                 |
+| $\EligibleVectorCount \EmbeddingDimension\ElementStorageSize$ bytes, $2\EligibleVectorCount \EmbeddingDimension$ FLOPs, intensity $2/\ElementStorageSize$                                                                                                                                                                                                                                               | Exact-scan time floor $\EligibleVectorCount \EmbeddingDimension\ElementStorageSize/\Bandwidth$ and an optimistic eligible-set ceiling under a latency budget | @sec-vol3-persistent-dense-retrieval          |
+| $\PqApproximateDistance(\SearchQueryEmbedding, \StoredIndexVector) = \sum_{j=1}^{\PqSubvectorCount} \text{LUT}[\PqSubspaceIndex, \PqCentroidCode_j]$                                                                                                                                                                                                                                                    | Approximate squared distance and bytes touched per scored vector under IVF-PQ; $\PqSubvectorCount$ trades fidelity against code size                         | @eq-vol3-pq-adc                               |
+| $\operatorname{RRF}(\FusionCandidate) = \sum_{i:\,\FusionCandidate\in \FusionInputList_i} 1/(\RankFusionSmoothingConstant + \FusionInputRank_i(\FusionCandidate))$                                                                                                                                                                                                                                      | Fused candidate order across methods whose scores share no scale                                                                                             | @eq-vol3-reciprocal-rank-fusion               |
+| $\lfloor(\text{allowance} - \text{envelope})/(\text{body} + \text{metadata})\rfloor$                                                                                                                                                                                                                                                                                                                    | Complete records that fit a retrieval allowance once output and envelope are reserved                                                                        | @sec-vol3-persistent-quarantine               |
+| $(\text{children}^{\text{depth}+1}-1)/(\text{children}-1)$                                                                                                                                                                                                                                                                                                                                              | Node count in a full tree with fixed branching factor greater than one                                                                                       | @sec-vol3-persistent-graphrag                 |
+| $\text{IsValid}(\DerivedMemoryEntry, \QueryWorkspaceGeneration) = \big(\MemoryEntryBirthGeneration(\DerivedMemoryEntry) \le \QueryWorkspaceGeneration < \MemoryEntryDeathGeneration(\DerivedMemoryEntry)\big)$                                                                                                                                                                                          | Whether a derived entry may answer a query that requires generation $\QueryWorkspaceGeneration$                                                              | @eq-vol3-index-validity                       |
+| $\TombstonedRecordFraction = \lvert \TombstonedNodeSet\rvert/\lvert \IndexGraphNodeSet\rvert$                                                                                                                                                                                                                                                                                                           | When tombstoned entries cost enough memory and recall to trigger compaction                                                                                  | @sec-vol3-persistent-invalidation             |
+| $\text{P}@\RetrievalCutoffCount = \lvert\RetrievedRecordSet_{\RetrievalCutoffCount} \cap \RelevantRecordSet\rvert/\RetrievalCutoffCount$, $\text{Recall}@\RetrievalCutoffCount = \lvert\RetrievedRecordSet_{\RetrievalCutoffCount} \cap \RelevantRecordSet\rvert/\lvert\RelevantRecordSet\rvert$                                                                                                        | Retrieval quality against a declared relevant set, with precision over the requested $\RetrievalCutoffCount$ and the stale-return rate beside it             | @eq-vol3-precision-at-k, @eq-vol3-recall-at-k |
+| $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                                                                                                                                                                                                                                | Whether a memory policy's added retrieval and maintenance cost is repaid in accepted tasks                                                                   | @eq-vol3-cost-per-accepted-task               |
 
 : **Key Equations of Long-Term Memory**: These relations describe candidate ranking, resource requirements, record validity, and memory policy evaluation. {#tbl-vol3-long-term-memory-key-equations tbl-colwidths="[46,36,18]"}
 
@@ -1709,7 +1773,7 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 (c) The task owner wants 13 records staged. Metadata cannot be dropped, because the version labels are what let the model tell `r17` from `r18`. What is the largest body excerpt per record that meets the request?
 (d) Two more tool results adding 512 tokens of other input arrive before the call. How many complete records fit now, and which reservation should the runtime recompute before dispatch?
 
-**2. Where the exact scan stops paying (Basic).** A tenant's store holds $\EligibleVectorCount = 2{,}000{,}000$ vectors of dimension $\EmbeddingDimension = 1{,}024$ in FP16 ($\ElementStorageSize = 2$ bytes). The host sustains 100 GB/s of memory bandwidth and 2 TFLOP/s of peak arithmetic, and each search has a 5 ms latency budget.
+**2. Where the exact scan stops paying (Basic).** A tenant's store holds $\EligibleVectorCount = 2{,}000{,}000$ vectors of dimension $\EmbeddingDimension = 1{,}024$ in FP16 (`{python} VectorScanLatencyFloor.fp16_width_math` bytes). The host sustains 100 GB/s of memory bandwidth and 2 TFLOP/s of peak arithmetic, and each search has a 5 ms latency budget.
 
 (a) Compute the bytes, FLOPs, and arithmetic intensity of one exact scan, and compare the intensity with the host's ridge point.
 (b) What is the bandwidth floor for one full scan, and what optimistic eligible-vector ceiling does that floor set under the budget?
@@ -1718,9 +1782,9 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 
 **3. How much agreement buys (Basic).** Lexical search returns P, Q, R, S in that order, and dense search returns S, T, P, U. Every candidate is fully scoped to the same `r18` snapshot, ties break by candidate identifier, and the runtime stages three records.
 
-(a) With $\RankFusionSmoothingConstant = 60$, compute every fused score with @eq-vol3-reciprocal-rank-fusion and the staged set.
-(b) Find the largest rank $\FusionInputRank$ at which a candidate appearing at rank $\FusionInputRank$ in both lists still outscores a candidate at rank 1 in only one list, for $\RankFusionSmoothingConstant = 60$ and for $\RankFusionSmoothingConstant = 1$.
-(c) Candidate Q is the reproducer test the agent must read. Is there any positive $\RankFusionSmoothingConstant$ at which Q outranks P? How does Q reach the staged set at $\RankFusionSmoothingConstant = 60$, and what should the runtime do instead of relying on that?
+(a) With `{python} HybridRankFusion.smoothing_math`, compute every fused score with @eq-vol3-reciprocal-rank-fusion and the staged set.
+(b) Find the largest rank $\FusionInputRank$ at which a candidate appearing at rank $\FusionInputRank$ in both lists still outscores a candidate at rank 1 in only one list, for `{python} HybridRankFusion.smoothing_math` and for $\RankFusionSmoothingConstant = 1$.
+(c) Candidate Q is the reproducer test the agent must read. Is there any positive $\RankFusionSmoothingConstant$ at which Q outranks P? How does Q reach the staged set at `{python} HybridRankFusion.smoothing_math`, and what should the runtime do instead of relying on that?
 
 **4. How much the task names (Intermediate).** Transfer the choice of retrieval policy (@sec-vol3-long-term-memory-agentic-retrieval) to the research agent, whose store holds notes distilled from fetched pages. Every model round takes 4 s, and retrieval operations are fast enough to ignore. Each note serializes to 600 tokens with its metadata, the retrieval allowance is 6,144 tokens, and everything retrieved stays in context until the answer. Three policies are available. A *direct read* stages exactly the records the task names, with no extra round. *Pre-staging* stages the top 8 ranked notes before the first call; when that set lacks needed evidence, the model falls back to probing for what is missing. A *model-directed probe* costs one model round and returns 2 notes. Every policy ends with one answer round. Three tasks arrive:
 
@@ -1728,7 +1792,7 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 - R2: “What has earlier work in this project established about battery fade under fast charging?” The evidence is three unnamed notes. Pre-staging captures all three with probability 0.8, and a miss costs one probe round. Directed search needs two probe rounds.
 - R3: “Trace where the 40 percent figure in `n-4412` came from.” The evidence is `n-4412` and three further notes, each found only from a citation in the one before. Pre-staging includes `n-4412` but captures the whole chain with probability 0.1, and a miss costs three dependent probe rounds. Directed search needs four dependent probe rounds.
 
-(a) For R1, compute the expected latency and staged tokens of each policy. Which policy wins, and what does pre-staging add that the research agent's binding constraint makes costly?
+(a) For R1, compute the expected latency and staged tokens of each policy. Which policy wins, and what does pre-staging add that the research agent's limiting constraint makes costly?
 (b) For R2, compare pre-staging with directed search in expected latency, expected staged tokens, and worst-case staged tokens against the allowance. Which should the runtime choose?
 (c) For R3, compute the same quantities for pre-staging and for directed search. Why is pre-staging's lower expected latency not a reason to choose it?
 (d) Design a policy for R3 that combines two of the three, and compute its latency and staged tokens. State the selection rule the three tasks illustrate, and name the property of a returned record that stays the same whichever policy retrieves it.
@@ -1752,7 +1816,7 @@ Every quantity in these exercises is a hypothetical given chosen for round arith
 (a) How many days until the $\TombstonedRecordFraction$ trigger fires, and what is $\TombstonedRecordFraction$ when the retention deadline arrives? Which constraint sets the compaction schedule?
 (b) How long does one compaction take, and how large is the exclusion set just before it?
 (c) Each superseded preference also appears in two session summaries of about 1,000 tokens each. How many summary tokens per day would regeneration cost, and what cheaper treatment does the write lifecycle allow for a summary that is only historical?
-(d) The repair agent's binding hazard is its own edits making indexed copies stale. Name the support agent's binding hazard and the mechanism in this chapter that answers it.
+(d) The repair agent's dominant hazard is its own edits making indexed copies stale. Name the support agent's dominant hazard and the mechanism in this chapter that answers it.
 
 **8. Typed edges as a budget control (Intermediate).** A structural graph around a seed function has, on average, 4 outgoing call edges and 10 import edges per node. The retrieval allowance is 8,192 tokens, each node record serializes to 200 tokens, and edges plus the envelope take 150 tokens. Treat the neighborhood as an exact tree with no repeated nodes.
 

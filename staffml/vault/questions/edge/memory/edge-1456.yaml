@@ -10,31 +10,31 @@ phase: both
 taxonomy_subject: llm-inference
 taxonomy_concepts:
   - mlsys.kv-cache
-title: KV Cache Scaling on a 32 GB NVIDIA A10
-scenario: You are deploying a 7B parameter LLM for on-premise inference using an NVIDIA A10 accelerator with 32 GB of memory. The model weights are fully quantized to INT8. During load testing, the system handles a batch size of 8 with a 4096-token context window flawlessly, but consistently throws an Out of Memory (OOM) error when the batch size is increased to 14. The model architecture features 32 layers, 32 attention heads, and a head dimension of 128, utilizing FP16 precision for the KV cache.
-question: Why does the 7B INT8 LLM OOM at batch size 14 with a 4096-token context on a 32 GB NVIDIA A10?
+title: KV Cache Scaling on a 24 GB NVIDIA A10
+scenario: You are deploying a 7B parameter LLM for on-premise inference using an NVIDIA A10 accelerator with 24 GB of memory. The model weights are fully quantized to INT8. During load testing, the system handles a batch size of 8 with a 4096-token context window flawlessly, but consistently throws an Out of Memory (OOM) error when the batch size is increased to 14. The model architecture features 32 layers, 32 attention heads, and a head dimension of 128, utilizing FP16 precision for the KV cache.
+question: Why does the 7B INT8 LLM OOM at batch size 14 with a 4096-token context on a 24 GB NVIDIA A10?
 details:
-  realistic_solution: The correct approach is to calculate the precise memory footprint of the weights and the dynamic KV cache. While the INT8 weights consume a relatively small and static portion of memory, the KV cache grows linearly with batch size. By calculating the per-token KV cache size and multiplying it by the context length and batch size, it becomes clear that the KV cache alone consumes roughly 28 GB at a batch size of 14. Combined with the weights, the total footprint easily exceeds the strict 32 GB limit of the accelerator.
+  realistic_solution: The correct approach is to calculate the memory footprint of the weights and the dynamic KV cache in consistent binary units, since the 24 GB NVIDIA A10 provides 24 GiB of VRAM. The 7B INT8 weights consume 7 * 10^9 bytes, or about 6.52 GiB, while the KV cache grows linearly with batch size at 0.5 MiB per token, or 2 GiB per 4096-token sequence. At batch size 8, the KV cache uses 16 GiB and total memory is about 22.52 GiB, fitting inside 24 GiB before runtime overhead. At batch size 14, the KV cache alone consumes 28 GiB, bringing the combined footprint to about 34.52 GiB and exceeding the strict 24 GiB limit of the accelerator.
   common_mistake: |
-    **The Pitfall:** Focusing only on the static weight memory (7GB) and assuming the remaining 25GB is sufficient for inference overhead.
+    **The Pitfall:** Focusing only on the static weight memory (~6.52 GiB, or 7 GB decimal) and assuming the remaining ~17.48 GiB is sufficient for inference overhead.
     **The Rationale:** Candidates fail to account for how aggressively the KV cache scales with both batch size and sequence length during batched generation.
     **The Consequence:** Deploying configurations that inevitably crash with Out of Memory (OOM) errors in production under load.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Accelerator memory: 32 GB.
-    - 7B INT8 weights.
+    - Accelerator memory: 24 GB marketed (24 GiB binary).
+    - 7B INT8 weights (7 * 10^9 bytes at 1 byte/param).
     - KV Cache parameters: 32 layers, 32 heads, 128 dimensions, FP16 (2 bytes).
-    - Context: 4096 tokens, Batch Size: 14.
+    - Context: 4096 tokens; Batch Sizes: 8 and 14.
 
     **Calculations:**
-    - Weights memory = 7 GB.
-    - KV Cache per token = 2 (K+V) * 32 * 32 * 128 * 2 bytes = 524,288 bytes (0.5 MB).
-    - KV Cache per sequence = 4096 * 0.5 MB = 2 GB.
-    - Total KV Cache for Batch Size 14 = 14 * 2 GB = 28 GB.
-    - Total Memory = 7 GB + 28 GB = 35 GB.
+    - Weights memory = 7 * 10^9 bytes / 1024^3 = 6.52 GiB.
+    - KV Cache per token = 2 (K+V) * 32 * 32 * 128 * 2 bytes = 524,288 bytes (0.5 MiB).
+    - KV Cache per sequence = 4096 * 0.5 MiB = 2 GiB.
+    - Batch Size 8: KV Cache = 8 * 2 GiB = 16 GiB; Total = 6.52 GiB + 16 GiB = 22.52 GiB (< 24 GiB, fits before runtime overhead).
+    - Batch Size 14: KV Cache = 14 * 2 GiB = 28 GiB; Total = 6.52 GiB + 28 GiB = 34.52 GiB (> 24 GiB limit).
 
     **Conclusion & Interpretation:**
-    - **Result: 35 GB > 32 GB limit, resulting in an OOM error (Memory-Bound).** The KV cache footprint scales linearly and overtakes static weight memory.
+    - **Result: 34.52 GiB > 24 GiB limit at batch size 14, resulting in an OOM error (Memory-Bound).** Batch size 8 uses 22.52 GiB (fitting before runtime overhead), whereas batch size 14 pushes the KV cache alone to 28 GiB and overflows the 24 GiB NVIDIA A10.
 status: published
 provenance: imported
 requires_explanation: false

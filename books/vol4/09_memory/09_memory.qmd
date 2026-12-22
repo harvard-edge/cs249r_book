@@ -211,102 +211,13 @@ class AisleKalman:
 
 The **predict** step advances the state estimate across time without incorporating new external evidence. Between two successive LiDAR sweeps separated by $\NominalFrameInterval$ = `{python} AisleKalman.dt_str`, wheel odometry (@sec-memory-localization-slam) indicates that the mobile base closed the distance by $\BaseOdometrySpeed\,\NominalFrameInterval$, yielding the prior prediction $\RemainingDistanceEstimate^- = \RemainingDistanceEstimate - \BaseOdometrySpeed\,\NominalFrameInterval$. Odometry, however, carries inherent uncertainty. An illustrative speed disturbance of `{python} AisleKalman.sigma_v_str` m/s (from minor wheel slip on polished concrete, for example) accumulates `{python} AisleKalman.sigma_w_str` of standard deviation over that single sweep interval. Because independent errors combine in quadrature, $\DistanceEstimateStandardDeviation^2_{-} = \DistanceEstimateStandardDeviation^2 + \OdometryNoiseStandardDeviation^2$, an initial `{python} AisleKalman.sigma_prior_str` uncertainty expands to `{python} AisleKalman.sigma_pred_str`. Without new measurement constraints, prediction inevitably inflates state uncertainty.
 
-```{python}
-#| echo: false
-#| label: calc-perception-imu-error-growth
-#| warning: false
-#| message: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ IMU ERROR GROWTH WITHOUT A RANGE UPDATE
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: The IMU paragraph of @sec-perception-state-estimation.
-# │
-# │ Goal:    Show from the BMI088 datasheet why white noise and constant offsets
-# │          grow differently under integration, and which one limits coasting.
-# │ Show:    over 1 s: 0.010 deg two-sided (0.014 deg upper bound) from gyro
-# │          noise vs 1 deg from the zero-rate offset (19.2 mm at the rack end);
-# │          0.64 mm two-sided (0.9 mm upper bound) from accelerometer noise vs
-# │          98 mm from the zero-g offset, about twice delta_loc.
-# │ How:     Scenarios.WarehouseImuOneSecondCoast applies N_g sqrt(T) and
-# │          N_a sqrt(T^3 / 3) directly to one-sided datasheet noise density
-# │          (conservative sqrt(2) upper bound); exact two-sided intensity
-# │          q_c = N_1^2 / 2 divides both spreads by sqrt(2). Offsets give
-# │          b_g T and b_a T^2 / 2. BMI088 datasheet rev 1.9 (Jan 2024),
-# │          Tables 4-5, typical values (Sensors.IMU.Bosch_BMI088).
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim import *
-from mlsysim.core.units import *
-from mlsysim.fmt import fmt, fmt_int, fmt_length, check
-
-AISLE = Embodied.Scenario.WarehouseAisle
-
-class ImuErrorGrowth:
-    """Attitude and position error of the BMI088 integrated open loop."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    g0 = 1.0 * standard_gravity  # category: constant (standard gravity)
-    imu = Embodied.MobileManipulator.WarehouseMobileManipulator.imu  # category: datasheet (registry: Bosch BMI088)
-    n_gyro = imu.gyro_noise_density.to("deg/s/Hz**0.5").magnitude  # category: datasheet (BMI088 gyro rate-noise density)
-    b_gyro = imu.gyro_zero_rate_offset.to("deg/s").magnitude  # category: datasheet (BMI088 typical zero-rate offset, offset cancellation off)
-    n_acc = (imu.accel_noise_density / g0).to("Hz**-0.5").magnitude  # category: datasheet (BMI088 accel noise density X/Y, in g/sqrt(Hz))
-    b_acc = (imu.accel_zero_g_offset / g0).to("dimensionless").magnitude  # category: datasheet (BMI088 typical zero-g offset, in g)
-    t_coast = Scenarios.WarehouseImuOneSecondCoast.duration  # category: illustrative (interval without a range update)
-    z = AISLE.d_clear  # category: illustrative (rack-end distance)
-    delta_loc = AISLE.delta_loc  # category: illustrative (along-travel localization allowance)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    T = t_coast.to(second).magnitude
-    R = Scenarios.WarehouseImuOneSecondCoast.result
-    ang_noise_deg = R.heading_noise.to("deg").magnitude
-    ang_noise_twosided_deg = ang_noise_deg / math.sqrt(2)
-    ang_bias_deg = R.heading_bias.to("deg").magnitude
-    lat_bias = R.lateral_bias
-    pos_noise = R.position_noise
-    pos_noise_twosided = pos_noise / math.sqrt(2)
-    pos_bias = R.position_bias
-    bias_over_loc = R.bias_over_reference
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(ang_noise_deg - 0.014) < 1e-9, f"Unexpected gyro-noise angle: {ang_noise_deg}")
-    check(abs(ang_noise_twosided_deg - 0.014 / math.sqrt(2)) < 1e-9, f"Unexpected two-sided gyro-noise angle: {ang_noise_twosided_deg}")
-    check(abs(lat_bias.magnitude - 19.2) < 0.05, f"Unexpected lateral error from gyro offset: {lat_bias}")
-    check(abs(pos_noise.magnitude - 0.91) < 0.01, f"Unexpected position error from accel noise: {pos_noise}")
-    check(abs(pos_noise_twosided.magnitude - 0.64) < 0.01, f"Unexpected two-sided accel position noise: {pos_noise_twosided}")
-    check(abs(pos_bias.magnitude - 98.1) < 0.05, f"Unexpected position error from accel offset: {pos_bias}")
-    check(1.8 < bias_over_loc < 2.1, f"Prose says the offset term is about twice delta_loc: {bias_over_loc}")
-    check(pos_bias > 50 * pos_noise, "Prose says offsets, not white noise, limit coasting")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    n_gyro_str = fmt(n_gyro, precision=3)
-    b_gyro_str = fmt(b_gyro, precision=0)
-    n_acc_str = fmt_int(round(n_acc * 1e6))
-    b_acc_str = fmt_int(round(b_acc * 1e3))
-    t_coast_str = fmt(T, precision=0)
-    ang_noise_str = fmt(ang_noise_deg, precision=3)
-    ang_noise_twosided_str = fmt(ang_noise_twosided_deg, precision=3)
-    ang_bias_str = fmt(ang_bias_deg, precision=0)
-    z_str = fmt_length(z.to(meter), unit=meter, precision=2)
-    lat_bias_str = fmt_length(lat_bias, unit=millimeter, precision=1)
-    pos_noise_str = fmt_length(pos_noise, unit=millimeter, precision=1)
-    pos_noise_twosided_str = fmt_length(pos_noise_twosided, unit=millimeter, precision=2)
-    pos_bias_str = fmt_length(pos_bias, unit=millimeter, precision=1)
-    delta_loc_str = fmt_length(delta_loc.to(millimeter), unit=millimeter, precision=0)
-```
-
-The robot's inertial measurement unit (IMU) is the other source of high-rate data for the predict step, and its datasheet shows why dead reckoning cannot sustain an accurate estimate on its own. A sensor's datasheet noise density $\SensorNoiseDensity$ states how much random error it adds per square root of one-sided measurement bandwidth. Because continuous-time white-noise intensity equals half the squared one-sided spectral density ($\SensorNoiseDensity^2/2$), integrating white noise of density $\SensorNoiseDensity$ for $\InertialIntegrationTime$ seconds yields a standard deviation of $(\SensorNoiseDensity/\sqrt{2})\sqrt{\InertialIntegrationTime}$; equating the continuous intensity directly to $\SensorNoiseDensity^2$ omits that $1/\sqrt{2}$ factor and gives a conservative upper bound of $\SensorNoiseDensity\sqrt{\InertialIntegrationTime}$, whereas a fixed offset integrates in proportion to $\InertialIntegrationTime$. On the Bosch BMI088 [@bosch2024bmi088], the gyroscope pairs a rate-noise density of `{python} ImuErrorGrowth.n_gyro_str` °/s/$\sqrt{\text{Hz}}$ with an uncalibrated zero-rate bias of `{python} ImuErrorGrowth.b_gyro_str` °/s. Across `{python} ImuErrorGrowth.t_coast_str` s without external range correction, random gyro noise accumulates only `{python} ImuErrorGrowth.ang_noise_twosided_str`° (`{python} ImuErrorGrowth.ang_noise_str`° under the conservative $\SensorNoiseDensity\sqrt{\InertialIntegrationTime}$ bound), whereas the constant bias grows linearly to `{python} ImuErrorGrowth.ang_bias_str`°. At `{python} ImuErrorGrowth.z_str`, that angular drift projects into `{python} ImuErrorGrowth.lat_bias_str` of lateral displacement for the rack upright.
-
-Accelerometer errors compound faster still because acceleration undergoes double integration to recover position. The BMI088 accelerometer has a noise density of `{python} ImuErrorGrowth.n_acc_str` µg/$\sqrt{\text{Hz}}$ and an uncalibrated zero-g offset of `{python} ImuErrorGrowth.b_acc_str` mg. Over that same `{python} ImuErrorGrowth.t_coast_str` s interval, integrated white noise contributes only `{python} ImuErrorGrowth.pos_noise_twosided_str`, or `{python} ImuErrorGrowth.pos_noise_str` under the conservative $\SensorNoiseDensity^2$ intensity bound (its position variance grows with the cube of time, a law derived in @sec-memory-belief-through-occlusion). The constant offset instead scales quadratically with elapsed time ($\tfrac{1}{2} \AccelerometerBias \InertialIntegrationTime^2$), reaching `{python} ImuErrorGrowth.pos_bias_str` of drift, about twice the `{python} ImuErrorGrowth.delta_loc_str` localization allowance.
-
-In this illustrative uncalibrated case, sensor offsets dominate broadband noise and limit how long the inertial system can coast uncorrected. Practical estimators therefore augment the state vector to estimate these biases online, an approach that succeeds only while the available measurements and executed motion constrain the relevant bias components (the observability condition of @sec-memory-state-estimation-bounds). The estimators also use the underlying noise densities to parameterize the process noise, the matrix generalization of the odometry variance $\OdometryNoiseStandardDeviation^2$ that the general filter writes as $\ProcessNoiseCovariance$, converting one-sided datasheet densities to two-sided continuous intensities $\SensorNoiseDensity^2/2$ (or retaining $\SensorNoiseDensity^2$ as a conservative factor-of-two variance margin). Because these offsets drift with temperature and vary across physical chips, operating parameters must be identified through in-situ stationary calibration on the physical platform rather than taken from static datasheet ratings.
-
 The **update** step incorporates a fresh scalar measurement $\DistanceMeasurement$ characterized by variance $\DepthStandardDeviation^2$. The updated posterior is a linear combination, $\RemainingDistanceEstimate = (1-\ScalarKalmanGain)\,\RemainingDistanceEstimate^- + \ScalarKalmanGain\,\DistanceMeasurement$. Assuming the prior prediction error and measurement noise remain statistically independent, the posterior variance evaluates to $(1-\ScalarKalmanGain)^2 \DistanceEstimateStandardDeviation^2_{-} + \ScalarKalmanGain^2 \DepthStandardDeviation^2$. Minimizing this variance with respect to the blending weight $\ScalarKalmanGain$ produces the optimal Kalman gain, which balances each information source inversely against its relative uncertainty:
 $$\ScalarKalmanGain = \frac{\DistanceEstimateStandardDeviation^2_{-}}{\DistanceEstimateStandardDeviation^2_{-} + \DepthStandardDeviation^2}, \qquad \RemainingDistanceEstimate = \RemainingDistanceEstimate^- + \ScalarKalmanGain\,(\DistanceMeasurement - \RemainingDistanceEstimate^-), \qquad \DistanceEstimateStandardDeviation^2 = (1 - \ScalarKalmanGain)\,\DistanceEstimateStandardDeviation^2_{-}$$
 The residual $\DistanceMeasurement - \RemainingDistanceEstimate^-$ constitutes the **innovation**\index{Innovation!definition}, the new information supplied by the measurement that the forward projection did not capture. Given the Ouster OS1-64's worst-case datasheet range precision of `{python} AisleKalman.sigma_lidar_str`, the computed gain is `{python} AisleKalman.g_lidar_str`. The estimator shifts approximately one-third of the way toward the raw LiDAR reading, contracting the posterior standard deviation to `{python} AisleKalman.sigma_lidar_post_str`, a modeled spread tighter than either input alone. Because published precision specifications typically reflect ideal calibration conditions rather than real-time operating modes, this sensor variance must be verified at the configured operational scan rate. The sensor's separate `{python} AisleKalman.bias_r_str` systematic accuracy offset represents a structural bias that zero-mean Gaussian models cannot accommodate; offline calibration must eliminate this offset, or the downstream safety clearance margin must absorb it explicitly.
 
 Fusing a second sensor executes as a sequential update step. The illustrative stereo camera rig analyzed in @sec-perception-error-clearance achieves $\DepthStandardDeviation =$ `{python} AisleKalman.sigma_stereo_str` at the `{python} AisleKalman.z_str` rack-end distance. Fusing this measurement yields a stereo gain of `{python} AisleKalman.g_stereo_str`, shrinking the final fused standard deviation to `{python} AisleKalman.sigma_fused_str`. For statistically independent measurements captured at the same physical instant, update ordering is commutative: each observation contributes an information increment, and their underlying precision matrices (inverse variances) sum directly.
 
-A misdated measurement breaks this estimation algebra silently. Suppose a stereo depth observation is tagged with its host arrival timestamp, which @sec-perception-handoff shows hides exposure, readout, and transport delay, rather than with its physical exposure epoch. The filter erroneously pairs this observation with a robot pose `{python} AisleKalman.bias_misdate_str` further along the aisle than where the photons actually struck the sensor. That pose offset makes the measured range read systematically long by the same spatial displacement, causing the update to drag the state estimate `{python} AisleKalman.bias_post_str` away from the physical obstacle while reporting the same deceptively tight `{python} AisleKalman.sigma_fused_str` standard deviation. The resulting physical error spans approximately `{python} AisleKalman.bias_in_sigmas_str` reported standard deviations in the hazardous direction, yet the filter's covariance update detects nothing amiss because algebraic variance reduction depends entirely on modeled sensor noise rather than measurement residuals. Corrupt timestamps are therefore far more dangerous than dropped sensor frames. Dropping the stereo frame instead would leave the posterior uncertainty at `{python} AisleKalman.sigma_lidar_post_str`, imprecise but statistically honest.
+A misdated measurement breaks this estimation algebra silently. Suppose a stereo depth observation is tagged with its host arrival timestamp, which @sec-perception-handoff shows hides exposure, readout, and transport delay, rather than with its physical exposure epoch. The filter erroneously pairs this observation with a robot pose `{python} AisleKalman.bias_misdate_str` further along the aisle than where the photons actually struck the sensor. That pose offset makes the measured range read systematically long by the same spatial displacement, causing the update to drag the state estimate `{python} AisleKalman.bias_post_str` away from the physical obstacle while reporting the same deceptively tight `{python} AisleKalman.sigma_fused_str` standard deviation. The resulting physical error spans approximately `{python} AisleKalman.bias_in_sigmas_str` reported standard deviations in the hazardous direction, yet the filter's covariance update detects nothing amiss because algebraic variance reduction depends on the predicted variance and modeled sensor noise rather than measurement residuals. Corrupt timestamps are therefore far more dangerous than dropped sensor frames. Dropping the stereo frame instead would leave the posterior uncertainty at `{python} AisleKalman.sigma_lidar_post_str`, imprecise but statistically honest.
 
 Set side by side on one range-error scale (@fig-08-kalman-predict-update), the stages read as a single story. Prediction increases the standard deviation from `{python} AisleKalman.sigma_prior_str` to `{python} AisleKalman.sigma_pred_str`, each update narrows it below both of its inputs to a final `{python} AisleKalman.sigma_fused_str`, and the misdated column reports that same tight spread while its center sits `{python} AisleKalman.bias_post_str` from the true range, the only bar that does not contain the truth.
 
@@ -393,7 +304,96 @@ $$\PredictedStateEstimate = \StateTransitionMatrix\,\PreviousUpdatedStateEstimat
 $$\MeasurementInnovation_k = \MeasurementVector_k - \MeasurementMatrix\PredictedStateEstimate, \quad \InnovationCovariance_k = \MeasurementMatrix\PredictedErrorCovariance\MeasurementMatrix^\top + \MeasurementNoiseCovariance, \quad \KalmanGain_{k} = \PredictedErrorCovariance\MeasurementMatrix^\top\InnovationCovariance_k^{-1}, \quad \UpdatedStateEstimate = \PredictedStateEstimate + \KalmanGain_{k}\MeasurementInnovation_k, \quad \UpdatedErrorCovariance = (\IdentityMatrix - \KalmanGain_{k}\MeasurementMatrix)\,\PredictedErrorCovariance$$ {#eq-percep-kf-update}
 The step index $\EstimatorStepIndex$ advances with each discrete update. The subscript $\EstimatorStepIndex|\EstimatorStepIndex-1$ marks the prior prediction before measurement $\MeasurementVector_k$ arrives, and $\EstimatorStepIndex|\EstimatorStepIndex$ marks the posterior estimate after incorporating it. In this formulation, $\MeasurementInnovation_k$ represents the innovation vector, $\InnovationCovariance_k$ denotes innovation covariance, and $\KalmanGain_{k}$ signifies the Kalman gain matrix (designated $\KalmanGain_{k}$ to reserve $\Glyph{\mathbf{K}}$ for camera intrinsic calibration matrices). The preceding scalar analysis corresponds to the degenerate setting $\StateTransitionMatrix = \MeasurementMatrix = 1$, with the odometry displacement $-\BaseOdometrySpeed\,\NominalFrameInterval$ entering as a known control input. @Eq-percep-kf-predict omits that input term for brevity, and the term shifts the mean without changing $\EstimationErrorCovariance$. Under linear dynamics and additive Gaussian noise, this closed-form update yields the provably optimal minimum-variance unbiased estimate. If nonlinearities or non-Gaussian noise corrupt the process, the update functions merely as an empirical linear estimator whose output covariance requires experimental validation.
 
-Physical robotic sensors are inherently nonlinear functions of platform state. A LiDAR range measurement to the rack upright evaluates to $\UprightRange = \|\UprightPosition - \BasePosition\|$, while a camera records target bearings through the nonlinear pinhole projection detailed in @eq-percep-pinhole-projection. The **extended Kalman filter (EKF)**\index{Extended Kalman filter!definition} [@smith1962application] adapts @eq-percep-kf-update to nonlinear regimes by evaluating the measurement function $\MeasurementFunction(\PredictedStateEstimate)$ directly and substituting the linear projection $\MeasurementMatrix$ with the measurement Jacobian $\nabla_{\EstimatorState} \MeasurementFunction$ evaluated at the current state prediction. For a scalar range reading, this Jacobian with respect to platform base position reduces to the unit line-of-sight vector directed from the upright toward the base. This Taylor-series linearization is a first-order approximation. Substantial curvature across the prior distribution, common when estimating bearings to nearby obstacles or operating under broad initial uncertainty, can therefore cause the EKF to underestimate its true estimation error [@julier2004unscented]. This failure mode makes the empirical consistency evaluations of @sec-memory-estimator-consistency safety requirements rather than optional checks.
+```{python}
+#| echo: false
+#| label: calc-perception-imu-error-growth
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IMU ERROR GROWTH WITHOUT A RANGE UPDATE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: The IMU paragraph of @sec-perception-state-estimation.
+# │
+# │ Goal:    Show from the BMI088 datasheet why white noise and constant offsets
+# │          grow differently under integration, and which one limits coasting.
+# │ Show:    over 1 s: 0.010 deg two-sided (0.014 deg upper bound) from gyro
+# │          noise vs 1 deg from the zero-rate offset (19.2 mm at the rack end);
+# │          0.64 mm two-sided (0.9 mm upper bound) from accelerometer noise vs
+# │          98 mm from the zero-g offset, about twice delta_loc.
+# │ How:     Scenarios.WarehouseImuOneSecondCoast applies N_g sqrt(T) and
+# │          N_a sqrt(T^3 / 3) directly to one-sided datasheet noise density
+# │          (conservative sqrt(2) upper bound); exact two-sided intensity
+# │          q_c = N_1^2 / 2 divides both spreads by sqrt(2). Offsets give
+# │          b_g T and b_a T^2 / 2. BMI088 datasheet rev 1.9 (Jan 2024),
+# │          Tables 4-5, typical values (Sensors.IMU.Bosch_BMI088).
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import *
+from mlsysim.core.units import *
+from mlsysim.fmt import fmt, fmt_int, fmt_length, check
+
+AISLE = Embodied.Scenario.WarehouseAisle
+
+class ImuErrorGrowth:
+    """Attitude and position error of the BMI088 integrated open loop."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    g0 = 1.0 * standard_gravity  # category: constant (standard gravity)
+    imu = Embodied.MobileManipulator.WarehouseMobileManipulator.imu  # category: datasheet (registry: Bosch BMI088)
+    n_gyro = imu.gyro_noise_density.to("deg/s/Hz**0.5").magnitude  # category: datasheet (BMI088 gyro rate-noise density)
+    b_gyro = imu.gyro_zero_rate_offset.to("deg/s").magnitude  # category: datasheet (BMI088 typical zero-rate offset, offset cancellation off)
+    n_acc = (imu.accel_noise_density / g0).to("Hz**-0.5").magnitude  # category: datasheet (BMI088 accel noise density X/Y, in g/sqrt(Hz))
+    b_acc = (imu.accel_zero_g_offset / g0).to("dimensionless").magnitude  # category: datasheet (BMI088 typical zero-g offset, in g)
+    t_coast = Scenarios.WarehouseImuOneSecondCoast.duration  # category: illustrative (interval without a range update)
+    z = AISLE.d_clear  # category: illustrative (rack-end distance)
+    delta_loc = AISLE.delta_loc  # category: illustrative (along-travel localization allowance)
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    T = t_coast.to(second).magnitude
+    R = Scenarios.WarehouseImuOneSecondCoast.result
+    ang_noise_deg = R.heading_noise.to("deg").magnitude
+    ang_noise_twosided_deg = ang_noise_deg / math.sqrt(2)
+    ang_bias_deg = R.heading_bias.to("deg").magnitude
+    lat_bias = R.lateral_bias
+    pos_noise = R.position_noise
+    pos_noise_twosided = pos_noise / math.sqrt(2)
+    pos_bias = R.position_bias
+    bias_over_loc = R.bias_over_reference
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(ang_noise_deg - 0.014) < 1e-9, f"Unexpected gyro-noise angle: {ang_noise_deg}")
+    check(abs(ang_noise_twosided_deg - 0.014 / math.sqrt(2)) < 1e-9, f"Unexpected two-sided gyro-noise angle: {ang_noise_twosided_deg}")
+    check(abs(lat_bias.magnitude - 19.2) < 0.05, f"Unexpected lateral error from gyro offset: {lat_bias}")
+    check(abs(pos_noise.magnitude - 0.91) < 0.01, f"Unexpected position error from accel noise: {pos_noise}")
+    check(abs(pos_noise_twosided.magnitude - 0.64) < 0.01, f"Unexpected two-sided accel position noise: {pos_noise_twosided}")
+    check(abs(pos_bias.magnitude - 98.1) < 0.05, f"Unexpected position error from accel offset: {pos_bias}")
+    check(1.8 < bias_over_loc < 2.1, f"Prose says the offset term is about twice delta_loc: {bias_over_loc}")
+    check(pos_bias > 50 * pos_noise, "Prose says offsets, not white noise, limit coasting")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    n_gyro_str = fmt(n_gyro, precision=3)
+    b_gyro_str = fmt(b_gyro, precision=0)
+    n_acc_str = fmt_int(round(n_acc * 1e6))
+    b_acc_str = fmt_int(round(b_acc * 1e3))
+    t_coast_str = fmt(T, precision=0)
+    ang_noise_str = fmt(ang_noise_deg, precision=3)
+    ang_noise_twosided_str = fmt(ang_noise_twosided_deg, precision=3)
+    ang_bias_str = fmt(ang_bias_deg, precision=0)
+    z_str = fmt_length(z.to(meter), unit=meter, precision=2)
+    lat_bias_str = fmt_length(lat_bias, unit=millimeter, precision=1)
+    pos_noise_str = fmt_length(pos_noise, unit=millimeter, precision=1)
+    pos_noise_twosided_str = fmt_length(pos_noise_twosided, unit=millimeter, precision=2)
+    pos_bias_str = fmt_length(pos_bias, unit=millimeter, precision=1)
+    delta_loc_str = fmt_length(delta_loc.to(millimeter), unit=millimeter, precision=0)
+```
+
+Even before nonlinearities enter the update, the predict step on real hardware must account for both random noise and fixed offsets in the motion sensors. Alongside wheel odometry, the robot's inertial measurement unit (IMU) supplies high-rate motion data for that step, and its datasheet shows why dead reckoning cannot sustain an accurate estimate on its own. A sensor's datasheet noise density $\SensorNoiseDensity$ states how much random error it adds per square root of one-sided measurement bandwidth. Because continuous-time white-noise intensity equals half the squared one-sided spectral density ($\SensorNoiseDensity^2/2$), integrating white noise of density $\SensorNoiseDensity$ for $\InertialIntegrationTime$ seconds yields a standard deviation of $(\SensorNoiseDensity/\sqrt{2})\sqrt{\InertialIntegrationTime}$; equating the continuous intensity directly to $\SensorNoiseDensity^2$ omits that $1/\sqrt{2}$ factor and gives a conservative upper bound of $\SensorNoiseDensity\sqrt{\InertialIntegrationTime}$, whereas a fixed offset integrates in proportion to $\InertialIntegrationTime$. On the Bosch BMI088 [@bosch2024bmi088], the gyroscope pairs a rate-noise density of `{python} ImuErrorGrowth.n_gyro_str` °/s/$\sqrt{\text{Hz}}$ with an uncalibrated zero-rate bias of `{python} ImuErrorGrowth.b_gyro_str` °/s. Across `{python} ImuErrorGrowth.t_coast_str` s without external range correction, random gyro noise accumulates only `{python} ImuErrorGrowth.ang_noise_twosided_str`° (`{python} ImuErrorGrowth.ang_noise_str`° under the conservative $\SensorNoiseDensity\sqrt{\InertialIntegrationTime}$ bound), whereas the constant bias grows linearly to `{python} ImuErrorGrowth.ang_bias_str`°. At `{python} ImuErrorGrowth.z_str`, that angular drift projects into `{python} ImuErrorGrowth.lat_bias_str` of lateral displacement for the rack upright.
+
+Accelerometer errors compound faster still because acceleration undergoes double integration to recover position. The BMI088 accelerometer has a noise density of `{python} ImuErrorGrowth.n_acc_str` µg/$\sqrt{\text{Hz}}$ and an uncalibrated zero-g offset of `{python} ImuErrorGrowth.b_acc_str` mg. Over that same `{python} ImuErrorGrowth.t_coast_str` s interval, integrated white noise contributes only `{python} ImuErrorGrowth.pos_noise_twosided_str`, or `{python} ImuErrorGrowth.pos_noise_str` under the conservative $\SensorNoiseDensity^2$ intensity bound (its position variance grows with the cube of time, a law derived in @sec-memory-covariance-growth). The constant offset instead scales quadratically with elapsed time ($\tfrac{1}{2} \AccelerometerBias \InertialIntegrationTime^2$), reaching `{python} ImuErrorGrowth.pos_bias_str` of drift, about twice the `{python} ImuErrorGrowth.delta_loc_str` localization allowance.
+
+In this illustrative uncalibrated case, sensor offsets dominate broadband noise and limit how long the inertial system can coast uncorrected. Practical estimators therefore augment the state vector to estimate these biases online, an approach that succeeds only while the available measurements and executed motion constrain the relevant bias components (the observability condition of @sec-memory-state-estimation-bounds). The estimators also use the underlying noise densities to parameterize the process noise covariance $\ProcessNoiseCovariance$ in @eq-percep-kf-predict, converting one-sided datasheet densities to two-sided continuous intensities $\SensorNoiseDensity^2/2$ (or retaining $\SensorNoiseDensity^2$ as a conservative factor-of-two variance margin). Because these offsets drift with temperature and vary across physical chips, operating parameters must be identified through in-situ stationary calibration on the physical platform rather than taken from static datasheet ratings.
+
+Whereas inertial biases complicate the predict step, the update step departs from the linear model because physical robotic sensors are nonlinear functions of platform state. A LiDAR range measurement to the rack upright evaluates to $\UprightRange = \|\UprightPosition - \BasePosition\|$, while a camera records target bearings through the nonlinear pinhole projection detailed in @eq-percep-pinhole-projection. The **extended Kalman filter (EKF)**\index{Extended Kalman filter!definition} [@smith1962application] adapts @eq-percep-kf-update to nonlinear regimes by evaluating the measurement function $\MeasurementFunction(\PredictedStateEstimate)$ directly and substituting the linear projection $\MeasurementMatrix$ with the measurement Jacobian $\nabla_{\EstimatorState} \MeasurementFunction$ evaluated at the current state prediction. For a scalar range reading, this Jacobian with respect to platform base position reduces to the unit line-of-sight vector directed from the upright toward the base. This Taylor-series linearization is a first-order approximation. Substantial curvature across the prior distribution, common when estimating bearings to nearby obstacles or operating under broad initial uncertainty, can therefore cause the EKF to underestimate its true estimation error [@julier2004unscented]. This failure mode makes the empirical consistency evaluations of @sec-memory-estimator-consistency safety requirements rather than optional checks.
 
 The **unscented Kalman filter (UKF)**\index{Unscented Kalman filter!definition} developed by @julier1997new bypasses analytical Jacobians through deterministic sampling. For an $\StateDimension$-dimensional state vector, the UKF instantiates $2\StateDimension+1$ sigma points structured around the matrix square root of $\EstimationErrorCovariance$, propagates each sample point through the true nonlinear observation function, and reconstructs the transformed posterior mean and covariance [@julier2004unscented]. This transformation captures higher-order curvature effects on the mean that the EKF truncates, requiring $2\StateDimension+1$ functional evaluations per cycle. The UKF nevertheless approximates the posterior as a unimodal Gaussian, leaving it subject to identical qualification and consistency standards.
 
@@ -401,7 +401,7 @@ Both filtering frameworks, and the multi-object tracking and out-of-sequence rep
 
 ### Testing whether the covariance is honest {#sec-memory-estimator-consistency}
 
-Catching an overconfident covariance like the misdated stereo filter's requires two complementary statistical tests: an offline qualification metric evaluated against ground truth before deployment, and an online runtime monitor evaluated directly against incoming measurement streams during operation. Both formulations use a zero-mean Gaussian error model with the correct nonsingular covariance. Whitening the error under these assumptions produces independent standard normal coordinates; their squared norm, rather than the error vector itself, follows a chi-squared distribution. Matching covariance alone does not establish Gaussian tails.
+Catching an overconfident covariance like the misdated stereo filter's requires two complementary statistical tests: an offline qualification metric evaluated against ground truth before deployment, and an online runtime monitor evaluated directly against incoming measurement streams during operation. Both formulations use a zero-mean Gaussian error model with the correct nonsingular covariance. Whitening the error (scaling and decorrelating it by the inverse square root of its covariance so each component has unit variance) produces independent standard normal coordinates. Their squared norm, rather than the error vector itself, follows a chi-squared distribution. Matching covariance alone does not establish Gaussian tails.
 
 ```{python}
 #| echo: false
@@ -464,9 +464,9 @@ class EstimatorConsistency:
     p_catch_99_str = fmt(p_catch_99, precision=2)
 ```
 
-A filter achieves statistical consistency\index{Filter consistency} when its reported covariance matches the dispersion of its actual state errors. When offline ground truth is accessible (a laser-tracker survey of the rack upright, say, with an optical motion-capture reference for the base pose), the normalized estimation error squared (NEES)\index{NEES!definition}, $\NeesStatistic_k = (\EstimatorState_k - \StateEstimate_k)^\top \EstimationErrorCovariance_k^{-1} (\EstimatorState_k - \StateEstimate_k)$, evaluates the system. Under that zero-mean Gaussian model with the correct nonsingular covariance, whitening the error of an $\StateDimension$-dimensional state forms a vector of $\StateDimension$ independent standard normal variates. Their sum of squares follows a chi-squared distribution with $\StateDimension$ degrees of freedom and theoretical mean $\StateDimension$. Evaluated across $\TrialCount$ statistically independent experimental trials, the scaled sample mean $\TrialCount\MeanNeesStatistic$ follows a chi-squared distribution with $\TrialCount \StateDimension$ degrees of freedom [@barshalom2001estimation]. For the scalar rack-end distance over `{python} EstimatorConsistency.n_runs_str` experimental trials, the two-sided `{python} EstimatorConsistency.conf_pct_str` acceptance interval for sample mean NEES $\MeanNeesStatistic$ spans from `{python} EstimatorConsistency.nees_lo_str` to `{python} EstimatorConsistency.nees_hi_str`. An empirical NEES above this band flags an overconfident filter, the safety-critical defect, because its reported uncertainty understates the error that clearance buffers must absorb. Conversely, an average falling below the lower bound indicates an underconfident filter whose inflated covariance unnecessarily throttles vehicle operating speed.
+A filter achieves statistical consistency\index{Filter consistency} when its reported covariance matches the dispersion of its actual state errors. When offline ground truth is accessible (a laser-tracker survey of the rack upright, say, with an optical motion-capture reference for the base pose), the normalized estimation error squared (NEES)\index{NEES!definition}, $\NeesStatistic_k = (\EstimatorState_k - \StateEstimate_k)^\top \EstimationErrorCovariance_k^{-1} (\EstimatorState_k - \StateEstimate_k)$, evaluates the system. For an $\StateDimension$-dimensional state, the resulting chi-squared distribution of $\NeesStatistic_k$ has $\StateDimension$ degrees of freedom and theoretical mean $\StateDimension$. Evaluated across $\TrialCount$ statistically independent experimental trials, the scaled sample mean $\TrialCount\MeanNeesStatistic$ follows a chi-squared distribution with $\TrialCount \StateDimension$ degrees of freedom [@barshalom2001estimation]. For the scalar rack-end distance over `{python} EstimatorConsistency.n_runs_str` experimental trials, the two-sided `{python} EstimatorConsistency.conf_pct_str` acceptance interval for sample mean NEES $\MeanNeesStatistic$ spans from `{python} EstimatorConsistency.nees_lo_str` to `{python} EstimatorConsistency.nees_hi_str`. An empirical NEES above this band flags an overconfident filter, the safety-critical defect, because its reported uncertainty understates the error that clearance buffers must absorb. Conversely, an average falling below the lower bound indicates an underconfident filter whose inflated covariance unnecessarily throttles vehicle operating speed.
 
-While absolute ground truth remains unavailable during live deployment, the estimator can continuously audit its measurement innovations. The normalized innovation squared (NIS)\index{NIS!definition}, $\MeasurementInnovation_k^\top\InnovationCovariance_k^{-1}\MeasurementInnovation_k$, follows a chi-squared distribution with $\MeasurementDimension$ degrees of freedom for an $\MeasurementDimension$-dimensional measurement vector under valid model assumptions, so its expected value is $\MeasurementDimension$. The same statistic also serves as the multi-object data-association gate. A bias $\InnovationBias$ in the innovation adds $\InnovationBias^2/\InnovationVariance$ to that expectation, where $\InnovationVariance$ is the innovation variance. For the misdated stereo observation in @fig-08-kalman-predict-update, $\InnovationBias$ is the `{python} AisleKalman.bias_misdate_str` arrival-stamp travel, and the expected NIS rises from 1 to `{python} EstimatorConsistency.nis_expected_str`. A single misdated update's NIS then follows a noncentral chi-squared distribution, the bias setting its offset and the sensor noise its spread. One update therefore breaches the 95 percent validation gate of `{python} EstimatorConsistency.nis_95_str` with probability `{python} EstimatorConsistency.p_catch_95_str`, and trips the 99 percent threshold of `{python} EstimatorConsistency.nis_99_str` only `{python} EstimatorConsistency.p_catch_99_str` of the time. Single-frame residual gating therefore admits a substantial fraction of corrupted measurements.
+While absolute ground truth remains unavailable during live deployment, the estimator can continuously audit its measurement innovations. The normalized innovation squared (NIS)\index{NIS!definition}, $\MeasurementInnovation_k^\top\InnovationCovariance_k^{-1}\MeasurementInnovation_k$, follows a chi-squared distribution with $\MeasurementDimension$ degrees of freedom for an $\MeasurementDimension$-dimensional measurement vector under valid model assumptions, so its expected value is $\MeasurementDimension$. The same statistic also serves as the multi-object data-association gate. A bias $\InnovationBias$ in the innovation adds $\InnovationBias^2/\InnovationVariance$ to that expectation, where $\InnovationVariance$ is the innovation variance. For the misdated stereo observation in @fig-08-kalman-predict-update, $\InnovationBias$ is the `{python} AisleKalman.bias_misdate_str` arrival-stamp travel, and the expected NIS rises from 1 to `{python} EstimatorConsistency.nis_expected_str`. A single misdated update's NIS then follows a noncentral chi-squared distribution, with both its mean and its spread determined by the squared bias relative to the innovation variance. One update therefore breaches the 95 percent validation gate of `{python} EstimatorConsistency.nis_95_str` with probability `{python} EstimatorConsistency.p_catch_95_str`, and trips the 99 percent threshold of `{python} EstimatorConsistency.nis_99_str` only `{python} EstimatorConsistency.p_catch_99_str` of the time. Single-frame residual gating therefore admits a substantial fraction of corrupted measurements.
 
 ::: {.column-margin}
 ![](images/svg/margin_misdated_update_gate_envelope.svg){width="100%" fig-alt="Two horizontal bars against a dashed slate line at the right labeled always caught. The bar for gate 3.84 reaches 0.63 of the way; the bar for gate 6.63 reaches 0.39."}
@@ -599,6 +599,7 @@ class EstimatorCheckpoint:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.5 < g < AisleKalman.g_stereo, f"Doubled stereo spread must lower the gain yet keep stereo dominant: {g}")
     check(AisleKalman.sigma_fused < sigma < AisleKalman.sigma_lidar_post, f"Fused spread must sit between the two cases: {sigma}")
+    check(factor == 2, "Prose: checkpoint doubles the stereo spread")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # No outputs: this cell only guards; the checkpoint item quotes AisleKalman's strings.
@@ -630,7 +631,7 @@ At the boundary of the multi-sensor state estimator\index{State estimation!contr
 
 Knowing the evidence epoch $\EvidenceEpoch$ establishes elapsed time $\FiniteChange \TimeInstant = \TimeInstant - \EvidenceEpoch$, but elapsed time alone cannot determine whether a belief is valid for a given action. Two estimates of identical age diverge at different rates depending on physical constraints. A warehouse rack end bolted to the floor maintains a stationary position; its remembered boundary can remain useful while the machine's localization bound and the fixed-rack premise hold. In contrast, an occluded person hidden behind that rack can move at walking speed and close the narrow gap beside it before the next camera frame arrives.
 
-That contrast shows what else the record must carry to bound current error. Let $\BeliefErrorBound(\FiniteChange \TimeInstant)$ represent the upper bound of the discrepancy between the stored value and true physical state after an elapsed time $\FiniteChange \TimeInstant = \TimeInstant - \EvidenceEpoch$. If an estimator establishes a state at time $\EvidenceEpoch$ with an initial uncertainty bound\index{Uncertainty bound} $\InitialTrackingError$, and external disturbances or unmodeled velocities cause the true state to diverge at a maximum rate $\ErrorGrowthRate$, the upper bound on error at current time $\TimeInstant$ obeys the linear expansion\index{Error expansion} $\BeliefErrorBound(\FiniteChange \TimeInstant) = \InitialTrackingError + \ErrorGrowthRate\,\FiniteChange \TimeInstant$. At the rack end, the stored spatial claim asserts that no person stands near the machine. Here $\InitialTrackingError$ is the machine's localization error, $\ErrorGrowthRate$ is the walking speed at which an occluded person can advance toward the vehicle, and the safety tolerance is the depth of observed free space beyond the machine's clearance envelope. Other disturbances grow error faster. A bounded unmodeled acceleration adds a quadratic term, and random acceleration noise, integrated twice, makes position variance grow with the cube of elapsed time, both derived in @sec-memory-belief-through-occlusion. Omitting the initial bound or the dynamic growth terms leaves the consumer unable to compute $\BeliefErrorBound(\FiniteChange \TimeInstant)$, making an initial bound and an explicit expansion model structurally required fields of the record.
+That contrast shows what else the record must carry to bound current error. Let $\BeliefErrorBound(\FiniteChange \TimeInstant)$ represent the upper bound of the discrepancy between the stored value and true physical state after an elapsed time $\FiniteChange \TimeInstant = \TimeInstant - \EvidenceEpoch$. If an estimator establishes a state at time $\EvidenceEpoch$ with an initial uncertainty bound\index{Uncertainty bound} $\InitialTrackingError$, and external disturbances or unmodeled velocities cause the true state to diverge at a maximum rate $\ErrorGrowthRate$, the upper bound on error at current time $\TimeInstant$ obeys the linear expansion\index{Error expansion} $\BeliefErrorBound(\FiniteChange \TimeInstant) = \InitialTrackingError + \ErrorGrowthRate\,\FiniteChange \TimeInstant$. At the rack end, the stored spatial claim asserts that no person stands near the machine. Here $\InitialTrackingError$ is the machine's localization error, $\ErrorGrowthRate$ is the walking speed at which an occluded person can advance toward the vehicle, and the safety tolerance is the depth of observed free space beyond the machine's clearance envelope. Other disturbances grow error faster. A bounded unmodeled acceleration adds a quadratic term, and random acceleration noise, integrated twice, makes position variance grow with the cube of elapsed time, both developed in @sec-memory-covariance-growth. Omitting the initial bound or the dynamic growth terms leaves the consumer unable to compute $\BeliefErrorBound(\FiniteChange \TimeInstant)$, making an initial bound and an explicit expansion model structurally required fields of the record.
 
 Expressing uncertainty through physical bounds and expansion rates distinguishes a physical AI belief from a probabilistic confidence score. An object detection network might output a class confidence of $0.94$, but that softmax score is not calibrated evidence (@sec-brain-softmax-illusion), and a downstream position controller cannot convert a unitless probability into a safe actuator displacement margin (that is, how far the arm can physically move before risking a collision). A confidence score of $0.94$ provides no information about whether an obstacle boundary is uncertain by $2.0\text{ mm}$ or by $200\text{ mm}$, nor does it indicate how rapidly that boundary uncertainty grows when occlusion occurs. A physical memory record must express its initial bound $\InitialTrackingError$ and expansion rate $\ErrorGrowthRate$ in concrete physical dimensions such as meters, radians, or newtons per second. These rates are valid only within a declared validity region, such as a maximum assumed acceleration or a verified contact friction coefficient. If physical operating conditions leave that region, the expansion rate no longer holds, and the belief record must be treated as invalid.
 
@@ -879,7 +880,9 @@ Transform expiration becomes spatial displacement at the plant interface. At the
 # │          the lever-arm arc, and their sum with E0 against the slot.
 # │ How:     e_tool ~ E0 + v_drift dt + l omega dt, dt one wrist-camera frame.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
+from mlsysim.fmt import check, fmt_word
 from mlsysim.core.units import dimensionless, meter, millimeter, radian, second
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
@@ -901,6 +904,7 @@ class LatchTransformStaleness:
     dt = R.interval
     e_trans = R.drift_term
     e_rot = R.lever_term
+    lever_ratio = (e_rot / e_trans).to("").magnitude
     e_tool = R.total
     ratio = 1 + R.over_tolerance
 
@@ -909,6 +913,7 @@ class LatchTransformStaleness:
     check(abs(e_trans.magnitude - 0.2) < 1e-6, f"Lateral drift over one frame should be 0.20 mm, got {e_trans}.")
     check(abs(e_rot.magnitude - 0.75) < 1e-6, f"Lever-arm arc should be 0.75 mm, got {e_rot}.")
     check(e_rot > e_trans, "The lever arm must contribute more than the lateral drift.")
+    check(3 < lever_ratio < 4, "Prose: lever displacement exceeds three times the drift.")
     check(e_tool > e_max, "The stale-chain error bound must exceed the slot tolerance.")
     check(abs(e_tool.magnitude - 1.05) < 1e-6, f"Total finger error should be 1.05 mm, got {e_tool}.")
 
@@ -920,6 +925,7 @@ class LatchTransformStaleness:
     omega_str = fmt_angular_velocity(omega, precision=2)
     e_trans_str = fmt_length(e_trans, unit=millimeter, precision=2)
     e_rot_str = fmt_length(e_rot, unit=millimeter, precision=2)
+    lever_ratio_word_str = fmt_word(math.floor(lever_ratio))
     e_tool_str = fmt_length(e_tool, unit=millimeter, precision=2)
     e_max_str = fmt_length(e_max, unit=millimeter, precision=0)
     ratio_pct_str = fmt_percent(ratio - 1, precision=0, style="prose")
@@ -929,7 +935,7 @@ The vulnerability of high-precision manipulation to transform staleness becomes 
 
 The kinematic lever arm magnifies this displacement substantially. With the fingertip positioned at a distance $\LeverArmLength =$ `{python} LatchTransformStaleness.lever_str` beyond the wrist joint, an alignment rotation at angular rate $\JointAngularSpeed =$ `{python} LatchTransformStaleness.omega_str` sweeps the tip through an arc of $\LeverArmSweepError \approx \LeverArmLength\,\JointAngularSpeed\,\FiniteChange \TimeInstant =$ `{python} LatchTransformStaleness.e_rot_str`. The optical encoders register the wrist rotation correctly; the error comes from what the rotation is applied to. The cached camera-to-slot transform states where the slot sat relative to the camera at the previous frame, and the camera rides on the wrist. Application code that chains that cached transform with the current wrist pose therefore swings the computed slot along with the wrist, while the real slot, fixed in the door, stays where it was. The result is a hybrid pose that the arm never occupied.
 
-If the initial offset, lateral drift, and lever-arm displacement all point in the same direction, the stale transform permits a finger-position error of $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over three times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop can accept the invalid target and drive the finger into the surrounding strike plate.
+If the initial offset, lateral drift, and lever-arm displacement all point in the same direction, the stale transform permits a finger-position error of $\ToolPositionError \approx \InitialTrackingError + \TranslationalDriftError + \LeverArmSweepError =$ `{python} LatchTransformStaleness.e_tool_str`, which exceeds the mechanical tolerance by `{python} LatchTransformStaleness.ratio_pct_str` (@fig-frame-staleness-error). The lever arm contributes over `{python} LatchTransformStaleness.lever_ratio_word_str` times as much error as translational drift alone. Because the matrix multiplications complete without raising a runtime exception, the control loop can accept the invalid target and drive the finger into the surrounding strike plate.
 
 ::: {#fig-frame-staleness-error data-explore="original-v4-frame-staleness-error" data-explore-key="vol4:fig-frame-staleness-error" fig-env="figure" fig-pos="t" fig-cap="**Transform staleness and lever-arm error at the latch-release slot**: Illustrative finger error over one frame period, with zero ingestion delay assumed to isolate this contribution. A deployed calculation must use full capture-to-use age. The camera-to-slot edge ages by duration $\\FiniteChange \\TimeInstant$. Lateral drift at the velocity bound $\\DriftVelocityBound$ moves the finger by $\\TranslationalDriftError = \\DriftVelocityBound\\,\\FiniteChange \\TimeInstant$, while the wrist turning at $\\JointAngularSpeed$ swings the fingertip, a lever arm $\\LeverArmLength$ beyond it, by $\\LeverArmSweepError \\approx \\LeverArmLength\\,\\JointAngularSpeed\\,\\FiniteChange \\TimeInstant$. With all three offsets aligned, composing the stale edge with the current wrist pose adds both displacements to the initial error $\\InitialTrackingError$, so the finger error $\\ToolPositionError \\approx \\InitialTrackingError + \\TranslationalDriftError + \\LeverArmLength\\,\\FiniteChange\\JointAngle$ exceeds the slot tolerance $\\PositionalTaskTolerance$." fig-alt="Transform staleness at the latch-release slot. A dashed ghost arm shows the wrist and finger as dated by the stale edge at t0, with a dashed circle marking the slot tolerance r_tol around the finger. The current arm at t0 + Δt shows the wrist shifted laterally by e_trans = v_drift Δt and the link of length r_arm turned by Δθ_joint = ω Δt, which swings the finger by e_rot ≈ r_arm Δθ_joint. A red vector from the stale finger position to the current finger, labeled e_tool ≈ e_0 + e_trans + r_arm Δθ_joint, ends well outside the r_tol circle."}
 ![](images/svg/fig09_frame_staleness_error.svg){width="62%"}
@@ -943,7 +949,7 @@ The red error vector in @fig-frame-staleness-error pierces the tolerance boundar
 
 ### Localization drift and map frames that jump {#sec-memory-localization-slam}
 
-Unlike a manipulator arm bolted to a chassis with optical encoders on every joint, a wheeled mobile base has no mechanical anchor to the floor. Dead-reckoning odometry drifts past the stopping budget's localization bound within a single aisle, while map-based loop closures snap the pose back into alignment by jumping remembered obstacles across the map frame. Every map-anchored spatial belief in this chapter, and every allocation in the safety stopping budget, relies on that localization bound $\LocalizationBound$, the guarantee that the robot estimates its position in the map within a bounded uncertainty radius. Maintaining that bound requires combining two distinct state estimators with complementary failure modes, and spatial memory must account for how each estimator alters stored observations.
+Unlike a manipulator arm bolted to a chassis with optical encoders on every joint, a wheeled mobile base has no mechanical anchor to the floor. Dead-reckoning odometry can drift past the stopping budget's localization bound within a single aisle, while map-based loop closures snap the pose back into alignment by jumping remembered obstacles across the map frame. Every map-anchored spatial belief in this chapter, and every allocation in the safety stopping budget, relies on that localization bound $\LocalizationBound$, the guarantee that the robot estimates its position in the map within a bounded uncertainty radius. Maintaining that bound requires combining two distinct state estimators with complementary failure modes, and spatial memory must account for how each estimator alters stored observations.
 
 Odometry\index{Odometry} integrates high-rate incremental motion from wheel encoders, inertial measurement units (IMUs), or scan-to-scan lidar odometry. Odometric integration produces smooth, high-frequency pose updates with low latency, but because it measures only relative displacements, incremental integration errors accumulate without bound. Absolute position along the trajectory represents an unobservable subspace (@sec-memory-state-estimation-bounds). Conversely, **map-based localization**\index{Localization!map-based} matches real-time range scans against an authoritative pre-built map, bounding absolute drift at the expense of discrete, lower-frequency corrections. When an operating environment lacks a prior map, **simultaneous localization and mapping (SLAM)**\index{SLAM}[^fn-slam-landmark-correlation] estimates the robot trajectory while constructing the map concurrently. Modern SLAM architectures formulate this estimation over a pose graph, a factor graph whose vertices represent historic robot poses and whose edges encode odometric and scan-matching constraints [@thrun2005probabilistic; @cadena2016past; @dellaert2017factor; @hess2016real]. When the robot revisits a previously mapped area, a **loop closure**\index{Loop closure} introduces a cross-trajectory factor. Re-optimizing the nonlinear graph distributes the accumulated drift across historic poses, retroactively adjusting the estimated trajectory. While the underlying fusion filters follow the Bayesian prediction-correction mechanics detailed in @sec-perception-state-estimation and @sec-perception-discrete-state-estimation, spatial memory systems must manage the distinct ways these estimators distort the age and coordinates of stored evidence.
 
@@ -1012,6 +1018,10 @@ class OdometryDrift:
     check(d_cal > aisle_length, "Calibrated lab odometry holds delta_loc over one aisle, barely.")
     check(d_cal < 2 * aisle_length, "Even calibrated odometry must spend delta_loc within two aisles.")
     check(sigma_run > e_cal, "Run-to-run spread must exceed the calibrated systematic error.")
+    check(d_cal < 1.5 * aisle_length, "Prose: calibrated crossing is nearer one aisle than two")
+    check(v_aisle > v_test, "Prose: warehouse travel is faster than the test run")
+    check(round((2 * aisle_length).to(meter).magnitude) == 60, "Prose: two aisles span the plotted 60 m")
+    check(eps_uncal * 10 * meter > 120 * millimeter, "Prose: uncalibrated line exits the plot within single-digit meters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     delta_loc_str = fmt_length(delta_loc, unit=millimeter, precision=0)
@@ -1038,7 +1048,7 @@ class OdometryDrift:
 
 How fast odometry spends that bound can be measured. The standard protocol for quantifying systematic odometry drift is Borenstein and Feng's University of Michigan Benchmark (UMBmark) [@borenstein1996measurement]. A differential-drive robot traverses a `{python} OdometryDrift.square_side_str` square path covering `{python} OdometryDrift.path_length_str` of total travel, executing five runs clockwise and five runs counterclockwise. For each run, the experimenters compare the return position from odometry with an external position measurement. They average the resulting error vectors separately for each direction. UMBmark reports the larger of the two distances from the origin to these error centroids. Traversal in opposite directions isolates the two primary sources of systematic error, unequal wheel diameters and wheelbase uncertainty, which would otherwise partially mask one another on unidirectional trajectories.
 
-In the first experiment, the uncalibrated base had a systematic return error of `{python} OdometryDrift.e_uncal_str`. Calibrating the wheelbase and wheel-diameter ratio cut this error to `{python} OdometryDrift.e_cal_str`, achieving a `{python} OdometryDrift.cal_gain_mult_str` reduction in systematic error. For an illustrative linear extrapolation, divide each error by the length of the square path. The resulting drift rate drops from `{python} OdometryDrift.eps_uncal_pct_str` to `{python} OdometryDrift.eps_cal_pct_str` of distance traveled. Using the unrounded rates, the model predicts that an uncalibrated base exhausts an illustrative `{python} OdometryDrift.delta_loc_str` localization bound after traversing only `{python} OdometryDrift.d_uncal_str`, equivalent to `{python} OdometryDrift.t_uncal_str` of operation at an aisle cruising speed of `{python} OdometryDrift.v_aisle_str`. Traversing a single `{python} OdometryDrift.aisle_length_str` aisle accumulates `{python} OdometryDrift.e_aisle_uncal_str` of position drift, exceeding the bound by a factor of `{python} OdometryDrift.aisle_ratio_uncal_mult_str`. Even with careful calibration, pure odometry exhausts the `{python} OdometryDrift.delta_loc_str` bound after `{python} OdometryDrift.d_cal_str` (`{python} OdometryDrift.t_cal_str`), accumulating `{python} OdometryDrift.e_aisle_cal_str` across one aisle. Plotted against distance driven (@fig-09-odometry-drift), even the calibrated line crosses the bound only just past one `{python} OdometryDrift.aisle_length_str` aisle, which makes $\LocalizationBound$ a constraint on how often external map corrections arrive rather than an intrinsic property of the mobile base.
+In Borenstein and Feng's first laboratory experiment, their uncalibrated test base had a systematic return error of `{python} OdometryDrift.e_uncal_str`. Calibrating the wheelbase and wheel-diameter ratio cut this error to `{python} OdometryDrift.e_cal_str`, achieving a `{python} OdometryDrift.cal_gain_mult_str` reduction in systematic error. For an illustrative linear extrapolation, divide each error by the length of the square path. The resulting drift rate drops from `{python} OdometryDrift.eps_uncal_pct_str` to `{python} OdometryDrift.eps_cal_pct_str` of distance traveled. Using the unrounded rates, the model predicts that an uncalibrated base exhausts an illustrative `{python} OdometryDrift.delta_loc_str` localization bound after traversing only `{python} OdometryDrift.d_uncal_str`, equivalent to `{python} OdometryDrift.t_uncal_str` of operation at an aisle cruising speed of `{python} OdometryDrift.v_aisle_str`. Traversing a single `{python} OdometryDrift.aisle_length_str` aisle accumulates `{python} OdometryDrift.e_aisle_uncal_str` of position drift, exceeding the bound by a factor of `{python} OdometryDrift.aisle_ratio_uncal_mult_str`. Even with careful calibration, pure odometry exhausts the `{python} OdometryDrift.delta_loc_str` bound after `{python} OdometryDrift.d_cal_str` (`{python} OdometryDrift.t_cal_str`), accumulating `{python} OdometryDrift.e_aisle_cal_str` across one aisle. Plotted against distance driven (@fig-09-odometry-drift), even the calibrated line crosses the bound only just past one `{python} OdometryDrift.aisle_length_str` aisle, which makes $\LocalizationBound$ a constraint on how often external map corrections arrive rather than an intrinsic property of the mobile base.
 
 Three physical realities prevent this illustrative calibrated extrapolation from establishing an operational design margin. First, the laboratory benchmark operated at `{python} OdometryDrift.v_test_str` along straight segments to minimize wheel slip, stopping to pivot at each corner; production warehouse bases travel `{python} OdometryDrift.speed_ratio_mult_str` faster under varying operational payloads. Second, kinematic calibration eliminates only deterministic systematic errors. Non-systematic stochastic errors (floor irregularities and micro-slip) produced a run-to-run standard deviation of approximately `{python} OdometryDrift.sigma_run_str`, eclipsing the residual calibrated systematic error of `{python} OdometryDrift.e_cal_str`. Third, a constant per-meter error rate is merely a first-order linearization. An uncorrected heading error $\SmallChange\HeadingAngle$ produces lateral position displacement $\SmallChange\HeadingAngle\,\TraverseDistance$ over a straight traverse of distance $\TraverseDistance$. Because wheel-diameter mismatch causes heading error to accumulate linearly with distance ($\SmallChange\HeadingAngle \approx \HeadingCurvature \TraverseDistance$ for a constant heading curvature $\HeadingCurvature$), the resulting lateral error grows quadratically, about $\tfrac{1}{2}\HeadingCurvature \TraverseDistance^2$, quadrupling each time the straight run doubles.
 
@@ -1124,8 +1134,6 @@ plt.show()
 
 :::
 
-Those laboratory calibration rates isolate the systematic part of wheel-odometry error on a slow square path. Camera and lidar odometry are measured differently, by total error at road speed over long runs. A public driving benchmark scores each submitted method by its translation error averaged over every subsequence of 100 to 800 m in held-out sequences, in percent of distance traveled [@geiger2012are]. @Fig-09-kitti-drift places every ranked method against the distance at which its drift rate would spend the machine's localization bound.
-
 ```{python}
 #| echo: false
 #| label: calc-memory-kitti-drift
@@ -1140,6 +1148,7 @@ Those laboratory calibration rates isolate the systematic part of wheel-odometry
 # │ How:  data/kitti_odometry_leaderboard.csv; delta_loc and aisle length from
 # │       Embodied.Scenario.WarehouseAisle; d = delta_loc / eps.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 import numpy as np
 from mlsysim import Embodied
 from mlsysim.core.units import meter
@@ -1150,6 +1159,8 @@ class KittiDrift:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     AISLE = Embodied.Scenario.WarehouseAisle
     rows = book_style.load_series("vol4/09_memory/data/kitti_odometry_leaderboard.csv").entries
+    subsequence_min_m = 100  # KITTI odometry protocol as revised 2013-10-03 (cvlibs.net eval_odometry page; 5-400 m before)
+    subsequence_max_m = 800  # same revision; the benchmark itself is @geiger2012are
     delta_loc_m = AISLE.delta_loc.to(meter).magnitude
     aisle_m = AISLE.aisle_length.to(meter).magnitude
 
@@ -1165,26 +1176,54 @@ class KittiDrift:
     d_laser_med = delta_loc_m / (laser_med / 100.0)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(len(rows) == 127, "KITTI snapshot must contain 127 ranked submissions.")
+    check(len({r["rank"] for r in rows}) == len(rows), "KITTI ranks must be unique.")
+    check(
+        len(
+            {(r["method"], r["sensor_group"], r["loop_closure"], r["translation_err_pct"], r["rotation_err_deg_per_m"], r["runtime_s"]) for r in rows}
+        )
+        == len(rows),
+        "KITTI submission records must be unique independent of rank.",
+    )
     check(d_best < aisle_m, "Prose says even the best method spends the bound within one aisle")
     check(d_stereo_med < d_laser_med < d_best, "Prose orders the median stereo, median lidar, and best distances")
     check(d_best < aisle_m / 3, "Prose says the best method spends the bound within a third of one aisle")
     check(best / 100 > OdometryDrift.eps_cal, "Prose says the total-error rates sit above the calibrated UMBmark rate")
     check(abs(worst - 90.05) < 1e-6, "Worst ranked KITTI submission (SLL) should sit at 90.05% drift")
+    check((subsequence_min_m, subsequence_max_m) == (100, 800), "Prose: KITTI segment range is 100 through 800 meters")
+    check(math.isclose(delta_loc_m, 0.05, rel_tol=1e-9), "delta_loc_m must match 0.05 m")
+    check(math.isclose(aisle_m, 30, rel_tol=1e-9), "aisle_m must match 30 m")
+    check(math.isclose(best, 0.53, rel_tol=1e-9), "best must match 0.53 percent")
+    check(math.isclose(stereo_med, 1.235, rel_tol=1e-9), "stereo_med must match 1.235 percent")
+    check(math.isclose(laser_med, 0.68, rel_tol=1e-9), "laser_med must match 0.68 percent")
+    check(math.isclose(d_best, 9.433962264150944, rel_tol=1e-9), "d_best must match 9.433962264150944 m")
+    check(math.isclose(d_stereo_med, 4.048582995951418, rel_tol=1e-9), "d_stereo_med must match 4.048582995951418 m")
+    check(math.isclose(d_laser_med, 7.352941176470588, rel_tol=1e-9), "d_laser_med must match 7.352941176470588 m")
+    check(np.count_nonzero(_err == best) == 1, "Prose: one method alone has the lowest error")
+    check(np.count_nonzero(np.round(_laser, -1) == 90) == 1, "Prose: a single laser entry rounds to 90 percent at tens precision")
+    check(
+        round(max((float(r["translation_err_pct"]) for r in rows if r["sensor_group"] not in ("stereo", "laser")), default=0)) == 21,
+        "Prose: mixed group maximum rounds to 21 percent",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ranked_str = fmt_int(len(rows))
+    subsequence_min_str = fmt_int(subsequence_min_m)
+    subsequence_max_str = fmt_int(subsequence_max_m)
     best_pct_str = fmt(best, precision=2)
     worst_pct_str = fmt(worst, precision=2)
-    stereo_med_str = fmt(round(float(stereo_med), 2), precision=2)
-    laser_med_str = fmt(round(float(laser_med), 2), precision=2)
-    d_best_str = fmt_int(round(d_best))
-    d_stereo_med_str = fmt_int(round(d_stereo_med))
-    d_laser_med_str = fmt_int(round(d_laser_med))
-    aisle_str = fmt_int(round(aisle_m))
-    delta_loc_mm_str = fmt_int(round(delta_loc_m * 1000))
+    stereo_med_str = fmt(stereo_med, precision=2)
+    laser_med_str = fmt(laser_med, precision=2)
+    d_best_str = fmt_int(d_best)
+    d_stereo_med_str = fmt_int(d_stereo_med)
+    d_laser_med_str = fmt_int(d_laser_med)
+    aisle_str = fmt_int(aisle_m)
+    delta_loc_mm_str = fmt_int(delta_loc_m * 1000)
 ```
 
-:::: {#fig-09-kitti-drift fig-env="figure" fig-pos="htb" fig-cap="**Travel to the localization limit at constant KITTI error rates**: Each dot is one of the `{python} KittiDrift.n_ranked_str` ranked submissions on the KITTI road benchmark, placed by its mean translation error (percent of distance, averaged over 100 to 800 m subsequences) and grouped by leaderboard sensor icon: stereo camera, lidar (whose upstream laser icon includes hybrid lidar-camera methods), and mixed or untagged inputs (dual-icon stereo-lidar, monocular, inertial, and event cameras), extending to a single failure-mode submission (SLL) at `{python} KittiDrift.worst_pct_str` percent drift. The top axis shows how far the machine could travel before reaching its `{python} KittiDrift.delta_loc_mm_str` mm localization bound if each road error accumulated at its reported mean rate. On that assumption every method falls in the shaded region, short of one `{python} KittiDrift.aisle_str` m aisle. Data from the KITTI leaderboard [@geiger2012are]." fig-alt="Strip plot with three rows labeled stereo camera, lidar including lidar-camera, and mixed or untagged against translation error from 0.1 to 105 percent on a logarithmic axis. Stereo and lidar rows cluster between 0.5 and 3 percent with one lidar failure-mode outlier near 90 percent; the mixed or untagged row spreads up to about 22 percent. A secondary top axis converts a constant error rate to meters of travel before a 50 millimeter bound is spent, decreasing to the right. A shaded band covers all distances shorter than one 30 meter aisle and contains every dot."}
+Those laboratory calibration rates isolate the systematic part of wheel-odometry error on a slow square path. Camera and lidar odometry are measured differently, by total error at road speed over long runs. A public driving benchmark scores each submitted method by its translation error averaged over every subsequence of `{python} KittiDrift.subsequence_min_str` to `{python} KittiDrift.subsequence_max_str` m in held-out sequences, in percent of distance traveled [@geiger2012are]. @Fig-09-kitti-drift places every ranked method against the distance at which its drift rate would spend the machine's localization bound.
+
+:::: {#fig-09-kitti-drift fig-env="figure" fig-pos="htb" fig-cap="**Travel to the localization limit at constant KITTI error rates**: Each dot is one of the `{python} KittiDrift.n_ranked_str` ranked submissions on the KITTI road benchmark, placed by its mean translation error (percent of distance, averaged over 100 to 800 m subsequences) and grouped by leaderboard sensor icon: stereo camera, lidar (whose upstream laser icon includes hybrid lidar-camera methods), and mixed or untagged inputs (dual-icon stereo-lidar, monocular, inertial, and event cameras), extending to a single failure-mode submission (SLL) at `{python} KittiDrift.worst_pct_str` percent drift. The top axis shows how far the machine could travel before reaching its `{python} KittiDrift.delta_loc_mm_str` mm localization bound if each road error accumulated at its reported mean rate. On that assumption every method falls in the shaded region, short of one `{python} KittiDrift.aisle_str` m aisle. Data from the KITTI leaderboard [@geiger2012are]." fig-alt="Strip plot with three rows labeled stereo camera, lidar including lidar-camera, and mixed or untagged against translation error from 0.1 to 105 percent on a logarithmic axis. Stereo and lidar rows cluster between 0.5 and 3 percent with one lidar failure-mode outlier near 90 percent; the mixed or untagged row spreads up to about 21 percent. A secondary top axis converts a constant error rate to meters of travel before a 50 millimeter bound is spent, decreasing to the right. A shaded band covers all distances shorter than one 30 meter aisle and contains every dot."}
 
 ```{python}
 #| echo: false
@@ -1254,7 +1293,7 @@ plt.close()
 
 ::::
 
-On KITTI, the lowest mean translation error among the `{python} KittiDrift.n_ranked_str` ranked methods is `{python} KittiDrift.best_pct_str` percent of distance. The median errors among the stereo and lidar methods are `{python} KittiDrift.stereo_med_str` and `{python} KittiDrift.laser_med_str` percent. If those errors accumulated at constant rates, the `{python} KittiDrift.delta_loc_mm_str` mm bound would last about `{python} KittiDrift.d_best_str` m for the best method, `{python} KittiDrift.d_laser_med_str` m for the median lidar method, and `{python} KittiDrift.d_stereo_med_str` m for the median stereo method. Even the longest of those distances covers less than a third of one `{python} KittiDrift.aisle_str` m aisle. The road scores include errors from motion and scene geometry, while the calibrated laboratory figure of `{python} OdometryDrift.eps_cal_pct_str` isolates systematic wheel error. On the warehouse floor, the machine needs its own drift envelope to set the distance it can travel between external corrections.
+On KITTI, the lowest mean translation error among the `{python} KittiDrift.n_ranked_str` ranked methods is `{python} KittiDrift.best_pct_str` percent of distance. The median errors among the stereo and lidar methods are about `{python} KittiDrift.stereo_med_str` and `{python} KittiDrift.laser_med_str` percent. If those errors accumulated at constant rates, the `{python} KittiDrift.delta_loc_mm_str` mm bound would last about `{python} KittiDrift.d_best_str` m for the best method, `{python} KittiDrift.d_laser_med_str` m for the median lidar method, and `{python} KittiDrift.d_stereo_med_str` m for the median stereo method. Even the longest of those distances covers less than a third of one `{python} KittiDrift.aisle_str` m aisle. The road scores include errors from motion and scene geometry, while the calibrated laboratory figure of `{python} OdometryDrift.eps_cal_pct_str` isolates systematic wheel error. On the warehouse floor, the machine needs its own drift envelope to set the distance it can travel between external corrections.
 
 When those external corrections arrive as a SLAM loop closure, they introduce a consistency challenge that timestamp-based age tracking alone cannot resolve. An occupancy cell anchored in the global map frame retains its original capture epoch (the photons reflected from that obstacle are no newer), yet its spatial coordinates shift whenever the SLAM backend re-optimizes the underlying pose graph. Although the sensor evidence has not been refreshed, its spatial position changes discontinuously. Any local memory snapshot constructed prior to the loop closure now misplaces the obstacle by the magnitude of the graph correction, even while every timestamp within the snapshot passes validation. Robust spatial memory architectures must therefore tag spatial beliefs with the generation or revision identifier of the pose graph alongside individual cell epochs. When a loop closure shifts supporting trajectory poses, the system must either re-anchor dependent snapshots or invalidate them immediately.
 
@@ -1304,8 +1343,8 @@ At the metric layer, a clearance query along a warehouse aisle demands a single,
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 from mlsysim import *
-from mlsysim.fmt import fmt_qty, fmt_qty_int
-from mlsysim.core.units import byte, centimeter, dimensionless, kilobyte, kilohertz, megabyte, megahertz, meter, millimeter
+from mlsysim.fmt import check, fmt_int, fmt_qty, fmt_qty_int, fmt_word
+from mlsysim.core.units import bit, byte, centimeter, dimensionless, gigabyte, kilobyte, kilohertz, megabyte, megahertz, meter, millimeter, second
 
 RM = Embodied.MobileManipulator.WarehouseMobileManipulator
 AISLE = Embodied.Scenario.WarehouseAisle
@@ -1339,6 +1378,9 @@ class RepresentationQuery:
     reads_budget = R.reads_budget
     cycles_budget = (t_query * mcu_clock).to(dimensionless).magnitude
     bytes_budget = (t_query * sram_bw).to(kilobyte)
+    word_bytes = (sram_bw / mcu_clock).to(byte)
+    word_bits = word_bytes.to(bit).magnitude
+    cells_per_word = word_bytes.magnitude / s_occ.to(byte).magnitude
     reach = R.reach
     v_slab = R.slab_volume
     rows = {
@@ -1371,6 +1413,33 @@ class RepresentationQuery:
     check(n_trilinear < reads_budget, "The geometric ESDF reads must stay below the bandwidth ceiling at every pitch.")
     check(r5["esdf_bytes"] < sram_cap < r2["esdf_bytes"], "The 5 cm voxel payload must lie below SRAM capacity and the 2 cm payload above it.")
     check(r10["quant"] > delta_margin / 2, "At 10 cm, quantization alone must exceed half the protective clearance.")
+    check(r10["quant"] < delta_margin, "Prose: quantization consumes most, not all, of the protective clearance at 10 cm.")
+    check(
+        math.isclose(r10["quant"].to(millimeter).magnitude, math.sqrt(3) * 100 / 2, rel_tol=1e-12),
+        "Prose: the 10 cm error is half the diagonal of a 10 cm cubic voxel",
+    )
+    check(math.isclose(mcu_clock.to(megahertz).magnitude, 400, rel_tol=1e-9), "mcu_clock must match 400 MHz")
+    check(math.isclose(sram_bw.to(gigabyte / second).magnitude, 3.2, rel_tol=1e-9), "sram_bw must match 3.2 GB/s")
+    check(math.isclose(bytes_budget.to(kilobyte).magnitude, 6.4, rel_tol=1e-9), "bytes_budget must match 6.4 kB")
+    check(math.isclose(r5["occ_reads"], 1436.7550402417314, rel_tol=1e-9), "occ5_reads must match 1436.7550402417314 cells")
+    check(math.isclose(occ5_scan_bytes.to(kilobyte).magnitude, 5.747020160966926, rel_tol=1e-9), "occ5_scan_bytes must match 5.747020160966926 kB")
+    check(occ5_scan_bytes >= 0.8 * bytes_budget, "Prose: 5 cm scan uses at least four fifths of the byte ceiling")
+    check(pitches_cm == (2, 5, 10), "Prose: plot compares exactly the three stated pitches")
+    check(h_slab == 2 * meter, "Prose: snapshot height is two meters")
+    check(s_occ == 4 * byte, "Prose: occupancy packs two cells per bus word")
+    check(word_bytes == 8 * byte and word_bits == 64, "Prose: one 8-byte (64-bit) SRAM word per cycle")
+    check(s_esdf == word_bytes and cells_per_word == 2, "Prose: one ESDF or two occupancy cells per word")
+    check(all(row["esdf_reads"] == 8 for row in rows.values()), "Prose: each interpolated lookup reads eight corners")
+    check(round(r2["oct_reads"], -4) == 200000, "Prose: octree scan at 2 cm rounds to 200000 reads")
+    check(round(r10["oct_reads"], -2) == 1300, "Prose: octree scan at 10 cm rounds to 1300 reads")
+    check(round(r2["occ_reads"], -3) == 22000, "Prose: occupancy scan at 2 cm rounds to 22000 reads")
+    check(round(r10["occ_reads"], 0) == 180, "Prose: occupancy scan at 10 cm rounds to 180 reads")
+    check(round(r2["esdf_bytes"].to(kilobyte).magnitude, -2) == 2900, "Prose: ESDF payload at 2 cm rounds to 2900 kB")
+    check(round(r10["esdf_bytes"].to(kilobyte).magnitude, 0) == 23, "Prose: ESDF payload at 10 cm rounds to 23 kB")
+    check(round(r2["occ_bytes"].to(kilobyte).magnitude, -2) == 1400, "Prose: occupancy payload at 2 cm rounds to 1400 kB")
+    check(round(r10["occ_bytes"].to(kilobyte).magnitude, 0) == 11, "Prose: occupancy payload at 10 cm rounds to 11 kB")
+    check(round(sram_cap.to(megabyte).magnitude) == 1, "Prose: SRAM rounds to one megabyte")
+    check(max(r5["occ_bytes"], r10["occ_bytes"]) < sram_cap < r2["occ_bytes"], "Prose: only the finest occupancy grid exceeds SRAM")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_query_str = fmt_latency(t_query, unit=microsecond, precision=0)
@@ -1384,6 +1453,12 @@ class RepresentationQuery:
     sram_bw_str = fmt_bandwidth(sram_bw, precision=1)
     sram_cap_str = fmt_memory(sram_cap, unit=megabyte, precision=2)
     reads_budget_str = fmt_int(reads_budget)
+    cycles_budget_str = fmt_int(cycles_budget)
+    transaction_bytes_str = fmt_int(word_bytes.magnitude)
+    occ_bytes_str = fmt_int(s_occ.to(byte).magnitude)
+    esdf_bytes_str = fmt_int(s_esdf.to(byte).magnitude)
+    word_bits_str = fmt_int(word_bits)
+    cells_per_word_str = fmt_word(cells_per_word)
     bytes_budget_str = fmt_memory(bytes_budget, unit=kilobyte, precision=1)
     occ5_scan_bytes_str = fmt_memory(occ5_scan_bytes, unit=kilobyte, precision=1)
     r_hull_str = fmt_length(r_hull, unit=meter, precision=2)
@@ -1396,7 +1471,7 @@ class RepresentationQuery:
     esdf_reads_str = fmt_int(n_trilinear)
     esdf2_bytes_str = fmt_memory(r2["esdf_bytes"], unit=megabyte, precision=2)
     esdf5_bytes_str = fmt_qty_int(r5["esdf_bytes"], kilobyte)
-    quant5_str = fmt_qty_int(r5["quant"], millimeter)
+    quant5_str = fmt_qty_int(math.ceil(r5["quant"].to(millimeter).magnitude) * millimeter, millimeter)
     quant10_str = fmt_qty_int(r10["quant"], millimeter)
 ```
 
@@ -1444,11 +1519,11 @@ class CollisionWcetShare:
 
 The worked design allocates spatial collision checking within the machine's `{python} RepresentationQuery.f_tick_str` permission loop ($\PermissionLoopPeriod =$ `{python} RepresentationQuery.t_tick_str`). The required query returns conservative clearance at each body collision hull, where a hull is one of a set of spheres, the evaluation spheres, whose union covers the machine's body. Where the selected check also needs a clearance gradient, that work belongs in the same measured query. For an illustrative `{python} RepresentationQuery.n_hulls_min_str` to `{python} RepresentationQuery.n_hulls_str` evaluation spheres, the total work is:
 $$\TotalCollisionQueryTime = \sum_{k=1}^{\CollisionHullCount} \ClearanceQueryTime(\CartesianPosition_k) \le \ReflexCollisionBudget$$ {#eq-mem-query-latency-budget}
-To bound the total collision workload in @eq-mem-query-latency-budget, the worked $\CollisionHullCount =$ `{python} RepresentationQuery.n_hulls_str` case reserves $\ReflexCollisionBudget =$ `{python} RepresentationQuery.t_reflex_str` for local collision checking (the subscript names the reflexive, every-tick check, as opposed to planning). That allocation is part of the permission tick schedule of @sec-nervous (@fig-04-permission-tick), not an addition to it. The job declares a `{python} CollisionWcetShare.t_wcet_str` WCET against a `{python} CollisionWcetShare.t_deadline_str` deadline, and collision checking takes `{python} CollisionWcetShare.share_pct_str` of that WCET, leaving the rest for the other admission checks. Measured against the whole period instead, collision checking leaves `{python} RepresentationQuery.frac_spare_pct_str` of the tick for everything else. This is an allocation to be tested on the deployed controller; full-map updates and trajectory optimization run outside this tick. Dividing the allocation among the hulls gives
+To bound the total collision workload in @eq-mem-query-latency-budget, the worked $\CollisionHullCount =$ `{python} RepresentationQuery.n_hulls_str` case reserves $\ReflexCollisionBudget =$ `{python} RepresentationQuery.t_reflex_str` for local collision checking (the subscript names the reflexive, every-tick check, as opposed to planning). That allocation is part of the permission tick schedule of @sec-nervous-silicon-partitioning, not an addition to it. The job declares a `{python} CollisionWcetShare.t_wcet_str` WCET against a `{python} CollisionWcetShare.t_deadline_str` deadline, and collision checking takes `{python} CollisionWcetShare.share_pct_str` of that WCET, leaving the rest for the other admission checks. Measured against the whole period instead, collision checking leaves `{python} RepresentationQuery.frac_spare_pct_str` of the tick for everything else. This is an allocation to be tested on the deployed controller; full-map updates and trajectory optimization run outside this tick. Dividing the allocation among the hulls gives
 $$\ClearanceQueryTime \le \frac{\ReflexCollisionBudget}{\CollisionHullCount},$$
 which for the worked case is `{python} RepresentationQuery.t_reflex_str` over `{python} RepresentationQuery.n_hulls_str` hulls, or `{python} RepresentationQuery.t_query_str` per query.
 
-A latency allocation becomes a concrete architectural constraint only when translated into hardware resources: clock cycles and memory bus transactions. The permission controller runs at `{python} RepresentationQuery.mcu_clock_str` and streams its local SRAM at `{python} RepresentationQuery.sram_bw_str` (one 8-byte word per cycle), so the `{python} RepresentationQuery.t_query_str` allocation covers at most `{python} RepresentationQuery.reads_budget_str` clock cycles and `{python} RepresentationQuery.reads_budget_str` 8-byte SRAM transactions (`{python} RepresentationQuery.bytes_budget_str` of raw transfer) per hull query, before any arithmetic, cache effect, or contention; qualification on the deployed controller must still measure the real bound. Against that ceiling, the candidate representations differ less in execution speed than in the physical question a single read answers (@tbl-09-representation-queries).
+A latency allocation becomes a concrete architectural constraint only when translated into hardware resources: clock cycles and memory bus transactions. The permission controller runs at `{python} RepresentationQuery.mcu_clock_str` and streams its local SRAM at `{python} RepresentationQuery.sram_bw_str` (one `{python} RepresentationQuery.transaction_bytes_str`-byte word per cycle), so the `{python} RepresentationQuery.t_query_str` allocation covers at most `{python} RepresentationQuery.cycles_budget_str` clock cycles and `{python} RepresentationQuery.reads_budget_str` `{python} RepresentationQuery.transaction_bytes_str`-byte SRAM transactions (`{python} RepresentationQuery.bytes_budget_str` of raw transfer) per hull query, before any arithmetic, cache effect, or contention; qualification on the deployed controller must still measure the real bound. Against that ceiling, the candidate representations differ less in execution speed than in the physical question a single read answers (@tbl-09-representation-queries).
 
 An **occupancy grid**\index{Occupancy grid}[^fn-occupancy-grid-sonar] stores, per cell, whether that cell is occupied [@elfes1989using; @moravec1985high]. Certifying that a sphere hull of radius `{python} RepresentationQuery.r_hull_str` keeps its protective clearance means reading every cell within `{python} RepresentationQuery.reach_str` of its center. Dividing the sphere volume by the voxel volume gives an estimate of $\frac{4}{3}\pi\left((\HullSphereRadius+\ProtectiveClearanceMargin)/\VoxelPitch\right)^3$ cells at pitch $\VoxelPitch$. The exact number of cells intersecting the sphere depends on its alignment with the grid. A hierarchical **octree** such as OctoMap [@hornung2013octomap] answers the same point query after descending the tree, one dependent read per level, so near surfaces, where pruning cannot merge cells, the scan costs its cell count times the tree depth. A **truncated signed distance field (TSDF)**\index{Truncated signed distance field} stores a projective distance to an observed surface along the sensor ray, clamped at a truncation distance of a few voxels [@curless1996volumetric]. This ray-based construction does not give the nearest-obstacle distance in all directions, even within the truncation band; hull clearance requires a separately validated occupancy or Euclidean-distance conversion. A **Euclidean signed distance field (ESDF)**\index{Euclidean signed distance field} stores the straight-line distance to the nearest obstacle [@oleynikova2017voxblox; @millane2024nvblox], so one interpolated geometric lookup, `{python} RepresentationQuery.esdf_reads_str` corner reads together with the snapshot validity checks developed in the paragraphs that follow, supplies conservative clearance for an entire sphere. The hull passes when the distance at its center exceeds $\HullSphereRadius + \ProtectiveClearanceMargin$ plus the geometric error.
 
@@ -1464,15 +1539,15 @@ Rendering representations answer the second question. A 3D Gaussian splatting (3
 |:-----------------------|:----------------------------------------------|----------------------------------------------:|:---------------------------------------------------------------|
 | Dense occupancy grid   | Is this cell occupied?                        |       `{python} RepresentationQuery.occ5_str` | Yes, by scanning every cell within reach                       |
 | Octree occupancy       | Is this cell occupied? (after a tree descent) |       `{python} RepresentationQuery.oct5_str` | Yes, by the same scan, one descent per cell                    |
-| TSDF                   | Is a surface within the truncation distance?  |                                             1 | No general Euclidean hull guarantee from projective TSDF alone |
+| TSDF                   | Is a surface within the truncation distance?  |                           Requires conversion | No general Euclidean hull guarantee from projective TSDF alone |
 | ESDF                   | How far is the nearest obstacle?              | `{python} RepresentationQuery.esdf_reads_str` | Yes, under a validated conservative snapshot certificate       |
 | 3DGS or radiance field | What would a camera at this pose see?         |                                             — | No; requires a separately qualified geometric conversion       |
 
-: **What one lookup answers, and what clearance costs**: Reads for a sphere hull of radius `{python} RepresentationQuery.r_hull_str` plus the protective clearance, at a 5 cm pitch, against a ceiling of `{python} RepresentationQuery.reads_budget_str` clock cycles and 8-byte SRAM transactions per query on the `{python} RepresentationQuery.mcu_clock_str` permission controller. ESDF counts are geometric corner reads; fixed header checks also consume the allocation. The octree estimate assumes a full descent near surfaces, a tree depth of `{python} RepresentationQuery.depth5_str` levels per cell. Both scan estimates use the unrounded volume ratio. Pruning reduces the octree cost in open space. {#tbl-09-representation-queries tbl-colwidths="[20,32,16,32]"}
+: **What one lookup answers, and what clearance costs**: Reads for a sphere hull of radius `{python} RepresentationQuery.r_hull_str` plus the protective clearance, at a 5 cm pitch, against a ceiling of `{python} RepresentationQuery.cycles_budget_str` clock cycles and `{python} RepresentationQuery.transaction_bytes_str`-byte SRAM transactions per query on the `{python} RepresentationQuery.mcu_clock_str` permission controller. ESDF counts are geometric corner reads; fixed header checks also consume the allocation. The octree estimate assumes a full descent near surfaces, a tree depth of `{python} RepresentationQuery.depth5_str` levels per cell. Both scan estimates use the unrounded volume ratio. Pruning reduces the octree cost in open space. {#tbl-09-representation-queries tbl-colwidths="[20,32,16,32]"}
 
-Sweeping voxel pitch across 2, 5, and 10 cm against the `{python} RepresentationQuery.reads_budget_str`-cycle and 8-byte transaction ceiling (@fig-09-memory-3d-representation-pareto, panel a) shows why that per-lookup difference decides admissibility. The estimated cost of a dense occupancy scan exceeds that ceiling at 2 cm and 5 cm and fits only at 10 cm, where spatial quantization error alone, up to half the voxel diagonal or `{python} RepresentationQuery.quant10_str`, consumes most of the protective clearance. Even with compact 4-byte occupancy cells (panel b), packing two cells per 64-bit word keeps the raw `{python} RepresentationQuery.occ5_scan_bytes_str` transfer at 5 cm just below the `{python} RepresentationQuery.bytes_budget_str` byte ceiling, yet the `{python} RepresentationQuery.mcu_clock_str` scalar safety controller still has only `{python} RepresentationQuery.reads_budget_str` clock cycles to unpack, epoch-check, and mask `{python} RepresentationQuery.occ5_str` individual cells. Assuming the controller checks at most one cell per cycle, the 5 cm scan exceeds the cycle budget even before loop or bounding-cube overhead. The estimated cost of a full-depth octree scan exceeds the ceiling at every pitch, because each cell lookup first descends a chain of dependent tree pointers. An ESDF needs `{python} RepresentationQuery.esdf_reads_str` geometric reads for one trilinear interpolation regardless of pitch, plus fixed snapshot-header validity checks. Both the metadata checks and the geometric lookup must fit inside the query allocation. The fixed geometric cost favors an ESDF for real-time safety snapshots, while memory capacity constrains the voxel pitch.
+Sweeping voxel pitch across 2, 5, and 10 cm against the `{python} RepresentationQuery.cycles_budget_str`-cycle and `{python} RepresentationQuery.transaction_bytes_str`-byte transaction ceiling (@fig-09-memory-3d-representation-pareto, panel a) shows why that per-lookup difference decides admissibility. The estimated cost of a dense occupancy scan exceeds that ceiling at 2 cm and 5 cm and fits only at 10 cm, where spatial quantization error alone, up to half the voxel diagonal or about `{python} RepresentationQuery.quant10_str`, consumes most of the protective clearance. Even with compact `{python} RepresentationQuery.occ_bytes_str`-byte occupancy cells (panel b), packing `{python} RepresentationQuery.cells_per_word_str` cells per `{python} RepresentationQuery.word_bits_str`-bit word keeps the roughly `{python} RepresentationQuery.occ5_scan_bytes_str` raw transfer at 5 cm just below the `{python} RepresentationQuery.bytes_budget_str` byte ceiling, yet the `{python} RepresentationQuery.mcu_clock_str` scalar safety controller still has only `{python} RepresentationQuery.cycles_budget_str` clock cycles to unpack, epoch-check, and mask about `{python} RepresentationQuery.occ5_str` individual cells. Assuming the controller checks at most one cell per cycle, the 5 cm scan exceeds the cycle budget even before loop or bounding-cube overhead. The estimated cost of a full-depth octree scan exceeds the ceiling at every pitch, because each cell lookup first descends a chain of dependent tree pointers. An ESDF needs `{python} RepresentationQuery.esdf_reads_str` geometric reads for one trilinear interpolation regardless of pitch, plus fixed snapshot-header validity checks. Both the metadata checks and the geometric lookup must fit inside the query allocation. The fixed geometric cost favors an ESDF for real-time safety snapshots, while memory capacity constrains the voxel pitch.
 
-::: {#fig-09-memory-3d-representation-pareto fig-env="figure" fig-pos="htb" fig-cap="**Clearance query cost and snapshot storage by representation family**: (a) Estimated cell reads to certify one sphere hull's clearance, computed from voxel pitch, hull radius plus protective clearance, and tree depth, against the per-query ceiling that the 2 µs allocation allows on the 400 MHz, 3.2 GB/s permission controller (800 clock cycles and 800 8-byte SRAM transactions, or 6.4 kB of raw transfer). The octree worst case assumes a full descent for every lookup. Even with 4-byte occupancy cells (5.7 kB raw at 5 cm), checking about 1,437 cells one per cycle exceeds the 800-cycle ceiling, so dense occupancy scans fit only at the coarsest pitch; an ESDF answers with one interpolated lookup at every pitch. (b) Voxel payload for a dense snapshot of the stopping corridor (aisle width by clear distance by a chosen 2 m height) against the controller's SRAM. Fixed header checks also consume the query allocation, and metadata, active buffers, binary, and validation workspace add to resident storage. Counts, not measured latencies; rendering representations are absent because they do not answer a clearance query." fig-alt="Two stacked log-scale panels against voxel pitch of 2, 5, and 10 cm. Top panel a, cell reads per sphere-hull clearance query: worst-case octree scan from about 200,000 to about 1,300 reads, dense occupancy scan from about 22,000 to 180 reads, and ESDF lookup flat at 8 reads, with a dashed red ceiling at 800 cycles and 8-byte reads per query, shaded above, that only the ESDF clears at every pitch and the occupancy scan clears only at 10 cm. Bottom panel b, voxel payload in kilobytes: ESDF at 8 bytes per cell falls from about 2,900 kB to 23 kB and occupancy at 4 bytes per cell from about 1,400 kB to 11 kB, with a dashed red line at the permission MCU SRAM of about 1 MB, shaded above, that both voxel payloads exceed at 2 cm and lie below at 5 and 10 cm."}
+::: {#fig-09-memory-3d-representation-pareto fig-env="figure" fig-pos="htb" fig-cap="**Clearance query cost and snapshot storage by representation family**: (a) Estimated cell reads to certify one sphere hull's clearance, computed from voxel pitch, hull radius plus protective clearance, and tree depth, against the per-query ceiling that the 2 µs allocation allows on the 400 MHz, 3.2 GB/s permission controller (800 clock cycles and 800 8-byte SRAM transactions, or 6.4 kB of raw transfer). The octree worst case assumes a full descent for every lookup. Even with 4-byte occupancy cells (about 5.7 kB raw at 5 cm), checking about 1,437 cells one per cycle exceeds the 800-cycle ceiling, so dense occupancy scans fit only at the coarsest pitch; an ESDF answers with one interpolated lookup at every pitch. (b) Voxel payload for a dense snapshot of the stopping corridor (aisle width by clear distance by a chosen 2 m height) against the controller's SRAM. Fixed header checks also consume the query allocation, and metadata, active buffers, binary, and validation workspace add to resident storage. Counts, not measured latencies; rendering representations are absent because they do not answer a clearance query." fig-alt="Two stacked log-scale panels against voxel pitch of 2, 5, and 10 cm. Top panel a, cell reads per sphere-hull clearance query: worst-case octree scan from about 200,000 to about 1,300 reads, dense occupancy scan from about 22,000 to 180 reads, and ESDF lookup flat at 8 reads, with a dashed red ceiling at 800 cycles and 8-byte reads per query, shaded above, that only the ESDF clears at every pitch and the occupancy scan clears only at 10 cm. Bottom panel b, voxel payload in kilobytes: ESDF at 8 bytes per cell falls from about 2,900 kB to 23 kB and occupancy at 4 bytes per cell from about 1,400 kB to 11 kB, with a dashed red line at the permission MCU SRAM of about 1 MB, shaded above, that both voxel payloads exceed at 2 cm and lie below at 5 and 10 cm."}
 
 ```{python}
 #| echo: false
@@ -1524,7 +1599,15 @@ ax1.plot(PITCH, OCC, marker="o", ms=4, lw=1.6, color=C["primary"], label="dense 
 ax1.plot(PITCH, ESDF, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label="ESDF lookup (trilinear)")
 ax1.axhline(BUDGET, color=C["RedLine"], lw=1.2, ls=(0, (5, 4)))
 ax1.axhspan(BUDGET, 3e6, color=C["RedFill"], alpha=0.35, lw=0, zorder=0)
-ax1.text(1.7, BUDGET * 0.6, f"ceiling: {BUDGET:.0f} cycles (8 B bus)", ha="left", va="top", fontsize=FS, color=C["RedLine"])
+ax1.text(
+    1.7,
+    BUDGET * 0.6,
+    f"ceiling: {RQ.cycles_budget_str} cycles ({RQ.transaction_bytes_str} B bus)",
+    ha="left",
+    va="top",
+    fontsize=FS,
+    color=C["RedLine"],
+)
 ax1.set_yscale("log")
 ax1.set_xticks(PITCH)
 ax1.set_xlim(1.5, 10.5)
@@ -1535,8 +1618,8 @@ ax1.set_title("(a) Clearance query cost", loc="left", fontsize=9)
 ax1.legend(loc="upper right", fontsize=9)
 ax1.tick_params(labelsize=FS)
 
-ax2.plot(PITCH, ESDF_KB, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label="ESDF payload, 8 B per cell")
-ax2.plot(PITCH, OCC_KB, marker="o", ms=4, lw=1.6, color=C["primary"], ls=(0, (6, 3)), label="occupancy payload, 4 B per cell")
+ax2.plot(PITCH, ESDF_KB, marker="^", ms=4, lw=1.6, color=C["BlueLine"], label=f"ESDF payload, {RQ.esdf_bytes_str} B per cell")
+ax2.plot(PITCH, OCC_KB, marker="o", ms=4, lw=1.6, color=C["primary"], ls=(0, (6, 3)), label=f"occupancy payload, {RQ.occ_bytes_str} B per cell")
 ax2.axhline(SRAM_KB, color=C["RedLine"], lw=1.2, ls=(0, (5, 4)))
 ax2.axhspan(SRAM_KB, 6e4, color=C["RedFill"], alpha=0.35, lw=0, zorder=0)
 ax2.text(10.1, SRAM_KB * 1.25, "permission MCU SRAM", ha="right", va="bottom", fontsize=FS, color=C["RedLine"])
@@ -1560,9 +1643,9 @@ Panel (b) prices that capacity limit on a dense ESDF snapshot of the stopping co
 
 The host computer maintains the global reconstruction and extracts a bounded local snapshot enclosing the proposed robot trajectory and its emergency stopping corridor. The permission microcontroller admits a new snapshot only after validating its cryptographic provenance, spatial bounding box, per-voxel evidence timestamps, and geometric consistency against a qualified schema. Generating, transferring, and validating these snapshots introduces latency and bus traffic that must be scheduled and qualified independently from the inner-loop collision query. If the host pipeline stalls or drops frames, the active snapshot in microcontroller SRAM continues to age monotonically. The robot may sustain autonomous motion only as long as every cell the snapshot relies on remains within its invalidation horizon and the snapshot's geometric coverage encloses the vehicle's stopping envelope.
 
-Eight recent corner samples do not establish that the whole region behind a distance claim remains free. Although a trilinear lookup reads only eight local corner voxels around the hull center, the Euclidean distance value stored inside each corner vouches for the absence of obstacles across a surrounding sphere of voxels that the microcontroller never inspects at runtime. If any distant voxel within that radius carries older evidence or borders an occlusion frontier from which an unseen hazard can advance, the local distance value becomes optimistic before the corner cell's own timestamp expires. The qualified construction path therefore selects an absolute support deadline for the snapshot, fixing its frame and pose-graph revision, spatial coverage, clock mapping, and physical growth and entry-speed assumptions. Before building the frozen ESDF, it treats unknown and occupied regions as obstacles and removes from the observed free set every region whose evidence cannot support that set through the selected deadline. This conservative erosion reserves the entire declared interval, including the assumed entry and disturbance envelope. Independent validation must establish that the resulting field lower-bounds clearance throughout that interval; neither a producer's declaration nor its digest establishes the claim.
+Eight recent corner samples do not establish that the whole region behind a distance claim remains free. Although a trilinear lookup reads only eight local corner voxels around the hull center, the Euclidean distance value stored inside each corner vouches for the absence of obstacles across a surrounding sphere of voxels that the microcontroller never inspects at runtime. If any distant voxel within that radius carries older evidence or borders an occlusion frontier from which an unseen hazard can advance, the local distance value becomes optimistic before the corner cell's own timestamp expires. The qualified construction path therefore selects an absolute support deadline for the snapshot, fixing its frame and pose-graph revision, spatial coverage, clock mapping, and physical growth and entry-speed assumptions. Before building the frozen ESDF, it treats unknown and occupied regions as obstacles and removes from the observed free set every region whose evidence cannot support that set through the selected deadline. This conservative erosion shrinks the certified free region inward over time against unseen hazards, reserving the entire declared interval along with its assumed entry and disturbance envelope (@sec-memory-free-space-erosion). Independent validation must establish that the resulting field lower-bounds clearance throughout that interval; neither a producer's declaration nor its digest establishes the claim.
 
-The local consumer checks the fixed header against its own upper-bounded clock, the declared frame revision, coverage, and validity conditions before reading the eight geometric corners. It refuses dependent proposals at the support deadline without a host callback or a map scan; a changed frame or physical assumption invalidates the certificate earlier. Header loads and checks belong inside the same per-query allocation, and motion admission must reserve a feasible response before expiry. The later per-hull erosion calculation can impose a shorter horizon. Because the frozen field already includes the declared interval's erosion, the consumer must not subtract that identical erosion a second time; hull motion and its stopping continuation still require complete swept coverage and qualified aggregate work.
+The local consumer checks the fixed header against its own upper-bounded clock, the declared frame revision, coverage, and validity conditions before reading the eight geometric corners. It refuses dependent proposals at the support deadline without a host callback or a map scan; a changed frame or physical assumption invalidates the certificate earlier. Header loads and checks belong inside the same per-query allocation, and motion admission must reserve a feasible response before expiry. A per-hull erosion calculation can still impose a shorter horizon. Because the frozen field already includes the declared interval's erosion, the consumer must not subtract that identical erosion a second time; hull motion and its stopping continuation still require complete swept coverage and qualified aggregate work.
 
 ::: {.column-margin .margin-pointer}
 ↪ How host memory traffic would stall permission-path reads on a shared die, and why the selected placement confines it to evidence age, is developed in @sec-placement-resource-contention.
@@ -1589,7 +1672,20 @@ The local snapshot decision leaves the host compute platform with capacity and u
 # │          (B r)^3; payload = N_blocks x B^3 x S.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
-from mlsysim.fmt import fmt_memory, fmt_qty, fmt_qty_int, fmt_sci, sci_latex, check
+from mlsysim.fmt import (
+    check,
+    fmt_display_math,
+    fmt_int,
+    fmt_length,
+    fmt_magnitude,
+    fmt_math,
+    fmt_memory,
+    fmt_percent,
+    fmt_qty,
+    fmt_qty_int,
+    fmt_sci,
+    sci_latex,
+)
 from mlsysim.core.units import byte, centimeter, dimensionless, gigabyte, megabyte, meter
 
 class HashedVoxelPayload:
@@ -1597,7 +1693,7 @@ class HashedVoxelPayload:
     HOST = Scenarios.WorkcellHostMapSizing  # category: illustrative (workcell, pitch, band; MLSysIM scenario)
     l_x, l_y, l_z = HOST.extent  # category: illustrative (workcell length, width, height)
     pitch = HOST.pitch  # category: chosen (manipulation resolution)
-    voxel_bytes = HOST.voxel_bytes  # category: illustrative (distance, weight, epoch payload)
+    voxel_bytes = HOST.voxel_bytes.to(byte)  # category: illustrative (distance, weight, epoch payload)
     a_surface = HOST.surface_area  # category: illustrative (obstacle surface area in the workcell)
     delta_band = HOST.band_half_width  # category: chosen (truncation band half-width)
     block_side = HOST.block_edge  # category: illustrative (voxels per block edge, the nvblox layout)
@@ -1611,15 +1707,25 @@ class HashedVoxelPayload:
     blocks = R.blocks
     payload = R.hashed_bytes
     block_bytes = R.block_bytes
+    dimensions = len(HOST.extent)
+    block_voxels = block_side**dimensions
     band_fraction = R.band_share
     ratio = R.ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(l_x.to(meter).magnitude - 10) < 1e-9, "l_x must match 10 meter.")
+    check(abs(l_y.to(meter).magnitude - 10) < 1e-9, "l_y must match 10 meter.")
+    check(abs(l_z.to(meter).magnitude - 3) < 1e-9, "l_z must match 3 meter.")
+    check(abs(a_surface.to(meter**2).magnitude - 120) < 1e-9, "a_surface must match 120 meter**2.")
+    check(abs(delta_band.to(meter).magnitude - 0.04) < 1e-9, "delta_band must match 0.04 meter.")
+    check(abs(pitch.to(meter).magnitude - 0.01) < 1e-12, "Prose and equations: a 1 cm (0.01 m) voxel pitch.")
     check(abs(m_dense.magnitude - 2.4) < 1e-9, f"Dense grid should be 2.4 GB, got {m_dense}.")
     check(abs(v_band.magnitude - 9.6) < 1e-9, f"Band volume should be 9.6 m^3, got {v_band}.")
     check(abs(blocks - 18_750) < 1e-6, f"Block count should be 18,750, got {blocks}.")
     check(abs(payload.magnitude - 76.8) < 1e-9, "Voxel payload is 76.8 MB before overhead.")
     check(abs(block_bytes.magnitude - 4096) < 1e-9, "One 8^3 block of 8 B voxels is 4,096 B.")
+    check(block_side == 8 and dimensions == 3, "Prose: a cubic block spans eight voxels per edge")
+    check(block_voxels == 512 and voxel_bytes == 8 * byte, "Prose: a block contains 512 eight-byte voxels")
     check(30 < ratio < 32, f"Dense-to-hashed payload ratio should be about 31x, got {ratio}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -1633,6 +1739,10 @@ class HashedVoxelPayload:
     blocks_str = fmt_int(blocks)
     payload_str = fmt_memory(payload, unit=megabyte, precision=1)
     block_bytes_str = fmt_int(block_bytes.magnitude)
+    block_side_str = fmt_int(block_side)
+    block_edge_math = fmt_math(rf"\BlockEdgeVoxelCount = {block_side_str}")
+    dimensions_str = fmt_int(dimensions)
+    block_voxels_math = fmt_math(rf"{block_side_str}^{dimensions_str} = {fmt_int(block_voxels)}")
     band_pct_str = fmt_percent(band_fraction, precision=1, style="prose")
 
     # visible arithmetic for notebook nbk-memory-empty-air-tax
@@ -1643,13 +1753,13 @@ class HashedVoxelPayload:
     l_z_str = fmt_qty_int(l_z, meter)
     _m = lambda q, p=2: fmt_magnitude(q, meter, precision=p)
     dense_math = fmt_display_math(
-        rf"\DenseVoxelGridMemory = \frac{{{fmt_magnitude(v_ws, meter**3, precision=0)}\ \text{{m}}^3}}{{({_m(pitch)}\ \text{{m}})^3}} \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {sci_latex(n_dense, precision=0)} \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {fmt_magnitude(m_dense, gigabyte, precision=1)}\ \text{{GB}}"
+        rf"\DenseVoxelGridMemory = \frac{{{fmt_magnitude(v_ws, meter**3, precision=0)}\ \text{{m}}^{dimensions_str}}}{{({_m(pitch)}\ \text{{m}})^{dimensions_str}}} \times {voxel_bytes_str}\ \text{{B}} = {sci_latex(n_dense, precision=0)} \times {voxel_bytes_str}\ \text{{B}} = {fmt_magnitude(m_dense, gigabyte, precision=1)}\ \text{{GB}}"
     )
     band_math = fmt_display_math(
         rf"\TruncationBandVolume = 2 \times {_m(delta_band)}\ \text{{m}} \times {fmt_magnitude(a_surface, meter**2, precision=0)}\ \text{{m}}^2 = {fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^3"
     )
     hashed_math = fmt_display_math(
-        rf"\AllocatedBlockCount = \frac{{{fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^3}}{{({block_side} \times {_m(pitch)}\ \text{{m}})^3}} = \text{{{fmt_int(blocks)}}}, \qquad \text{{{fmt_int(blocks)}}} \times {block_side}^3 \times {fmt_int(voxel_bytes.magnitude)}\ \text{{B}} = {fmt_magnitude(payload, megabyte, precision=1)}\ \text{{MB}}"
+        rf"\AllocatedBlockCount = \frac{{{fmt_magnitude(v_band, meter**3, precision=1)}\ \text{{m}}^{dimensions_str}}}{{({block_side_str} \times {_m(pitch)}\ \text{{m}})^{dimensions_str}}} = \text{{{fmt_int(blocks)}}}, \qquad \text{{{fmt_int(blocks)}}} \times {block_side_str}^{dimensions_str} \times {voxel_bytes_str}\ \text{{B}} = {fmt_magnitude(payload, megabyte, precision=1)}\ \text{{MB}}"
     )
 ```
 
@@ -1663,7 +1773,7 @@ where $\AllocatedBlockCount \approx \lceil 2\TsdfTruncationBand \ObstacleSurface
 
 Sparse volumetric storage requires an indexing mechanism that resolves 3D coordinates without the sequential pointer traversals of an octree. **Voxel block hashing**\index{Voxel block hashing} discretizes continuous world coordinates $\CartesianPosition = [\CartesianXCoordinate, \CartesianYCoordinate, \CartesianZCoordinate]^\top \in \mathbb{R}^3$ into an integer block coordinate vector $\VoxelBlockCoordinate = [\BlockCoordinateX, \BlockCoordinateY, \BlockCoordinateZ]^\top \in \mathbb{Z}^3$:
 $$\VoxelBlockCoordinate(\CartesianPosition) = \left\lfloor \frac{\CartesianPosition}{\BlockEdgeVoxelCount \cdot \VoxelPitch} \right\rfloor$$ {#eq-mem-block-index}
-A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @eq-mem-block-index to a specific hash table bucket index $\SpatialHashFunction(\VoxelBlockCoordinate) \in \{0, \dots, \HashBucketCount-1\}$. The scheme comes from real-time surface reconstruction [@niessner2013real], built on the spatial hashing of @teschner2003optimized, and underlies the Voxblox and nvblox mapping frameworks [@oleynikova2017voxblox; @millane2024nvblox]. In an architecture packing $8^3 = 512$ voxels per block with an 8-byte payload per voxel, each allocated block forms a contiguous `{python} HashedVoxelPayload.block_bytes_str` byte memory buffer. A single hash resolution loads an entire local 3D neighborhood into the processor cache. While average-case access time is $\mathcal{O}(1)$, worst-case retrieval latency depends on hash bucket collisions, probe sequence lengths, cache misses, and lock contention during concurrent sensor updates. Because hard-real-time safety guarantees require deterministic execution bounds rather than average-case performance, the local permission snapshot avoids pointer chasing and hashing overhead altogether by organizing its bounded stopping corridor as a dense, pre-allocated array in microcontroller SRAM. Napkin math \ref{nbk-memory-empty-air-tax} applies both footprint equations to one warehouse workcell.
+A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @eq-mem-block-index to a specific hash table bucket index $\SpatialHashFunction(\VoxelBlockCoordinate) \in \{0, \dots, \HashBucketCount-1\}$. The scheme comes from real-time surface reconstruction [@niessner2013real], built on the spatial hashing of @teschner2003optimized, and underlies the Voxblox and nvblox mapping frameworks [@oleynikova2017voxblox; @millane2024nvblox]. In an architecture packing `{python} HashedVoxelPayload.block_voxels_math` voxels per block with an `{python} HashedVoxelPayload.voxel_bytes_str`-byte payload per voxel, each allocated block forms a contiguous `{python} HashedVoxelPayload.block_bytes_str`-byte memory buffer. A single hash resolution locates an entire contiguous local 3D neighborhood, which the processor can then stream into cache. While average-case access time is $\mathcal{O}(1)$, worst-case retrieval latency depends on hash bucket collisions, probe sequence lengths, cache misses, and lock contention during concurrent sensor updates. Because hard-real-time safety guarantees require deterministic execution bounds rather than average-case performance, the local permission snapshot avoids pointer chasing and hashing overhead altogether by organizing its bounded stopping corridor as a dense, pre-allocated array in microcontroller SRAM. Napkin math \ref{nbk-memory-empty-air-tax} applies both footprint equations to one warehouse workcell.
 
 ::: {#nbk-memory-empty-air-tax .callout-notebook title="The empty-air tax"}
 
@@ -1673,7 +1783,7 @@ A spatial hash function then maps the block index $\VoxelBlockCoordinate$ from @
 
 * Workcell volume $\WorkspaceVolume =$ `{python} HashedVoxelPayload.v_ws_str` (illustrative) at pitch $\VoxelPitch =$ `{python} HashedVoxelPayload.pitch_str` (chosen), with $\VoxelStorageSize =$ `{python} HashedVoxelPayload.voxel_bytes_str` B per voxel (illustrative).
 * Obstacle surface $\ObstacleSurfaceArea =$ `{python} HashedVoxelPayload.a_surface_str` (illustrative) and band half-width $\TsdfTruncationBand =$ `{python} HashedVoxelPayload.delta_band_str` (chosen).
-* Block edge $\BlockEdgeVoxelCount = 8$ voxels, the nvblox layout (datasheet).
+* Block edge `{python} HashedVoxelPayload.block_edge_math` voxels, the nvblox layout (datasheet).
 
 **Math**: The dense grid, by @eq-mem-footprint-dense:
 `{python} HashedVoxelPayload.dense_math`
@@ -1769,7 +1879,7 @@ What a map can certify comes from how a range return updates it. Traversing the 
 ↪ The log-odds occupancy update and signed-distance fusion are developed in @sec-appendix-ml-voxels.
 :::
 
-[^fn-voxel-ray-traversal]: **Voxel Traversal**: @amanatides1987fast step a ray from one voxel boundary to the next by comparing the distances to the next crossing on each axis and adding one fixed increment, so each voxel visited costs a few comparisons and one addition. The work per ray is therefore proportional to the number of voxels it crosses, range divided by pitch, which is the $\RayTraversalLength/\VoxelPitch$ factor of @eq-mem-dram-bandwidth. \index{Voxel traversal!Amanatides-Woo}
+[^fn-voxel-ray-traversal]: **Voxel Traversal**: @amanatides1987fast step a ray from one voxel boundary to the next by comparing the distances to the next crossing on each axis and adding one fixed increment, so each voxel visited costs a few comparisons and one addition. The work per ray is therefore proportional to the number of voxels it crosses, estimated here by the $\RayTraversalLength/\VoxelPitch$ factor of @eq-mem-dram-bandwidth. \index{Voxel traversal!Amanatides-Woo}
 
 [^fn-logodds-unknown-prior]: **Log-Odds**: Storing $\OccupancyLogOdds = \ln\big(\CellOccupancyProbability/(1-\CellOccupancyProbability)\big)$ turns each Bayesian occupancy update into an addition, with an uninformed prior at $\OccupancyLogOdds = 0$. A cell no ray has touched and a cell that received as many hits as misses both read $\OccupancyLogOdds = 0$, so the value alone cannot separate never observed from observed and ambiguous. The manifest of @tbl-09-schema-volumetric-belief therefore carries an explicit `cell_state`. \index{Log-odds!unknown state}
 
@@ -1824,7 +1934,7 @@ Supplying that identity is the job of semantic scene memory, which sits above th
 
 Drawn for the warehouse (@fig-09-dynamic-scene-graph), such a graph stacks five layers: a metric mesh, the objects and agents segmented from it (mugs, totes, the cage door, a walking person), topological places linked through free space, rooms such as aisles and dock bays, and the building itself. Edges between layers run both ways, compressing metric surfaces into symbols on the way up and grounding task tokens in metric coordinates on the way down.
 
-::: {#fig-09-dynamic-scene-graph fig-env="figure" fig-pos="t" fig-cap="**Hierarchical 3D dynamic scene graph architecture**: Five-layer spatio-temporal memory organization bridging continuous 3D-indexed metric state stores to symbolic foundation reasoning. Drawn for the warehouse, Layer 1 captures triangular metric mesh geometry; Layer 2 extracts 3D objects and dynamic agents such as a walking person; Layer 3 models topological places via Voronoi freespace clearance spheres ($\\TopologicalPlaceNode_i$); Layer 4 structures architectural rooms and portals; and Layer 5 establishes global building mission topology. Vertical inter-layer edges coordinate upward abstraction (compressing metric surfaces into symbolic entities) and downward grounding (translating task tokens into metric coordinates) (adapted from Rosinol et al. [@rosinol20203d; @rosinol2021kimera] and Hughes et al. [@hughes2022hydra])." fig-alt="Five stacked horizontal bands. From bottom to top: layer 1, a triangle mesh; layer 2, boxes for mug, tote, cage door, and a dashed box for person; layer 3, four places p1 to p4 drawn as dashed circles joined in a chain; layer 4, rooms aisle 12, cross aisle, and dock bay joined in a row; layer 5, buildings warehouse and loading dock. Thin lines connect each node to its parent in the band above, and the mesh to three of the objects. An upward arrow labeled abstraction and a downward arrow labeled grounding run beside the bands."}
+::: {#fig-09-dynamic-scene-graph fig-env="figure" fig-pos="t" fig-cap="**Hierarchical 3D dynamic scene graph architecture**: Five-layer spatio-temporal memory organization bridging continuous 3D-indexed metric state stores to symbolic foundation reasoning. Drawn for the warehouse, Layer 1 captures triangular metric mesh geometry; Layer 2 extracts 3D objects and dynamic agents such as a walking person; Layer 3 models topological places via Voronoi freespace clearance spheres ($\\TopologicalPlaceNode_i$); Layer 4 structures architectural rooms and portals; and Layer 5 establishes global building mission topology. Vertical inter-layer edges coordinate upward abstraction (compressing metric surfaces into symbolic entities) and downward grounding (translating task tokens into metric coordinates) (adapted from Rosinol et al. [-@rosinol20203d; -@rosinol2021kimera] and Hughes et al. [-@hughes2022hydra])." fig-alt="Five stacked horizontal bands. From bottom to top: layer 1, a triangle mesh; layer 2, boxes for mug, tote, cage door, and a dashed box for person; layer 3, four places p1 to p4 drawn as dashed circles joined in a chain; layer 4, rooms aisle 12, cross aisle, and dock bay joined in a row; layer 5, buildings warehouse and loading dock. Thin lines connect each node to its parent in the band above, and the mesh to three of the objects. An upward arrow labeled abstraction and a downward arrow labeled grounding run beside the bands."}
 ![](images/svg/fig09_dynamic_scene_graph_hierarchy.svg){width="100%"}
 :::
 
@@ -1873,6 +1983,7 @@ class EncoderAtCameraRate:
     check(shortfall > 1.0, "Prose says the encoder cannot run at camera rate even at peak")
     check(abs(orin_fp16_dense_tflops - 43.0) < 1e-9, f"Orin dense FP16 peak drifted: {orin_fp16_dense_tflops}")
     check(f_semantic_hi < f_frame, "Semantic keyframes must update slower than the camera.")
+    check(f_semantic_lo < f_semantic_hi, "Prose: keyframe range runs from lower to higher frequency")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     encoder_tflop_str = fmt_flops(encoder_tflop * TFLOP, unit=TFLOP, precision=0)
@@ -1989,6 +2100,7 @@ class RackEndBelief:
     check(abs(d_walk_term.to(meter).magnitude - 1.41) < 5e-3, f"Walking term at the drive limit should be 1.41 m, got {d_walk_term}.")
     check(d_walk_term > d_clear, "The walking term alone must exceed the rack-end clear distance.")
     check(abs(ms_per_mm.magnitude - 0.625) < 1e-9, f"Each millimeter of free depth should buy 0.625 ms, got {ms_per_mm}.")
+    check(round(side_clearance.to(millimeter).magnitude) == 150, "Prose: rack diagram shows a 150 mm lateral gap")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     delta_loc_str = fmt_length(delta_loc, unit=millimeter, precision=0)
@@ -2034,7 +2146,7 @@ At the rack end, the stored belief is not the tracked position of an external ob
 
 Two physical uncertainties consume this free-space buffer. First, onboard localization uncertainty introduces a bounded error $\LocalizationBound$ (`{python} RackEndBelief.delta_loc_str`), meaning the true physical clearance may already be smaller than the nominal map indicates. Second, an unobserved person can advance outward from behind the rack corner at an approach velocity bounded by $\HumanWalkingSpeedBound =$ `{python} RackEndBelief.v_h_str`, the standardized human walking speed mandated in safety standards [@iso13855].[^fn-human-walking-speed] Matching these physical parameters to the quadratic expansion in @eq-mem-occlusion-expansion yields an error growth $\BeliefErrorBound(\FiniteChange \TimeInstant) = \LocalizationBound + \HumanWalkingSpeedBound\,\FiniteChange \TimeInstant$ with zero acceleration disturbance ($\DisturbanceAccelerationBound = 0$). The allowable task tolerance is the uncommitted clearance $\FreeSpaceDepth - \ProtectiveClearanceMargin$. As a result, the certified free region erodes inward from the unobserved frontier at walking speed, causing the spatial claim to lapse at:
 
-$$\BeliefInvalidationHorizon = \frac{\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin}{\HumanWalkingSpeedBound}$$ {#eq-mem-free-space-expiry}
+$$\BeliefInvalidationHorizon = \max\left(0, \frac{\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin}{\HumanWalkingSpeedBound}\right)$$ {#eq-mem-free-space-expiry}
 
 [^fn-human-walking-speed]: **Walking Approach Speed**: ISO 13855 positions a safeguard at $\SafeguardSeparationDistance = \HumanWalkingSpeedBound\,\SafeguardStoppingTime + \IntrusionDistance$ from a hazard, where $\SafeguardStoppingTime$ is the overall stopping time, $\IntrusionDistance$ is an intrusion allowance, and $\HumanWalkingSpeedBound$ is the approach speed (`{python} RackEndBelief.v_h_str` for a walking body) [@iso13855]. $\HumanWalkingSpeedBound$ is a design convention the standard adopts, not a measured human maximum, and a person who runs exceeds it. The rack-end deadline therefore inherits a site premise, that nobody in the aisle moves faster, which the site must enforce or qualify. \index{ISO 13855!walking approach speed}
 
@@ -2066,7 +2178,7 @@ and the frame's age at dispatch leaves
 
 :::
 
-In the open aisle, spatial memory reliably bridges temporary camera frame drops. However, the notebook's deadline is computed for a hull standing at its current pose. A hull that drives toward the rack end at speed $\SpeedAtDetection$ closes on the occlusion boundary while the hidden person closes on it from the other side. The depth certified ahead therefore shrinks at $\SpeedAtDetection + \HumanWalkingSpeedBound$ rather than at $\HumanWalkingSpeedBound$. Each successive swept volume along the planned path starts closer to the boundary, until the horizon reaches zero abreast of the rack uprights.
+In the open aisle, spatial memory reliably bridges temporary camera frame drops. However, the deadline in napkin math \ref{nbk-memory-erosion-deadline} is computed for a hull standing at its current pose. A hull that drives toward the rack end at speed $\SpeedAtDetection$ closes on the occlusion boundary while the hidden person closes on it from the other side. The depth certified ahead therefore shrinks at $\SpeedAtDetection + \HumanWalkingSpeedBound$ rather than at $\HumanWalkingSpeedBound$. Each successive swept volume along the planned path starts closer to the boundary, until the horizon reaches zero abreast of the rack uprights.
 
 The stopping budget shows the same limit in distance. At the `{python} RackEndBelief.v_drive_str` drive limit, the stopping-budget terms charged before memory enters already claim `{python} RackEndBelief.running_total_str` of the `{python} RackEndBelief.d_clear_str` clear distance before anyone moves in the cross aisle. The safety enforcement path must therefore evaluate @eq-mem-free-space-expiry along the entire planned trajectory. The robot must bring itself to a controlled stop, or reacquire line-of-sight visibility into the cross aisle, before any point on the swept path breaches its invalidation deadline. The clear distance the sensors can still see caps the speed at which the hull may approach an occluded rack end, a ceiling that @sec-enforcement-phase-portraits plots against clearance. Memory certifies clearance only to a depth governed by the physical distance to the occlusion boundary. At the rack corner, that geometric depth vanishes completely.
 
@@ -2260,7 +2372,7 @@ where $\BeliefErrorBound(\FiniteChange \TimeInstant)$ is a bounded-disturbance g
 :::
 
 When the error growth law is linear, $\BeliefErrorBound(\FiniteChange \TimeInstant) = \InitialTrackingError + \ErrorGrowthRate\,\FiniteChange \TimeInstant$, the invalidation horizon simplifies to a direct closed form:
-$$\BeliefInvalidationHorizon = \frac{\PositionalTaskTolerance - \InitialTrackingError}{\ErrorGrowthRate}$$ {#eq-mem-linear-horizon}
+$$\BeliefInvalidationHorizon = \max\left(0, \frac{\PositionalTaskTolerance - \InitialTrackingError}{\ErrorGrowthRate}\right)$$ {#eq-mem-linear-horizon}
 where a nonpositive result ($\BeliefInvalidationHorizon \le 0$) indicates that the belief cannot support the task even at the instant of capture. The free-space erosion law of @eq-mem-free-space-expiry instantiates this linear form with initial localization uncertainty $\InitialTrackingError = \LocalizationBound$, approach speed $\ErrorGrowthRate = \HumanWalkingSpeedBound$, and task clearance $\PositionalTaskTolerance = \FreeSpaceDepth - \ProtectiveClearanceMargin$. The moving mug-handle belief in @sec-memory-spatial-state-schema applies this exact formulation using conveyor belt velocity. Computed for the evidence behind one action chunk, the root of @eq-mem-invalidation-horizon is the evidence horizon of @sec-brain-two-proposers.
 
 ::: {.column-margin .margin-pointer}
@@ -2386,7 +2498,7 @@ Evaluating this bounded growth model with the scenario parameters yields `{pytho
 
 If the mechanical slot is machined to a tighter clearance of `{python} LatchSlotBelief.e_max_tight_str`, the invalidation horizon contracts sharply to `{python} LatchSlotBelief.t_exp_tight_str` (`{python} LatchSlotBelief.quad_tight_math`). Tightening the mechanical clearance by a factor of `{python} LatchSlotBelief.tol_ratio_mult_str` reduces the available prediction window by a factor of `{python} LatchSlotBelief.horizon_ratio_mult_str`, because the initial error consumes a larger share of the tighter tolerance. Subtracting the unchanged initial error leaves `{python} LatchSlotBelief.slack_str` in the original slot and `{python} LatchSlotBelief.slack_tight_str` in the tighter one, so the usable-slack ratio exceeds the total-tolerance ratio. Acceleration separately shortens both horizons. In contrast, an estimator that naively assumes constant velocity ($\DisturbanceAccelerationBound = 0$) predicts an overly optimistic horizon of $(\PositionalTaskTolerance - \InitialTrackingError)/\DriftVelocityBound =$ `{python} LatchSlotBelief.t_linear_str`. By that time, the bounded acceleration model permits error up to `{python} LatchSlotBelief.e_linear_str`, exceeding the allowable clearance by `{python} LatchSlotBelief.overshoot_pct_str`. A controller operating on constant-velocity extrapolation would continue unguided insertion for `{python} LatchSlotBelief.t_extra_str` beyond safe physical bounds, risking mechanical jam or tool damage.
 
-::: {#fig-uncertainty-growth fig-env="figure" fig-pos="t" fig-cap="**Belief uncertainty and invalidation horizon**: Illustrative spatial error bound $\\BeliefErrorBound(\\FiniteChange \\TimeInstant)$ of a gripper finger entering the cage door's latch-release slot, expanding quadratically under unobserved forward propagation until intersecting the slot clearance $\\PositionalTaskTolerance$ = `{python} LatchSlotBelief.e_max_str` at invalidation horizon $\\BeliefInvalidationHorizon$ = `{python} LatchSlotBelief.t_exp_str`; the shaded region beyond it is elapsed time for which the belief no longer supports motion. The dashed constant-velocity estimate still permits motion between the two horizons. When it reaches the clearance at `{python} LatchSlotBelief.t_linear_str`, the red marker shows how far the bounded error has already risen. Belief has a shelf life governed by physical disturbance dynamics, and only qualified new evidence can renew the relevant state claim." fig-alt="Belief uncertainty growth and invalidation horizon plot. Spatial error bound E(Δt) plotted against elapsed time Δt since last measurement. The quadratic curve expands from e0 = 0.1 mm to intersect task clearance r_tol = 1 mm at invalidation horizon T_inv = 66 ms, beyond which the plot is shaded light red. At 75 ms the dashed constant-velocity line reaches the clearance. Directly above this crossing, a red marker on the bounded curve reads 1.141 mm, 14.1 percent over clearance."}
+::: {#fig-uncertainty-growth fig-env="figure" fig-pos="t" fig-cap="**Belief uncertainty and invalidation horizon**: Illustrative spatial error bound $\\BeliefErrorBound(\\FiniteChange \\TimeInstant)$ of a gripper finger entering the cage door's latch-release slot, expanding quadratically under unobserved forward propagation until intersecting the slot clearance $\\PositionalTaskTolerance$ = `{python} LatchSlotBelief.e_max_str` at invalidation horizon $\\BeliefInvalidationHorizon$ = `{python} LatchSlotBelief.t_exp_str`; the shaded region beyond it is elapsed time for which the belief no longer supports motion. The dashed constant-velocity estimate still permits motion between the two horizons. When it reaches the clearance at `{python} LatchSlotBelief.t_linear_str`, the red marker shows how far the bounded error has already risen. Belief has a shelf life governed by physical disturbance dynamics, and only qualified new evidence can renew the relevant state claim." fig-alt="Belief uncertainty growth and invalidation horizon plot. Spatial error bound E(Δt) plotted against elapsed time Δt since last measurement. The quadratic curve expands from e0 = 0.1 mm to intersect task clearance r_tol = 1 mm at invalidation horizon T_inv = 65.9 ms, beyond which the plot is shaded light red. At 75 ms the dashed constant-velocity line reaches the clearance. Directly above this crossing, a red marker on the bounded curve reads 1.141 mm, 14.1 percent over clearance."}
 
 ```{python}
 #| echo: false
@@ -2436,6 +2548,11 @@ dt = np.linspace(0, 0.120, 400)
 
 # ┌── 3. PLOT ──────────────────────────────────────────────────────────────────
 check(abs(t_exp - LatchSlotBelief.t_exp.to(second).magnitude) < 1e-9, "The plotted horizon must match the LatchSlotBelief root.")
+_t_exp_label = f"{t_exp * 1000:.1f} ms"
+check(
+    _t_exp_label == LatchSlotBelief.t_exp_str,
+    f"Plotted horizon label {_t_exp_label!r} must match LatchSlotBelief.t_exp_str {LatchSlotBelief.t_exp_str!r}.",
+)
 fig, ax, COLORS, plt = viz.setup_plot(figsize=(6.2, 3.8))
 ax.axvspan(t_exp * 1000, 120, color=COLORS["RedFill"], alpha=0.35, lw=0, zorder=0)
 ax.text(118, 0.08, "belief expired", ha="right", va="bottom", fontsize=9, color=COLORS["RedLine"])
@@ -2447,7 +2564,7 @@ ax.text(2, E_MAX * 1.03, f"task clearance $r_{{\\mathrm{{tol}}}}$ = {E_MAX:.0f} 
 ax.plot([t_exp * 1000], [E_MAX], "o", ms=7, color=COLORS["BlueLine"], zorder=6)
 ax.vlines(t_exp * 1000, 0, E_MAX, color=COLORS["BlueLine"], lw=1.0, ls=(0, (1, 2)), zorder=3)
 ax.annotate(
-    f"invalidation horizon\n$T_{{inv}}$ = {t_exp*1000:.0f} ms",
+    f"invalidation horizon\n$T_{{inv}}$ = {_t_exp_label}",
     xy=(t_exp * 1000, E_MAX),
     xytext=(t_exp * 1000 - 8, E_MAX * 1.55),
     fontsize=9,
@@ -2483,27 +2600,27 @@ plt.show()
 
 ### Covariance growth and probabilistic bounds {#sec-memory-covariance-growth}
 
-Whereas the rack-end and latch-slot horizons bounded worst-case drift deterministically, a stochastic filter tracks sensor dropouts through propagated variance, separating three physical mechanisms that drive error growth during an occlusion. An unmeasured velocity error at the onset of occlusion causes position variance to expand quadratically as $\InitialVelocityStandardDeviation^2(\FiniteChange \TimeInstant)^2$. Unmodeled stochastic forces such as torque ripple or structural vibration, integrated twice across the dynamics, expand position variance cubically as $\frac{1}{3}\AccelerationNoiseSpectralDensity(\FiniteChange \TimeInstant)^3$\index{Mathematics!cubic variance expansion}; these variance terms define the spread that calibrated confidence quantiles must absorb. In contrast, a persistent unmodeled force bounded by $|\DisturbanceAccelerationBound|$ (cable drag or sliding friction, for instance) deflects the body deterministically by at most $\frac{1}{2}\DisturbanceAccelerationBound(\FiniteChange \TimeInstant)^2$, corresponding to the quadratic term in @eq-mem-occlusion-expansion.[^fn-math-nonsmooth-contact]
+Whereas the rack-end and latch-slot horizons bounded worst-case drift deterministically, a stochastic filter tracks sensor dropouts through propagated variance, separating three physical mechanisms that drive error growth across an occlusion interval $\FiniteChange \TimeInstant$. An unmeasured velocity error at the onset of occlusion makes position variance expand quadratically with $\FiniteChange \TimeInstant$. Unmodeled stochastic forces such as torque ripple or structural vibration, integrated twice across the dynamics, make position variance expand cubically; these two stochastic terms define the spread that calibrated confidence quantiles must absorb. In contrast, a persistent unmodeled force bounded by $|\DisturbanceAccelerationBound|$ (cable drag or sliding friction, for instance) deflects the body deterministically by at most $\frac{1}{2}\DisturbanceAccelerationBound(\FiniteChange \TimeInstant)^2$, corresponding to the quadratic term in @eq-mem-occlusion-expansion.[^fn-math-nonsmooth-contact]
 
 [^fn-math-nonsmooth-contact]: **Non-Smooth Contact Dynamics**\index{Dynamics!non-smooth contact}: Coulomb friction is set-valued at zero sliding speed, and a switch between stick and slip changes the contact dynamics. An impact can also change velocity abruptly. A smooth drift model qualified for one contact regime does not automatically bound these transitions. The belief record therefore treats a change of contact mode as leaving its validity region (@sec-memory-spatial-state-schema), not as one more bounded disturbance.
 
-These stochastic variance terms populate the estimator's internal **covariance matrix**\index{Covariance matrix}, which quantifies the dispersion of a probabilistic error model rather than a hard physical clearance bound. Position variances carry squared length units ($\text{m}^2$), so their growth cannot be substituted directly into geometric clearance checks. When unmodeled disturbance or actuator jitter acts as zero-mean acceleration noise with two-sided spectral intensity $\AccelerationNoiseSpectralDensity$ (units $\text{m}^2/\text{s}^3$, equal to half the squared one-sided datasheet noise density), integrating that random acceleration twice over an unmeasured occlusion interval $\TimeInstant$ causes position error covariance to grow cubically:
-$$\PositionErrorCovariance(\TimeInstant) = \frac{1}{3} \AccelerationNoiseSpectralDensity \TimeInstant^3 \IdentityMatrix$$
-This cubic scaling ($\propto \TimeInstant^3$) is the same $\sqrt{\AccelerationNoiseSpectralDensity\TimeInstant^3/3}$ position-spread growth that set the BMI088 accelerometer's noise contribution in @sec-perception-state-estimation. If initial state uncertainty is nonzero, the complete error covariance additionally incorporates propagated initial position variance, initial velocity variance, and their cross-covariance terms. Raw covariance represents stochastic dispersion rather than a guaranteed physical clearance boundary. To use this uncertainty in safety enforcement, the system must project covariance into a spatial safety margin through a calibrated coverage factor $\CoverageFactor$ (for instance, corresponding to a Chebyshev or Gaussian confidence bound), augmented by bounded systemic biases omitted by the noise model. For spherical or polyhedral bounding volumes, the nominal geometric hull can be inflated dynamically:
-$$\InflatedHullRadius(\TimeInstant) = \HullSphereRadius + \CoverageFactor \sqrt{\LargestEigenvalue(\PositionErrorCovariance(\TimeInstant))}$$
-where $\LargestEigenvalue(\PositionErrorCovariance(\TimeInstant))$ denotes the principal eigenvalue of the position covariance matrix. The belief record must explicitly furnish these growth bounds and underlying assumptions before the permission path can rely on them to keep execution collision free.
+These stochastic variance terms populate the estimator's internal **covariance matrix**\index{Covariance matrix}, which quantifies the dispersion of a probabilistic error model rather than a hard physical clearance bound. Position variances carry squared length units ($\text{m}^2$), so their growth cannot be substituted directly into geometric clearance checks. When unmodeled disturbance or actuator jitter acts as zero-mean white acceleration noise with two-sided spectral intensity $\AccelerationNoiseSpectralDensity$ (units $\text{m}^2/\text{s}^3$, equal to half the squared one-sided datasheet noise density), an acceleration impulse at time $\TimeInstant$ shifts velocity for the remaining duration $\FiniteChange \TimeInstant - \TimeInstant$. Integrating its squared position contribution across the unmeasured occlusion interval $[0, \FiniteChange \TimeInstant]$ gives the cubic position error covariance\index{Mathematics!cubic variance expansion}:
+$$\PositionErrorCovariance(\FiniteChange \TimeInstant) = \int_0^{\FiniteChange \TimeInstant} \AccelerationNoiseSpectralDensity (\FiniteChange \TimeInstant - \TimeInstant)^2\,d\TimeInstant\,\IdentityMatrix = \frac{1}{3} \AccelerationNoiseSpectralDensity (\FiniteChange \TimeInstant)^3 \IdentityMatrix$$
+This cubic scaling ($\propto (\FiniteChange \TimeInstant)^3$) is the same $\sqrt{\AccelerationNoiseSpectralDensity(\FiniteChange \TimeInstant)^3/3}$ position-spread growth that set the BMI088 accelerometer's noise contribution in @sec-perception-state-estimation. If initial state uncertainty is nonzero, the complete state-space covariance propagation (@sec-appendix-control-covariance) also includes initial position variance, the quadratic position variance $\InitialVelocityStandardDeviation^2(\FiniteChange \TimeInstant)^2$ contributed by initial velocity standard deviation $\InitialVelocityStandardDeviation$, and the position-velocity cross-covariance terms. Raw covariance represents stochastic dispersion rather than a guaranteed physical clearance boundary. To use this uncertainty in safety enforcement, the system must project covariance into a spatial safety margin through a calibrated coverage factor $\CoverageFactor$ (for instance, corresponding to a Chebyshev or Gaussian confidence bound), augmented by bounded systemic biases omitted by the noise model. For spherical or polyhedral bounding volumes, the nominal geometric hull can be inflated dynamically:
+$$\InflatedHullRadius(\FiniteChange \TimeInstant) = \HullSphereRadius + \CoverageFactor \sqrt{\LargestEigenvalue(\PositionErrorCovariance(\FiniteChange \TimeInstant))}$$
+where $\LargestEigenvalue(\PositionErrorCovariance(\FiniteChange \TimeInstant))$ denotes the principal eigenvalue of the position covariance matrix. The belief record must explicitly furnish these growth bounds and underlying assumptions before the permission path can rely on them to keep execution collision free.
 
 ::: {.column-margin .margin-pointer}
 ↪ The barrier-function permission test that consumes such clearance margins is developed in @sec-enforcement-safe-sets-conditional-permission.
 :::
 
-A safety argument can rest on one of two distinct paradigms. In a **bounded-disturbance** framework, rigorous physical qualification establishes explicit limits on initial state errors, maximum drift velocities, disturbance accelerations, clock synchronization offsets, and contact mode transitions. Under these conditions, the `{python} RackEndBelief.t_exp_ahead_str` aisle-ahead horizon and the `{python} LatchSlotBelief.t_exp_str` latch-slot horizon represent deterministic, conditional worst-case deadlines within the qualified operating domain. Alternatively, in an empirical or data-driven regime, controlled sensor dropout trials benchmarked against high-precision ground truth can calibrate residual error quantiles (such as p99 or p99.9) across a representative operational distribution. This yields a probabilistic admission bound with a 1 percent or 0.1 percent tail risk, prior to unmodeled structural shifts. In both architectures, the spatial memory record and the consuming controller must explicitly declare the active validation regime, track operating domain invariants, and trigger a verified safe fallback if observations exceed the validity boundary.
+A safety argument can rest on one of two distinct paradigms. In a **bounded-disturbance** framework, rigorous physical qualification establishes explicit limits on initial state errors, maximum drift velocities, disturbance accelerations, clock synchronization offsets, and contact mode transitions. Under these conditions, the `{python} RackEndBelief.t_exp_ahead_str` aisle-ahead horizon and the `{python} LatchSlotBelief.t_exp_str` latch-slot horizon represent deterministic, conditional worst-case deadlines within the qualified operating domain. Alternatively, in an empirical or data-driven regime, controlled sensor dropout trials benchmarked against high-precision ground truth can calibrate residual error quantiles (such as p99 or p99.9) across a representative operational distribution. The corresponding upper tails of the residual error distribution contain at most 1 percent and 0.1 percent of the probability mass, respectively, under the calibration distribution. In both architectures, the spatial memory record and the consuming controller must explicitly declare the active validation regime, track operating domain invariants, and trigger a verified safe fallback if observations exceed the validity boundary.
 
 Both frameworks converge on one engineering invariant. The invalidation horizon (definition \ref{dfn-memory-belief-invalidation-horizon}) marks the precise instant at which the propagated error bound intersects the allowable task tolerance, regardless of whether that bound stems from worst-case physics or calibrated statistical quantiles. Belief expiration is physical rather than computational. It is neither a generic network socket timeout nor an arbitrary 100 ms polling heuristic selected for scheduling convenience. Rather, $\BeliefInvalidationHorizon$ is a deadline dictated by spatial clearance, machine kinematics, and disturbance dynamics. Beyond $\EvidenceEpoch + \BeliefInvalidationHorizon$, downstream controllers cannot assume the estimated pose satisfies the task's safety envelope.
 
 ### Expiry across the machine's beliefs {#sec-memory-expiry-across-beliefs}
 
-A single global staleness timeout across the robot either admits a blind latch insertion long after the finger has drifted past the slot wall, or halts the mobile base in an open aisle while half a second of certified clearance remains. Because operating speed, carried payload, and contact state reshape disturbance bounds dynamically, the invalidation horizon in @eq-mem-invalidation-horizon cannot be reduced to a single global constant for the entire robot. Instead, the perception and memory interface must compute distinct expiry horizons for each operational regime. Transitions between regimes can alter validity instantaneously; for example, shifting from free flight to mechanical contact introduces impulsive impact dynamics within milliseconds, violating the continuity assumptions of smooth drift models.
+Applying the same polling interval as a global timeout could admit a blind latch insertion after its evidence expires and discard the stationary base's open-aisle observation with nearly half a second of certified clearance remaining. Because operating speed, carried payload, and contact state reshape disturbance bounds dynamically, the invalidation horizon in @eq-mem-invalidation-horizon cannot be reduced to a single global constant for the entire robot. Instead, the perception and memory interface must compute distinct expiry horizons for each operational regime. Transitions between regimes can alter validity instantaneously; for example, shifting from free flight to mechanical contact introduces impulsive impact dynamics within milliseconds, violating the continuity assumptions of smooth drift models.
 
 Multiple spatial beliefs coexisting on the same physical platform therefore expire along completely different timelines (@tbl-09-belief-decay-horizons). A manipulator finger aligning with a latch slot is constrained by tight millimeter tolerances and compounding acceleration disturbances. Simultaneously, free-space claims around the mobile base and tracking estimates of a coworker near the arm share the same standardized human walking speed bound $\HumanWalkingSpeedBound$. Even these human-centric beliefs, however, lapse at markedly different intervals, because each originates from a different initial localization uncertainty and must satisfy a distinct geometric tolerance. For volumetric free space, that tolerance is determined by the distance to the nearest occlusion frontier.
 
@@ -2621,7 +2738,7 @@ class ExpiryCheckpoint:
 Every deadline in @tbl-09-belief-decay-horizons comes from a growth law, a tolerance, and a map that preserved the evidence epochs behind them. These items test all three.
 
 - [ ] **Expiry estimate**: If the coworker's tolerance tightened from `{python} ExpiryCheckpoint.cw_e_max_str` to `{python} ExpiryCheckpoint.cw_e_max_new_str`, with the same initial error and walking speed, what would its invalidation horizon be, and where would the row then fall relative to the latch-slot finger?
-- [ ] **Horizon vs. timeout**: Can you explain why a single staleness timeout for every belief must over-admit some rows of the table and under-admit others?
+- [ ] **Horizon vs. timeout**: Can you explain why a single staleness timeout cannot match every deadline in the table and when it would both over-admit and under-admit beliefs?
 - [ ] **Common-epoch composition**: Can you explain why the stale chain loses its clearance guarantee after one frame, while the same-epoch error bound fits the slot for several frames?
 - [ ] **Representation choice**: Can you explain why the local snapshot is a Euclidean distance field, and which resource, rather than lookup time, then limits its voxel pitch?
 - [ ] **Map revisions**: Can you explain why a loop closure can misplace a remembered cell whose evidence epoch still passes every age check?
@@ -2712,7 +2829,7 @@ Consider an illustrative strain-gauge force sensor mounted at the mobile manipul
 
 To trace the operational impact of this distinction, consider the wrist gripper regulating contact force against a rigid surface. Let $\GripContactForce(\TimeInstant)$ denote the true normal contact force, while the strain-gauge conditioning electronics introduce an unknown, slowly drifting bias $\ForceSensorBias(\TimeInstant)$. The raw measurement stream delivered to the estimator at each sample interval is $\ForceSensorReading(\TimeInstant) = \GripContactForce(\TimeInstant) + \ForceSensorBias(\TimeInstant)$. Suppose the sensor transmits a constant reading $\ForceSensorReading(\TimeInstant) =$ `{python} MemoryBiasDrift.y_str`. This measurement is satisfied by a true force $\GripContactForce(\TimeInstant) =$ `{python} MemoryBiasDrift.y_str` with zero bias $\ForceSensorBias(\TimeInstant) =$ `{python} MemoryBiasDrift.zero_str`. However, it is equally satisfied by a true force $\GripContactForce(\TimeInstant) =$ `{python} MemoryBiasDrift.x_true_str` with a sensor bias $\ForceSensorBias(\TimeInstant) =$ `{python} MemoryBiasDrift.shift_str`, or even by $\GripContactForce(\TimeInstant) =$ `{python} MemoryBiasDrift.zero_str` with a bias $\ForceSensorBias(\TimeInstant) =$ `{python} MemoryBiasDrift.y_str`. For any arbitrary offset trajectory $\UnobservableForceOffset(\TimeInstant)$, the paired state trajectory $(\GripContactForce(\TimeInstant) - \UnobservableForceOffset(\TimeInstant), \ForceSensorBias(\TimeInstant) + \UnobservableForceOffset(\TimeInstant))$ generates an identical measurement sequence $\ForceSensorReading(\TimeInstant)$. The difference between physical contact force and sensor bias lies within the **unobservable subspace**\index{Unobservable subspace} of the measurement model, the null space in which the two variations cancel exactly in the digitized signal.
 
-Unable to distinguish physical load from electronic drift, an estimator must fall back on prior assumptions about state evolution. If a Kalman filter or recurrent estimator assumes that bias $\ForceSensorBias(\TimeInstant)$ remains static with near-zero process noise, it attributes all measurement variations in $\ForceSensorReading(\TimeInstant)$ directly to changes in contact force $\GripContactForce(\TimeInstant)$. As new samples arrive at `{python} MemoryBiasDrift.f_sample_str` $\text{Hz}$, the estimator repeatedly folds the measurements into its belief state. Because the incoming stream aligns with the forward state propagation, the computed covariance contracts monotonically. The estimator then publishes an aggressively tight uncertainty bound of `{python} MemoryBiasDrift.y_str` $\pm$ `{python} MemoryBiasDrift.sigma_str` at p99. In reality, heat generated by nearby joint actuators warms the mechanical wrist bracket, inducing thermoelastic drift in the strain gauge. Sensor bias $\ForceSensorBias(\TimeInstant)$ creeps at `{python} MemoryBiasDrift.rate_str` $\text{N/min}$. Over `{python} MemoryBiasDrift.span_str` $\text{min}$, this thermal drift shifts $\ForceSensorBias(\TimeInstant)$ by `{python} MemoryBiasDrift.shift_str`. True physical force on the workpiece drops from `{python} MemoryBiasDrift.y_str` to `{python} MemoryBiasDrift.x_true_str`, a `{python} MemoryBiasDrift.lost_pct_str` loss of grip force, even as the estimator reports high statistical certainty in its original value.
+Unable to distinguish physical load from electronic drift, an estimator must fall back on prior assumptions about state evolution. Suppose a Kalman filter treats the bias $\ForceSensorBias(\TimeInstant)$ as known and fixed. It then attributes every change in $\ForceSensorReading(\TimeInstant)$ beyond measurement noise to the contact force $\GripContactForce(\TimeInstant)$. As new samples arrive at `{python} MemoryBiasDrift.f_sample_str` $\text{Hz}$, the estimator repeatedly folds the measurements into its belief state. Its noise settings also keep the reported force uncertainty small. With fixed linear dynamics and a fixed sampling schedule, the readings themselves never change that covariance. In this example the filter publishes a tight uncertainty bound of `{python} MemoryBiasDrift.y_str` $\pm$ `{python} MemoryBiasDrift.sigma_str` at p99. In reality, heat generated by nearby joint actuators warms the mechanical wrist bracket, inducing thermoelastic drift in the strain gauge. Sensor bias $\ForceSensorBias(\TimeInstant)$ creeps at `{python} MemoryBiasDrift.rate_str` $\text{N/min}$. Over `{python} MemoryBiasDrift.span_str` $\text{min}$, this thermal drift shifts $\ForceSensorBias(\TimeInstant)$ by `{python} MemoryBiasDrift.shift_str`. True physical force on the workpiece drops from `{python} MemoryBiasDrift.y_str` to `{python} MemoryBiasDrift.x_true_str`, a `{python} MemoryBiasDrift.lost_pct_str` loss of grip force, even as the estimator reports high statistical certainty in its original value.
 
 ::: {.column-margin}
 ![](images/svg/margin_bias_drift_confidence_sparkline.svg){width="100%" fig-alt="Line chart over 0 to 15 minutes. A blue line with a thin shaded band stays flat, labeled reported 5 newtons plus or minus 0.05. A red line starts at the same point and falls steadily to a dot labeled true 2 newtons."}
@@ -3040,6 +3157,7 @@ class SkewedRecords:
     check(abs(d_skew.magnitude - 62.0) < 1e-6, f"Displacement across the skew should be 62 mm, got {d_skew}.")
     check(abs(slack.magnitude - 50.0) < 1e-9, "Separation less localization and protective reserve must leave 50 mm.")
     check(d_skew > slack, "The skew must consume more than the uncommitted clearance.")
+    check(skew < t_vision, "Prose: record skew is shorter than inference")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     skew_str = fmt_latency(skew, unit=millisecond, precision=0)
@@ -3088,15 +3206,15 @@ A robot may act on a remembered scene only until the belief's validated error bo
 
 Because spatial memory sits on the proposal side of the proposal boundary and cannot certify its own freshness, the belief record binds each estimate to a reference frame, an evidence epoch, an initial error bound, a growth law, and the validity region in which that law holds. The consumer then ages the evidence on its own clock. A new measurement renews only the state components it constrains, and the coordinates of remembered objects can change even when their evidence does not. Composing a transform tree from edges sampled at mismatched epochs creates a pose the robot never occupied, with kinematic lever arms amplifying rotational skew into position error, and pose-graph loop closures can shift the coordinates of remembered cells without renewing the evidence supporting them. After a loop closure, the consumer must therefore re-anchor or discard an affected snapshot even if every evidence timestamp still passes its age check. @Tbl-09-key-equations collects the relations behind these estimates and deadlines.
 
-| Equation                                                                                                                                                                                                                                                                                     | What it bounds or decides                                                                                                                               | Derived                                                 |
-|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------|
-| $\PredictedErrorCovariance = \StateTransitionMatrix\,\PreviousUpdatedErrorCovariance\StateTransitionMatrix^\top + \ProcessNoiseCovariance$                                                                                                                                                   | How prediction propagates the estimate’s uncertainty between measurements                                                                               | @eq-percep-kf-predict                                   |
-| $\KalmanGain_{k} = \PredictedErrorCovariance\MeasurementMatrix^\top\InnovationCovariance_k^{-1}$, $\;\UpdatedErrorCovariance = (\IdentityMatrix - \KalmanGain_{k}\MeasurementMatrix)\,\PredictedErrorCovariance$                                                                             | How much a dated measurement moves and narrows the estimate; valid only when the measurement is applied at its capture epoch                            | @eq-percep-kf-update                                    |
-| $\MahalanobisDistance^2 = \MeasurementInnovation^\top \InnovationCovariance^{-1} \MeasurementInnovation \le \ValidationGateThreshold$                                                                                                                                                        | Whether a detection may be associated with a track; averaged over independent innovations, the same statistic tests measurement-space consistency       | @eq-percep-mahalanobis-gate                             |
-| $\sum_{k=1}^{\CollisionHullCount} \ClearanceQueryTime(\CartesianPosition_k) \le \ReflexCollisionBudget$                                                                                                                                                                                      | The per-query time, including geometric reads and fixed validity checks, a clearance lookup may spend inside the permission tick                        | @eq-mem-query-latency-budget                            |
-| $\DenseVoxelGridMemory = (\WorkspaceVolume/\VoxelPitch^3)\,\VoxelStorageSize$                                                                                                                                                                                                                | Voxel payload at a given pitch; full allocation also includes metadata, buffers, binary, and workspace                                                  | @eq-mem-footprint-dense                                 |
-| $\BeliefErrorBound(\FiniteChange \TimeInstant) = \InitialTrackingError + \DriftVelocityBound\FiniteChange \TimeInstant + \tfrac{1}{2}\DisturbanceAccelerationBound(\FiniteChange \TimeInstant)^2$                                                                                            | The bounded error of a belief propagated without new evidence                                                                                           | @eq-mem-occlusion-expansion                             |
-| $\BeliefInvalidationHorizon = \inf\{\FiniteChange \TimeInstant \ge 0 : \BeliefErrorBound(\FiniteChange \TimeInstant) \ge \PositionalTaskTolerance\}$, free space: $\BeliefInvalidationHorizon = (\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin)/\HumanWalkingSpeedBound$ | The deadline after which a belief supports no motion; for free space, how long remembered emptiness lasts at a given depth from the unobserved boundary | @eq-mem-invalidation-horizon, @eq-mem-free-space-expiry |
+| Equation                                                                                                                                                                                                                                                                                                         | What it bounds or decides                                                                                                                               | Derived                                                 |
+|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------|
+| $\PredictedErrorCovariance = \StateTransitionMatrix\,\PreviousUpdatedErrorCovariance\StateTransitionMatrix^\top + \ProcessNoiseCovariance$                                                                                                                                                                       | How prediction propagates the estimate’s uncertainty between measurements                                                                               | @eq-percep-kf-predict                                   |
+| $\KalmanGain_{k} = \PredictedErrorCovariance\MeasurementMatrix^\top\InnovationCovariance_k^{-1}$, $\;\UpdatedErrorCovariance = (\IdentityMatrix - \KalmanGain_{k}\MeasurementMatrix)\,\PredictedErrorCovariance$                                                                                                 | How much a dated measurement moves and narrows the estimate; valid only when the measurement is applied at its capture epoch                            | @eq-percep-kf-update                                    |
+| $\MahalanobisDistance^2 = \MeasurementInnovation^\top \InnovationCovariance^{-1} \MeasurementInnovation \le \ValidationGateThreshold$                                                                                                                                                                            | Whether a detection may be associated with a track; averaged over independent innovations, the same statistic tests measurement-space consistency       | @eq-percep-mahalanobis-gate                             |
+| $\sum_{k=1}^{\CollisionHullCount} \ClearanceQueryTime(\CartesianPosition_k) \le \ReflexCollisionBudget$                                                                                                                                                                                                          | The total time all hull queries may spend inside the permission tick, including geometric reads and fixed validity checks                               | @eq-mem-query-latency-budget                            |
+| $\DenseVoxelGridMemory = (\WorkspaceVolume/\VoxelPitch^3)\,\VoxelStorageSize$                                                                                                                                                                                                                                    | Voxel payload at a given pitch; full allocation also includes metadata, buffers, binary, and workspace                                                  | @eq-mem-footprint-dense                                 |
+| $\BeliefErrorBound(\FiniteChange \TimeInstant) = \InitialTrackingError + \DriftVelocityBound\FiniteChange \TimeInstant + \tfrac{1}{2}\DisturbanceAccelerationBound(\FiniteChange \TimeInstant)^2$                                                                                                                | The bounded error of a belief propagated without new evidence                                                                                           | @eq-mem-occlusion-expansion                             |
+| $\BeliefInvalidationHorizon = \inf\{\FiniteChange \TimeInstant \ge 0 : \BeliefErrorBound(\FiniteChange \TimeInstant) \ge \PositionalTaskTolerance\}$, free space: $\BeliefInvalidationHorizon = \max\left(0, (\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin)/\HumanWalkingSpeedBound\right)$ | The deadline after which a belief supports no motion; for free space, how long remembered emptiness lasts at a given depth from the unobserved boundary | @eq-mem-invalidation-horizon, @eq-mem-free-space-expiry |
 
 : **Key equations of spatial memory**: The seven relations behind the chapter's estimation, representation, and expiry decisions, with the place each is derived. {#tbl-09-key-equations tbl-colwidths="[42,40,18]"}
 
@@ -3105,7 +3223,7 @@ Because spatial memory sits on the proposal side of the proposal boundary and ca
 * **An estimator's covariance is a claim to test**: In the worked drift model, prediction widens state uncertainty while independent, synchronized measurement updates contract it. When updates arrive with misattributed timestamps, the filter contracts its covariance around an erroneous state. System architects validate filter consistency offline via normalized estimation error squared (NEES) against ground truth and monitor innovations online with windowed normalized innovation squared (NIS) tests under their independence and model assumptions. Innovation monitoring cannot replace capture-epoch validation or expose unobservable state error.
 * **Occupancy precedes identity confirmation**:\index{Spatial representation!agency} Reflex safety logic must act on raw occupied space immediately; an unconfirmed or tentative track must never suppress an underlying occupancy claim. When downstream decisions require confirmed semantic identity or velocity estimates, the system must account for multi-frame confirmation latency in its stopping budget. Deleting a lost track returns that volume to an unknown state rather than declaring it free space.
 * **Prediction advances state, never evidence**: Kinematic extrapolation advances the state estimate ($\EstimateEpoch$) into the future, but the evidence epoch ($\EvidenceEpoch$) remains frozen at the timestamp of the last physical sensor acquisition. Safety-critical physical claims must persist in explicit belief records with immutable evidence timestamps, even when higher-level neural policies evict their context tokens.
-* **Representation follows the consumer's query**: Internal representations must align with the operational queries executed on the critical path. Validated metric distance snapshots support bounded collision clearance checks through geometric reads and fixed support-deadline, frame, and validity checks, topological scene graphs accelerate semantic target selection, and episodic logs enable task-level recovery. Storage footprint, cache update traffic, and worst-case query latency must all fit within the hardware tick budget.
+* **Representation follows the consumer's query**: Internal representations must align with the operational queries executed on the critical path. Validated metric distance snapshots support bounded collision clearance checks through geometric reads and fixed support-deadline, frame, and validity checks, topological scene graphs accelerate semantic target selection, and episodic logs enable task-level recovery. Storage footprint must fit in memory, update traffic must fit within available bandwidth, and worst-case query latency must fit within the tick allocation.
 * **Expiry follows the declared error model**: A spatial belief expires the moment its validated error bound $\BeliefErrorBound(\FiniteChange \TimeInstant)$ reaches the task tolerance $\PositionalTaskTolerance$. For continuous-time kinematic models, integrating acceleration white noise yields a variance term that grows cubically with elapsed time ($\sim \FiniteChange \TimeInstant^3$). Translating this unbounded Gaussian dispersion into a probabilistic clearance margin requires calibrated coverage factors, whereas bounded disturbance models yield hard, conditional worst-case horizons.
 * **Memory adds a deadline, not distance**: Free space erodes inward from unobserved boundaries at the maximum approach velocity of occluded obstacles. Memory therefore certifies the clear corridor for `{python} RackEndBelief.t_exp_ahead_str` ahead of the platform, but offers zero usable clearance directly beside a blind corner, where the localization bound and the protective clearance consume the gap. When evidence expires, occluded voxels revert to an unknown state; only fresh line-of-sight sensor returns can renew a free-space claim.
 * **Stale records look healthier than missing ones**: Stale data records frequently pass superficial health checks that outright message drops would fail: a frozen transform tree continues publishing, phantom tracks maintain low covariance, and unsynchronized consumers combine state vectors from divergent epochs. Uncompensated processing skew ($\SkewDisplacementEnvelope = \ClosingSpeedBound \FiniteChange \TimestampSkew$) rapidly consumes physical safety margins unless every spatial input is projected to a common evaluation epoch before evaluation.

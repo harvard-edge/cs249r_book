@@ -126,16 +126,45 @@ $$\ProposerInferenceTime \approx \max\!\left(\frac{\PrefillOperations}{\Efficien
 
 which caps the fresh-evaluation rate at $\ProposerEvaluationRate \le \SustainedMemoryBandwidth/\WeightMemory$ when every evaluation streams the weights. The symbols are those of the single-device decomposition: $\PrefillOperations$ counts the prefill's operations, $\PeakRate$ is the processor's peak rate at the activation precision, $\EfficiencyHw$ is the fraction of it the prefill achieves, and $\ArithmeticIntensity$ is the arithmetic intensity that decides which term binds.
 
+```{python}
+#| echo: false
+#| label: notation-action-chunk-horizon
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ACTION CHUNK HORIZON
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-chunking-cadence table
+# │ Goal:    Identify the mobile manipulator policy horizon.
+# │ Show:    Action chunk horizon
+# │ How:     Read the warehouse robot configuration.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Embodied
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class NotationChunk:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    robot = Embodied.MobileManipulator.WarehouseMobileManipulator
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    horizon = robot.chunk_horizon
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(horizon == 16, "Prose: the policy generates sixteen actions per chunk")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    horizon_str = fmt_int(horizon)
+    horizon_math = fmt_math(rf"\ActionChunkHorizon={horizon_str}")
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
-| **Symbol**                      | **Definition**                 | **Unit**    | **Notes**                                                                                                                                                                      |
-|:--------------------------------|:-------------------------------|:------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **$\ActionChunkHorizon$**       | **Horizon**                    | Time steps  | Number of contiguous future action steps generated in a single policy forward pass ($\ActionChunkHorizon=16$ on the mobile manipulator; 8 to 100 steps in published policies). |
-| **$\ActionDimension$**          | **Action Dimension**           | Integer     | Number of components of one action $\CognitivePolicyAction_{t}$; a chunk $\Glyph{\mathbf{A}_{t:t+H-1}}$ has $\ActionChunkHorizon \times \ActionDimension$ entries.             |
-| **$\SustainedMemoryBandwidth$** | **Sustained Memory Bandwidth** | bytes/s     | Achievable memory throughput of the SoC or accelerator memory subsystem (e.g., LPDDR5, HBM); the core's $\Bandwidth$ at the memory interface.                                  |
-| **$\ParameterStreamingTime$**   | **Parameter Streaming Time**   | $\text{ms}$ | Time required to stream non-resident model weights into execution registers.                                                                                                   |
-| **$\ActionExecutionRate$**      | **Action Execution Rate**      | $\text{Hz}$ | Temporal consumption rate of chunked waypoints along the planned trajectory, the reciprocal of the setpoint step interval $\SetpointStepInterval$.                             |
-| **$\EmittedTokenCount$**        | **Emitted Token Count**        | tokens      | Output tokens an autoregressive decoder emits per evaluation; the core's sequence length $\SequenceLength$ for the decoded part. Never $\Glyph{D}$, which is dataset size.     |
+| **Symbol**                      | **Definition**                 | **Unit**    | **Notes**                                                                                                                                                                                   |
+|:--------------------------------|:-------------------------------|:------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **$\ActionChunkHorizon$**       | **Horizon**                    | Time steps  | Number of contiguous future action steps generated in a single policy forward pass (`{python} NotationChunk.horizon_math` on the mobile manipulator; 8 to 100 steps in published policies). |
+| **$\ActionDimension$**          | **Action Dimension**           | Integer     | Number of components of one action $\CognitivePolicyAction_{t}$; a chunk $\Glyph{\mathbf{A}_{t:t+H-1}}$ has $\ActionChunkHorizon \times \ActionDimension$ entries.                          |
+| **$\SustainedMemoryBandwidth$** | **Sustained Memory Bandwidth** | bytes/s     | Achievable memory throughput of the SoC or accelerator memory subsystem (e.g., LPDDR5, HBM); the core's $\Bandwidth$ at the memory interface.                                               |
+| **$\ParameterStreamingTime$**   | **Parameter Streaming Time**   | $\text{ms}$ | Time required to stream non-resident model weights into execution registers.                                                                                                                |
+| **$\ActionExecutionRate$**      | **Action Execution Rate**      | $\text{Hz}$ | Temporal consumption rate of chunked waypoints along the planned trajectory, the reciprocal of the setpoint step interval $\SetpointStepInterval$.                                          |
+| **$\EmittedTokenCount$**        | **Emitted Token Count**        | tokens      | Output tokens an autoregressive decoder emits per evaluation; the core's sequence length $\SequenceLength$ for the decoded part. Never $\Glyph{D}$, which is dataset size.                  |
 
 :::
 
@@ -178,17 +207,49 @@ At crossover frequencies well below the sampling frequency, holding discrete con
 
 $$\ZohTransportDelay = \frac{\SamplingPeriod}{2}, \qquad \DelayPhaseLag = \CrossoverFrequency \left( \frac{\SamplingPeriod}{2} + \EnforcerComputeTime + \CommandTransportTime \right) < \PhaseMargin$$
 
+```{python}
+#| echo: false
+#| label: notation-hold-phase-coefficient
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HOLD PHASE COEFFICIENT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-zoh-law table
+# │ Goal:    Express the hold delay in degrees per frequency ratio.
+# │ Show:    Hold phase coefficient
+# │ How:     Normalize the hold delay by the sampling period.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.core.units import second
+from mlsysim.physics import calc_phase_lag_total
+from mlsysim.fmt import check, fmt, fmt_math
+
+class NotationHold:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    period = 1 * second  # scenario assumption: unit sampling period
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    delay = calc_phase_lag_total(1 / period, period)["tau_zoh"]
+    phase = math.degrees((delay / period).to("").magnitude)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(math.isclose(phase, 28.64788975654116), "Prose: hold phase loss per unit ratio")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    phase_str = fmt(phase, precision=2)
+    phase_math = fmt_math(rf"\DelayPhaseLag \approx {phase_str}^\circ \cdot (\CrossoverFrequency / \SamplingRate)")
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
-| **Symbol**                           | **Definition**                    | **Unit**                     | **Notes**                                                                                                                                                                 |
-|:-------------------------------------|:----------------------------------|:-----------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **$\ZohTransportDelay$**             | **ZOH Transport Delay**           | $\text{s}$                   | Equivalent continuous delay introduced by discrete Zero-Order Hold reconstruction ($\SamplingPeriod / 2$).                                                                |
-| **$\SamplingPeriod, \SamplingRate$** | **Sampling Period and Rate**      | $\text{s}, \text{Hz}$        | Discrete controller execution period and frequency ($\SamplingRate = 1/\SamplingPeriod$).                                                                                 |
-| **$\EnforcerComputeTime$**           | **Enforcer Compute Time**         | $\text{s}$                   | Time the enforcer takes to evaluate its constraints within one control period; with $\CommandTransportTime$ it adds to the ZOH delay.                                     |
-| **$\PureTransportDelay$**            | **Pure Transport Delay**          | $\text{s}$                   | A fixed delay in a feedback or communication channel, contributing phase lag $\AngularFrequency \PureTransportDelay$ at frequency $\AngularFrequency$.                    |
-| **$\CrossoverFrequency$**            | **Open-Loop Crossover Frequency** | $\text{rad/s}$               | Frequency at which open-loop gain $\lvert \OpenLoopTransferFunction(\ImaginaryUnit\CrossoverFrequency) \rvert = 1$ ($0\text{ dB}$).                                       |
-| **$\DelayPhaseLag$**                 | **Phase Lag Degradation**         | $\text{rad}$ / $\text{deg}$  | Phase erosion at crossover ($\DelayPhaseLag \approx 28.65^\circ \cdot (\CrossoverFrequency / \SamplingRate)$ from the hold alone) depleting closed-loop stability margin. |
-| **$\PhaseMargin$**                   | **Phase Margin**                  | $\text{rad}$ or $\text{deg}$ | Additional phase lag the loop can tolerate at gain crossover before accounting for the modeled delays.                                                                    |
+| **Symbol**                           | **Definition**                    | **Unit**                     | **Notes**                                                                                                                                              |
+|:-------------------------------------|:----------------------------------|:-----------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **$\ZohTransportDelay$**             | **ZOH Transport Delay**           | $\text{s}$                   | Equivalent continuous delay introduced by discrete Zero-Order Hold reconstruction ($\SamplingPeriod / 2$).                                             |
+| **$\SamplingPeriod, \SamplingRate$** | **Sampling Period and Rate**      | $\text{s}, \text{Hz}$        | Discrete controller execution period and frequency ($\SamplingRate = 1/\SamplingPeriod$).                                                              |
+| **$\EnforcerComputeTime$**           | **Enforcer Compute Time**         | $\text{s}$                   | Time the enforcer takes to evaluate its constraints within one control period; with $\CommandTransportTime$ it adds to the ZOH delay.                  |
+| **$\PureTransportDelay$**            | **Pure Transport Delay**          | $\text{s}$                   | A fixed delay in a feedback or communication channel, contributing phase lag $\AngularFrequency \PureTransportDelay$ at frequency $\AngularFrequency$. |
+| **$\CrossoverFrequency$**            | **Open-Loop Crossover Frequency** | $\text{rad/s}$               | Frequency at which open-loop gain $\lvert \OpenLoopTransferFunction(\ImaginaryUnit\CrossoverFrequency) \rvert = 1$ ($0\text{ dB}$).                    |
+| **$\DelayPhaseLag$**                 | **Phase Lag Degradation**         | $\text{rad}$ / $\text{deg}$  | Phase erosion at crossover (`{python} NotationHold.phase_math` from the hold alone) depleting closed-loop stability margin.                            |
+| **$\PhaseMargin$**                   | **Phase Margin**                  | $\text{rad}$ or $\text{deg}$ | Additional phase lag the loop can tolerate at gain crossover before accounting for the modeled delays.                                                 |
 
 :::
 
@@ -208,26 +269,59 @@ For a motoring joint with the stated transmission efficiency, the current needed
 
 $$\CommandedJointTorque = \GearboxTransmissionEfficiency \GearReductionRatio \MotorTorqueConstant \TorqueProducingCurrent.$$
 
+```{python}
+#| echo: false
+#| label: notation-copper-coefficient-and-reference-temperature
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COPPER COEFFICIENT AND REFERENCE TEMPERATURE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-actuator-laws table, the #sec-notation-embedded table
+# │ Goal:    Connect winding resistance to its reference temperature.
+# │ Show:    Copper coefficient and reference temperature
+# │ How:     Convert the copper constants to inverse kelvin and Celsius.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class NotationCopper:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    slope = COPPER_TEMPERATURE_COEFFICIENT
+    reference = COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    coefficient = slope.to("1/K").magnitude
+    temperature = reference.to("degC").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(coefficient == 0.00393, "Prose: annealed copper slope per kelvin")
+    check(temperature == 20, "Prose: copper reference in degrees Celsius")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    coefficient_str = fmt(coefficient, precision=5)
+    temperature_str = fmt_int(temperature)
+    coefficient_math = fmt_math(rf"\CopperTemperatureCoefficient = {coefficient_str}\text{{ K}}^{{-1}}")
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
-| **Symbol**                                        | **Definition**                      | **Unit**                                             | **Notes**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-|:--------------------------------------------------|:------------------------------------|:-----------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **$\MotorTorqueConstant, \MotorBackEmfConstant$** | **Torque and Back-EMF Constants**   | $\text{N}\cdot\text{m/A}, \text{V}\cdot\text{s/rad}$ | In the amplitude-invariant convention with $\DirectAxisCurrent=0$, $\MotorBackEmfConstant = \RotorPolePairCount \PermanentMagnetFluxLinkage$ and $\MotorTorqueConstant = \tfrac{3}{2}\MotorBackEmfConstant$. Their SI values coincide in the single-circuit model where back-EMF times current equals converted mechanical power.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| **$\TorqueProducingCurrent$**                     | **Torque-Producing Current**        | $\text{A}$                                           | Quadrature-axis current of a field-oriented drive, $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$. In compute and roofline contexts bare $\Glyph{I}$ is reserved for arithmetic intensity ($\ArithmeticIntensity$); in electrical and power derivations outside roofline contexts, bare $\Glyph{I}$ denotes winding or conductor current, while subscripted $\Glyph{I}$ names ratings and branch currents ($\MotorPhaseRmsCurrent$, $\ContinuousCurrent$, $\PeakCurrent$, $\SourceCurrent$, $\LoadCurrent$).                                                                                                                                                                                                                                                                                                                                                                  |
-| **$\MotorPhaseRmsCurrent$**                       | **Motor Phase RMS Current**         | $\text{A}$                                           | RMS phase current driving the stator windings of a brushless PM motor; an uppercase $\Glyph{I}$ with a subscript names an RMS value or rating.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| **$\InstantaneousPhaseCurrent$**                  | **Instantaneous Phase Current**     | $\text{A}$                                           | Signed instantaneous electrical phase current, positive from inverter node into winding; distinct from RMS phase current and torque-producing dq current.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **$\ContinuousCurrent, \PeakCurrent$**            | **Continuous / Peak Current**       | $\text{A}$                                           | Current ratings for sustained operation and for a burst of specified duration. Each rating must use the stated current convention, such as RMS phase current or peak phase amplitude.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| **$\PhaseInductance, \PhaseResistance$**          | **Phase Inductance and Resistance** | $\text{H}, \OhmUnit$                                 | Inductance and resistance of one phase. The simple winding model uses $\ElectricalTimeConstant = \PhaseInductance/\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| **$\QuadratureAxisInductance$**                   | **Quadrature-Axis Inductance**      | $\text{H}$                                           | Inductance governing the rise of torque-producing current, equal to $\PhaseInductance$ in the simple winding model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| **$\ElectricalResistance$**                       | **Electrical Resistance**           | $\OhmUnit$                                           | Electrical resistance of a conductor, harness, battery path, or stator winding (as in Joule heating $\ConductorCurrent^2 \ElectricalResistance$); for copper stator windings written as a function of winding temperature, $\ElectricalResistance(\WindingTemperature) = \ReferenceWindingResistance [1 + \CopperTemperatureCoefficient(\WindingTemperature - \CopperReferenceTemperature)]$ with $\CopperTemperatureCoefficient = 0.00393\text{ K}^{-1}$. In the Body thermal examples (@sec-body-thermal-duty-cycles), $\ElectricalResistance(\WindingTemperature)$ denotes the effective three-phase loss resistance $\EffectiveLossResistance = \tfrac{3}{2}\PhaseResistance$ under the amplitude-invariant current convention ($\DirectAxisCurrent = 0$), kept distinct from single-phase resistance $\PhaseResistance$ and star-connected line-to-line resistance $2\PhaseResistance$. |
-| **$\EffectiveLossResistance$**                    | **Effective Loss Resistance**       | $\OhmUnit$                                           | Resistance that converts squared torque-producing current to total copper loss in one motor. With balanced phase currents and $\DirectAxisCurrent=0$ in the stated convention, $\EffectiveLossResistance = \tfrac{3}{2}\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **$\ThermalResistance$**                          | **Thermal Resistance**              | $\text{K/W}$                                         | Lumped thermal resistance from stator windings to the ambient environment; path segments carry a second subscript ($\JunctionAmbientThermalResistance$, $\JunctionCaseThermalResistance$, $\WindingCoreThermalResistance$, $\CoreAmbientThermalResistance$) and add in series.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| **$\StatorThermalCapacitance$**                   | **Stator Thermal Capacitance**      | $\text{J/K}$                                         | Lumped heat capacity of the motor core, windings, and potting compound.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **$\ElectricalTimeConstant$**                     | **Electrical Time Constant**        | $\text{s}$                                           | For a voltage step from zero current at rest, the quadrature current reaches $1 - e^{-1}$ of its final value in $\ElectricalTimeConstant = \QuadratureAxisInductance/\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **$\ThermalTimeConstant$**                        | **Thermal Time Constant**           | $\text{s}$                                           | Actuator heating characteristic time constant ($\ThermalTimeConstant = \ThermalResistance \StatorThermalCapacitance$, typically $60\text{--}300\text{ s}$); a single stage takes a second subscript ($\CopperThermalTimeConstant$, $\CaseThermalTimeConstant$).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **$\WindingTemperature, \AmbientTemperature$**    | **Winding and Ambient Temperature** | $\text{K}$ or $^\circ\text{C}$                       | The thermal model's state and boundary temperatures; the other temperatures follow the subscript rule of the disambiguation table ($\JunctionTemperature$, $\CaseTemperature$, $\WindingTemperatureLimit$, $\EquilibriumWindingTemperature$, $\CopperReferenceTemperature$).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| **$\JouleanTemperatureRise$**                     | **Joulean Temperature Rise**        | $\text{K}$                                           | Thermal rise above ambient; $\JouleanTemperatureRise = \WindingLossPower \ThermalResistance$ gives the steady-state rise for constant loss power in the lumped model. Transient rise follows the thermal balance; never a time interval.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| **$\ActuatorDutyCycle$**                          | **Actuator Duty Cycle**             | $[0, 1]$                                             | Fraction of a cycle spent active, $\ActuatorOnTime / (\ActuatorOnTime + \ActuatorOffTime)$. At the same duty cycle, longer bursts can produce a higher peak winding temperature.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Symbol**                                        | **Definition**                      | **Unit**                                             | **Notes**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+|:--------------------------------------------------|:------------------------------------|:-----------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **$\MotorTorqueConstant, \MotorBackEmfConstant$** | **Torque and Back-EMF Constants**   | $\text{N}\cdot\text{m/A}, \text{V}\cdot\text{s/rad}$ | In the amplitude-invariant convention with $\DirectAxisCurrent=0$, $\MotorBackEmfConstant = \RotorPolePairCount \PermanentMagnetFluxLinkage$ and $\MotorTorqueConstant = \tfrac{3}{2}\MotorBackEmfConstant$. Their SI values coincide in the single-circuit model where back-EMF times current equals converted mechanical power.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **$\TorqueProducingCurrent$**                     | **Torque-Producing Current**        | $\text{A}$                                           | Quadrature-axis current of a field-oriented drive, $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$. In compute and roofline contexts bare $\Glyph{I}$ is reserved for arithmetic intensity ($\ArithmeticIntensity$); in electrical and power derivations outside roofline contexts, bare $\Glyph{I}$ denotes winding or conductor current, while subscripted $\Glyph{I}$ names ratings and branch currents ($\MotorPhaseRmsCurrent$, $\ContinuousCurrent$, $\PeakCurrent$, $\SourceCurrent$, $\LoadCurrent$).                                                                                                                                                                                                                                                                                                                                                     |
+| **$\MotorPhaseRmsCurrent$**                       | **Motor Phase RMS Current**         | $\text{A}$                                           | RMS phase current driving the stator windings of a brushless PM motor; an uppercase $\Glyph{I}$ with a subscript names an RMS value or rating.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| **$\InstantaneousPhaseCurrent$**                  | **Instantaneous Phase Current**     | $\text{A}$                                           | Signed instantaneous electrical phase current, positive from inverter node into winding; distinct from RMS phase current and torque-producing dq current.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **$\ContinuousCurrent, \PeakCurrent$**            | **Continuous / Peak Current**       | $\text{A}$                                           | Current ratings for sustained operation and for a burst of specified duration. Each rating must use the stated current convention, such as RMS phase current or peak phase amplitude.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **$\PhaseInductance, \PhaseResistance$**          | **Phase Inductance and Resistance** | $\text{H}, \OhmUnit$                                 | Inductance and resistance of one phase. The simple winding model uses $\ElectricalTimeConstant = \PhaseInductance/\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| **$\QuadratureAxisInductance$**                   | **Quadrature-Axis Inductance**      | $\text{H}$                                           | Inductance governing the rise of torque-producing current, equal to $\PhaseInductance$ in the simple winding model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **$\ElectricalResistance$**                       | **Electrical Resistance**           | $\OhmUnit$                                           | Electrical resistance of a conductor, harness, battery path, or stator winding (as in Joule heating $\ConductorCurrent^2 \ElectricalResistance$); for copper stator windings written as a function of winding temperature, $\ElectricalResistance(\WindingTemperature) = \ReferenceWindingResistance [1 + \CopperTemperatureCoefficient(\WindingTemperature - \CopperReferenceTemperature)]$ with `{python} NotationCopper.coefficient_math`. In the Body thermal examples (@sec-body-thermal-duty-cycles), $\ElectricalResistance(\WindingTemperature)$ denotes the effective three-phase loss resistance $\EffectiveLossResistance = \tfrac{3}{2}\PhaseResistance$ under the amplitude-invariant current convention ($\DirectAxisCurrent = 0$), kept distinct from single-phase resistance $\PhaseResistance$ and star-connected line-to-line resistance $2\PhaseResistance$. |
+| **$\EffectiveLossResistance$**                    | **Effective Loss Resistance**       | $\OhmUnit$                                           | Resistance that converts squared torque-producing current to total copper loss in one motor. With balanced phase currents and $\DirectAxisCurrent=0$ in the stated convention, $\EffectiveLossResistance = \tfrac{3}{2}\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **$\ThermalResistance$**                          | **Thermal Resistance**              | $\text{K/W}$                                         | Lumped thermal resistance from stator windings to the ambient environment; path segments carry a second subscript ($\JunctionAmbientThermalResistance$, $\JunctionCaseThermalResistance$, $\WindingCoreThermalResistance$, $\CoreAmbientThermalResistance$) and add in series.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| **$\StatorThermalCapacitance$**                   | **Stator Thermal Capacitance**      | $\text{J/K}$                                         | Lumped heat capacity of the motor core, windings, and potting compound.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **$\ElectricalTimeConstant$**                     | **Electrical Time Constant**        | $\text{s}$                                           | For a voltage step from zero current at rest, the quadrature current reaches $1 - e^{-1}$ of its final value in $\ElectricalTimeConstant = \QuadratureAxisInductance/\PhaseResistance$.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **$\ThermalTimeConstant$**                        | **Thermal Time Constant**           | $\text{s}$                                           | Actuator heating characteristic time constant ($\ThermalTimeConstant = \ThermalResistance \StatorThermalCapacitance$, typically $60\text{--}300\text{ s}$); a single stage takes a second subscript ($\CopperThermalTimeConstant$, $\CaseThermalTimeConstant$).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **$\WindingTemperature, \AmbientTemperature$**    | **Winding and Ambient Temperature** | $\text{K}$ or $^\circ\text{C}$                       | The thermal model's state and boundary temperatures; the other temperatures follow the subscript rule of the disambiguation table ($\JunctionTemperature$, $\CaseTemperature$, $\WindingTemperatureLimit$, $\EquilibriumWindingTemperature$, $\CopperReferenceTemperature$).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **$\JouleanTemperatureRise$**                     | **Joulean Temperature Rise**        | $\text{K}$                                           | Thermal rise above ambient; $\JouleanTemperatureRise = \WindingLossPower \ThermalResistance$ gives the steady-state rise for constant loss power in the lumped model. Transient rise follows the thermal balance; never a time interval.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **$\ActuatorDutyCycle$**                          | **Actuator Duty Cycle**             | $[0, 1]$                                             | Fraction of a cycle spent active, $\ActuatorOnTime / (\ActuatorOnTime + \ActuatorOffTime)$. At the same duty cycle, longer bursts can produce a higher peak winding temperature.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 :::
 
@@ -241,7 +335,49 @@ A separate statistical question concerns the operating exposure $\FailureObserva
 
 $$\FailureObservationInterval \ge \frac{-\ln \HypothesisTestSignificanceLevel}{\TargetHazardRate}$$
 
-For independent trials with a common success probability, zero failures support a lower confidence bound of at least $\TargetTrialSuccessProbability$ at confidence $1-\HypothesisTestSignificanceLevel$ when $\ZeroFailureTrialCount \ge \ln\HypothesisTestSignificanceLevel/\ln \TargetTrialSuccessProbability$. Round the required count up to a whole trial. At 95 percent confidence and for $\TargetTrialSuccessProbability$ close to one, the rule of three approximates the threshold by $3/(1-\TargetTrialSuccessProbability)$.
+```{python}
+#| echo: false
+#| label: notation-zero-failure-bounds
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ZERO FAILURE BOUNDS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-shield-laws table
+# │ Goal:    Relate the rule of three to the exact logarithmic factor.
+# │ Show:    Zero failure bounds
+# │ How:     Read the exposure factor and compute the tail probability.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import RULE_OF_THREE_NUMERATOR, Scenarios
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_word
+
+class NotationExposure:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    exposure = Scenarios.HazardExposureWall
+    confidence = exposure.confidence
+    factor = exposure.ln_inv_alpha
+    rule = RULE_OF_THREE_NUMERATOR
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    tail = 1 - confidence
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(confidence == 0.95, "Prose: one-sided confidence level")
+    check(math.isclose(tail, 0.05), "Prose: significance level")
+    check(math.isclose(factor, 2.99573227355399), "Prose: zero-event logarithmic factor")
+    check(rule == 3, "Prose: rule of three numerator")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    confidence_str = fmt_percent(confidence)
+    rule_str = fmt_int(rule)
+    rule_word_str = fmt_word(rule)
+    tail_str = fmt(tail, precision=2)
+    factor_str = fmt(factor, precision=1)
+    rule_math = fmt_math(rf"{rule_str}/(1-\TargetTrialSuccessProbability)")
+    tail_math = fmt_math(rf"\HypothesisTestSignificanceLevel={tail_str}")
+    factor_math = fmt_math(rf"-\ln({tail_str}) \approx {factor_str}")
+```
+
+For independent trials with a common success probability, zero failures support a lower confidence bound of at least $\TargetTrialSuccessProbability$ at confidence $1-\HypothesisTestSignificanceLevel$ when $\ZeroFailureTrialCount \ge \ln\HypothesisTestSignificanceLevel/\ln \TargetTrialSuccessProbability$. Round the required count up to a whole trial. At `{python} NotationExposure.confidence_str` percent confidence and for $\TargetTrialSuccessProbability$ close to one, the rule of `{python} NotationExposure.rule_word_str` approximates the threshold by `{python} NotationExposure.rule_math`.
 
 ::: {tbl-colwidths="[14,22,12,52]"}
 
@@ -255,7 +391,7 @@ For independent trials with a common success probability, zero failures support 
 | **$\DiagnosticCoverage$**                                      | **Diagnostic Coverage**             | Dimensionless   | Rate-weighted fraction of hardware faults whose hazardous effect is mitigated, $\UnmitigatedHardwareFaultRate = \RawHardwareFaultRate(1 - \DiagnosticCoverage)$; the hardware counterpart of $\ShieldInterceptionCoverage$, which covers policy proposals.                                                                                                                                                                                                                                                                                                                                                  |
 | **$\TrialFailureProbability, \TargetTrialSuccessProbability$** | **Per-Trial Probabilities**         | Dimensionless   | Per-trial failure probability, and the per-trial success probability a campaign must demonstrate; trial counts follow $\ZeroFailureTrialCount \ge \ln\HypothesisTestSignificanceLevel/\ln \TargetTrialSuccessProbability$.                                                                                                                                                                                                                                                                                                                                                                                  |
 | **$\DetectorMissProbability$**                                 | **Detector Miss Probability**       | Dimensionless   | Probability that a hazard detector fails to report a hazard it encounters (including missing a person across all frames of a detection window).                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **$\HypothesisTestSignificanceLevel$**                         | **Statistical Significance Level**  | Dimensionless   | Type I error threshold ($\HypothesisTestSignificanceLevel = 1 - \text{CL}$, e.g., $\HypothesisTestSignificanceLevel=0.05$ for 95% confidence where $-\ln(0.05) \approx 3.0$).                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **$\HypothesisTestSignificanceLevel$**                         | **Statistical Significance Level**  | Dimensionless   | Type I error threshold ($\HypothesisTestSignificanceLevel = 1 - \text{CL}$, e.g., `{python} NotationExposure.tail_math` for `{python} NotationExposure.confidence_str`% confidence where `{python} NotationExposure.factor_math`).                                                                                                                                                                                                                                                                                                                                                                          |
 | **$\StatisticalFalseNegativeRate$**                            | **Type II Error Allowance**         | Dimensionless   | Probability of rejecting an acceptable candidate ($1-\StatisticalFalseNegativeRate$ is the power); with $\HypothesisTestSignificanceLevel$ it sets the SPRT boundaries $\SprtUpperBoundary$ and $\SprtLowerBoundary$. Diffusion schedules use indexed $\Glyph{\beta_s}$; a KL weight $\Glyph{\beta}$ stays local to its objective.                                                                                                                                                                                                                                                                          |
 | **$\ZeroFailureTrialCount$**                                   | **Zero-Failure Trial Count**        | Trials          | Required number of incident-free trials to substantiate $\TargetTrialSuccessProbability$; for exposure measured in hours, the bound is on $\FailureObservationInterval$ instead.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **$\SequentialLogLikelihoodRatio$**                            | **Sequential Log-Likelihood Ratio** | Dimensionless   | After $\ObservedTrialFailureCount$ failures in $\SequentialTrialCount$ trials, $\SequentialLogLikelihoodRatio = \ObservedTrialFailureCount\ln(\HypothesizedTrialFailureProbability_1/\HypothesizedTrialFailureProbability_0) + (\SequentialTrialCount-\ObservedTrialFailureCount)\ln\frac{1-\HypothesizedTrialFailureProbability_1}{1-\HypothesizedTrialFailureProbability_0}$ for per-trial failure probabilities $\HypothesizedTrialFailureProbability_0$ (unacceptable) and $\HypothesizedTrialFailureProbability_1$ (acceptable); SPRT stops when it leaves $(\SprtLowerBoundary, \SprtUpperBoundary)$. |
@@ -447,6 +583,36 @@ Contact turns a free-moving body into a constrained one. The symbols here descri
 
 Every measurement a robot uses arrives in some frame, and every command leaves in another. These symbols name the frames, the rigid transforms between them, and the camera models that project the world onto a sensor.
 
+```{python}
+#| echo: false
+#| label: notation-vacuum-light-speed
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VACUUM LIGHT SPEED
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-geometry table
+# │ Goal:    Express the speed limit in scientific notation.
+# │ Show:    Vacuum light speed
+# │ How:     Format the SI speed in scientific notation.
+# └─────────────────────────────────────────────────────────────────────────────
+import re
+from mlsysim import ureg
+from mlsysim.fmt import check, fmt_math, sci_latex
+
+class NotationLight:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    light = 1 * ureg.speed_of_light  # Pint speed_of_light constant
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    speed_mps = light.to("m/s").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(speed_mps == 299_792_458, "Prose: vacuum light speed in meters per second")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    # Preserve the table's unbraced single-digit exponent.
+    speed_math = fmt_math(re.sub(r"\^\{(\d)\}", r"^\1", sci_latex(speed_mps, precision=0)))
+```
+
 ::: {tbl-colwidths="[14,22,12,52]"}
 
 | **Symbol**                                                                                                           | **Definition**                          | **Unit**                           | **Notes**                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -535,13 +701,44 @@ Every measurement a robot uses arrives in some frame, and every command leaves i
 | **$\WorldBodyTransform$**                                                                                            | **World-from-Body Transform**           | Matrix                             | Rigid transform giving the pose of the vehicle body frame in the world frame; it maps body coordinates into world coordinates.                                                                                                                                                                                                                                                                                                                                                         |
 | **$\WorldFramePoint$**                                                                                               | **World-Frame Point**                   | $\text{m}$                         | Position of an observed point expressed in the world frame; compare $\CameraFramePoint$, the same point in the camera frame.                                                                                                                                                                                                                                                                                                                                                           |
 | **$\PerceptionDepthCovariance$**                                                                                     | **Perception Depth Covariance**         | $\text{m}^2$                       | Covariance of the three-dimensional position error of a point lifted from stereo, lidar, or depth data; a matrix, not the scalar depth variance.                                                                                                                                                                                                                                                                                                                                       |
-| **$\VacuumLightSpeed$**                                                                                              | **Speed of Light in Vacuum**            | $\text{m/s}$                       | About $3 \times 10^8$ m/s, the upper limit on how fast a signal crosses a chip or link; on-chip wires carry signals at a fraction of it.                                                                                                                                                                                                                                                                                                                                               |
+| **$\VacuumLightSpeed$**                                                                                              | **Speed of Light in Vacuum**            | $\text{m/s}$                       | About `{python} NotationLight.speed_math` m/s, the upper limit on how fast a signal crosses a chip or link; on-chip wires carry signals at a fraction of it.                                                                                                                                                                                                                                                                                                                           |
 
 :::
 
 ## Control, Observers, and Safety Filters {#sec-notation-control .unlisted}
 
 The control symbols follow state-space convention. A plant has a state, an input, and a measured output; an observer estimates the state from that output; and a safety filter, such as a control barrier function solved as a quadratic program, edits the input before it reaches the actuators.
+
+```{python}
+#| echo: false
+#| label: notation-quintic-peak-slope
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ QUINTIC PEAK SLOPE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-control table
+# │ Goal:    Find the coefficient of the blend window bound.
+# │ Show:    Quintic peak slope
+# │ How:     Evaluate the minimum window at unit acceleration and jerk.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.core.units import meter, second
+from mlsysim.physics import calc_smoothstep_blend_window
+from mlsysim.fmt import check, fmt, fmt_math
+
+class NotationBlend:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    change = 1 * meter / second**2  # scenario assumption: unit acceleration change
+    limit = 1 * meter / second**3  # scenario assumption: unit jerk limit
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    slope = calc_smoothstep_blend_window(change, limit).to("s").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(slope == 1.875, "Prose: peak slope of the quintic blend")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    slope_str = fmt(slope, precision=3)
+    slope_math = fmt_math(rf"\BlendingTransitionWindow \ge {slope_str} \lVert \FiniteChange \ControlCommand \rVert / \JerkLimit")
+```
 
 ::: {tbl-colwidths="[14,22,12,52]"}
 
@@ -570,7 +767,7 @@ The control symbols follow state-space convention. A plant has a state, an input
 | **$\ReferencePosition$**                                                                               | **Reference Position**                       | $\text{m}$                             | Commanded Cartesian position reference the plant tracks, $\ReferencePosition(\TimeInstant)$; the feedback tracker bounds the tracked point's position error by $\lVert \CartesianPosition(\TimeInstant) - \ReferencePosition(\TimeInstant) \rVert \le \TrackingErrorBound$, with both positions expressed in the same frame. Whole-body clearance requires a declared output map or metric that bounds swept-volume displacement. Elsewhere bold $\Glyph{\mathbf{r}}$ is local (a moment arm, ellipsoid semi-axes). |
 | **$\BumplessTransferBlend(\BumplessTransferProgress)$**                                                | **Bumpless Transfer Blend**                  | $[0, 1]$                               | $\Glyph{C}^2$ quintic polynomial $6\BumplessTransferProgress^5 - 15\BumplessTransferProgress^4 + 10\BumplessTransferProgress^3$ of normalized time $\BumplessTransferProgress \in [0, 1]$, ramping between prior and candidate controllers.                                                                                                                                                                                                                                                                         |
 | **$\BumplessTransferBlendSlope$**                                                                      | **Blend slope**                              | Dimensionless                          | Derivative of the bumpless-transfer blend weight $\BumplessTransferBlend$ with respect to normalized progress.                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **$\BlendingTransitionWindow$**                                                                        | **Blending Transition Window**               | $\text{s}$                             | Duration of bumpless transfer. A quintic blend between fixed acceleration commands requires $\BlendingTransitionWindow \ge 1.875 \lVert \FiniteChange \ControlCommand \rVert / \JerkLimit$. Torque or position commands require their own compatible rate bounds.                                                                                                                                                                                                                                                   |
+| **$\BlendingTransitionWindow$**                                                                        | **Blending Transition Window**               | $\text{s}$                             | Duration of bumpless transfer. A quintic blend between fixed acceleration commands requires `{python} NotationBlend.slope_math`. Torque or position commands require their own compatible rate bounds.                                                                                                                                                                                                                                                                                                              |
 | **$\PidProportionalGain, \PidDerivativeGain, \PidIntegralGain$**                                       | **PID / Feedback Gains**                     | Mixed                                  | Proportional, derivative, and integral gains for joint-level or operational-space error stabilization.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **$\LqrFeedbackGain, \LqrStateWeightMatrix, \LqrControlWeightMatrix$**                                 | **LQR Gain and Weights**                     | Matrix                                 | State-feedback gain $\ControlInput^* = -\LqrFeedbackGain\MechanicalPlantState$ and the state and control weights of the quadratic cost; the subscripts keep them distinct from intrinsics, process noise, and rotation.                                                                                                                                                                                                                                                                                             |
 | **$\MpcPredictionHorizon$**                                                                            | **MPC Prediction Horizon**                   | Control steps                          | Number of predicted discrete control steps in the finite-horizon MPC formulation; distinct from physical-trial count and learned action-chunk horizon.                                                                                                                                                                                                                                                                                                                                                              |
@@ -795,7 +992,7 @@ Response-time analysis keeps the Liu–Layland letters of its literature, but on
 | **$\ConstantHazardRate$**                        | **Constant Hazard Rate**                   | $\text{h}^{-1}$                              | Constant rate of hazardous failures per operating hour of a machine, the rate a failure-free test exposure bounds from above; assumes the flat middle of the bathtub curve.                                                                                                                      |
 | **$\ConverterLockoutVoltage$**                   | **Converter Lockout Voltage**              | $\text{V}$                                   | Input voltage at which a DC-DC converter shuts off (undervoltage lockout); bus droop below it resets the computation the converter supplies.                                                                                                                                                     |
 | **$\CopperReferenceTemperature$**                | **Copper Reference Temperature**           | $^\circ\text{C}$                             | Temperature at which a winding has its reference resistance, the base of the copper temperature coefficient.                                                                                                                                                                                     |
-| **$\CopperTemperatureCoefficient$**              | **Copper Temperature Coefficient**         | $\text{K}^{-1}$                              | Fractional rise in a copper winding's resistance per kelvin; about 0.00393 per kelvin for annealed copper at 20 °C.                                                                                                                                                                              |
+| **$\CopperTemperatureCoefficient$**              | **Copper Temperature Coefficient**         | $\text{K}^{-1}$                              | Fractional rise in a copper winding's resistance per kelvin; about `{python} NotationCopper.coefficient_str` per kelvin for annealed copper at `{python} NotationCopper.temperature_str` °C.                                                                                                     |
 | **$\CopperThermalTimeConstant$**                 | **Copper Thermal Time Constant**           | $\text{s}$                                   | Thermal time constant of the winding copper stage in a multi-node motor thermal model.                                                                                                                                                                                                           |
 | **$\CoreAmbientThermalResistance$**              | **Core-to-Ambient Thermal Resistance**     | $\text{K/W}$                                 | Convective thermal resistance from a motor's stator core to the ambient air; it rises when an enclosure removes airflow.                                                                                                                                                                         |
 | **$\EquilibriumWindingTemperature$**             | **Equilibrium Winding Temperature**        | $^\circ\text{C}$                             | Temperature a winding approaches asymptotically under a constant loss power: ambient plus loss power times the thermal resistance in the first-order model.                                                                                                                                      |
@@ -900,6 +1097,38 @@ Response-time analysis keeps the Liu–Layland letters of its literature, but on
 
 Embodied robotic platforms increasingly run large multimodal foundation models, such as vision-language-action (VLA) backbones and cross-attention policy decoders, alongside deterministic real-time control stacks. Serving these models on an embedded edge computer requires tracking both the neural architecture dimensions and the memory footprint those dimensions occupy:
 
+```{python}
+#| echo: false
+#| label: notation-two-sided-critical-value
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ TWO SIDED CRITICAL VALUE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-conventions-deep-learning-serving table
+# │ Goal:    Identify the normal quantile for the release test.
+# │ Show:    Two sided critical value
+# │ How:     Split subgroup significance equally between the tails.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from statistics import NormalDist
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt
+
+class NotationQuantile:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    alpha = Scenarios.PedestrianGroupEvaluationSample.significance
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    critical = NormalDist().inv_cdf(1 - alpha / 2)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(alpha == 0.05, "Prose: subgroup test significance")
+    check(math.isclose(critical, 1.9599639845400534), "Prose: two-sided normal quantile")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    critical_str = fmt(critical, precision=2)
+    alpha_str = fmt(alpha, precision=2)
+```
+
 ::: {tbl-colwidths="[8,20,12,60]"}
 
 | **Symbol**                                 | **Definition**                             | **Unit**      | **Notes**                                                                                                                                                                                                                                                                                                                 |
@@ -947,7 +1176,7 @@ Embodied robotic platforms increasingly run large multimodal foundation models, 
 | **$\KlDivergence$**                        | **KL Divergence**                          | nats or bits  | Expected extra code length from encoding one distribution with a code built for another; asymmetric, so $\Glyph{\KlDivergence(p \lVert q) \ne \KlDivergence(q \lVert p)}$, and distillation uses the teacher-to-student order.                                                                                            |
 | **$\ShannonEntropy$**                      | **Shannon Entropy**                        | bits          | Average uncertainty of a probability distribution, the expected negative log probability of its outcomes; the log base sets the unit, base two for bits and natural log for nats.                                                                                                                                         |
 | **$\StatisticalHypothesis$**               | **Statistical Hypothesis**                 | Record        | A hypothesis about a population: $\Glyph{H_0}$ the null, $\Glyph{H_1}$ the alternative, and $\Glyph{H_{(i)}}$ the hypothesis with the $\Glyph{i}$-th smallest p-value. A record, not a number.                                                                                                                            |
-| **$\SignificanceCriticalQuantile$**        | **Significance Critical Quantile**         | Dimensionless | Standard-normal quantile at one minus half the significance level, the two-sided critical value of a release test; about 1.96 at a significance level of 0.05.                                                                                                                                                            |
+| **$\SignificanceCriticalQuantile$**        | **Significance Critical Quantile**         | Dimensionless | Standard-normal quantile at one minus half the significance level, the two-sided critical value of a release test; about `{python} NotationQuantile.critical_str` at a significance level of `{python} NotationQuantile.alpha_str`.                                                                                       |
 | **$\NextDecisionProcessState$**            | **Next Decision-Process State**            | Record        | State a decision process moves to after an action is taken in the current state, as in the transition law $\Glyph{p(s^\prime \mid s, a)}$; the successor of the current state.                                                                                                                                            |
 | **$\PolicyObservedState$**                 | **Policy Observed State**                  | Record        | State or observation a policy conditions its choice of action on, the conditioning argument in $\Glyph{\pi_\theta(a \mid s)}$.                                                                                                                                                                                            |
 | **$\PolicyAction$**                        | **Policy Action**                          | Record        | Action a policy chooses given the state it observes, the chosen argument in $\Glyph{\pi_\theta(a \mid s)}$; agentic rollouts use their own rollout-action symbol.                                                                                                                                                         |
@@ -988,8 +1217,85 @@ A physical trial is expensive, so the evaluation chapters count carefully. These
 
 ## Units and Precision {#sec-notation-conventions-units-precision-fdaf .unlisted}
 
+```{python}
+#| echo: false
+#| label: notation-module-capacity-and-precision-widths
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MODULE CAPACITY AND PRECISION WIDTHS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the #sec-notation-conventions-units-precision-fdaf table
+# │ Goal:    Distinguish binary capacity, storage and compute widths.
+# │ Show:    Module capacity and precision widths
+# │ How:     Read the module capacity and format definitions.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Embodied, INT4_BITS
+from mlsysim.core.units import (
+    BYTES_FP64,
+    FLOAT_FORMAT_BITS,
+    FP4_FORMAT_BITS,
+    GiB,
+    INT8_BITS,
+    PRECISION_MAP,
+    float_format_width,
+)
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_memory_capacity
+
+class NotationPrecision:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    capacity = Embodied.MobileManipulator.WarehouseMobileManipulator.brain_soc.memory.capacity
+    fp64_bytes = BYTES_FP64.to("byte").magnitude
+    fp32_bytes = PRECISION_MAP["fp32"].to("byte").magnitude
+    tf32_bits = float_format_width(FLOAT_FORMAT_BITS["tf32"])
+    fp16_bytes = PRECISION_MAP["fp16"].to("byte").magnitude
+    bf16_bytes = PRECISION_MAP["bf16"].to("byte").magnitude
+    fp8_bytes = PRECISION_MAP["fp8"].to("byte").magnitude
+    fp4_bits = float_format_width(FP4_FORMAT_BITS["e2m1"])
+    int8_bits = PRECISION_MAP["int8"].to("bit").magnitude
+    int8_bytes = PRECISION_MAP["int8"].to("byte").magnitude
+    int4_bits = INT4_BITS
+    binary_base = 2  # IEC 80000-13 binary prefixes: 1 GiB = 2^30 bytes
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    capacity_count = capacity.to(GiB).magnitude
+    gib_exponent = math.log((1 * GiB).to("byte").magnitude, binary_base)
+    capacity_bytes = capacity.to("byte").magnitude
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(capacity_count == 64, "Prose: module capacity in binary gigabytes")
+    check(gib_exponent == 30, "Prose: binary exponent for bytes per GiB")
+    check(binary_base == 2, "Prose: binary prefixes count in powers of two")
+    check(capacity_count * binary_base**gib_exponent == capacity_bytes, "Prose: module capacity in bytes")
+    check(fp64_bytes == 8, "Prose: FP64 bytes per element")
+    check(fp32_bytes == 4, "Prose: FP32 bytes per element")
+    check(tf32_bits == 19, "Prose: TF32 bits per element")
+    check(fp16_bytes == 2, "Prose: FP16 bytes per element")
+    check(bf16_bytes == 2, "Prose: BF16 bytes per element")
+    check(fp8_bytes == 1, "Prose: FP8 bytes per element")
+    check(fp4_bits == 4, "Prose: FP4 bits per element")
+    check(int8_bits == INT8_BITS, "Prose: INT8 bits per element")
+    check(int8_bytes == 1, "Prose: INT8 bytes per element")
+    check(int4_bits == 4, "Prose: INT4 bits per element")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    label_str = fmt_memory_capacity(capacity, unit=GiB)
+    capacity_str = fmt(capacity_count, precision=0)
+    exponent_str = fmt(gib_exponent, precision=0)
+    capacity_math = fmt_math(rf"{capacity_str} \times {fmt_int(binary_base)}^{{{exponent_str}}}")
+    fp64_bytes_str = fmt_int(fp64_bytes)
+    fp32_bytes_str = fmt_int(fp32_bytes)
+    tf32_bits_str = fmt_int(tf32_bits)
+    fp16_bytes_str = fmt_int(fp16_bytes)
+    bf16_bytes_str = fmt_int(bf16_bytes)
+    fp8_bytes_str = fmt_int(fp8_bytes)
+    fp4_bits_str = fmt_int(fp4_bits)
+    int8_bits_str = fmt_int(int8_bits)
+    int8_bytes_str = fmt_int(int8_bytes)
+    int4_bits_str = fmt_int(int4_bits)
+```
+
 *   Physical units: This book uses SI (metric) units throughout, including meters, kilograms, seconds, watts, and °C, consistent with standard engineering and scientific practice. Where source data was originally reported in imperial units, the book converts to SI and notes the original values parenthetically. A space always separates the number from the unit (for example, 100 ms, 2 TB/s).
-*   Data and memory: This book uses **decimal SI prefixes only**: KB = $10^3$ bytes, MB = $10^6$, GB = $10^9$, TB = $10^{12}$. Binary-prefixed units do not appear in prose; model sizes, activation footprints, throughputs, and transfer volumes are reported in decimal units (for example, 2 TB/s, 102 MB). Hardware memory capacities are the one exception: they keep the vendor's nameplate figure and label. The application-processor module sold as 64 GB counts in binary gigabytes and holds $64 \times 2^{30}$ bytes; usable capacity and allocation headroom remain separate.
+*   Data and memory: This book uses **decimal SI prefixes only**: KB = $10^3$ bytes, MB = $10^6$, GB = $10^9$, TB = $10^{12}$. Binary-prefixed units do not appear in prose; model sizes, activation footprints, throughputs, and transfer volumes are reported in decimal units (for example, 2 TB/s, 102 MB). Hardware memory capacities are the one exception: they keep the vendor's nameplate figure and label. The application-processor module sold as `{python} NotationPrecision.label_str` counts in binary gigabytes and holds `{python} NotationPrecision.capacity_math` bytes; usable capacity and allocation headroom remain separate.
 *   Compute: The notation distinguishes operation counts from rates. Total work uses FLOPs (for example, GFLOPs, TFLOPs), while throughput uses FLOP/s with decimal prefixes (for example, GFLOP/s, TFLOP/s).
     *   1 TFLOP = $10^{12}$ FLOPs
     *   1 TFLOP/s = $10^{12}$ FLOPs per second
@@ -998,15 +1304,15 @@ A physical trial is expensive, so the evaluation chapters count carefully. These
 *   Latency percentiles: Written p50, p95, and p99 in upright type, inside math as well as in prose.
 *   Currency: Dollar amounts use the dollar sign (`$`); unless otherwise noted, dollar-denominated costs are U.S. dollars (USD).
 *   Precision:
-    *   **FP64**: Double precision (8 bytes)
-    *   **FP32**: Single precision (4 bytes)
-    *   **TF32**: TensorFloat-32 (19-bit Tensor Core compute mode; inputs and storage remain FP32)
-    *   **FP16**: Half precision (2 bytes, standard range)
-    *   **BF16**: Brain float (2 bytes, wide dynamic range)
-    *   **FP8**: Quarter precision (1 byte, E4M3 or E5M2 format)
-    *   **FP4**: 4-bit floating-point format
-    *   **INT8**: 8-bit integer (1 byte)
-    *   **INT4**: 4-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
+    *   **FP64**: Double precision (`{python} NotationPrecision.fp64_bytes_str` bytes)
+    *   **FP32**: Single precision (`{python} NotationPrecision.fp32_bytes_str` bytes)
+    *   **TF32**: TensorFloat-32 (`{python} NotationPrecision.tf32_bits_str`-bit Tensor Core compute mode; inputs and storage remain FP32)
+    *   **FP16**: Half precision (`{python} NotationPrecision.fp16_bytes_str` bytes, standard range)
+    *   **BF16**: Brain float (`{python} NotationPrecision.bf16_bytes_str` bytes, wide dynamic range)
+    *   **FP8**: Quarter precision (`{python} NotationPrecision.fp8_bytes_str` byte, E4M3 or E5M2 format)
+    *   **FP4**: `{python} NotationPrecision.fp4_bits_str`-bit floating-point format
+    *   **INT8**: `{python} NotationPrecision.int8_bits_str`-bit integer (`{python} NotationPrecision.int8_bytes_str` byte)
+    *   **INT4**: `{python} NotationPrecision.int4_bits_str`-bit integer; lower integer precisions follow the same uppercase `INTn` pattern (for example, INT3, INT2)
 
 ## Quick Reference: Resolving Collisions {#sec-notation-conventions-quick-reference-resolving-collisions-a9cf .unlisted}
 

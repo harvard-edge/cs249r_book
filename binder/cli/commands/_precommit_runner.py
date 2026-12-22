@@ -696,6 +696,8 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("registry", "tests", Locality.SPECIALIZED_HOOK, "none"),
         _spec("registry", "appendix", Locality.SPECIALIZED_HOOK, "none"),
         _spec("registry", "anchors", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("registry", "drift-table", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("registry", "pins", Locality.SPECIALIZED_HOOK, "none"),
 
         # ---- headers (3 scopes) ----
         _spec(
@@ -749,6 +751,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("refs", "capitalized", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "xref-case", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "callout-ref-noun", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec("refs", "callout-ref-case", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec(
             "refs",

@@ -415,7 +415,35 @@ def check_bindings(
             problems.append((source, f"{key} needs a review of the changed chapter and artwork"))
         if rebuilt[key] != lesson:
             problems.append((source, f"{key} needs a review of the changed player or data bundle"))
+    problems.extend(reviewed_art_binding_problems(registry, selection))
     return len(chapters), problems
+
+
+def reviewed_art_binding_problems(registry: dict, selection: Path) -> list[tuple[str, str]]:
+    """Check the reviewed-artwork manifest digests that stop the HTML build.
+
+    reviewed_figure_assets.lua fails the render when the owning chapter's exact
+    bytes or a figure's registry source digest differ from canonical-art/manifest.json.
+    Only a full HTML render or binder/tests/test_reviewed_figure_assets.py saw that,
+    so prose edits to the owning chapter reached commits unnoticed (2026-11-20 and
+    again in the SSOT audit, 2026-12-17). The digests are cheap to compare here.
+    """
+    manifest_path = EXT / "canonical-art" / "manifest.json"
+    if not manifest_path.exists():
+        return []
+    manifest = json.loads(manifest_path.read_text())
+    source = manifest["owning_source"]
+    path = ROOT / source
+    if not path.is_relative_to(selection):
+        return []
+    label = manifest_path.relative_to(ROOT).as_posix()
+    problems = []
+    if sha1(path.read_bytes()) != manifest["source_bytes_sha1"]:
+        problems.append((label, f"{source} changed: review the reviewed figures' blocks, then update source_bytes_sha1"))
+    for key, entry in manifest["figures"].items():
+        if registry.get(key, {}).get("source_sha1") != entry["source_sha1"]:
+            problems.append((label, f"{key} source_sha1 differs from figure-registry.json"))
+    return problems
 
 
 def compile_mechanisms(args):

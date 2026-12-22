@@ -49,6 +49,12 @@ class MemoryTier(BaseModel):
     t_rp_min: Optional[Quantity] = None           # per-bank precharge minimum
     t_rpab_min: Optional[Quantity] = None         # all-bank precharge minimum
     channel_width: Optional[Quantity] = None      # data width of one channel (bits)
+    # Added 2026-12-20: bank organization of one channel. ``banks`` and
+    # ``bank_groups`` describe bank-group mode; ``banks_8b_mode`` is the bank
+    # count of the 8-bank mode, in which pairs of banks act as one.
+    banks: Optional[int] = None
+    bank_groups: Optional[int] = None
+    banks_8b_mode: Optional[int] = None
     # Added 2026-10-20: data width of the whole device interface, which the
     # bandwidth comparison between memory technologies turns on (one HBM stack,
     # one DDR DIMM channel).
@@ -129,12 +135,21 @@ class InterconnectTier(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     name: str
     latency: Optional[Quantity] = None
+    # Added 2026-12-20: on-chip bus burst rules (AXI4): the longest incrementing
+    # burst in beats, and the address boundary no burst may cross.
+    max_incr_burst_beats: Optional[int] = None
+    burst_boundary: Optional[Quantity] = None
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("latency", mode="after")
     @classmethod
     def _validate_latency(cls, v):
         return require_dimensionality(v, ureg.second, "latency")
+
+    @field_validator("burst_boundary", mode="after")
+    @classmethod
+    def _validate_burst_boundary(cls, v):
+        return require_dimensionality(v, ureg.byte, "burst_boundary")
 
 
 class ReticleField(BaseModel):
@@ -189,12 +204,20 @@ class OpEnergy(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     name: str
     energy: Quantity
+    # Process node the energy was reported at (Horowitz 2014 uses 45 nm).
+    # Added 2026-12-20 so chapters read the node instead of retyping it.
+    process_node: Optional[Quantity] = None
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("energy", mode="after")
     @classmethod
     def _validate_energy(cls, v):
         return require_unit_family(v, ureg.joule / ureg.flop, "energy", "operation")
+
+    @field_validator("process_node", mode="after")
+    @classmethod
+    def _validate_process_node(cls, v):
+        return None if v is None else require_dimensionality(v, ureg.meter, "process_node")
 
 
 class EffectiveComputeEnergy(BaseModel):
@@ -223,6 +246,24 @@ class MovementEnergy(BaseModel):
     @classmethod
     def _validate_energy_per_byte(cls, v):
         return require_unit_family(v, ureg.joule / ureg.byte, "energy_per_byte", "data")
+
+
+class TechTrend(BaseModel):
+    """Technology-class scaling cadence: the period over which a quantity doubles.
+
+    Added 2026-12-20 so the transistors-per-chip cadence (Moore) that
+    chapters compare against is one registry value, not a literal per chapter.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
+    name: str
+    doubling_period: Quantity
+    metadata: Metadata = Field(default_factory=Metadata)
+
+    @field_validator("doubling_period", mode="after")
+    @classmethod
+    def _validate_period(cls, v):
+        return require_dimensionality(v, ureg.second, "doubling_period")
 
 
 class BatteryCell(BaseModel):
@@ -315,6 +356,11 @@ Lithography = load_collection(
     doc="Lithography technology limits (exposure-field / reticle size).",
 )
 
+Trend = load_collection(
+    _DATA / "trend.yaml", TechTrend, name="Trend",
+    doc="Technology scaling cadences (doubling periods).",
+)
+
 Battery = load_collection(
     _DATA / "battery.yaml", BatteryCell, name="Battery",
     doc="Standard primary-cell formats (nominal capacity + nominal voltage).",
@@ -331,6 +377,7 @@ class Tech(Registry):
     Movement = Movement
     Interconnect = Interconnect
     Lithography = Lithography
+    Trend = Trend
     Battery = Battery
 
 

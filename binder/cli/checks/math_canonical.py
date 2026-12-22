@@ -24,8 +24,10 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import io
 import re
 import sys
+import tokenize
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,7 +59,7 @@ CANONICAL_STR_CALL = re.compile(
     r"\b(fmt|fmt_qty|fmt_qty_int|fmt_int|fmt_usd|fmt_eur|fmt_percent|fmt_pp|fmt_multiple|fmt_count"
     r"|fmt_ratio|fmt_range|fmt_qty_range|fmt_time_range|fmt_count_range"
     r"|fmt_usd_range|fmt_time|fmt_rate|fmt_fps|fmt_val|fmt_unit|fmt_sci|fmt_sci_qty"
-    r"|fmt_magnitude|fmt_text|fmt_display_math"
+    r"|fmt_magnitude|fmt_text|fmt_display_math|fmt_word"  # fmt_word added 2026-12-20
     r"|fmt_percent_range|fmt_multiple_range"
     r"|fmt_power|fmt_energy|fmt_emissions|fmt_bandwidth|fmt_memory|fmt_latency|fmt_area|fmt_heat_flux|fmt_specific_heat"
     r"|fmt_memory_capacity"
@@ -138,7 +140,7 @@ FMT_FAMILY_USE = re.compile(
     r"\b(fmt|fmt_qty|fmt_qty_int|fmt_int|fmt_usd|fmt_eur|fmt_math|fmt_percent|fmt_pp|fmt_multiple"
     r"|fmt_count|fmt_ratio|fmt_range|fmt_qty_range|fmt_time_range"
     r"|fmt_count_range|fmt_usd_range|fmt_time|fmt_rate|fmt_fps|fmt_val|fmt_unit"
-    r"|fmt_magnitude|fmt_text|fmt_display_math"
+    r"|fmt_magnitude|fmt_text|fmt_display_math|fmt_word"
     r"|fmt_power|fmt_energy|fmt_emissions|fmt_bandwidth|fmt_memory|fmt_latency|fmt_area|fmt_heat_flux|fmt_specific_heat"
     r"|fmt_memory_capacity"
     r"|fmt_params|fmt_tokens|fmt_token_rate|fmt_flop_rate|fmt_flops|fmt_ops_rate"
@@ -230,6 +232,23 @@ def _derive_mlsysim_star_fmt_names() -> frozenset[str]:
 
 
 MLSYSIM_STAR_FMT_NAMES = _derive_mlsysim_star_fmt_names()
+
+def _derive_all_fmt_family() -> frozenset[str]:
+    """Every fmt-family name: the call pattern's names, the package star
+    exports, and the fmt-prefixed exports of mlsysim.fmt (2026-12-20: three
+    exported formatters were missing from the call pattern)."""
+    names = set(re.findall(r"[A-Za-z_]\w*", FMT_FAMILY_USE.pattern.split("(", 1)[1].split(")", 1)[0]))
+    names |= MLSYSIM_STAR_FMT_NAMES
+    try:
+        import mlsysim.fmt as fmt_module  # noqa: PLC0415
+        names |= {n for n in getattr(fmt_module, "__all__", ()) if n.startswith("fmt")}
+    except Exception:
+        pass
+    return frozenset(names)
+
+
+# Every fmt-family name, for `from mlsysim.fmt import *` and call recognition.
+ALL_FMT_FAMILY = _derive_all_fmt_family()
 
 # Pattern: fmt_percent(..., suffix=...) — fmt_percent does not accept suffix=.
 # This would raise a TypeError at render time.
@@ -593,66 +612,236 @@ def _audit_implicit_int_cast_precision_zero(qmd_path: Path, lines: list[str] | N
     return out
 
 
-def _audit_missing_fmt_imports(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
+def _without_comment(line: str) -> str:
+    """``line`` with any trailing comment removed, keeping ``#`` in strings.
+
+    Uses the tokenizer so ``color = "#fff"`` keeps its code. A line the
+    tokenizer cannot read alone (inside a multi-line string or bracket) is
+    returned unchanged.
+    """
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(line).readline):
+            if tok.type == tokenize.COMMENT:
+                return line[: tok.start[1]]
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        pass
+    return line
+
+
+def _fmt_bound_names(names_blob: str) -> set[str]:
+    """Names an import of ``names_blob`` from mlsysim.fmt binds.
+
+    Parsed with ast so comments and the original side of ``x as y`` do not
+    count as imports (2026-12-20: a word scan counted ``fmt`` in a comment
+    and in ``fmt as render`` as an import of fmt).
+    """
+    try:
+        tree = ast.parse("from mlsysim.fmt import " + names_blob.strip())
+    except SyntaxError:
+        return set()
+    return {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+
+
+def _is_fmt_family(name: str) -> bool:
+    return name in ALL_FMT_FAMILY
+
+
+def _missing_import(rel: str, line_no: int, name: str, context: str) -> Violation:
+    return Violation(
+        file=rel,
+        line=line_no,
+        code="missing_fmt_import",
+        message=(
+            f"`{name}(...)` is used here but `{name}` has not yet "
+            f"been imported from `mlsysim.fmt` in any prior cell. "
+            f"Quarto evaluates cells in document order; add "
+            f"`{name}` to this cell's import block (or an earlier "
+            f"cell's) so the call resolves at exec time."
+        ),
+        context=context.strip()[:160],
+    )
+
+
+def _bound_by(node: ast.ImportFrom) -> set[str]:
+    bound: set[str] = set()
+    for alias in node.names:
+        if alias.name == "*":
+            bound |= ALL_FMT_FAMILY if node.module == "mlsysim.fmt" else MLSYSIM_STAR_FMT_NAMES
+        elif node.module == "mlsysim.fmt" or alias.name in MLSYSIM_STAR_FMT_NAMES:
+            bound.add(alias.asname or alias.name)
+    return bound
+
+
+def _fmt_events(tree: ast.AST) -> list[tuple]:
+    """Scope-aware fmt-family imports, deletions and bare-name calls.
+
+    Returns events in source order: module-level ``("import", names)`` and
+    ``("del", names)``, and ``("call", name, line, visible)`` for every
+    bare-name call. ``visible`` is a snapshot of the enclosing scopes' own
+    imports at that point: every enclosing function body, plus a class body
+    only for calls made directly in it (Python does not search a class
+    namespace from a method). Imports inside a function or class never bind
+    module names.
+
+    Calls inside a function body are judged when the function is defined,
+    not when it runs. That is conservative: a helper defined above the
+    import it relies on is flagged even if it is first called after the
+    import; move the import above the helper.
+
+    Known limits, accepted because no chapter cell does these and executing
+    the cells, as ``binder check code`` does, is the authoritative test: a
+    function-local import that shadows a module import, an import on one
+    branch only, ``del`` of a tuple or inside a function, and a class-body
+    comprehension that uses a class-body import (2026-12-20, seven gate
+    rounds; reports in the pins-to-lego campaign's gate folder).
+    """
+    events: list[tuple] = []
+
+    def visible(scopes: tuple) -> set[str]:
+        names: set[str] = set()
+        for i, (kind, bound) in enumerate(scopes):
+            if kind == "function" or i == len(scopes) - 1:
+                names |= bound
+        return names
+
+    def visit(node: ast.AST, scopes: tuple) -> None:
+        # scopes: innermost-last tuple of (kind, names imported so far) for
+        # enclosing class and function bodies; empty at module level.
+        if isinstance(node, ast.ImportFrom) and node.module in ("mlsysim.fmt", "mlsysim"):
+            if scopes:
+                scopes[-1][1].update(_bound_by(node))
+            else:
+                events.append(("import", _bound_by(node)))
+            return
+        if isinstance(node, ast.Delete) and not scopes:
+            events.append(("del", {t.id for t in node.targets if isinstance(t, ast.Name)}))
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for expr in [*getattr(node, "decorator_list", []), *node.args.defaults, *[d for d in node.args.kw_defaults if d]]:
+                visit(expr, scopes)
+            inner = (*scopes, ("function", set()))
+            for stmt in node.body if isinstance(node.body, list) else [node.body]:
+                visit(stmt, inner)
+            return
+        if isinstance(node, ast.ClassDef):
+            for expr in [*node.decorator_list, *node.bases, *[k.value for k in node.keywords]]:
+                visit(expr, scopes)
+            inner = (*scopes, ("class", set()))
+            for stmt in node.body:
+                visit(stmt, inner)
+            return
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and _is_fmt_family(node.func.id):
+            events.append(("call", node.func.id, node.lineno, visible(scopes)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scopes)
+
+    for stmt in tree.body:
+        visit(stmt, ())
+    return events
+
+
+def _audit_missing_fmt_imports(qmd_path: Path) -> list[Violation]:
     """Find files where a fmt-family helper is called in a cell before any
     cell imports it from mlsysim.fmt.
 
     Quarto cells share a Jupyter kernel namespace, so an import in an
-    earlier cell satisfies later uses — but a use in cell N that imports
-    only in cell N+1 fails at execution time. This check walks cells in
-    document order, accumulating imported names, and flags any helper
-    call whose name is not yet in the cumulative import set.
+    earlier cell satisfies later uses, but a use in cell N that imports
+    only in cell N+1 fails at execution time. Cells are read in document
+    order with a cumulative set of imported names.
+
+    Each cell is parsed with ast and its imports, deletions and bare-name
+    calls are processed in execution order with scope (``_fmt_events``), so
+    comments and string literals can neither bind nor use a name (2026-12-20:
+    five gate rounds found line-scan and scope cases). A conditional import
+    at module level counts as bound. A cell Python cannot parse, such as one
+    with notebook magics, falls back to the line scan in ``_scan_cell_lines``.
     """
     out: list[Violation] = []
-    if lines is None:
-        lines = qmd_path.read_text(encoding="utf-8").splitlines()
+    # Split on physical newlines only: splitlines() also breaks at form feeds
+    # and U+2028, which would turn part of a comment into code.
+    lines = [ln.rstrip("\r") for ln in qmd_path.read_text(encoding="utf-8").split("\n")]
     rel = str(qmd_path)
-    in_cell = False
     imported: set[str] = set()  # cumulative across cells in document order
     flagged: set[tuple[str, int]] = set()  # dedupe per (name, line)
 
-    # Buffer to handle multi-line `from mlsysim.fmt import ( ... )`. When we
-    # see the opening line, accumulate until the closing `)`.
+    cells: list[tuple[int, list[str]]] = []  # (qmd line of first code line, lines)
+    in_cell = False
+    for i, line in enumerate(lines, 1):
+        if CELL_START.match(line):
+            in_cell, first, body = True, i + 1, []
+            continue
+        if in_cell and CELL_END.match(line):
+            in_cell = False
+            cells.append((first, body))
+            continue
+        if in_cell:
+            body.append(line)
+
+    for first, body in cells:
+        try:
+            tree = ast.parse("\n".join(body))
+        except SyntaxError:
+            _scan_cell_lines(body, first, rel, imported, flagged, out)
+            continue
+        for event in _fmt_events(tree):
+            if event[0] == "import":
+                imported |= event[1]
+            elif event[0] == "del":
+                imported -= event[1]
+            else:
+                _, name, line_no, local = event
+                qmd_line = first + line_no - 1
+                if name in imported or name in local or (name, qmd_line) in flagged:
+                    continue
+                flagged.add((name, qmd_line))
+                out.append(_missing_import(rel, qmd_line, name, lines[qmd_line - 1]))
+    return out
+
+
+def _scan_cell_lines(
+    body: list[str],
+    first: int,
+    rel: str,
+    imported: set[str],
+    flagged: set[tuple[str, int]],
+    out: list[Violation],
+) -> None:
+    """Line-scan fallback for a cell that does not parse as Python."""
     pending_import_buffer: list[str] = []
     in_paren_import = False
-
-    for i, line in enumerate(lines, 1):
-        if not in_cell:
-            if line.startswith("```{python}"):
-                in_cell = True
-            continue
-        if line.startswith("```") and CELL_END.match(line):
-            in_cell = False
-            in_paren_import = False
-            pending_import_buffer = []
-            continue
+    for i, line in enumerate(body, first):
+        # Imports and calls are read from the code with comments removed, so
+        # a commented-out import binds nothing, a `)` in a comment does not end
+        # a parenthesized import, and a name in a comment is not a call
+        # (2026-12-20 re-gates).
+        code = _without_comment(line)
 
         # Multi-line paren import handling.
         if in_paren_import:
-            pending_import_buffer.append(line)
-            if ")" in line:
-                blob = " ".join(pending_import_buffer)
-                for name in re.findall(r"[A-Za-z_]\w*", blob):
-                    if name not in ("as", "import", "from", "mlsysim", "fmt"):
-                        imported.add(name)
+            pending_import_buffer.append(code)
+            if ")" in code:
+                imported.update(_fmt_bound_names("\n".join(pending_import_buffer)))
                 in_paren_import = False
                 pending_import_buffer = []
             continue
 
         # Single-line `from mlsysim.fmt import ...` (with or without parens).
-        m_imp = FMT_IMPORT_LINE.search(line)
+        m_imp = FMT_IMPORT_LINE.search(code)
         if m_imp:
             blob = m_imp.group(1)
             if "(" in blob and ")" not in blob:
                 pending_import_buffer = [blob]
                 in_paren_import = True
                 continue
-            for name in re.findall(r"[A-Za-z_]\w*", blob):
-                if name != "as":
-                    imported.add(name)
+            imported.update(_fmt_bound_names(blob))
             continue
 
-        if MLSYSIM_STAR_IMPORT.search(line):
+        if MLSYSIM_STAR_IMPORT.search(code):
             imported.update(MLSYSIM_STAR_FMT_NAMES)
             continue
 
@@ -661,29 +850,14 @@ def _audit_missing_fmt_imports(qmd_path: Path, lines: list[str] | None = None) -
             continue
 
         # Check fmt-family uses.
-        for m in FMT_FAMILY_USE.finditer(line):
+        for m in FMT_FAMILY_USE.finditer(code):
             name = m.group(1)
             if name in imported:
                 continue
             if (name, i) in flagged:
                 continue
             flagged.add((name, i))
-            out.append(
-                Violation(
-                    file=rel,
-                    line=i,
-                    code="missing_fmt_import",
-                    message=(
-                        f"`{name}(...)` is used here but `{name}` has not yet "
-                        f"been imported from `mlsysim.fmt` in any prior cell. "
-                        f"Quarto evaluates cells in document order; add "
-                        f"`{name}` to this cell's import block (or an earlier "
-                        f"cell's) so the call resolves at exec time."
-                    ),
-                    context=line.strip()[:160],
-                )
-            )
-    return out
+            out.append(_missing_import(rel, i, name, line))
 
 
 def _audit_fmt_percent_suffix(qmd_path: Path, lines: list[str] | None = None) -> list[Violation]:
@@ -882,7 +1056,7 @@ def audit(paths: list[Path]) -> list[Violation]:
                 all_violations.extend(_audit_precision_loss_on_small_floats(f, lines=lines))
                 all_violations.extend(_audit_spurious_decimal_precision(f, lines=lines))
                 all_violations.extend(_audit_implicit_int_cast_precision_zero(f, lines=lines))
-                all_violations.extend(_audit_missing_fmt_imports(f, lines=lines))
+                all_violations.extend(_audit_missing_fmt_imports(f))
                 all_violations.extend(_audit_fmt_percent_suffix(f, lines=lines))
                 all_violations.extend(_audit_manual_fmt_string_assembly(f, lines=lines))
                 all_violations.extend(_audit_manual_markdown_math(f, lines=lines))

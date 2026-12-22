@@ -57,7 +57,7 @@ A mobile manipulator can recognize an obstacle correctly and still strike it if 
 - Estimate sustainable motor duty cycles from heat generation, cooling, and operating conditions
 - Budget electrical supply margins for simultaneous actuation, computation, and regenerative braking
 - Specify the elements of a limit record that states a measured limit's conditions, uncertainty, margin, runtime detector, and evidence category
-- Evaluate maneuver-specific binding budgets from qualified evidence and justify holding up the permission supply through covered faults
+- Evaluate maneuver-specific limiting budgets from qualified evidence and justify holding up the permission supply through covered faults
 
 :::
 
@@ -65,7 +65,7 @@ A mobile manipulator can recognize an obstacle correctly and still strike it if 
 
 Every admitted motor command ultimately manifests as electrical current flowing through a motor winding, and from that instant physics governs execution. Machine learning practice rarely contends with this transition. Policies trained in simulation typically interact with idealized plants where commanded torque appears instantaneously, heat never accumulates in windings, and direct current (DC) bus voltages never sag under load. A physical machine honors none of these simplifications. The **physical body**\index{Physical body!definition} is the coupled assembly of actuators, mechanical transmissions, structural linkages, power electronics, and sensors that translates digital commands into mechanical motion. Its physical dynamics bound what even a mathematically optimal policy can achieve. An emergency brake command requires finite time to develop mechanical retarding force and clearance distance to dissipate kinetic energy. Similarly, commanding a manipulator to hold a heavy payload motionless draws continuous phase current, dissipating resistive heat into the stator even though the joint does zero mechanical work.
 
-The proposal boundary in @sec-boundary-machine-model assigns the permission path responsibility for admitting action, and the body provides the concrete physical envelopes that make that gating decision meaningful. Before committing a command to hardware registers, the permission path must evaluate five physical budgets. It must confirm that the sensor observation remains fresh, that the moving machine can stop within available clearance, that the actuator can deliver the required torque trajectory, that the winding can tolerate the resulting thermal rise, and that the electrical bus can support the transient current demand. These five mechanisms form a direct causal chain in which sensor and pipeline latencies consume allowable stopping distance, arresting the remaining momentum demands delivered actuator torque, and generating that torque both dissipates heat in motor coils and pulls current from a shared power rail. For any given maneuver, the governing systems question is which of these physical budgets binds first, under what operational stress, and on what empirical evidence.
+The proposal boundary in @sec-boundary-machine-model assigns the permission path responsibility for admitting action, and the body provides the concrete physical envelopes that make that admission decision meaningful. Before committing a command to hardware registers, the permission path must evaluate five physical budgets. It must confirm that the sensor observation remains fresh, that the moving machine can stop within available clearance, that the actuator can deliver the required torque trajectory, that the winding can tolerate the resulting thermal rise, and that the electrical bus can support the transient current demand. These five mechanisms form a direct causal chain in which sensor and pipeline latencies consume allowable stopping distance, arresting the remaining momentum demands delivered actuator torque, and generating that torque both dissipates heat in motor coils and pulls current from a shared power rail. For any given maneuver, the governing systems question is which of these physical budgets runs out first, under what operational stress, and on what empirical evidence.
 
 1. **Measurement freshness** ($\ObservationAge$)\index{Measurement freshness!definition}: The observation must remain valid until the mechanical plant responds. Latency accumulated across sensor exposure, data transport, neural inference, and low-level drive dispatch consumes allowable tracking margins as the physical world continues to move.
 2. **Kinetic momentum** ($\KineticEnergy, \LinearMomentum$)\index{Kinetic momentum!definition}: A moving machine carries kinetic energy ($\KineticEnergy = \frac{1}{2} \Mass \BodySpeed^2$) and linear or angular momentum ($\LinearMomentum = \Mass \BodySpeed$). Bringing the plant to rest demands applying retarding force over finite distance and time; safe operating velocity must therefore preserve a stopping envelope well within available physical clearance.
@@ -124,7 +124,7 @@ class MachineMomentum:
     e_k_str = fmt_energy(e_k, unit=joule, precision=0)
 ```
 
-The warehouse mobile manipulator that this book follows draws on all five budgets. Loaded to at most `{python} MachineMomentum.m_loaded_str` and moving at its `{python} MachineMomentum.v_drive_str` drive limit (illustrative; see the Reader Guide), it carries `{python} MachineMomentum.e_k_str` of kinetic energy through aisles it shares with people. Each budget establishes an empirical operating boundary on the assembled machine under declared thermal and electrical stress. Three of the five (credible deceleration, the drive torque ceiling that supports it, and the shared bus's converter lockout) end this chapter as populated six-element limit records (@sec-boundary-book-architecture) stating a value, the conditions under which it holds, its uncertainty, the margin defended, a runtime detector, and the provenance of its evidence. Observation-freshness and arm-joint thermal limits remain open for the perception and enforcement budgets of later chapters. Evaluating any proposed maneuver begins with the first budget, the age of the measurement on which every command rests.
+The warehouse mobile manipulator that this book follows draws on all five budgets. Loaded to at most `{python} MachineMomentum.m_loaded_str` and moving at its `{python} MachineMomentum.v_drive_str` drive limit (illustrative; see the Reader Guide), it carries up to `{python} MachineMomentum.e_k_str` of translational kinetic energy through aisles it shares with people. Each budget establishes an empirical operating boundary on the assembled machine under declared thermal and electrical stress. Three of the five (credible deceleration, the drive torque ceiling that supports it, and the shared bus's converter lockout) end this chapter as populated six-element limit records (@sec-body-limit-record-schema) stating a value, the conditions under which it holds, its uncertainty, the margin defended, a runtime detector, and the provenance of its evidence. Observation-freshness and arm-joint thermal limits remain open for the perception and enforcement budgets of later chapters. Evaluating any proposed maneuver begins with the first budget, the age of the measurement on which every command rests.
 
 ## Measurement Freshness {#sec-body-measurement-freshness}
 
@@ -157,12 +157,14 @@ The warehouse mobile manipulator that this book follows draws on all five budget
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_math, fmt_int
 from mlsysim.fmt import fmt, fmt_latency, fmt_length, fmt_velocity, fmt_frequency, check
 
 class GraspLatencyProfile:
     """Freshness deadline for the conveyor mug and an illustrative capture-to-onset profile."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    camera_rate = Embodied.MobileManipulator.WarehouseMobileManipulator.wrist_camera.frame_rate
     AISLE = Embodied.Scenario.WarehouseAisle  # registry alias, local to this cell
     GRASP = Scenarios.WristCameraGraspAgeProfile
     v_conv = AISLE.v_conveyor  # category: illustrative (pick-station conveyor speed)
@@ -187,6 +189,7 @@ class GraspLatencyProfile:
     excess_p999 = R.overrun_tail
     t_rest_p50 = R.rest_of_chain  # every stage but the backbone
     f_backbone = R.focus_rate  # the loop rate a backbone benchmark suggests
+    camera_hz = camera_rate.to("Hz").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(v_conv.to(meter / second).magnitude - 0.20) < 1e-9, f"Unexpected conveyor speed: {v_conv}")
@@ -210,6 +213,12 @@ class GraspLatencyProfile:
         t_backbone < sum_p50 < sys_p99 < t_fresh < sys_p999,
         "The backbone, the median chain, and the P99 fit the deadline; the P99.9 tail must not.",
     )
+    check(
+        [s[0] for s in stages]
+        == ['Exposure and readout', 'Transport and DMA', 'Backbone and policy', 'Scheduling and IPC', 'Fieldbus', 'Current rise'],
+        "Table: stage order must match the six labeled rows",
+    )
+    check(camera_hz == 60, "Prose: rolling shutter camera runs at 60 Hz")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_conv_str = fmt_velocity(v_conv, unit=meter / second, precision=2)
@@ -240,9 +249,10 @@ class GraspLatencyProfile:
     sum_p99_num_str = fmt(sum_p99.magnitude, precision=0 if round(float(sum_p99.magnitude), 6).is_integer() else 1)
     sum_max_num_str = fmt(sum_max.magnitude, precision=0 if round(float(sum_max.magnitude), 6).is_integer() else 1)
     sys_p99_num_str = fmt(sys_p99.magnitude, precision=0 if round(float(sys_p99.magnitude), 6).is_integer() else 1)
+    camera_rate_math = fmt_math(rf"{fmt_int(camera_hz)}\text{{ Hz}}")
 ```
 
-Software benchmarks in machine learning frequently report latency as isolated accelerator execution time, such as `{python} GraspLatencyProfile.t_backbone_str` on an edge neural processing unit (NPU) for the vision backbone of the arm's wrist-camera grasp path, a separate pipeline from the navigation backbone that the stopping budget of @sec-boundary-kinematic-roofline charges. Timing that compute kernel alone creates the illusion of an agile `{python} GraspLatencyProfile.f_backbone_str` control loop, yet in a physical AI system inference is only one intermediate stage in an end-to-end silicon-to-plant pipeline.
+Software benchmarks in machine learning frequently report latency as isolated accelerator execution time, such as `{python} GraspLatencyProfile.t_backbone_str` on an edge neural processing unit (NPU) for the vision backbone and policy of the arm's wrist-camera grasp path, a separate pipeline from the navigation backbone, whose delay the stopping budget charges (@sec-boundary-kinematic-roofline). Timing that compute kernel alone creates the illusion of an agile `{python} GraspLatencyProfile.f_backbone_str` control loop, yet in a physical AI system inference is only one intermediate stage in an end-to-end silicon-to-plant pipeline.
 
 What governs physical performance is a sensor measurement's total age when torque appears at the actuator joint. That age begins at physical transduction, when photons strike a photodiode array, magnetic flux sweeps past a Hall sensor, or strain deflects a piezoresistor, and runs until motor inverter switches build stator magnetic flux that alters link acceleration. If a perception policy evaluates an obstacle bounding box in `{python} GraspLatencyProfile.t_backbone_str`, while exposure integration, sensor readout, Peripheral Component Interconnect Express (PCIe) transport, kernel scheduling, fieldbus dispatch, and motor current rise consume an additional `{python} GraspLatencyProfile.t_rest_p50_str` at the median, the true physical age of the observation when the joint accelerates is `{python} GraspLatencyProfile.sum_p50_str`. The distribution tail extends farther still.
 
@@ -269,12 +279,74 @@ At the running machine's pick station, this bound determines how long the arm ca
 
 ### Transduction physics, quantization noise, and Nyquist limits {#sec-body-sensor-transduction}
 
-Meeting the freshness deadline begins inside the sensors themselves. If a 12-bit magnetic encoder jumps by a single count between two 1 ms servo ticks, backward differencing reports a sudden $88^\circ/\text{s}$ velocity spike. If an unshielded cooling fan vibrates an inertial unit above half its sampling rate, the vibration folds into the low-frequency band and looks like chassis acceleration. Every sensor trades error tolerance against time, because resolving the physical state requires analog filtering, sampling, or serial scanning whose delay must still fit inside the freshness deadline. Four physical mechanisms set this trade:
+```{python}
+#| echo: false
+#| label: body-encoder-step-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ ENCODER RESOLUTION AND VELOCITY SPIKE
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-body-sensor-transduction, opening and encoder example.
+# │ Goal:    Relate one encoder count to a velocity impulse.
+# │ Show:    Angular steps, servo period and single-count speed.
+# │ How:     Divide one turn by the code count, then by the tick period.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim import Q_
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class EncoderStep:
+    """Single-count steps at two encoder resolutions."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    magnetic_bits = 12  # scenario assumption: magnetic encoder resolution
+    optical_bits = 18  # scenario assumption: optical encoder resolution
+    tick = Q_(0.001, "s")  # scenario assumption: servo sampling interval
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    mag = math.tau / 2**magnetic_bits
+    opt = math.tau / 2**optical_bits
+    mag_exp = math.floor(math.log10(mag))
+    opt_exp = math.floor(math.log10(opt))
+    mag_coeff = mag / 10**mag_exp
+    opt_coeff = opt / 10**opt_exp
+    mag_deg = math.degrees(mag)
+    opt_deg = math.degrees(opt)
+    mag_mrad = Q_(mag, "rad").to("mrad").magnitude
+    tick_ms = tick.to("ms").magnitude
+    rate = (1 / tick).to("kHz").magnitude
+    speed = mag / tick.to("s").magnitude
+    speed_deg = mag_deg / tick.to("s").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(magnetic_bits == 12 and optical_bits == 18, "Prose: magnetic and optical bit depths")
+    check(tick_ms == 1 and rate == 1, "Prose: one millisecond between samples at one kilohertz")
+    check(mag_exp == -3 and math.isclose(mag_coeff, 1.533980787885641), "Prose: magnetic step in radians")
+    check(opt_exp == -5 and math.isclose(opt_coeff, 2.396844981071314), "Prose: optical step in radians")
+    check(mag_deg == 0.087890625 and opt_deg == 0.001373291015625, "Prose: step sizes in degrees")
+    check(math.isclose(mag_mrad, 1.533980787885641), "Prose: magnetic step in milliradians")
+    check(math.isclose(speed, 1.533980787885641) and speed_deg == 87.890625, "Prose: single-count velocity spike")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    magnetic_bits_str = fmt_int(magnetic_bits)
+    optical_bits_str = fmt_int(optical_bits)
+    tick_str = fmt_int(tick_ms)
+    tick_math = fmt_math(rf"\FiniteChange \TimeInstant = {tick_str}\text{{ ms}}")
+    rate_math = fmt_math(rf"{fmt_int(rate)}\text{{ kHz}}")
+    mag_math = fmt_math(rf"\QuantizationStep \EncoderAngle \approx {fmt(mag_coeff, precision=2)} \times 10^{{{fmt_int(mag_exp)}}}\text{{ rad}}")
+    opt_math = fmt_math(rf"\QuantizationStep \EncoderAngle \approx {fmt(opt_coeff, precision=1)} \times 10^{{{fmt_int(opt_exp)}}}\text{{ rad}}")
+    mag_deg_math = fmt_math(rf"{fmt(mag_deg, precision=3)}^\circ")
+    opt_deg_math = fmt_math(rf"{fmt(opt_deg, precision=4)}^\circ")
+    mag_mrad_math = fmt_math(rf"{fmt(mag_mrad, precision=2)}\text{{ mrad}}")
+    speed_math = fmt_math(rf"{fmt(speed, precision=2)}\text{{ rad/s}}")
+    speed_deg_math = fmt_math(rf"{fmt_int(speed_deg)}^\circ/\text{{s}}")
+```
+
+Meeting the freshness deadline begins inside the sensors themselves. If a `{python} EncoderStep.magnetic_bits_str`-bit magnetic encoder jumps by a single count between two `{python} EncoderStep.tick_str` ms servo ticks, backward differencing reports a sudden velocity spike of about `{python} EncoderStep.speed_deg_math`. If an unshielded cooling fan vibrates an inertial unit above half its sampling rate, the vibration folds into the low-frequency band and looks like chassis acceleration. Every sensor trades error tolerance against time, because resolving the physical state requires analog filtering, sampling, or serial scanning whose delay must still fit inside the freshness deadline. Four physical mechanisms set this trade:
 
 1. **Optical Encoders and Velocity Quantization Noise:**
-   An encoder measures joint position in discrete angular increments. An $\EncoderBitCount$-bit encoder discretizes the continuous $2\pi\text{ rad}$ circle into an angular resolution of $\QuantizationStep \EncoderAngle = \frac{2\pi}{2^{\EncoderBitCount}}$. For an 18-bit absolute optical encoder, $\QuantizationStep \EncoderAngle \approx 2.4 \times 10^{-5}\text{ rad}$ ($0.0014^\circ$); for a 12-bit magnetic encoder, $\QuantizationStep \EncoderAngle \approx 1.53 \times 10^{-3}\text{ rad}$ ($0.088^\circ$). Feedback controllers, which compute each command from the measured difference between the desired and the actual state, estimate joint velocity from successive position samples across a discrete control cycle $\FiniteChange \TimeInstant$:
+   An encoder measures joint position in discrete angular increments. An $\EncoderBitCount$-bit encoder discretizes the continuous $2\pi\text{ rad}$ circle into an angular resolution of $\QuantizationStep \EncoderAngle = \frac{2\pi}{2^{\EncoderBitCount}}$. For an `{python} EncoderStep.optical_bits_str`-bit absolute optical encoder, `{python} EncoderStep.opt_math` (`{python} EncoderStep.opt_deg_math`); for a `{python} EncoderStep.magnetic_bits_str`-bit magnetic encoder, `{python} EncoderStep.mag_math` (`{python} EncoderStep.mag_deg_math`). Feedback controllers, which compute each command from the measured difference between the desired and the actual state, estimate joint velocity from successive position samples across a discrete control cycle $\FiniteChange \TimeInstant$:
    $${\EncoderVelocityEstimate{}}_{k} \approx \frac{{\EncoderAngle}_{k} - {\EncoderAngle}_{k-1}}{\FiniteChange \TimeInstant}$$
-   Backward differencing acts as an effective high-pass filter, scaling high-frequency position fluctuations by $1/\FiniteChange \TimeInstant$. Under an idealized model where successive quantization errors are independent and uniformly distributed across one encoder count, each sample has variance $(\QuantizationStep\EncoderAngle)^2/12$. Differencing two independent samples sums their variances to $(\QuantizationStep\EncoderAngle)^2/6$, yielding a velocity-error standard deviation of $\EncoderVelocityNoise = \frac{\QuantizationStep\EncoderAngle}{\sqrt{6}\,\FiniteChange \TimeInstant}$. At a $1\text{ kHz}$ servo update rate ($\FiniteChange \TimeInstant = 1\text{ ms}$), a single-count jump on a 12-bit encoder ($1.53\text{ mrad}$) registers as an abrupt velocity spike of $1.53\text{ rad/s}$ ($88^\circ/\text{s}$). If routed directly into velocity feedback loops or neural policy state inputs, these discrete impulses cause severe torque chatter and excite mechanical resonances. Downstream low-pass filters or state observers (models that infer a quantity such as velocity from a stream of measurements) smooth this quantization noise, but filter group delay introduces phase lag, consuming milliseconds of the freshness budget.
+   Backward differencing acts as an effective high-pass filter, scaling high-frequency position fluctuations by $1/\FiniteChange \TimeInstant$. Under an idealized model where successive quantization errors are independent and uniformly distributed across one encoder count, each sample has variance $(\QuantizationStep\EncoderAngle)^2/12$. Differencing two independent samples sums their variances to $(\QuantizationStep\EncoderAngle)^2/6$, yielding a velocity-error standard deviation of $\EncoderVelocityNoise = \frac{\QuantizationStep\EncoderAngle}{\sqrt{6}\,\FiniteChange \TimeInstant}$. At a `{python} EncoderStep.rate_math` servo update rate (`{python} EncoderStep.tick_math`), a single-count jump on a `{python} EncoderStep.magnetic_bits_str`-bit encoder (about `{python} EncoderStep.mag_mrad_math`) registers as an abrupt velocity spike of about `{python} EncoderStep.speed_math` (about `{python} EncoderStep.speed_deg_math`). If routed directly into velocity feedback loops or neural policy state inputs, these discrete impulses cause severe torque chatter and excite mechanical resonances. Downstream low-pass filters or state observers (models that infer a quantity such as velocity from a stream of measurements) smooth this quantization noise, but filter group delay introduces phase lag, consuming milliseconds of the freshness budget.
 
 2. **Inertial Measurement Units (IMUs) and Nyquist Aliasing:**
    An inertial measurement unit measures linear acceleration and angular velocity. Sampling must isolate macroscopic body dynamics from high-frequency structural vibration. Under the Nyquist-Shannon sampling theorem [@nyquist1928certain; @shannon1949communication], continuous signals require a sampling frequency strictly greater than twice their highest spectral component ($\SamplingRate > 2 \HighestSignalFrequency$). Mechanical sources, including gear mesh harmonics, cooling fans, and motor inverter switching, generate vibrations reaching kilohertz frequencies. Without adequate analog anti-aliasing filters before the analog-to-digital converter (ADC), structural vibrations above the Nyquist frequency fold back into baseband frequencies ($1\text{--}20\text{ Hz}$). The state estimator, which combines sensor readings into an estimate of the machine's motion, cannot distinguish these aliased artifacts from genuine chassis acceleration, introducing cumulative drift into dead-reckoning integrations. Raising downstream software loop rates cannot reconstruct information already corrupted at the sensor hardware interface.
@@ -305,18 +377,18 @@ Systems engineers sometimes estimate worst-case pipeline latency by summing the 
 
 [^fn-math-quantile-convolution]: **Quantile Convolution**\index{Quantile convolution!tail non-additivity}: In general, the quantile of a sum of delays does not equal the sum of their individual quantiles ($\LatencyQuantileFunction(\UpstreamStageLatency + \DownstreamStageLatency) \ne \LatencyQuantileFunction(\UpstreamStageLatency) + \LatencyQuantileFunction(\DownstreamStageLatency)$). Even when stages are independent, adding their $\text{p99}$ values is not a worst-case bound, and shared buses and queues correlate the stages so that the end-to-end tail must be measured across the whole pipeline.
 
-| Pipeline Stage                     | Physical Mechanism / Contention Source                                              |                 $\text{p50}$ (ms)                  |                 $\text{p99}$ (ms)                  |                         Max (ms)                         |
-|:-----------------------------------|:------------------------------------------------------------------------------------|:--------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------------:|
-| **1–2. Sensor Exposure & Readout** | $60\text{ Hz}$ rolling shutter exposure midpoint                                    |     `{python} GraspLatencyProfile.s1_p50_str`      |     `{python} GraspLatencyProfile.s1_p99_str`      |        `{python} GraspLatencyProfile.s1_max_str`         |
-| **3–4. Host Transport & DMA**      | PCIe DMA transfer into host memory                                                  |     `{python} GraspLatencyProfile.s2_p50_str`      |     `{python} GraspLatencyProfile.s2_p99_str`      |        `{python} GraspLatencyProfile.s2_max_str`         |
-| **5. Vision Backbone & Policy**    | Onboard accelerator inference (memory throttling tail)                              |     `{python} GraspLatencyProfile.s3_p50_str`      |     `{python} GraspLatencyProfile.s3_p99_str`      |        `{python} GraspLatencyProfile.s3_max_str`         |
-| **6. OS Scheduling & IPC**         | Kernel preemption and mailbox hand-off to safety microcontroller                    |     `{python} GraspLatencyProfile.s4_p50_str`      |     `{python} GraspLatencyProfile.s4_p99_str`      |        `{python} GraspLatencyProfile.s4_max_str`         |
-| **7. Fieldbus Transmission**       | Deterministic EtherCAT cyclic packet exchange                                       |     `{python} GraspLatencyProfile.s5_p50_str`      |     `{python} GraspLatencyProfile.s5_p99_str`      |        `{python} GraspLatencyProfile.s5_max_str`         |
-| **8. Actuator Current Rise**       | Gate driver switching and stator flux buildup                                       |     `{python} GraspLatencyProfile.s6_p50_str`      |     `{python} GraspLatencyProfile.s6_p99_str`      |        `{python} GraspLatencyProfile.s6_max_str`         |
-| **Arithmetic Stage Sum**           | Sum of each column's stage values; not an end-to-end quantile                       | **`{python} GraspLatencyProfile.sum_p50_num_str`** | **`{python} GraspLatencyProfile.sum_p99_num_str`** |    **`{python} GraspLatencyProfile.sum_max_num_str`**    |
-| **End-to-End Age**                 | System-level profile, capture to onset; max bounded within the illustrative profile | **`{python} GraspLatencyProfile.sum_p50_num_str`** | **`{python} GraspLatencyProfile.sys_p99_num_str`** | $\le$ **`{python} GraspLatencyProfile.sum_max_num_str`** |
+| Pipeline Stage                     | Physical Mechanism / Contention Source                                                                                                              |                 $\text{p50}$ (ms)                  |                 $\text{p99}$ (ms)                  |                         Max (ms)                         |
+|:-----------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------------:|
+| **1–2. Sensor Exposure & Readout** | `{python} GraspLatencyProfile.camera_rate_math` rolling shutter exposure midpoint                                                                   |     `{python} GraspLatencyProfile.s1_p50_str`      |     `{python} GraspLatencyProfile.s1_p99_str`      |        `{python} GraspLatencyProfile.s1_max_str`         |
+| **3–4. Host Transport & DMA**      | PCIe DMA transfer into host memory                                                                                                                  |     `{python} GraspLatencyProfile.s2_p50_str`      |     `{python} GraspLatencyProfile.s2_p99_str`      |        `{python} GraspLatencyProfile.s2_max_str`         |
+| **5. Vision Backbone & Policy**    | Onboard accelerator inference (memory throttling tail)                                                                                              |     `{python} GraspLatencyProfile.s3_p50_str`      |     `{python} GraspLatencyProfile.s3_p99_str`      |        `{python} GraspLatencyProfile.s3_max_str`         |
+| **6. OS Scheduling & IPC**         | Kernel preemption and mailbox hand-off to safety microcontroller                                                                                    |     `{python} GraspLatencyProfile.s4_p50_str`      |     `{python} GraspLatencyProfile.s4_p99_str`      |        `{python} GraspLatencyProfile.s4_max_str`         |
+| **7. Fieldbus Transmission**       | Deterministic EtherCAT cyclic packet exchange                                                                                                       |     `{python} GraspLatencyProfile.s5_p50_str`      |     `{python} GraspLatencyProfile.s5_p99_str`      |        `{python} GraspLatencyProfile.s5_max_str`         |
+| **8. Actuator Current Rise**       | Gate driver switching and stator flux buildup                                                                                                       |     `{python} GraspLatencyProfile.s6_p50_str`      |     `{python} GraspLatencyProfile.s6_p99_str`      |        `{python} GraspLatencyProfile.s6_max_str`         |
+| **Arithmetic Stage Sum**           | Sum of each column's stage values; not an end-to-end quantile                                                                                       | **`{python} GraspLatencyProfile.sum_p50_num_str`** | **`{python} GraspLatencyProfile.sum_p99_num_str`** |    **`{python} GraspLatencyProfile.sum_max_num_str`**    |
+| **End-to-End Age**                 | System-level profile, capture to onset ($\text{p99.9} =$ `{python} GraspLatencyProfile.sys_p999_str`); max bounded within this illustrative profile | **`{python} GraspLatencyProfile.sum_p50_num_str`** | **`{python} GraspLatencyProfile.sys_p99_num_str`** | $\le$ **`{python} GraspLatencyProfile.sum_max_num_str`** |
 
-: **Illustrative sense-to-actuation latency decomposition**: Stage and system-level timings show why the arithmetic sum of stage percentiles is not the end-to-end tail. The example's $\text{p99.9}$ of `{python} GraspLatencyProfile.sys_p999_str` exceeds the `{python} GraspLatencyProfile.t_fresh_str` freshness deadline of the mug on the pick-station conveyor, although its median fits. {#tbl-02-latency-breakdown tbl-colwidths="[26,38,12,12,12]"}
+: **Illustrative sense-to-actuation latency decomposition**: Stage and system-level timings show why the arithmetic sum of stage percentiles is not the end-to-end tail. The illustrative profile's $\text{p99.9}$ of `{python} GraspLatencyProfile.sys_p999_str` (between the tabulated $\text{p99}$ and max) exceeds the `{python} GraspLatencyProfile.t_fresh_str` freshness deadline of the mug on the pick-station conveyor, although its median fits. {#tbl-02-latency-breakdown tbl-colwidths="[26,38,12,12,12]"}
 
 The `{python} GraspLatencyProfile.sum_p99_str` sum of individual stage percentiles overstates the system-level $\text{p99}$ latency of `{python} GraspLatencyProfile.sys_p99_str` because pipeline stages rarely experience worst-case contention simultaneously. For the same reason, the sum of the stage maxima enters the end-to-end row only as an upper bound within the stated illustrative profile and conditions. A measured maximum needs a separately justified allowance or bound before it can support a hard real-time deadline. Coupling pushes the other way. Stages that slow down together, because they contend for the same memory controller or scheduler, fatten the end-to-end tail toward the stage sum, while stages that vary independently usually leave that sum pessimistic, as here. The end-to-end median in the table is set equal to the stage-median sum, a simplification of the illustrative profile that a measured one need not share. Napkin math \ref{nbk-body-freshness-deadline} evaluates how this illustrative profile behaves against the conveyor's physical deadline.
 
@@ -328,12 +400,12 @@ The `{python} GraspLatencyProfile.sum_p99_str` sum of individual stage percentil
 
 - Grasp tolerance $\PositionalTaskTolerance =$ `{python} GraspLatencyProfile.r_tol_str`, of which the initial estimate spends $\InitialTrackingError =$ `{python} GraspLatencyProfile.e_0_str` (illustrative)
 - Conveyor speed $\SpeedBound = \ConveyorSpeed =$ `{python} GraspLatencyProfile.v_conv_str` (illustrative)
-- Median backbone time `{python} GraspLatencyProfile.t_backbone_str`, median end-to-end age `{python} GraspLatencyProfile.sum_p50_str`, and $\text{p99.9}$ age `{python} GraspLatencyProfile.sys_p999_str` (illustrative profile of @tbl-02-latency-breakdown)
+- Median backbone and policy inference time `{python} GraspLatencyProfile.t_backbone_str`, median end-to-end age `{python} GraspLatencyProfile.sum_p50_str`, and $\text{p99.9}$ age `{python} GraspLatencyProfile.sys_p999_str` (illustrative profile of @tbl-02-latency-breakdown)
 
 **Math**:
 
 1. **Deadline**: $\PositionErrorCeiling = \PositionalTaskTolerance - \InitialTrackingError =$ `{python} GraspLatencyProfile.e_max_str`, so $\TelemetryFreshnessBound = \PositionErrorCeiling/\SpeedBound =$ `{python} GraspLatencyProfile.e_max_str` $/$ `{python} GraspLatencyProfile.v_conv_str` $=$ `{python} GraspLatencyProfile.t_fresh_str` (@eq-body-freshness-deadline).
-2. **Backbone alone**: `{python} GraspLatencyProfile.t_backbone_str` is less than `{python} GraspLatencyProfile.t_fresh_str`, so the one stage a benchmark times fits with room to spare.
+2. **Backbone and policy alone**: `{python} GraspLatencyProfile.t_backbone_str` is less than `{python} GraspLatencyProfile.t_fresh_str`, so the one stage a benchmark times fits with room to spare.
 3. **Median chain**: `{python} GraspLatencyProfile.v_conv_str` $\times$ `{python} GraspLatencyProfile.sum_p50_str` $=$ `{python} GraspLatencyProfile.travel_p50_mm_str` of mug travel, `{python} GraspLatencyProfile.margin_p50_mm_str` inside the motion allowance.
 4. **Tail**: `{python} GraspLatencyProfile.v_conv_str` $\times$ `{python} GraspLatencyProfile.sys_p999_str` $=$ `{python} GraspLatencyProfile.travel_p999_mm_str`, `{python} GraspLatencyProfile.excess_p999_mm_str` beyond the motion allowance.
 
@@ -489,15 +561,21 @@ class BodyStoppingBudget:
     _case_fast_breach_str = fmt_length(case_fast_breach, unit=millimeter, precision=1)
 
     d_brake_display_math = fmt_display_math(
-        rf"\BrakingDistance = \frac{{\SpeedAtDetection^2}}{{2 \CredibleBrakingDeceleration}} = \frac{{({v_str})^2}}{{2 \times {a_brake_str}}} = {d_brake_str}"
+        rf"\BrakingDistance = \frac{{\SpeedAtDetection^2}}{{2 \CredibleBrakingDeceleration}} = \frac{{({v_str})^2}}{{2 \times {a_brake_str}}} = {d_brake_str}",
+        upright_units=True,
     )
     overhead_display_math = fmt_display_math(
-        rf"\LocalizationBound + \ProtectiveClearanceMargin = {delta_loc_str} + {delta_margin_str} = {overhead_str}"
+        rf"\LocalizationBound + \ProtectiveClearanceMargin = {delta_loc_str} + {delta_margin_str} = {overhead_str}", upright_units=True
     )
-    d_onset_display_math = fmt_display_math(rf"\SpeedAtDetection\,\ActuatorResponseTime = ({v_str}) \times ({t_act_str}) = {d_onset_str}")
-    total_display_math = fmt_display_math(rf"\BodyStoppingDistance = {d_brake_str} + {overhead_str} + {d_onset_str} = {total_3_str}")
+    d_onset_display_math = fmt_display_math(
+        rf"\SpeedAtDetection\,\ActuatorResponseTime = ({v_str}) \times ({t_act_str}) = {d_onset_str}", upright_units=True
+    )
+    total_display_math = fmt_display_math(
+        rf"\BodyStoppingDistance = {d_brake_str} + {overhead_str} + {d_onset_str} = {total_3_str}", upright_units=True
+    )
     ceiling_display_math = fmt_display_math(
-        rf"\SpeedBound = -\CredibleBrakingDeceleration \ActuatorResponseTime + \sqrt{{(\CredibleBrakingDeceleration \ActuatorResponseTime)^2 + 2 \CredibleBrakingDeceleration (\ClearDistance - \LocalizationBound - \ProtectiveClearanceMargin)}} \approx {v_ceiling_str}"
+        rf"\SpeedBound = -\CredibleBrakingDeceleration \ActuatorResponseTime + \sqrt{{(\CredibleBrakingDeceleration \ActuatorResponseTime)^2 + 2 \CredibleBrakingDeceleration (\ClearDistance - \LocalizationBound - \ProtectiveClearanceMargin)}} \approx {v_ceiling_str}",
+        upright_units=True,
     )
 ```
 
@@ -541,6 +619,7 @@ Once the selected braking mechanism engages, the system enters the active brakin
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_math, fmt_word
 from mlsysim.fmt import (
     fmt,
     fmt_int,
@@ -624,6 +703,8 @@ class BrakingLimits:
     check(f"{a_trac_dry.to(meter / second**2).magnitude:.2f}" == "4.80", f"Unexpected dry traction ceiling: {a_trac_dry}")
     check(abs(e_bemf.magnitude - 28.217) < 1e-3, f"Unexpected back-EMF: {e_bemf}")
     check(0 * volt < v_brake < v_bus_low < v_drive, "Braking must fit the depleted bus; driving at peak current must not.")
+    check(round(a_insp.to(meter / second**2).magnitude, 2) == 1.18, "Alt: inspected traction ceiling rounds to 1.18")
+    check(round(a_torque_rated.to(meter / second**2).magnitude, 2) == 0.78, "Alt: rated torque ceiling rounds to 0.78")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     m_str = fmt_mass(m, unit=kilogram, precision=0)
@@ -654,12 +735,14 @@ class BrakingLimits:
     a_trac_dry_str = fmt_acceleration(a_trac_dry, unit=meter / second**2, precision=2)
     cg_ratio_max_str = fmt(cg_ratio_max, precision=2)
     omega_str = fmt_angular_velocity(omega, unit=rpm, precision=1)
+    k_e_str = fmt(k_e.to(volt / rpm).magnitude, precision=3, suffix=" V/rpm")
     e_bemf_str = fmt_voltage(e_bemf, unit=volt, precision=1)
     r_line_str = fmt_resistance(r_line, unit=ohm, precision=1)
     v_brake_str = fmt_voltage(v_brake, unit=volt, precision=1)
     v_drive_str = fmt_voltage(v_drive, unit=volt, precision=1)
     v_bus_low_str = fmt_voltage(v_bus_low, unit=volt, precision=0)
     headroom_str = fmt_voltage(headroom, unit=volt, precision=1)
+    wheel_count_word_str = fmt_word(n_wheels)
 ```
 
 In an embodied machine, stored kinetic energy includes rotating powertrain components as well as the translating chassis. A component spinning at angular velocity $\RotatingBodyAngularSpeed$ stores rotational energy $\frac{1}{2} \RotatingBodyInertia \RotatingBodyAngularSpeed^2$, where its moment of inertia $\RotatingBodyInertia$ (in $\text{kg}\cdot\text{m}^2$) measures resistance to rotational acceleration. It plays the same role that mass plays in translational energy $\frac{1}{2} \Mass \SpeedAtDetection^2$. A transmission with **gear ratio**\index{Gear ratio!definition} $\GearReductionRatio$ turns the motor shaft $\GearReductionRatio$ times for every revolution of the wheel, multiplying motor torque by $\GearReductionRatio$ while dividing speed by $\GearReductionRatio$. The machine's total kinetic energy sums the translational energy of the chassis and payload ($\TranslationalKineticEnergy = \frac{1}{2} \Mass \SpeedAtDetection^2$) and the rotational energy of its wheels, gearboxes, and motor rotors ($\RotationalKineticEnergy = \sum_i \frac{1}{2} {\RotorInertia}_i {\RotorAngularSpeed}_i^2$). Because a drive with gear ratio ${\GearReductionRatio}_i$ spins its rotor at angular speed ${\RotorAngularSpeed}_i = {\GearReductionRatio}_i \frac{\SpeedAtDetection}{\WheelRadius}$, the rotor's rotational kinetic energy reflects into the translational frame scaled by the square of the gear ratio:
@@ -668,7 +751,7 @@ This formulation reveals that the effective translational inertia of the machine
 $$\EffectiveImpactMass \CredibleBrakingDeceleration \BrakingDistance = \frac{1}{2} \EffectiveImpactMass \SpeedAtDetection^2$$
 Dividing both sides by effective mass yields the kinematic braking travel:
 $$\BrakingDistance = \frac{\SpeedAtDetection^2}{2 \CredibleBrakingDeceleration}$$
-If an engineer evaluates braking capacity using bare chassis mass alone ($\NominalBrakingDeceleration = \BrakingForce / \Mass$), they omit the kinetic energy stored in the spinning motor rotors. The result overestimates deceleration by the factor $\EffectiveImpactMass / \Mass$, so true braking travel exceeds the bare-mass estimate by $\frac{\EffectiveImpactMass - \Mass}{\Mass} = \sum_i \frac{{\GearReductionRatio}_i^2 {\RotorInertia}_i}{\Mass \WheelRadius^2}$ (a shortfall of $\frac{\EffectiveImpactMass - \Mass}{\EffectiveImpactMass}$ relative to true braking travel). On the running machine, this correction remains modest. Its two driven wheels use direct-drive hub motors (${\GearReductionRatio}_i = 1$), and because no portion of a hub motor lies outside its tire circumference, each rotor term ${\RotorInertia}_i/\WheelRadius^2$ cannot exceed the motor's `{python} BrakingLimits.m_rot_wheel_str` total mass. The rotating parts add at most `{python} BrakingLimits.rot_pct_str` to the `{python} BrakingLimits.m_str` loaded mass. However, because the inertia reflection scales with ${\GearReductionRatio}_i^2$, this rotational overhead becomes substantial on lightweight robot platforms driven through high-ratio planetary or harmonic gearboxes.
+If an engineer evaluates braking capacity using bare chassis mass alone ($\NominalBrakingDeceleration = \BrakingForce / \Mass$), they omit the kinetic energy stored in the spinning motor rotors. The result overestimates deceleration by the factor $\EffectiveImpactMass / \Mass$, so true braking travel exceeds the bare-mass estimate by $\frac{\EffectiveImpactMass - \Mass}{\Mass} = \sum_i \frac{{\GearReductionRatio}_i^2 {\RotorInertia}_i}{\Mass \WheelRadius^2}$ (a shortfall of $\frac{\EffectiveImpactMass - \Mass}{\EffectiveImpactMass}$ relative to true braking travel). On the running machine, this correction remains modest. Its `{python} BrakingLimits.wheel_count_word_str` driven wheels use direct-drive hub motors (${\GearReductionRatio}_i = 1$), and because no portion of a hub motor lies outside its tire circumference, each rotor term ${\RotorInertia}_i/\WheelRadius^2$ cannot exceed the motor's `{python} BrakingLimits.m_rot_wheel_str` total mass. The rotating parts add at most `{python} BrakingLimits.rot_pct_str` to the `{python} BrakingLimits.m_str` loaded mass. However, because the inertia reflection scales with ${\GearReductionRatio}_i^2$, this rotational overhead becomes substantial on lightweight robot platforms driven through high-ratio planetary or harmonic gearboxes.
 
 The parameter $\CredibleBrakingDeceleration$ is the credible sustained deceleration the physical plant can reliably achieve, not an idealized rating copied from an actuator datasheet. To hold, the braking maneuver must fit beneath three independent physical ceilings (@fig-02-braking-fbd). At the floor contact patch, tire-floor traction imposes the friction ceiling. Because the wheel motors decelerate their own spinning rotors internally against the stator without routing rotor-deceleration torque through the tire patch, whole-chassis horizontal balance requires external floor shear $\Mass \CredibleBrakingDeceleration$ rather than $\EffectiveImpactMass \CredibleBrakingDeceleration$. Only the braked wheels transmit that shear to the ground, where friction can reach at most $\CoulombFrictionCoefficient$ times the normal force they support, $\DrivenWheelLoadFraction \Mass \Gravity$. This limit caps deceleration at $\CredibleBrakingDeceleration \le \CoulombFrictionCoefficient \Gravity \DrivenWheelLoadFraction$, where $\CoulombFrictionCoefficient$ is the tire-floor friction coefficient and $\DrivenWheelLoadFraction$ is the fraction of total vehicle weight carried by the driven wheels.
 
@@ -721,7 +804,7 @@ class BrakingFbdLabels:
     # Guard-only class: the caption reads BrakingLimits directly.
 ```
 
-::: {#fig-02-braking-fbd fig-env="figure" fig-pos="t" fig-cap="**Three ceilings on the braking base**: (a) Only the driven wheels brake against the floor, so friction there caps the external ground shear $\Mass \CredibleBrakingDeceleration$ at $\CoulombFrictionCoefficient \DrivenWheelLoadFraction \Mass \Gravity$; for `{python} BrakingLimits.a_req_str` the minimum friction coefficient is about `{python} BrakingLimits.mu_min_str` with all the weight on those wheels and about `{python} BrakingLimits.mu_min_rated_str` at their rated load share. The figure rounds both thresholds. The inertial load $\Mass \CredibleBrakingDeceleration$ acts at the center of gravity, a height $\GravityCenterHeight$ above the floor, and pitches the body about its leading support unless $\GravityCenterHeight/\LeadingSupportDistance \le$ `{python} BrakingLimits.cg_ratio_max_str`; neither length has been measured. (b) Each direct-drive hub wheel converts its `{python} BrakingLimits.tau_wheel_str` current-limited torque into a rim-equivalent braking effort $\DriveBrakingTorqueCeiling/\WheelRadius$, `{python} BrakingLimits.force_str` for the pair, which decelerates both the chassis and the spinning parts counted in $\EffectiveImpactMass$. The layout is schematic, not to scale." fig-alt="Two panels. Panel a: side view of a mobile base with a tote rack and an arm, a driven wheel between two casters, and a center of gravity marker. Arrows show the weight m g downward and the inertial load m a brake forward at the center of gravity, normal loads phi m g on the driven wheel and on the casters, and a friction force F at most mu phi m g at the driven wheel pointing against travel. Dimension lines mark the unmeasured height h cg and the distance d lead to the front caster. A red curved arrow at the front caster reads tips if h cg over d lead exceeds 4.90. A line below reads mu at least 0.204 at phi equals 1 and at least 0.250 at the rated phi of 0.815. Panel b: one hub wheel with a hub motor of ratio 1, a braking torque tau equals 60 newton meters, radius 133 millimeters, and a rim-equivalent braking effort of 451 newtons; notes read two wheels rim effort 902 newtons, m eff at most 387 kilograms, and a ceiling of at least 2.33 meters per second squared."}
+::: {#fig-02-braking-fbd fig-env="figure" fig-pos="t" fig-cap="**Three ceilings on the braking base**: (a) Only the driven wheels brake against the floor, so friction there caps the external ground shear $\Mass \CredibleBrakingDeceleration$ at $\CoulombFrictionCoefficient \DrivenWheelLoadFraction \Mass \Gravity$; for `{python} BrakingLimits.a_req_str` the minimum friction coefficient is about `{python} BrakingLimits.mu_min_str` with all the weight on those wheels and about `{python} BrakingLimits.mu_min_rated_str` at their rated load share. The figure rounds both thresholds. The inertial load $\Mass \CredibleBrakingDeceleration$ acts at the center of gravity, a height $\GravityCenterHeight$ above the floor, and pitches the body about its leading support unless $\GravityCenterHeight/\LeadingSupportDistance \le$ `{python} BrakingLimits.cg_ratio_max_str`; neither length has been measured. (b) Each direct-drive hub wheel converts its `{python} BrakingLimits.tau_wheel_str` current-limited torque into a rim-equivalent braking effort $\DriveBrakingTorqueCeiling/\WheelRadius$, `{python} BrakingLimits.force_str` for the pair, which decelerates both the chassis and the spinning parts counted in $\EffectiveImpactMass$. The layout is schematic, not to scale." fig-alt="Two panels. Panel a: side view of a mobile base with a tote rack and an arm, a driven wheel between two casters, and a center of gravity marker. Arrows show the weight m g downward and the inertial load m a brake forward at the center of gravity, a total normal load of phi m g on the driven wheels and the remaining weight on the casters, and a friction force F at most mu phi m g at the driven wheel pointing against travel. Dimension lines mark the unmeasured height h cg and the unmeasured distance d lead to the front caster. A red curved arrow at the front caster reads tips if h cg over d lead exceeds 4.90. A line below reads mu at least 0.204 at phi equals 1 and at least 0.250 at the rated phi of 0.815. Panel b: one hub wheel with a hub motor of ratio 1, a braking torque tau equals 60 newton meters, radius 133 millimeters, and a rim-equivalent braking effort of 451 newtons; notes read two wheels rim effort 902 newtons, m eff at most 387 kilograms, and a ceiling of at least 2.33 meters per second squared."}
 ![](images/svg/fig02_braking_fbd.svg){width="100%"}
 :::
 
@@ -859,7 +942,7 @@ plt.show()
 
 ### Dynamic velocity ceilings and clearance budgeting {#sec-body-dynamic-velocity-ceilings}
 
-Because braking travel grows quadratically with speed while blind travel scales linearly with delay (@fig-02-stopping-distance), autonomous systems cannot rely on static, scene-independent speed limits. They require a dynamic velocity ceiling parameterized by instantaneous obstacle clearance. For a stationary obstacle detected at distance $\ClearDistance$, such as a person standing at an aisle intersection or a dropped storage tote, safe operation demands that defended stopping distance remain strictly within the available clear path: $\StoppingDistance \le \ClearDistance$. This constraint is how the first law, irreversibility (principle \ref{pri-vol4-irreversibility}), binds every motion cycle, with each parameter in $\StoppingDistance$ grounded in the machine's verified physical limits. Using conservative bounds for actuation delay and retarding acceleration, the permission path solves this inequality to determine the maximum permissible command velocity $\SpeedBound$. The symbol is the one that @eq-body-freshness-deadline used for the speed of a tracked target, but here it bounds the machine's own speed. Taking the positive physical root of the resulting quadratic relation[^fn-math-velocity-root] yields:
+Because braking travel grows quadratically with speed while blind travel scales linearly with delay (@fig-02-stopping-distance), autonomous systems cannot rely on static, scene-independent speed limits. They require a dynamic velocity ceiling parameterized by instantaneous obstacle clearance. For a stationary obstacle detected at distance $\ClearDistance$, such as a person standing at an aisle intersection or a dropped storage tote, safe operation demands that defended stopping distance remain strictly within the available clear path: $\StoppingDistance \le \ClearDistance$. This constraint is how the first law, irreversibility (principle \ref{pri-vol4-irreversibility}), governs every motion cycle, with each parameter in $\StoppingDistance$ grounded in the machine's verified physical limits. Using conservative bounds for actuation delay and retarding acceleration, the permission path solves this inequality to determine the maximum permissible command velocity $\SpeedBound$. The symbol is the one that @eq-body-freshness-deadline used for the speed of a tracked target, but here it bounds the machine's own speed. Taking the positive physical root of the resulting quadratic relation[^fn-math-velocity-root] yields:
 $$\SpeedBound = -\CredibleBrakingDeceleration \PrebrakeDelay + \sqrt{(\CredibleBrakingDeceleration \PrebrakeDelay)^2 + 2 \CredibleBrakingDeceleration (\ClearDistance - \LocalizationBound - \ProtectiveClearanceMargin)}$$ {#eq-body-velocity-ceiling}
 Whenever perceptual range degrades or an obstacle obstructs the trajectory, $\ClearDistance$ contracts, continuously lowering the velocity ceiling. When available distance collapses to zero, the allowable forward velocity becomes zero. If the machine is already in motion, however, issuing a zero-velocity setpoint cannot instantaneously eliminate its accumulated kinetic energy. A negative available distance signals that the platform has already breached safe stopping margins, demanding immediate, full-authority emergency braking.
 
@@ -880,7 +963,7 @@ Whenever perceptual range degrades or an obstacle obstructs the trajectory, $\Cl
 **Math**:
 
 **1. Braking travel:**
-For the same credible deceleration, mass cancels from the work-energy balance. The loaded machine's `{python} MachineMomentum.e_k_str` sets the energy the stopping system must absorb or dissipate, while the specified deceleration sets the braking distance. A different payload can change that deceleration and requires a new bound:
+For the same credible deceleration, mass cancels from the work-energy balance. The loaded machine's `{python} MachineMomentum.e_k_str` sets the translational energy the stopping system must absorb or dissipate, while the specified deceleration sets the braking distance. A different payload can change that deceleration and requires a new bound:
 `{python} BodyStoppingBudget.d_brake_display_math`
 The stopping distance so far is `{python} BodyStoppingBudget.d_brake_str`.
 
@@ -1030,8 +1113,37 @@ $$\OutputTorqueCeiling = \GearboxTransmissionEfficiency \GearReductionRatio \Mot
 
 This current limit settles a central safety requirement: whether the drives can sustain the deceleration demanded by the supervisory permission path. A motor drive may silently clamp current setpoints while continuing to acknowledge network commands; the safety path must interrogate measured output currents and status flags rather than inferring torque delivery from successful packet transmission. If emergency braking demands more torque than this ceiling allows, the assumed deceleration model breaks down. Any change to inverter current limits therefore invalidates the robot's qualified stopping envelope and requires recomputing the stopping limit record (@sec-body-measuring-limits).
 
+```{python}
+#| echo: false
+#| label: body-braking-force-equation
+#| warning: false
+#| message: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ COMBINED DRIVE BRAKING EFFORT (EQUATION FORM)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the drive-torque step of the braking-limits notebook below.
+# │ Goal:    Print the braking-effort equation with the driven-wheel count.
+# │ Show:    F_drive = n tau i / r with n from the running machine.
+# │ How:     Read the wheel count BrakingLimits loads from the registry.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math
+
+class BrakingForceEquation:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    n_wheels = BrakingLimits.n_wheels  # driven wheels, from the registry via BrakingLimits
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # The equation prints the count directly.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(n_wheels == 2, "Prose: braking effort sums both driven wheels")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    force_math = fmt_math(rf"\DriveBrakingForceCeiling = {fmt_int(n_wheels)} \MotorTorqueConstant \InverterCurrentLimit/\WheelRadius =")
+```
+
 ::: {#nbk-body-braking-drive-limits .callout-notebook title="Can the drives deliver the credible deceleration?"}
-The running machine brakes through two driven wheels, each a direct-drive 10-inch hub motor (the ZLTECH ZLLG10ASM800, with no gearbox, so $\GearReductionRatio = 1$ and $\GearboxTransmissionEfficiency \approx 1$) [@zltech2022zllg10asm800] with rolling radius $\WheelRadius =$ `{python} BrakingLimits.r_wheel_str`. Its torque constant $\MotorTorqueConstant =$ `{python} BrakingLimits.k_t_str` is the datasheet's peak torque divided by its peak current, and the drive's current limit is set at that peak, $\InverterCurrentLimit =$ `{python} BrakingLimits.i_max_str`. Casters carry the rest of the weight.
+The running machine brakes through `{python} BrakingLimits.wheel_count_word_str` driven wheels, each a direct-drive 10-inch hub motor (the ZLTECH ZLLG10ASM800, with no gearbox, so $\GearReductionRatio = 1$ and $\GearboxTransmissionEfficiency \approx 1$) [@zltech2022zllg10asm800] with rolling radius $\WheelRadius =$ `{python} BrakingLimits.r_wheel_str`. Its torque constant $\MotorTorqueConstant =$ `{python} BrakingLimits.k_t_str` is the datasheet's peak torque divided by its peak current, and the drive's current limit is set at that peak, $\InverterCurrentLimit =$ `{python} BrakingLimits.i_max_str`. Casters carry the rest of the weight.
 
 **Problem**: Does the loaded machine's credible deceleration $\CredibleBrakingDeceleration =$ `{python} BrakingLimits.a_req_str` fit under the traction, tip-over, and drive-torque ceilings, and does the drive keep control of its current at the `{python} BrakingLimits.v_str` drive limit?
 
@@ -1039,10 +1151,10 @@ The running machine brakes through two driven wheels, each a direct-drive 10-inc
 
 1. **Traction**: Only the driven wheels brake, so $\CredibleBrakingDeceleration \le \CoulombFrictionCoefficient \Gravity \DrivenWheelLoadFraction$. With all the weight on them ($\DrivenWheelLoadFraction = 1$), the floor must supply $\CoulombFrictionCoefficient \ge \CredibleBrakingDeceleration/\Gravity \approx$ `{python} BrakingLimits.mu_min_str`. The hub motors are rated to carry `{python} BrakingLimits.load_pair_str` per pair, so their maximum share of the `{python} BrakingLimits.m_str` machine's weight is about `{python} BrakingLimits.phi_max_str`. At that share the minimum friction coefficient rises to about `{python} BrakingLimits.mu_min_rated_str`. A smaller share requires more grip. The dry floor ($\CoulombFrictionCoefficient =$ `{python} BrakingLimits.mu_dry_str`) meets that whenever the driven wheels carry at least a fraction `{python} BrakingLimits.phi_min_dry_str` of the weight, and at the rated load share it supports $\CoulombFrictionCoefficient \Gravity \DrivenWheelLoadFraction =$ `{python} BrakingLimits.a_trac_dry_str`. The inspected floor, a sealed low-traction surface whose friction a facility inspection certifies only down to $\CoulombFrictionCoefficient =$ `{python} BrakingLimits.mu_insp_str`, supports only `{python} BrakingLimits.a_insp_str` even with every kilogram on the driven wheels.
 2. **Tip-over**: The machine stays on its wheels while $\CredibleBrakingDeceleration \le \Gravity\,\LeadingSupportDistance/\GravityCenterHeight$, so the credible deceleration requires $\GravityCenterHeight/\LeadingSupportDistance \le \Gravity/\CredibleBrakingDeceleration =$ `{python} BrakingLimits.cg_ratio_max_str`. The machine's specification gives neither the loaded center-of-gravity height nor its distance to the leading support, and extending the arm forward shortens $\LeadingSupportDistance$. This ceiling cannot yet be checked.
-3. **Drive torque**: Each wheel delivers $\MotorTorqueConstant \InverterCurrentLimit =$ `{python} BrakingLimits.tau_wheel_str`, giving a combined rim-equivalent braking effort $\DriveBrakingForceCeiling = 2 \MotorTorqueConstant \InverterCurrentLimit/\WheelRadius =$ `{python} BrakingLimits.force_str` across both drives. With the rotating-mass bound of @sec-body-stopping-distance-prebrake, $\EffectiveImpactMass \le$ `{python} BrakingLimits.m_eff_str`, and the torque ceiling is $\DriveBrakingForceCeiling/\EffectiveImpactMass \ge$ `{python} BrakingLimits.a_torque_str`, at least `{python} BrakingLimits.torque_margin_pct_str` above the credible deceleration. With the current limit set at the rated `{python} BrakingLimits.i_rated_str` instead, each wheel gives its rated `{python} BrakingLimits.tau_rated_str` and the ceiling falls to `{python} BrakingLimits.a_torque_rated_str`.
-4. **Voltage at the drive limit**: At `{python} BrakingLimits.v_str` the wheel turns at $\RotorAngularSpeed = \SpeedBound/\WheelRadius =$ `{python} BrakingLimits.omega_str`, and the line-to-line back-EMF is $\BackEmfVoltage = \MotorBackEmfConstant \RotorAngularSpeed =$ `{python} BrakingLimits.e_bemf_str`. Braking current flows with the back-EMF, so holding $\InverterCurrentLimit$ through the `{python} BrakingLimits.r_line_str` line resistance (two star-connected phases in series, $2\PhaseResistance$) requires only $\BackEmfVoltage - 2\InverterCurrentLimit\PhaseResistance =$ `{python} BrakingLimits.v_brake_str` at the terminals. Even a depleted `{python} BrakingLimits.v_bus_low_str` pack sits `{python} BrakingLimits.headroom_str` above $\BackEmfVoltage$. Driving at the same current would need $\BackEmfVoltage + 2\InverterCurrentLimit\PhaseResistance =$ `{python} BrakingLimits.v_drive_str`, more than the depleted pack supplies.
+3. **Drive torque**: Each wheel delivers $\MotorTorqueConstant \InverterCurrentLimit =$ `{python} BrakingLimits.tau_wheel_str`, giving a combined rim-equivalent braking effort `{python} BrakingForceEquation.force_math` `{python} BrakingLimits.force_str` across both drives. With the rotating-mass bound of @sec-body-stopping-distance-prebrake, $\EffectiveImpactMass \le$ `{python} BrakingLimits.m_eff_str`, and the torque ceiling is $\DriveBrakingForceCeiling/\EffectiveImpactMass \ge$ `{python} BrakingLimits.a_torque_str`, about `{python} BrakingLimits.torque_margin_pct_str` above the credible deceleration. With the current limit set at the rated `{python} BrakingLimits.i_rated_str` instead, each wheel gives its rated `{python} BrakingLimits.tau_rated_str` and the ceiling falls to `{python} BrakingLimits.a_torque_rated_str`.
+4. **Voltage at the drive limit**: At `{python} BrakingLimits.v_str` the wheel turns at $\RotorAngularSpeed = \SpeedBound/\WheelRadius =$ `{python} BrakingLimits.omega_str`. The motor's datasheet specifies a line-to-line back-EMF constant $\MotorBackEmfConstant =$ `{python} BrakingLimits.k_e_str` (distinct from the peak torque-to-current ratio $\MotorTorqueConstant$), giving a back-EMF of $\BackEmfVoltage = \MotorBackEmfConstant \RotorAngularSpeed =$ `{python} BrakingLimits.e_bemf_str`. Braking current flows with the back-EMF, so holding $\InverterCurrentLimit$ through the `{python} BrakingLimits.r_line_str` line resistance (two star-connected phases in series, $2\PhaseResistance$) requires only $\BackEmfVoltage - 2\InverterCurrentLimit\PhaseResistance =$ `{python} BrakingLimits.v_brake_str` at the terminals. Even a depleted `{python} BrakingLimits.v_bus_low_str` pack sits `{python} BrakingLimits.headroom_str` above $\BackEmfVoltage$. Driving at the same current would need $\BackEmfVoltage + 2\InverterCurrentLimit\PhaseResistance =$ `{python} BrakingLimits.v_drive_str`, more than the depleted pack supplies.
 
-**Result**: The drives clear `{python} BrakingLimits.a_req_str` by at least `{python} BrakingLimits.torque_margin_pct_str`, but only with the current limit at the motor's peak. Traction holds on the dry floor if the driven wheels carry at least a fraction `{python} BrakingLimits.phi_min_dry_str` of the weight, and it fails on the inspected floor. The tip-over ceiling remains unverified until the loaded center of gravity is measured, by weighing each wheel on corner scales or by a tilt test, with the arm stowed and extended.
+**Result**: The drives clear `{python} BrakingLimits.a_req_str` by about `{python} BrakingLimits.torque_margin_pct_str`, but only with the current limit at the motor's peak. Traction holds on the dry floor if the driven wheels carry at least a fraction `{python} BrakingLimits.phi_min_dry_str` of the weight, and it fails on the inspected floor. The tip-over ceiling remains unverified until the loaded center of gravity is measured, by weighing each wheel on corner scales or by a tilt test, with the arm stowed and extended.
 
 **Systems insight**: The credible deceleration is a conjunction of three ceilings owned by different parts of the machine: the floor, the mass distribution that the arm changes, and the drive configuration. Lowering the limit from peak to rated current to protect the windings puts the torque ceiling below the stopping premise without any software change. The configured current limit therefore belongs in the limit record's conditions.
 :::
@@ -1058,8 +1170,6 @@ Current regulation also incurs electrical and switching losses. Any stator curre
 [^fn-hw-inverter-deadtime]: **Inverter Dead Time**\index{Inverter dead time!shoot-through protection}: A short hardware-inserted interval in which both switches of an inverter half-bridge are off, so that the high-side and low-side switches of one leg never conduct together and short the DC bus, a failure called shoot-through. The interval distorts the applied voltage most at low speed and near each current zero crossing, so delivered torque departs from the request exactly where slow, fine contact force is commanded.
 
 ### Reflected rotor inertia and optimal inertia matching {#sec-body-reflected-rotor-inertia}
-
-Once electromagnetic torque leaves the motor shaft, mechanical gearing introduces a dynamic asymmetry between torque and inertia. High-reduction joints employ gear ratios between $50{:}1$ and $160{:}1$ to multiply the output torque of compact, lightweight motors. While this reduces the motor torque required by a factor of $\GearReductionRatio$, the motor rotor must spin $\GearReductionRatio$ times faster than the actuated joint. When an external contact backdrives the joint, it must accelerate that rotor at $\GearReductionRatio$ times the joint's angular acceleration. Because rotational kinetic energy scales with the square of velocity ($\frac{1}{2} \RotorInertia \RotorAngularSpeed^2$), the rotor's physical inertia $\RotorInertia$ resists load-side acceleration multiplied by the square of the gear ratio (definition \ref{dfn-body-reflected-rotor-inertia}).
 
 ```{python}
 #| echo: false
@@ -1080,6 +1190,7 @@ Once electromagnetic torque leaves the motor shaft, mechanical gearing introduce
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_math
 from mlsysim.fmt import fmt_int, fmt_mass, fmt_length, fmt_sci_qty, fmt_percent, check
 
 class ReflectedInertia:
@@ -1088,6 +1199,7 @@ class ReflectedInertia:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     ROTOR = Scenarios.GearedRotorFlywheel
     n_gear = ROTOR.gear_ratio  # category: illustrative (joint reduction)
+    strain_wave_low, strain_wave_high = 50, 160  # @harmonicdrive2014csg2uh, CSG-2UH ratios
     m_rotor = ROTOR.rotor_mass  # category: illustrative (rotor mass)
     j_rotor = ROTOR.rotor_inertia  # category: illustrative (rotor inertia of that rotor)
     r_fly = ROTOR.flywheel_radius  # category: illustrative (comparison flywheel radius)
@@ -1099,6 +1211,8 @@ class ReflectedInertia:
     k_gyr = ROTOR.result.radius_of_gyration  # radius of gyration ties J_rotor to the quoted mass
     n_star = ROTOR.result.matched_ratio
     accel_share = ROTOR.result.acceleration_share  # qdd at n_gear relative to qdd at N*, same motor torque
+    low_squared = strain_wave_low**2
+    high_squared = strain_wave_high**2
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(j_ref.magnitude - 0.056) < 1e-9, f"Reflected inertia must be 0.056 kg m^2: {j_ref}")
@@ -1109,6 +1223,8 @@ class ReflectedInertia:
     check(5.0 < k_gyr.magnitude < 20.0, f"Rotor inertia implausible for a 50 g rotor (k = {k_gyr})")
     check(abs(n_star - 38.96) < 0.01, f"Inertia-matching ratio must be about 39 (margin figure peak): {n_star}")
     check(abs(accel_share - 0.677) < 1e-3, f"Unexpected acceleration share at 100:1: {accel_share}")
+    check(strain_wave_low == 50 and strain_wave_high == 160, "Prose: strain-wave ratio endpoints")
+    check(low_squared == 2500 and high_squared == 25600, "Prose: strain-wave inertia range")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gear_str = fmt_int(n_gear)
@@ -1119,9 +1235,21 @@ class ReflectedInertia:
     n_star_str = fmt_int(round(n_star))
     accel_share_pct_str = fmt_percent(accel_share, precision=1, style="prose")
     accel_loss_pct_str = fmt_percent(1 - accel_share, precision=1, style="prose")
+    low_str = fmt_int(strain_wave_low)
+    high_str = fmt_int(strain_wave_high)
+    low_sq_str = fmt_int(low_squared).replace(",", "{,}")
+    high_sq_str = fmt_int(high_squared).replace(",", "{,}")
+    low_math = fmt_math(rf"{low_str}{{:}}1")
+    high_math = fmt_math(rf"{high_str}{{:}}1")
+    range_math = fmt_math(rf"{low_str}:1\text{{--}}{high_str}:1")
+    floor_math = fmt_math(rf"\GearReductionRatio \ge {low_str}")
+    inertia_math = fmt_math(rf"{low_sq_str}\text{{--}}{high_sq_str}")
+    inertia_floor_math = fmt_math(rf"\GearReductionRatio^2 \ge {low_sq_str}")
 ```
 
-Through a `{python} ReflectedInertia.n_gear_str`:1 transmission, a small `{python} ReflectedInertia.m_rotor_str` rotor imposes the apparent inertia of a heavy `{python} ReflectedInertia.m_fly_str` flywheel with a `{python} ReflectedInertia.r_fly_str` radius at the output shaft [@lynch2017modern]. When the end-effector collides with a rigid surface, the contact force must instantly decelerate this equivalent flywheel through the drivetrain, generating extreme peak stresses that can fracture gear teeth at their roots, as documented in @fig-02-real-broken-gear-tooth.
+Once electromagnetic torque leaves the motor shaft, mechanical gearing introduces a dynamic asymmetry between torque and inertia. High-reduction joints employ gear ratios between `{python} ReflectedInertia.low_math` and `{python} ReflectedInertia.high_math` to multiply the output torque of compact, lightweight motors. While this reduces the motor torque required by a factor of $\GearReductionRatio$, the motor rotor must spin $\GearReductionRatio$ times faster than the actuated joint. When an external contact backdrives the joint, it must accelerate that rotor at $\GearReductionRatio$ times the joint's angular acceleration. Because rotational kinetic energy scales with the square of velocity ($\frac{1}{2} \RotorInertia \RotorAngularSpeed^2$), the rotor's physical inertia $\RotorInertia$ resists load-side acceleration multiplied by the square of the gear ratio (definition \ref{dfn-body-reflected-rotor-inertia}).
+
+Through a `{python} ReflectedInertia.n_gear_str`:1 transmission, a small `{python} ReflectedInertia.m_rotor_str` rotor imposes the apparent inertia of a heavy `{python} ReflectedInertia.m_fly_str` flywheel with a `{python} ReflectedInertia.r_fly_str` radius at the output shaft [@lynch2017modern]. When the end-effector collides with a rigid surface, the contact force must decelerate this equivalent flywheel through the drivetrain over a short stopping distance, generating peak stresses that can fracture gear teeth at their roots, as illustrated in @fig-02-real-broken-gear-tooth.
 
 ::: {#dfn-body-reflected-rotor-inertia .callout-definition title="Reflected rotor inertia"}
 
@@ -1238,7 +1366,7 @@ class LatchContactRate:
 ```
 
 ::: {#psp-body-impedance-control .callout-perspective title="Impedance control for contact safety"}
-When a position-controlled robot encounters a rigid surface (contact stiffness $\ContactStiffness \ge$ `{python} LatchContactRate.k_rigid_str`), a minor setpoint tracking error of $\FiniteChange \ContactPointPosition =$ `{python} LatchContactRate.dx_rigid_str` escalates the contact force to $\ContactForce = \ContactStiffness \FiniteChange \ContactPointPosition =$ `{python} LatchContactRate.f_rigid_str` within milliseconds as the inverter commands maximum current against the obstacle. On the mobile manipulator, the gripper contacting the spring-latched door strikes a steel plate with stiffness `{python} LatchContactRate.k_latch_str`. Once impact occurs, contact force ramps at $\ContactForce = \ContactStiffness \ContactApproachSpeed \TimeInstant$: `{python} LatchContactRate.rate_guarded_str` under a guarded approach velocity of `{python} LatchContactRate.v_guarded_str`, and `{python} LatchContactRate.rate_high_str` at an unconstrained `{python} LatchContactRate.v_high_str`, rapidly exceeding the latch's `{python} LatchContactRate.f_limit_str` structural limit.
+When a position-controlled robot encounters a rigid surface (contact stiffness $\ContactStiffness =$ `{python} LatchContactRate.k_rigid_str`), a minor setpoint tracking error that compresses the contact by $\FiniteChange \ContactPointPosition =$ `{python} LatchContactRate.dx_rigid_str` escalates the contact force to $\ContactForce = \ContactStiffness \FiniteChange \ContactPointPosition =$ `{python} LatchContactRate.f_rigid_str` within milliseconds as the inverter commands maximum current against the obstacle. On the mobile manipulator, the gripper contacting the spring-latched door strikes a steel plate with stiffness `{python} LatchContactRate.k_latch_str`. Once impact occurs, contact force ramps at $\ContactForce = \ContactStiffness \ContactApproachSpeed \TimeInstant$: `{python} LatchContactRate.rate_guarded_str` under a guarded approach velocity of `{python} LatchContactRate.v_guarded_str`, and `{python} LatchContactRate.rate_high_str` at an unconstrained `{python} LatchContactRate.v_high_str`, rapidly exceeding the latch's `{python} LatchContactRate.f_limit_str` structural limit.
 
 Impedance control [@hogan1985impedance] reformulates contact interactions away from pure position or force control. An impedance takes motion in and returns force; an admittance takes force in and returns motion. Because a rigid environment behaves as an admittance, yielding motion only when pushed, the manipulator is made to behave as an impedance, which answers a deviation in position and velocity with a restoring force ($\ContactForce = \MechanicalImpedanceMap(\ContactDirectionVelocity)$, force as a function of the imposed motion). The joint drive controller realizes this relationship by emulating a **virtual spring-damper system**\index{Virtual spring-damper system!definition}:
 $$\ContactForce = \PidProportionalGain (\DesiredContactPosition - \ContactPointPosition) + \PidDerivativeGain (\DesiredContactVelocity - \ContactDirectionVelocity)$$
@@ -1248,22 +1376,6 @@ The stiffness $\PidProportionalGain$ multiplies the position error and the dampi
 ### Actuation regimes and gear reduction trade-offs {#sec-body-actuation-regimes}
 
 Because output torque grows linearly with the reduction ratio ($\JointOutputTorque = \GearboxTransmissionEfficiency \GearReductionRatio \MotorTorque$) while reflected inertia grows quadratically ($\GearReductionRatio^2$), robotic transmissions divide into three primary regimes that trade continuous torque density against mechanical backdrivability (@tbl-02-mechanical-drives). At the lowest ratios, **quasi-direct drive (QDD)**\index{Quasi-direct drive!definition} pairs a high-torque motor with a single compact planetary stage. At intermediate ratios, multistage planetary gearboxes reduce motor size at the cost of moderate reflected inertia and backlash. At the highest ratios, strain-wave gears pack large torque multiplication into a compact joint at the cost of extreme reflected inertia and torsional compliance.
-
-| Transmission                                    | Gear Ratio ($\GearReductionRatio$)                     | Reflected Inertia ($\GearReductionRatio^2$)                               | Implication for Learned Policies                                                                                                 |
-|:------------------------------------------------|:-------------------------------------------------------|:--------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|
-| **Quasi-Direct Drive (single-stage planetary)** | $3:1\text{--}10:1$ ($\GearReductionRatio \le 10$)      | $\GearReductionRatio^2 \le 100$ (Low)                                     | Lower reflected inertia supports backdriving and current-based torque estimation; contact response still requires qualification. |
-| **Multistage Planetary**                        | $15:1\text{--}50:1$ ($\GearReductionRatio \approx 30$) | $\GearReductionRatio^2 \approx 225\text{--}2{,}500$ (Moderate)            | Semi-backdrivable; a smaller motor than QDD for the same output torque; gear backlash requires load-side joint sensing.          |
-| **Strain Wave (Harmonic Drive)**                | $50:1\text{--}160:1$ ($\GearReductionRatio \ge 50$)    | $2{,}500\text{--}25{,}600$ ($\GearReductionRatio^2 \ge 2{,}500$, Extreme) | High reflected inertia; zero initial backlash; torsional compliance and impact loading require qualification.                    |
-
-: **Actuator transmission trade-off**: Reduction ratio ($\GearReductionRatio$), reflected rotor inertia scaling ($\GearReductionRatio^2$), and the consequence for learned control policies across quasi-direct-drive (a single low-ratio planetary stage), multistage planetary, and strain wave transmissions. The strain wave range is that of one catalog series [@harmonicdrive2014csg2uh]. {#tbl-02-mechanical-drives tbl-colwidths="[22,18,20,40]"}
-
-Actuator selection must satisfy continuous torque targets and permissible contact dynamics simultaneously. Direct-drive configurations eliminate gear backlash entirely, but require large, heavy motors to produce holding torque [@asada1983design]. Increasing the gear ratio permits a much smaller motor to produce equivalent output torque, but introduces reflected inertia, friction, and transmission compliance.
-
-How much a higher gear ratio reduces motor size and heat while raising reflected inertia depends on an electromagnetic figure of merit where motor thermal limits and torque requirements intersect. Stator resistive losses follow $\WindingLossPower = \TorqueProducingCurrent^2 \EffectiveLossResistance$, where $\EffectiveLossResistance$ is the winding's effective loss resistance, while electromagnetic torque follows $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$. Combining these expressions reveals that resistive dissipation scales with the square of motor torque: $\WindingLossPower = (\MotorTorque / \MotorConstant)^2$. Here the **motor constant**\index{Motor constant!definition} $\MotorConstant = \MotorTorqueConstant / \sqrt{\EffectiveLossResistance}$ (in $\text{N}\cdot\text{m}/\sqrt{\text{W}}$) captures the motor's torque-producing capacity per square root of dissipated heat. Motor datasheets specify this parameter directly [@tq2014ilm]. @Sec-body-thermal-capacity relates $\EffectiveLossResistance$ to the phase and line-to-line resistances of @sec-body-electrical-time-constants. When driving a mechanical transmission of ratio $\GearReductionRatio$ and efficiency $\GearboxTransmissionEfficiency$, the motor must supply an internal torque of $\JointOutputTorque/(\GearboxTransmissionEfficiency \GearReductionRatio)$, resulting in:
-$$\WindingLossPower = \left(\frac{\JointOutputTorque}{\GearboxTransmissionEfficiency \GearReductionRatio \MotorConstant}\right)^2, \qquad \ReflectedTransmissionInputInertia = \GearReductionRatio^2 \TransmissionInputInertia$$
-where $\TransmissionInputInertia$ represents total input inertia (the rotor plus the transmission input stage), and $\ReflectedTransmissionInputInertia$ is that combined inertia reflected to the joint output. Because increasing the reduction ratio $\GearReductionRatio$ reduces winding heat by $\GearReductionRatio^2$ while multiplying reflected inertia by $\GearReductionRatio^2$, their product remains invariant to the gear ratio for a selected motor and gearbox geometry:
-$$\WindingLossPower\,\ReflectedTransmissionInputInertia = \frac{\JointOutputTorque^2\,\TransmissionInputInertia}{\GearboxTransmissionEfficiency^2 \MotorConstant^2}$$ {#eq-body-heat-inertia-product}
-Adjusting $\GearReductionRatio$ relocates the actuator along a fixed trade-off curve between thermal dissipation and reflected inertia. Improving both characteristics concurrently requires selecting a motor with a superior ratio of $\MotorConstant^2/\TransmissionInputInertia$. Napkin math \ref{nbk-body-gear-ratio-cost} evaluates this trade-off for the mobile manipulator's arm joints.
 
 ```{python}
 #| echo: false
@@ -1289,8 +1401,10 @@ Adjusting $\GearReductionRatio$ relocates the actuator along a fixed trade-off c
 # │          J_ref = N^2 J_in with J_in = rotor + gear input inertia (the
 # │          catalog lists one input inertia per gear size).
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_word, fmt_math
 from mlsysim.fmt import (
     fmt,
     fmt_qty,
@@ -1310,6 +1424,8 @@ class GearRatioCost:
     """Copper loss and reflected inertia against gear ratio for the arm's stand-in joint."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    dofs = Embodied.Manipulator.Panda.dofs
+    planet_low, planet_high = 15, 50  # scenario assumption: multistage planetary range
     GEARS = Scenarios.PandaClassJointGearRatios
     joint = GEARS.joint  # category: sourced (CSG-25-50 gear with TQ ILM 70x18 motor)
     motor = GEARS.motor  # category: sourced (TQ-RoboDrive data sheet)
@@ -1318,6 +1434,7 @@ class GearRatioCost:
     r_loss = joint.internal_resistance  # category: sourced (0.75 R_TT at 20 C)
     j_in = joint.rotor_inertia  # category: sourced (motor rotor plus CSG-25 input inertia)
     n_joint, n_high, n_qdd = GEARS.ratios  # category: sourced (CSG-25-50), chosen (a catalog CSG-25 ratio), illustrative (QDD class)
+    qdd_low = 3  # scenario assumption: the illustrative single-stage QDD range starts at 3:1
     eta = GEARS.gear_efficiency  # category: illustrative (gear efficiency; the catalog's varies with load, speed, and temperature)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -1334,6 +1451,10 @@ class GearRatioCost:
     product_high = G.loss_inertia_product[n_high]
     qdd_over_peak = G.over_peak[n_qdd]
     peak_over_rated = G.peak_over_rated
+    loss_factor = (p_joint / p_high).magnitude
+    inertia_factor = (j_ref_high / j_ref_joint).magnitude
+    qdd_sq = n_qdd**2
+    planet_min, planet_max = planet_low**2, planet_high**2
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(k_m.magnitude - motor.motor_constant.magnitude) < 1e-3, "K_t / sqrt(R) must match the data sheet's motor constant.")
@@ -1343,6 +1464,14 @@ class GearRatioCost:
     check(abs(product_joint.magnitude - product_high.magnitude) < 1e-9, "Loss times reflected inertia must not depend on N.")
     check(abs(tau_m_qdd.magnitude - 10.235) < 1e-3 and qdd_over_peak > 1, f"QDD-class ratio must exceed the motor peak: {tau_m_qdd}")
     check(abs(peak_over_rated - 3.24) < 1e-9, f"Unexpected peak-to-rated torque ratio: {peak_over_rated}")
+    check(dofs == 7, "Prose: Panda has seven joints")
+    check(n_qdd == 10 and qdd_sq == 100, "Prose: QDD inertia ceiling")
+    check(qdd_low == 3, "Prose: QDD lower endpoint")
+    check(planet_low == 15 and planet_high == 50, "Prose: planetary ratio endpoints")
+    check(planet_min == 225 and planet_max == 2500, "Prose: planetary inertia endpoints")
+    check(n_joint == 50, "Prose: initial reduction must be 50:1")
+    check(n_high == 100, "Prose: doubled reduction must be 100:1")
+    check(math.isclose(loss_factor, 4) and math.isclose(inertia_factor, loss_factor), "Prose: matching fourfold changes")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tau_out_str = fmt_torque(tau_out, precision=0)
@@ -1365,10 +1494,35 @@ class GearRatioCost:
     rated_str = fmt_torque(motor.rated_torque, precision=2)
     qdd_over_peak_mult_str = fmt_multiple(qdd_over_peak, precision=1)
     peak_over_rated_str = fmt_ratio(peak_over_rated, precision=1)
+    joint_count_word_str = fmt_word(dofs)
+    loss_word_str = fmt_word(loss_factor)
+    inertia_word_str = fmt_word(inertia_factor)
+    qdd_limit_math = fmt_math(rf"\GearReductionRatio \le {n_qdd_str}")
+    qdd_range_math = fmt_math(rf"{fmt_int(qdd_low)}:1\text{{--}}{n_qdd_str}:1")
+    qdd_inertia_math = fmt_math(rf"\GearReductionRatio^2 \le {fmt_int(qdd_sq)}")
+    planet_range_math = fmt_math(rf"{fmt_int(planet_low)}:1\text{{--}}{fmt_int(planet_high)}:1")
+    planet_max_str = fmt_int(planet_max).replace(",", "{,}")
+    planet_inertia_math = fmt_math(rf"\GearReductionRatio^2 \approx {fmt_int(planet_min)}\text{{--}}{planet_max_str}")
 ```
 
+| Transmission                                    | Gear Ratio ($\GearReductionRatio$)                                                | Reflected Inertia ($\GearReductionRatio^2$)                                                        | Implication for Learned Policies                                                                                                 |
+|:------------------------------------------------|:----------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|
+| **Quasi-Direct Drive (single-stage planetary)** | `{python} GearRatioCost.qdd_range_math` (`{python} GearRatioCost.qdd_limit_math`) | `{python} GearRatioCost.qdd_inertia_math` (Low)                                                    | Lower reflected inertia supports backdriving and current-based torque estimation; contact response still requires qualification. |
+| **Multistage Planetary**                        | `{python} GearRatioCost.planet_range_math` ($\GearReductionRatio \approx 30$)     | `{python} GearRatioCost.planet_inertia_math` (Moderate)                                            | Semi-backdrivable; a smaller motor than QDD for the same output torque; gear backlash requires load-side joint sensing.          |
+| **Strain Wave (Harmonic Drive)**                | `{python} ReflectedInertia.range_math` (`{python} ReflectedInertia.floor_math`)   | `{python} ReflectedInertia.inertia_math` (`{python} ReflectedInertia.inertia_floor_math`, Extreme) | High reflected inertia; zero initial backlash; torsional compliance and impact loading require qualification.                    |
+
+: **Actuator transmission trade-off**: Reduction ratio ($\GearReductionRatio$), reflected rotor inertia scaling ($\GearReductionRatio^2$), and the consequence for learned control policies across quasi-direct-drive (a single low-ratio planetary stage), multistage planetary, and strain wave transmissions. The strain wave range is that of one catalog series [@harmonicdrive2014csg2uh]. {#tbl-02-mechanical-drives tbl-colwidths="[22,18,20,40]"}
+
+Actuator selection must satisfy continuous torque targets and permissible contact dynamics simultaneously. Direct-drive configurations eliminate gear backlash entirely, but require large, heavy motors to produce holding torque [@asada1983design]. Increasing the gear ratio permits a much smaller motor to produce equivalent output torque, but introduces reflected inertia, friction, and transmission compliance.
+
+How much a higher gear ratio reduces motor size and heat while raising reflected inertia depends on an electromagnetic figure of merit where motor thermal limits and torque requirements intersect. Stator resistive losses follow $\WindingLossPower = \TorqueProducingCurrent^2 \EffectiveLossResistance$, where $\EffectiveLossResistance$ is the winding's effective loss resistance, while electromagnetic torque follows $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$. Combining these expressions reveals that resistive dissipation scales with the square of motor torque: $\WindingLossPower = (\MotorTorque / \MotorConstant)^2$. Here the **motor constant**\index{Motor constant!definition} $\MotorConstant = \MotorTorqueConstant / \sqrt{\EffectiveLossResistance}$ (in $\text{N}\cdot\text{m}/\sqrt{\text{W}}$) captures the motor's torque-producing capacity per square root of dissipated heat. Motor datasheets specify this parameter directly [@tq2014ilm]. @Sec-body-thermal-capacity relates $\EffectiveLossResistance$ to the phase and line-to-line resistances of @sec-body-electrical-time-constants. When driving a mechanical transmission of ratio $\GearReductionRatio$ and efficiency $\GearboxTransmissionEfficiency$, the motor must supply an internal torque of $\JointOutputTorque/(\GearboxTransmissionEfficiency \GearReductionRatio)$, resulting in:
+$$\WindingLossPower = \left(\frac{\JointOutputTorque}{\GearboxTransmissionEfficiency \GearReductionRatio \MotorConstant}\right)^2, \qquad \ReflectedTransmissionInputInertia = \GearReductionRatio^2 \TransmissionInputInertia$$
+where $\TransmissionInputInertia$ represents total input inertia (the rotor plus the transmission input stage), and $\ReflectedTransmissionInputInertia$ is that combined inertia reflected to the joint output. Because increasing the reduction ratio $\GearReductionRatio$ reduces winding heat by $\GearReductionRatio^2$ while multiplying reflected inertia by $\GearReductionRatio^2$, their product remains invariant to the gear ratio for a selected motor and gearbox geometry:
+$$\WindingLossPower\,\ReflectedTransmissionInputInertia = \frac{\JointOutputTorque^2\,\TransmissionInputInertia}{\GearboxTransmissionEfficiency^2 \MotorConstant^2}$$ {#eq-body-heat-inertia-product}
+Adjusting $\GearReductionRatio$ relocates the actuator along a fixed trade-off curve between thermal dissipation and reflected inertia. Improving both characteristics concurrently requires selecting a motor with a superior ratio of $\MotorConstant^2/\TransmissionInputInertia$. Napkin math \ref{nbk-body-gear-ratio-cost} evaluates this trade-off for the mobile manipulator's arm joints.
+
 ::: {#nbk-body-gear-ratio-cost .callout-notebook title="What does the gear ratio cost?"}
-The running machine's arm is a seven-joint, torque-sensing manipulator in the class of the Franka Emika Panda [@franka2018panda], whose joints use strain-wave gears (@sec-appendix-systems-machine-data-sheet). Franka does not publish the motors in those joints, so this example, like the thermal examples of @sec-body-thermal-duty-cycles, uses a sourced stand-in. The stand-in is a TQ-RoboDrive ILM 70x18 frameless motor [@tq2014ilm] with $\MotorTorqueConstant =$ `{python} GearRatioCost.k_t_str` and effective loss resistance $\EffectiveLossResistance =$ `{python} GearRatioCost.r_loss_str`, driving a CSG-25 strain-wave gear [@harmonicdrive2014csg2uh], whose catalog lists one input inertia for all of that size's ratios. Rotor plus gear input give $\TransmissionInputInertia =$ `{python} GearRatioCost.j_in_str`. The joint must hold the arm's maximum joint torque $\JointOutputTorque =$ `{python} GearRatioCost.tau_out_str` through a gear of efficiency $\GearboxTransmissionEfficiency =$ `{python} GearRatioCost.eta_str` (illustrative).
+The running machine's arm is a `{python} GearRatioCost.joint_count_word_str`-joint, torque-sensing manipulator in the class of the Franka Emika Panda [@franka2018panda], whose joints use strain-wave gears (@sec-appendix-systems-machine-data-sheet). Franka does not publish the motors in those joints, so this example, like the thermal examples of @sec-body-thermal-duty-cycles, uses a sourced stand-in. The stand-in is a TQ-RoboDrive ILM 70x18 frameless motor [@tq2014ilm] with $\MotorTorqueConstant =$ `{python} GearRatioCost.k_t_str` and effective loss resistance $\EffectiveLossResistance =$ `{python} GearRatioCost.r_loss_str`, driving a CSG-25 strain-wave gear [@harmonicdrive2014csg2uh], whose catalog lists one input inertia for all of that size's ratios. Rotor plus gear input give $\TransmissionInputInertia =$ `{python} GearRatioCost.j_in_str`. The joint must hold the arm's maximum joint torque $\JointOutputTorque =$ `{python} GearRatioCost.tau_out_str` through a gear of efficiency $\GearboxTransmissionEfficiency =$ `{python} GearRatioCost.eta_str` (illustrative).
 
 **Problem**: How do the copper loss and the reflected inertia change if the same motor drives the joint through `{python} GearRatioCost.n_joint_str`:1, `{python} GearRatioCost.n_high_str`:1, or a quasi-direct-drive ratio of `{python} GearRatioCost.n_qdd_str`:1?
 
@@ -1376,10 +1530,10 @@ The running machine's arm is a seven-joint, torque-sensing manipulator in the cl
 
 1. **Motor constant**: $\MotorConstant = \MotorTorqueConstant/\sqrt{\EffectiveLossResistance} =$ `{python} GearRatioCost.k_m_str`, the value the motor's data sheet publishes.
 2. **At `{python} GearRatioCost.n_joint_str`:1**: The motor supplies $\JointOutputTorque/(\GearboxTransmissionEfficiency \GearReductionRatio) =$ `{python} GearRatioCost.tau_m_joint_str`, dissipating $(\MotorTorque/\MotorConstant)^2 =$ `{python} GearRatioCost.p_joint_str`, and the joint reflects $\GearReductionRatio^2 \TransmissionInputInertia =$ `{python} GearRatioCost.j_ref_joint_str`.
-3. **At `{python} GearRatioCost.n_high_str`:1**: The motor supplies `{python} GearRatioCost.tau_m_high_str`, the loss falls fourfold to `{python} GearRatioCost.p_high_str`, and the reflected inertia rises fourfold to `{python} GearRatioCost.j_ref_high_str`. The product $\WindingLossPower \ReflectedTransmissionInputInertia$ is unchanged.
+3. **At `{python} GearRatioCost.n_high_str`:1**: The motor supplies `{python} GearRatioCost.tau_m_high_str`, the loss falls `{python} GearRatioCost.loss_word_str`fold to `{python} GearRatioCost.p_high_str`, and the reflected inertia rises `{python} GearRatioCost.inertia_word_str`fold to `{python} GearRatioCost.j_ref_high_str`. The product $\WindingLossPower \ReflectedTransmissionInputInertia$ is unchanged.
 4. **At `{python} GearRatioCost.n_qdd_str`:1**: The motor would have to supply `{python} GearRatioCost.tau_m_qdd_str`, `{python} GearRatioCost.qdd_over_peak_mult_str` its `{python} GearRatioCost.peak_str` peak torque. No current can make this motor hold the load.
 
-**Result**: Doubling the ratio buys a fourfold cut in holding heat with a fourfold rise in the inertia that an impact must accelerate, and lowering the ratio toward quasi-direct drive fails outright with this motor. The gear ratio moves the joint along a fixed trade; only the motor sets the trade itself.
+**Result**: Doubling the ratio buys a `{python} GearRatioCost.loss_word_str`fold cut in holding heat with a `{python} GearRatioCost.inertia_word_str`fold rise in the inertia that an impact must accelerate, and lowering the ratio toward quasi-direct drive fails outright with this motor. The gear ratio moves the joint along a fixed trade; the motor constant, combined input inertia, gear efficiency, and required output torque set the trade itself.
 
 **Systems insight**: A low-ratio, backdrivable joint requires a motor with a much larger torque per square root of watt, the route quasi-direct drive takes. A high-ratio arm joint instead accepts the reflected inertia and recovers contact sensitivity by measuring torque at its output.
 :::
@@ -1394,7 +1548,7 @@ Mechanical transparency also dictates what motor currents reveal about contact s
 $$\JointOutputTorque \approx \GearboxTransmissionEfficiency \GearReductionRatio \MotorTorqueConstant \TorqueProducingCurrent$$
 This relationship enables **proprioceptive sensing**, allowing the controller to estimate interaction forces directly from motor current without specialized external sensors. However, accurate estimation requires rigorous calibration across operating temperatures and speeds; current setpoints measure motor electromagnetic effort, portions of which are absorbed by acceleration and drivetrain losses. While backdrivability allows external collisions to displace the joint without shearing gear teeth, low gearing and motor current sensing do not guarantee safe contact forces. High link velocities can still impart severe impulsive shock before the current controller can respond. Safe interaction mandates qualifying the total closed-loop contact response.
 
-High-reduction joints overcome transmission friction by sensing torque directly at the joint output. Strain gauge torque sensors mounted on the output side of strain wave gearboxes measure delivered torque directly, allowing closed-loop current controllers to cancel gearbox friction and cogging torque [@lynch2017modern]. The running machine's arm adopts this approach, integrating torque sensors within each of its seven joints [@franka2018panda] to achieve transparency through measurement rather than low mechanical reduction. The engineering cost includes increased joint complexity, elevated mass, and the torsional compliance of the strain wave flexsplines, which complicates high-bandwidth motion tracking.
+High-reduction joints overcome transmission friction by sensing torque directly at the joint output. Strain gauge torque sensors mounted on the output side of strain wave gearboxes measure delivered torque directly, allowing closed-loop current controllers to cancel gearbox friction and cogging torque [@lynch2017modern]. The running machine's arm adopts this approach, integrating torque sensors within each of its `{python} GearRatioCost.joint_count_word_str` joints [@franka2018panda] to achieve transparency through measurement rather than low mechanical reduction. The engineering cost includes increased joint complexity, elevated mass, and the torsional compliance of the strain wave flexsplines, which complicates high-bandwidth motion tracking.
 
 Whether mechanical transparency originates by construction (quasi-direct drive) or by active measurement (output torque sensing), contact operations require qualifying joint compliance, closed-loop torque response, and dynamic sensing fidelity against the operating environment. Dual-encoder architectures and load-side torque sensors expose internal transmission windup and mechanical backlash that motor-side encoders conceal. When load-side deflection departs from the qualified dynamic envelope, the runtime safety system can immediately intercede and reject subsequent motion commands.
 
@@ -1406,7 +1560,7 @@ Deliverable motor torque and contact shock isolation rest on two compact physica
 
 The drives decide whether the stopping premise can be delivered, and the transmission decides what that delivery costs in heat and inertia.
 
-- [ ] **Torque ceiling**: Can you compute the deceleration ceiling of the two hub drives when their current limit is set at the motor's rated current rather than its peak, and explain why that reduction breaks the stopping premise without any software change?
+- [ ] **Torque ceiling**: Can you compute the deceleration ceiling of the `{python} BrakingLimits.wheel_count_word_str` hub drives when their current limit is set at the motor's rated current rather than its peak, and explain why that reduction breaks the stopping premise without any software change?
 - [ ] **Current rise**: Can you estimate how long the hub-motor current takes to reach its limit from rest on a depleted pack, and explain why back-EMF at speed helps a braking current but can starve a driving one?
 - [ ] **Inertia matching**: Can you explain why the gear ratio that maximizes link acceleration makes reflected rotor inertia equal load inertia ($\GearReductionRatio^2 \RotorInertia = \LoadInertia$), and why oversizing the gearbox for static torque lowers dynamic joint acceleration?
 - [ ] **Heat vs. reflected inertia**: Can you explain why, for a given motor and gear, the ratio cannot reduce holding heat and reflected inertia together, and what must change to improve both?
@@ -1478,7 +1632,7 @@ where $\WindingLossPower(\TimeInstant) = \TorqueProducingCurrent^2(\TimeInstant)
 
 This separation of timescales creates a dangerous observability gap. Because $\WindingThermalCapacitance \ll \CoreThermalCapacitance$, under a sudden peak torque burst or sustained stall against gravity, the stator core temperature $\StatorCoreTemperature$ remains virtually clamped over the initial seconds by its large thermal inertia. The internal copper winding temperature surges at the initial adiabatic rate:
 $$\left.\frac{d\WindingTemperature}{d\TimeInstant}\right|_{\TimeInstant=0} \approx \frac{\WindingLossPower}{\WindingThermalCapacitance}$$
-Under sustained peak torque, the internal copper hotspot $\WindingTemperature$ can climb past the `{python} InsulationClass.t_limit_str` Class F rating within tens of seconds (napkin math \ref{nbk-body-thermal-burst-limits}) while an external thermistor bonded to the motor casing still reads far below the hotspot. The class temperature is not a cliff at which the insulation fails. IEC 60085 assigns it as the hot-spot temperature at which an insulation system reaches its rated life [@iec60085-2007], and insulation aging[^fn-insulation-aging-rate] proceeds as a chemical reaction whose rate grows exponentially with temperature [@dakin1948electrical]. Every excursion above the rating therefore spends insulation life faster than the rating assumes, and the accumulated aging culminates in the insulation charring and turn-to-turn electrical failures documented in @fig-02-real-burnt-motor-stator. A thermal budget must count accumulated exposure as well as the instantaneous peak.
+If the joint holds the modeled burst current, the copper hotspot $\WindingTemperature$ reaches the `{python} InsulationClass.t_limit_str` Class F rating within tens of seconds (napkin math \ref{nbk-body-thermal-burst-limits}), while an external thermistor bonded to the motor casing lags behind the hotspot as heat travels outward. The class temperature is not a cliff at which the insulation fails. IEC 60085 assigns it as the hot-spot temperature at which an insulation system reaches its rated life [@iec60085-2007], and insulation aging[^fn-insulation-aging-rate] proceeds as a chemical reaction whose rate grows exponentially with temperature [@dakin1948electrical]. Every excursion above the rating therefore spends insulation life faster than the rating assumes, and the accumulated aging culminates in the insulation charring and turn-to-turn electrical failures documented in @fig-02-real-burnt-motor-stator. A thermal budget must count accumulated exposure as well as the instantaneous peak.
 
 [^fn-insulation-aging-rate]: **Thermal Aging as an Exchange Rate**\index{Insulation aging!loading by temperature}: The engineering practice predates the chemistry. @montsinger1930loading proposed loading transformers by the temperature their insulation reaches rather than by current alone, and @dakin1948electrical later explained the exponential dependence as Arrhenius reaction kinetics. The consequence is an exchange rate rather than a threshold. Time spent above the rating costs life at a rate that grows exponentially with the excess, so the limit record must count time at temperature rather than merely the peak.
 
@@ -1571,6 +1725,7 @@ Because thermal capacity integrates power over time, a peak torque[^fn-motor-dut
 import math
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_word
 from mlsysim.fmt import (
     fmt,
     fmt_heat_capacity,
@@ -1617,6 +1772,7 @@ class ThermalBurst:
     t_off = B.off_time
     t_off_sched = B.off_time_scheduled  # screening value rounded up to 0.1 s
     t_peak = B.periodic_peak
+    loss_factor = (p_peak / p_cont).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(tau.magnitude - 300.0) < 1e-9, f"Unexpected time constant: {tau}")
@@ -1631,6 +1787,13 @@ class ThermalBurst:
     check(abs(t_off_sched.magnitude - 12.0) < 1e-9, f"Screening off-time must be 12.0 s: {t_off_sched}")
     check(t_peak > t_ceiling, "The screened schedule must overshoot the 140 C ceiling.")
     check(abs(t_peak.to(degC).magnitude - 142.00) < 0.01, f"Periodic peak must be about 142.0 C: {t_peak}")
+    check(burst_factor == 3 and math.isclose(loss_factor, 9), "Prose: threefold current raises dissipation ninefold")
+    check(math.isclose(i_cont.to(ampere).magnitude, 6.7, rel_tol=1e-9), f"Unexpected rated current: {i_cont}")
+    check(math.isclose(i_peak.to(ampere).magnitude, 20.1, rel_tol=1e-9), f"Unexpected burst current: {i_peak}")
+    check(
+        math.isclose(i_peak.to(ampere).magnitude, burst_factor * i_cont.to(ampere).magnitude, rel_tol=1e-9),
+        "Burst current must equal the requested multiple of rated current.",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     r_wind_str = fmt_resistance(r_wind, unit=ohm, precision=3)
@@ -1653,17 +1816,19 @@ class ThermalBurst:
     t_on_str = fmt_latency(t_on, unit=second, precision=0)
     t_off_str = fmt_latency(t_off_sched, unit=second, precision=0)
     t_peak_str = fmt_temperature(t_peak, unit=degC, precision=1)
+    burst_word_str = fmt_word(burst_factor)
+    loss_word_str = fmt_word(loss_factor)
 ```
 
 ::: {#nbk-body-thermal-burst-limits .callout-notebook title="Thermal accumulation across duty cycles"}
 This example uses the arm's sourced stand-in joint of napkin math \ref{nbk-body-gear-ratio-cost}: a CSG-25-50 strain-wave gear [@harmonicdrive2014csg2uh] driven by a TQ-RoboDrive ILM 70x18 frameless motor [@tq2014ilm], whose rated current is $\ContinuousCurrent =$ `{python} ThermalBurst.i_cont_str`. The motor has effective aggregate loss resistance $\EffectiveLossResistance =$ `{python} ThermalBurst.r_wind_str`, lumped thermal capacitance $\StatorThermalCapacitance =$ `{python} ThermalBurst.c_th_str`, and installed thermal resistance $\ThermalResistance =$ `{python} ThermalBurst.theta_ja_str` (both thermal values illustrative, because the motor's data sheet leaves them to the installation). It runs in an enclosed ambient $\AmbientTemperature =$ `{python} ThermalBurst.t_amb_str` with Class F insulation rated to `{python} ThermalBurst.t_limit_str`. The thermal time constant is $\ThermalTimeConstant = \ThermalResistance \StatorThermalCapacitance =$ `{python} ThermalBurst.tau_str`.
 
-**Problem**: How does the initial winding temperature change how long a threefold rated-current burst can last before the insulation limit?
+**Problem**: How does the initial winding temperature change how long a `{python} ThermalBurst.burst_word_str`fold rated-current burst can last before the insulation limit?
 
 **Math**:
 
 1. **Continuous equilibrium**: At $\ContinuousCurrent =$ `{python} ThermalBurst.i_cont_str` the winding settles at $\RatedCurrentEquilibriumTemperature = \AmbientTemperature + \ContinuousCurrent^2 \EffectiveLossResistance\,\ThermalResistance =$ `{python} ThermalBurst.t_equil_str`, below the limit.
-2. **Peak burst**: At $\PeakCurrent =$ `{python} ThermalBurst.i_peak_str` the dissipation rises ninefold to $\PeakCopperLossPower =$ `{python} ThermalBurst.p_peak_str`, whose asymptote $\EquilibriumWindingTemperature = \AmbientTemperature + \PeakCopperLossPower \ThermalResistance =$ `{python} ThermalBurst.t_inf_str` lies far above the limit.
+2. **Peak burst**: At $\PeakCurrent =$ `{python} ThermalBurst.i_peak_str` the dissipation rises `{python} ThermalBurst.loss_word_str`fold to $\PeakCopperLossPower =$ `{python} ThermalBurst.p_peak_str`, whose asymptote $\EquilibriumWindingTemperature = \AmbientTemperature + \PeakCopperLossPower \ThermalResistance =$ `{python} ThermalBurst.t_inf_str` lies far above the limit.
 3. **Survival horizons**: With $\WindingTemperature(\TimeInstant) = \EquilibriumWindingTemperature - (\EquilibriumWindingTemperature - \WindingTemperature(0))\,e^{-\TimeInstant/\ThermalTimeConstant}$, the time to reach the limit is
    $$\BurstSurvivalTime = \ThermalTimeConstant \ln\frac{\EquilibriumWindingTemperature - \WindingTemperature(0)}{\EquilibriumWindingTemperature - \WindingTemperatureLimit}$$
    which gives `{python} ThermalBurst.t_cold_str` from a cold start at ambient and `{python} ThermalBurst.t_hot_str` from a heat-soaked start at $\RatedCurrentEquilibriumTemperature$.
@@ -1740,6 +1905,9 @@ class TorqueSpeedEnvelope:
     check(abs(k_e.magnitude - k_e_from_kt) / k_e_from_kt < 0.01, f"Data-sheet no-load speed and K_t disagree: K_e {k_e} vs {k_e_from_kt:.4f}")
     check(abs(n_rated.magnitude - 1942) < 1, f"Rated-current speed limit drifted: {n_rated}")
     check(abs(n_peak.magnitude - 1566) < 1, f"Peak-current speed limit drifted: {n_peak}")
+    check(round(tau_rated.to(newton * meter).magnitude, 2) == 1.25, "Alt: continuous torque boundary at 1.25 N m")
+    check(round(tau_peak.to(newton * meter).magnitude, 2) == 4.05, "Alt: intermittent torque boundary at 4.05 N m")
+    check(round(n0.to(rpm).magnitude) == 2110, "Alt: unloaded intercept is 2110 rpm")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tau_rated_str = fmt_torque(tau_rated, precision=2)
@@ -1749,7 +1917,7 @@ class TorqueSpeedEnvelope:
     n_peak_str = fmt_text(fmt_int(round(n_peak.magnitude, -1)), " rpm")
 ```
 
-The burst calculation limits duration, while the back-EMF relation in @sec-body-electrical-time-constants limits torque at speed. A feasible maneuver must satisfy both. At low speed, the drive can supply the current needed for a burst, but the winding temperature limits how long it may do so. At higher speed, back-EMF consumes voltage headroom and can prevent that current from appearing at all. On the arm's stand-in joint motor, voltage headroom and thermal history bound the usable torque-speed region simultaneously (@fig-02-motor-torque-speed-envelope). Because steady-state operation at full supply voltage splits the bus voltage between the resistive drop $\TorqueProducingCurrent \PhaseResistance$ and the back-EMF $\MotorBackEmfConstant \RotorAngularSpeed$, rising torque demands more current, consumes a larger resistive voltage drop, and pulls the motor's voltage-limited speed linearly down from `{python} TorqueSpeedEnvelope.n0_str` at no load to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque. Even within that speed limit, the burst that a cold winding sustains for `{python} ThermalBurst.t_cold_str` reaches the insulation class in only `{python} ThermalBurst.t_hot_str` when started from continuous-duty equilibrium.
+The burst calculation limits duration, while the back-EMF relation in @sec-body-electrical-time-constants limits torque at speed. A feasible maneuver must satisfy both. At low speed, the drive can supply the current needed for a burst, but the winding temperature limits how long it may do so. At higher speed, back-EMF consumes voltage headroom and can prevent that current from appearing at all. On the arm's stand-in joint motor, voltage headroom and thermal history bound the usable torque-speed region simultaneously (@fig-02-motor-torque-speed-envelope). Because steady-state operation at full supply voltage splits the bus voltage between the line-to-line resistive drop derived from the phase drop $\TorqueProducingCurrent \PhaseResistance$ and the line-to-line back-EMF $\MotorBackEmfConstant \RotorAngularSpeed$, rising torque demands more current, consumes a larger resistive voltage drop, and pulls the motor's voltage-limited speed linearly down from `{python} TorqueSpeedEnvelope.n0_str` at no load to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque. Even within that speed limit, the burst that a cold winding sustains for `{python} ThermalBurst.t_cold_str` reaches the insulation class in only `{python} ThermalBurst.t_hot_str` when started from continuous-duty equilibrium.
 
 ::: {#fig-02-motor-torque-speed-envelope data-explore="original-v4-02-motor-torque-speed-envelope" data-explore-key="vol4:fig-02-motor-torque-speed-envelope" fig-env="figure" fig-pos="t" fig-cap="**Torque, speed, and time on one joint motor**: (a) The TQ-RoboDrive ILM 70x18 of the arm's stand-in joint on its `{python} TorqueSpeedEnvelope.v_bus_str` supply. Continuous duty S1 extends up to the `{python} TorqueSpeedEnvelope.tau_rated_str` rated torque; intermittent duty S3 extends to the `{python} TorqueSpeedEnvelope.tau_peak_str` peak. Both end where back-EMF plus the resistive drop uses up the supply, from the `{python} TorqueSpeedEnvelope.n0_str` no-load speed down to `{python} TorqueSpeedEnvelope.n_peak_str` at peak torque; winding inductance, neglected here, pulls that boundary lower. (b) The winding temperature of the threefold-current burst of napkin math \ref{nbk-body-thermal-burst-limits}, a first-order rise toward `{python} ThermalBurst.t_inf_str` with $\ThermalTimeConstant =$ `{python} ThermalBurst.tau_str`. From ambient the burst reaches the `{python} ThermalBurst.t_limit_str` insulation class after `{python} ThermalBurst.t_cold_str`; from the continuous-duty equilibrium it gets there after `{python} ThermalBurst.t_hot_str`. The thermal values are illustrative, because the data sheet leaves them to the installation." fig-alt="Two stacked panels. Top panel (a): torque against speed in revolutions per minute. A gray region below 1.25 newton meters is labeled S1 continuous, and an amber band from 1.25 to 4.05 newton meters is labeled S3 intermittent. A sloping line labeled voltage limit bounds both regions on the right, running from 2,110 revolutions per minute at zero torque down to about 1,570 at 4.05 newton meters. Bottom panel (b): winding temperature against time from 0 to 100 seconds. Two rising curves that bend over, one starting at 40 degrees Celsius and one at about 96 degrees, cross a red horizontal line at 155 degrees at about 78 and 43 seconds, marked with dots. A dashed gray line marks 140 degrees."}
 
@@ -1982,7 +2150,7 @@ The arm's elbow, the same Panda-class stand-in joint as napkin math \ref{nbk-bod
 
 3. **Derating**: At the limit the allowable rise is `{python} StallDerating.dt_max_str`, so the sustainable dissipation is $\SustainableCopperLossPower = (\WindingTemperatureLimit - \AmbientTemperature)/\ThermalResistance =$ `{python} StallDerating.p_max_str`. At the hot resistance $\ElectricalResistance(\WindingTemperatureLimit) \approx$ `{python} StallDerating.r_hot_str`, that allows $\ContinuousCurrent = \sqrt{\SustainableCopperLossPower/\ElectricalResistance(\WindingTemperatureLimit)} \approx$ `{python} StallDerating.i_max_str` and a hold of $\SustainableHoldingTorque = \GearboxTransmissionEfficiency \GearReductionRatio \MotorTorqueConstant \ContinuousCurrent \approx$ `{python} StallDerating.tau_hold_max_str`.
 
-**Result**: Held without control, the stall drives the winding toward `{python} StallDerating.t_wind_str`, and staying within the insulation rating requires a `{python} StallDerating.derate_pct_str` derating, from `{python} StallDerating.tau_hold_str` to `{python} StallDerating.tau_hold_max_str`.
+**Result**: At fixed current, the stall drives the winding toward `{python} StallDerating.t_wind_str`, and staying within the insulation rating requires a `{python} StallDerating.derate_pct_str` derating, from `{python} StallDerating.tau_hold_str` to `{python} StallDerating.tau_hold_max_str`.
 
 **Systems insight**: At stall the motor does no mechanical work, so every watt it draws becomes heat, and copper's rising resistance makes that heat grow with temperature. Continuous gravity holding above the thermally sustainable torque therefore needs another support mechanism, such as a friction brake or counterweight, in the premise the permission path admits; holding within that torque can remain electrically sustained under the stated thermal conditions.
 
@@ -2137,8 +2305,6 @@ where $\InitialBusVoltage$ is the bus voltage when deceleration begins (@sec-app
 
 The capacitor-only endpoint is a screening calculation: if it exceeds a component rating, the stop requires another energy path. A dynamic brake chopper\index{Dynamic brake chopper!regenerative clamp}\index{Overvoltage protection!dynamic braking} switches an absorption resistor across the bus when voltage reaches a chosen clamp threshold. Its resistor must handle both the peak regenerated power and the pulse energy, with enough recovery between stops. The worked bus calculation below sizes the peak-power requirement for the warehouse machine.
 
-Keeping the shared rail inside both voltage limits requires coordinating compute, motion, and protection hardware as one power budget. On the demand side, system design caps combined accelerator and inverter draw while the permission path arbitrates simultaneous multi-axis accelerations so that their $d\ConductorCurrent/d\TimeInstant$ transients do not compound into droop. On the return side, dynamic brake choppers divert regenerated kinetic energy before emergency stops overvoltage the inverters. Napkin math \ref{nbk-body-dc-bus-power-integrity} works both halves of that budget, the bus's sag and the stop's regenerative surge, on the mobile manipulator's 48 V drive bus.
-
 ```{python}
 #| echo: false
 #| label: body-dc-bus-calc
@@ -2166,6 +2332,7 @@ Keeping the shared rail inside both voltage limits requires coordinating compute
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt, fmt_int
 from mlsysim.fmt import (
     fmt_mass,
     fmt_capacitance,
@@ -2186,6 +2353,7 @@ class DriveBusIntegrity:
     """48 V drive-bus droop, regenerative surge, and chopper sizing for the running machine."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    v_control = Embodied.MobileManipulator.WarehouseMobileManipulator.control_rail_nominal
     RM = Embodied.MobileManipulator.WarehouseMobileManipulator  # registry alias, local to this cell
     AISLE = Embodied.Scenario.WarehouseAisle  # registry alias, local to this cell
     m = RM.loaded_mass  # category: derived (upper bound, full tote rack)
@@ -2253,6 +2421,9 @@ class DriveBusIntegrity:
         [round(x.to(volt).magnitude, 1) for x in (v_uvlo, v_full, v_clamp, v_breakdown)] == [33.0, 54.0, 60.0, 100.0],
         "Voltage-window fig-alt values drifted.",
     )
+    check(round(v_conv_max.to(volt).magnitude, 1) == 67.2, "Alt: converter upper tick is 67.2 V")
+    check(v_bus_nom.to(volt).magnitude == 47.7, "Prose: nominal voltage of the 48 V class pack")
+    check(v_control.to(volt).magnitude == 24, "Prose: converter feeds the 24 V rail")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     m_str = fmt_mass(m, unit=kilogram, precision=0)
@@ -2277,36 +2448,47 @@ class DriveBusIntegrity:
     margin_low_str = fmt_voltage(margin_low, unit=volt, precision=1)
     headroom_low_str = fmt_voltage(headroom_low, unit=volt, precision=0)
     i_cross_str = fmt_current(i_cross, unit=ampere, precision=0)
-    dv_display_math = fmt_display_math(rf"\SustainedBusVoltageDrop = \FiniteChange \ConductorCurrent \PowerRailResistance = {dv_str}")
+    dv_display_math = fmt_display_math(
+        rf"\SustainedBusVoltageDrop = \FiniteChange \ConductorCurrent \PowerRailResistance = {dv_str}", upright_units=True
+    )
     v_sag_display_math = fmt_display_math(
-        rf"\SustainedBusVoltage = {v_full_str} - {dv_str} = {v_sustained_str} \text{{ (full)}}, \quad {v_battery_low_str} - {dv_str} = {v_sag_low_str} \text{{ (depleted)}}"
+        rf"\SustainedBusVoltage = {v_full_str} - {dv_str} = {v_sustained_str} \text{{ (full)}}, \quad {v_battery_low_str} - {dv_str} = {v_sag_low_str} \text{{ (depleted)}}",
+        upright_units=True,
     )
     e_k_display_math = fmt_display_math(
-        rf"\KineticEnergy = \tfrac{{1}}{{2}} \Mass \SpeedAtDetection^2 = \tfrac{{1}}{{2}}\,({m_str})({v_str})^2 = {fmt_energy(e_k, unit=joule, precision=0)}"
+        rf"\KineticEnergy = \tfrac{{1}}{{2}} \Mass \SpeedAtDetection^2 = \tfrac{{1}}{{2}}\,({m_str})({v_str})^2 = {fmt_energy(e_k, unit=joule, precision=0)}",
+        upright_units=True,
     )
     regen_pct_str = fmt_percent(regen_fraction, precision=0, style="prose")
     e_regen_str = fmt_energy(e_regen, unit=joule, precision=1)
     v_final_display_math = fmt_display_math(
-        rf"\FinalBusVoltage = \sqrt{{\NominalFullBusVoltage^2 + \frac{{2 \RegeneratedBrakingEnergy}}{{\DcBusBulkCapacitance}}}} \approx {fmt_voltage(v_final, unit=volt, precision=1)}"
+        rf"\FinalBusVoltage = \sqrt{{\NominalFullBusVoltage^2 + \frac{{2 \RegeneratedBrakingEnergy}}{{\DcBusBulkCapacitance}}}} \approx {fmt_voltage(v_final, unit=volt, precision=1)}",
+        upright_units=True,
     )
     e_cap_to_clamp_str = fmt_energy(e_cap_to_clamp, unit=joule, precision=1)
     t_stop_str = fmt_latency(t_stop, unit=millisecond, precision=0)
     v_clamp_str = fmt_voltage(v_clamp, unit=volt, precision=0)
     p_peak_display_math = fmt_display_math(
-        rf"\PeakRegeneratedPower \approx \frac{{2 \RegeneratedBrakingEnergy}}{{\StoppingDuration}} = {fmt_power(p_peak, unit=watt, precision=0)}"
+        rf"\PeakRegeneratedPower \approx \frac{{2 \RegeneratedBrakingEnergy}}{{\StoppingDuration}} = {fmt_power(p_peak, unit=watt, precision=0)}",
+        upright_units=True,
     )
     r_max_display_math = fmt_display_math(
-        rf"\BrakeChopperResistance \le \frac{{\ChopperClampVoltage^2}}{{\PeakRegeneratedPower}} \approx {fmt_resistance(r_max, unit=ohm, precision=2)}"
+        rf"\BrakeChopperResistance \le \frac{{\ChopperClampVoltage^2}}{{\PeakRegeneratedPower}} \approx {fmt_resistance(r_max, unit=ohm, precision=2)}",
+        upright_units=True,
     )
     r_max_str = fmt_resistance(r_max, unit=ohm, precision=2)
     r_candidate_str = fmt_resistance(r_candidate, unit=ohm, precision=1)
     p_candidate_str = fmt_power(p_candidate, unit=kilowatt, precision=0)
     p_peak_str = fmt_power(p_peak, unit=watt, precision=0)
     v_final_str = fmt_voltage(v_final, unit=volt, precision=1)
+    bus_class_str = fmt_int(v_bus_nom.to(volt).magnitude)
+    control_str = fmt(v_control.to(volt).magnitude, precision=0)
 ```
 
+Keeping the shared rail inside both voltage limits requires coordinating compute, motion, and protection hardware as one power budget. On the demand side, system design caps combined accelerator and inverter draw while the permission path arbitrates simultaneous multi-axis accelerations so that their $d\ConductorCurrent/d\TimeInstant$ transients do not compound into droop. On the return side, dynamic brake choppers divert regenerated kinetic energy before emergency stops overvoltage the inverters. Napkin math \ref{nbk-body-dc-bus-power-integrity} works both halves of that budget, the bus's sag and the stop's regenerative surge, on the mobile manipulator's `{python} DriveBusIntegrity.bus_class_str` V-class drive bus.
+
 ::: {#nbk-body-dc-bus-power-integrity .callout-notebook title="DC bus voltage sag and regenerative surge"}
-The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_bus_nom_str` nominal drive bus, with the voltage envelope of a commercial 48 V-class mobile robot's pack [@mir2025mir250]. The bus carries the wheel drives, the arm's joint drives, and a 48-to-24 V converter that supplies the application processor and control electronics. The converter shuts off when its input falls to `{python} DriveBusIntegrity.v_uvlo_str` [@meanwell2026ddr240].
+The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_bus_nom_str` nominal drive bus, with the voltage envelope of a commercial `{python} DriveBusIntegrity.bus_class_str` V-class mobile robot's pack [@mir2025mir250]. The bus carries the wheel drives, the arm's joint drives, and a `{python} DriveBusIntegrity.bus_class_str`-to-`{python} DriveBusIntegrity.control_str` V converter that supplies the application processor and control electronics. The converter shuts off when its input falls to `{python} DriveBusIntegrity.v_uvlo_str` [@meanwell2026ddr240].
 
 **Problem**: Under the coincident current step of an inference burst and the drive motors, and then a stop from the drive limit, does the bus remain within the operating limits of the converter and the motor inverters?
 
@@ -2317,14 +2499,14 @@ The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_
    - Bus characteristics: pack voltage from $\NominalFullBusVoltage =$ `{python} DriveBusIntegrity.v_full_str` at full charge to `{python} DriveBusIntegrity.v_battery_low_str` depleted, source resistance $\PowerRailResistance =$ `{python} DriveBusIntegrity.r_bus_str` (illustrative), bulk link capacitance $\DcBusBulkCapacitance =$ `{python} DriveBusIntegrity.c_bus_str`
    - Operating limits: converter lockout $\ConverterLockoutVoltage =$ `{python} DriveBusIntegrity.v_uvlo_str`, converter continuous input maximum `{python} DriveBusIntegrity.v_conv_max_str`, inverter switch rating $\SwitchBreakdownVoltage =$ `{python} DriveBusIntegrity.v_breakdown_str`
 2. **Sustained-load screen**:
-   - As an illustrative coincident load, the two drive motors and the arm's joint drives add `{python} DriveBusIntegrity.i_drive_str` while the application processor, drawing its `{python} DriveBusIntegrity.p_soc_str` thermal design power (TDP) through the converter at `{python} DriveBusIntegrity.eff_conv_pct_str` efficiency, adds `{python} DriveBusIntegrity.i_compute_str`. Their aggregate increase is $\FiniteChange \ConductorCurrent =$ `{python} DriveBusIntegrity.di_str`. Assume the stated pack voltage is the unloaded source voltage and this coincident demand is the total load in the screen.
+   - For an illustrative load split at nominal bus voltage, the `{python} BrakingLimits.wheel_count_word_str` drive motors and the arm's joint drives add `{python} DriveBusIntegrity.i_drive_str` while the application processor, drawing its `{python} DriveBusIntegrity.p_soc_str` thermal design power (TDP) through the converter at `{python} DriveBusIntegrity.eff_conv_pct_str` efficiency, adds `{python} DriveBusIntegrity.i_compute_str`. Their aggregate increase is $\FiniteChange \ConductorCurrent =$ `{python} DriveBusIntegrity.di_str`. Assume the stated pack voltage is the unloaded source voltage and this coincident demand is the total load in the screen.
    - After source current settles to the increased load, the additional resistive drop is:
      `{python} DriveBusIntegrity.dv_display_math`
    - The resulting sustained bus voltage at full charge and when depleted is:
      `{python} DriveBusIntegrity.v_sag_display_math`
    - Even from the depleted pack, the bus stays `{python} DriveBusIntegrity.margin_low_str` above the converter's lockout; it would take a `{python} DriveBusIntegrity.i_cross_str` step to spend the `{python} DriveBusIntegrity.headroom_low_str` between the depleted pack and the lockout. This screen does not establish the transient minimum, which inductance and capacitor depletion push lower.
 3. **Regenerative surge**:
-   - During a stop from the drive limit, the loaded machine's kinetic energy must be dissipated:
+   - During a stop from the drive limit, the brakes must remove the loaded machine's translational kinetic energy.
      `{python} DriveBusIntegrity.e_k_display_math`
    - A full pack is the worst case, because that is when the battery management system refuses charge. If it disconnects charge input and an illustrative `{python} DriveBusIntegrity.regen_pct_str` of kinetic energy returns to the bus ($\RegeneratedBrakingEnergy =$ `{python} DriveBusIntegrity.e_regen_str`), an unprotected, lossless capacitor-only energy balance (with $\InitialBusVoltage = \NominalFullBusVoltage$) would end at:
      `{python} DriveBusIntegrity.v_final_display_math`
@@ -2334,9 +2516,9 @@ The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_
    - The clamp $\ChopperClampVoltage =$ `{python} DriveBusIntegrity.v_clamp_str` sits above the full-charge voltage, so it never fires while charging, and within the converter's input range. To hold it there, the brake chopper must divert this peak power through an absorption resistor. A resistor across the bus at the clamp voltage dissipates $\ChopperClampVoltage^2/\BrakeChopperResistance$, which must be at least the peak power:
      `{python} DriveBusIntegrity.r_max_display_math`
 
-**Result**: The sustained-load screen leaves the bus at `{python} DriveBusIntegrity.v_sustained_str` from a full pack and `{python} DriveBusIntegrity.v_sag_low_str` from a depleted one, `{python} DriveBusIntegrity.margin_low_str` above the converter lockout. Unbuffered regenerative braking would drive the bus past the converter's input maximum and the `{python} DriveBusIntegrity.v_breakdown_str` switch rating, which calls for a dynamic brake chopper whose resistor is no larger than `{python} DriveBusIntegrity.r_max_str` and absorbs an `{python} DriveBusIntegrity.p_peak_str` peak (satisfied by an illustrative `{python} DriveBusIntegrity.r_candidate_str`, `{python} DriveBusIntegrity.p_candidate_str` component).
+**Result**: The sustained-load screen leaves the bus at `{python} DriveBusIntegrity.v_sustained_str` from a full pack and `{python} DriveBusIntegrity.v_sag_low_str` from a depleted one, `{python} DriveBusIntegrity.margin_low_str` above the converter lockout. Unbuffered regenerative braking would drive the bus past the converter's input maximum and the `{python} DriveBusIntegrity.v_breakdown_str` switch rating, which calls for a dynamic brake chopper to divert a peak of `{python} DriveBusIntegrity.p_peak_str`. The maximum resistance is approximately `{python} DriveBusIntegrity.r_max_str`. The illustrative `{python} DriveBusIntegrity.r_candidate_str`, `{python} DriveBusIntegrity.p_candidate_str` resistor meets both the resistance and pulse power requirements.
 
-**Systems insight**: Mechanical motion and electrical power are bidirectionally coupled. Acceleration requires a supply that sustains the coincident current demand; deceleration requires an adequate absorption or dissipation path. On this 48 V bus the depleted pack still sits `{python} DriveBusIntegrity.headroom_low_str` above the converter lockout, more than twice this step's resistive drop, so the sustained screen passes. The transient minimum, pulse energy, repetition, cooling, and component tolerances still require qualification.
+**Systems insight**: Mechanical motion and electrical power are bidirectionally coupled. Acceleration requires a supply that sustains the coincident current demand; deceleration requires an adequate absorption or dissipation path. On this `{python} DriveBusIntegrity.bus_class_str` V-class bus the depleted pack still sits `{python} DriveBusIntegrity.headroom_low_str` above the converter lockout, more than twice this step's resistive drop, so the sustained screen passes. The transient minimum, pulse energy, repetition, cooling, and component tolerances still require qualification.
 :::
 
 ::: {.column-margin}
@@ -2345,7 +2527,7 @@ The mobile manipulator's lithium-ion pack feeds a `{python} DriveBusIntegrity.v_
 *The bus must stay between the `{python} DriveBusIntegrity.v_uvlo_str` lockout and the clamp; an unclamped stop reaches `{python} DriveBusIntegrity.v_final_str`.*
 :::
 
-On the running machine's 48 V bus, the sustained coincident load stays above the converter lockout while an unclamped stop would destroy the inverter switches without a brake chopper, completing the analytical form of all five physical budgets (checkpoint \ref{chk-body-bus-droop-regen}).
+On the running machine's `{python} DriveBusIntegrity.bus_class_str` V-class bus, the sustained coincident load stays above the converter lockout while the modeled unclamped stop would exceed the inverter switches' voltage rating, completing the analytical form of all five physical budgets (checkpoint \ref{chk-body-bus-droop-regen}).
 
 ::: {#chk-body-bus-droop-regen .callout-checkpoint title="Freshness, stopping, heat, and supply"}
 
@@ -2515,16 +2697,16 @@ To capture those changing conditions explicitly, the stopping and power calculat
 ↪ The handoff record that carries each limit record to the permission path is developed in @sec-nervous-handoffs-matrix.
 :::
 
-Two of the elements are easily conflated. Uncertainty describes what is not known about the measurement (observation noise, instrument tolerance, sensor bandwidth, and calibration drift). Margin is the physical clearance the machine defends against what is not known. The provenance element then says how far the value itself can be trusted, by naming its evidence category. Every number that governs a machine falls in one of five categories: a direct measurement, a value derived from measurements through a stated model, a datasheet rating, an illustrative example, or a budget the designer chose. Only the first two can support a safety margin or a timeout. A value computed from datasheet inputs, such as the drive torque ceiling below, keeps the datasheet's weaker standing until measurements replace its inputs. A chosen budget, such as the protective clearance $\ProtectiveClearanceMargin$, binds only once it is checked against the measured number it must fit.
+Two of the elements are easily conflated. Uncertainty describes what is not known about the measurement (observation noise, instrument tolerance, sensor bandwidth, and calibration drift). Margin is the physical clearance the machine defends against what is not known. The provenance element then says how far the value itself can be trusted, by naming its evidence category. Every number that governs a machine falls in one of five categories: a direct measurement, a value derived from measurements through a stated model, a datasheet rating, an illustrative example, or a budget the designer chose. Only the first two can support a safety margin or a timeout. A value computed from datasheet inputs, such as the drive torque ceiling below, keeps the datasheet's weaker standing until measurements replace its inputs. A chosen budget, such as the protective clearance $\ProtectiveClearanceMargin$, governs only once it is checked against the measured number it must fit.
 
-| Element         | What the record states                                                                                                                               | Credible deceleration $\CredibleBrakingDeceleration$                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Drive torque ceiling                                                                                                                                                                                                     | Drive-bus converter lockout                                                                                                                                            |
-|:----------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Value**       | The value or empirical distribution, with its sample count and the tail percentiles it reports                                                       | `{python} LimitRecords.a_brake_str`, taken as the credible low tail of loaded stops; no samples yet                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | At least `{python} BrakingLimits.a_torque_str` from `{python} BrakingLimits.tau_wheel_str` per wheel; computed from datasheet values, no samples yet                                                                     | `{python} LimitRecords.v_uvlo_str` at the 48-to-24 V converter input; no samples on the assembled bus                                                                  |
-| **Conditions**  | The context listed earlier under which it was established, plus the surface for any limit that depends on traction                                   | Loaded to at most `{python} LimitRecords.m_loaded_str`; $\CoulombFrictionCoefficient\,\DrivenWheelLoadFraction \ge \CredibleBrakingDeceleration/\Gravity \approx$ `{python} LimitRecords.mu_min_str`, giving a minimum friction coefficient of about `{python} BrakingLimits.mu_min_rated_str` at the hub motors' rated load share. The inspected floor ($\CoulombFrictionCoefficient =$ `{python} BrakingLimits.mu_insp_str`) falls short; tip-over geometry not yet measured; usable powered braking at the qualified drive torque ceiling (`{python} BrakingLimits.i_max_str` current limit) and energy absorption; tires at commissioning wear | Drive current limit at `{python} BrakingLimits.i_max_str`; both driven wheels in traction; rotating mass within the `{python} BrakingLimits.m_rot_wheel_str` per-wheel bound; windings and bus within their rated ranges | Sustained coincident load on the 48 V bus; the permission path isolated on its held-up rail; drive power and physical stopping behavior require separate qualification |
-| **Uncertainty** | The measurement uncertainty of each instrument, with its observation point and bandwidth                                                             | Not established                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Datasheet tolerances only; the torque constant's tolerance is not published                                                                                                                                              | Not established                                                                                                                                                        |
-| **Margin**      | The engineering margin separating the operating target from the breakdown threshold                                                                  | No justified deceleration margin yet; the chosen `{python} LimitRecords.delta_margin_str` protective clearance must be checked against the eventual uncertainty bound                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | At least `{python} BrakingLimits.torque_margin_pct_sym_str` above $\CredibleBrakingDeceleration$; none if the current limit falls to the rated `{python} BrakingLimits.i_rated_str`                                      | `{python} LimitRecords.margin_low_str` from a depleted pack under sustained coincident load; transient minimum not established                                         |
-| **Detector**    | The runtime check that catches an excursion while the machine runs, such as a phase-current sensor, an optical interrupter, or a supply-rail monitor | Deceleration monitor comparing commanded with measured deceleration from the wheel encoders and the `{python} LimitRecords.imu_name_str` inertial unit, on every stop                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Drive saturation flag and measured phase current against the configured limit, read on every stop                                                                                                                        | Bus-voltage monitor flags undervoltage; the permission path selects a response whose power and mechanical premises still hold                                          |
-| **Provenance**  | The evidence category and the instrument or model that produced the value                                                                            | Illustrative, from the base's class profile; to be replaced by loaded stopping trials                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Datasheet standing: computed from the hub motor's datasheet values; to be replaced by wheel-torque measurements at the current limit on a loaded braking trial                                                           | Converter datasheet; source resistance illustrative; to be replaced by a bus characterization under coincident load                                                    |
+| Element         | What the record states                                                                                                                               | Credible deceleration $\CredibleBrakingDeceleration$                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Drive torque ceiling                                                                                                                                                                                                     | Drive-bus converter lockout                                                                                                                                                                                          |
+|:----------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Value**       | The value or empirical distribution, with its sample count and the tail percentiles it reports                                                       | `{python} LimitRecords.a_brake_str`, taken as the credible low tail of loaded stops; no samples yet                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | At least `{python} BrakingLimits.a_torque_str` from `{python} BrakingLimits.tau_wheel_str` per wheel; computed from datasheet values, no samples yet                                                                     | `{python} LimitRecords.v_uvlo_str` at the `{python} DriveBusIntegrity.bus_class_str`-to-`{python} DriveBusIntegrity.control_str` V converter input; no samples on the assembled bus                                  |
+| **Conditions**  | The context listed earlier under which it was established, plus the surface for any limit that depends on traction                                   | Loaded to at most `{python} LimitRecords.m_loaded_str`; $\CoulombFrictionCoefficient\,\DrivenWheelLoadFraction \ge \CredibleBrakingDeceleration/\Gravity \approx$ `{python} LimitRecords.mu_min_str`, giving a minimum friction coefficient of about `{python} BrakingLimits.mu_min_rated_str` at the hub motors' rated load share. The inspected floor ($\CoulombFrictionCoefficient =$ `{python} BrakingLimits.mu_insp_str`) falls short; tip-over geometry not yet measured; usable powered braking at the qualified drive torque ceiling (`{python} BrakingLimits.i_max_str` current limit) and energy absorption; tires at commissioning wear | Drive current limit at `{python} BrakingLimits.i_max_str`; both driven wheels in traction; rotating mass within the `{python} BrakingLimits.m_rot_wheel_str` per-wheel bound; windings and bus within their rated ranges | Sustained coincident load on the `{python} DriveBusIntegrity.bus_class_str` V-class bus; the permission path isolated on its held-up rail; drive power and physical stopping behavior require separate qualification |
+| **Uncertainty** | The measurement uncertainty of each instrument, with its observation point and bandwidth                                                             | Not established                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Datasheet tolerances only; the torque constant's tolerance is not published                                                                                                                                              | Not established                                                                                                                                                                                                      |
+| **Margin**      | The engineering margin separating the operating target from the breakdown threshold                                                                  | No justified deceleration margin yet; the chosen `{python} LimitRecords.delta_margin_str` protective clearance must be checked against the eventual uncertainty bound                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | About `{python} BrakingLimits.torque_margin_pct_sym_str` above $\CredibleBrakingDeceleration$; none if the current limit falls to the rated `{python} BrakingLimits.i_rated_str`                                         | `{python} LimitRecords.margin_low_str` from a depleted pack under sustained coincident load; transient minimum not established                                                                                       |
+| **Detector**    | The runtime check that catches an excursion while the machine runs, such as a phase-current sensor, an optical interrupter, or a supply-rail monitor | Deceleration monitor comparing commanded with measured deceleration from the wheel encoders and the `{python} LimitRecords.imu_name_str` inertial unit, on every stop                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Drive saturation flag and measured phase current against the configured limit, read on every stop                                                                                                                        | Bus-voltage monitor flags undervoltage; the permission path selects a response whose power and mechanical premises still hold                                                                                        |
+| **Provenance**  | The evidence category and the instrument or model that produced the value                                                                            | Illustrative, from the base's class profile; to be replaced by loaded stopping trials                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Datasheet standing: computed from the hub motor's datasheet values; to be replaced by wheel-torque measurements at the current limit on a loaded braking trial                                                           | Converter datasheet; source resistance illustrative; to be replaced by a bus characterization under coincident load                                                                                                  |
 
 : **The limit record on the mobile manipulator**: The six elements of a limit record, filled in for the credible deceleration that sets the stopping distance, for the drive torque ceiling that must support it, and for the converter lockout that bounds the shared drive bus. None of the three yet has samples or an established uncertainty, and the provenance element names the measurement that would replace each. {#tbl-02-limit-record tbl-colwidths="[10,18,26,23,23]"}
 
@@ -2557,19 +2739,19 @@ A limit governs a decision only together with the conditions, evidence, and dete
 
 Populating three limit records and carrying the remaining freshness and arm-joint thermal slots forward establishes what each subsystem delivers under stated test conditions, one mechanism at a time. Yet a live robot never spends one record's margin in isolation. Heating, bus droop, and perception latency interact across subsystems, so the limiting constraint shifts with both the machine's physical class and the maneuver underway.
 
-## Which Physical Budget Binds First {#sec-body-archetype-matrix}
+## Which Physical Budget Runs Out First {#sec-body-archetype-matrix}
 
 A single command from an action-chunking policy to accelerate a loaded mobile manipulator draws concurrently against all five physical budgets, which is why the simultaneous admission invariant of @sec-body-five-budgets admits it only when every margin is non-negative at once. The command executes against a camera frame that has already aged during neural inference, so that age enters the pre-brake delay. At the same time, the acceleration injects kinetic energy into the chassis, which friction brakes or regenerative drives must eventually dissipate. Generating that motion forces the arm's geared joints to accelerate reflected rotor inertia, while the base's direct-drive hubs add their rotating inertia to the stopping load. The phase currents that produce those torques dump resistive Joule heat into stator windings, which shed thermal energy only over minutes. The same currents pull transient current from the shared DC rail that powers the onboard compute host. Each of the five budgets pairs a governing physical law against the software assumption it invalidates, exposing a characteristic vulnerability by machine class and demanding a hardware-enforced runtime invariant (@tbl-02-cross-archetype-matrix).
 
-### Which budget binds in each machine class {#sec-body-binding-constraints}
+### Which budget dominates in each machine class {#sec-body-binding-constraints}
 
-A mobile manipulator integrates two of the machine classes from @sec-boundary-three-classes onto a single chassis: a Class 1 wheeled base governed primarily by chassis momentum and stopping distance, and a Class 2 articulated arm constrained by reflected rotor inertia, contact compliance, and static holding heat. While the classes identify the primary vulnerabilities, the instantaneous maneuver determines which budget binds first. For instance, holding a heavy payload in a cantilevered pose can drive joint windings toward their thermal dissipation limit over tens of seconds. Conversely, a sudden multi-axis acceleration burst coupled with full neural network execution can deplete electrical bus margins within milliseconds. The coupled calculations below compare the evidence behind the running machine's limits and identify a stopping qualification priority. They do not establish an ordering of all five physical margins for an unspecified maneuver.
+A mobile manipulator integrates two of the machine classes from @sec-boundary-three-classes onto a single chassis: a Class 1 wheeled base governed primarily by chassis momentum and stopping distance, and a Class 2 articulated arm constrained by reflected rotor inertia, contact compliance, and static holding heat. While the classes identify the primary vulnerabilities, the instantaneous maneuver determines which budget runs out first. For instance, holding a heavy payload in a cantilevered pose can drive joint windings toward their thermal dissipation limit over tens of seconds. Conversely, a sudden multi-axis acceleration burst coupled with full neural network execution can deplete electrical bus margins within milliseconds. The coupled calculations below compare the evidence behind the running machine's limits and identify a stopping qualification priority. They do not establish an ordering of all five physical margins for an unspecified maneuver.
 
 | Physical Budget / Factor            | Governing First Principle & Scaling Law                                                                                                                                                                                                                                                                                                                                                             | Software Illusion vs. Hardware Ground Truth                                                                                                                                                                                                                                      | Characteristic Vulnerability by Class                                                                                    | Systems Architect Takeaway & Runtime Invariant                                                                                                                          |
 |:------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **1. Measurement Freshness & Age**  | $\TelemetryFreshnessBound \le \frac{\PositionErrorCeiling}{\SpeedBound}$; $\QuantizationStep \EncoderAngle = \frac{2\pi}{2^{\EncoderBitCount}}$; end-to-end age measured from exposure                                                                                                                                                                                                              | *Illusion:* High inference rate ($50\text{ Hz}$) guarantees real-time control. *Truth:* Age begins at exposure; encoder differentiation amplifies quantization noise; vibration harmonics alias into IMU attitude drift.                                                         | **Class 1 & 2:** Erodes clearance margins and destabilizes high-gain contact loops.                                      | Tag frames with hardware timestamps; enforce $\ObservationAge \le$ the budgeted age at motor registers; drop stale commands.                                            |
 | **2. Momentum & Stopping Distance** | $\StoppingDistance = \SpeedAtDetection\,\PrebrakeDelay + \frac{\SpeedAtDetection^2}{2 \CredibleBrakingDeceleration} + \LocalizationBound + \ProtectiveClearanceMargin \le \ClearDistance$; $\EffectiveImpactMass = \Mass + \sum_i \frac{{\GearReductionRatio}_i^2 {\RotorInertia}_i}{\WheelRadius^2}$                                                                                               | *Illusion:* Deceleration can be commanded instantaneously. *Truth:* Braking distance scales quadratically ($\SpeedAtDetection^2$); retarding torque must decelerate reflected rotor inertia; the stopping system must absorb or dissipate energy.                                | **Class 1 (Mobility):** Primary constraint. Doubling speed quadruples the braking term.                                  | Solve clearance quadratic $\SpeedBound(\ClearDistance, \PrebrakeDelay)$ on the safety microcontroller at the rate the stopping budget sets; clamp policy velocity.      |
-| **3. Actuator & Reflected Inertia** | $\ReflectedRotorInertia = \GearReductionRatio^2 \RotorInertia$; $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$; $\ElectricalTimeConstant = \frac{\PhaseInductance}{\PhaseResistance}$; $\frac{\DerivativeOperator\MotorTorque}{d\TimeInstant} \le \frac{\MotorTorqueConstant(\DcBusVoltage - \BackEmfVoltage)}{\PhaseInductance}$                                                    | *Illusion:* Motor torque tracks policy tensors instantaneously. *Truth:* Current rise limits response; gearboxes square rotor inertia ($\GearReductionRatio^2$); high ratios increase resistance to rapid contact motion.                                                        | **Class 2 (Manipulation):** Contact stiffness and reflected inertia constrain interaction.                               | Limit acceleration and torque slew; measure load-side response; select gearing and compliance for the qualified contact envelope.                                       |
+| **3. Actuator & Reflected Inertia** | $\ReflectedRotorInertia = \GearReductionRatio^2 \RotorInertia$; $\MotorTorque = \MotorTorqueConstant \TorqueProducingCurrent$; $\ElectricalTimeConstant = \frac{\PhaseInductance}{\PhaseResistance}$; $\frac{\DerivativeOperator\MotorTorque}{d\TimeInstant} \le \frac{\MotorTorqueConstant(\DcBusVoltage - \BackEmfVoltage)}{\PhaseInductance}$                                                    | *Illusion:* Motor torque tracks policy tensors instantaneously. *Truth:* Current rise limits response; gearboxes multiply rotor inertia by the square of the gear ratio ($\GearReductionRatio^2$); high ratios increase resistance to rapid contact motion.                      | **Class 2 (Manipulation):** Contact stiffness and reflected inertia constrain interaction.                               | Limit acceleration and torque slew; measure load-side response; select gearing and compliance for the qualified contact envelope.                                       |
 | **4. Thermal Limits & Duty Cycle**  | $\StatorThermalCapacitance \frac{d\WindingTemperature}{d\TimeInstant} = \frac{\MotorTorque^2}{\MotorTorqueConstant^2} \ElectricalResistance(\WindingTemperature) - \frac{\JouleanTemperatureRise}{\ThermalResistance}$; $\ContinuousTorque = \MotorTorqueConstant \sqrt{\frac{\WindingTemperatureLimit - \AmbientTemperature}{\ElectricalResistance(\WindingTemperatureLimit) \ThermalResistance}}$ | *Illusion:* Motors deliver catalog peak torque continuously. *Truth:* Torque is current, current is heat ($\WindingLossPower \propto \MotorTorque^2$); continuous torque is limited by heat rejection at the characterized winding-temperature limit $\WindingTemperatureLimit$. | **Class 3 (Thermal) & Class 2:** Holding above the qualified continuous torque can overheat the windings.                | Run discrete $\WindingCurrent^2 \TimeInstant$ thermal observers on the safety microcontroller; dynamically derate speed and torque when hotspot models approach limits. |
 | **5. Electrical Power Integrity**   | $\SourceVoltage-\DcBusVoltage=\PowerRailResistance{}\SourceCurrent+\PowerRailInductance\frac{d\SourceCurrent}{d\TimeInstant}$; $\DcBusBulkCapacitance\frac{d\DcBusVoltage}{d\TimeInstant}=\SourceCurrent-\LoadCurrent$; $\FinalBusVoltage = \sqrt{\InitialBusVoltage^2 + \frac{2 \RegeneratedBrakingEnergy}{\DcBusBulkCapacitance}}$                                                                | *Illusion:* Power rails act as infinite, ideal voltage sources. *Truth:* Bus impedance collapses rail voltage under combined compute+motor bursts; braking surges overvoltage.                                                                                                   | **Class 1 & 3:** Peak multi-axis acceleration trips microcontroller brownout resets; regen surges destroy inverter FETs. | Enforce coordinated compute-actuation power budgets and $d\SourceCurrent/d\TimeInstant$ limits; install dynamic brake choppers; characterize unpowered fallbacks.       |
 
@@ -2632,16 +2814,16 @@ class ThrottledPerception:
 
 When an autonomous agent commands an aggressive multi-axis acceleration, the physical margins do not degrade in isolation. They deplete together. Drive inverters draw substantial current to overcome both chassis inertia and reflected rotor inertia. This transient current surge causes the shared DC bus voltage to sag, even as resistive losses ($\WindingLossPower = \TorqueProducingCurrent^2 \EffectiveLossResistance$) steadily deposit thermal energy into motor windings. Because motor phase currents are pulse-width modulated by inverters and do not map directly to battery draw, systems architects must evaluate input current at the primary DC bus. This coincident load step establishes the true operating baseline across all subsystems.
 
-On the 48 V drive bus, the sustained electrical screen passes under its stated assumptions. As shown in the coincident power step of napkin math \ref{nbk-body-dc-bus-power-integrity}, a depleted battery pack at `{python} DriveBusIntegrity.v_battery_low_str` sags to `{python} DriveBusIntegrity.v_sag_low_str` under the coincident load step. Even under that sustained step, the rail keeps a `{python} DriveBusIntegrity.margin_low_str` buffer above the `{python} DriveBusIntegrity.v_uvlo_str` undervoltage lockout (UVLO) threshold of the 48-to-24 V converter, although the sustained screen does not establish the transient minimum.
+On the `{python} DriveBusIntegrity.bus_class_str` V-class drive bus, the sustained electrical screen passes under its stated assumptions. As shown in the coincident power step of napkin math \ref{nbk-body-dc-bus-power-integrity}, a depleted battery pack at `{python} DriveBusIntegrity.v_battery_low_str` sags to `{python} DriveBusIntegrity.v_sag_low_str` under the coincident load step. Even under that sustained step, the rail keeps a `{python} DriveBusIntegrity.margin_low_str` buffer above the `{python} DriveBusIntegrity.v_uvlo_str` undervoltage lockout (UVLO) threshold of the `{python} DriveBusIntegrity.bus_class_str`-to-`{python} DriveBusIntegrity.control_str` V converter, although the sustained screen does not establish the transient minimum.
 
-The stopping dynamics expose a concrete qualification priority. At the `{python} BodyStoppingBudget.v_str` travel limit, the body's own stopping terms leave `{python} BodyStoppingBudget.remaining_str` of clearance for perception latency, communication jitter, and tracking variance, yet the entire stopping budget inherits the credible-deceleration premise. Under emergency braking, the drive motors clear that required deceleration by only `{python} BrakingLimits.torque_margin_pct_str`, and only with phase current at the motor's catalog peak, while the chassis tip-over boundary has not been measured at all. Qualifying that deceleration premise therefore comes before relying on the stop. By comparison, the arm's optimistic stand-in thermal model gives a heat-soaked joint a threefold current burst of `{python} ThermalBurst.t_hot_str` before its winding reaches the insulation rating, though both the installed arm thermal response and the transient rail minimum remain unresolved as well. Ranking all five budgets requires a specified maneuver and duration, with comparably qualified limits for each.
+The stopping dynamics expose a concrete qualification priority. At the `{python} BodyStoppingBudget.v_str` travel limit, the body's own stopping terms leave `{python} BodyStoppingBudget.remaining_str` of clearance for perception latency, communication jitter, and tracking variance, yet the entire stopping budget inherits the credible-deceleration premise. Under emergency braking, the drive motors clear that required deceleration by only `{python} BrakingLimits.torque_margin_pct_str`, and only with phase current at the motor's catalog peak, while the chassis tip-over boundary has not been measured at all. Qualifying that deceleration premise therefore comes before relying on the stop. By comparison, the arm's optimistic stand-in thermal model gives a heat-soaked joint a `{python} ThermalBurst.burst_word_str`fold current burst of `{python} ThermalBurst.t_hot_str` before its winding reaches the insulation rating, though both the installed arm thermal response and the transient rail minimum remain unresolved as well. Ranking all five budgets requires a specified maneuver and duration, with comparably qualified limits for each.
 
 Cross-budget coupling also reaches into the onboard compute silicon, where modern SoC architectures deploy dynamic voltage and frequency scaling\index{Dynamic voltage and frequency scaling} (DVFS) algorithms to regulate die temperature and energy consumption. While DVFS protects silicon from thermal degradation, its timing penalties propagate directly into physical workspace clearance:
 $$\begin{aligned}
 &\text{SoC thermal dissipation} \longrightarrow \text{DVFS clock throttling} \longrightarrow \text{vision latency stretch} \\
 &\quad {}\longrightarrow \text{observation age inflation} \longrightarrow \text{pre-brake travel expansion} \longrightarrow \text{clearance margin erosion}
 \end{aligned}$$
-When sustained motor currents and high-throughput perception pipelines elevate temperatures across the shared enclosure, the host kernel throttles the clock frequencies of onboard CPU and GPU accelerators. On the running machine, this thermal intervention stretches the navigation backbone that the stopping budget charges, not the grasp path of @tbl-02-latency-breakdown, from `{python} ThrottledPerception.t_nominal_str` to `{python} ThrottledPerception.t_throttled_str`. This delay adds `{python} ThrottledPerception.dt_str` directly to the capture-to-dispatch observation age entering the pre-brake delay $\PrebrakeDelay$. When traveling at the maximum base velocity of `{python} ThrottledPerception.v_str`, this algorithmic latency injects `{python} ThrottledPerception.d_extra_str` of unmonitored chassis travel before emergency brakes can even begin mechanical engagement. In this manner, a standard operating-system power policy designed for digital silicon silently shrinks the robot's stopping margin.
+When sustained motor currents and high-throughput perception pipelines elevate temperatures across the shared enclosure, the host kernel throttles the clock frequencies of onboard CPU and GPU accelerators. For the running machine, the model assumes compute-bound execution, so throttling increases the inference time of the navigation backbone that the stopping budget charges, not the grasp path of @tbl-02-latency-breakdown, from `{python} ThrottledPerception.t_nominal_str` to `{python} ThrottledPerception.t_throttled_str`. This delay adds `{python} ThrottledPerception.dt_str` directly to the capture-to-dispatch observation age entering the pre-brake delay $\PrebrakeDelay$. When traveling at the maximum base velocity of `{python} ThrottledPerception.v_str`, this algorithmic latency injects `{python} ThrottledPerception.d_extra_str` of unmonitored chassis travel before emergency brakes can even begin mechanical engagement. In this manner, a standard operating-system power policy designed for digital silicon silently shrinks the robot's stopping margin.
 
 ::: {.column-margin .margin-pointer}
 ↪ Thermal clock throttling on the shared die, and the placement decisions that bound its effect on the safety path, are developed in @sec-placement-thermal-timing-coupling.
@@ -2657,11 +2839,46 @@ Even when the isolated rail, detectors, and controller stay intact, holding up p
 
 Physical limits rarely respect subsystem boundaries. In embodied machine learning systems, an architecture whose individual component budgets balance cleanly on paper can fail catastrophically when thermal rise, bus latency, power supply sag, and mechanical dynamics interact under compound operational load.
 
+```{python}
+#| echo: false
+#| label: body-inference-gain-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ VISION BACKBONE SPEEDUP
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-body-fallacies-pitfalls, inference latency fallacy.
+# │ Goal:    Compare relative speedup with absolute time saved.
+# │ Show:    Original and compressed latency, speedup and savings.
+# │ How:     Divide and subtract the two illustrative latencies.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_word
+
+class InferenceGain:
+    """Latency saved by compressing the vision backbone."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    before_ms = 30  # scenario assumption: original backbone latency in ms
+    after_ms = 10  # scenario assumption: compressed backbone latency in ms
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    speedup = before_ms / after_ms
+    saved_ms = before_ms - after_ms
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(before_ms == 30 and after_ms == 10, "Prose: inference drops from 30 to 10 ms")
+    check(speedup == 3 and saved_ms == 20, "Prose: threefold speedup saves 20 ms")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    before_math = fmt_math(rf"{fmt_int(before_ms)}\text{{ ms}}")
+    after_math = fmt_math(rf"{fmt_int(after_ms)}\text{{ ms}}")
+    saved_math = fmt_math(rf"{fmt_int(saved_ms)}\text{{ ms}}")
+    speedup_word_str = fmt_word(speedup)
+```
+
 ::: {.fallacy-pitfall}
 
 **Fallacy**: *Model inference time defines the measurement freshness latency.*
 
-Consider an engineering team that compresses its vision backbone, cutting neural network inference time from $30\text{ ms}$ to $10\text{ ms}$. While this optimization provides a threefold compute speedup, the physical robot still executes actions based on visual state that traversed camera exposure, sensor readout, DMA transfers, and kernel queuing delays. Once the model outputs an action, that command must traverse a real-time network fieldbus before motor drive inverters can slew coil currents and produce physical force. A $45\text{ ms}$ scheduling or transport jitter spike elsewhere along this pipeline eclipses the $20\text{ ms}$ compute gain, consuming safety margins before the robot can react. Real-time control requires measuring and bounding the worst-case tail of the entire capture-to-onset pipeline across synchronized hardware clocks rather than certifying loop safety from neural network inference benchmarks alone.
+Consider an engineering team that compresses its vision backbone, cutting neural network inference time from `{python} InferenceGain.before_math` to `{python} InferenceGain.after_math`. While this optimization provides a `{python} InferenceGain.speedup_word_str`fold compute speedup, the physical robot still executes actions based on visual state that traversed camera exposure, sensor readout, DMA transfers, and kernel queuing delays. Once the model outputs an action, that command must traverse a real-time network fieldbus before motor drive inverters can slew coil currents and produce physical force. A $45\text{ ms}$ scheduling or transport jitter spike elsewhere along this pipeline eclipses the `{python} InferenceGain.saved_math` compute gain, consuming safety margins before the robot can react. Real-time control requires measuring and bounding the worst-case tail of the entire capture-to-onset pipeline across synchronized hardware clocks rather than certifying loop safety from neural network inference benchmarks alone.
 
 :::
 
@@ -2685,6 +2902,7 @@ Consider an engineering team that compresses its vision backbone, cutting neural
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
+from mlsysim.fmt import fmt_math, fmt_int
 from mlsysim.fmt import fmt_temperature, fmt_percent, check
 
 class CatalogDerating:
@@ -2704,6 +2922,7 @@ class CatalogDerating:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(ambient_share - 0.9325) < 1e-4, f"Unexpected ambient-only share: {ambient_share}")
     check(abs(both_share - 0.6594) < 1e-4, f"Unexpected combined share: {both_share}")
+    check(t_amb_catalog.to(degC).magnitude == 25, "Prose: catalog ambient is 25 degrees Celsius")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     t_max_str = fmt_temperature(t_max, unit=degC, precision=0)
@@ -2711,13 +2930,14 @@ class CatalogDerating:
     t_amb_installed_str = fmt_temperature(t_amb_installed, unit=degC, precision=0)
     ambient_loss_pct_str = fmt_percent(1 - ambient_share, precision=1, style="prose")
     both_loss_pct_str = fmt_percent(1 - both_share, precision=1, style="prose")
+    catalog_math = fmt_math(rf"{fmt_int(t_amb_catalog.to(degC).magnitude)}\text{{ }}^\circ\text{{C}}")
 ```
 
 ::: {.fallacy-pitfall}
 
 **Pitfall**: *Treating isolated component datasheets as operational system guarantees.*
 
-Hardware component datasheets report performance envelopes measured under idealized bench conditions. When a motion planner adopts a motor vendor's continuous torque rating or an IMU vendor's nominal noise floor as operational bounds, it ignores the harsh realities of system packaging. A motor catalog rating reflects vendor test benches (@sec-body-thermal-duty-cycles), typically an open motor bolted to an enormous aluminum heatsink in still air at $25\text{ }^\circ\text{C}$, not a sealed robotic joint housing tucked inside an unventilated composite limb on a chassis dissipating heat from a `{python} DriveBusIntegrity.p_soc_str` application processor.
+Hardware component datasheets report performance envelopes measured under idealized bench conditions. When a motion planner adopts a motor vendor's continuous torque rating or an IMU vendor's nominal noise floor as operational bounds, it ignores the harsh realities of system packaging. A motor catalog rating reflects vendor test benches (@sec-body-thermal-duty-cycles), typically an open motor bolted to an enormous aluminum heatsink in still air at `{python} CatalogDerating.catalog_math`, not a sealed robotic joint housing tucked inside an unventilated composite limb on a chassis dissipating heat from a `{python} DriveBusIntegrity.p_soc_str` application processor.
 
 In physical deployment, an actuator's continuous torque is strictly constrained by steady-state heat dissipation up to the winding's engineering ceiling $\EngineeringTemperatureCeiling$, so the installed rating is @eq-body-continuous-torque evaluated at the ceiling rather than the insulation rating:
 $$\ContinuousTorque = \MotorTorqueConstant \sqrt{\frac{\EngineeringTemperatureCeiling - \AmbientTemperature}{\ElectricalResistance(\EngineeringTemperatureCeiling) \ThermalResistance}}$$
@@ -2731,7 +2951,7 @@ Sensors suffer the same systemic degradation: inertial measurement units and opt
 
 **Fallacy**: *Software step commands deliver instantaneous physical torque.*
 
-Reinforcement learning policies trained in simulation routinely issue piecewise-constant torque or position setpoints at $50\text{ Hz}$, implicitly assuming the physical actuator behaves as an ideal, memoryless force source. In physical reality, an electric drive is an electromechanical dynamic system governed by electromagnetic and inertial limits. Developing torque requires inner Field-Oriented Control (FOC) loops whose current rise rate is strictly bounded by stator winding electrical time constants ($\ElectricalTimeConstant = \PhaseInductance/\PhaseResistance$) and DC bus voltage headroom ($\frac{\DerivativeOperator\MotorTorque}{d\TimeInstant} \le \frac{\MotorTorqueConstant(\DcBusVoltage - \BackEmfVoltage)}{\PhaseInductance}$). Mechanically, a high-ratio gearhead amplifies rotor inertia quadratically ($\ReflectedRotorInertia = \GearReductionRatio^2 \RotorInertia$), imposing a steep low-pass filter on achievable link acceleration.
+Reinforcement learning policies trained in simulation routinely issue piecewise-constant torque or position setpoints at $50\text{ Hz}$, implicitly assuming the physical actuator behaves as an ideal, memoryless force source. In physical reality, an electric drive is an electromechanical dynamic system governed by electromagnetic and inertial limits. Developing torque requires inner Field-Oriented Control (FOC) loops whose current rise rate is strictly bounded by stator winding electrical time constants ($\ElectricalTimeConstant = \PhaseInductance/\PhaseResistance$) and applied quadrature voltage headroom bounded by the DC bus ($\frac{\DerivativeOperator\MotorTorque}{d\TimeInstant} \le \frac{\MotorTorqueConstant(\QuadratureAxisVoltage - \BackEmfVoltage)}{\PhaseInductance}$). Mechanically, a high-ratio gearhead amplifies rotor inertia quadratically ($\ReflectedRotorInertia = \GearReductionRatio^2 \RotorInertia$), imposing a steep low-pass filter on achievable link acceleration.
 
 When a discrete tensor update demands an abrupt torque step, substantial electromagnetic effort is diverted into accelerating the spinning rotor rather than moving the external link. Transmission compliance and joint elasticity convert these high-frequency torque transients into structural vibration and limit-cycle oscillations. Simultaneously, repeated high-current corrections waste energy as resistive heat dissipation ($\WindingLossPower = \frac{\MotorTorque^2}{\MotorTorqueConstant^2} \EffectiveLossResistance$), rapidly burning through the actuator's thermal margin. Systems architects must filter and shape setpoints using measured actuator response—modeling electrical current rise and reflected inertia explicitly and qualifying the transmission and controller for the intended contact task—rather than assuming numerical smoothness in software guarantees smooth physical execution.
 

@@ -235,6 +235,7 @@ class CarbonCostGPT3:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(total_carbon.to(kilogram).magnitude > 500_000, f"Expected >500k kg CO2, got {total_carbon.to(kilogram).magnitude:.0f}")
     check(low_carbon_emissions < 0.1 * total_carbon, "Prose says a hydro-heavy grid emits a small fraction as much")
+    check(100 <= flight_ratio < 1000, "Prose: hundreds of trans-Atlantic passenger round trips")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     training_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
@@ -278,12 +279,13 @@ The same run's emissions depend on where its electricity comes from. For a fixed
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Infrastructure, ReferenceStats, Scenarios
-from mlsysim.fmt import check, fmt, fmt_carbon_intensity, fmt_emissions, fmt_energy
+from mlsysim.fmt import check, fmt, fmt_carbon_intensity, fmt_emissions, fmt_energy, fmt_word
 from mlsysim.physics.quantities import carbon_from_energy
 from mlsysim.core.units import MWh, kWh, gram, metric_ton
 
 class CarbonFrontier:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    regional_grids = Scenarios.RegionalGridPlacement.grids
     placement = Scenarios.QuebecVersusPolandPlacement
     energy = placement.energy
     intensity_quebec = placement.intensities["Quebec"]
@@ -295,7 +297,11 @@ class CarbonFrontier:
     ratio = (poland_carbon / quebec_carbon).to("").magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(40 < ratio < 42, f"Quebec-vs-Poland ratio {ratio:.1f} unexpected (prose and margin figure say 41x)")
+    check(round(poland_carbon.to(metric_ton).magnitude) == 8200, "Prose: 8,200 tonnes")
+    check(round(quebec_carbon.to(metric_ton).magnitude) == 200, "Prose: 200 tonnes")
+    check(round(ratio) == 41, "Prose: 41 times")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    regions_word_str = fmt_word(len(regional_grids))
     cf_energy_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
     energy_kwh_str = fmt_energy(energy_kwh, unit=kWh, precision=0, commas=True)
     quebec_g_str = fmt_emissions(quebec_carbon, unit=gram, commas=True)
@@ -317,7 +323,7 @@ The introduction previewed this geographic factor as a spread of roughly `{pytho
 
 :::: {#nbk-sustainable-ai-geography-carbon .callout-notebook title="The geography of carbon"}
 
-**Problem**: A team is choosing a data center for a `{python} CarbonFrontier.cf_energy_mwh_str` training run, comparing Site A in Quebec (hydropower, `{python} CarbonFrontier.intensity_quebec_g_kwh_str` $\text{CO}_2$) against Site B in Poland (coal-heavy, `{python} CarbonFrontier.intensity_poland_g_kwh_str` $\text{CO}_2$). Both factors are rounded annual grid averages on the same emissions boundary, part of the nine-region comparison in @sec-sustainable-ai-carbon-intensity-regional-variation-db41-regional-variation-db41; they are not hourly or marginal signals. How does the location affect a model's carbon footprint?
+**Problem**: A team is choosing a data center for a `{python} CarbonFrontier.cf_energy_mwh_str` training run, comparing Site A in Quebec (hydropower, `{python} CarbonFrontier.intensity_quebec_g_kwh_str` $\text{CO}_2$) against Site B in Poland (coal-heavy, `{python} CarbonFrontier.intensity_poland_g_kwh_str` $\text{CO}_2$). Both factors are rounded annual grid averages on the same emissions boundary, part of the `{python} CarbonFrontier.regions_word_str`-region comparison in @sec-sustainable-ai-carbon-intensity-regional-variation-db41-regional-variation-db41; they are not hourly or marginal signals. How does the location affect a model's carbon footprint?
 
 **Math**:
 Carbon = Energy $\times$ Grid Intensity.
@@ -332,7 +338,7 @@ Carbon = Energy $\times$ Grid Intensity.
 
 The ratio holds only at equal facility electricity and these annual-average factors. A second gain from waiting for cleaner hours, the temporal lever of @sec-sustainable-ai-carbonaware-scheduling-c2db, therefore cannot simply be multiplied onto it; the joint schedule must be evaluated as one decision.
 
-Both notebooks took a training run's facility electricity as given and varied only the grid factor applied to it. Checkpoint \ref{chk-sustainable-ai-energy-intelligence} steps inside that electricity figure, applying the IT-versus-facility boundary arithmetic from @sec-sustainable-ai-sustainable-ai-engineering-discipline-6d39 to reconstruct a GPT-3-scale training budget from model FLOPs, realized IT efficiency, and PUE.
+Napkin math \ref{nbk-sustainable-ai-carbon-cost-training} and napkin math \ref{nbk-sustainable-ai-geography-carbon} took a training run's facility electricity as given and varied only the grid factor applied to it. Checkpoint \ref{chk-sustainable-ai-energy-intelligence} steps inside that electricity figure, applying the IT-versus-facility boundary arithmetic from @sec-sustainable-ai-sustainable-ai-engineering-discipline-6d39 to reconstruct a GPT-3-scale training budget from model FLOPs, realized IT efficiency, and PUE.
 
 ```{python}
 #| echo: false
@@ -407,7 +413,7 @@ class GlobalDatacenterElectricity2030:
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     global_2030 = 945.0 * TWh  # IEA (2025), Energy and AI
-    share_2030 = 0.03  # IEA (2025), Energy and AI
+    share_2030 = 0.03  # IEA (2025), Energy and AI: the stated ceiling ("just under 3%")
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the loaded values directly.
@@ -441,14 +447,14 @@ Whereas the GPT-3 household-year budget in checkpoint \ref{chk-sustainable-ai-en
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Systems
 from mlsysim.core.units import kilogram
-from mlsysim.fmt import check, fmt, fmt_mass
+from mlsysim.fmt import check, fmt, fmt_mass, fmt_word
 
 class HgxH100EmbodiedCarbon:
     """NVIDIA HGX H100 product carbon footprint, total and per GPU."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     per_gpu = Hardware.Cloud.H100.embodied_carbon_kg * kilogram
-    gpus_per_baseboard = Systems.Nodes.DGX_H100.accelerators_per_node
+    gpus_per_baseboard = Systems.Nodes.HGX_H100_EPYC.accelerators_per_node
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     baseboard = per_gpu * gpus_per_baseboard
@@ -458,13 +464,14 @@ class HgxH100EmbodiedCarbon:
     check(abs(baseboard.to(kilogram).magnitude - 1312) < 1, f"Baseboard footprint drifted: {baseboard}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    gpus_word_str = fmt_word(gpus_per_baseboard)
     per_gpu_kg_str = fmt_mass(per_gpu, unit=kilogram, precision=0, commas=False)
     baseboard_kg_str = fmt_mass(baseboard, unit=kilogram, precision=0, commas=True)
 ```
 
 Beyond direct energy consumption, AI systems drive environmental impact through hardware manufacturing and resource consumption. Producing processors and their supporting equipment requires materials and industrial processes whose impacts precede the first training run.[^fn-gpu-embodied-carbon] At the other end of the hardware's life, retired equipment joins the electronic-waste stream whose scale @sec-sustainable-ai-disposal-phase-b4f1 quantifies. Rising workload requirements can motivate accelerator replacement before physical failure; whether replacement creates waste depends on the equipment's reuse and disposal path.[^fn-ewaste-hardware-disposal]
 
-[^fn-gpu-embodied-carbon]: **GPU manufacturing embodied carbon**\index{GPU manufacturing embodied carbon!definition}: NVIDIA's HGX H100 product carbon footprint reports `{python} HgxH100EmbodiedCarbon.baseboard_kg_str` CO~2~e (CO~2~-equivalent, which expresses other greenhouse gases as the mass of CO~2~ with the same warming effect) for an eight-H100 baseboard, or roughly `{python} HgxH100EmbodiedCarbon.per_gpu_kg_str` CO~2~e per H100 if allocated evenly across the eight GPUs [@nvidia2025hgxh100pcf]. Advanced-node manufacturing also consumes ultrapure water, specialty gases, and chemicals that an energy-only account never sees, so a per-GPU carbon figure understates the full manufacturing footprint.
+[^fn-gpu-embodied-carbon]: **GPU manufacturing embodied carbon**\index{GPU manufacturing embodied carbon!definition}: NVIDIA's HGX H100 product carbon footprint reports `{python} HgxH100EmbodiedCarbon.baseboard_kg_str` CO~2~e (CO~2~-equivalent, which expresses other greenhouse gases as the mass of CO~2~ with the same warming effect) for an `{python} HgxH100EmbodiedCarbon.gpus_word_str`-H100 baseboard, or roughly `{python} HgxH100EmbodiedCarbon.per_gpu_kg_str` CO~2~e per H100 if allocated evenly across the `{python} HgxH100EmbodiedCarbon.gpus_word_str` GPUs [@nvidia2025hgxh100pcf]. Advanced-node manufacturing also consumes ultrapure water, specialty gases, and chemicals that an energy-only account never sees, so a per-GPU carbon figure understates the full manufacturing footprint.
 
 [^fn-ewaste-hardware-disposal]: **AI hardware e-waste**\index{AI hardware e-waste!definition}: Retiring an accelerator does not necessarily create waste: equipment may be redeployed, resold, or recycled. Estimate disposal impacts from the actual equipment inventory, material composition, and end-of-life route. Extending useful service life can defer manufacturing and disposal, while certified handling limits exposure to hazardous materials in discarded electronics.
 
@@ -505,8 +512,8 @@ import datetime as dt
 import math
 import numpy as np
 from scipy.stats import t as _tdist
-from mlsysim import viz
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent, sci_latex
+from mlsysim import Hardware, Models, viz
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent, sci_latex, fmt_word
 
 def _compute_decimal_year(s):
     d = dt.date.fromisoformat(s)
@@ -532,15 +539,42 @@ class ComputeGrowthTrend:
     """Growth of training compute across notable and frontier models (Epoch AI)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    moore_doubling_years = Hardware.Tech.Trend.TransistorsPerChip.doubling_period.to("year").magnitude
     _series = viz.load_series("vol2/01_introduction/data/notable_model_training_runs.csv")
     entries = [r for r in _series.entries if r["training_compute_flop"]]
     first_model = "AlexNet"
+    alexnet_year = Models.Vision.AlexNet.release_year
+    gpt3_ops = Models.Language.GPT3.training_ops
+    gpt3_year = Models.Language.GPT3.release_year
+    palm_year = Models.Language.PaLM_540B.release_year
+    llama_year = Models.Language.Llama3_405B.release_year
+    additional_release_years = {
+        "VGG16": Models.Vision.VGG16.release_year,
+        "BERT-Large": Models.Language.BERT_Large.release_year,
+        "Gopher (280B)": Models.Language.Gopher_280B.release_year,
+        "Chinchilla": Models.Language.Chinchilla_70B.release_year,
+        "DeepSeek-V3": Models.Language.DeepSeek_V3.release_year,
+    }
     last_model = "GPT-4 (Mar 2023)"
+    last_date = "2023-03-15"  # @epochai2026notable, 2026-10-12 snapshot
     ci_level = 0.95  # two-sided confidence level for HC3 slope interval
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     frontier = (lambda rows=entries: [r for r in rows if r["frontier"] == 1])()
     by_model = (lambda rows=entries: {r["model"]: r for r in rows})()
+    # Validate the Epoch inputs before fitting the frontier trend.
+    first_entry = by_model[first_model]
+    check(first_entry in frontier, "Epoch baseline must belong to the frontier cohort")
+    check(dt.date.fromisoformat(first_entry["date"]).year == alexnet_year, "Epoch AlexNet year differs from MLSysIM")
+    check(
+        by_model["GPT-3 175B (davinci)"]["training_compute_flop"] == gpt3_ops.to("flop").magnitude, "Epoch GPT-3 training FLOPs differ from MLSysIM"
+    )
+    check(dt.date.fromisoformat(by_model["GPT-3 175B (davinci)"]["date"]).year == gpt3_year, "Epoch GPT-3 175B (davinci) year differs from MLSysIM")
+    check(dt.date.fromisoformat(by_model["PaLM (540B)"]["date"]).year == palm_year, "Epoch PaLM (540B) year differs from MLSysIM")
+    check(dt.date.fromisoformat(by_model["Llama 3.1-405B"]["date"]).year == llama_year, "Epoch Llama 3.1-405B year differs from MLSysIM")
+    for model_name, release_year in additional_release_years.items():
+        check(dt.date.fromisoformat(by_model[model_name]["date"]).year == release_year, f"Epoch {model_name} year differs from MLSysIM")
+    check(by_model[last_model]["date"] == last_date, "Epoch GPT-4 date differs from the cited snapshot")
     frontier_years = np.array([_compute_decimal_year(r["date"]) for r in frontier], dtype=float)
     frontier_log2_flops = np.log2([r["training_compute_flop"] for r in frontier])
     slope_doublings_per_year, intercept, slope_ci_lo, slope_ci_hi, fit_r2 = _hc3_log_fit(frontier_years, frontier_log2_flops, ci_level=ci_level)
@@ -548,14 +582,15 @@ class ComputeGrowthTrend:
     growth_per_year = 2.0**slope_doublings_per_year
     growth_ci_lo = 2.0**slope_ci_lo
     growth_ci_hi = 2.0**slope_ci_hi
-    first_entry = by_model[first_model]
     last_entry = by_model[last_model]
     growth_factor = last_entry["training_compute_flop"] / first_entry["training_compute_flop"]
     span_years = int(last_entry["date"][:4]) - int(first_entry["date"][:4])
-    peak_entry = max(entries, key=lambda r: r["training_compute_flop"])
+    peak_entry = max(frontier, key=lambda r: r["training_compute_flop"])
     peak_span_orders = float(np.log10(peak_entry["training_compute_flop"] / first_entry["training_compute_flop"]))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(moore_doubling_years == 2, "Prose: the comparison line doubles every two years")
+    check(peak_span_orders > 9, "Prose: the post-2012 span exceeds nine orders")
     check(
         {"source", "verified", "epistemic", "generator", "upstream_sha256", "computation"} <= set(_series.provenance),
         "Missing structured provenance fields on notable_model_training_runs.csv",
@@ -567,8 +602,20 @@ class ComputeGrowthTrend:
     check(fit_r2 > 0.95, f"Expected frontier compute R^2 > 0.95, got {fit_r2:.3f}")
     check(4e7 < growth_factor < 5e7, f"Expected roughly 45 million times, got {growth_factor:.3g}")
     check(9.0 <= peak_span_orders < 10.0, f"Prose says more than nine orders across the series, got {peak_span_orders:.2f}")
+    check("2012-01-01" in _series.provenance["computation"] and "snapshot 2026-" in _series.provenance["source"], "Prose: 2012 through 2026")
+    check((min(r["date"][:4] for r in entries), max(r["date"][:4] for r in entries)) == ("2012", "2026"), "Prose: 2012 through 2026")
+    check(round(growth_per_year, 1) == 4.6, "Prose: 4.6 times per year")
+    check(round(doubling_months, 1) == 5.5, "Prose: 5.5-month doubling")
+    check(math.isclose(peak_entry["training_compute_flop"], 1.0001e27, rel_tol=1e-9), "Epoch frontier peak differs from the cited snapshot")
+    check(
+        {"AlexNet", "GPT-3 175B (davinci)", "PaLM (540B)", "GPT-4 (Mar 2023)", "Llama 3.1-405B", "Grok 3"} <= {r["model"] for r in frontier},
+        "Prose: AlexNet, GPT-3, PaLM, GPT-4, Llama 3.1-405B, and Grok 3 are labeled",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    moore_years_str = fmt(moore_doubling_years, precision=0, commas=False)
+    moore_years_word_str = fmt_word(moore_doubling_years)
+    peak_orders_word_str = fmt_word(math.floor(peak_span_orders))
     notable_count_str = fmt_int(len(entries), commas=True)
     frontier_count_str = fmt_int(len(frontier), commas=False)
     first_flops_math = fmt_math(sci_latex(first_entry["training_compute_flop"], precision=1))
@@ -585,7 +632,7 @@ class ComputeGrowthTrend:
     span_years_str = fmt_int(span_years, commas=False)
 ```
 
-Between `{python} ComputeGrowthTrend.first_year_str` and `{python} ComputeGrowthTrend.last_year_str`, the training compute of frontier models expanded from roughly `{python} ComputeGrowthTrend.first_flops_math` FLOPs for AlexNet to `{python} ComputeGrowthTrend.last_flops_math` for GPT-4-class systems, an increase of about `{python} ComputeGrowthTrend.growth_million_str` million times in `{python} ComputeGrowthTrend.span_years_str` years that outpaced hardware efficiency gains by orders of magnitude. @sevilla2022 estimate that the training compute of notable machine learning models doubled\index{AI compute growth!doubling time} roughly every six months after 2010, far faster than the two-year cadence historically associated with transistor scaling. Extending the introductory series (@fig-training-compute-trend) across `{python} ComputeGrowthTrend.notable_count_str` notable runs through 2026 [@epochai2026notable], @fig-ai-compute-growth shows that the `{python} ComputeGrowthTrend.frontier_count_str` runs flagged as frontier at release grew about `{python} ComputeGrowthTrend.growth_mult_str` per year, doubling every `{python} ComputeGrowthTrend.doubling_months_str` months and carrying the post-2012 span past nine orders of magnitude to `{python} ComputeGrowthTrend.peak_flops_math` FLOPs. Larger models, longer training runs, and rising serving volume each add to that total work through a different mechanism. Energy per operation can fall while total fleet energy rises; the outcome depends on how much useful work the fleet performs and how efficiently it performs that work.
+Between `{python} ComputeGrowthTrend.first_year_str` and `{python} ComputeGrowthTrend.last_year_str`, the training compute of frontier models expanded from roughly `{python} ComputeGrowthTrend.first_flops_math` FLOPs for AlexNet to `{python} ComputeGrowthTrend.last_flops_math` for GPT-4-class systems, an increase of about `{python} ComputeGrowthTrend.growth_million_str` million times in `{python} ComputeGrowthTrend.span_years_str` years that outpaced hardware efficiency gains by orders of magnitude. @sevilla2022 estimate that the training compute of notable machine learning models doubled\index{AI compute growth!doubling time} roughly every six months after 2010, far faster than the `{python} ComputeGrowthTrend.moore_years_word_str`-year cadence historically associated with transistor scaling. Returning to the training-compute series of @sec-vol2-introduction-scale-moment across `{python} ComputeGrowthTrend.notable_count_str` notable runs through 2026 [@epochai2026notable], @fig-ai-compute-growth isolates the `{python} ComputeGrowthTrend.frontier_count_str` runs flagged as frontier at release, which grew about `{python} ComputeGrowthTrend.growth_mult_str` per year, doubling every `{python} ComputeGrowthTrend.doubling_months_str` months and carrying the post-2012 span past `{python} ComputeGrowthTrend.peak_orders_word_str` orders of magnitude to about `{python} ComputeGrowthTrend.peak_flops_math` FLOPs. Larger models, longer training runs, and rising serving volume each add to that total work through a different mechanism. Energy per operation can fall while total fleet energy rises; the outcome depends on how much useful work the fleet performs and how efficiently it performs that work.
 
 ::: {#fig-ai-compute-growth fig-env="figure" fig-pos="htb" fig-cap="**Training Compute of Notable Models**: Training compute of `{python} ComputeGrowthTrend.notable_count_str` notable models published from 2012 through 2026, on a logarithmic axis. Red circles mark the `{python} ComputeGrowthTrend.frontier_count_str` runs flagged as frontier at release; their least-squares trend grows about `{python} ComputeGrowthTrend.growth_mult_str` per year (`{python} ComputeGrowthTrend.ci_level_pct_str` confidence interval `{python} ComputeGrowthTrend.growth_ci_lo_mult_str` to `{python} ComputeGrowthTrend.growth_ci_hi_mult_str`), doubling every `{python} ComputeGrowthTrend.doubling_months_str` months. From the same 2012 origin, the dashed line doubles every two years, close to Moore's law, and the shaded gap shows how rapidly frontier demand pulls away from transistor-cadence scaling. Because the vertical axis counts operations rather than joules, converting this trajectory into energy demand requires the realized efficiency of each run at a declared measurement boundary. Data from @epochai2026notable, licensed under CC BY 4.0; many values are Epoch AI estimates, and the post-2010 era framing follows @sevilla2022." fig-alt="Log-scale scatter plot of training compute in FLOPs against publication date from 2012 to 2026, spanning from below 10 to the 14 to 10 to the 28 FLOPs with frontier points reaching 10 to the 27 FLOPs. Gray dots mark other notable models and red circles mark frontier models. A solid red least-squares line rises through the frontier points and is labeled 4.6 times per year, 5.5-month doubling; a shallower dashed gray line starts from the same 2012 origin and is labeled 2-year doubling, transistor cadence, with a red-tinted shaded region widening between them. AlexNet, GPT-3, PaLM, GPT-4, Llama 3.1-405B, and Grok 3 are labeled."}
 
@@ -624,7 +671,11 @@ _max_yr = max(_yr(r["date"]) for r in _C.entries)
 _fit_years = np.linspace(2012.0, _max_yr + 0.15, 80)
 _fit = 2.0 ** (_C.slope_doublings_per_year * _fit_years + _C.intercept)
 _fit_2012 = float(2.0 ** (_C.slope_doublings_per_year * 2012.0 + _C.intercept))
-_moore = _fit_2012 * 2.0 ** ((_fit_years - 2012.0) / 2.0)
+
+def _moore_curve(year):
+    return _fit_2012 * 2.0 ** ((year - 2012.0) / _C.moore_doubling_years)
+
+_moore = _moore_curve(_fit_years)
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 ax.scatter(
@@ -669,8 +720,8 @@ ax.annotate(
 )
 _x_ref_lbl = 2025.25
 ax.annotate(
-    "2-year doubling\n(transistor cadence)",
-    xy=(_x_ref_lbl, _fit_2012 * 2.0 ** ((_x_ref_lbl - 2012.0) / 2.0)),
+    f"{_C.moore_years_str}-year doubling\n(transistor cadence)",
+    xy=(_x_ref_lbl, _moore_curve(_x_ref_lbl)),
     xytext=(2024.75, 2.2e17),
     ha="center",
     va="top",
@@ -741,7 +792,7 @@ The two limits obey different arithmetic (@fig-energy-wall). The power limit is 
 
 :::
 
-The energy wall is therefore a workload-specific feasibility problem, not a universal multiplier. Engineers must fit the required work, deadline, and quality target within available power and cooling, then calculate energy over the actual runtime. More efficient hardware helps only to the extent that the workload uses its efficiency and the resulting demand remains within those constraints. At frontier scale, the binding question is whether enough power can be delivered to the cluster at all.
+The energy wall is therefore a workload-specific feasibility problem, not a universal multiplier. Engineers must fit the required work, deadline, and quality target within available power and cooling, then calculate energy over the actual runtime. More efficient hardware helps only to the extent that the workload uses its efficiency and the resulting demand remains within those constraints. At frontier scale, the decisive question is whether enough power can be delivered to the cluster at all.
 
 ```{python}
 #| echo: false
@@ -799,11 +850,11 @@ That accelerator draw alone, before server, network, and cooling overhead, makes
 
 **Mechanism**: Demand growth outpaced grid expansion. The statement reported that Dublin needed significant transmission reinforcement before it could accommodate new data-center power requests.
 
-**Impact**: Grid connection capacity became the gating input for proposed Dublin facilities. New requests had to wait for transmission reinforcement or look to other regions, while contracted projects and existing sites continued to operate.
+**Impact**: Grid connection capacity became the limiting input for proposed Dublin facilities. New requests had to wait for transmission reinforcement or look to other regions, while contracted projects and existing sites continued to operate.
 
 **Fix**: The statement prioritized network reinforcement, suitable regional locations, and development aligned with additional renewable supply. These were proposed responses to the constraint, not evidence that operators had already resolved it.
 
-**Systems lesson**: Sustainable AI is constrained by interconnection, geography, and power-system adequacy. Efficient accelerators help, but the fleet cannot scale faster than the grid that feeds it, moving the binding constraint from the chip to the substation.
+**Systems lesson**: Sustainable AI is constrained by interconnection, geography, and power-system adequacy. Efficient accelerators help, but the fleet cannot scale faster than the grid that feeds it, moving the limiting constraint from the chip to the substation.
 
 :::
 
@@ -823,9 +874,9 @@ Training phases can change accelerator demand rapidly, but a device-side load st
 
 The grid and siting constraints become severe because large training campaigns concentrate energy demand into long, synchronized runs. The GPT-3 anchor established the total scale; the new systems concern is its temporal concentration and the additional energy from distributed-training communication.[^fn-comm-energy-overhead]
 
-[^fn-comm-energy-overhead]: **Training communication overhead**\index{Training communication overhead!definition}: Distributed training adds network transfers, synchronization stalls, and checkpoint I/O to the energy account. The fraction is workload- and topology-dependent: parallelism strategy, tensor sizes, link technology, utilization loss, and any extra iterations determine whether communication is a secondary term or the binding energy cost. An energy estimate must therefore meter or model these terms for the actual run rather than apply a universal percentage.
+[^fn-comm-energy-overhead]: **Training communication overhead**\index{Training communication overhead!definition}: Distributed training adds network transfers, synchronization stalls, and checkpoint I/O to the energy account. The fraction is workload- and topology-dependent: parallelism strategy, tensor sizes, link technology, utilization loss, and any extra iterations determine whether communication is a secondary term or the dominant energy cost. An energy estimate must therefore meter or model these terms for the actual run rather than apply a universal percentage.
 
-Concentration in time is what separates a training campaign from the same energy spread across a year of ordinary load. A frontier run holds the `{python} ArchetypeATdp.cluster_accel_mw_str` accelerator draw of the Archetype A cluster, before servers, network, and cooling, for the weeks or months the run lasts. Its synchronized computation and communication phases swing that draw together across the cluster (@sec-sustainable-ai-grid-dynamics). The facility must therefore provision for the sustained peak rather than for the annual average, and the grid sees one large, correlated load rather than many small independent ones. Large generative models intensify the problem when successive generations increase parameter counts, token budgets, or both.
+Concentration in time is what separates a training campaign from the same energy spread across a year of ordinary load. For a frontier run lasting weeks or months, the Archetype A cluster has a rated accelerator draw of `{python} ArchetypeATdp.cluster_accel_mw_str` before servers, network, and cooling. Its synchronized computation and communication phases swing that draw together across the cluster (@sec-sustainable-ai-grid-dynamics). The facility must therefore provision for the sustained peak rather than for the annual average, and the grid sees one large, correlated load rather than many small independent ones. Large generative models intensify the problem when successive generations increase parameter counts, token budgets, or both.
 
 ```{python}
 #| echo: false
@@ -931,26 +982,56 @@ class FrontierTrainingEnergy:
     gpt3_metered_system_power = float(patterson_gpt3["measured_w"]) * watt
 
     frontier = (lambda entries=rows: [r for r in entries if r["frontier"] == 1])()
-    fit_slope, fit_intercept, slope_ci_lo, slope_ci_hi, fit_r2 = (
-        lambda f=frontier, em=energies_by_model, mwh=MWh, cl=ci_level: _energy_hc3_fit(
-            [_energy_decimal_year(r["date"]) for r in f],
-            np.log10([em[r["model"]].to(mwh).magnitude for r in f]),
-            ci_level=cl,
-        )
+    # One observation list per fit: the IDs checked below are the rows each regression consumes.
+    _energy_obs = (
+        lambda f=frontier, em=energies_by_model, mwh=MWh: [
+            (r["model"], _energy_decimal_year(r["date"]), float(np.log10(em[r["model"]].to(mwh).magnitude))) for r in f
+        ]
     )()
+    energy_fit_models, _energy_x, _energy_y = map(list, zip(*_energy_obs))
+    fit_slope, fit_intercept, slope_ci_lo, slope_ci_hi, fit_r2 = _energy_hc3_fit(_energy_x, _energy_y, ci_level=ci_level)
     growth_per_year = 10.0**fit_slope
     growth_ci_lo = 10.0**slope_ci_lo
     growth_ci_hi = 10.0**slope_ci_hi
-    eff_slope = (
-        lambda f=frontier, em=energies_by_model, cm=compute_by_name, j=joule: float(
-            np.polyfit(
-                [_energy_decimal_year(r["date"]) for r in f],
-                np.log10([cm[r["model"]]["training_compute_flop"] / em[r["model"]].to(j).magnitude for r in f]),
-                1,
-            )[0]
-        )
+    _eff_obs = (
+        lambda f=frontier, em=energies_by_model, cm=compute_by_name, j=joule: [
+            (
+                r["model"],
+                _energy_decimal_year(r["date"]),
+                float(np.log10(cm[r["model"]]["training_compute_flop"] / em[r["model"]].to(j).magnitude)),
+            )
+            for r in f
+        ]
     )()
+    eff_fit_models, _eff_x, _eff_y = map(list, zip(*_eff_obs))
+    eff_slope = float(np.polyfit(_eff_x, _eff_y, 1)[0])
+    _flagged_frontier = [r["model"] for r in rows if r["frontier"] == 1]
     efficiency_growth_per_year = 10.0**eff_slope
+    # Per-chip draw of multi-chip over single-chip V100 rows: the allowance applies only to multi-chip runs.
+    chip_draw_vs_family = (
+        lambda rs=rows: [
+            (r["training_power_draw_w"] / r["hardware_quantity"])
+            / np.median(
+                [
+                    q["training_power_draw_w"] / q["hardware_quantity"]
+                    for q in rs
+                    if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] > 1
+                ]
+            )
+            for r in rs
+            if r["hardware_quantity"] > 1
+            and sum(1 for q in rs if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] > 1) >= 2
+        ]
+    )()
+    # Per-chip draw of each multi-chip run over the mean single-chip draw of the same hardware, wherever the CSV has both.
+    chip_draw_vs_single = (
+        lambda rs=rows: [
+            (r["training_power_draw_w"] / r["hardware_quantity"])
+            / np.mean([q["training_power_draw_w"] for q in rs if q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] == 1])
+            for r in rs
+            if r["hardware_quantity"] > 1 and any(q["training_hardware"] == r["training_hardware"] and q["hardware_quantity"] == 1 for q in rs)
+        ]
+    )()
 
     plant_day_energy = (plant_power * plant_window).to(MWh)
     llama31_implied_accel_energy = (llama31_gpu_hours * h100_tdp).to(MWh)
@@ -980,8 +1061,19 @@ class FrontierTrainingEnergy:
     llama31_30m_round_energy = _round_sig_mwh(llama31_30m_epoch_energy, sig=2)
     llama31_with_pue_round_energy = _round_sig_mwh(llama31_with_pue_energy, sig=2)
     grok3_epoch_round_energy = _round_sig_mwh(grok3_epoch_energy, sig=2)
+    frontier_energies = list(map(energies_by_model.__getitem__, (r["model"] for r in frontier)))
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(
+        len(chip_draw_vs_single) >= 25 and all(1.6 < x < 2.0 for x in chip_draw_vs_single),
+        "Prose: multi-chip runs carry the server-chassis allowance that single-chip runs of the same hardware do not",
+    )
+    check(eff_fit_models == _flagged_frontier, "Prose: the FLOP-per-joule fit runs along the same frontier runs as the energy fit")
+    check(energy_fit_models == _flagged_frontier, "Prose: the energy fit runs along the frontier runs")
+    check(
+        len(chip_draw_vs_family) >= 95 and all(0.9 < x < 1.1 for x in chip_draw_vs_family),
+        "Prose: every multi-accelerator run carries the same server-chassis allowance as its hardware family",
+    )
     check(
         {"source", "verified", "epistemic", "generator", "upstream_sha256", "computation"} <= set(_energy_series.provenance),
         "Missing structured provenance fields on notable_model_training_energy.csv",
@@ -999,6 +1091,23 @@ class FrontierTrainingEnergy:
     check(1.3 <= gpt3_upper_ratio <= 1.5, f"GPT-3 upper-to-reported ratio drifted: {gpt3_upper_ratio:.2f}")
     check(2.1 <= llama31_upper_ratio <= 2.4, f"Llama 3.1 upper-to-implied ratio drifted: {llama31_upper_ratio:.2f}")
     check(abs(llama31_power_boundary_ratio * llama31_gpu_hour_ratio - llama31_upper_ratio) < 1e-6, "Llama 3.1 ratio decomposition mismatch")
+    check(max(frontier_energies) > plant_day_energy, "Prose: Frontier runs crossed one rated plant-day")
+    check(f"* {epoch_server_overhead:g} * PUE" in _energy_series.provenance["computation"], "Prose: server-chassis allowance")
+    check("2016-01-01" in _energy_series.provenance["computation"] and "snapshot 2026-" in _energy_series.provenance["source"], "Prose: 2016 to 2026")
+    check((min(r["date"][:4] for r in rows), max(r["date"][:4] for r in rows)) == ("2016", "2026"), "Prose: 2016 to 2026")
+    check(gpt3_epoch_round_energy.to(MWh).magnitude == 1800, "Prose: 1,800 MWh")
+    check(llama31_epoch_round_energy.to(MWh).magnitude == 48000, "Prose: 48,000 MWh")
+    check(gpt4_epoch_round_energy.to(MWh).magnitude == 45000, "Prose: 45,000 MWh")
+    check(gemini_epoch_round_energy.to(MWh).magnitude == 92000, "Prose: 92,000 MWh")
+    check(grok3_epoch_round_energy.to(MWh).magnitude == 240000, "Prose: 240,000 MWh")
+    check(round(gpt3_reported_energy.to(MWh).magnitude) == 1287, "Prose: 1,287 MWh")
+    check(round(llama31_implied_accel_energy.to(MWh).magnitude) == 21588, "Prose: 21,588 MWh")
+    check(round(growth_per_year, 1) == 3.0, "Prose: 3.0 times per year")
+    check({"GPT-3 175B (davinci)", "Llama 3.1-405B"} <= {r["model"] for r in frontier}, "Prose: Both builder anchors have red frontier points")
+    check(llama31_gpu_hour_ratio > 1, "Prose: lifts that figure to the Epoch bound")
+    check(llama31_power_boundary_ratio > 1, "Prose: lifts the accelerator-TDP product")
+    check(0.9 * plant_day_energy <= llama31_with_pue_energy <= 1.1 * plant_day_energy, "Prose: roughly a rated gigawatt-day")
+    check((60 * day) <= llama31_row["training_time_hours"] * hour < (180 * day), "Prose: a few months of continuous operation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     notable_count_str = fmt_int(len(rows), commas=False)
@@ -1032,7 +1141,7 @@ class FrontierTrainingEnergy:
     grok3_epoch_mwh_str = fmt_energy(grok3_epoch_round_energy, unit=MWh, precision=0, commas=True)
 ```
 
-Over the decade after 2016, those successive generations pushed single-run pretraining energy\index{Training energy!frontier runs} past the daily output of a utility-scale power plant (@fig-frontier-training-energy). Across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs that document both cluster hardware and training duration, Epoch AI models peak facility power from accelerator count, chip thermal design power (TDP), a `{python} FrontierTrainingEnergy.epoch_server_mult_str` server-chassis allowance (the ratio of peak server power to accelerator TDP), and facility PUE, then integrates that draw over wall-clock runtime [@epochai2026notable; @cottier2024rising]. Along the `{python} FrontierTrainingEnergy.frontier_count_str` frontier pretraining runs in that set, upper-bound energy grew about `{python} FrontierTrainingEnergy.growth_mult_str` per year, slower than the `{python} ComputeGrowthTrend.growth_mult_str` compute trend because hardware advances raised modeled FLOPs per joule by roughly `{python} FrontierTrainingEnergy.efficiency_growth_mult_str` per year. Even with those efficiency gains, frontier runs crossed `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity, and reached roughly `{python} FrontierTrainingEnergy.grok3_epoch_mwh_str` for Grok 3 before commercial nondisclosure began withholding duration data on later releases.
+Over the decade after 2016, those successive generations pushed single-run pretraining energy\index{Training energy!frontier runs} past the daily output of a utility-scale power plant (@fig-frontier-training-energy). Across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs that document both cluster hardware and training duration, Epoch AI models peak facility power from accelerator count, chip thermal design power (TDP), a `{python} FrontierTrainingEnergy.epoch_server_mult_str` server-chassis allowance for multi-accelerator runs (the ratio of peak server power to accelerator TDP), and facility PUE, then integrates that draw over wall-clock runtime [@epochai2026notable; @cottier2024rising]. The energies that follow use Epoch's per-run power estimates as published. Along the `{python} FrontierTrainingEnergy.frontier_count_str` frontier pretraining runs in that set, upper-bound energy grew about `{python} FrontierTrainingEnergy.growth_mult_str` per year, slower than the `{python} ComputeGrowthTrend.growth_mult_str` compute trend for the broader frontier sample. Along the same frontier runs, modeled FLOPs per joule rose by roughly `{python} FrontierTrainingEnergy.efficiency_growth_mult_str` per year. Even with those efficiency gains, frontier runs crossed `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity, and reached roughly `{python} FrontierTrainingEnergy.grok3_epoch_mwh_str` for Grok 3 before commercial nondisclosure began withholding duration data on later releases.
 
 ::: {#fig-frontier-training-energy fig-env="figure" fig-pos="htb" fig-cap="**Training Energy of Notable Models**: Single-run pretraining energy across `{python} FrontierTrainingEnergy.notable_count_str` standalone runs since 2016, on a logarithmic axis. Gray dots and red circles plot peak-capacity facility upper bounds; the `{python} FrontierTrainingEnergy.frontier_count_str` frontier runs in red grow about `{python} FrontierTrainingEnergy.growth_mult_str` per year along the dashed least-squares fit (`{python} FrontierTrainingEnergy.ci_level_pct_str` confidence interval `{python} FrontierTrainingEnergy.growth_ci_lo_mult_str` to `{python} FrontierTrainingEnergy.growth_ci_hi_mult_str`), before commercial nondisclosure withholds duration data on most releases after early 2025. The green dotted line marks `{python} FrontierTrainingEnergy.plant_day_mwh_str`, one full day of continuous output from a `{python} FrontierTrainingEnergy.plant_power_gw_str` power plant at rated capacity. Dark diamonds place builder figures below their paired facility upper bounds at each source's stated boundary: estimated facility energy for GPT-3 (`{python} FrontierTrainingEnergy.gpt3_reported_mwh_str` at `{python} FrontierTrainingEnergy.gpt3_reported_pue_str` PUE) and accelerator-TDP energy implied by reported GPU-hours before host and cooling overhead for Llama 3.1-405B (`{python} FrontierTrainingEnergy.llama31_implied_mwh_str`). Upper-bound series from @epochai2026notable, licensed under CC BY 4.0, using the facility-power model of @cottier2024rising; builder figures from @patterson2021carbon, @meta2024llama31card, and @dubey2024llama." fig-alt="Log-scale scatter plot of single-run pretraining energy in megawatt-hours against publication date from 2016 to 2026, spanning from below 0.001 MWh to 10,000,000 MWh. Gray dots mark other standalone runs and red circles mark frontier runs under Epoch upper bounds, with a dashed red fitted line rising through the frontier runs and labeled 3.0 times per year. A horizontal green dotted line at 24,000 MWh is labeled one day of a 1 GW plant. Two dark diamonds mark builder anchors below their paired red upper bounds: GPT-3 facility estimate at 1,287 MWh vs. roughly 1,800 MWh, and Llama 3.1-405B GPU TDP at 21,588 MWh vs. roughly 48,000 MWh. BERT-Large, GPT-4 at roughly 45,000 MWh, Gemini 1.0 Ultra at roughly 92,000 MWh, and Grok 3 at roughly 240,000 MWh are also labeled."}
 
@@ -1209,7 +1318,7 @@ plt.close()
 
 Placing builder-reported anchors alongside those modeled upper bounds shows why an energy claim is incomplete without its measurement boundary. For GPT-3, @patterson2021carbon estimate `{python} FrontierTrainingEnergy.gpt3_reported_mwh_str` of facility energy. They divide training FLOPs by measured throughput per GPU, then multiply the resulting GPU-hours by the measured system draw of `{python} FrontierTrainingEnergy.gpt3_metered_w_str` per GPU and a PUE of `{python} FrontierTrainingEnergy.gpt3_reported_pue_str`. Epoch AI's peak-capacity model instead applies a `{python} FrontierTrainingEnergy.epoch_server_mult_str` server-chassis allowance to chip TDP and yields roughly `{python} FrontierTrainingEnergy.gpt3_epoch_mwh_str` or `{python} FrontierTrainingEnergy.gpt3_upper_ratio_mult_str` the estimate based on measured system draw. On TPU clusters where communication and I/O also pull sustained chip draw well below TDP, peak-capacity estimates exceed metered energy by two to three times [@patterson2021carbon; @cottier2024rising].
 
-Boundary scope widens the gap further for Llama 3.1-405B, whose model card [@meta2024llama31card] reports `{python} FrontierTrainingEnergy.llama31_gpu_hours_m_str` H100 GPU-hours at `{python} FrontierTrainingEnergy.h100_tdp_w_str` chip TDP [@dubey2024llama]; multiplying the two implies `{python} FrontierTrainingEnergy.llama31_implied_mwh_str` at the accelerator-TDP boundary before host CPUs, network fabric, and cooling, or roughly `{python} FrontierTrainingEnergy.llama31_pue_only_mwh_str` once a `{python} FrontierTrainingEnergy.hyperscale_pue_str` PUE is included. Epoch AI's full-facility upper bound reaches roughly `{python} FrontierTrainingEnergy.llama31_epoch_mwh_str`, or `{python} FrontierTrainingEnergy.llama31_upper_ratio_mult_str` the accelerator-TDP product, and that ratio is the product of two factors. A `{python} FrontierTrainingEnergy.llama31_power_ratio_mult_str` server-and-PUE multiplier lifts the accelerator-TDP product for Meta's reported GPU-hours to roughly `{python} FrontierTrainingEnergy.llama31_30m_epoch_mwh_str`, and a `{python} FrontierTrainingEnergy.llama31_gpu_hour_ratio_mult_str` longer inferred wall-clock window (`{python} FrontierTrainingEnergy.llama31_wall_gpu_hours_m_str` GPU-hours) lifts that figure to the Epoch bound. Even at the narrower accelerator-plus-PUE boundary, a single frontier training run now concentrates roughly a rated gigawatt-day of electricity into a few months of continuous operation.
+Boundary scope widens the gap further for Llama 3.1-405B, whose model card [@meta2024llama31card] reports `{python} FrontierTrainingEnergy.llama31_gpu_hours_m_str` H100 GPU-hours at `{python} FrontierTrainingEnergy.h100_tdp_w_str` chip TDP [@dubey2024llama]; multiplying the two implies `{python} FrontierTrainingEnergy.llama31_implied_mwh_str` at the accelerator-TDP boundary before host CPUs, network fabric, and cooling, or roughly `{python} FrontierTrainingEnergy.llama31_pue_only_mwh_str` once a `{python} FrontierTrainingEnergy.hyperscale_pue_str` PUE is included. Epoch AI's full-facility upper bound reaches roughly `{python} FrontierTrainingEnergy.llama31_epoch_mwh_str`, or `{python} FrontierTrainingEnergy.llama31_upper_ratio_mult_str` the accelerator-TDP product, and that ratio is the product of two factors. A `{python} FrontierTrainingEnergy.llama31_power_ratio_mult_str` server-and-PUE multiplier lifts the accelerator-TDP product for Meta's reported GPU-hours to roughly `{python} FrontierTrainingEnergy.llama31_30m_epoch_mwh_str`, and an inferred total of `{python} FrontierTrainingEnergy.llama31_wall_gpu_hours_m_str` GPU-hours (`{python} FrontierTrainingEnergy.llama31_gpu_hour_ratio_mult_str` the reported total) lifts that figure to the Epoch bound. Even at the narrower accelerator-plus-PUE boundary, a single frontier training run now concentrates roughly a rated gigawatt-day of electricity into a few months of continuous operation.
 
 ```{python}
 #| echo: false
@@ -1247,12 +1356,13 @@ class KaplanComputeExponentCost:
     check(8 < compute_mult < 8.5, f"Prose expects about 8.2x compute, got {compute_mult:.2f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    alpha_compute_str = fmt(alpha_compute, precision=3, commas=False)
     loss_reduction_pct_str = fmt_percent(loss_reduction, precision=0, commas=False, style="prose")
     inverse_exponent_str = fmt(inverse_exponent, precision=0, commas=False)
     compute_mult_str = fmt_multiple(compute_mult, precision=1, commas=False)
 ```
 
-The scaling laws introduced in @sec-vol2-intro-ai-scaling-laws-a043 explain why that concentration keeps growing. Within the ranges studied by @kaplan2020scaling, test loss falls along smooth power laws\index{Scaling laws!model} in compute, dataset tokens, and parameters (@fig-kaplan-scaling), and for an energy account the small compute exponent is the quantity of interest. It means each fixed fractional reduction in loss costs a multiplicative increase in the resource. Because required compute scales as the ratio of the old loss to the new loss raised to the power `{python} KaplanComputeExponentCost.inverse_exponent_str`, lowering compute-limited loss by `{python} KaplanComputeExponentCost.loss_reduction_pct_str` takes `{python} KaplanComputeExponentCost.compute_mult_str` the compute, and the next `{python} KaplanComputeExponentCost.loss_reduction_pct_str` costs the same multiple again. The diminishing return in principle \ref{pri-universal-scaling} therefore arrives at the facility as a multiplicative increase in training energy unless realized FLOPs per joule improve at the same pace. Within these studied regimes, quality gains were purchasable with hardware and data, which is why compute demand has outrun hardware efficiency.
+The scaling laws introduced in @sec-vol2-intro-ai-scaling-laws-a043 explain why that concentration keeps growing. Within the ranges studied by @kaplan2020scaling, test loss falls along smooth power laws\index{Scaling laws!model} in compute, dataset tokens, and parameters, and for an energy account the small compute exponent ($\approx$ `{python} KaplanComputeExponentCost.alpha_compute_str`) is the quantity of interest. It means each fixed fractional reduction in loss costs a multiplicative increase in the resource. Because required compute scales as the ratio of the old loss to the new loss raised to the inverse exponent (`{python} KaplanComputeExponentCost.inverse_exponent_str`), lowering compute-limited loss by `{python} KaplanComputeExponentCost.loss_reduction_pct_str` takes `{python} KaplanComputeExponentCost.compute_mult_str` the compute, and the next `{python} KaplanComputeExponentCost.loss_reduction_pct_str` costs the same multiple again. The diminishing return in principle \ref{pri-universal-scaling} therefore arrives at the facility as a multiplicative increase in training energy unless realized FLOPs per joule improve at the same pace. Within these studied regimes, quality gains were purchasable with hardware and data, which is why compute demand has outrun hardware efficiency.
 
 Beyond training, high-volume deployed systems such as large-scale recommender systems and generative services require continuous inference at scale, consuming energy long after the training run completes. Building out the clusters required by both phases also adds emissions before an operator runs a single step, so expanding the fleet increases manufacturing impact even when each new accelerator uses less energy per useful task. An operator's inventory records that fabrication under Scope 3\index{Scope 3 emissions!semiconductor fabrication}, the category for supply-chain emissions rather than on-site generation or purchased electricity (@sec-sustainable-ai-embodied-carbon-assessment-9de0 quantifies the manufacturing term, and @sec-sustainable-ai-comprehensive-carbon-accounting-methodologies-62fc assigns it to reporting scopes). Bounding the cumulative burden across training, serving, and hardware fabrication requires decomposing facility power into component-level models and direct telemetry, with every estimate declaring what it counts so that two estimates can be compared.
 
@@ -1268,7 +1378,7 @@ Power delivery networks and cooling systems establish hard physical constraints 
 
 The decision procedure is the same throughout the chapter: measure the dominant lifecycle term, identify the physical bottleneck behind it, choose the intervention that changes that term, and check whether rebound effects erase the gain. Operational electricity, embodied carbon, cooling overhead, water use, and e-waste each call for different levers. Moving a job changes its operational setting without undoing emissions already incurred in manufacturing. Keeping hardware longer changes future procurement needs but also extends its operating energy account. Sustainable design therefore traces each intervention through the terms it changes before comparing the full result.
 
-A sustainability claim is comparable only when it satisfies a **sustainability measurement contract**\index{Sustainability measurement contract!definition}, which extends the reproducible measurement contract of @sec-performance-engineering-measurement-contract. That contract already fixes the workload and its quality gate, the system state, the timing boundary, and a statistical report with its window and spread. A sustainability claim adds five fields that fix what the energy figure covers and how it becomes carbon:
+A sustainability claim is comparable only when it satisfies a **sustainability measurement contract**\index{Sustainability measurement contract!definition}, which extends the reproducible measurement contract of @sec-performance-engineering-measurement-contract. That contract already fixes the workload and its quality criterion, the system state, the timing boundary, and a statistical report with its window and spread. A sustainability claim adds five fields that fix what the energy figure covers and how it becomes carbon:
 
 - The functional unit names the work being charged, such as one completed training run or 1,000 served requests at a specified output quality.
 - The system boundary states which compute, memory, network, facility, manufacturing, and end-of-life terms enter that account [@iso140402006lca; @iso140442006lca].
@@ -1373,6 +1483,8 @@ class PueEfficiency:
     annual_savings_usd = retrofit.result.saved_cost.to(USD)
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(8000 < annual_savings.to(MWh).magnitude < 9000, f"Savings {annual_savings.to(MWh).magnitude:.0f} MWh unexpected")
+    check(round(pue_old, 2) == 1.58, "Prose: PUE 1.58")
+    check(round(pue_new, 2) == 1.1, "Prose: PUE 1.10")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     pue_it_mw_str = fmt_power(p_it, unit=MW, precision=0, commas=False)
     pue_old_str = fmt(pue_old, precision=2, commas=False)
@@ -1523,7 +1635,7 @@ class ServingFootprintFactors:
     mb_g_str = fmt(round(mb_g, 3), precision=3)
 ```
 
-Serving has a water account too, and it is computed the same way. Google reports a fleet WUE of `{python} ServingFootprintFactors.wue_str` L/kWh for the data centers that serve its Gemini assistant [@elsworth2025measuring]. The same study measured the energy of the median Gemini text prompt across the serving stack (@sec-sustainable-ai-inference-energy-costs-aec9 examines that measurement). Applied to that prompt's IT energy, which excludes facility overhead, the WUE gives the `{python} ServingFootprintFactors.water_ml_str` mL of water per prompt that the study reports. A single prompt's water is negligible. A service answering billions of prompts a day turns the same arithmetic into a facility-scale demand, which is why the cooling choice, and the watershed it draws on, belongs in the serving design rather than only in the training budget. How a facility operates the cooling plant it already has also changes these facility-level metrics.
+Serving has a water account too, and it is computed the same way. Google reports a fleet WUE of `{python} ServingFootprintFactors.wue_str` L/kWh for the data centers that serve its Gemini assistant [@elsworth2025measuring]. The same study measured the energy of the median Gemini text prompt across the serving stack (@sec-sustainable-ai-inference-energy-costs-aec9 examines that measurement). Applied to that prompt's IT energy, which excludes facility overhead, the WUE gives an estimate close to the `{python} ServingFootprintFactors.water_ml_str` mL of water per prompt that the study reports. A single prompt's water is negligible. A service answering billions of prompts a day turns the same arithmetic into a facility-scale demand, which is why the cooling choice, and the watershed it draws on, belongs in the serving design rather than only in the training budget. How a facility operates the cooling plant it already has also changes these facility-level metrics.
 
 #### DeepMind energy efficiency case study {#sec-sustainable-ai-case-study-deepmind-energy-efficiency-84fd}
 
@@ -1558,14 +1670,16 @@ The first rung of that metric ladder is energy consumed per operation, typically
 # │      Hardware.Tech.Op.FlopFp32.energy (Horowitz 2014).
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import Hardware
 from mlsysim.core.units import flop, pJ
-from mlsysim.fmt import check, fmt, fmt_energy_per_flop, fmt_multiple
+from mlsysim.fmt import check, fmt, fmt_energy_per_flop, fmt_multiple, fmt_word, fmt_int
 
 class EnergyPerOpCoefficients:
     """Architecture-effective energy per FLOP used by the chapter's models."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    process_nm = Hardware.Tech.Op.FlopFp32.process_node.to("nm").magnitude
     cpu = Hardware.Tech.EffectiveCompute.Cpu.energy_per_flop
     gpu = Hardware.Tech.EffectiveCompute.Gpu.energy_per_flop
     tpu = Hardware.Tech.EffectiveCompute.Tpu.energy_per_flop
@@ -1577,11 +1691,14 @@ class EnergyPerOpCoefficients:
     gpu_over_mult = (gpu / fp32_mult).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(process_nm == 45, "Prose: the bare FP32 multiply uses a 45 nm process")
     check(asic < tpu < gpu < cpu, "Coefficients must fall from CPU to fixed-function ASIC")
     check(abs(cpu_to_asic - 1000) < 1, "Prose says the coefficients span three orders of magnitude")
     check(gpu_over_mult > 2, "The effective GPU coefficient should sit well above a bare FP32 multiply")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    process_nm_value_str = fmt_int(process_nm)
+    span_word_str = fmt_word(math.log10(cpu_to_asic))
     cpu_str = fmt_energy_per_flop(cpu, unit=pJ / flop, precision=0, commas=False)
     gpu_str = fmt_energy_per_flop(gpu, unit=pJ / flop, precision=0, commas=False)
     tpu_str = fmt_energy_per_flop(tpu, unit=pJ / flop, precision=0, commas=False)
@@ -1589,7 +1706,7 @@ class EnergyPerOpCoefficients:
     fp32_mult_pj_value_str = fmt(fp32_mult.to(pJ / flop).magnitude, precision=1, commas=False)
 ```
 
-Hardware architecture changes which overheads can be reduced. Each architecture class carries an effective energy coefficient in this chapter's models, paired with the measurement needed to test it (@tbl-energy-per-op). The coefficients span three orders of magnitude, from `{python} EnergyPerOpCoefficients.cpu_str` for a general-purpose core, where instruction fetch and control dominate each operation, to `{python} EnergyPerOpCoefficients.asic_str` for a fixed-function datapath. They fold local operand delivery and control into each operation, which is why the GPU coefficient of `{python} EnergyPerOpCoefficients.gpu_str` sits well above the roughly `{python} EnergyPerOpCoefficients.fp32_mult_pj_value_str` pJ of a bare FP32 multiply at 45 nm [@horowitz2014]. They are order-of-magnitude modeling inputs, not a ranking of products.
+Hardware architecture changes which overheads can be reduced. Each architecture class carries an effective energy coefficient in this chapter's models, paired with the measurement needed to test it (@tbl-energy-per-op). The coefficients span `{python} EnergyPerOpCoefficients.span_word_str` orders of magnitude, from `{python} EnergyPerOpCoefficients.cpu_str` for a general-purpose core, where instruction fetch and control dominate each operation, to `{python} EnergyPerOpCoefficients.asic_str` for a fixed-function datapath. They fold local operand delivery and control into each operation, which is why the GPU coefficient of `{python} EnergyPerOpCoefficients.gpu_str` sits well above the roughly `{python} EnergyPerOpCoefficients.fp32_mult_pj_value_str` pJ of a bare FP32 multiply at `{python} EnergyPerOpCoefficients.process_nm_value_str` nm [@horowitz2014]. They are order-of-magnitude modeling inputs, not a ranking of products.
 
 | **Architecture**                            |         **Effective energy (model)**        | **Potential energy advantage**            | **Comparison must include**                           |
 |:--------------------------------------------|:-------------------------------------------:|:------------------------------------------|:------------------------------------------------------|
@@ -1658,6 +1775,8 @@ class MemoryHierarchyEnergy:
     check(abs(operand_over_flop - 64) < 0.5, f"Operand-to-FLOP energy ratio drifted: {operand_over_flop}")
     check(net_over_fabric > 10, f"Whole-system network row should exceed the fabric-path figure by more than 10x: {net_over_fabric}")
     check(fp16_mac_energy < (e_compute * flop).to(pJ), f"Bare FP16 MAC should sit below the effective GPU coefficient: {fp16_mac_energy}")
+    check(round(operand_energy.to(pJ).magnitude) == 640, "Prose: 640 pJ")
+    check(round((e_compute * flop).to(pJ).magnitude) == 10, "Prose: 10 pJ")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     reg_pj_per_byte_str = fmt_energy_per_byte(reg, precision=1, commas=False)
@@ -1776,6 +1895,11 @@ class MatMulEnergyAnalysis:
     check(abs(ai_small - crossover_ai) < 1e-9, "small matrix must sit at the energy crossover")
     check(abs(comp_small_pj - mem_small_pj) < 1.0, "compute and memory energy must balance at the crossover")
     check(ai_large > crossover_ai > ai_vec, "large case compute-bound; vector case memory-bound")
+    check(round(crossover_ai) == 16, "Prose: 16 FLOP per byte")
+    check(round(e_move) == 160, "Prose: 160 pJ per byte")
+    check(round(e_compute) == 10, "Prose: 10 pJ per FLOP")
+    check(round(n_large) == 1000, "Prose: Large matrix ($\\SquareGemmDimension = 1000$)")
+    check(round(n_vec) == 1000, "Prose: Vector addition ($\\VectorElementCount= 1000$)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     e_compute_str = fmt_energy_per_flop(Hardware.Tech.EffectiveCompute.Gpu.energy_per_flop, unit=pJ / flop, precision=0, commas=False)
@@ -1875,7 +1999,7 @@ ax.annotate(
 # Direct labels for the regimes and the two curves (no legend, no corner text box).
 ax.text(0.13, 40, f'movement-bound\n{e_move:g} pJ/byte', ha='left', va='center', fontsize=11, color=COLORS['BlueLine'], fontweight='bold')
 ax.text(900, ceiling * 1.12, f'compute-bound, {e_compute:g} pJ/FLOP', ha='right', va='bottom', fontsize=11, color='#9a4a0b', fontweight='bold')
-ax.text(850.0, 1000 / (e_compute + e_move / 850.0) * 0.82, 'compute + memory energy', ha='right', va='top', fontsize=10.5, color=COLORS['primary'])
+ax.text(850.0, 1000 / (e_compute + e_move / 850.0) * 0.82, 'compute +\nmemory energy', ha='right', va='top', fontsize=10.5, color=COLORS['primary'])
 ax.set_xlim(ai[0], ai[-1])
 ax.set_ylim(0.45, ceiling * 1.6)
 ax.set_xlabel('Arithmetic intensity (FLOP/byte)')
@@ -2005,6 +2129,7 @@ class OptimizerStateFootprint:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(moments.magnitude - 560) < 15, f"Moment bytes drifted: {moments}")
+    check(round(params / 1e9) == 70, "Prose: 70B model")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     moments_str = fmt_memory(moments, unit=GB, precision=0, commas=False)
@@ -2033,9 +2158,10 @@ The manufacturing phase contributes embodied carbon\index{Embodied carbon!hardwa
 # │ How: pulling Hardware.Cloud.H100.tdp from mlsysim.core.units.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import Hardware, Infrastructure
 from mlsysim.core.units import kilogram, kWh, watt, week
-from mlsysim.fmt import check, fmt_mass, fmt_power
+from mlsysim.fmt import check, fmt_mass, fmt_power, fmt_word
 
 class GpuEmissionsScenario:
     """H100 operational footprint reference."""
@@ -2051,21 +2177,24 @@ class GpuEmissionsScenario:
     weeks_to_match_embodied = (h100_embodied / weekly_operational).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(3 < weeks_to_match_embodied < 4, "Prose: the match falls between weeks three and four")
     check(h_h100_tdp.to(watt).magnitude == 700, "H100 TDP should be 700W")
     check(3 <= weeks_to_match_embodied <= 4, f"Footnote says three to four weeks, got {weeks_to_match_embodied:.2f}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    lower_week_word_str = fmt_word(math.floor(weeks_to_match_embodied))
+    upper_week_word_str = fmt_word(math.ceil(weeks_to_match_embodied))
     h_h100_tdp_w_str = fmt_power(h_h100_tdp, unit=watt, precision=0, commas=False)
     h100_embodied_kg_str = fmt_mass(h100_embodied, unit=kilogram, precision=0, commas=False)
 ```
 
-[^fn-embodied-hardware-carbon]: **Embodied carbon break-even**\index{Embodied carbon!hardware lifecycle}: Embodied carbon covers manufacturing, transport, and end-of-life treatment rather than use. Allocating NVIDIA's HGX H100 baseboard product carbon footprint evenly across its eight GPUs gives roughly `{python} GpuEmissionsScenario.h100_embodied_kg_str` CO~2~e per H100 [@nvidia2025hgxh100pcf]; assuming continuous accelerator power of `{python} GpuEmissionsScenario.h_h100_tdp_w_str` on the average U.S. grid, the modeled operational emissions match that allocation in roughly three to four weeks. This comparison omits host and facility overhead and uses rated power rather than a measured workload trace. A cleaner grid lengthens the modeled interval, but this equality alone does not decide whether replacing hardware reduces future emissions.
+[^fn-embodied-hardware-carbon]: **Embodied carbon break-even**\index{Embodied carbon!hardware lifecycle}: Embodied carbon covers manufacturing, transport, and end-of-life treatment rather than use. Allocating NVIDIA's HGX H100 baseboard product carbon footprint evenly across its `{python} HgxH100EmbodiedCarbon.gpus_word_str` GPUs gives roughly `{python} GpuEmissionsScenario.h100_embodied_kg_str` CO~2~e per H100 [@nvidia2025hgxh100pcf]; assuming continuous accelerator power of `{python} GpuEmissionsScenario.h_h100_tdp_w_str` on the average U.S. grid, the modeled operational emissions match that allocation in roughly `{python} GpuEmissionsScenario.lower_week_word_str` to `{python} GpuEmissionsScenario.upper_week_word_str` weeks. This comparison omits host and facility overhead and uses rated power rather than a measured workload trace. A cleaner grid lengthens the modeled interval, but this equality alone does not decide whether replacing hardware reduces future emissions.
 
 ### Emission scopes and the development boundary {#sec-sustainable-ai-comprehensive-carbon-accounting-methodologies-62fc}
 
 When an AI organization rents a cloud GPU cluster, the electricity that powers the run appears on the cloud provider's utility bill, the chip fabrication emissions appear in the foundry's inventory, and neither registers as direct fuel or electricity on the renter's own meters. Whereas the training, inference, and manufacturing account groups emissions by the physical activity that produces them, the three emission scopes defined by the **Greenhouse Gas (GHG) Protocol**\index{Greenhouse Gas Protocol!definition}\index{GHG Protocol|see{Greenhouse Gas Protocol}} [@ghgprotocol2023] classify that same footprint relative to a reporting organization. These are different views of the same emissions, not additional totals to add together. Connecting the workload account to an organizational inventory requires naming who owns the equipment, purchases the electricity, and buys the service.
 
-Within an owned data-center facility boundary, Scope 1 emissions\index{Scope 1 emissions!direct emissions}\index{Scope 1 emissions!backup generators and refrigerants}\index{Scope 1 emissions!direct operational emissions} include direct combustion in owned generators and refrigerant leakage from cooling equipment, whereas purchased electricity used to run cooling or IT equipment belongs in Scope 2, not Scope 1. Scope 2 emissions\index{Scope 2 emissions!indirect energy emissions}\index{Scope 2 emissions!purchased electricity}\index{Scope 2 emissions!grid energy mix} represent indirect emissions from purchased electricity, steam, heat, and cooling consumed by the reporting organization. Purchased electricity is often the dominant category for an operator's owned facility, and it varies dramatically by geographic location and grid energy mix. Electricity used by a cloud provider is Scope 2 for that provider, but a customer's purchased cloud service is generally accounted for in the customer's Scope 3 value chain. The physical electrons do not change; the reporting boundary does. The geography notebook in @sec-sustainable-ai-scale-environmental-impact-ac9a uses a declared pair of illustrative factors; actual accounting requires factors matched to the location, time, and method.
+Within an owned data-center facility boundary, Scope 1 emissions\index{Scope 1 emissions!direct emissions}\index{Scope 1 emissions!backup generators and refrigerants}\index{Scope 1 emissions!direct operational emissions} include direct combustion in owned generators and refrigerant leakage from cooling equipment, whereas purchased electricity used to run cooling or IT equipment belongs in Scope 2, not Scope 1. Scope 2 emissions\index{Scope 2 emissions!indirect energy emissions}\index{Scope 2 emissions!purchased electricity}\index{Scope 2 emissions!grid energy mix} represent indirect emissions from purchased electricity, steam, heat, and cooling consumed by the reporting organization. Purchased electricity is often the dominant category for an operator's owned facility, and it varies dramatically by geographic location and grid energy mix. Electricity used by a cloud provider is Scope 2 for that provider, but a customer's purchased cloud service is generally accounted for in the customer's Scope 3 value chain. The physical electrons do not change; the reporting boundary does. The geographic comparison in napkin math \ref{nbk-sustainable-ai-geography-carbon} uses a declared pair of illustrative grid factors; actual accounting requires factors matched to the location, time, and method.
 
 Scope 3 emissions\index{Scope 3 emissions!value chain emissions}\index{Scope 3 emissions!hardware manufacturing and supply chain}\index{Scope 3 emissions!accelerator embodied carbon} constitute the most complex category, encompassing hardware manufacturing, cloud supply chains, transportation, disposal, and downstream use. Semiconductor manufacturing is carbon-intensive.[^fn-euv-lithography-energy] The manufacturer reports the same fabrication emissions inside its own organizational boundary, so the two inventories describe one physical emission from two sides. How long operation takes to match that embodied term depends on how hard and on which grid the hardware runs. The H100 break-even worked with the lifecycle phases (@sec-sustainable-ai-threephase-lifecycle-assessment-framework-883a) stretches from a few weeks at rated power on the US-average grid to months or years at low utilization or on a clean grid. Under company-wide or value-chain AI accounting, Scope 3 can dominate even when Scope 2 dominates a single owned facility's operational footprint.
 
@@ -2201,6 +2330,13 @@ class RegionalGridCarbon:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lowest == "Norway" and highest == "Poland", "Prose names Norway and Poland as the extremes")
     check(50 < spread < 100, f"Prose says nearly two orders of magnitude, got {spread:.0f}x")
+    check(len(tonnes) == 9, "Prose: nine regions")
+    check(round(energy.to(MWh).magnitude) == 10000, "Prose: 10,000 MWh")
+    check(round(tonnes["Norway"]) == 100, "Prose: 100 tonnes in Norway")
+    check(round(tonnes["Poland"]) == 8200, "Prose: 8,200 tonnes in Poland")
+    check(round(tonnes["Quebec"]) == 200, "Prose: 200 in Quebec")
+    check(list(tonnes.values()).count(tonnes["Norway"]) == 1, "Prose: Unique Norway minimum")
+    check(list(tonnes.values()).count(tonnes["Poland"]) == 1, "Prose: Unique Poland maximum")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     energy_mwh_str = fmt_energy(energy, unit=MWh, precision=0, commas=True)
@@ -2334,6 +2470,7 @@ Applied to a mid-scale training run, the equation separates the facility energy 
 from mlsysim.fmt import fmt_power, fmt_time
 
 from mlsysim.fmt import (
+    fmt_word,
     fmt,
     fmt_carbon_intensity,
     fmt_params,
@@ -2388,14 +2525,21 @@ class TrainingEmissions:
     embodied_training_value = embodied_training_carbon.to(kilogram).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(standard_lifetime_years == 3 and embodied_lifetime_years == 4, "Prose: servers retire after three to four years")
     check(a100_tdp.to(watt).magnitude == 400, f"Expected 400 W for A100, got {a100_tdp.to(watt).magnitude}")
     check(abs(facility_energy_kwh.magnitude - it_energy_kwh.magnitude * pue) < 0.05, "Facility energy must equal IT energy × PUE")
     check(1.3 < it_power_multiplier < 1.4, f"Unexpected rack IT multiplier: {it_power_multiplier:.2f}")
     check(91 < embodied_training_value < 93, f"Unexpected embodied training kg: {embodied_training_value:.1f}")
     check(embodied_lifetime_years > standard_lifetime_years, "Extended service life must exceed the standard life")
     check(abs(upfront_burden.to(metric_ton).magnitude - 9.6) < 0.05, f"Upfront burden drifted: {upfront_burden.to(metric_ton)}")
+    check(abs((total_carbon / quebec_carbon).to("").magnitude - emissions_ratio) < 1e-9, "Prose: Emissions differ by the grid factor alone")
+    check(total_carbon > 10 * quebec_carbon, "Prose: more than an order of magnitude")
+    check(n_gpus == 64, "Prose: 64-A100")
+    check(abs(pue - Infrastructure.FacilityCooling.BestAir.pue) < 1e-9, "Prose: reproduces the 64-A100 run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    standard_years_word_str = fmt_word(standard_lifetime_years)
+    extended_years_word_str = fmt_word(embodied_lifetime_years)
     training_hours_str = fmt_time(training_duration, hour, precision=0, commas=True, style='word')
     training_days_str = fmt_time(training_days, 'day', precision=0, commas=False, style='word')
     n_gpus_str = fmt(n_gpus, precision=0, commas=False)
@@ -2480,7 +2624,7 @@ class EmbodiedShareSameDenominator:
     quebec_total_share_pct_str = fmt_percent(quebec_total_share, precision=1, commas=False, style="prose")
 ```
 
-Moving the 64-A100 training run of the preceding section from the US-average grid to Quebec's hydro-dominated grid cuts operational emissions by more than an order of magnitude, yet the carbon emitted to fabricate those 64 GPUs in the semiconductor foundry does not fall by a single gram. The training-emissions notebook priced electricity only, where a lower grid emissions factor reduces operational carbon and raises the amortized manufacturing share from about `{python} EmbodiedShareSameDenominator.us_total_share_pct_str` of total emissions on the US-average grid to about `{python} EmbodiedShareSameDenominator.quebec_total_share_pct_str` on Quebec's grid. Whether embodied carbon remains a minor correction or becomes a major share depends on the manufacturing footprint, utilization, and service life, so those quantities must enter the comparison before an engineer can choose between reducing electricity use and extending hardware service.
+Moving the `{python} TrainingEmissions.n_gpus_str`-A100 training run of the preceding section from the US-average grid to Quebec's hydro-dominated grid cuts operational emissions by more than an order of magnitude, yet the carbon emitted to fabricate those 64 GPUs in the semiconductor foundry does not fall by a single gram. Napkin math \ref{nbk-sustainable-ai-training-emissions-calculation} priced electricity only, where a lower grid emissions factor reduces operational carbon and raises the amortized manufacturing share from about `{python} EmbodiedShareSameDenominator.us_total_share_pct_str` of total emissions on the US-average grid to about `{python} EmbodiedShareSameDenominator.quebec_total_share_pct_str` on Quebec's grid. Whether embodied carbon remains a minor correction or becomes a major share depends on the manufacturing footprint, utilization, and service life, so those quantities must enter the comparison before an engineer can choose between reducing electricity use and extending hardware service.
 
 ```{python}
 #| echo: false
@@ -2517,7 +2661,7 @@ class AcceleratorEmbodiedFootprints:
     h100_kg_str = fmt_mass(h100, unit=kilogram, precision=0, commas=False)
 ```
 
-Embodied carbon encompasses emissions from raw material extraction, semiconductor fabrication, assembly, transportation, and end-of-life disposal. For AI hardware, the energy-intensive nature of advanced semiconductor processes dominates manufacturing emissions, including wafer fabrication at advanced process nodes, high-bandwidth memory production, and packaging. An NVIDIA A100 GPU carries an embodied footprint of approximately `{python} AcceleratorEmbodiedFootprints.a100_kg_str` CO~2~e per unit [@luccioni2023estimating]. NVIDIA's HGX H100 product carbon footprint implies roughly `{python} AcceleratorEmbodiedFootprints.h100_kg_str` CO~2~e per H100 when the baseboard footprint is allocated evenly across its eight GPUs [@nvidia2025hgxh100pcf]. @Eq-embodied-daily amortizes this embodied carbon over the hardware lifetime to compute per-use emissions:
+Embodied carbon encompasses emissions from raw material extraction, semiconductor fabrication, assembly, transportation, and end-of-life disposal. For AI hardware, the energy-intensive nature of advanced semiconductor processes dominates manufacturing emissions, including wafer fabrication at advanced process nodes, high-bandwidth memory production, and packaging. An NVIDIA A100 GPU carries an embodied footprint of approximately `{python} AcceleratorEmbodiedFootprints.a100_kg_str` CO~2~e per unit [@luccioni2023estimating]. NVIDIA's HGX H100 product carbon footprint implies roughly `{python} AcceleratorEmbodiedFootprints.h100_kg_str` CO~2~e per H100 when the baseboard footprint is allocated evenly across its `{python} HgxH100EmbodiedCarbon.gpus_word_str` GPUs [@nvidia2025hgxh100pcf]. @Eq-embodied-daily amortizes this embodied carbon over the hardware lifetime to compute per-use emissions:
 
 $$\text{CO}_{2,\text{embodied,daily}} = \frac{\text{CO}_{2,\text{manufacturing}}}{\HardwareServiceLife\times 365}$$ {#eq-embodied-daily}
 with $\HardwareServiceLife$ in years.
@@ -2571,6 +2715,9 @@ class EmbodiedCarbonAmort:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(embodied_carbon_job.to(kilogram).magnitude < 1.0, f"Expected small amortized cost, got {embodied_carbon_job.to(kilogram).magnitude:.2f}")
+    check(op_carbon_dirty > embodied_carbon_job, "Prose: electricity dominates")
+    check(op_carbon_clean < op_carbon_dirty, "Prose: operational drops")
+    check(share_clean_pct >= 10, "Prose: a significant fraction")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h_h100_tdp_kw_str = fmt_power(h100_tdp, unit=kilowatt, precision=1, commas=False)
@@ -2610,7 +2757,7 @@ with $\HardwareServiceLife$ in years and $\JobDuration$ in hours.
 
 :::
 
-The perspective's H100 job, like the lifecycle notebook later in this chapter, amortizes over the `{python} TrainingEmissions.standard_lifetime_years_attr_str` standard service life. The A100 calculation below keeps its own setup's `{python} TrainingEmissions.embodied_lifetime_years_attr_str` extended life, which spreads the same manufacturing carbon over more service. For an accelerator with `{python} TrainingEmissions.embodied_kg_per_accelerator_str` embodied carbon (the A100 estimate cited earlier) and that `{python} TrainingEmissions.embodied_lifetime_years_attr_str` data center lifetime, the first step is daily amortization: `{python} TrainingEmissions.embodied_kg_per_accelerator_str` / (`{python} TrainingEmissions.embodied_lifetime_years_str` $\times$ `{python} TrainingEmissions.days_per_year_str`) $\approx$ `{python} TrainingEmissions.embodied_daily_kg_str`/day. The second step assigns that daily share to the job: a training run lasting `{python} TrainingEmissions.training_days_str` on `{python} TrainingEmissions.n_gpus_str` accelerators carries `{python} TrainingEmissions.n_gpus_str` $\times$ `{python} TrainingEmissions.training_days_str` $\times$ `{python} TrainingEmissions.embodied_daily_kg_str` $\approx$ `{python} TrainingEmissions.embodied_training_kg_str` CO~2~ of amortized embodied carbon.
+The perspective's H100 job, like the lifecycle estimate in napkin math \ref{nbk-sustainable-ai-lifecycle-carbon-estimation}, amortizes over the `{python} TrainingEmissions.standard_lifetime_years_attr_str` standard service life. The A100 calculation below keeps its own setup's `{python} TrainingEmissions.embodied_lifetime_years_attr_str` extended life, which spreads the same manufacturing carbon over more service. For an accelerator with `{python} TrainingEmissions.embodied_kg_per_accelerator_str` embodied carbon (the A100 estimate cited earlier) and that `{python} TrainingEmissions.embodied_lifetime_years_attr_str` data center lifetime, the first step is daily amortization: `{python} TrainingEmissions.embodied_kg_per_accelerator_str` / (`{python} TrainingEmissions.embodied_lifetime_years_str` $\times$ `{python} TrainingEmissions.days_per_year_str`) $\approx$ `{python} TrainingEmissions.embodied_daily_kg_str`/day. The second step assigns that daily share to the job: a training run lasting `{python} TrainingEmissions.training_days_str` on `{python} TrainingEmissions.n_gpus_str` accelerators carries `{python} TrainingEmissions.n_gpus_str` $\times$ `{python} TrainingEmissions.training_days_str` $\times$ `{python} TrainingEmissions.embodied_daily_kg_str` $\approx$ `{python} TrainingEmissions.embodied_training_kg_str` CO~2~ of amortized embodied carbon.
 
 Adding that `{python} TrainingEmissions.embodied_training_kg_str` embodied contribution to the `{python} TrainingEmissions.emissions_kg_str` of operational emissions calculated earlier for the US-average grid yields the `{python} EmbodiedShareSameDenominator.us_total_share_pct_str` manufacturing share noted at the start of this section, whereas pairing the same hardware burden with Quebec's `{python} TrainingEmissions.quebec_emissions_kg_str` of operational emissions raises the manufacturing share to `{python} EmbodiedShareSameDenominator.quebec_total_share_pct_str`. The manufacturing term did not change; the cleaner grid shrank everything around it.
 
@@ -2694,6 +2841,11 @@ class LifecycleCarbonEstimate:
         abs(total_facility_energy_kwh - facility_power_kw_mag * hours_per_day * training_days) < 1.0,
         "Facility energy must match power × hours × days",
     )
+    check(
+        abs(embodied_tonnes - (n_gpus * embodied_kg_per_gpu * kilogram * amortization_window_months / amortization_months).to(metric_ton).magnitude)
+        < 1e-9,
+        "Prose: Allocation follows the stated occupancy window",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_gpus_str = fmt(n_gpus, precision=0)
@@ -2724,7 +2876,7 @@ Variables: `{python} LifecycleCarbonEstimate.n_gpus_str` H100 GPUs, `{python} Li
 
 **Math**: Accelerator power = `{python} LifecycleCarbonEstimate.n_gpus_str` $\times$ `{python} LifecycleCarbonEstimate.gpu_tdp_kw_str` $\approx$ `{python} LifecycleCarbonEstimate.accelerator_power_kw_str`. Applying the DGX H100 rack profile for host, memory, networking, and conversion support raises the IT load to `{python} LifecycleCarbonEstimate.it_power_kw_str`; facility power = `{python} LifecycleCarbonEstimate.it_power_kw_str` $\times$ `{python} LifecycleCarbonEstimate.pue_str` $\approx$ `{python} LifecycleCarbonEstimate.facility_power_kw_str`. Energy = `{python} LifecycleCarbonEstimate.facility_power_kw_str` $\times$ `{python} LifecycleCarbonEstimate.hours_per_day_str` $\times$ `{python} LifecycleCarbonEstimate.training_days_str` $\approx$ `{python} LifecycleCarbonEstimate.facility_energy_kwh_str`. Emissions $\approx$ `{python} LifecycleCarbonEstimate.operational_tonnes_str` $\text{CO}_2$.
 
-Embodied: Assume manufacturing footprint is $\approx$ `{python} LifecycleCarbonEstimate.embodied_kg_per_gpu_str` $\text{CO}_2$ per H100 GPU, allocating NVIDIA's HGX H100 baseboard product carbon footprint evenly across its eight GPUs [@nvidia2025hgxh100pcf]. This worked account uses time-based allocation: it assigns the job the fraction of manufacturing emissions corresponding to its `{python} LifecycleCarbonEstimate.amortization_window_months_value_str`-month occupancy of a `{python} LifecycleCarbonEstimate.lifecycle_years_value_str`-year service life. Under that declared rule, (`{python} LifecycleCarbonEstimate.n_gpus_str` $\times$ `{python} LifecycleCarbonEstimate.embodied_kg_per_gpu_str`) $\times$ (`{python} LifecycleCarbonEstimate.amortization_window_months_value_str` month / `{python} LifecycleCarbonEstimate.amortization_months_value_str` months) $\approx$ `{python} LifecycleCarbonEstimate.embodied_tonnes_str` $\text{CO}_2$.
+Embodied: Assume manufacturing footprint is $\approx$ `{python} LifecycleCarbonEstimate.embodied_kg_per_gpu_str` $\text{CO}_2$ per H100 GPU, allocating NVIDIA's HGX H100 baseboard product carbon footprint evenly across its `{python} HgxH100EmbodiedCarbon.gpus_word_str` GPUs [@nvidia2025hgxh100pcf]. This worked account uses time-based allocation: it assigns the job the fraction of manufacturing emissions corresponding to its `{python} LifecycleCarbonEstimate.amortization_window_months_value_str`-month occupancy of a `{python} LifecycleCarbonEstimate.lifecycle_years_value_str`-year service life. Under that declared rule, (`{python} LifecycleCarbonEstimate.n_gpus_str` $\times$ `{python} LifecycleCarbonEstimate.embodied_kg_per_gpu_str`) $\times$ (`{python} LifecycleCarbonEstimate.amortization_window_months_value_str` month / `{python} LifecycleCarbonEstimate.amortization_months_value_str` months) $\approx$ `{python} LifecycleCarbonEstimate.embodied_tonnes_str` $\text{CO}_2$.
 
 **Result**: Adding the operational and manufacturing estimates before rounding gives `{python} LifecycleCarbonEstimate.total_tonnes_str` $\text{CO}_2$.
 
@@ -2734,11 +2886,51 @@ Embodied: Assume manufacturing footprint is $\approx$ `{python} LifecycleCarbonE
 
 Time is one defensible allocation basis, not a universal one. Shared fleets may instead allocate embodied emissions by accelerator-hours, reserved capacity, or a workload's share of useful computation. Google's cloud carbon reporting combines two of these bases, allocating the energy and emissions of shared machines by each customer's resource reservations and hourly measured usage [@schneider2024carbon]. The chosen denominator must be reported and applied consistently; otherwise a low-utilization job can appear artificially inexpensive merely because another tenant absorbs the idle capacity. These workload shares support engineering comparisons; they do not determine the reporting year or category in a corporate emissions inventory. Procurement decisions need the unallocated fleet total as well as the workload-attributed share, because amortization changes ownership of an emission in the inventory but does not remove it from the atmosphere.
 
-Every lifecycle estimate should therefore carry an uncertainty interval rather than a single authoritative total. Average workload power, PUE, grid intensity, hardware lifetime, utilization, and manufacturing footprint are measured or modeled with different errors. A sensitivity analysis varies the assumptions that could reverse the decision, including clean-grid versus carbon-intensive operation, three- versus five-year service life, and low versus high serving volume. It then reports whether the preferred design remains preferred. Precision in arithmetic cannot compensate for an unstable system boundary.
+```{python}
+#| echo: false
+#| label: lifespan-extension-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LIFESPAN EXTENSION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-sustainable-ai-extending-hardware-lifespan-b028 and the
+# │          embodied-carbon pitfall in the fallacies.
+# │
+# │ Goal: Derive the per-year embodied-carbon reduction from extending service.
+# │ Show: 3 → 5 years cuts embodied carbon per service-year by 40 percent.
+# │ How: reduction = 1 − short / long.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Infrastructure, Scenarios
+from mlsysim.fmt import check, fmt_percent, fmt_time, fmt_word
+
+class LifespanExtension:
+    """Embodied carbon per year of service under a longer hardware life."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    extension = Scenarios.AcceleratorLifeExtension
+    short_years = extension.short_life.to("year").magnitude
+    long_years = extension.long_life.to("year").magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    reduction = extension.result.annual_charge_reduction
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(short_years == 3 and long_years == 5, "Prose: compare three- and five-year service lives")
+    check(abs(reduction - 0.4) < 1e-9, f"Lifespan reduction drifted: {reduction}")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    short_word_str = fmt_word(short_years)
+    long_word_str = fmt_word(long_years)
+    short_years_str = fmt_time(short_years, 'year', precision=0, commas=False, style='word')
+    long_years_str = fmt_time(long_years, 'year', precision=0, commas=False, style='word')
+    reduction_pct_str = fmt_percent(reduction, precision=0, commas=False, style="prose")
+```
+
+Every lifecycle estimate should therefore carry an uncertainty interval rather than a single authoritative total. Average workload power, PUE, grid intensity, hardware lifetime, utilization, and manufacturing footprint are measured or modeled with different errors. A sensitivity analysis varies the assumptions that could reverse the decision, including clean-grid versus carbon-intensive operation, `{python} LifespanExtension.short_word_str`- versus `{python} LifespanExtension.long_word_str`-year service life, and low versus high serving volume. It then reports whether the preferred design remains preferred. Precision in arithmetic cannot compensate for an unstable system boundary.
 
 The balance among these terms changes with serving volume and duration. A high-volume service can exceed its entire training footprint within months, or within days at higher traffic, a crossover that @sec-sustainable-ai-inference-energy-costs-aec9 works through for a deployed model.
 
-The account becomes an engineering tool when it runs on every job rather than once after the fact. A partial lifecycle carbon calculator\index{Lifecycle carbon calculation!implementation} (@lst-carbon-calculation) combines average accelerator power (here the rated TDP) and runtime, the rack support multiplier, a declared facility PUE, an explicitly selected grid-intensity factor, and amortized embodied carbon. Its example reproduces the 64-A100 run, with each input drawn from the facility, grid, or hardware profile it describes; @sec-sustainable-ai-regional-grid-intensity-data-sources-0b88 compares the sources of the grid factor.
+The account becomes an engineering tool when it runs on every job rather than once after the fact. A partial lifecycle carbon calculator\index{Lifecycle carbon calculation!implementation} (@lst-carbon-calculation) combines average accelerator power (here the rated TDP) and runtime, the rack support multiplier, a declared facility PUE, an explicitly selected grid-intensity factor, and amortized embodied carbon. Its example reproduces the `{python} TrainingEmissions.n_gpus_str`-A100 run, with each input drawn from the facility, grid, or hardware profile it describes; @sec-sustainable-ai-regional-grid-intensity-data-sources-0b88 compares the sources of the grid factor.
 
 ::: {#lst-carbon-calculation lst-cap="**Lifecycle Carbon Calculation**: Computing total carbon footprint including operational and embodied emissions."}
 
@@ -2884,13 +3076,14 @@ class IeaDatacenterEmissions:
     share_2024 = 0.015  # IEA (2025), Energy and AI
     today_mt = 180.0 * Mt  # IEA (2025), Energy and AI
     base_2035_mt = 300.0 * Mt  # IEA (2025), Energy and AI
-    sector_share = 0.015  # IEA (2025), Energy and AI
+    sector_share = 0.015  # IEA (2025), Energy and AI, Base Case: "less than 1.5%" of energy-sector emissions through 2035 (a period ceiling, not a current share)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format the loaded values directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(base_2035_mt > today_mt, "Prose says emissions are projected to grow by 2035.")
+    check(round(sector_share * 100, 1) == 1.5, "Prose: the IEA 2025 Base Case keeps data-center emissions under its 1.5 percent period ceiling")
     check(share_2024 < 0.03, "Footnote says the share grows toward 2030.")  # IEA (2025), Energy and AI
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2951,6 +3144,11 @@ class UsDatacenterElectricity:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < growth_2014_2024 < 3.6, "Prose says consumption more than tripled from 2014 to 2024")
     check(us_2030_low < us_2030_ref < us_2030_high, "Reference case must sit inside the 2030 range")
+    check(round(us_2014) == 58, "Prose: 58 TWh")
+    check(round(us_2024) == 192, "Prose: 192 TWh")
+    check(round(us_2030_low) == 521, "Prose: 521 TWh")
+    check(round(us_2030_high) == 843, "Prose: 843 TWh")
+    check(round(us_2030_ref) == 649, "Prose: 649 TWh")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     us_2014_twh_str = fmt_energy(us_2014 * TWh, unit=TWh, precision=0, commas=False)
@@ -3176,6 +3374,9 @@ class GridQueue:
             goal_line=6,  # Target turnaround for logic layer
         )
 
+    check(round(gpu_lead_time_months) == 6, "Prose: 6-month")
+    check(round(substation_lead_time_months) == 24, "Prose: 24-month")
+
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ratio_mult_str = fmt_multiple(lead_time_ratio, precision=0, commas=False)
     gpu_lead_time_months_str = fmt_time(gpu_lead_time_months, 'month', precision=0, commas=False, style='word')
@@ -3262,7 +3463,7 @@ Higher-voltage distribution is one of the few design changes that shrinks this o
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Infrastructure
-from mlsysim.fmt import check, fmt, fmt_percent, fmt_power, fmt_usd
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_power, fmt_usd, fmt_word
 from mlsysim.core.units import kW, hour, HOURS_PER_YEAR
 
 class DistributionEfficiencySavings:
@@ -3290,6 +3491,7 @@ class DistributionEfficiencySavings:
     check(abs(per_rack_saved.to(kW).magnitude - 0.99) < 0.01, "Per-rack saving drifted")
     check(abs(facility_saved.to(kW).magnitude - 297) < 1, "Facility saving drifted")
     check(540000 < savings < 550000, f"Lifecycle savings drifted: {savings}")
+    check(nodes_per_rack == 4, "Prose: four-node racks")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     low_eff_pct_str = fmt_percent(low_eff, precision=0, commas=False, style="prose")
@@ -3300,13 +3502,14 @@ class DistributionEfficiencySavings:
     n_racks_str = fmt(n_racks, precision=0, commas=False)
     facility_saved_kw_str = fmt_power(facility_saved, unit=kW, precision=0, commas=False)
     additional_nodes_str = fmt(additional_nodes, precision=0, commas=False)
+    nodes_word_str = fmt_word(nodes_per_rack)
     additional_racks_str = fmt(additional_racks, precision=0, commas=False)
     lifecycle_years_str = fmt(lifecycle_years, precision=0, commas=False)
     rate_usd_str = fmt_usd(rate, precision=2, commas=False, per="kWh")
     savings_usd_str = fmt_usd(savings, precision=0, commas=True, approx=True)
 ```
 
-At ML rack power densities, the difference between `{python} DistributionEfficiencySavings.low_eff_pct_str` and `{python} DistributionEfficiencySavings.high_eff_pct_str` distribution efficiency is meaningful. Using `{python} DistributionEfficiencySavings.rack_power_kw_str` as a reference rack load, a first-order estimate applies the difference between those efficiencies as `{python} DistributionEfficiencySavings.gain_pct_str` of that load, yielding approximately `{python} DistributionEfficiencySavings.per_rack_saved_kw_str` per rack. Across `{python} DistributionEfficiencySavings.n_racks_str` racks, the estimated reduction is `{python} DistributionEfficiencySavings.facility_saved_kw_str`, equivalent to roughly `{python} DistributionEfficiencySavings.additional_nodes_str` GPU nodes or `{python} DistributionEfficiencySavings.additional_racks_str` four-node racks under this power mix. Sustaining that reduction over a `{python} DistributionEfficiencySavings.lifecycle_years_str`-year lifecycle at `{python} DistributionEfficiencySavings.rate_usd_str` gives estimated electricity savings of `{python} DistributionEfficiencySavings.savings_usd_str`. An exact fixed-load comparison divides delivered power by each efficiency before subtracting input powers. The released capacity can support more work or lower consumption; spending it on additional nodes does not preserve the same electricity saving.
+At ML rack power densities, the difference between `{python} DistributionEfficiencySavings.low_eff_pct_str` and `{python} DistributionEfficiencySavings.high_eff_pct_str` distribution efficiency is meaningful. Using `{python} DistributionEfficiencySavings.rack_power_kw_str` as a reference rack load, a first-order estimate applies the difference between those efficiencies as `{python} DistributionEfficiencySavings.gain_pct_str` of that load, yielding approximately `{python} DistributionEfficiencySavings.per_rack_saved_kw_str` per rack. Across `{python} DistributionEfficiencySavings.n_racks_str` racks, the estimated reduction is `{python} DistributionEfficiencySavings.facility_saved_kw_str`, equivalent to roughly `{python} DistributionEfficiencySavings.additional_nodes_str` GPU nodes or `{python} DistributionEfficiencySavings.additional_racks_str` `{python} DistributionEfficiencySavings.nodes_word_str`-node racks under this power mix. Sustaining that reduction over a `{python} DistributionEfficiencySavings.lifecycle_years_str`-year lifecycle at `{python} DistributionEfficiencySavings.rate_usd_str` gives estimated electricity savings of `{python} DistributionEfficiencySavings.savings_usd_str`. An exact fixed-load comparison divides delivered power by each efficiency before subtracting input powers. The released capacity can support more work or lower consumption; spending it on additional nodes does not preserve the same electricity saving.
 
 ```{python}
 #| echo: false
@@ -3355,7 +3558,7 @@ class H100TdpRackRecap:
 # │          against the registry aggregate; percentages = component/total × 100.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt, fmt_percent, fmt_power
+from mlsysim.fmt import check, fmt, fmt_percent, fmt_power, fmt_word
 from mlsysim.core.units import kilowatt, watt
 
 class RackPowerBudget:
@@ -3389,6 +3592,7 @@ class RackPowerBudget:
     cooling_pue = (total_kw / (total_kw - cooling_kw)).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(nodes_per_rack == 4, "Prose: four DGX H100 nodes per rack")
     check(num_gpus == 32, f"Expected 32 GPUs, got {num_gpus}")
     check(abs(gpu_kw.magnitude - 22.4) < 0.1, f"GPU power ({gpu_kw.magnitude:.1f} kW)")
     check(
@@ -3399,6 +3603,8 @@ class RackPowerBudget:
     check(pct_sum == 100, f"Percentages sum to {pct_sum}, expected 100")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    nodes_word_str = fmt_word(nodes_per_rack)
+    nodes_title_str = fmt_word(nodes_per_rack, capitalize=True)
     num_gpus_str = fmt(num_gpus, precision=0, commas=False)
     gpu_tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
     gpu_kw_str = fmt_power(gpu_kw, unit=kilowatt, precision=1, commas=False)
@@ -3459,7 +3665,7 @@ class RackItSubtotal:
     total_over_gpu_pct_str = fmt_percent(round(total_over_gpu * 100) / 100, precision=0, commas=False, style="prose")  # prose says "about"
 ```
 
-@Sec-compute-rack sizes the power envelope of a four-node DGX H100 rack; the same rack also shows which parts of a budget are IT load and which are facility overhead. A rack-attributed power budget itemizes more than GPU TDP (@tbl-rack-power). In this scenario, host, fabric, and equipment-side conversion losses belong to the IT load and sum to the IT subtotal; the row below it is an illustrative non-IT allocation at the stated PUE. A facility calculation multiplies the IT subtotal by its own PUE rather than reusing that allocation, and facility-side conversion losses are covered by PUE and must not be added again.
+@Sec-compute-rack sizes the power envelope of a `{python} RackPowerBudget.nodes_word_str`-node DGX H100 rack; the same rack also shows which parts of a budget are IT load and which are facility overhead. A rack-attributed power budget itemizes more than GPU TDP (@tbl-rack-power). In this scenario, host, fabric, and equipment-side conversion losses belong to the IT load and sum to the IT subtotal; the row below it is an illustrative non-IT allocation at the stated PUE. A facility calculation multiplies the IT subtotal by its own PUE rather than reusing that allocation, and facility-side conversion losses are covered by PUE and must not be added again.
 
 | **Component**                                                                   |                **Power (kW)**                |              **% of rack total**              |
 |:--------------------------------------------------------------------------------|:--------------------------------------------:|:---------------------------------------------:|
@@ -3472,7 +3678,7 @@ class RackItSubtotal:
 | **Allocated non-IT overhead (PUE ~`{python} RackPowerBudget.cooling_pue_str`)** |  `{python} RackPowerBudget.cooling_kw_str`   |   `{python} RackPowerBudget.cooling_pct_str`  |
 | **Total**                                                                       | **`{python} RackPowerBudget.total_kw_str`**  |                    **100%**                   |
 
-: **Power Budget for a Four-Node DGX H100 Rack**: GPUs consume two thirds of this illustrative rack-attributed total. Host systems, networking, and equipment-side conversion losses form the remaining IT load; the final overhead row represents the scenario's non-IT allocation. The conversion row excludes facility-side losses, which belong in PUE. Applying a different facility PUE requires replacing the non-IT allocation, not multiplying the full table total. {#tbl-rack-power}
+: **Power Budget for a `{python} RackPowerBudget.nodes_title_str`-Node DGX H100 Rack**: GPUs consume two thirds of this illustrative rack-attributed total. Host systems, networking, and equipment-side conversion losses form the remaining IT load; the final overhead row represents the scenario's non-IT allocation. The conversion row excludes facility-side losses, which belong in PUE. Applying a different facility PUE requires replacing the non-IT allocation, not multiplying the full table total. {#tbl-rack-power}
 
 Evaluating DGX H100 power allocation (@tbl-rack-power) reveals that `{python} RackPowerBudget.num_gpus_str` GPUs at `{python} RackPowerBudget.gpu_tdp_w_str` each deliver `{python} RackPowerBudget.gpu_kw_str`. Host, fabric, and conversion losses, however, raise the IT subtotal to `{python} RackItSubtotal.it_kw_str`, about `{python} RackItSubtotal.it_over_gpu_pct_str` above the GPU subtotal. That IT subtotal is the load to multiply by a facility's PUE; the table's final row is one such allocation, which brings the rack-attributed total to about `{python} RackItSubtotal.total_over_gpu_pct_str` above the GPU subtotal. Infrastructure planners who size their facility based on GPU TDP alone will underestimate the electrical load and may discover during commissioning that their power capacity is insufficient.
 
@@ -3523,6 +3729,7 @@ class MegaClusterFacilityPower:
     check(abs(accelerator_power.magnitude - 70) < 0.5, f"Accelerator power drifted: {accelerator_power.magnitude} MW")
     check(it_power.magnitude > 90, f"IT power should include non-GPU support load: {it_power.magnitude} MW")
     check(facility_power.magnitude > it_power.magnitude, "Facility power must exceed IT power")
+    check(90 <= cluster_gpus / Systems.Clusters.Training_1K.total_accelerators <= 110, "Prose: roughly a hundred times")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     cluster_gpus_str = fmt(cluster_gpus, precision=0, commas=True)
@@ -3569,6 +3776,7 @@ class WindFarmEquivalent:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(facility_energy.magnitude - 876) < 1, "Facility annual energy drifted")
     check(abs(wind_equiv - (1 / capacity_factor)) < 0.01, "Wind-farm equivalent drifted")
+    check(wind_energy < facility_energy, "Prose: cannot match that figure")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     facility_power_mw_str = fmt_power(facility_power, unit=MW, precision=0, commas=False)
@@ -3626,6 +3834,7 @@ class H100TdpCoolingRecap:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No bounded prose claim: the worked example displays every quantity directly.
+    check(pue_air > pue_liquid, "Prose: Moving to liquid cooling removes overhead")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     tdp_w_str = fmt_power(gpu_tdp, unit=watt, precision=0, commas=False)
@@ -3711,7 +3920,7 @@ class CoolingTowerWaterUse:
 
 The final link in the cooling chain is **heat rejection**\index{Heat rejection!definition}: getting heat from the facility water loop to the outside environment. A cooling tower sprays warm water over a fill medium, packing that spreads the water into thin films to enlarge its contact with the air, and uses evaporation to carry heat into the atmosphere. Evaporating a kilogram of water removes its latent heat of vaporization, `{python} CoolingTowerWaterUse.latent_heat_kj_value_str` kJ/kg. Warming the water without evaporating it, called sensible heating, instead depends on both the specific heat capacity, `{python} CoolingTowerWaterUse.water_cp_kj_value_str` kJ/kg/K, and the permitted temperature rise. Evaporation can therefore carry substantial heat with a small mass flow, but the evaporated water must be replaced.
 
-A `{python} CoolingTowerWaterUse.it_load_mw_str` data center with evaporative cooling towers can consume well over 100 million liters of water per year, depending on climate and cooling design, which has become a significant concern in water-stressed regions. At the evaporative WUE of `{python} CoolingTowerWaterUse.wue_str` L/kWh used earlier, continuous operation consumes about `{python} CoolingTowerWaterUse.annual_water_million_liters_str` million liters per year, roughly `{python} CoolingTowerWaterUse.household_years_low_str`--`{python} CoolingTowerWaterUse.household_years_high_str` household-years of water use under the earlier annual household baseline. As ML data centers grow to `{python} CoolingTowerWaterUse.campus_power_mw_str` and beyond, their water footprint becomes a meaningful factor in local resource planning.
+A data center with a `{python} CoolingTowerWaterUse.it_load_mw_str` IT load and evaporative cooling towers can consume well over 100 million liters of water per year, depending on climate and cooling design, which has become a significant concern in water-stressed regions. At the evaporative WUE of `{python} CoolingTowerWaterUse.wue_str` L/kWh used earlier, continuous operation consumes about `{python} CoolingTowerWaterUse.annual_water_million_liters_str` million liters per year, roughly `{python} CoolingTowerWaterUse.household_years_low_str`--`{python} CoolingTowerWaterUse.household_years_high_str` household-years of water use under the earlier annual household baseline. As ML data centers grow to `{python} CoolingTowerWaterUse.campus_power_mw_str` and beyond, their water footprint becomes a meaningful factor in local resource planning.
 
 Dry coolers use fans to blow air over a radiator without evaporating cooling water. They avoid that direct water consumption, but the added fan electricity carries its own water burden at the generating plant, in a different watershed from the facility (@fig-datacenter-water-accounts). Heat rejection depends on the temperature difference between coolant and ambient air, so hot weather can reduce capacity or require more fan power. Hybrid designs use dry cooling when conditions permit and evaporative assistance when needed, trading water consumption against electrical demand and thermal margin.
 
@@ -3723,7 +3932,41 @@ Dry coolers use fans to blow air over a radiator without evaporating cooling wat
 
 Cooling choice shifts water demand between watersheds rather than eliminating it (@fig-datacenter-water-accounts). The evaporative tower of panel (a) draws water from the local watershed and returns only its **blowdown**, the mineral-concentrated bleed stream drained to prevent scale buildup, so the evaporated volume is consumed locally. The dry cooler of panel (b) avoids that local draw but moves a larger indirect water burden to the off-site generating plant.
 
-**Waste heat reuse**\index{Waste heat reuse!definition} treats thermal output as a resource. A **district heating**\index{District heating!definition} connection supplies a municipal heat network, while **industrial coupling**\index{Industrial coupling!definition} directs recoverable heat toward a compatible process. The benefit depends on the temperature, timing, and distance of the receiving demand, along with any pumping or heat-pump energy needed to supply it. Useful recovery can displace another heat source, although it does not eliminate the fleet's electrical consumption[^fn-pue-efficiency-evolution] [@ebrahimi2014]. A liquid-cooling loop returning water at 50--65 degrees Celsius supplies low-grade heat that may serve nearby district heating\index{District heating!municipal heat networks}, greenhouses, or other suitable sinks. Usability depends on the required supply temperature, seasonal demand, and transport losses. Because municipal heating networks often require supply temperatures above 70 degrees Celsius, the facility may need an electric heat pump to raise the coolant temperature before delivery. If an illustrative 10 MW thermal stream has an 80--90 percent recovery fraction, 8--9 MW is recovered before accounting for heat-pump electricity. Heat-pump output includes that electrical input and must be accounted for separately.
+```{python}
+#| echo: false
+#| label: waste-heat-recovery
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ WASTE HEAT RECOVERY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Waste heat reuse paragraph.
+# │ Goal: Estimate recoverable thermal power before pumping.
+# │ Show: 8 to 9 MW recovered
+# │ How: Multiply the thermal stream by each recovery fraction.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class WasteHeatRecovery:
+    """Estimate recoverable thermal power before pumping."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+    thermal_mw = 10  # scenario assumption: thermal power available before recovery in MW
+    low, high = 0.80, 0.90  # scenario assumption: minimum and maximum fractions of heat recovered before pumping
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+    recovered_low, recovered_high = thermal_mw * low, thermal_mw * high
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+    check(thermal_mw == 10, "Prose: 10 MW thermal stream")
+    check(low == 0.80, "Prose: 80 percent minimum recovery")
+    check(high == 0.90, "Prose: 90 percent maximum recovery")
+    check(recovered_low == 8 and recovered_high == 9, "Prose: 8 to 9 MW recovered")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
+    low_str = fmt_int(recovered_low)
+    high_str = fmt_int(recovered_high)
+```
+
+**Waste heat reuse**\index{Waste heat reuse!definition} treats thermal output as a resource. A **district heating**\index{District heating!definition} connection supplies a municipal heat network, while **industrial coupling**\index{Industrial coupling!definition} directs recoverable heat toward a compatible process. The benefit depends on the temperature, timing, and distance of the receiving demand, along with any pumping or heat-pump energy needed to supply it. Useful recovery can displace another heat source, although it does not eliminate the fleet's electrical consumption[^fn-pue-efficiency-evolution] [@ebrahimi2014]. A liquid-cooling loop returning water at 50--65 degrees Celsius supplies low-grade heat that may serve nearby district heating\index{District heating!municipal heat networks}, greenhouses, or other suitable sinks. Usability depends on the required supply temperature, seasonal demand, and transport losses. Because municipal heating networks often require supply temperatures above 70 degrees Celsius, the facility may need an electric heat pump to raise the coolant temperature before delivery. If an illustrative 10 MW thermal stream has an 80--90 percent recovery fraction, `{python} WasteHeatRecovery.low_str`--`{python} WasteHeatRecovery.high_str` MW is recovered before accounting for heat-pump electricity. Heat-pump output includes that electrical input and must be accounted for separately.
 
 Crediting useful heat does not reduce PUE below 1.0 because PUE compares total facility electrical input against IT electrical input, and exporting heat downstream does not reduce the electricity the building draws from the grid. Exported heat is instead reported through energy reuse effectiveness (ERE)\index{Energy reuse effectiveness!heat export}, which subtracts the reused energy from total facility energy before dividing by IT energy, or through a separate net-energy balance.
 
@@ -4100,12 +4343,27 @@ class PromptEnergyBoundary:
     host_share = _component(rows, "Active host")["comprehensive_wh"] / full_wh
     idle_overhead_share = (_component(rows, "Idle")["comprehensive_wh"] + _component(rows, "Data center")["comprehensive_wh"]) / full_wh
     vs_worked_example = full_wh / worked_example_wh
+    prompt_source = viz.load_series("vol2/15_sustainable_ai/data/gemini_prompt_energy.csv").provenance["locator"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(full_wh - 0.24) < 1e-9 and abs(narrow_wh - 0.10) < 1e-9, "Table 1 totals are 0.24 and 0.10 Wh.")
     check(2.3 <= boundary_ratio <= 2.5, f"Prose says the full boundary is 2.4x the narrow one, got {boundary_ratio:.2f}.")
     check(year_reduction == 33, "Prose quotes the paper's 33-fold one-year reduction.")
     check(0.2 <= vs_worked_example <= 0.3, "Prose says the measured prompt is about a quarter of the worked example's figure.")
+    check(abs(accel_share + host_share + idle_overhead_share - 1) < 1e-9, "Prose: across every component of the serving stack")
+    check(round(_component(rows, "Active host")["existing_wh"], 2) == 0.04, "Prose: host CPU and memory 0.04")
+    check(round(_component(rows, "Idle")["existing_wh"], 2) == 0.02, "Prose: idle machines 0.02, and overhead 0.01")
+    check(round(_component(rows, "Data center")["existing_wh"], 2) == 0.01, "Prose: overhead 0.01")
+    check(round(_component(rows, "Active AI")["comprehensive_wh"], 2) == 0.14, "Prose: active accelerators 0.14")
+    check(round(_component(rows, "Active host")["comprehensive_wh"], 2) == 0.06, "Prose: host CPU and memory 0.06")
+    check(round(_component(rows, "Idle")["comprehensive_wh"], 2) == 0.02, "Prose: idle machines 0.02, and data-center overhead 0.02")
+    check(round(_component(rows, "Data center")["comprehensive_wh"], 2) == 0.02, "Prose: data-center overhead 0.02")
+    check("May 2025" in prompt_source, "Prose: May 2025")
+    check(
+        [r["component"] for r in rows if r["existing_counted"]] == ["Active AI accelerators"],
+        "Prose: accelerator-only boundary counts active accelerators",
+    )
+    check(all(r["comprehensive_counted"] == 1 for r in rows), "Prose: Full stack counts every component")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     full_energy_str = fmt_energy(full_wh * Wh, unit=Wh, precision=2)
@@ -4118,9 +4376,9 @@ class PromptEnergyBoundary:
     worked_example_energy_str = fmt_energy(round(worked_example_wh) * Wh, unit=Wh, precision=0)
 ```
 
-A production measurement shows how large that account is. Google instrumented the fleet serving its Gemini assistant and attributed energy to the median text prompt in May 2025 across every component of the serving stack [@elsworth2025measuring]. The full-stack figure is `{python} PromptEnergyBoundary.full_energy_str` per prompt (@fig-prompt-energy-boundary), of which the active accelerators account for only `{python} PromptEnergyBoundary.accel_share_pct_str`. The host processors and memory that feed them add `{python} PromptEnergyBoundary.host_share_pct_str`, and idle machines held for latency and availability together with facility overhead add another `{python} PromptEnergyBoundary.idle_overhead_share_pct_str`. Counting only active accelerators on the most efficiently used machines, the boundary many published estimates use, yields `{python} PromptEnergyBoundary.narrow_energy_str`, a `{python} PromptEnergyBoundary.boundary_ratio_mult_str` understatement of the same workload. That figure falls below even the accelerator share of the full-stack total because the full stack averages over every serving machine, including those running at lower utilization, while the narrow boundary keeps only the best-utilized ones.
+A production measurement shows how large that account is. Google instrumented the fleet serving its Gemini assistant and attributed energy to the median text prompt in May 2025 across every component of the serving stack [@elsworth2025measuring]. The full-stack figure is `{python} PromptEnergyBoundary.full_energy_str` per prompt (@fig-prompt-energy-boundary), of which the active accelerators account for only `{python} PromptEnergyBoundary.accel_share_pct_str`. The host processors and memory that feed them add `{python} PromptEnergyBoundary.host_share_pct_str`, and idle machines held for latency and availability together with facility overhead add another `{python} PromptEnergyBoundary.idle_overhead_share_pct_str`. Counting only active accelerators, and only in the tenth of data centers with the lowest energy per prompt, yields `{python} PromptEnergyBoundary.narrow_energy_str`, a `{python} PromptEnergyBoundary.boundary_ratio_mult_str` understatement of the same workload. The authors chose that subsample to approximate a highly utilized accelerator benchmark, so that the result compares directly with benchmark estimates in the literature. The narrow figure falls below even the accelerator share of the full-stack total because the full stack averages over the whole fleet, including sites running at lower utilization, while the narrow boundary keeps only the most efficient sites.
 
-::: {#fig-prompt-energy-boundary fig-env="figure" fig-pos="htb" fig-cap="**Energy per Prompt Depends on the Measurement Boundary**: Energy attributed to the median Gemini text prompt in May 2025 under two boundaries. The accelerator-only boundary counts active accelerators on the most efficiently used machines; the full-stack boundary also counts host processors and memory, idle machines provisioned for latency and availability, and data-center overhead, across the whole fleet. Hatched segments are components that the accelerator-only boundary leaves out. Data from Table 1 of @elsworth2025measuring." fig-alt="Two horizontal stacked bars of energy per prompt in watt-hours. The accelerator-only bar counts 0.10 for active accelerators, with hatched uncounted segments for host CPU and memory 0.04, idle machines 0.02, and overhead 0.01. The full-stack bar counts active accelerators 0.14, host CPU and memory 0.06, idle machines 0.02, and data-center overhead 0.02, totaling 0.24, labeled 2.4 times the accelerator-only total."}
+::: {#fig-prompt-energy-boundary fig-env="figure" fig-pos="htb" fig-cap="**Energy per Prompt Depends on the Measurement Boundary**: Energy attributed to the median Gemini text prompt in May 2025 under two boundaries. The accelerator-only boundary counts active accelerators in the tenth of data centers with the lowest energy per prompt; the full-stack boundary also counts host processors and memory, idle machines provisioned for latency and availability, and data-center overhead, across the whole fleet. Hatched segments are components that the accelerator-only boundary leaves out. Data from Table 1 of @elsworth2025measuring." fig-alt="Two horizontal stacked bars of energy per prompt in watt-hours. The accelerator-only bar counts 0.10 for active accelerators, with hatched uncounted segments for host CPU and memory 0.04, idle machines 0.02, and overhead 0.01. The full-stack bar counts active accelerators 0.14, host CPU and memory 0.06, idle machines 0.02, and data-center overhead 0.02, totaling 0.24, labeled 2.4 times the accelerator-only total."}
 
 ```{python}
 #| echo: false
@@ -4235,7 +4493,7 @@ That split in dataflow governs per-token energy through data movement and arithm
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Scenarios
 from mlsysim.core.units import BYTES_FP16, byte, flop, pJ
-from mlsysim.fmt import check, fmt, fmt_multiple, fmt_percent
+from mlsysim.fmt import check, fmt, fmt_int, fmt_multiple, fmt_word
 
 class DecodeEnergySplit:
     """Modeled dynamic energy of one weight's use in a batch-1 decode step."""
@@ -4257,22 +4515,29 @@ class DecodeEnergySplit:
     balance_batch = decode.result.balance_batch
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(bytes_per_param == BYTES_FP16.to(byte).magnitude, "Decode must load one FP16 weight")
+    check(flops_per_param_token == 1 + 1, "Decode must perform one multiply and one add per weight")
+    check(compute_pj == 20, "Decode arithmetic must cost 20 pJ per weight")
+    check(move_pj == 320, "Decode movement must cost 320 pJ per weight")
+    check(crossover == 16, "Decode energy crossover must be 16 FLOP/byte")
+    check(move_over_compute == 16, "Decode movement must cost 16 times the arithmetic")
     check(abs(intensity_batch1 - 1) < 1e-9, "FP16 decode at batch 1 should sit at 1 FLOP/byte")
-    check(0.9 < move_share < 0.97, f"Prose says movement is most of the modeled energy, got {move_share:.3f}")
+    check(abs(move_share - 16 / 17) < 1e-9, "Decode movement share must match the modeled energy split")
     check(abs(balance_batch - 16) < 1e-9, "Balance batch should equal the 16 FLOP/byte crossover")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bytes_per_param_str = fmt(bytes_per_param, precision=0, commas=False)
+    flops_word_str = fmt_word(flops_per_param_token)
     intensity_batch1_str = fmt(intensity_batch1, precision=0, commas=False)
     crossover_str = fmt(crossover, precision=0, commas=False)
     compute_pj_str = fmt(compute_pj, precision=0, commas=False)
     move_pj_str = fmt(move_pj, precision=0, commas=False)
     move_over_compute_mult_str = fmt_multiple(move_over_compute, precision=0, commas=False)
-    move_share_pct_str = fmt_percent(round(move_share, 2), precision=0, commas=False, style="prose")  # prose says "about"
+    move_share_pct_str = fmt_int(move_share * 100, commas=False, suffix=" percent")  # prose says "about"
     balance_batch_str = fmt(balance_batch, precision=0, commas=False)
 ```
 
-The energy roofline of @sec-sustainable-ai-arithmetic-intensity-energy-roofline-6d13-roofline-6d13 puts a number on that underuse. At batch size one, each decode step reads every FP16 weight (`{python} DecodeEnergySplit.bytes_per_param_str` bytes) to perform two FLOPs with it, an arithmetic intensity of `{python} DecodeEnergySplit.intensity_batch1_str` FLOP/byte against an energy crossover of `{python} DecodeEnergySplit.crossover_str` FLOP/byte (@eq-ai-crossover). Under the chapter's modeled coefficients, moving each parameter's bytes from DRAM costs `{python} DecodeEnergySplit.move_pj_str` pJ while the arithmetic on it costs `{python} DecodeEnergySplit.compute_pj_str` pJ. Movement is therefore `{python} DecodeEnergySplit.move_over_compute_mult_str` the arithmetic and about `{python} DecodeEnergySplit.move_share_pct_str` of the modeled dynamic energy per generated token, before any KV-cache traffic is counted. The coefficient is the table's off-package DRAM value; the high-bandwidth memory that feeds an accelerator costs less per byte (@sec-compute-infrastructure-energy-cost-data-movement-3cd1), which narrows the ratio without reversing it at batch one. Batching $\BatchSize$ sequences reuses each weight load $\BatchSize$ times and raises the intensity to $\BatchSize$ FLOP/byte, so the two terms balance only near a batch of `{python} DecodeEnergySplit.balance_batch_str`. Batching is therefore the first energy lever for decode, bounded by memory capacity for the KV cache and by the latency target.
+The energy roofline of @sec-sustainable-ai-arithmetic-intensity-energy-roofline-6d13-roofline-6d13 puts a number on that underuse. At batch size one, each decode step reads every FP16 weight (`{python} DecodeEnergySplit.bytes_per_param_str` bytes) to perform `{python} DecodeEnergySplit.flops_word_str` FLOPs with it, an arithmetic intensity of `{python} DecodeEnergySplit.intensity_batch1_str` FLOP/byte against an energy crossover of `{python} DecodeEnergySplit.crossover_str` FLOP/byte (@eq-ai-crossover). Under the chapter's modeled coefficients, moving each parameter's bytes from DRAM costs `{python} DecodeEnergySplit.move_pj_str` pJ while the arithmetic on it costs `{python} DecodeEnergySplit.compute_pj_str` pJ. Movement is therefore `{python} DecodeEnergySplit.move_over_compute_mult_str` the arithmetic and about `{python} DecodeEnergySplit.move_share_pct_str` of the modeled dynamic energy per generated token, before any KV-cache traffic is counted. The coefficient is the table's off-package DRAM value; the high-bandwidth memory that feeds an accelerator costs less per byte (@sec-compute-infrastructure-energy-cost-data-movement-3cd1), which narrows the ratio without reversing it at batch one. Batching $\BatchSize$ sequences reuses each weight load $\BatchSize$ times and raises the intensity to $\BatchSize$ FLOP/byte, so the two terms balance only near a batch of `{python} DecodeEnergySplit.balance_batch_str`. Batching is therefore the first energy lever for decode, bounded by memory capacity for the KV cache and by the latency target.
 
 Static power waste\index{Static power!decode phase idleness}\index{Inference!static power waste} occurs when powered circuitry waits rather than producing useful outputs. Reducing that waiting can improve energy efficiency, but a comparison must meter the same hardware boundary and preserve output quality, context, latency, and serving load. Prompt processing and autoregressive generation perform different work; equal token counts alone do not establish a fair energy ratio.
 
@@ -4326,6 +4591,7 @@ class EdgePowerTierAnchors:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(orin_nx.tdp_min < orin_nx.tdp_max <= agx_orin.tdp_max, "Jetson power ranges should be ordered")
     check(phone_low < phone_high, "Phone envelope should be ordered")
+    check(agx_orin.tdp_max.to(watt).magnitude <= 75, "Prose: AGX fits the 75 W edge peak")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     orin_nx_range_str = fmt_qty_range(orin_nx.tdp_min, orin_nx.tdp_max, watt, precision=0, commas=False)
@@ -4342,7 +4608,7 @@ Power budgets reflect the physical constraints of battery capacity, thermal diss
 | **Edge GPU/TPU**       |           1--5 W           |     5--30 W      |      75 W      | NVIDIA Jetson Orin NX (`{python} EdgePowerTierAnchors.orin_nx_range_str`) and AGX Orin (`{python} EdgePowerTierAnchors.agx_orin_range_str`), Google Edge TPU, RPi AI Kit |
 | **Autonomous Vehicle** |          10--50 W          |    50--200 W     |     500 W      | Tesla FSD Computer, Mobileye EyeQ, NVIDIA Drive                                                                                                                          |
 
-: **Edge AI Power Budget Categories**: Edge platforms span five orders of magnitude in power consumption, from sub-milliwatt TinyML systems to automotive compute platforms approaching data center power levels. Sustainable deployment requires matching workload requirements to appropriate power tiers. {#tbl-edge-power-budgets}
+: **Edge AI Power Budget Categories**: Active power spans about five orders of magnitude, from milliwatts for TinyML systems to hundreds of watts for automotive compute platforms. Sustainable deployment requires matching workload requirements to appropriate power tiers. {#tbl-edge-power-budgets}
 
 ```{python}
 #| echo: false
@@ -4389,6 +4655,7 @@ class EdgeFleetDutyCycleAccounting:
     check(abs(p_avg.to(mW).magnitude - 0.2198) < 1e-6, f"Expected 0.2198 mW avg, got {p_avg}")
     check(90 < reduction_mult < 92, f"Expected ~91x reduction below active power, got {reduction_mult:.2f}")
     check(1.90 < annual_device.to(Wh).magnitude < 1.95, f"Expected ~1.93 Wh/yr, got {annual_device}")
+    check(fleet_size == 1_000_000, "Prose: one million deployed sensors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_active_str = fmt_power(p_active, unit=mW, precision=0, commas=False)
@@ -4404,7 +4671,11 @@ class EdgeFleetDutyCycleAccounting:
     gap_storage_str = fmt_energy(gap_storage, unit="mWh", precision=2, commas=False)
 ```
 
-Below the `{python} EdgePowerTierAnchors.phone_range_str` phones of Archetype C (Federated MobileNet), microcontroller-class TinyML devices keep per-device operational draw to microwatts or fractions of a milliwatt through aggressive sleep duty cycling, staged wake-word gating (@sec-edge-intelligence-realworld-application-domains-c4e4), and occasionally ambient energy harvesting. From a fleet-accounting perspective, average endpoint power weights active and standby states by duty cycle $\InferenceDutyCycle$: $\AveragePower = \ActiveInferencePower \cdot \InferenceDutyCycle + \StandbyPower \cdot (1 - \InferenceDutyCycle)$. For an illustrative sensor running `{python} EdgeFleetDutyCycleAccounting.t_active_str` of `{python} EdgeFleetDutyCycleAccounting.p_active_str` active inference and sleeping `{python} EdgeFleetDutyCycleAccounting.t_sleep_str` at `{python} EdgeFleetDutyCycleAccounting.p_sleep_val_str` $\MicroUnitPrefix$W every `{python} EdgeFleetDutyCycleAccounting.t_period_str`, average power drops to `{python} EdgeFleetDutyCycleAccounting.p_avg_str` (`{python} EdgeFleetDutyCycleAccounting.reduction_mult_str` below continuous active draw), yet each node still requires `{python} EdgeFleetDutyCycleAccounting.annual_device_str` per year before battery self-discharge and peripheral loads—scaling to `{python} EdgeFleetDutyCycleAccounting.annual_fleet_str` per year across one million deployed sensors. Multi-stage wake cascades preserve that low duty cycle by ordering filters from lowest to highest power—a microwatt voice activity detector (VAD) filtering ambient silence, waking a milliwatt convolutional neural network (CNN) or recurrent neural network (RNN) wake-word classifier to verify the trigger phrase, and only then invoking a watt-scale host processor or cloud model—so expensive stages run at a much lower duty cycle, with downstream activations charged to both true and false triggers. For ambient energy-harvesting nodes, balancing harvested energy against average load over the assumed replenishment cycle is necessary but not sufficient: usable local storage (capacitor or battery, derated for conversion efficiency and leakage) must still bridge the largest cumulative energy deficit within that cycle (for example, at least `{python} EdgeFleetDutyCycleAccounting.gap_storage_str` of deliverable storage to ride through a zero-input `{python} EdgeFleetDutyCycleAccounting.supply_gap_str` gap at `{python} EdgeFleetDutyCycleAccounting.p_avg_str`). Even when local filtering and low duty cycles keep operational electricity tiny per endpoint, multiplying across billions of deployed nodes makes manufacturing, sensing overhead, and battery replacement decisive in the fleet lifecycle account.
+Below the `{python} EdgePowerTierAnchors.phone_range_str` phones of Archetype C (Federated MobileNet), microcontroller-class TinyML devices keep per-device operational draw to microwatts or fractions of a milliwatt through aggressive sleep duty cycling, staged wake-word filtering (@sec-edge-intelligence-realworld-application-domains-c4e4), and occasionally ambient energy harvesting. From a fleet-accounting perspective, average endpoint power weights active and standby states by duty cycle $\InferenceDutyCycle$: $\AveragePower = \ActiveInferencePower \cdot \InferenceDutyCycle + \StandbyPower \cdot (1 - \InferenceDutyCycle)$. For an illustrative sensor running `{python} EdgeFleetDutyCycleAccounting.t_active_str` of `{python} EdgeFleetDutyCycleAccounting.p_active_str` active inference and sleeping `{python} EdgeFleetDutyCycleAccounting.t_sleep_str` at `{python} EdgeFleetDutyCycleAccounting.p_sleep_val_str` $\MicroUnitPrefix$W every `{python} EdgeFleetDutyCycleAccounting.t_period_str`, average power drops to `{python} EdgeFleetDutyCycleAccounting.p_avg_str` (`{python} EdgeFleetDutyCycleAccounting.reduction_mult_str` below continuous active draw). Even at that duty cycle, each node requires `{python} EdgeFleetDutyCycleAccounting.annual_device_str` per year before battery self-discharge and peripheral loads, a baseline that scales to `{python} EdgeFleetDutyCycleAccounting.annual_fleet_str` per year across one million deployed sensors.
+
+Multi-stage wake cascades preserve that low duty cycle by ordering filters from lowest to highest power, escalating from a microwatt voice activity detector (VAD) that screens ambient silence to a milliwatt convolutional neural network (CNN) or recurrent neural network (RNN) wake-word classifier that verifies the trigger phrase, and only then to a watt-scale host processor or cloud model. Expensive stages therefore run at a much lower duty cycle, with downstream activations charged to both true and false triggers.
+
+For ambient energy-harvesting nodes, balancing harvested energy against average load over the assumed replenishment cycle is necessary but not sufficient. Local capacitor or battery storage, derated for conversion efficiency and leakage, must still bridge the largest cumulative energy deficit within that cycle (for example, at least `{python} EdgeFleetDutyCycleAccounting.gap_storage_str` of deliverable storage to ride through a zero-input `{python} EdgeFleetDutyCycleAccounting.supply_gap_str` gap at `{python} EdgeFleetDutyCycleAccounting.p_avg_str`). Even when local filtering and low duty cycles keep operational electricity tiny per endpoint, multiplying across billions of deployed nodes makes manufacturing, sensing overhead, and battery replacement decisive in the fleet lifecycle account.
 
 ::: {.column-margin .margin-pointer}
 ↩ The same duty-cycled power budget, applied to on-device learning rather than inference, is established in @sec-edge-intelligence-continuous-training-orchestration-8974.
@@ -4507,6 +4778,8 @@ class OnDeviceLearningEnergy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(forward_per_param.to("nJ").magnitude - 0.34) < 1e-6, f"Unexpected forward energy per param: {forward_per_param}")
     check(2_500 <= token_capacity <= 2_800, f"Unexpected phone fine-tuning capacity: {token_capacity:.0f}")
+    check(1.8 * forward_per_param <= backward_per_param <= 2.2 * forward_per_param, "Prose: roughly twice the forward pass")
+    check(model_params == 10**9, "Prose: Per-token formula assumes one billion parameters")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     phone_battery_wh_str = fmt_energy(phone_battery, unit=Wh, precision=0, commas=False)
@@ -4576,6 +4849,14 @@ class EdgeEnergyHierarchy:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(int32_add < fp32_mult, "INT32 add should cost less than an FP32 multiply")
     check(radio_bit_low < radio_bit_high, "radio range must be ordered")
+    check(round(int32_add.to(pJ / flop).magnitude, 1) == 0.1, "Prose: 0.1 pJ")
+    check(round(fp32_mult.to(pJ / flop).magnitude, 1) == 3.7, "Prose: 3.7 pJ")
+    check(round(radio_bit_low.to(pJ / bit).magnitude, 0) == 100000, "Prose: Radio lower bound 100,000 pJ per bit")
+    check(round(radio_bit_high.to(pJ / bit).magnitude, 0) == 500000, "Prose: 500,000 pJ")
+    check(
+        10**1.5 <= (radio_bit_low / Hardware.Tech.Movement.Network.energy_per_byte).to('').magnitude <= 10**2.5,
+        "Prose: about two orders of magnitude",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     int32_add_pj_value_str = fmt_magnitude(int32_add, unit=pJ / flop, precision=1, commas=False)
@@ -4770,7 +5051,7 @@ def _table4_row(model):
     r = next(e for e in viz.load_series("vol2/15_sustainable_ai/data/patterson_training_footprints.csv").entries if e["model"] == model)
     return r["params_b"] * 1e9, r["energy_mwh"] * MWh, r["net_tco2e"] * metric_ton, r["net_kg_per_kwh"]
 
-from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_params
+from mlsysim.fmt import check, fmt, fmt_int, fmt_magnitude, fmt_params, fmt_word
 
 class PublicTrainingFootprints:
     """Final-run training energy and emissions reported by Patterson et al. (2021)."""
@@ -4796,14 +5077,39 @@ class PublicTrainingFootprints:
     intensities = (t5_intensity, meena_intensity, gshard_intensity, switch_intensity, gpt3_intensity)
     factor_spread = max(intensities) / min(intensities)
     gshard_over_t5 = (gshard_carbon / t5_carbon).to("").magnitude
+    footprint_rows = viz.load_series("vol2/15_sustainable_ai/data/patterson_training_footprints.csv").entries
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(t5_params == 11e9 and switch_params == 1.5e12, "Prose: T5 has 11 billion parameters and Switch has 1.5 trillion")
     check(gshard_over_t5 < 0.1, "Prose says GShard-600B emitted under a tenth of T5")
     check(gshard_params > 50 * t5_params, "Prose contrasts a 600B model with an 11B model")
     check(2.5 < factor_spread < 3.5, f"Prose says emissions per MWh vary about threefold, got {factor_spread:.2f}")
     check(540 < gpt3_carbon.magnitude < 560, "GPT-3 row should match the opening notebook")
+    check(
+        sorted(r["model"] for r in footprint_rows) == sorted(["T5", "Meena", "GShard-600B", "Switch Transformer", "GPT-3"]),
+        "Prose: five large training runs",
+    )
+    gpt3_row = next(r for r in footprint_rows if r["model"] == "GPT-3")
+    check(gpt3_row["params_b"] == gpt3_params.to("Bparam").magnitude, "Patterson GPT-3 parameter count differs from MLSysIM")
+    check(gpt3_row["energy_mwh"] == gpt3_energy.to("MWh").magnitude, "Patterson GPT-3 energy differs from MLSysIM")
+    # Table 4 reports the net factor to three decimals and net emissions to tenths.
+    check(
+        gpt3_row["net_kg_per_kwh"] == 0.429 and abs(gpt3_intensity - gpt3_row["net_kg_per_kwh"]) < 0.0005,
+        "Patterson GPT-3 net intensity must agree with MLSysIM to three decimals",
+    )
+    check(
+        gpt3_row["net_tco2e"] == 552.1 and abs(gpt3_carbon.to(metric_ton).magnitude - gpt3_row["net_tco2e"]) < 0.05,
+        "Patterson GPT-3 net emissions must agree with MLSysIM to a tenth of a tonne",
+    )
+    check(round(t5_params / 1e9) == 11, "Prose: 11-billion-parameter")
+    check(round(switch_params / 1e12, 1) == 1.5, "Prose: 1.5-trillion-parameter")
+    check(gshard_energy < t5_energy, "Prose: lower energy use")
+    check(gshard_intensity < t5_intensity, "Prose: lower emissions per megawatt-hour")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    runs_word_str = fmt_word(len(footprint_rows))
+    t5_billions_str = fmt_int(t5_params / 1e9)
+    switch_trillions_str = fmt(switch_params / 1e12, precision=1, commas=False)
     t5_params_str = fmt_params(t5_params)
     meena_params_str = fmt_params(meena_params)
     gshard_params_str = fmt_params(gshard_params)
@@ -4835,9 +5141,9 @@ class PublicTrainingFootprints:
 | **Switch Transformer** | `{python} PublicTrainingFootprints.switch_params_str` | `{python} PublicTrainingFootprints.switch_energy_str` | `{python} PublicTrainingFootprints.switch_tonnes_value_str` | `{python} PublicTrainingFootprints.switch_intensity_str` |
 | **GPT-3**              |  `{python} PublicTrainingFootprints.gpt3_params_str`  |  `{python} PublicTrainingFootprints.gpt3_energy_str`  |  `{python} PublicTrainingFootprints.gpt3_tonnes_value_str`  |  `{python} PublicTrainingFootprints.gpt3_intensity_str`  |
 
-: **Final-Run Training Footprints**: Reported energy and operational emissions of five large training runs [@patterson2021carbon]. Each row is a final run under its authors' boundary; search, failed runs, and evaluation are excluded, and the grid factor differs by data center. Compare footprints only after aligning workload, energy boundary, grid factor, and development scope. {#tbl-training-emissions}
+: **Final-Run Training Footprints**: Reported energy and operational emissions of `{python} PublicTrainingFootprints.runs_word_str` large training runs [@patterson2021carbon]. Each row is a final run under its authors' boundary; search, failed runs, and evaluation are excluded, and the grid factor differs by data center. Compare footprints only after aligning workload, energy boundary, grid factor, and development scope. {#tbl-training-emissions}
 
-The reported final run for the 600-billion-parameter GShard model emitted under a tenth as much as the 11-billion-parameter T5 run. One reason is architectural, because GShard-600B and the 1.5-trillion-parameter Switch Transformer are Mixture-of-Experts models that route each token to only a small subset of experts rather than activating every parameter on every token as dense T5, Meena, and GPT-3 do. The table also records both lower energy use and lower emissions per megawatt-hour for GShard. Emissions per megawatt-hour is each run's effective grid factor, and across the five runs it varies by a factor of about `{python} PublicTrainingFootprints.factor_spread_str`. Because the runs also differ in token budgets, accelerator generations, and data-center grids, the table's totals do not isolate the saving from sparse activation alone. Parameter count therefore cannot rank their emissions, and operation count would still need an execution-efficiency and grid account. Search and failed experiments require a separate development inventory before these final-run figures can support a lifecycle comparison.
+The reported final run for GShard-600B emitted under a tenth as much as the `{python} PublicTrainingFootprints.t5_billions_str`-billion-parameter T5 run. One reason is architectural, because GShard-600B and the `{python} PublicTrainingFootprints.switch_trillions_str`-trillion-parameter Switch Transformer are Mixture-of-Experts models that route each token to only a small subset of experts rather than activating every parameter on every token as dense T5, Meena, and GPT-3 do. The table also records both lower energy use and lower emissions per megawatt-hour for GShard. Emissions per megawatt-hour is each run's effective grid factor, and across the `{python} PublicTrainingFootprints.runs_word_str` runs it varies by a factor of about `{python} PublicTrainingFootprints.factor_spread_str`. Because the runs also differ in token budgets, accelerator generations, and data-center grids, the table's totals do not isolate the saving from sparse activation alone. Parameter count therefore cannot rank their emissions, and operation count would still need an execution-efficiency and grid account. Search and failed experiments require a separate development inventory before these final-run figures can support a lifecycle comparison.
 
 ::: {.column-margin .margin-pointer}
 ↩ Mixture-of-experts execution and the AllToAll routing it requires are established in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45.
@@ -4897,7 +5203,7 @@ A GPT-3-scale training run draws `{python} Gpt3HouseholdEnergyAnchor.gpt3_traini
 
 ### Disposal, e-waste, and embedded AI {#sec-sustainable-ai-disposal-phase-b4f1}
 
-Data centers routinely retire working AI servers after three to four years, not because the silicon has physically failed, but because a newer generation's capacity or efficiency leaves older racks uncompetitive for frontier workloads. Those hardware upgrade cycles\index{Life cycle assessment!disposal and e-waste} [@slade2007] connect AI deployment to the broader electronic waste (e-waste)\index{Electronic waste!AI hardware obsolescence} problem. In 2019, global e-waste reached roughly 54 million metric tons [@forti2020ewaste], of which 17.4 percent was documented as formally collected and recycled [@singh2022]. These totals cover electrical and electronic equipment generally, not AI hardware alone. When equipment is finally discarded, hazardous substances in its components require controlled recovery and treatment rather than uncontrolled dumping or processing [@grossman2007high].
+Data centers routinely retire working AI servers after `{python} TrainingEmissions.standard_years_word_str` to `{python} TrainingEmissions.extended_years_word_str` years, not because the silicon has physically failed, but because a newer generation's capacity or efficiency leaves older racks uncompetitive for frontier workloads. Those hardware upgrade cycles\index{Life cycle assessment!disposal and e-waste} [@slade2007] connect AI deployment to the broader electronic waste (e-waste)\index{Electronic waste!AI hardware obsolescence} problem. In 2019, global e-waste reached roughly 54 million metric tons [@forti2020ewaste], of which 17.4 percent was documented as formally collected and recycled [@singh2022]. These totals cover electrical and electronic equipment generally, not AI hardware alone. When equipment is finally discarded, hazardous substances in its components require controlled recovery and treatment rather than uncontrolled dumping or processing [@grossman2007high].
 
 Before hardware ever reaches that waste stream, memory capacity, bandwidth, and interconnect compatibility govern whether an older rack can be upgraded in place or must be retired as a unit. In tightly integrated systems, a new accelerator generation may require baseboard, networking, or server changes, whereas PCIe-based designs can offer modular upgrade options. Evaluating the actual compatibility boundary separates commercial retirement from physical disposal, because a functioning node retired from frontier training can still serve less demanding batch, development, or inference workloads.
 
@@ -4948,43 +5254,6 @@ The deployment of **embedded AI**\index{Embedded AI!definition} extends this dis
 
 ### Hardware lifespan extension {#sec-sustainable-ai-extending-hardware-lifespan-b028}
 
-```{python}
-#| echo: false
-#| label: lifespan-extension-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ LIFESPAN EXTENSION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-sustainable-ai-extending-hardware-lifespan-b028 and the
-# │          embodied-carbon pitfall in the fallacies.
-# │
-# │ Goal: Derive the per-year embodied-carbon reduction from extending service.
-# │ Show: 3 → 5 years cuts embodied carbon per service-year by 40 percent.
-# │ How: reduction = 1 − short / long.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Infrastructure
-from mlsysim.fmt import check, fmt_percent, fmt_time
-
-class LifespanExtension:
-    """Embodied carbon per year of service under a longer hardware life."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    extension = Scenarios.AcceleratorLifeExtension
-    short_years = extension.short_life.to("year").magnitude
-    long_years = extension.long_life.to("year").magnitude
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    reduction = extension.result.annual_charge_reduction
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(abs(reduction - 0.4) < 1e-9, f"Lifespan reduction drifted: {reduction}")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    short_years_str = fmt_time(short_years, 'year', precision=0, commas=False, style='word')
-    long_years_str = fmt_time(long_years, 'year', precision=0, commas=False, style='word')
-    reduction_pct_str = fmt_percent(reduction, precision=0, commas=False, style="prose")
-```
-
 Keeping an AI server in useful service for `{python} LifespanExtension.long_years_str` instead of `{python} LifespanExtension.short_years_str` cuts the embodied carbon allocated to each year of operation by `{python} LifespanExtension.reduction_pct_str`. Countering the linear "take-make-dispose" model requires a shift toward a **circular economy**\index{Circular economy!definition} [@stahel2016] that prioritizes reuse, refurbishment, and recycling, spreading a fixed manufacturing footprint over more service\index{Circular economy!hardware lifespan extension}. This allocation result motivates evaluating longer use, but a claim of avoided emissions requires comparing the replacement and operating costs of the alternatives.
 
 Four lifecycle interventions support longer hardware service by making systems repairable, upgradeable, supported, and reusable across their physical life. Physically, right-to-repair\index{Right to repair!hardware lifespan extension}\index{Circular economy!right-to-repair} initiatives reduce service restrictions, including barriers to replacement parts, tools, and repair information [@ftc2021nixingfix]. Modular design\index{Circular economy!modular design} separates replaceable subsystems so that an accelerator or network upgrade need not require discarding the entire chassis. Once the hardware remains serviceable, extended support cycles\index{Circular economy!extended support cycles} provide the driver updates and security patches needed to keep functioning equipment usable. When a node eventually falls behind frontier training demands, secondary-use programs\index{Circular economy!secondary-use programs} match retired accelerators to workloads they can still serve, such as batch processing, development, or research. Each intervention must preserve the performance, compatibility, and security required for useful continued operation. These interventions move sustainability from disposal management to lifecycle engineering.
@@ -5025,6 +5294,7 @@ class ReplacementBreakEven:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(5 < us_weeks < 8, f"US break-even drifted: {us_weeks:.1f} weeks")
     check(2 < quebec_years < 3, f"Quebec break-even drifted: {quebec_years:.2f} years")
+    check(0.8 <= quebec_years / Infrastructure.Pricing.Capital.AcceleratorServiceLifeYears.rate < 1, "Prose: nearly the whole")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     saved_pct_str = fmt_percent(saved_fraction, precision=0, commas=False, style="prose")
@@ -5048,7 +5318,7 @@ Implementation must account for the rebound introduced with fleet growth in @sec
 
 ### Multi-layer mitigation {#sec-sustainable-ai-multilayer-mitigation-strategy-framework-80f2}
 
-Compressing a model in half saves no carbon if the freed cluster capacity immediately fills with new experiments or if the job runs on a coal-heavy grid without a facility cap. Because a local efficiency gain can itself raise total consumption, mitigation must decide both which layer owns each reduction and which absolute budget contains the growth in demand that follows. Energy-efficient model design, optimized hardware deployment, sustainable infrastructure operations, and carbon-aware scheduling each attack a different term in the lifecycle footprint. Framework selection matters only insofar as it changes computation, memory movement, utilization, or reporting. Lifecycle-aware design keeps the optimization from ending at deployment by checking whether savings survive training, inference, manufacturing, and use.
+Halving a model's compute saves no carbon if the freed cluster capacity immediately fills with new experiments that spend the energy it saved at the same carbon intensity. Because a local efficiency gain can itself raise total consumption, mitigation must decide both which layer owns each reduction and which absolute budget contains the growth in demand that follows. Energy-efficient model design, optimized hardware deployment, sustainable infrastructure operations, and carbon-aware scheduling each attack a different term in the lifecycle footprint. Framework selection matters only insofar as it changes computation, memory movement, utilization, or reporting. Lifecycle-aware design keeps the optimization from ending at deployment by checking whether savings survive training, inference, manufacturing, and use.
 
 [^fn-jevons-efficiency-paradox]: **Jevons paradox**\index{Jevons paradox!definition}: @jevons1865coal described how efficiency could stimulate demand enough to increase total coal use. Price reductions alone do not establish either energy factor; measure both unit energy and demand.
 
@@ -5179,11 +5449,40 @@ Large deep learning models can require substantial computation during training a
 
 When the measured bottleneck is unused structure, bit width, or serving scale, the sustainable design lever changes, because each bottleneck has its own intervention on the energy term (@tbl-sustainable-ai-algorithmic-levers).
 
-| **Technique**                                      | **Measured bottleneck** | **Energy mechanism**                                                                          | **Representative evidence**                                                                                                        |
-|:---------------------------------------------------|:------------------------|:----------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------|
-| **Pruning**                                        | Unused model structure  | Removes redundant weights, reducing model size, compute, and memory movement during inference | Structured pruning can remove complete channels or blocks; measure energy and quality for the resulting executable model           |
-| **Quantization**                                   | Bit width               | Lowers numerical precision so arithmetic units and memory transfers move fewer bits           | Q8BERT demonstrates an 8-bit BERT representation with a smaller model footprint and task-dependent quality retention [@zafrir2019] |
-| **Knowledge distillation** [@hinton2015distilling] | Serving scale           | Moves repeated inference cost into a one-time teacher-student training process                | DistilBERT retains 97% of BERT accuracy with 40% fewer parameters and 60% faster inference [@sanh2019distilbert]                   |
+```{python}
+#| echo: false
+#| label: distilbert-speed-gain
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DISTILBERT SPEED GAIN
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-sustainable-ai-algorithmic-levers.
+# │ Goal: Report the DistilBERT inference speed gain.
+# │ Show: 60% faster inference
+# │ How: Convert percentage points on the reported scale to a ratio.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_percent
+
+class BertCompression:
+    """Report the DistilBERT inference speed gain."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+    distilbert_speed_gain_pct = 60  # @sanh2019distilbert, abstract
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+    gain = distilbert_speed_gain_pct / 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+    check(distilbert_speed_gain_pct == 60, "Prose: 60% faster inference")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
+    gain_pct_str = fmt_percent(gain, precision=0, commas=False, style="symbol")
+```
+
+| **Technique**                                      | **Measured bottleneck** | **Energy mechanism**                                                                          | **Representative evidence**                                                                                                                          |
+|:---------------------------------------------------|:------------------------|:----------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Pruning**                                        | Unused model structure  | Removes redundant weights, reducing model size, compute, and memory movement during inference | Structured pruning can remove complete channels or blocks; measure energy and quality for the resulting executable model                             |
+| **Quantization**                                   | Bit width               | Lowers numerical precision so arithmetic units and memory transfers move fewer bits           | Q8BERT demonstrates an 8-bit BERT representation with a smaller model footprint and task-dependent quality retention [@zafrir2019]                   |
+| **Knowledge distillation** [@hinton2015distilling] | Serving scale           | Moves repeated inference cost into a one-time teacher-student training process                | DistilBERT retains 97% of BERT accuracy with 40% fewer parameters and `{python} BertCompression.gain_pct_str` faster inference [@sanh2019distilbert] |
 
 : **Algorithmic Energy Levers by Bottleneck**: Pruning, quantization, and distillation reduce energy through different mechanisms, so the right choice depends on the measured bottleneck rather than on a generic compression goal. {#tbl-sustainable-ai-algorithmic-levers tbl-colwidths="[18,24,34,24]"}
 
@@ -5276,12 +5575,6 @@ The two kinds of signal answer the two questions that the measurement contract (
 
 Carbon intensity varies across geographic locations and time periods, creating optimization opportunities. Temporal scheduling can reduce emissions when deadline-tolerant workloads are shifted toward lower-carbon hours or regions, with the realized gain depending on workload flexibility, grid mix, and whether the scheduler uses average or marginal emissions [@patterson2022; @radovanovic2021carbonaware]. **Carbon-aware scheduling**\index{Carbon-aware scheduling!definition} automates that shift, moving flexible, nonurgent work toward times and regions with lower carbon intensity while respecting its deadline and the available capacity.
 
-A real placement decision weighs more than the grid factor. Adding electricity prices, facility overhead, and an internal carbon price turns the comparison into a placement objective, priced as a modeled total cost of ownership (TCO) over three candidate sites (the US-average grid, Quebec, and an illustrative coal-heavy reference grid). Napkin math \ref{nbk-sustainable-ai-geography-carbon} isolated the grid factor by holding facility energy fixed. This objective must instead let facility overhead differ from site to site, so it holds the run's pre-PUE accelerator-boundary energy fixed and lets each site apply its own PUE. That choice separates the carbon charge from the cost of facility overhead.
-
-::: {.column-margin .margin-pointer}
-↩ The total-cost-of-ownership model that prices ownership, maintenance, and electricity is established in @sec-ml-operations-scale-tco-breakdown.
-:::
-
 ```{python}
 #| echo: false
 #| label: placement-optimizer-example
@@ -5303,7 +5596,7 @@ A real placement decision weighs more than the grid factor. Adding electricity p
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Infrastructure, Literature, load_series, ReferenceStats, Scenarios, Systems
 from mlsysim.engine.solvers.economics import EconomicsModel
-from mlsysim.fmt import MarkdownStr, check, fmt, fmt_carbon_intensity, fmt_energy, fmt_power, fmt_time, fmt_usd
+from mlsysim.fmt import MarkdownStr, check, fmt, fmt_carbon_intensity, fmt_energy, fmt_power, fmt_time, fmt_usd, fmt_word
 from mlsysim.core.units import MW, MWh, USD, gram, hour, kWh, watt
 
 class AutoPlacement:
@@ -5349,8 +5642,10 @@ class AutoPlacement:
     check(abs(no_tax_us_gap_usd - no_tax_coal_ref_gap_usd) < 1e-6, "Equal-PUE sites must have the same untaxed gap")
     check(0 < no_tax_us_gap_usd < us_gap_usd < coal_ref_gap_usd, "Prose orders the no-tax, US-average, and coal-heavy gaps")
     check(carbon_share_of_us_gap > 0.5 and carbon_share_of_coal_ref_gap > 0.5, "Prose says most of each taxed gap is the carbon charge")
+    check(set(objective_by_region) == {"Quebec", "US_Avg", "Iowa"}, "Prose: three candidate sites")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sites_word_str = fmt_word(len(objective_by_region))
     best_region_str = MarkdownStr(best_region)
     total_tco_usd_str = fmt_usd(res.objective_value, precision=1, scale="M")
     carbon_tax_usd_str = fmt_usd(carbon_tax, precision=0, commas=False, per="tonne")
@@ -5372,9 +5667,15 @@ class AutoPlacement:
     coal_ref_gap_musd_usd_str = fmt_usd(coal_ref_gap_usd, precision=1, scale="M")
 ```
 
+A real placement decision weighs more than the grid factor. Adding electricity prices, facility overhead, and an internal carbon price turns the comparison into a placement objective, priced as a modeled total cost of ownership (TCO) over `{python} AutoPlacement.sites_word_str` candidate sites (the US-average grid, Quebec, and an illustrative coal-heavy reference grid). Napkin math \ref{nbk-sustainable-ai-geography-carbon} isolated the grid factor by holding facility energy fixed. This objective must instead let facility overhead differ from site to site, so it holds the run's pre-PUE accelerator-boundary energy fixed and lets each site apply its own PUE. That choice separates the carbon charge from the cost of facility overhead.
+
+::: {.column-margin .margin-pointer}
+↩ The total-cost-of-ownership model that prices ownership, maintenance, and electricity is established in @sec-ml-operations-scale-tco-breakdown.
+:::
+
 ::: {#exmp-sustainable-ai-automated-carbon-aware-scheduling-tier-3-optimizer .callout-example title="Automated carbon-aware placement"}
 
-**Scenario**: A team is planning a large training run requiring `{python} AutoPlacement.energy_mwh_str` of modeled accelerator-only energy on an `{python} AutoPlacement.fleet_gpus_str`-GPU frontier-scale cluster. At a constant model FLOPs utilization (MFU) of `{python} AutoPlacement.mfu_str` under the model's accelerator-only energy-proportionality boundary (excluding the host, fabric, and conversion support of @tbl-rack-power), the fleet draws `{python} AutoPlacement.fleet_power_mw_str` (`{python} AutoPlacement.per_gpu_power_w_str` per GPU) and runs for about `{python} AutoPlacement.duration_days_str`. The team compares three candidate sites at a shared electricity price of `{python} AutoPlacement.electricity_rate_usd_str`: Quebec (`{python} AutoPlacement.quebec_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.quebec_pue_str`), the US-average grid (`{python} AutoPlacement.us_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.us_pue_str`), and an illustrative coal-heavy reference grid (`{python} AutoPlacement.coal_ref_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.coal_ref_pue_str`).
+**Scenario**: A team is planning a large training run requiring `{python} AutoPlacement.energy_mwh_str` of modeled accelerator-only energy on an `{python} AutoPlacement.fleet_gpus_str`-GPU frontier-scale cluster. At a constant model FLOPs utilization (MFU) of `{python} AutoPlacement.mfu_str` under the model's accelerator-only energy-proportionality boundary (excluding the host, fabric, and conversion support of @tbl-rack-power), the fleet draws `{python} AutoPlacement.fleet_power_mw_str` (`{python} AutoPlacement.per_gpu_power_w_str` per GPU) and runs for about `{python} AutoPlacement.duration_days_str`. The team compares `{python} AutoPlacement.sites_word_str` candidate sites at a shared electricity price of `{python} AutoPlacement.electricity_rate_usd_str`: Quebec (`{python} AutoPlacement.quebec_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.quebec_pue_str`), the US-average grid (`{python} AutoPlacement.us_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.us_pue_str`), and an illustrative coal-heavy reference grid (`{python} AutoPlacement.coal_ref_ci_str` $\text{CO}_2$, PUE `{python} AutoPlacement.coal_ref_pue_str`).
 
 **Diagnosis**: With an internal carbon tax of `{python} AutoPlacement.carbon_tax_usd_str`, the placement model adds a carbon charge to each site's modeled cost of ownership and selects `{python} AutoPlacement.best_region_str` for a total cost of `{python} AutoPlacement.total_tco_usd_str`. Hardware ownership and maintenance make up most of that total and are the same at every site, so the candidates differ only in facility overhead and carbon. Without a carbon price, Quebec's lower PUE saves about `{python} AutoPlacement.no_tax_us_gap_usd_str` against either PUE `{python} AutoPlacement.us_pue_str` site. With the tax, the US-average and coal-heavy reference placements cost `{python} AutoPlacement.us_gap_musd_usd_str` and `{python} AutoPlacement.coal_ref_gap_musd_usd_str` more than Quebec, and most of each gap is the carbon charge.
 
@@ -5449,11 +5750,29 @@ class EuropeGridWeek:
     _peaks = _full.groupby(_full["time_cet"].dt.date)["load"].max()
     load_peak_low = _whole_gw(_peaks.min())
     load_peak_high = _whole_gw(_peaks.max())
+    grid_source = viz.load_series("vol2/15_sustainable_ai/data/europe_generation_2023w47.csv").provenance["source"]
+    wind_daily = _full.groupby(_full["time_cet"].dt.day_name())["wind"].max()
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(_peaks.size == 7, f"Expected seven complete days, got {_peaks.size}")
     check(wind_max > 3 * wind_min, "Prose says wind swings severalfold across days")
     check(_full["nuclear"].std() < 0.05 * _full["nuclear"].mean(), "Prose says nuclear stays nearly flat")
+    check("20 to 26 November 2023" in grid_source, "Prose: week 47 of 2023 (20 to 26 November)")
+    check(
+        pd.DatetimeIndex(_full["time_cet"]).equals(pd.date_range("2023-11-20", periods=7 * 24, freq="h")),
+        "Prose: hourly European Union electricity generation",
+    )
+    check(wind_min == 27 * GW, "Prose: 27 GW")
+    check(wind_max == 111 * GW, "Prose: 111 GW")
+    check(nuclear_mean == 73 * GW, "Prose: 73 GW")
+    check(load_peak_low == 326 * GW, "Prose: Lowest daily peak is 326 GW")
+    check(load_peak_high == 367 * GW, "Prose: Highest daily peak is 367 GW")
+    check(wind_min_day == "Sunday", "Prose: 27 GW on Sunday")
+    check(wind_max_day == "Thursday", "Prose: 111 GW on Thursday")
+    check(wind_daily.loc[["Thursday", "Friday"]].min() > wind_daily.drop(["Thursday", "Friday"]).max(), "Prose: widest on Thursday and Friday")
+    check(
+        _full.loc[_full.groupby(_full["time_cet"].dt.date)["solar"].idxmax(), "time_cet"].dt.hour.between(10, 14).all(), "Prose: small midday bumps"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     wind_min_gw_str = fmt_power(wind_min, unit=GW, precision=0, commas=False)
@@ -5621,7 +5940,56 @@ plt.close()
 
 ### Google sustainability framework case study {#sec-sustainable-ai-case-study-googles-framework-e4c2}
 
-Combining that grid-aware placement with the model, accelerator, and facility optimizations of the preceding sections produces multiplicative reductions that no single lever can achieve alone. When Google engineers compared a baseline Transformer training setup against one that combined a sparser architecture, custom TPUs, an efficient cloud facility, and a low-carbon grid, they reported an 83-fold reduction in energy and a 747-fold reduction in operational $\text{CO}_2$ emissions [@patterson2022]. The value of Google's case study is that it groups mitigation into four levers that correspond to terms this chapter has tracked, namely the model's work, the machine's efficiency, the facility's overhead, and the grid's carbon factor. Google engineers identified these "4 Ms" (@tbl-sustainable-ai-google-four-ms) for reducing the carbon footprint of rapidly expanding AI workloads [@patterson2022].
+```{python}
+#| echo: false
+#| label: rebound-scenario-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REBOUND SCENARIO
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Mitigation energy and CO₂ reductions, AI Act FLOP threshold in the disclosure paragraph and threshold footnote, and rebound in the efficiency fallacy.
+# │ Goal: Derive the per-query gain and net energy growth of the rebound case.
+# │ Show: $0.06 → $0.002 per 1,000 tokens = 30× gain; 100× volume → ~3.3× energy.
+# │ How: gain = old / new price (proportional energy); net = volume / gain.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import check, fmt_multiple, fmt_usd, fmt_int, fmt_math
+
+class ReboundScenario:
+    """Net energy change when volume grows faster than per-query efficiency."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rebound = Scenarios.TokenPriceRebound
+    transformer_energy_factor = 83  # @patterson2022, Transformer case study
+    transformer_co2_factor = 747  # @patterson2022, operational emissions
+    ai_act_flop_exponent = 25  # EU AI Act (2024), Article 51(2), base-10 FLOP threshold
+    price_old = rebound.unit_price_before  # $ per 1,000 tokens before optimization
+    price_new = rebound.unit_price_after  # $ per 1,000 tokens after optimization
+    volume_growth = rebound.volume_factor  # growth in query volume
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    unit_gain = 1 / rebound.unit_factor  # energy per query assumed proportional to price
+    net_growth = rebound.result.net_factor
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(transformer_energy_factor == 83 and transformer_co2_factor == 747, "Prose: Transformer energy and emissions fell 83-fold and 747-fold")
+    check(ai_act_flop_exponent == 25, "Prose: the training threshold is ten to the power of 25 FLOPs")
+    check(abs(unit_gain - 30) < 1e-9, "TokenPriceRebound assumes a 30-fold reduction in energy per query")
+    check(abs(volume_growth - 100) < 1e-9, "TokenPriceRebound assumes a 100-fold increase in query volume")
+    check(abs(net_growth - 100 / 30) < 1e-9, "Total energy grows by the 100-fold volume over the 30-fold efficiency gain")
+    check(price_new < price_old, "Prose: reducing token cost")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    energy_factor_str = fmt_int(transformer_energy_factor)
+    co2_factor_str = fmt_int(transformer_co2_factor)
+    threshold_math = fmt_math(rf"10^{{{fmt_int(ai_act_flop_exponent)}}}")
+    price_old_usd_str = fmt_usd(price_old, precision=2, commas=False)
+    price_new_usd_str = fmt_usd(price_new, precision=3, commas=False)
+    unit_gain_mult_str = fmt_multiple(unit_gain, precision=0, commas=False)
+    volume_growth_mult_str = fmt_multiple(volume_growth, precision=0, commas=False)
+    net_growth_mult_str = fmt_multiple(net_growth, precision=1, commas=False)
+```
+
+Combining that grid-aware placement with the model, accelerator, and facility optimizations of the preceding sections produces multiplicative reductions that no single lever can achieve alone. When Google engineers compared a baseline Transformer training setup against one that combined a sparser architecture, custom TPUs, an efficient cloud facility, and a low-carbon grid, they reported an `{python} ReboundScenario.energy_factor_str`-fold reduction in energy and a `{python} ReboundScenario.co2_factor_str`-fold reduction in operational $\text{CO}_2$ emissions [@patterson2022]. The value of Google's case study is that it groups mitigation into four levers that correspond to terms this chapter has tracked, namely the model's work, the machine's efficiency, the facility's overhead, and the grid's carbon factor. Google engineers identified these "4 Ms" (@tbl-sustainable-ai-google-four-ms) for reducing the carbon footprint of rapidly expanding AI workloads [@patterson2022].
 
 ::: {.content-visible when-format="pdf"}
 \clearpage
@@ -5636,7 +6004,7 @@ Combining that grid-aware placement with the model, accelerator, and facility op
 
 : **Google's 4 Ms Sustainability Framework**: The framework combines model architecture, hardware specialization, infrastructure efficiency, and carbon-aware placement, each acting on a different term of the footprint. Their combined effect requires a consistent end-to-end account: component factors can be multiplied only when they describe compatible workloads and measurement boundaries. {#tbl-sustainable-ai-google-four-ms tbl-colwidths="[18,32,30,20]"}
 
-In @patterson2022, that 83-fold energy reduction and 747-fold CO~2~ reduction come from a consistent accounting model supported by measurements across compatible workloads and boundaries; multiplying unrelated best-case component ratios would not establish the same result. In the period studied, AI workloads also represented less than 15 percent of Google's total energy consumption despite expanding deployment. That share is evidence about relative consumption. It does not by itself establish constant or declining absolute energy when the denominator also changes, so engineers must assess absolute growth from measured energy totals alongside the reported efficiency improvements.
+In @patterson2022, that `{python} ReboundScenario.energy_factor_str`-fold energy reduction and `{python} ReboundScenario.co2_factor_str`-fold CO~2~ reduction come from a consistent accounting model supported by measurements across compatible workloads and boundaries; multiplying unrelated best-case component ratios would not establish the same result. In the period studied, AI workloads also represented less than 15 percent of Google's total energy consumption despite expanding deployment. That share is evidence about relative consumption. It does not by itself establish constant or declining absolute energy when the denominator also changes, so engineers must assess absolute growth from measured energy totals alongside the reported efficiency improvements.
 
 Within that same study, a concrete model comparison shows how the four levers improve capability and environmental impact together. Specifically, @patterson2022 compare GPT-3 with Google's GLaM and report improved quality metrics alongside reduced training computation and lower-carbon energy sources, while the GLaM model paper explains the mixture-of-experts architecture behind that efficient scaling [@du2022glam].
 
@@ -5661,9 +6029,9 @@ For a systems reader, policy is the control plane that changes the objective fun
 
 ### Regulatory mechanisms {#sec-sustainable-ai-regulatory-mechanisms-global-coordination-4180}
 
-An organization training a frontier model above $10^{25}$ FLOPs or operating a large European subsidiary can face legal requirements to disclose energy consumption and value-chain emissions, yet neither law requires metering every individual AI job. Reporting rules act at different organizational boundaries: the EU AI Act\index{EU AI Act!energy reporting}[^fn-ai-act-energy] includes model-level technical-documentation obligations, while the **Corporate Sustainability Reporting Directive (CSRD)**\index{Corporate Sustainability Reporting Directive!definition}\index{CSRD|see{Corporate Sustainability Reporting Directive}}[^fn-csrd-sustainability-reporting] addresses sustainability reporting by covered companies. Model energy records can inform both, so engineers must identify the covered entity or model, applicable dates and exemptions, and the evidence the reporting method requires.
+An organization training a frontier model above `{python} ReboundScenario.threshold_math` FLOPs or operating a large European subsidiary can face legal requirements to disclose energy consumption and value-chain emissions, yet neither law requires metering every individual AI job. Reporting rules act at different organizational boundaries: the EU AI Act\index{EU AI Act!energy reporting}[^fn-ai-act-energy] includes model-level technical-documentation obligations, while the **Corporate Sustainability Reporting Directive (CSRD)**\index{Corporate Sustainability Reporting Directive!definition}\index{CSRD|see{Corporate Sustainability Reporting Directive}}[^fn-csrd-sustainability-reporting] addresses sustainability reporting by covered companies. Model energy records can inform both, so engineers must identify the covered entity or model, applicable dates and exemptions, and the evidence the reporting method requires.
 
-[^fn-ai-act-energy]: **EU AI Act (2024)**\index{EU AI Act!high-impact FLOP threshold}: The Act presumes high-impact capabilities above $10^{25}$ FLOPs of training compute and imposes additional obligations on general-purpose models with systemic risk. Annex XI includes computational resources and known or estimated energy consumption in required technical documentation; qualifying open-source models without systemic risk can be exempt from these documentation obligations. Article 101 permits fines for specified provider violations up to 3 percent of annual worldwide turnover or EUR 15 million, whichever is higher. Application dates, model scope, and exemptions must be checked before turning these provisions into an engineering reporting requirement.
+[^fn-ai-act-energy]: **EU AI Act (2024)**\index{EU AI Act!high-impact FLOP threshold}: The Act presumes high-impact capabilities above `{python} ReboundScenario.threshold_math` FLOPs of training compute and imposes additional obligations on general-purpose models with systemic risk. Annex XI includes computational resources and known or estimated energy consumption in required technical documentation; qualifying open-source models without systemic risk can be exempt from these documentation obligations. Article 101 permits fines for specified provider violations up to 3 percent of annual worldwide turnover or EUR 15 million, whichever is higher. Application dates, model scope, and exemptions must be checked before turning these provisions into an engineering reporting requirement.
 
 [^fn-csrd-sustainability-reporting]: **Corporate Sustainability Reporting Directive (CSRD)**\index{Corporate Sustainability Reporting Directive!value chain reporting}: Directive (EU) 2026/470 narrows reporting thresholds to more than 1,000 employees and more than EUR 450 million in net annual turnover, assessed at group level where applicable. Member States must transpose its reporting amendments by March 19, 2027; entity scope, exemptions, and reporting-year rules still determine applicability. Covered reporting follows European Sustainability Reporting Standards rather than a separate inventory of AI jobs. The engineering contribution is traceable information on relevant electricity, procurement, and value-chain impacts.
 
@@ -5683,7 +6051,7 @@ Standardized benchmarks provide evidence for particular efficiency claims. **MLC
 
 ### Public engagement and transparency {#sec-sustainable-ai-public-engagement-9850}
 
-A sustainability report that trumpets a 50 percent drop in energy per query while omitting a fourfold expansion in total cluster capacity, or that leaves hardware manufacturing out of its inventory, masks a growing footprint behind a selective boundary. Misleading presentation of environmental performance, or **greenwashing**\index{Greenwashing!definition},[^fn-greenwashing-ai-reporting] can arise from selective boundaries or omitted trade-offs as well as unsupported offset claims. Effective AI sustainability governance requires evidence that matches the claim, combining workload telemetry with facility measurements and supply-chain inventories. Runtime power counters alone cannot establish Scope 1–3 completeness or the environmental costs of manufacturing.
+A sustainability report that trumpets a 50 percent drop in energy per query while omitting a fourfold expansion in total cluster capacity, or that leaves hardware manufacturing out of its inventory, can mask a growing footprint behind a selective boundary. Misleading presentation of environmental performance, or **greenwashing**\index{Greenwashing!definition},[^fn-greenwashing-ai-reporting] can arise from selective boundaries or omitted trade-offs as well as unsupported offset claims. Effective AI sustainability governance requires evidence that matches the claim, combining workload telemetry with facility measurements and supply-chain inventories. Runtime power counters alone cannot establish Scope 1–3 completeness or the environmental costs of manufacturing.
 
 [^fn-greenwashing-ai-reporting]: **Greenwashing in AI**\index{Greenwashing in AI!definition}: Typical forms are claiming "carbon neutrality" through offsets while expanding data center capacity, or highlighting per-query efficiency gains while total compute grows faster. Green-claims rules can require verifiable evidence for environmental claims. For ML engineers, the technical litmus test is whether sustainability reporting covers all three GHG Protocol scopes, or conveniently omits Scope 3 (hardware manufacturing, cloud supply chain) where much of AI's carbon can reside.
 
@@ -5708,9 +6076,38 @@ Impact assessments and community participation make these trade-offs visible bef
 
 ### Future research directions {#sec-sustainable-ai-future-challenges-58e2}
 
+```{python}
+#| echo: false
+#| label: movement-bound
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MOVEMENT BOUND
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Footnote fn-vonneumann-memory-bottleneck.
+# │ Goal: Bound the gain from eliminating data movement.
+# │ Show: the bound ranges from 2.5 to 5 times
+# │ How: Invert the remaining energy fraction.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_multiple_range
+
+class MovementBound:
+    """Bound the gain from eliminating data movement."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────────
+    low, high = 0.60, 0.80  # scenario assumption: lower and upper bounds on the share of total energy spent moving data
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────────
+    lower, upper = 1 / (1 - low), 1 / (1 - high)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────────
+    check(lower == 2.5 and abs(upper - 5) < 1e-9, "Prose: the bound ranges from 2.5 to 5 times")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────────
+    gain_mult_str = fmt_multiple_range(lower, upper, precision=(1, 0))
+```
+
 Even after a team applies every scheduling, cooling, and compression lever in this chapter, conventional accelerators still spend most of their dynamic energy shuttling weights and activations back and forth across memory buses, while most teams still lack real-time, per-job carbon telemetry. The research agenda therefore follows the same engineering logic as the mitigation framework: reduce data movement, close the measurement gap, and avoid redundant computation. **Non-von Neumann computing architectures**\index{Non-von Neumann computing!definition},[^fn-vonneumann-memory-bottleneck] including **neuromorphic computing**\index{Neuromorphic computing!definition} and **in-memory computing**\index{In-memory computing!definition}, aim to cut both memory movement and unneeded arithmetic. Event-driven designs such as **spiking neural networks (SNNs)**\index{Spiking neural networks!definition} activate only when inputs change [@prakash2023tinyml], paying off only when sparse event processing plus always-on detection circuitry draws less energy than dense periodic evaluation under the same quality and lifecycle contract. Evaluate the remaining arithmetic, conversion, control, and peripheral energy at the required quality; eliminating one cost does not eliminate the whole system account.
 
-[^fn-vonneumann-memory-bottleneck]: **Von Neumann bottleneck**\index{Von Neumann bottleneck!definition}\index{Von Neumann!bottleneck energy cost}: Separating processing from memory requires data transfers whose energy depends on locality and arithmetic intensity. If movement contributes a fraction $\DataMovementEnergyFraction$ of total energy, eliminating that term alone gives at most a $1/(1-\DataMovementEnergyFraction)$ reduction factor when the remaining terms are unchanged. For an illustrative 60--80 percent share, that bound is 2.5--5$\times$, before accounting for replacement circuitry.
+[^fn-vonneumann-memory-bottleneck]: **Von Neumann bottleneck**\index{Von Neumann bottleneck!definition}\index{Von Neumann!bottleneck energy cost}: Separating processing from memory requires data transfers whose energy depends on locality and arithmetic intensity. If movement contributes a fraction $\DataMovementEnergyFraction$ of total energy, eliminating that term alone gives at most a $1/(1-\DataMovementEnergyFraction)$ reduction factor when the remaining terms are unchanged. For an illustrative 60--80 percent share, that bound is `{python} MovementBound.gain_mult_str`, before accounting for replacement circuitry.
 
 A critical implementation barrier is the "measurement gap": AI teams need standardized, workload-level reporting of energy use and carbon emissions rather than relying only on coarse proxy metrics [@henderson2020towards]. Coarse methods often rely on proxies such as GPU-hours multiplied by average grid intensity, which fail to capture the real-world dynamics required by reporting regimes that care about time, location, and workload boundary. Developing and standardizing granular, real-time energy and carbon accounting tools is essential for both compliance and effective optimization.
 
@@ -5753,44 +6150,6 @@ Thermal design power is a hardware design specification, not the measured power 
 Data-center operators report PUE in sustainability disclosures and engineers may treat it as a complete environmental score. PUE measures only facility energy relative to IT energy. A lower-PUE facility can still cause more electricity-related emissions if its grid factor is sufficiently higher, and neither factor accounts for hardware manufacturing or local water stress. Compare matched emissions factors and complete lifecycle boundaries rather than ranking sites by PUE alone.
 
 :::
-
-```{python}
-#| echo: false
-#| label: rebound-scenario-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ REBOUND SCENARIO
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: efficiency fallacy immediately below.
-# │ Goal: Derive the per-query gain and net energy growth of the rebound case.
-# │ Show: $0.06 → $0.002 per 1,000 tokens = 30× gain; 100× volume → ~3.3× energy.
-# │ How: gain = old / new price (proportional energy); net = volume / gain.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import check, fmt_multiple, fmt_usd
-
-class ReboundScenario:
-    """Net energy change when volume grows faster than per-query efficiency."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    rebound = Scenarios.TokenPriceRebound
-    price_old = rebound.unit_price_before  # $ per 1,000 tokens before optimization
-    price_new = rebound.unit_price_after  # $ per 1,000 tokens after optimization
-    volume_growth = rebound.volume_factor  # growth in query volume
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    unit_gain = 1 / rebound.unit_factor  # energy per query assumed proportional to price
-    net_growth = rebound.result.net_factor
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(net_growth > 1, "Rebound scenario must raise total energy")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    price_old_usd_str = fmt_usd(price_old, precision=2, commas=False)
-    price_new_usd_str = fmt_usd(price_new, precision=3, commas=False)
-    unit_gain_mult_str = fmt_multiple(unit_gain, precision=0, commas=False)
-    volume_growth_mult_str = fmt_multiple(volume_growth, precision=0, commas=False)
-    net_growth_mult_str = fmt_multiple(net_growth, precision=1, commas=False)
-```
 
 ::: {.fallacy-pitfall}
 

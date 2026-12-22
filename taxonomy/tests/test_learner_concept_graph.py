@@ -615,3 +615,12 @@ def test_refresh_inventories_index_and_glossary_without_inventing_edges(curricul
     assert labels['New quantity']['kind'] == 'glossary'
     assert 'Utilization' not in labels
     assert load_graph(curriculum)['edges'] == before['edges']
+
+
+def test_evidence_quote_with_inline_computed_value_is_refused():
+    """Maps show quotes as static text, so `{python} X` would reach readers as code (D47, 2026-12-18)."""
+    from mlsys_taxonomy.book.concept_graph import _no_computed_values
+
+    _no_computed_values("The accelerator idles while storage catches up.", "ok")
+    with pytest.raises(ConceptGraphError, match="inline computed value"):
+        _no_computed_values("The accelerator is idle `{python} Calc.pct_str` of the time.", "bad")

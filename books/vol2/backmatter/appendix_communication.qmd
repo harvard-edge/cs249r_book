@@ -14,6 +14,8 @@ Distributed training spends a substantial fraction of execution time synchronizi
 
 This appendix is designed as a reference when translating a distributed training symptom ("AllReduce is slow," "pipeline bubbles are killing throughput," "should we compress gradients?") into a quantitative diagnosis. Conventions used here follow the book-wide notation. $\MessageStartupLatency$ denotes per-message startup latency, and $\LinkBandwidth$ denotes link bandwidth in bytes per second. $\PointToPointMessageSize$ denotes point-to-point message size, and $\LatencyBandwidthCrossoverSize$ denotes the $\MessageStartupLatency$-$\LinkBandwidth$ crossover point. $\DeviceCount$ denotes the number of participating GPUs, and $\CollectivePayloadSize$ denotes collective payload size in bytes.
 
+Match the observed symptom or design question to the corresponding analysis section:
+
 - **When AllReduce is slow**: Use @sec-appdx-comm-foundations-collective-complexity to compute the expected time and compare ring vs. tree costs.
 - **When choosing ring vs. tree**: Use @sec-appdx-comm-foundations-algorithm-selection and the crossover analysis to match algorithm to message size.
 - **When pipeline bubbles dominate**: Use @sec-appdx-comm-foundations-pipeline-arithmetic to compute bubble fraction and determine the required microbatch count.
@@ -85,6 +87,18 @@ class CommAlphaBeta:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     crossover = ib_ndr_alpha_us * microsecond * ib_ndr_beta
+    table_alpha = (
+        nvlink_alpha_lo,
+        nvlink_alpha_hi,
+        pcie_alpha_lo,
+        pcie_alpha_hi,
+        ib_ndr_alpha_us * microsecond,
+        hdr_alpha_lo,
+        hdr_alpha_hi,
+        roce_alpha_lo,
+        roce_alpha_hi,
+        tcp_alpha_us * microsecond,
+    )
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ndr_alpha_lo <= Systems.SwitchFabric.AlphaNdr <= ndr_alpha_hi, "NDR α anchor must sit inside the ch05 NDR range")
@@ -98,6 +112,9 @@ class CommAlphaBeta:
         "Caption states the per-direction rate is half the bidirectional aggregate",
     )
     check(abs(crossover.to(KB).magnitude - round(crossover.to(KB).magnitude)) < 1e-6, "Crossover renders as an integer KB value")
+    check(max(table_alpha) > 10 * min(table_alpha), "Prose: startup latencies span over a decade")
+    check(4 * KB <= 0.10 * crossover, "Prose: even the larger short message adds at most 10% to startup")
+    check(grad_layer_mb_min * MB >= 10 * crossover, "Prose: smallest layer gradient clears crossover by a decade")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ib_ndr_alpha_us_str = fmt_time(ib_ndr_alpha_us * microsecond, unit=microsecond, precision=None, commas=False)
@@ -141,7 +158,7 @@ Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!
 | **RoCE v2 (`{python} CommAlphaBeta.roce_line_str`)**          |  `{python} CommAlphaBeta.roce_alpha_range_str`  |  `{python} CommAlphaBeta.roce_beta_gb_per_s_str`  | Inter-node (Ethernet clusters)   |
 | **TCP/IP (Ethernet)**                                         |    `{python} CommAlphaBeta.tcp_alpha_us_str`    |                       Varies                      | Control plane, non-RDMA fallback |
 
-: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: The model pairs effective startup latency with nominal per-direction bandwidth. Using the full link rate as sustained bandwidth gives an optimistic transfer time. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack; distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node), which is why it reaches microseconds even on NVLink. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside that table's NDR range. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
+: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: The model pairs effective startup latency with nominal per-direction bandwidth. Using the full link rate as sustained bandwidth gives an optimistic transfer time. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack; distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node), which is why it reaches microseconds even on NVLink. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside the NDR range of @tbl-interconnect-parameters. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
 
 ### Latency-dominated vs. bandwidth-dominated regimes {#sec-appdx-comm-foundations-regimes}
 
@@ -161,7 +178,7 @@ Below $\LatencyBandwidthCrossoverSize$, communication is **latency dominated**\i
 
 $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth=$ `{python} CommAlphaBeta.ib_ndr_alpha_us_str` $\times$ `{python} CommAlphaBeta.ib_ndr_beta_gb_per_s_str` $=$ `{python} CommAlphaBeta.crossover_kb_str`
 
-**Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. Gradient tensors from a single layer of a large model are typically `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
+**Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. In this example, we assume per-layer gradient tensors of `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
 
 **Systems insight**: This is why data-parallel frameworks such as PyTorch DDP fuse small gradient tensors into larger "buckets" before launching an AllReduce through NCCL or Gloo. Sending each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost hundreds of times per iteration instead of a handful.
 
@@ -239,11 +256,22 @@ class CommCollectives:
     tree_time = calc_tree_allreduce_time(ring_msg, ring_n_gpus, ib_ndr_beta, ib_ndr_alpha_us * microsecond)
     ring_msg_params = int(ring_msg.to(GB).magnitude * BILLION / 2)
     min_transfer = ring_msg / ib_ndr_beta
+    ring_data = 2 * (ring_n_gpus - 1) / ring_n_gpus * min_transfer
+    tree_data = calc_tree_allreduce_time(ring_msg, ring_n_gpus, ib_ndr_beta, 0 * microsecond)
+    ring_startup = ring_time - ring_data
+    tree_startup = tree_time - tree_data
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_time < tree_time, "Ring should be faster than tree for 1 GB message")
     check(ring_time >= min_transfer, "Ring time must cover link transfer floor")
     check(ring_msg_params == 500_000_000, "Prose names a 500M-parameter FP16 model for the 1 GB gradient")
+    check(
+        ((ring_time - ring_data) - (tree_time - tree_data)) <= 0.10 * (tree_data - ring_data),
+        "Prose: startup savings offset at most a tenth of the extra tree data time",
+    )
+    check(ring_n_gpus == 256, "Prose: the algorithm comparison uses 256 participants")
+    check(abs((ring_data + ring_startup - ring_time).to(ms).magnitude) < 1e-9, "Ring bandwidth and startup components reproduce ring total")
+    check(abs((tree_data + tree_startup - tree_time).to(ms).magnitude) < 1e-9, "Tree bandwidth and startup components reproduce tree total")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
@@ -251,6 +279,10 @@ class CommCollectives:
     ib_ndr_beta_gb_per_s_str = fmt_bandwidth(ib_ndr_beta, unit=GB / second, precision=0, commas=False)
     ring_msg_gb_str = fmt_memory(ring_msg, unit=GB, precision=0, commas=False)
     ring_msg_params_m_str = fmt_params(ring_msg_params * param, scale="M", precision=0, commas=False)
+    ring_bw_ms_str = fmt_time(ring_data, ms, precision=2, commas=False)
+    ring_startup_ms_str = fmt_time(ring_startup, ms, precision=3, commas=False)
+    tree_bw_ms_str = fmt_time(tree_data, ms, precision=0, commas=False)
+    tree_startup_ms_str = fmt_time(tree_startup, ms, precision=3, commas=False)
     ring_time_ms_str = fmt_time(ring_time, ms, precision=1, commas=False)
     tree_time_ms_str = fmt_time(tree_time, ms, precision=None, commas=False)
 ```
@@ -261,15 +293,12 @@ class CommCollectives:
 
 **Question**: How long does AllReduce take with ring vs. tree?
 
-**Ring AllReduce**:
+**Math**: Substituting $\DeviceCount =$ `{python} CommCollectives.ring_n_str`, $\CollectivePayloadSize =$ `{python} CommCollectives.ring_msg_gb_str`, $\LinkBandwidth =$ `{python} CommCollectives.ib_ndr_beta_gb_per_s_str`, and $\MessageStartupLatency =$ `{python} CommCollectives.ib_ndr_alpha_us_str` into @eq-ring-allreduce and @eq-tree-allreduce separates the bandwidth and startup components:
 
-$\RingAllReduceCompletionTime \approx$ `{python} CommCollectives.ring_time_ms_str`
+- **Ring AllReduce**: $\RingAllReduceCompletionTime =$ `{python} CommCollectives.ring_bw_ms_str` (bandwidth) $+$ `{python} CommCollectives.ring_startup_ms_str` (startup) $\approx$ `{python} CommCollectives.ring_time_ms_str`
+- **Unsegmented tree AllReduce**: $\TreeAllReduceCompletionTime =$ `{python} CommCollectives.tree_bw_ms_str` (bandwidth) $+$ `{python} CommCollectives.tree_startup_ms_str` (startup) $\approx$ `{python} CommCollectives.tree_time_ms_str`
 
-**Tree AllReduce**:
-
-$\TreeAllReduceCompletionTime \approx$ `{python} CommCollectives.tree_time_ms_str`
-
-**Analysis**: For this `{python} CommCollectives.ring_msg_gb_str` message, ring AllReduce takes `{python} CommCollectives.ring_time_ms_str`, and tree takes `{python} CommCollectives.tree_time_ms_str`. The ring is significantly faster because it distributes the bandwidth load across all links. The tree's logarithmic latency advantage is negligible compared to its bandwidth penalty for large messages.
+**Analysis**: For this `{python} CommCollectives.ring_msg_gb_str` message, ring AllReduce takes `{python} CommCollectives.ring_time_ms_str`, and the unsegmented tree takes `{python} CommCollectives.tree_time_ms_str`. The ring is significantly faster because it distributes the bandwidth load across all links. The tree's logarithmic latency advantage is negligible compared to its bandwidth penalty for large messages.
 
 **Systems insight**: For the large gradient tensors typical of data-parallel training, ring (or ring-based) algorithms dominate. This unsegmented tree model favors small messages. Production tree variants can pipeline or partition messages and must be evaluated with their own cost models.
 
@@ -336,20 +365,18 @@ NCCL automatically selects a collective algorithm based on message size and GPU 
 
 Sending a 1 GB gradient tensor across 256 GPUs favors an algorithm that spreads bytes across every link, whereas synchronizing a 4-byte scalar loss flag favors an algorithm that finishes in the fewest hop steps. The ring algorithm minimizes bandwidth usage but pays a latency cost that grows linearly with $\DeviceCount$. The tree algorithm minimizes latency but wastes bandwidth because it sends the full message at each level. Recursive halving-doubling splits the difference: it uses halving (like a tree) for the reduce phase and doubling for the gather phase, achieving near-optimal bandwidth with $\mathcal{O}(\log \DeviceCount)$ latency steps.
 
-The decision boundary between ring and tree depends on both message size and participant count. For the power-of-two case modeled by @eq-ring-allreduce and @eq-tree-allreduce, equating the two times gives the crossover in @eq-ring-tree-crossover, which @tbl-algorithm-selection translates into practical selection rules across payload regimes:
+The decision boundary between ring and tree depends on both message size and participant count. For the power-of-two case modeled by @eq-ring-allreduce and @eq-tree-allreduce, equating the two times gives the crossover in @eq-ring-tree-crossover:
 
 $$ \RingTreeCrossoverPayload(\DeviceCount) = \LatencyBandwidthCrossoverSize \times \frac{(\DeviceCount-1)-\log_2 \DeviceCount}{\log_2 \DeviceCount-(\DeviceCount-1)/\DeviceCount}, \qquad \LatencyBandwidthCrossoverSize=\MessageStartupLatency\LinkBandwidth$$ {#eq-ring-tree-crossover}
 
-- **$\CollectivePayloadSize> \RingTreeCrossoverPayload(\DeviceCount)$** (large gradients): The ring has the lower modeled cost because its smaller bandwidth coefficient outweighs its additional startup steps.
-- **$\CollectivePayloadSize< \RingTreeCrossoverPayload(\DeviceCount)$** (barriers, scalars): The tree has the lower modeled cost because its logarithmic startup term outweighs its additional bandwidth cost.
-- **$\CollectivePayloadSize\approx \RingTreeCrossoverPayload(\DeviceCount)$** (medium tensors): The two modeled costs are similar, so benchmark them alongside recursive halving-doubling on the target topology.
+The crossover $\RingTreeCrossoverPayload(\DeviceCount)$ separates payloads $\CollectivePayloadSize$ that favor ring from those that favor tree under these models, and @tbl-algorithm-selection translates that boundary into practical selection rules across message-size regimes.
 
-| **Regime**                                                                  |                **Ring**               |                      **Tree**                     | **Recursive halving-doubling**                              |
-|:----------------------------------------------------------------------------|:-------------------------------------:|:-------------------------------------------------:|:------------------------------------------------------------|
-| **$\CollectivePayloadSize> \RingTreeCrossoverPayload(\DeviceCount)$**       | Lower cost under the displayed models |               Higher bandwidth term               | Candidate with near-optimal bandwidth and logarithmic steps |
-| **$\CollectivePayloadSize< \RingTreeCrossoverPayload(\DeviceCount)$**       |       Higher linear startup term      |       Lower cost under the displayed models       | Candidate with logarithmic startup steps                    |
-| **$\CollectivePayloadSize\approx \RingTreeCrossoverPayload(\DeviceCount)$** |    Benchmark on the target topology   |          Benchmark on the target topology         | Benchmark on the target topology                            |
-| **Power-of-2 $\DeviceCount$**                                               |      Works for any $\DeviceCount$     | Matches the displayed $\log_2 \DeviceCount$ model | Requires $\DeviceCount= 2^{\RankCountBinaryExponent}$       |
+| **Regime**                                                                                   |                **Ring**               |                      **Tree**                     | **Recursive halving-doubling**                              |
+|:---------------------------------------------------------------------------------------------|:-------------------------------------:|:-------------------------------------------------:|:------------------------------------------------------------|
+| **$\CollectivePayloadSize> \RingTreeCrossoverPayload(\DeviceCount)$** (large gradients)      | Lower cost under the displayed models |               Higher bandwidth term               | Candidate with near-optimal bandwidth and logarithmic steps |
+| **$\CollectivePayloadSize< \RingTreeCrossoverPayload(\DeviceCount)$** (barriers, scalars)    |       Higher linear startup term      |       Lower cost under the displayed models       | Candidate with logarithmic startup steps                    |
+| **$\CollectivePayloadSize\approx \RingTreeCrossoverPayload(\DeviceCount)$** (medium tensors) |    Benchmark on the target topology   |          Benchmark on the target topology         | Benchmark on the target topology                            |
+| **Power-of-2 $\DeviceCount$**                                                                |      Works for any $\DeviceCount$     | Matches the displayed $\log_2 \DeviceCount$ model | Requires $\DeviceCount= 2^{\RankCountBinaryExponent}$       |
 
 : **Algorithm Selection Guide**: Strengths and weaknesses of ring, tree, and recursive halving-doubling relative to the participant-dependent ring-tree crossover $\RingTreeCrossoverPayload(\DeviceCount)$ in @eq-ring-tree-crossover. {#tbl-algorithm-selection}
 
@@ -389,6 +416,9 @@ class CommAlgorithmSelection:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(nvlink_to_ndr_ratio - 9) < 1e-9, "Per-direction NVLink/NDR ratio should be 9x")
+    check(
+        Systems.Nodes.DGX_H100.nics_per_node == Systems.Nodes.DGX_H100.accelerators_per_node, "Prose: DGX has as many network cards as accelerators"
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     nvlink_bw_gb_per_s_str = fmt_bandwidth(nvlink_h100_perdir, unit=GB / second, precision=0, commas=False)
@@ -397,13 +427,13 @@ class CommAlgorithmSelection:
     nvlink_to_ndr_ratio_mult_str = fmt_multiple(nvlink_to_ndr_ratio, precision=0, commas=False)
 ```
 
-Modern clusters have a two-level topology: GPUs within a node are connected by NVLink (`{python} CommAlgorithmSelection.nvlink_bw_gb_per_s_str`), while nodes are connected by InfiniBand (`{python} CommAlgorithmSelection.ib_ndr_beta_gb_per_s_str` per port). On multi-rail servers such as a DGX H100 (one dedicated network interface card per GPU), hierarchical AllReduce (@sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338) exploits both the intra-node bandwidth advantage and all `{python} CommAlgorithmSelection.gpus_per_host_str` external rails in three phases:
+Modern clusters have a two-level topology: GPUs within a node are connected by NVLink (`{python} CommAlgorithmSelection.nvlink_bw_gb_per_s_str`), while nodes are connected by InfiniBand (`{python} CommAlgorithmSelection.ib_ndr_beta_gb_per_s_str` per port). On multi-rail servers such as a DGX H100 (one dedicated network interface card per GPU), the two-level schedule established in @sec-communication-collective-operations-collective-operations-hierarchical-allreduce-1338 exploits both the intra-node bandwidth advantage and all `{python} CommAlgorithmSelection.gpus_per_host_str` external rails in three phases:
 
 1. **Intra-node ReduceScatter** (NVLink): Each node runs a local ReduceScatter across its `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs ($\AcceleratorsPerNode$) over NVLink's `{python} CommAlgorithmSelection.nvlink_bw_gb_per_s_str` per-direction bandwidth—`{python} CommAlgorithmSelection.nvlink_to_ndr_ratio_mult_str` that of an InfiniBand NDR port—leaving each local GPU with its node-reduced $\CollectivePayloadSize/\AcceleratorsPerNode$ shard.
 2. **Inter-node shard AllReduce** (InfiniBand, one rail per GPU): Each local GPU runs an inter-node AllReduce across the $\ClusterNodeCount = \DeviceCount/\AcceleratorsPerNode$ corresponding ranks on other nodes over its dedicated InfiniBand rail, exchanging only its $\CollectivePayloadSize/\AcceleratorsPerNode$ shard. All `{python} CommAlgorithmSelection.gpus_per_host_str` rails operate concurrently. Each inter-node ring takes $2(\ClusterNodeCount-1)$ steps, compared with $2(\DeviceCount-1)$ for a flat ring. For many nodes, the step count falls by a factor of about $\AcceleratorsPerNode$.
 3. **Intra-node AllGather** (NVLink): Each node runs a local AllGather over NVLink so all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs reconstruct the full globally reduced $\CollectivePayloadSize$-byte tensor.
 
-Dividing the tensor across independent ports requires multi-rail provisioning. On a node where all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs share a single uplink—or in a single-leader Reduce, inter-node AllReduce, and Broadcast schedule that routes the full $\CollectivePayloadSize$-byte tensor through one representative per node—the inter-node ring still has fewer steps, but the shared link must carry the full tensor without an $\AcceleratorsPerNode$-fold bandwidth gain. NCCL selects among topology-aware algorithms such as Ring, Tree, CollNet variants, NVLS/NVLSTree, and PAT based on the collective, message size, topology, architecture, and version. Hierarchical communication is common on multi-node systems but is not a universal default. Together, these collective cost models let an engineer reason about data-parallel overhead. Pipeline parallelism, in contrast, introduces a different kind of overhead, idle time caused by the sequential dependency between pipeline stages.
+Dividing the tensor across independent ports requires multi-rail provisioning. On a node where all `{python} CommAlgorithmSelection.gpus_per_host_str` GPUs share a single uplink—or in a single-leader Reduce, inter-node AllReduce, and Broadcast schedule that routes the full $\CollectivePayloadSize$-byte tensor through one representative per node—the inter-node ring still has fewer steps, but the shared link must carry the full tensor without an $\AcceleratorsPerNode$-fold bandwidth gain. NCCL selects among topology-aware algorithms such as Ring, Tree, in-network switch reduction (CollNet), NVLink SHARP multicast trees (NVLS/NVLSTree), and parallel aggregated trees (PAT) based on the collective, message size, topology, architecture, and version. Hierarchical communication is common on multi-node systems but is not a universal default. Together, these collective cost models let an engineer reason about data-parallel overhead. Pipeline parallelism, in contrast, introduces a different kind of overhead, idle time caused by the sequential dependency between pipeline stages.
 
 ## Pipeline Arithmetic {#sec-appdx-comm-foundations-pipeline-arithmetic}
 
@@ -466,6 +496,12 @@ class CommPipeline:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3.0 < interleaved_bubble_reduction < 3.2, "Interleaved bubble reduction should be about 3.1x")
     check(transfer_ratio > v_interleave, "The last virtual stage has no outgoing activation transfer")
+    check(
+        max(bubble_p4_m16, bubble_p4_m32, bubble_p4_m64, bubble_p8_m32, bubble_p8_m64) < 0.20,
+        "Prose: every table entry meeting the conservative rule stays under 20%",
+    )
+    check(m_microbatches == 16, "Prose: the example uses sixteen microbatches")
+    check(p_stages == 8, "Prose: the interleaved example uses eight physical stages")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     bubble_std_pct_str = fmt_percent(bubble_std, precision=1, commas=False, style='prose')
@@ -549,6 +585,9 @@ class CommCompression:
     ring_time = calc_ring_allreduce_time(ring_msg, ring_n_gpus, ib_ndr.bandwidth, ib_ndr_alpha)
     compressed_msg = ring_msg / compress_ratio
     compressed_comm = calc_ring_allreduce_time(compressed_msg, ring_n_gpus, ib_ndr.bandwidth, ib_ndr_alpha)
+    compressed_bw = calc_ring_allreduce_time(compressed_msg, ring_n_gpus, ib_ndr.bandwidth, 0 * microsecond)
+    ring_startup = compressed_comm - compressed_bw
+    expected_startup = 2 * (ring_n_gpus - 1) * ib_ndr_alpha
     compressed_total = compressed_comm + compress_overhead
     compress_speedup = (ring_time / compressed_total).to_base_units().magnitude
     codec_budget = ring_time - compressed_comm
@@ -575,9 +614,20 @@ class CommCompression:
         )
         return (uncompressed - compressed).to(ms).magnitude
 
+    budget_columns = (
+        lambda budget: tuple(tuple(float(fmt(budget(t, r), precision=1, commas=False)) for r in (4, 16, 64, 256)) for t in (10, 40, 100))
+    )(breakeven_ms)
+
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(ring_time >= min_transfer, "Uncompressed time must cover link transfer floor")
+    check(
+        abs((compressed_bw + ring_startup - compressed_comm).to(ms).magnitude) < 1e-9,
+        "Compressed bandwidth and startup components reproduce compressed collective time",
+    )
+    check(abs((ring_startup - expected_startup).to(ms).magnitude) < 1e-9, "Ring startup floor matches 2(N - 1)alpha")
     check(compress_overhead < codec_budget, "Codec overhead must be less than the actual collective time saved")
+    check(compress_overhead <= 0.10 * ring_time, "Prose: codec cost takes at most a tenth of baseline time")
+    check(all(a < b for col in budget_columns for a, b in zip(col, col[1:])), "Prose: displayed codec limits rise strictly down every column")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     ring_n_str = fmt(ring_n_gpus, precision=0, commas=False)
@@ -585,6 +635,8 @@ class CommCompression:
     compress_ratio_mult_str = fmt_multiple(compress_ratio, commas=False, precision=0)
     compress_overhead_ms_str = fmt_time(compress_overhead, ms, precision=0, commas=False)
     uncompressed_ms_str = fmt_time(ring_time, ms, precision=1, commas=False)
+    compressed_bw_ms_str = fmt_time(compressed_bw, ms, precision=3, commas=False)
+    ring_startup_ms_str = fmt_time(ring_startup, ms, precision=3, commas=False)
     compressed_comm_ms_str = fmt_time(compressed_comm, ms, precision=1, commas=False)
     compressed_total_ms_str = fmt_time(compressed_total, ms, precision=1, commas=False)
     compress_speedup_mult_str = fmt_multiple(compress_speedup, precision=None, commas=False)
@@ -602,7 +654,7 @@ class CommCompression:
     breakeven_256_100_str = fmt(breakeven_ms(100, 256), precision=1, commas=False)
 ```
 
-Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, but only if the GPU kernels that quantize or sparsify the tensor finish in less than the time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
+Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{python} CommCompression.compress_ratio_mult_str` cuts ring AllReduce time on `{python} CommCompression.ring_n_str` GPUs from `{python} CommCompression.uncompressed_ms_str` to `{python} CommCompression.compressed_comm_ms_str`, excluding codec time. Total time falls only if encoding and decoding together take less than the communication time saved. Gradient compression replaces the original $\CollectivePayloadSize$-byte gradient with a compressed representation of size $\CollectivePayloadSize/\CompressionRatio$, where $\CompressionRatio$ is the compression ratio. @Eq-compression-total expresses the total time with compression:
 
 $$ \CompressedCommunicationTime = \CodecEncodeTime + \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) + \CodecDecodeTime $$ {#eq-compression-total}
 
@@ -621,8 +673,8 @@ The bandwidth term dominates the transfer when $\CollectivePayloadSize \gg \Late
 **Math**:
 
 - Uncompressed AllReduce: `{python} CommCompression.uncompressed_ms_str`
-- Compressed communication: `{python} CommCompression.compressed_comm_ms_str`
-- Total with compression: `{python} CommCompression.compressed_total_ms_str`
+- Compressed communication: `{python} CommCompression.compressed_bw_ms_str` (compressed wire transfer) $+$ `{python} CommCompression.ring_startup_ms_str` (fixed ring startup floor) $\approx$ `{python} CommCompression.compressed_comm_ms_str`
+- Total with compression: `{python} CommCompression.compressed_comm_ms_str` $+$ `{python} CommCompression.compress_overhead_ms_str` $\approx$ `{python} CommCompression.compressed_total_ms_str`
 - Speedup: `{python} CommCompression.compress_speedup_mult_str`
 
 **Result**: Compression, codec time included, shortens total AllReduce time by `{python} CommCompression.compress_speedup_mult_str`. The `{python} CommCompression.compress_overhead_ms_str` codec overhead is a small fraction of the `{python} CommCompression.uncompressed_ms_str` uncompressed baseline.
@@ -631,7 +683,7 @@ The bandwidth term dominates the transfer when $\CollectivePayloadSize \gg \Late
 
 :::
 
-For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring modeled above, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. These break-even limits show that gradient compression delivers the highest net benefit on lower-bandwidth interconnects where transfer times dominate. On high-speed fabrics, the tolerable codec overhead budget is tightly constrained and requires lightweight quantization or sparsification algorithms.
+For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring in napkin math \ref{nbk-appendix-communication-top-k-compression-worth-it}, break-even codec overhead limits (@tbl-compression-breakeven) scale with compression ratio and uncompressed AllReduce time after subtracting the fixed ring startup floor. Higher compression ratios tolerate larger codec overheads, up to the bandwidth-dependent portion of the uncompressed collective. For a fixed payload, participant count, and compression ratio, lower bandwidth increases the time saved by compression. Higher bandwidth leaves less time for quantization or sparsification.
 
 | **Compression ratio ($\CompressionRatio$)** |  **AllReduce = 10 ms (max codec overhead, ms)** |  **AllReduce = 40 ms (max codec overhead, ms)** | **AllReduce = 100 ms (max codec overhead, ms)**  |
 |:--------------------------------------------|:-----------------------------------------------:|:-----------------------------------------------:|:------------------------------------------------:|
@@ -640,9 +692,9 @@ For the `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring modeled ab
 | **64$\times$**                              |  `{python} CommCompression.breakeven_64_10_str` |  `{python} CommCompression.breakeven_64_40_str` | `{python} CommCompression.breakeven_64_100_str`  |
 | **256$\times$**                             | `{python} CommCompression.breakeven_256_10_str` | `{python} CommCompression.breakeven_256_40_str` | `{python} CommCompression.breakeven_256_100_str` |
 
-: **Compression Break-Even Thresholds**: Maximum tolerable codec overhead (encode + decode) for compression to reduce total time, computed as the actual collective-time difference $\TransferTimeForPayload(\CollectivePayloadSize)-\TransferTimeForPayload(\CollectivePayloadSize/\CompressionRatio)$. The shared startup latency cancels, so even at high compression ratios it is not part of the codec budget. {#tbl-compression-breakeven}
+: **Compression Break-Even Thresholds**: Maximum tolerable codec overhead (encode + decode) for compression to reduce total time, computed for a `{python} CommCompression.ring_n_str`-GPU InfiniBand NDR ring as the actual collective-time difference $\TransferTimeForPayload(\CollectivePayloadSize)-\TransferTimeForPayload(\CollectivePayloadSize/\CompressionRatio)$. Only the bandwidth term shrinks under compression; the shared `{python} CommCompression.ring_startup_ms_str` ring startup floor cancels, so even at high compression ratios it is not part of the codec budget. {#tbl-compression-breakeven}
 
-Two scaling limits stand out across the rows of @tbl-compression-breakeven. First, because the shared ring startup floor does not shrink when the payload is compressed, no entry in the 10 ms column reaches 10 ms, even at 256$\times$ compression. Second, 16$\times$ compression already brings each budget close to its ceiling, so pushing from 16$\times$ to 256$\times$ adds only modest extra headroom while increasing quantization error and codec complexity.
+Two scaling limits stand out across the rows of @tbl-compression-breakeven. First, because the shared `{python} CommCompression.ring_startup_ms_str` ring startup floor does not shrink when the payload is compressed, no entry in the 10 ms column reaches 10 ms, even at 256$\times$ compression. Second, 16$\times$ compression already brings each budget close to its ceiling, so pushing from 16$\times$ to 256$\times$ adds only modest extra headroom while increasing quantization error and codec complexity.
 
 ## Summary {.unnumbered}
 

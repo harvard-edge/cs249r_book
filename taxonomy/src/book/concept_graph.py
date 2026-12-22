@@ -77,6 +77,20 @@ def companion_resources(root: Path, chapter: dict, name: str) -> list[dict]:
     return result
 
 
+def _no_computed_values(quote: str, context: str) -> None:
+    """Refuse an evidence quote that copies an inline computed value.
+
+    Maps show quotes as static text, so `{python} X` would reach readers as
+    code instead of the number the chapter computes; quote prose around the
+    value instead (2026-12-18, single-source-of-truth audit, D47).
+    """
+    if "`{python}" in quote:
+        raise ConceptGraphError(
+            f"{context}: evidence quote contains an inline computed value; "
+            "quote the surrounding prose instead"
+        )
+
+
 def load_graph(
     root: Path,
     volumes: tuple[str, ...] = (),
@@ -204,6 +218,7 @@ def load_graph(
                     raise ConceptGraphError(
                         f"{relation['id']}: evidence quote changed or is absent"
                     )
+                _no_computed_values(evidence["quote"], relation["id"])
                 edges[relation["id"]] = {
                     **relation,
                     "label": relation["predicate"],
@@ -379,6 +394,7 @@ def add_volume_maps(graph: dict, root: Path) -> None:
                         raise ConceptGraphError(
                             f"{chapter['id']}: volume relationship evidence claim changed"
                         )
+                    _no_computed_values(item["quote"], chapter["id"])
                 ident = (
                     volume
                     + ".connection."

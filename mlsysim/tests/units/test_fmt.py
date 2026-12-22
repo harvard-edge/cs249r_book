@@ -120,6 +120,29 @@ class TestFmtComposition:
         assert out == r"$$x = 1$$"
         assert isinstance(out, MarkdownStr)
 
+    def test_fmt_display_math_upright_units(self):
+        # 2026-12-19: plain "562.5 mm" strings set inside display math printed
+        # as italic variables with no space; upright_units resets them.
+        out = fmt_display_math(r"\frac{(1.5 m/s)^2}{2 \times 2 m/s²} = 562.5 mm", upright_units=True)
+        assert out == r"$$\frac{(1.5\,\text{m/s})^2}{2 \times 2\,\text{m/s}^2} = 562.5\,\text{mm}$$"
+        assert fmt_display_math(r"\approx 4.35 Ω, 1,234 W", upright_units=True) == r"$$\approx 4.35\,\Omega, 1{,}234\,\text{W}$$"
+        assert fmt_display_math(r"\frac{98.0 ms}{16\text{ setpoints}}", upright_units=True) == (
+            r"$$\frac{98.0\,\text{ms}}{16\text{ setpoints}}$$"
+        )
+
+    def test_fmt_display_math_upright_units_leaves_math_alone(self):
+        for expr in (
+            r"x_2 m",
+            r"x^2 s",
+            r"\text{wait 5 ms}",
+            r"10^{12}\ \text{FLOPs}",
+            r"82\ \text{ms}",
+            r"2 \times 3",
+            r"1.5\,\text{m/s}",
+        ):
+            assert fmt_display_math(expr, upright_units=True) == f"$${expr}$$"
+        assert fmt_display_math(r"562.5 mm") == r"$$562.5 mm$$"
+
 
 class TestFmtPrecisionGuards:
     def test_precision_zero_accepts_whole_numbers(self):
@@ -1689,3 +1712,31 @@ class TestPhysicalAIFormatters:
         with pytest.raises(ValueError, match="angular velocity dimensionality"):
             fmt_angular_velocity(5 * meter)
 
+
+
+# fmt_word (2026-12-20): spelled counts for prose that used to be typed by hand.
+def test_fmt_word_spells_whole_numbers():
+    from mlsysim.fmt import fmt_word
+
+    assert fmt_word(5) == "five"
+    assert fmt_word(5.0) == "five"
+    assert fmt_word(1, capitalize=True) == "One"
+    assert fmt_word(20) == "twenty"
+
+
+def test_fmt_word_spells_ordinals():
+    from mlsysim.fmt import fmt_word
+
+    assert fmt_word(8, ordinal=True) == "eighth"
+    assert fmt_word(1, ordinal=True, capitalize=True) == "First"
+    assert fmt_word(20.0, ordinal=True) == "twentieth"
+    with pytest.raises(ValueError):
+        fmt_word(21, ordinal=True)
+
+
+@pytest.mark.parametrize("bad", [3.85, 21, -1])
+def test_fmt_word_rejects_fractions_and_out_of_range(bad):
+    from mlsysim.fmt import fmt_word
+
+    with pytest.raises(ValueError):
+        fmt_word(bad)

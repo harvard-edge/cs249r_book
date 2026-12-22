@@ -293,6 +293,7 @@ from .retrieval import (
     calc_records_that_fit,
     calc_vectors_in_budget,
     calc_word_overlap,
+    RRF_RANK_OFFSET,
 )
 from .robotics import (
     calc_alpha_power_gate_delay_stretch,
@@ -782,6 +783,7 @@ __all__ = [
     "calc_binary_mean_se_bound",
     "calc_binomial_tail",
     "calc_blind_retry_duplicate_probability",
+    "RRF_RANK_OFFSET",
     "calc_bm25_idf",
     "calc_bm25_length_normalizer",
     "calc_bm25_term_score",

@@ -85,7 +85,10 @@ def test_no_orphan_qmd_in_volumes() -> None:
     An orphan is a file no build path reaches. That is how vol3 accumulated 24
     superseded outline stubs and vol4 accumulated 4 dead figure directories.
     """
-    live = config_refs() | include_refs()
+    # Binder generates each HTML homepage from {vol}/index.qmd (cli/core/volume_index.py),
+    # so configs link to the generated index.qmd, not to the source (2026-12-22).
+    homepages = {f"{vol}/index.qmd" for vol in VOLUMES}
+    live = config_refs() | include_refs() | homepages
     orphans = []
     for vol in VOLUMES:
         for qmd in sorted((CONTENTS / vol).rglob("*.qmd")):

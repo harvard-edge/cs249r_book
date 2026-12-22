@@ -534,6 +534,52 @@ def verify_paper_anchors(root: Path) -> list[RegistryIssue]:
     )]
 
 
+def verify_drift_table(root: Path) -> list[RegistryIssue]:
+    """Fail when the drift tool's hand-kept CANONICAL table disagrees with the live registry.
+
+    Added 2026-12-17 (SSOT audit L1-14/15): the table carried B200 sparse rates
+    under dense registry paths, unnoticed because nothing compared it with MLSysIM.
+    """
+    import os
+
+    script = root / "binder" / "tools" / "audit" / "audit_mlsysim_drift.py"
+    pythonpath = os.pathsep.join(p for p in (str(root / "mlsysim"), os.environ.get("PYTHONPATH", "")) if p)
+    proc = subprocess.run([sys.executable, str(script), "--verify-table"], cwd=root,
+                          capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=pythonpath))
+    if proc.returncode == 0:
+        return []
+    lines = [ln for ln in (proc.stdout or "").splitlines() if ln.startswith("✗")]
+    if lines:
+        return [RegistryIssue(code="drift_table", message=ln[2:]) for ln in lines]
+    output = (proc.stdout or proc.stderr or "").strip()
+    return [RegistryIssue(code="drift_table",
+                          message=output[:500] or f"verify-table failed (exit {proc.returncode})")]
+
+
+def check_registry_pins(root: Path) -> list[RegistryIssue]:
+    """Fail when a pinned hand-typed number no longer matches its source, or its quote is gone.
+
+    Added 2026-12-17 (SSOT audit, Phase 5). Pins live beside the content they
+    check, in <unit>_pins.yml files; see binder/tools/audit/registry_pins.py.
+    """
+    script = root / "binder" / "tools" / "audit" / "registry_pins.py"
+    proc = subprocess.run([sys.executable, str(script), "--check"], cwd=root,
+                          capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    issues = []
+    for ln in (proc.stdout or "").splitlines():
+        if not ln.startswith("✗ "):
+            continue
+        rel, _, msg = ln[2:].partition(": ")
+        issues.append(RegistryIssue(code="registry_pin", message=msg, file=rel))
+    if issues:
+        return issues
+    output = (proc.stdout or proc.stderr or "").strip()
+    return [RegistryIssue(code="registry_pin",
+                          message=output[-500:] or f"pin check failed (exit {proc.returncode})")]
+
+
 def check_lego_cell_architecture(root: Path, paths: list[Path] | None = None) -> list[RegistryIssue]:
     """Check single-class and class-first placement invariants on LEGO cells."""
     lego_cell_architecture = _import_check_module("lego_cell_architecture")

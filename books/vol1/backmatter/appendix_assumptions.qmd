@@ -51,15 +51,21 @@ Every value here is dated: it belongs to a particular product, model, or price, 
 # │ Show:    One alias per row as a multiple of its base unit.
 # │ How:     Convert one of each mlsysim unit alias to its base unit.
 # └─────────────────────────────────────────────────────────────────────────────
+import math
 from mlsysim import *
 from mlsysim.core.units import *
-from mlsysim.fmt import fmt_val, fmt_math, MarkdownStr
+from mlsysim.fmt import fmt_int, fmt_math, MarkdownStr, check
 
 def _fmt_unit_factor(alias, base, base_label=None):
     """One alias in base units: multiplier and base-unit label for reference tables."""
     factor = (1 * alias).to(base).magnitude
     label = base_label if base_label is not None else str(base)
-    return fmt_val(factor), MarkdownStr(label)
+    exp = round(math.log10(factor))
+    if exp != 0 and math.isclose(factor, 10**exp, rel_tol=1e-12, abs_tol=0.0):
+        mult_str = fmt_math(rf"10^{{{exp}}}")
+    else:
+        mult_str = fmt_int(round(factor), commas=True)
+    return mult_str, MarkdownStr(label)
 
 def _fmt_unit_identity(base_label):
     return MarkdownStr("1"), MarkdownStr(base_label)
@@ -68,15 +74,20 @@ class UnitConstants:
     """Scale factors for pint unit aliases (1 alias = factor × base)."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No separate loads: OUTPUT converts the imported unit aliases directly.
+    gib_in_gb = Q_(1, "GiB").to("GB").magnitude
+    h100_gib = Hardware.Cloud.H100.memory.capacity.to("GiB").magnitude
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values: _fmt_unit_factor does the unit conversion inline.
+    excess_pct = 100 * (gib_in_gb - 1)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: each row is a fixed pint unit definition, not a claim.
+    check(math.isclose(excess_pct, 7.3741824, rel_tol=1e-12), f"GiB excess over GB should be 7.3741824 percent, got {excess_pct}")
+    check(h100_gib == 80, "Prose: the 80 GB accelerator uses 80 GiB")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    excess_pct_str = fmt_int(round(excess_pct))
+    h100_capacity_str = fmt_int(h100_gib)
+    h100_bytes_math = fmt_math(rf"{fmt_int(h100_gib)} \times 2^{{30}}")
     byte_factor_str, byte_base_str = _fmt_unit_identity("byte")
     KB_factor_str, KB_base_str = _fmt_unit_factor(KB, byte, "byte")
     MB_factor_str, MB_base_str = _fmt_unit_factor(MB, byte, "byte")
@@ -90,12 +101,9 @@ class UnitConstants:
     param_factor_str, param_base_str = _fmt_unit_identity("param")
     Mparam_factor_str, Mparam_base_str = _fmt_unit_factor(Mparam, param, "param")
     Gbps_factor_str, Gbps_base_str = _fmt_unit_factor(Gbps, bit / second, "bit/s")
-    NS_factor_str = fmt_math(r"10^{-9}")
-    NS_base_str = MarkdownStr("second")
-    US_factor_str = fmt_math(r"10^{-6}")
-    US_base_str = MarkdownStr("second")
-    MS_factor_str = fmt_math(r"10^{-3}")
-    MS_base_str = MarkdownStr("second")
+    NS_factor_str, NS_base_str = _fmt_unit_factor(NS, second, "second")
+    US_factor_str, US_base_str = _fmt_unit_factor(US, second, "second")
+    MS_factor_str, MS_base_str = _fmt_unit_factor(MS, second, "second")
     second_factor_str, second_base_str = _fmt_unit_identity("second")
     hour_factor_str, hour_base_str = _fmt_unit_factor(hour, second, "second")
     day_factor_str, day_base_str = _fmt_unit_factor(day, second, "second")
@@ -104,9 +112,9 @@ class UnitConstants:
     meter_factor_str, meter_base_str = _fmt_unit_identity("meter")
 ```
 
-Mixing binary ($2^{30}$-byte) capacities with decimal ($10^9$-byte) bandwidths shifts a memory or transfer estimate by 7 percent before any rounding, and confusing total FLOPs with FLOP/s turns a time equation into a unit error. Every quantitative example in this book avoids those mismatches by using shared unit conventions\index{Assumptions!unit conventions}: decimal data prefixes, distinct FLOPs and FLOP/s quantities, and the aliases in @tbl-assumptions-units. Each row gives the multiplier $\UnitAliasMultiplier$ in `1 alias` $=$ $\UnitAliasMultiplier$ `base`. Data prefixes use decimal SI ($\text{KB} = 10^3$ bytes, not 1024), and binary IEC prefixes do not appear in the book's prose. Throughput quantities (FLOP/s, GB/s) combine these aliases with time; adding incompatible dimensions (bytes to FLOP/s) is a category error in napkin math, not a unit conversion.
+Mixing binary ($2^{30}$-byte) capacities with decimal ($10^9$-byte) bandwidths shifts a memory or transfer estimate by about `{python} UnitConstants.excess_pct_str` percent before any rounding, and confusing total FLOPs with FLOP/s turns a time equation into a unit error. Every quantitative example in this book avoids those mismatches by using shared unit conventions\index{Assumptions!unit conventions}: decimal data prefixes, distinct FLOPs and FLOP/s quantities, and the aliases in @tbl-assumptions-units. Each row gives the multiplier $\UnitAliasMultiplier$ in `1 alias` $=$ $\UnitAliasMultiplier$ `base`. Data prefixes use decimal SI ($\text{KB} = 10^3$ bytes, not 1024), and binary IEC prefixes do not appear in the book's prose. Throughput quantities (FLOP/s, GB/s) combine these aliases with time; adding incompatible dimensions (bytes to FLOP/s) is a category error in napkin math, not a unit conversion.
 
-Hardware capacity labels are the one deliberate exception\index{Assumptions!nameplate capacity}. The reference tables retain vendor nameplate numbers and labels; the byte budgets used in calculations follow the book's device assumptions. For example, the book models an 80 GB accelerator with $80 \times 2^{30}$ bytes and assigns $512 \times 2^{10}$ bytes to a microcontroller with 512 KB of SRAM. These are modeled capacity assumptions, not universal guarantees inferred from the labels. Every other data quantity, including model footprints, activation sizes, and transfer volumes, uses the decimal prefixes above. Where a worked example subtracts a computed footprint from a device capacity, the capacity is converted to decimal units alongside the footprint, so that the arithmetic printed on the page is the arithmetic a reader can reproduce.
+Hardware capacity labels are the one deliberate exception\index{Assumptions!nameplate capacity}. The reference tables retain vendor nameplate numbers and labels; the byte budgets used in calculations follow the book's device assumptions. For example, the book models an `{python} UnitConstants.h100_capacity_str` GB accelerator with `{python} UnitConstants.h100_bytes_math` bytes and assigns $512 \times 2^{10}$ bytes to a microcontroller with 512 KB of SRAM. These are modeled capacity assumptions, not universal guarantees inferred from the labels. Every other data quantity, including model footprints, activation sizes, and transfer volumes, uses the decimal prefixes in @tbl-assumptions-units. Where a worked example subtracts a computed footprint from a device capacity, the capacity is converted to decimal units alongside the footprint, so that the arithmetic printed on the page is the arithmetic a reader can reproduce.
 
 | **Alias**    |               **Multiplier**               |              **Base unit**               |
 |:-------------|:------------------------------------------:|:----------------------------------------:|
@@ -133,7 +141,7 @@ Hardware capacity labels are the one deliberate exception\index{Assumptions!name
 | **`watt`**   |  `{python} UnitConstants.watt_factor_str`  |  `{python} UnitConstants.watt_base_str`  |
 | **`meter`**  | `{python} UnitConstants.meter_factor_str`  | `{python} UnitConstants.meter_base_str`  |
 
-: **Unit Conventions**: Decimal SI aliases and scale factors (book convention for napkin math). Throughput forms such as FLOP/s and GB/s divide work or data by time using the same conventions. {#tbl-assumptions-units tbl-colwidths="[33,34,33]"}
+: **Unit Conventions**: MLSysIM unit aliases (code names, not SI print symbols) and their scale factors (book convention for napkin math); the time aliases `NS`, `US`, and `MS` correspond to ns, μs, and ms in print. Throughput forms such as FLOP/s and GB/s divide work or data by time using the same conventions. {#tbl-assumptions-units tbl-colwidths="[33,34,33]"}
 
 ## Accelerator Specifications {#sec-appdx-assumptions-accelerator-specifications-7a21}
 
@@ -205,6 +213,13 @@ class AcceleratorMatrix:
     check(in_band >= 12, f"Most ridge points should fall between 100 and 600 FLOP/byte; got {in_band} of {len(ridges)}")
     check(C.TPUv1.ridge_point("int8").to(flop / byte).magnitude > 2000, "TPU v1's INT8 ridge sits far above the band (DDR3)")
     check(C.Cerebras_CS3.ridge_point().to(flop / byte).magnitude < 10, "Wafer-scale SRAM sits far below the band")
+    check(C.V100.release_year == 2017, "Prose: V100 in 2017")
+    check(C.A100.release_year == 2020, "Prose: A100 in 2020")
+    check(C.H100.release_year == 2022, "Prose: H100 in 2022")
+    check(C.B200.release_year == 2024, "Prose: B200 in 2024")
+    check(round(C.V100.compute.peak_flops.to(TFLOPs / second).magnitude) == 125, "Prose: V100 at 125 TFLOP/s")
+    check(10 <= min(ridges) <= max(ridges) <= 2000, "Prose: only TPU v1 and WSE-3 reach the extreme ridge ranges")
+    check(C.T4.tdp <= 75 * watt, "Prose: T4 fits PCIe slot power")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_year_str, v100_fp16_str, v100_low_str, v100_cap_str, v100_bw_str, v100_tdp_str, v100_ridge_str = _row(C.V100, None)
@@ -239,26 +254,26 @@ class AcceleratorMatrix:
 
 Side by side, the accelerators the book cites span more than an order of magnitude in peak rate, memory capacity, and power, yet most place their FP16 or BF16 ridge point within a band of a few hundred FLOP per byte (@tbl-appdx-assumptions-accelerator-matrix). The ridge point divides peak throughput at the chosen precision by memory bandwidth (@sec-appdx-machine-foundations-roofline-model-2529 develops the model). A workload whose arithmetic intensity falls below a chip's ridge is bandwidth bound on that chip and gains nothing from a faster datapath. Two chips sit far outside that band, at opposite ends. The first TPU paired an integer matrix unit with DDR3 memory, which places its INT8 ridge far above the band. The wafer-scale engine draws data from on-wafer SRAM, whose high bandwidth places its ridge far below the band.
 
-| **Accelerator**         |                   **Year**                   |           **Floating-Point Peak**            |                **FP8 or INT8 Peak**                |                   **Memory**                   |               **Bandwidth**                |                  **Power**                  |       **Ridge Point ($\RooflineRidgePoint$)**       |
-|:------------------------|:--------------------------------------------:|:--------------------------------------------:|:--------------------------------------------------:|:----------------------------------------------:|:------------------------------------------:|:-------------------------------------------:|:---------------------------------------------------:|
-| **NVIDIA V100**         |  `{python} AcceleratorMatrix.v100_year_str`  |  `{python} AcceleratorMatrix.v100_fp16_str`  |     `{python} AcceleratorMatrix.v100_low_str`      |   `{python} AcceleratorMatrix.v100_cap_str`    |  `{python} AcceleratorMatrix.v100_bw_str`  |  `{python} AcceleratorMatrix.v100_tdp_str`  |     `{python} AcceleratorMatrix.v100_ridge_str`     |
-| **NVIDIA T4**           |   `{python} AcceleratorMatrix.t4_year_str`   |   `{python} AcceleratorMatrix.t4_fp16_str`   |   `{python} AcceleratorMatrix.t4_low_str` (INT8)   |    `{python} AcceleratorMatrix.t4_cap_str`     |   `{python} AcceleratorMatrix.t4_bw_str`   |   `{python} AcceleratorMatrix.t4_tdp_str`   |      `{python} AcceleratorMatrix.t4_ridge_str`      |
-| **NVIDIA A100**         |  `{python} AcceleratorMatrix.a100_year_str`  |  `{python} AcceleratorMatrix.a100_fp16_str`  |  `{python} AcceleratorMatrix.a100_low_str` (INT8)  |   `{python} AcceleratorMatrix.a100_cap_str`    |  `{python} AcceleratorMatrix.a100_bw_str`  |  `{python} AcceleratorMatrix.a100_tdp_str`  |     `{python} AcceleratorMatrix.a100_ridge_str`     |
-| **NVIDIA H100**         |  `{python} AcceleratorMatrix.h100_year_str`  |  `{python} AcceleratorMatrix.h100_fp16_str`  |  `{python} AcceleratorMatrix.h100_low_str` (FP8)   |   `{python} AcceleratorMatrix.h100_cap_str`    |  `{python} AcceleratorMatrix.h100_bw_str`  |  `{python} AcceleratorMatrix.h100_tdp_str`  |     `{python} AcceleratorMatrix.h100_ridge_str`     |
-| **NVIDIA H200**         |  `{python} AcceleratorMatrix.h200_year_str`  |  `{python} AcceleratorMatrix.h200_fp16_str`  |  `{python} AcceleratorMatrix.h200_low_str` (FP8)   |   `{python} AcceleratorMatrix.h200_cap_str`    |  `{python} AcceleratorMatrix.h200_bw_str`  |  `{python} AcceleratorMatrix.h200_tdp_str`  |     `{python} AcceleratorMatrix.h200_ridge_str`     |
-| **NVIDIA B200**         |  `{python} AcceleratorMatrix.b200_year_str`  |  `{python} AcceleratorMatrix.b200_fp16_str`  |  `{python} AcceleratorMatrix.b200_low_str` (FP8)   |   `{python} AcceleratorMatrix.b200_cap_str`    |  `{python} AcceleratorMatrix.b200_bw_str`  |  `{python} AcceleratorMatrix.b200_tdp_str`  |     `{python} AcceleratorMatrix.b200_ridge_str`     |
-| **AMD Instinct MI300X** | `{python} AcceleratorMatrix.mi300x_year_str` | `{python} AcceleratorMatrix.mi300x_fp16_str` | `{python} AcceleratorMatrix.mi300x_low_str` (FP8)  |  `{python} AcceleratorMatrix.mi300x_cap_str`   | `{python} AcceleratorMatrix.mi300x_bw_str` | `{python} AcceleratorMatrix.mi300x_tdp_str` |    `{python} AcceleratorMatrix.mi300x_ridge_str`    |
-| **Intel Gaudi 2**       | `{python} AcceleratorMatrix.gaudi2_year_str` | `{python} AcceleratorMatrix.gaudi2_fp16_str` | `{python} AcceleratorMatrix.gaudi2_low_str` (FP8)  |  `{python} AcceleratorMatrix.gaudi2_cap_str`   | `{python} AcceleratorMatrix.gaudi2_bw_str` | `{python} AcceleratorMatrix.gaudi2_tdp_str` |    `{python} AcceleratorMatrix.gaudi2_ridge_str`    |
-| **Intel Gaudi 3**       | `{python} AcceleratorMatrix.gaudi3_year_str` | `{python} AcceleratorMatrix.gaudi3_fp16_str` | `{python} AcceleratorMatrix.gaudi3_low_str` (FP8)  |  `{python} AcceleratorMatrix.gaudi3_cap_str`   | `{python} AcceleratorMatrix.gaudi3_bw_str` | `{python} AcceleratorMatrix.gaudi3_tdp_str` |    `{python} AcceleratorMatrix.gaudi3_ridge_str`    |
-| **Google TPU v1**       | `{python} AcceleratorMatrix.tpuv1_year_str`  |                      —                       | `{python} AcceleratorMatrix.tpuv1_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv1_cap_str`   | `{python} AcceleratorMatrix.tpuv1_bw_str`  |  `{python} AcceleratorMatrix.tpuv1_tdp_str` | `{python} AcceleratorMatrix.tpuv1_ridge_str` (INT8) |
-| **Google TPU v2**       | `{python} AcceleratorMatrix.tpuv2_year_str`  | `{python} AcceleratorMatrix.tpuv2_fp16_str`  |     `{python} AcceleratorMatrix.tpuv2_low_str`     |   `{python} AcceleratorMatrix.tpuv2_cap_str`   | `{python} AcceleratorMatrix.tpuv2_bw_str`  |  `{python} AcceleratorMatrix.tpuv2_tdp_str` |     `{python} AcceleratorMatrix.tpuv2_ridge_str`    |
-| **Google TPU v3**       | `{python} AcceleratorMatrix.tpuv3_year_str`  | `{python} AcceleratorMatrix.tpuv3_fp16_str`  |     `{python} AcceleratorMatrix.tpuv3_low_str`     |   `{python} AcceleratorMatrix.tpuv3_cap_str`   | `{python} AcceleratorMatrix.tpuv3_bw_str`  |  `{python} AcceleratorMatrix.tpuv3_tdp_str` |     `{python} AcceleratorMatrix.tpuv3_ridge_str`    |
-| **Google TPU v4**       | `{python} AcceleratorMatrix.tpuv4_year_str`  | `{python} AcceleratorMatrix.tpuv4_fp16_str`  | `{python} AcceleratorMatrix.tpuv4_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv4_cap_str`   | `{python} AcceleratorMatrix.tpuv4_bw_str`  |  `{python} AcceleratorMatrix.tpuv4_tdp_str` |     `{python} AcceleratorMatrix.tpuv4_ridge_str`    |
-| **Google TPU v5p**      | `{python} AcceleratorMatrix.tpuv5p_year_str` | `{python} AcceleratorMatrix.tpuv5p_fp16_str` | `{python} AcceleratorMatrix.tpuv5p_low_str` (INT8) |  `{python} AcceleratorMatrix.tpuv5p_cap_str`   | `{python} AcceleratorMatrix.tpuv5p_bw_str` | `{python} AcceleratorMatrix.tpuv5p_tdp_str` |    `{python} AcceleratorMatrix.tpuv5p_ridge_str`    |
-| **Google TPU v6e**      | `{python} AcceleratorMatrix.tpuv6_year_str`  | `{python} AcceleratorMatrix.tpuv6_fp16_str`  | `{python} AcceleratorMatrix.tpuv6_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv6_cap_str`   | `{python} AcceleratorMatrix.tpuv6_bw_str`  |  `{python} AcceleratorMatrix.tpuv6_tdp_str` |     `{python} AcceleratorMatrix.tpuv6_ridge_str`    |
-| **Cerebras WSE-3**      |  `{python} AcceleratorMatrix.wse3_year_str`  |  `{python} AcceleratorMatrix.wse3_peak_str`  |                         —                          | `{python} AcceleratorMatrix.wse3_cap_str` SRAM |  `{python} AcceleratorMatrix.wse3_bw_str`  |  `{python} AcceleratorMatrix.wse3_tdp_str`  |     `{python} AcceleratorMatrix.wse3_ridge_str`     |
+| **Accelerator**         |                   **Year**                   |           **Floating-Point Peak**            |                **FP8 or INT8 Peak**                |                   **Memory**                   |               **Bandwidth**                |                            **Power**                            |       **Ridge Point ($\RooflineRidgePoint$)**       |
+|:------------------------|:--------------------------------------------:|:--------------------------------------------:|:--------------------------------------------------:|:----------------------------------------------:|:------------------------------------------:|:---------------------------------------------------------------:|:---------------------------------------------------:|
+| **NVIDIA V100**         |  `{python} AcceleratorMatrix.v100_year_str`  |  `{python} AcceleratorMatrix.v100_fp16_str`  |     `{python} AcceleratorMatrix.v100_low_str`      |   `{python} AcceleratorMatrix.v100_cap_str`    |  `{python} AcceleratorMatrix.v100_bw_str`  |            `{python} AcceleratorMatrix.v100_tdp_str`            |     `{python} AcceleratorMatrix.v100_ridge_str`     |
+| **NVIDIA T4**           |   `{python} AcceleratorMatrix.t4_year_str`   |   `{python} AcceleratorMatrix.t4_fp16_str`   |   `{python} AcceleratorMatrix.t4_low_str` (INT8)   |    `{python} AcceleratorMatrix.t4_cap_str`     |   `{python} AcceleratorMatrix.t4_bw_str`   |             `{python} AcceleratorMatrix.t4_tdp_str`             |      `{python} AcceleratorMatrix.t4_ridge_str`      |
+| **NVIDIA A100**         |  `{python} AcceleratorMatrix.a100_year_str`  |  `{python} AcceleratorMatrix.a100_fp16_str`  |  `{python} AcceleratorMatrix.a100_low_str` (INT8)  |   `{python} AcceleratorMatrix.a100_cap_str`    |  `{python} AcceleratorMatrix.a100_bw_str`  |            `{python} AcceleratorMatrix.a100_tdp_str`            |     `{python} AcceleratorMatrix.a100_ridge_str`     |
+| **NVIDIA H100**         |  `{python} AcceleratorMatrix.h100_year_str`  |  `{python} AcceleratorMatrix.h100_fp16_str`  |  `{python} AcceleratorMatrix.h100_low_str` (FP8)   |   `{python} AcceleratorMatrix.h100_cap_str`    |  `{python} AcceleratorMatrix.h100_bw_str`  |            `{python} AcceleratorMatrix.h100_tdp_str`            |     `{python} AcceleratorMatrix.h100_ridge_str`     |
+| **NVIDIA H200**         |  `{python} AcceleratorMatrix.h200_year_str`  |  `{python} AcceleratorMatrix.h200_fp16_str`  |  `{python} AcceleratorMatrix.h200_low_str` (FP8)   |   `{python} AcceleratorMatrix.h200_cap_str`    |  `{python} AcceleratorMatrix.h200_bw_str`  |            `{python} AcceleratorMatrix.h200_tdp_str`            |     `{python} AcceleratorMatrix.h200_ridge_str`     |
+| **NVIDIA B200**         |  `{python} AcceleratorMatrix.b200_year_str`  |  `{python} AcceleratorMatrix.b200_fp16_str`  |  `{python} AcceleratorMatrix.b200_low_str` (FP8)   |   `{python} AcceleratorMatrix.b200_cap_str`    |  `{python} AcceleratorMatrix.b200_bw_str`  |            `{python} AcceleratorMatrix.b200_tdp_str`            |     `{python} AcceleratorMatrix.b200_ridge_str`     |
+| **AMD Instinct MI300X** | `{python} AcceleratorMatrix.mi300x_year_str` | `{python} AcceleratorMatrix.mi300x_fp16_str` | `{python} AcceleratorMatrix.mi300x_low_str` (FP8)  |  `{python} AcceleratorMatrix.mi300x_cap_str`   | `{python} AcceleratorMatrix.mi300x_bw_str` |           `{python} AcceleratorMatrix.mi300x_tdp_str`           |    `{python} AcceleratorMatrix.mi300x_ridge_str`    |
+| **Intel Gaudi 2**       | `{python} AcceleratorMatrix.gaudi2_year_str` | `{python} AcceleratorMatrix.gaudi2_fp16_str` | `{python} AcceleratorMatrix.gaudi2_low_str` (FP8)  |  `{python} AcceleratorMatrix.gaudi2_cap_str`   | `{python} AcceleratorMatrix.gaudi2_bw_str` |           `{python} AcceleratorMatrix.gaudi2_tdp_str`           |    `{python} AcceleratorMatrix.gaudi2_ridge_str`    |
+| **Intel Gaudi 3**       | `{python} AcceleratorMatrix.gaudi3_year_str` | `{python} AcceleratorMatrix.gaudi3_fp16_str` | `{python} AcceleratorMatrix.gaudi3_low_str` (FP8)  |  `{python} AcceleratorMatrix.gaudi3_cap_str`   | `{python} AcceleratorMatrix.gaudi3_bw_str` |           `{python} AcceleratorMatrix.gaudi3_tdp_str`           |    `{python} AcceleratorMatrix.gaudi3_ridge_str`    |
+| **Google TPU v1**       | `{python} AcceleratorMatrix.tpuv1_year_str`  |                      —                       | `{python} AcceleratorMatrix.tpuv1_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv1_cap_str`   | `{python} AcceleratorMatrix.tpuv1_bw_str`  |            `{python} AcceleratorMatrix.tpuv1_tdp_str`           | `{python} AcceleratorMatrix.tpuv1_ridge_str` (INT8) |
+| **Google TPU v2**       | `{python} AcceleratorMatrix.tpuv2_year_str`  | `{python} AcceleratorMatrix.tpuv2_fp16_str`  |     `{python} AcceleratorMatrix.tpuv2_low_str`     |   `{python} AcceleratorMatrix.tpuv2_cap_str`   | `{python} AcceleratorMatrix.tpuv2_bw_str`  |            `{python} AcceleratorMatrix.tpuv2_tdp_str`           |     `{python} AcceleratorMatrix.tpuv2_ridge_str`    |
+| **Google TPU v3**       | `{python} AcceleratorMatrix.tpuv3_year_str`  | `{python} AcceleratorMatrix.tpuv3_fp16_str`  |     `{python} AcceleratorMatrix.tpuv3_low_str`     |   `{python} AcceleratorMatrix.tpuv3_cap_str`   | `{python} AcceleratorMatrix.tpuv3_bw_str`  |            `{python} AcceleratorMatrix.tpuv3_tdp_str`           |     `{python} AcceleratorMatrix.tpuv3_ridge_str`    |
+| **Google TPU v4**       | `{python} AcceleratorMatrix.tpuv4_year_str`  | `{python} AcceleratorMatrix.tpuv4_fp16_str`  | `{python} AcceleratorMatrix.tpuv4_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv4_cap_str`   | `{python} AcceleratorMatrix.tpuv4_bw_str`  |            `{python} AcceleratorMatrix.tpuv4_tdp_str`           |     `{python} AcceleratorMatrix.tpuv4_ridge_str`    |
+| **Google TPU v5p**      | `{python} AcceleratorMatrix.tpuv5p_year_str` | `{python} AcceleratorMatrix.tpuv5p_fp16_str` | `{python} AcceleratorMatrix.tpuv5p_low_str` (INT8) |  `{python} AcceleratorMatrix.tpuv5p_cap_str`   | `{python} AcceleratorMatrix.tpuv5p_bw_str` |           `{python} AcceleratorMatrix.tpuv5p_tdp_str`           |    `{python} AcceleratorMatrix.tpuv5p_ridge_str`    |
+| **Google TPU v6e**      | `{python} AcceleratorMatrix.tpuv6_year_str`  | `{python} AcceleratorMatrix.tpuv6_fp16_str`  | `{python} AcceleratorMatrix.tpuv6_low_str` (INT8)  |   `{python} AcceleratorMatrix.tpuv6_cap_str`   | `{python} AcceleratorMatrix.tpuv6_bw_str`  |            `{python} AcceleratorMatrix.tpuv6_tdp_str`           |     `{python} AcceleratorMatrix.tpuv6_ridge_str`    |
+| **Cerebras WSE-3**      |  `{python} AcceleratorMatrix.wse3_year_str`  |  `{python} AcceleratorMatrix.wse3_peak_str`  |                         —                          | `{python} AcceleratorMatrix.wse3_cap_str` SRAM |  `{python} AcceleratorMatrix.wse3_bw_str`  | `{python} AcceleratorMatrix.wse3_tdp_str` (CS-3 system maximum) |     `{python} AcceleratorMatrix.wse3_ridge_str`     |
 
-: **Master Accelerator Specification Matrix**: Peak throughput, memory capacity and bandwidth, power budget, and ridge point ($\RooflineRidgePoint$ = peak throughput at the stated precision divided by memory bandwidth) for each accelerator the book cites, read from the hardware registry. The FP8 or INT8 column gives each chip's dense low-precision peak where the registry lists one. Most ridge points use dense FP16 or BF16 throughput. TPU v1 uses INT8. The WSE-3 entry uses the peak AI throughput reported by Cerebras, which does not specify a precision or sparsity assumption for that figure. Memory is the vendor nameplate capacity. The power budgets for TPU v4, v5p, and v6e are modeling assumptions. {#tbl-appdx-assumptions-accelerator-matrix tbl-colwidths="[16,7,14,14,11,13,10,15]"}
+: **Master Accelerator Specification Matrix**: Peak throughput, memory capacity and bandwidth, power budget, and ridge point ($\RooflineRidgePoint$ = peak throughput at the stated precision divided by memory bandwidth) for each accelerator the book cites, read from the hardware registry. The FP8 or INT8 column gives each chip's dense low-precision peak where the registry lists one. Most ridge points use dense FP16 or BF16 throughput. TPU v1 uses INT8. The WSE-3 entry uses the peak throughput Cerebras reports, an FP16 rate with sparsity; Cerebras publishes no dense rate. Memory is the vendor nameplate capacity. The power budgets for TPU v4, v5p, and v6e are modeling assumptions. {#tbl-appdx-assumptions-accelerator-matrix tbl-colwidths="[16,7,14,14,11,13,10,15]"}
 
 ### NVIDIA H100 (reference machine) {#sec-appdx-assumptions-h100-reference-machine-2b6f}
 
@@ -313,8 +328,12 @@ class H100Reference:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(1.9 < ridge_shift < 2.1, f"FP8/INT8 should double the FP16 ridge point; got {ridge_shift:.2f}x")
+    check(abs((ridge_int8 / ridge_fp16).to("").magnitude - 2) < 0.01, "Prose: an all-8-bit layer doubles its intensity as the ridge does")
     check(abs((int8 / fp8).to("").magnitude - 1) < 0.01, "H100 INT8 and FP8 dense peaks should match")
     check(250 < ridge_fp16.magnitude < 350, f"FP16 ridge should be roughly 300 FLOP/byte; got {ridge_fp16}")
+    check(h.memory.capacity.to(byte).magnitude == 80 * 2**30, "Prose: 80 GB modeled as binary capacity")
+    check(h.nvlink.direction == 'bidirectional_total', "Prose: NVLink 4.0 bandwidth (bidirectional total)")
+    check(h.interconnect.direction == 'per_direction', "Prose: PCIe Gen5 x16 host link (per direction)")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     year_str = fmt_int(h.release_year, commas=False)
@@ -362,7 +381,7 @@ The NVIDIA H100\index{NVIDIA H100!reference machine} is the default accelerator 
 
 : **NVIDIA H100 (Hopper), the Reference Machine**: Peak specifications from the Hopper architecture overview and datasheet [@choquette2023], as recorded in the hardware registry. Ridge points divide each dense peak by HBM3 bandwidth. The list price is the representative range used in cost-performance examples, not a quote. {#tbl-assumptions-h100 tbl-colwidths="[55,45]"}
 
-At FP16 or BF16, the roofline classifies a kernel above `{python} H100Reference.ridge_fp16_str` as compute bound and one below it as bandwidth bound. FP8 and INT8 roughly double the peak rate while bandwidth stays fixed, so the ridge rises to `{python} H100Reference.ridge_low_str` for FP8 and `{python} H100Reference.ridge_int8_str` for INT8. A layer whose operands all move at 8 bits doubles its own intensity and keeps its regime, but a layer that was compute bound at FP16 can fall below the new ridge when its quantized kernel still reads or writes 16-bit activations, because its bytes do not halve. @Sec-appdx-machine-foundations-concrete-example-a100-analysis-5b30 works the roofline example on these values, and @sec-hardware-acceleration-roofline-model-42ff develops the regimes.
+At FP16 or BF16, the roofline classifies a kernel above `{python} H100Reference.ridge_fp16_str` as compute bound and one below it as bandwidth bound. FP8 and INT8 roughly double the peak rate while bandwidth stays fixed, so the ridge rises to `{python} H100Reference.ridge_low_str` for FP8 and `{python} H100Reference.ridge_int8_str` for INT8. A layer whose operands all move at 8 bits doubles its own intensity as the ridge does, so a layer clear of the ridge keeps its regime, but a layer that was compute bound at FP16 can fall below the new ridge when its quantized kernel still reads or writes 16-bit activations, because its bytes do not halve. @Sec-appdx-machine-foundations-concrete-example-a100-analysis-5b30 works the roofline example on these values, and @sec-hardware-acceleration-roofline-model-42ff develops the regimes.
 
 ```{python}
 #| echo: false
@@ -397,6 +416,13 @@ class AcceleratorConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(Hardware.Cloud.A100.memory.capacity == Hardware.Cloud.H100.memory.capacity, "Prose: A100 and H100 share capacity")
+    check(Hardware.Cloud.B200.memory.capacity > Hardware.Cloud.H100.memory.capacity, "Prose: B200 exceeds H100 in memory.capacity")
+    check(Hardware.Cloud.B200.memory.bandwidth > Hardware.Cloud.H100.memory.bandwidth, "Prose: B200 exceeds H100 in memory.bandwidth")
+    check(Hardware.Cloud.B200.tdp > Hardware.Cloud.H100.tdp, "Prose: B200 exceeds H100 in tdp")
+    check(Hardware.Cloud.MI300X.memory.capacity > Hardware.Cloud.H100.memory.capacity, "Prose: MI300X exceeds H100 in memory.capacity")
+    check(Hardware.Cloud.MI300X.memory.bandwidth > Hardware.Cloud.H100.memory.bandwidth, "Prose: MI300X exceeds H100 in memory.bandwidth")
+    check(Hardware.Tiny.ESP32_S3.memory.sram_capacity.to(units.byte).magnitude == 512 * 2**10, "Prose: 512 KB SRAM modeled as binary capacity")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_peak_fp16_val_str = fmt_val(Hardware.Cloud.V100.compute.peak_flops)
@@ -646,6 +672,7 @@ Edge and mobile ML examples rely on a different performance baseline (@tbl-assum
 # │ How:     V100 (Volta), T4 (Turing), A100 (Ampere) release years.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
+from mlsysim.core.units import BYTES_FP64, FLOAT_FORMAT_BITS, FP4_FORMAT_BITS, float_format_width
 from mlsysim.fmt import fmt_int, check
 
 class PrecisionSupport:
@@ -655,6 +682,9 @@ class PrecisionSupport:
     volta = Hardware.Cloud.V100.release_year
     turing = Hardware.Cloud.T4.release_year
     ampere = Hardware.Cloud.A100.release_year
+    fp64_bytes = BYTES_FP64.to("byte").magnitude  # IEEE 754 binary64
+    tf32_compute_bits = float_format_width(FLOAT_FORMAT_BITS["tf32"])  # sign, exponent and fraction
+    fp4_bits = float_format_width(FP4_FORMAT_BITS["e2m1"])  # OCP MX E2M1 element
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the release years are displayed as loaded.
@@ -668,7 +698,7 @@ class PrecisionSupport:
     ampere_year_str = fmt_int(ampere, commas=False)
 ```
 
-Tensor Core format support widened with each NVIDIA generation from Volta through Ampere (@tbl-nvidia-numerics). Volta supported little below FP16. Ampere introduced TF32, which combines the exponent range of FP32 with the mantissa width of FP16 [@nvidia_tf32], alongside broader support for BF16, INT8, and INT4 [@nvidia2017gpu; @nvidia2018t4; @NVIDIA2020]. Later generations narrow the formats further, with FP8 on Hopper and FP4 on Blackwell (@tbl-assumptions-h100; @tbl-assumptions-b200). @Sec-hardware-acceleration-precision-tradeoffs-8fa8 explains why each narrower format raises peak throughput on the same silicon.
+Tensor Core format support widened with each NVIDIA generation from Volta through Ampere (@tbl-nvidia-numerics). Volta supported little below FP16. Ampere introduced TF32, which combines the exponent range of FP32 with the mantissa width of FP16 [@nvidia_tf32], alongside broader support for BF16, INT8, and INT4 [@nvidia2017gpu; @nvidia2018t4; @NVIDIA2020]. Later generations narrow the formats further, with FP8 on Hopper and FP4 on Blackwell (@tbl-assumptions-h100; @tbl-assumptions-b200). @Sec-hardware-acceleration-precision-tradeoffs-8fa8 explains why narrower formats can raise peak throughput on the same silicon.
 
 | **Architecture** |                   **Year**                  | **Tensor Core Formats**            | **CUDA Core Formats**        |
 |:-----------------|:-------------------------------------------:|:-----------------------------------|:-----------------------------|
@@ -746,7 +776,7 @@ _offsets = {
     "P40": ((-8, 4), "right", "bottom"),
     "V100": ((8, -3), "left", "top"),
     "A100": ((-8, 3), "right", "bottom"),
-    "H100": ((-8, 6), "right", "bottom"),
+    "H100": ((-8, 18), "right", "bottom"),  # lifted so the FP8-sparse line clears the A100 label
     "B200": ((0, -10), "center", "top"),
     "Rubin": ((-8, 2), "right", "bottom"),
 }
@@ -772,13 +802,13 @@ for r in _rows:
     )
 
 ax.set_yscale("log")
-ax.set_xlim(2010.8, 2027.0)
+ax.set_xlim(2010.6, 2027.0)
 ax.set_ylim(0.3, 6.0e5)
 ax.set_xticks([2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026])
 ax.set_yticks([1, 10, 100, 1000, 10000, 100000])
 ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v):,}"))
 ax.set_xlabel("Release year")
-ax.set_ylabel("Advertised peak throughput (log scale)")
+ax.set_ylabel("Advertised peak throughput\n(TFLOP/s or TOPS, log scale)")
 plt.tight_layout()
 plt.show()
 ```
@@ -874,10 +904,6 @@ Dividing an accelerator's acquisition price by its advertised peak throughput gi
 
 ## Model Specifications {#sec-appdx-assumptions-model-specifications-b8e7}
 
-Hardware ceilings only become bottlenecks when paired with a workload's parameter count, operation budget, and working-set footprint: the same H100 that is compute-bound on a 256-image ResNet-50 training step becomes bandwidth-bound on single-sequence language-model decode and capacity-bound on a 100 GB recommendation table. Pairing the book's recurring models with the hardware baselines of @sec-appdx-assumptions-accelerator-specifications-7a21 fixes both the operational regime of each lighthouse workload and the parameter counts, inference FLOPs, and training-scale anchors that the chapters plug into their estimates.
-
-### Lighthouse workloads {#sec-appdx-assumptions-lighthouse-workloads-5c19}
-
 ```{python}
 #| echo: false
 #| label: appendix-lighthouse-regimes
@@ -895,9 +921,9 @@ Hardware ceilings only become bottlenecks when paired with a workload's paramete
 # │          FLOPs and FP16 weight bytes from Models; training costs about
 # │          three forward passes; decode costs two FLOPs per parameter.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Models, Hardware, BYTES_FP16, BYTES_INT8
+from mlsysim import Models, Hardware, BYTES_FP16, BYTES_INT8, Literature
 from mlsysim.core.units import flop, param, GB, KB, KiB, millisecond, microsecond, watt, milliwatt, TOPS
-from mlsysim.fmt import check, fmt_time, fmt_memory, fmt_memory_capacity, fmt_power, fmt_int, fmt_ops_rate
+from mlsysim.fmt import check, fmt_time, fmt_memory, fmt_memory_capacity, fmt_power, fmt_int, fmt_ops_rate, fmt_word
 
 class LighthouseRegimes:
     """Regime evidence for the five lighthouses on their reference machines."""
@@ -917,7 +943,8 @@ class LighthouseRegimes:
     gpt2_train_seq = 1024  # scenario assumption: tokens per sequence
     llama_context = 8192  # scenario assumption: serving context length
     train_flop_factor = 3  # forward plus backward costs about three forward passes
-    decode_flops_per_param = 2 * flop / param  # one multiply-accumulate per weight per token
+    decode_constant = Literature.Chinchilla.DecodeConstant
+    decode_flops_per_param = decode_constant * flop / param  # one multiply-accumulate per weight per token
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     peak = h100.compute.peak_flops
@@ -951,8 +978,14 @@ class LighthouseRegimes:
     check(1.0 < llama_kv.to(GB).magnitude < 1.1, f"Llama 3 8B KV at 8K context should be about 1.07 GB; got {llama_kv.to(GB)}")
     check(dlrm_bytes > h100.memory.capacity, "DLRM tables must exceed one H100's memory")
     check(kws_int8 < mcu.memory.sram_capacity, "KWS INT8 model must fit the microcontroller's SRAM")
+    check(resnet_batch == 256, "Prose: 256-image ResNet-50 step")
+    check(round(dlrm_bytes.to(GB).magnitude) == 100, "Prose: 100 GB recommendation table")
+    check(mobilenet.size_in_bytes(BYTES_INT8) / phone.memory.bandwidth > mobilenet_t, "Prose: streaming INT8 weights takes longer than arithmetic")
+    check(2.5 <= train_flop_factor < 3.5, "Prose: about three forward passes")
+    check(decode_flops_per_param == 2 * flop / param, "Prose: two FLOPs per parameter per token")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    decode_word_str = fmt_word(decode_constant)
     resnet_batch_str = fmt_int(resnet_batch, commas=False)
     gpt2_train_batch_str = fmt_int(gpt2_train_batch, commas=False)
     gpt2_train_seq_str = fmt_int(gpt2_train_seq, commas=True)
@@ -977,19 +1010,23 @@ class LighthouseRegimes:
     mcu_pmax_str = fmt_power(mcu.tdp_max, unit=watt, precision=1)
 ```
 
-Five lighthouse workloads recur through the book, each introduced in the regime it typifies (@sec-introduction-lighthouse-models-9b1c; @sec-ml-systems-workload-archetypes-fd10). A regime belongs to a workload on a machine rather than to a model name. Each row of @tbl-appdx-assumptions-lighthouses is therefore keyed by model, phase, and batch, with the second GPT-2 XL row recording a crossing out of the model's home regime. Across those rows, four regimes appear. Compute-bound and bandwidth-bound workloads are separated by the roofline's ridge point, whereas capacity-bound and power-bound workloads are constrained before either time term applies, because the working set must fit in memory and the energy budget must cover the run. For the compute- and bandwidth-bound rows, the last column compares the time a step spends on arithmetic at peak FP16 throughput with the time it spends reading the weights once at peak HBM bandwidth on one H100, and whichever time is larger names the regime. The MobileNetV2 row is the exception, judged against the phone's power envelope, and its compute-bound label holds only while the INT8 weights stay resident on chip across frames, because streaming them from the phone's DRAM at the bandwidth in @tbl-assumptions-cpu-mobile would take longer than the arithmetic. A fifth regime, overhead-bound, arises when the iron law's fixed latency term dominates, and it belongs to a deployment choice such as batch-one serving rather than to a lighthouse (@sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2).
+Hardware ceilings only become bottlenecks when paired with a workload's parameter count, operation budget, and working-set footprint: the same H100 that is compute-bound on a 256-image ResNet-50 training step becomes bandwidth-bound on single-sequence language-model decode and capacity-bound on a `{python} LighthouseRegimes.dlrm_bytes_str` recommendation table. Pairing the book's recurring models with the hardware baselines of @sec-appdx-assumptions-accelerator-specifications-7a21 fixes both the operational regime of each lighthouse workload and the parameter counts, inference FLOPs, and training-scale anchors that the chapters plug into their estimates.
+
+### Lighthouse workloads {#sec-appdx-assumptions-lighthouse-workloads-5c19}
+
+Five lighthouse workloads recur through the book, each introduced in the regime it typifies (@sec-introduction-lighthouse-models-9b1c; @sec-ml-systems-workload-archetypes-fd10). GPT-2 XL and Llama 3 8B together form the language-model lighthouse, so the table gives each its own rows. A regime belongs to a workload on a machine rather than to a model name. Each row of @tbl-appdx-assumptions-lighthouses is therefore keyed by model, phase, and batch, with the second GPT-2 XL row recording a crossing out of the model's home regime. Across those rows, four regimes appear. Compute-bound and bandwidth-bound workloads are separated by the roofline's ridge point, whereas capacity-bound and power-bound workloads are constrained before either time term applies, because the working set must fit in memory and the energy budget must cover the run. For the compute- and bandwidth-bound rows, the last column compares the time a step spends on arithmetic at peak FP16 throughput with the time it spends reading the weights once and, for Llama 3 8B, the KV cache at peak HBM bandwidth on one H100, and whichever time is larger names the regime. The MobileNetV2 row is the exception, judged against the phone's power envelope, and its compute-bound label holds only while the INT8 weights stay resident on chip across frames, because streaming them from the phone's DRAM at the bandwidth in @tbl-assumptions-cpu-mobile would take longer than the arithmetic. A fifth regime, overhead-bound, arises when the iron law's fixed latency term dominates, and it belongs to a deployment choice such as batch-one serving rather than to a lighthouse (@sec-appdx-dam-taxonomy-case-2-latency-cliff-algorithm-8ee2).
 
 | **Lighthouse**   | **Phase**                                                            | **Batch**                                                                                                             | **Machine** | **Regime**                       | **Limiting Resource**                      | **What Sets the Regime**                                                                                                                                                                                                                                |
 |:-----------------|:---------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------|:------------|:---------------------------------|:-------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **ResNet-50**    | Training                                                             | `{python} LighthouseRegimes.resnet_batch_str` images                                                                  | H100        | Compute-bound                    | Tensor throughput                          | `{python} LighthouseRegimes.resnet_compute_str` of arithmetic against `{python} LighthouseRegimes.resnet_weight_str` of weight reads per step                                                                                                           |
-| **MobileNetV2**  | Inference                                                            | 1 image                                                                                                               | Phone NPU   | Compute-bound (efficient regime) | Arithmetic within a phone's power envelope | `{python} LighthouseRegimes.mobilenet_t_str` of arithmetic at the NPU's `{python} LighthouseRegimes.npu_peak_str` peak, inside a `{python} LighthouseRegimes.phone_tdp_str` device envelope                                                             |
+| **MobileNetV2**  | Inference                                                            | 1 image                                                                                                               | Phone NPU   | Compute-bound (efficient regime) | Arithmetic within a phone's power envelope | `{python} LighthouseRegimes.mobilenet_t_str` of arithmetic at the NPU's `{python} LighthouseRegimes.npu_peak_str` peak, assuming the NPU sustains that peak within a `{python} LighthouseRegimes.phone_tdp_str` SoC power budget                        |
 | **GPT-2 XL**     | Decode                                                               | 1 sequence                                                                                                            | H100        | Bandwidth-bound                  | HBM bandwidth                              | `{python} LighthouseRegimes.gpt2_decode_compute_str` of arithmetic against `{python} LighthouseRegimes.gpt2_weight_str` of weight reads per token                                                                                                       |
 | **GPT-2 XL**     | Training                                                             | `{python} LighthouseRegimes.gpt2_train_batch_str` sequences of `{python} LighthouseRegimes.gpt2_train_seq_str` tokens | H100        | Compute-bound (crossing)         | Tensor throughput                          | `{python} LighthouseRegimes.gpt2_train_compute_str` of arithmetic against `{python} LighthouseRegimes.gpt2_weight_str` of weight reads per step                                                                                                         |
 | **Llama 3 8B**   | Decode, `{python} LighthouseRegimes.llama_context_str`-token context | 1 sequence                                                                                                            | H100        | Bandwidth-bound                  | HBM bandwidth and KV-cache capacity        | `{python} LighthouseRegimes.llama_read_str` reading `{python} LighthouseRegimes.llama_weights_str` of weights and `{python} LighthouseRegimes.llama_kv_str` of KV cache, against `{python} LighthouseRegimes.llama_compute_str` of arithmetic per token |
 | **DLRM**         | Inference                                                            | Any                                                                                                                   | H100        | Capacity-bound                   | Memory capacity                            | `{python} LighthouseRegimes.dlrm_bytes_str` of embedding tables against `{python} LighthouseRegimes.h100_cap_str` of HBM                                                                                                                                |
-| **KWS (DS-CNN)** | Inference                                                            | 1 audio window                                                                                                        | ESP32-S3    | Power-bound                      | Energy per inference                       | `{python} LighthouseRegimes.kws_int8_str` INT8 model in `{python} LighthouseRegimes.mcu_sram_str` of SRAM, on a board drawing `{python} LighthouseRegimes.mcu_pmin_str` to `{python} LighthouseRegimes.mcu_pmax_str`                                    |
+| **KWS (DS-CNN)** | Inference                                                            | 1 audio window                                                                                                        | ESP32-S3    | Power-bound (assumed)            | Energy per inference                       | `{python} LighthouseRegimes.kws_int8_str` INT8 model in `{python} LighthouseRegimes.mcu_sram_str` of SRAM, on a board drawing `{python} LighthouseRegimes.mcu_pmin_str` to `{python} LighthouseRegimes.mcu_pmax_str`                                    |
 
-: **Lighthouse Workloads by Model, Phase, and Batch**: Each row's regime on its machine, with the registry quantities that set it. Times are idealized lower bounds at peak FP16 throughput and peak HBM bandwidth of one H100 (the phone NPU's INT8 peak for MobileNetV2); activation traffic is excluded, so the comparison establishes a regime only where the two times differ by orders of magnitude. Training costs about three forward passes, and decode costs two FLOPs per parameter per token. {#tbl-appdx-assumptions-lighthouses tbl-colwidths="[11,12,13,9,13,14,28]"}
+: **Lighthouse Workloads by Model, Phase, and Batch**: Each row's regime on its machine, with the registry quantities that set it. Times are idealized lower bounds at peak FP16 throughput and peak HBM bandwidth of one H100 (the phone NPU's INT8 peak for MobileNetV2); activation traffic is excluded, so the comparison establishes a regime only where the two times differ by orders of magnitude. Training costs about three forward passes, and decode costs `{python} LighthouseRegimes.decode_word_str` FLOPs per parameter per token. {#tbl-appdx-assumptions-lighthouses tbl-colwidths="[11,12,13,9,13,14,28]"}
 
 The same model changes regime when phase or batch changes. GPT-2 XL streams every weight to produce one decode token, but a training step amortizes one weight read over tens of thousands of tokens and becomes arithmetic-dominated. Llama 3 8B's KV cache adds bytes to every decode step as the context grows. @Sec-hardware-acceleration-roofline-model-42ff places these workloads on the H100 roofline, @sec-network-architectures-inference-memory-bandwidth-wall-98d1 sizes the KV cache that makes decode bandwidth bound, and @sec-model-serving-memory-kv-cache-d1ea budgets that cache against serving capacity.
 
@@ -1008,22 +1045,27 @@ The same model changes regime when phase or batch changes. GPT-2 XL streams ever
 # │ How:     Read each model from Models; GPT-3 run reconstruction fields.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core import units
-from mlsysim import Models
-from mlsysim.fmt import fmt, fmt_int, fmt_count, fmt_val, fmt_unit, fmt_math, sci_latex, MarkdownStr
+from mlsysim import Models, Datasets
+from mlsysim.fmt import fmt, fmt_int, fmt_count, fmt_val, fmt_unit, fmt_math, sci_latex, MarkdownStr, check
 
 class ModelConstants:
     """Formatted constants for Model Specifications."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No separate loads: OUTPUT reads the registry fields directly.
+    imagenet = Datasets.ImageNet
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # No derived values: the outputs format registry fields directly.
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # No guard: registry fields are displayed without arithmetic.
+    check(imagenet.image_width == imagenet.image_height == 224, "Prose: ImageNet inputs are 224 pixels square")
+    check(
+        Models.Recommendation.DLRM.embedding_entries.magnitude * units.BYTES_FP32 == Models.Recommendation.DLRM.model_size,
+        "Prose: FP32 entries account for the DLRM table size",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    input_res_math = fmt_math(rf"{imagenet.image_width}{{\times}}{imagenet.image_height}")
     bert_base_params_val_str = fmt_count(Models.Language.BERT_Base.parameters.to(units.param).magnitude, scale="M", precision=0, commas=False)
     bert_base_params_unit_str = MarkdownStr("parameters")
     gpt2_hidden_dim_val_str = fmt_int(Models.Language.GPT2.hidden_dim, commas=True)
@@ -1069,7 +1111,7 @@ class ModelConstants:
     kws_flops_unit_str = MarkdownStr("MFLOPs")
 ```
 
-Parameter counts, per-inference FLOP budgets, and published training-scale anchors form the **reference model assumptions**\index{Assumptions!reference models} behind training-cost, memory-footprint, and inference-workload examples (@tbl-assumptions-models). Published model sizes follow primary papers, model reports, and official documentation [@devlin2019; @radford2019language; @brown2020language; @dubey2024llama; @he2016; @sandler2018; @ultralytics2023yolov8Docs; @naumov2019deep; @banbury2021mlperf]. The inference FLOP budgets, by contrast, are book-derived from sequence length `{python} ModelConstants.bert_reference_tokens_str` for BERT-Base, $224{\times}224$ images for ResNet-50 and MobileNetV2, and $640{\times}640$ images for YOLOv8-Nano, counting two FLOPs per multiply-add in the vision models. For large-scale training anchors, GPT-3 training FLOPs follow [@brown2020language], while its duration and accelerator count come from the published carbon reconstruction [@patterson2021carbon]. Because the GPT-4 technical report does not disclose architecture size, the GPT-4 parameter count and training GPU-days use public third-party mixture of experts (MoE) estimates [@semianalysisGPT4]. Finally, the DLRM row represents the book's reference configuration, whose FP32 embedding values exceed one accelerator's memory, rather than a single production recommender.
+Parameter counts, per-inference FLOP budgets, and published training-scale anchors form the **reference model assumptions**\index{Assumptions!reference models} behind training-cost, memory-footprint, and inference-workload examples (@tbl-assumptions-models). Published model sizes follow primary papers, model reports, and official documentation [@devlin2019; @radford2019language; @brown2020language; @dubey2024llama; @he2016; @sandler2018; @ultralytics2023yolov8Docs; @naumov2019deep; @banbury2021mlperf]. The inference FLOP budgets, by contrast, are book-derived from sequence length `{python} ModelConstants.bert_reference_tokens_str` for BERT-Base and `{python} ModelConstants.input_res_math` images for ResNet-50 and MobileNetV2, counting two FLOPs per multiply-add in these two vision models. The published detection table gives the YOLOv8-Nano budget for $640{\times}640$ images [@ultralytics2023yolov8Docs]. For large-scale training anchors, GPT-3 training FLOPs follow @brown2020language, while its duration and accelerator count come from the published carbon reconstruction [@patterson2021carbon]. Because the GPT-4 technical report does not disclose architecture size, the GPT-4 parameter count and training GPU-days use public third-party mixture of experts (MoE) estimates [@semianalysisGPT4]. Finally, the DLRM row represents the book's reference configuration, whose FP32 embedding values exceed one accelerator's memory, rather than a single production recommender.
 
 | **Assumption**                              |                         **Value**                          |                           **Unit**                          |
 |:--------------------------------------------|:----------------------------------------------------------:|:-----------------------------------------------------------:|
@@ -1095,7 +1137,7 @@ Parameter counts, per-inference FLOP budgets, and published training-scale ancho
 | **Parameters (KWS DS-CNN)**                 |        `{python} ModelConstants.kws_params_val_str`        |        `{python} ModelConstants.kws_params_unit_str`        |
 | **Inference FLOPs (KWS DS-CNN)**            |        `{python} ModelConstants.kws_flops_val_str`         |         `{python} ModelConstants.kws_flops_unit_str`        |
 
-: **Reference Model Specifications**: Parameter counts and FLOP budgets for worked examples, with sources as given in the text above. GPT-4 rows cite [@openai2023gpt4] for the official model family and [@semianalysisGPT4] for the public MoE parameter and GPU-day estimates used in this edition. {#tbl-assumptions-models tbl-colwidths="[50,20,30]"}
+: **Reference Model Specifications**: Parameter counts and FLOP budgets for worked examples, with sources documented in @sec-appdx-assumptions-reference-models-e2d4. GPT-4 rows cite @openai2023gpt4 for the official model family and @semianalysisGPT4 for the public MoE parameter and GPU-day estimates used in this edition. {#tbl-assumptions-models tbl-colwidths="[50,20,30]"}
 
 ## Training Memory Conventions {#sec-appdx-assumptions-training-memory-conventions-91b3}
 
@@ -1112,25 +1154,26 @@ Parameter counts, per-inference FLOP budgets, and published training-scale ancho
 # │          16-byte total before activations.
 # │ How:     Sum the registry byte widths.
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE, byte
+from mlsysim.core.units import BYTES_FP16, BYTES_FP32, BYTES_ADAM_STATE, byte, PRECISION_MAP
 from mlsysim.fmt import fmt_val, fmt_unit, fmt_int, check
 
 class MemoryConstants:
     """Per-parameter byte widths for the mixed-precision Adam convention."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # No class-level loads: the byte widths come from the mlsysim.core.units imports.
+    bf16_width = PRECISION_MAP["bf16"].to("byte")
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     master_plus_adam = BYTES_FP32 + BYTES_ADAM_STATE
     total = BYTES_FP16 + BYTES_FP16 + master_plus_adam
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(bf16_width.to("byte").magnitude == BYTES_FP16.to("byte").magnitude == 2, "Prose: BF16 weights occupy 2 bytes each")
     check(total.to(byte).magnitude == 16, f"Mixed-precision Adam should total 16 bytes/param; got {total}")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    BYTES_FP16_val_str = fmt_val(BYTES_FP16)
-    BYTES_FP16_unit_str = fmt_unit(BYTES_FP16)
+    BYTES_FP16_val_str = fmt_val(bf16_width)
+    BYTES_FP16_unit_str = fmt_unit(bf16_width)
     BYTES_FP32_val_str = fmt_val(BYTES_FP32)
     BYTES_FP32_unit_str = fmt_unit(BYTES_FP32)
     MASTER_PLUS_ADAM_val_str = fmt_val(master_plus_adam)
@@ -1140,7 +1183,7 @@ class MemoryConstants:
     total_bytes_str = fmt_int(total.to(byte).magnitude, commas=False)
 ```
 
-Multiplying a model's parameter count by 2 bytes sizes its BF16 weights for inference, but a full training run must also hold gradients, an FP32 master copy of the weights, and optimizer state in accelerator memory before a single activation is allocated. Training-memory napkin math\index{Assumptions!training memory} across the book therefore uses the mixed-precision Adaptive Moment Estimation (Adam)\index{Mixed-precision Adam!storage model} storage model: BF16 weights, BF16 gradients, and FP32 master weights plus Adam first- and second-moment buffers (`{python} MemoryConstants.total_bytes_str` bytes per parameter in total). This is a book convention, not a measured hardware constant. The BF16 data path uses standard BF16 mixed-precision training [@kalamkar2019], the FP32 master copy of the weights follows earlier FP16 work [@micikevicius2017mixed; @nvidia_tensors_fp16_2017], and Adam's first- and second-moment buffers follow [@kingma2014adam]. Multiplying the bytes per parameter by the parameter count gives the nonactivation training-state footprint, and @tbl-assumptions-training-memory lists the per-component byte widths. The 2-byte BF16 width applies twice (weights plus gradients), and the 12-byte FP32 master-plus-Adam block already includes the 4-byte FP32 master weight, so the components sum to `{python} MemoryConstants.total_bytes_str` bytes per parameter. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e derives each component and the activation memory that adds to it, and @sec-model-training-optimization-algorithms-c6a9 applies the convention to the book's training runs.
+Multiplying a model's parameter count by `{python} MemoryConstants.BYTES_FP16_val_str` bytes sizes its BF16 weights for inference, but a full training run must also hold gradients, an FP32 master copy of the weights, and optimizer state in accelerator memory before a single activation is allocated. Training-memory napkin math\index{Assumptions!training memory} across the book therefore uses the mixed-precision Adaptive Moment Estimation (Adam)\index{Mixed-precision Adam!storage model} storage model: BF16 weights, BF16 gradients, and FP32 master weights plus Adam first- and second-moment buffers (`{python} MemoryConstants.total_bytes_str` bytes per parameter in total). This is a book convention, not a measured hardware constant. The BF16 data path uses standard BF16 mixed-precision training [@kalamkar2019], the FP32 master copy of the weights follows earlier FP16 work [@micikevicius2017mixed; @nvidia_tensors_fp16_2017], and Adam's first- and second-moment buffers follow @kingma2014adam. Multiplying the bytes per parameter by the parameter count gives the nonactivation training-state footprint, and @tbl-assumptions-training-memory lists the per-component byte widths. The 2-byte BF16 width applies twice (weights plus gradients), and the 12-byte FP32 master-plus-Adam block already includes the 4-byte FP32 master weight, so the components sum to `{python} MemoryConstants.total_bytes_str` bytes per parameter. @Sec-appdx-algorithm-foundations-true-cost-training-memory-e54e derives each component and the activation memory that adds to it, and @sec-model-training-optimization-algorithms-c6a9 applies the convention to the book's training runs.
 
 | **Assumption**                                 |                        **Value**                         |                          **Unit**                         |
 |:-----------------------------------------------|:--------------------------------------------------------:|:---------------------------------------------------------:|
@@ -1149,7 +1192,7 @@ Multiplying a model's parameter count by 2 bytes sizes its BF16 weights for infe
 | **Master + Adam states per parameter (FP32)**  |   `{python} MemoryConstants.MASTER_PLUS_ADAM_val_str`    |    `{python} MemoryConstants.MASTER_PLUS_ADAM_unit_str`   |
 | **Bytes per parameter (mixed-precision Adam)** | `{python} MemoryConstants.ADAM_MIXED_PREC_TOTAL_val_str` | `{python} MemoryConstants.ADAM_MIXED_PREC_TOTAL_unit_str` |
 
-: **Training Memory Conventions**: Per-parameter storage for mixed-precision Adam, `{python} MemoryConstants.total_bytes_str` bytes before activations. Book convention for napkin math; see [@nvidia_tensors_fp16_2017] for mixed-precision training context. {#tbl-assumptions-training-memory tbl-colwidths="[50,20,30]"}
+: **Training Memory Conventions**: Per-parameter storage for mixed-precision Adam, `{python} MemoryConstants.total_bytes_str` bytes before activations. Book convention for napkin math, with mixed-precision training context in @nvidia_tensors_fp16_2017. {#tbl-assumptions-training-memory tbl-colwidths="[50,20,30]"}
 
 ## Energy Constants {#sec-appdx-assumptions-energy-constants-4a6d}
 
@@ -1168,13 +1211,14 @@ Multiplying a model's parameter count by 2 bytes sizes its BF16 weights for infe
 # │ How:     Read Hardware.Tech (Horowitz 45 nm + on-chip anchors).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware, Models, Systems
-from mlsysim.fmt import fmt_val, fmt_unit, MarkdownStr, fmt_multiple, fmt_energy, check
+from mlsysim.fmt import fmt_val, fmt_unit, MarkdownStr, fmt_multiple, fmt_energy, check, fmt_int
 from mlsysim.core.units import pJ
 
 class EnergyConstants:
     """Formatted constants for Energy Constants."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    horowitz_node_nm = Hardware.Tech.Op.AddFp32.process_node.to("nm").magnitude  # @horowitz2014
     # Energy figures sourced from Hardware.Tech (taxonomy refactor; energy-as-property).
     ENERGY_DRAM_ACCESS_PJ = Hardware.Tech.Memory.DRAM.energy_per_access
     ENERGY_DRAM_PJ_PER_BYTE = Hardware.Tech.Memory.DRAM.energy_per_byte
@@ -1197,10 +1241,24 @@ class EnergyConstants:
     ]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(horowitz_node_nm == 45, "Prose: Horowitz estimates use a 45 nm process")
+    check(
+        {
+            getattr(Hardware.Tech.Op, k).process_node.to("nm").magnitude
+            for k in ("FlopFp16", "FlopFp32", "OpInt8", "AddFp16", "AddFp32", "AddInt8", "AddInt32")
+        }
+        == {horowitz_node_nm},
+        "Prose: every displayed operation is at the 45 nm reference",
+    )
     check(min(mul_add_ratios) > 2, f"Multiply should cost several times an add at every precision; got {mul_add_ratios}")
     check(ENERGY_OP_INT8_PJ < ENERGY_FLOP_FP16_PJ < ENERGY_FLOP_FP32_PJ, "Multiply energy should fall with bit width")
+    check(ENERGY_REG_PJ < ENERGY_SRAM_L1_PJ < ENERGY_SRAM_L2_PJ < ENERGY_DRAM_ACCESS_PJ, "Prose: access energy rises from registers through DRAM")
+    check(ENERGY_ADD_FP16_PJ < ENERGY_ADD_FP32_PJ, "Prose: FP16 add costs less than FP32")
+    check(ENERGY_ADD_INT8_PJ < ENERGY_ADD_INT32_PJ, "Prose: INT8 add costs less than INT32")
+    check((ENERGY_DRAM_ACCESS_PJ / ENERGY_DRAM_PJ_PER_BYTE).to("bit").magnitude == 32, "Prose: per-byte DRAM energy comes from a 32-bit access")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    horowitz_node_nm_str = fmt_int(horowitz_node_nm)
     ENERGY_DRAM_ACCESS_PJ_val_str = fmt_val(ENERGY_DRAM_ACCESS_PJ)
     ENERGY_DRAM_ACCESS_PJ_unit_str = fmt_unit(ENERGY_DRAM_ACCESS_PJ)
     ENERGY_DRAM_ACCESS_PJ_str = fmt_energy(ENERGY_DRAM_ACCESS_PJ, unit=pJ, precision=0)
@@ -1231,28 +1289,28 @@ class EnergyConstants:
     NETWORK_5G_ENERGY_PER_MB_MJ_unit_str = fmt_unit(Systems.NetworkEnergy.Per5gMb)
 ```
 
-Peak throughput and byte widths bound how fast a chip can run and how much state it holds, whereas **energy assumptions**\index{Assumptions!energy} determine whether that execution is thermally and economically viable at the level of individual operations and memory accesses. Horowitz's 45 nm arithmetic and 32-bit DRAM estimates [@horowitz2014], together with illustrative book anchors for register and SRAM access, MobileNetV2 inference, and 5G transfer, underpin the book's efficiency comparisons but are not process-independent. Access energy rises from registers through DRAM, and the arithmetic energy of an add and a multiply falls with operand width (@tbl-assumptions-energy). The access hierarchy quantifies why data reuse dominates kernel design, and @sec-appdx-machine-foundations-memory-hierarchy-2278 explains the physics behind it as ratios that hold across process nodes.
+Peak throughput and byte widths bound how fast a chip can run and how much state it holds, whereas **energy assumptions**\index{Assumptions!energy} determine whether that execution is thermally and economically viable at the level of individual operations and memory accesses. Horowitz's `{python} EnergyConstants.horowitz_node_nm_str` nm arithmetic and 32-bit DRAM estimates [@horowitz2014], together with illustrative book anchors for register and SRAM access, MobileNetV2 inference, and 5G transfer, underpin the book's efficiency comparisons but are not process-independent. Access energy rises from registers through DRAM, and the arithmetic energy of an add and a multiply falls with operand width (@tbl-assumptions-energy). The access hierarchy quantifies why data reuse dominates kernel design, and @sec-appdx-machine-foundations-memory-hierarchy-2278 explains the physics behind it as ratios that hold across process nodes.
 
-| **Assumption**                               |                           **Value**                            |                             **Unit**                            |
-|:---------------------------------------------|:--------------------------------------------------------------:|:---------------------------------------------------------------:|
-| **Register access energy**                   |        `{python} EnergyConstants.ENERGY_REG_PJ_val_str`        |        `{python} EnergyConstants.ENERGY_REG_PJ_unit_str`        |
-| **L1 SRAM access energy**                    |      `{python} EnergyConstants.ENERGY_SRAM_L1_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_SRAM_L1_PJ_unit_str`      |
-| **L2 SRAM access energy**                    |      `{python} EnergyConstants.ENERGY_SRAM_L2_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_SRAM_L2_PJ_unit_str`      |
-| **DRAM access energy (32-bit)**              |    `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_val_str`    |    `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_unit_str`    |
-| **DRAM access energy (per byte)**            |   `{python} EnergyConstants.ENERGY_DRAM_PJ_PER_BYTE_val_str`   |   `{python} EnergyConstants.ENERGY_DRAM_PJ_PER_BYTE_unit_str`   |
-| **FP32 add energy (45 nm)**                  |     `{python} EnergyConstants.ENERGY_ADD_FP32_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
-| **FP16 add energy (45 nm)**                  |     `{python} EnergyConstants.ENERGY_ADD_FP16_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
-| **INT32 add energy (45 nm)**                 |     `{python} EnergyConstants.ENERGY_ADD_INT32_PJ_val_str`     |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
-| **INT8 add energy (45 nm)**                  |     `{python} EnergyConstants.ENERGY_ADD_INT8_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
-| **FP32 multiply energy (45 nm)**             |     `{python} EnergyConstants.ENERGY_FLOP_FP32_PJ_val_str`     |     `{python} EnergyConstants.ENERGY_FLOP_FP32_PJ_unit_str`     |
-| **FP16 multiply energy (45 nm)**             |     `{python} EnergyConstants.ENERGY_FLOP_FP16_PJ_val_str`     |     `{python} EnergyConstants.ENERGY_FLOP_FP16_PJ_unit_str`     |
-| **INT8 multiply energy (45 nm)**             |      `{python} EnergyConstants.ENERGY_OP_INT8_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_OP_INT8_PJ_unit_str`      |
-| **MobileNetV2 inference energy (reference)** |   `{python} EnergyConstants.ENERGY_MOBILENET_INF_MJ_val_str`   |   `{python} EnergyConstants.ENERGY_MOBILENET_INF_MJ_unit_str`   |
-| **5G transfer energy per MB**                | `{python} EnergyConstants.NETWORK_5G_ENERGY_PER_MB_MJ_val_str` | `{python} EnergyConstants.NETWORK_5G_ENERGY_PER_MB_MJ_unit_str` |
+| **Assumption**                                                                |                           **Value**                            |                             **Unit**                            |
+|:------------------------------------------------------------------------------|:--------------------------------------------------------------:|:---------------------------------------------------------------:|
+| **Register access energy**                                                    |        `{python} EnergyConstants.ENERGY_REG_PJ_val_str`        |        `{python} EnergyConstants.ENERGY_REG_PJ_unit_str`        |
+| **L1 SRAM access energy**                                                     |      `{python} EnergyConstants.ENERGY_SRAM_L1_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_SRAM_L1_PJ_unit_str`      |
+| **L2 SRAM access energy**                                                     |      `{python} EnergyConstants.ENERGY_SRAM_L2_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_SRAM_L2_PJ_unit_str`      |
+| **DRAM access energy (32-bit)**                                               |    `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_val_str`    |    `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_unit_str`    |
+| **DRAM access energy (per byte)**                                             |   `{python} EnergyConstants.ENERGY_DRAM_PJ_PER_BYTE_val_str`   |   `{python} EnergyConstants.ENERGY_DRAM_PJ_PER_BYTE_unit_str`   |
+| **FP32 add energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)**      |     `{python} EnergyConstants.ENERGY_ADD_FP32_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
+| **FP16 add energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)**      |     `{python} EnergyConstants.ENERGY_ADD_FP16_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
+| **INT32 add energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)**     |     `{python} EnergyConstants.ENERGY_ADD_INT32_PJ_val_str`     |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
+| **INT8 add energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)**      |     `{python} EnergyConstants.ENERGY_ADD_INT8_PJ_val_str`      |          `{python} EnergyConstants.ENERGY_ADD_unit_str`         |
+| **FP32 multiply energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)** |     `{python} EnergyConstants.ENERGY_FLOP_FP32_PJ_val_str`     |     `{python} EnergyConstants.ENERGY_FLOP_FP32_PJ_unit_str`     |
+| **FP16 multiply energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)** |     `{python} EnergyConstants.ENERGY_FLOP_FP16_PJ_val_str`     |     `{python} EnergyConstants.ENERGY_FLOP_FP16_PJ_unit_str`     |
+| **INT8 multiply energy (`{python} EnergyConstants.horowitz_node_nm_str` nm)** |      `{python} EnergyConstants.ENERGY_OP_INT8_PJ_val_str`      |      `{python} EnergyConstants.ENERGY_OP_INT8_PJ_unit_str`      |
+| **MobileNetV2 inference energy (reference)**                                  |   `{python} EnergyConstants.ENERGY_MOBILENET_INF_MJ_val_str`   |   `{python} EnergyConstants.ENERGY_MOBILENET_INF_MJ_unit_str`   |
+| **5G transfer energy per MB**                                                 | `{python} EnergyConstants.NETWORK_5G_ENERGY_PER_MB_MJ_val_str` | `{python} EnergyConstants.NETWORK_5G_ENERGY_PER_MB_MJ_unit_str` |
 
-: **Energy per Operation and Access**: Arithmetic and 32-bit DRAM estimates use Horowitz's 45 nm model [@horowitz2014], and the per-byte DRAM row is derived from that estimate. Register, SRAM, MobileNetV2, and 5G rows are illustrative book anchors. The roughly `{python} EnergyConstants.ENERGY_DRAM_TO_REG_RATIO_mult_str` gap between a `{python} EnergyConstants.ENERGY_REG_PJ_str` register access and a `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_str` DRAM access explains why data reuse dominates ML kernel optimization. {#tbl-assumptions-energy tbl-colwidths="[50,20,30]"}
+: **Energy per Operation and Access**: Arithmetic and 32-bit DRAM estimates use Horowitz's `{python} EnergyConstants.horowitz_node_nm_str` nm model [@horowitz2014], and the per-byte DRAM row is derived from that estimate. Register, SRAM, MobileNetV2, and 5G rows are illustrative book anchors. The roughly `{python} EnergyConstants.ENERGY_DRAM_TO_REG_RATIO_mult_str` gap between a `{python} EnergyConstants.ENERGY_REG_PJ_str` register access and a `{python} EnergyConstants.ENERGY_DRAM_ACCESS_PJ_str` DRAM access explains why data reuse dominates ML kernel optimization. {#tbl-assumptions-energy tbl-colwidths="[50,20,30]"}
 
-The arithmetic rows carry two orderings that hold at every process node. A multiply costs several times an add at the same precision, because multiplier area grows roughly with the square of the operand bit width $\NumericBitWidth$ while an adder grows linearly in it, and both fall as the operand narrows [@horowitz2014; @dally2021]. Newer nodes lower every absolute value in the table, so the 45 nm figures are upper anchors for current silicon, and the orderings, not the absolute values, are what precision and reuse arguments depend on.
+The arithmetic rows show two trends in the `{python} EnergyConstants.horowitz_node_nm_str` nm estimates. A multiply costs several times as much energy as an add at the same precision, and both operations use less energy as operands narrow [@horowitz2014; @dally2021]. For integer arithmetic, multiplier area grows roughly with the square of the operand bit width $\NumericBitWidth$ while adder area grows linearly with it. The precision and reuse arguments depend on the relative costs of arithmetic and data movement. These estimates provide reference values without setting upper bounds for newer processes.
 
 ## Interconnect and Network Bandwidth {#sec-appdx-assumptions-interconnect-network-bandwidth-7d58}
 
@@ -1277,7 +1335,7 @@ Energy costs operate at the chip level, but real ML systems also move data acros
 import math
 from mlsysim import Hardware, Systems
 from mlsysim.core.units import nanosecond, microsecond, GB, TB, second
-from mlsysim.fmt import fmt_time, fmt_bandwidth, check
+from mlsysim.fmt import fmt_time, fmt_bandwidth, check, fmt_word
 
 class TierLatency:
     """Latency and bandwidth of each tier of one H100 node."""
@@ -1297,13 +1355,16 @@ class TierLatency:
     lat_ssd = T.Storage.NvmeGen4.latency
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    span_decades = math.floor(math.log10((lat_ssd / lat_reg).to("").magnitude))
+    span_decades = math.log10((lat_ssd / lat_reg).to("").magnitude)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(lat_reg < lat_l1 < lat_l2 < lat_hbm < lat_nvlink < lat_pcie < lat_ib < lat_ssd, "Latency must rise with each tier")
-    check(span_decades == 5, f"Register-to-NVMe latency should span five orders of magnitude; got {span_decades}")
+    check(5 < span_decades < 6, f"Register-to-NVMe latency should span more than five but fewer than six orders of magnitude, got {span_decades}")
+    check(h100.memory.bandwidth >= 1 * (TB / second), "Prose: HBM reaches TB/s")
+    check(1 <= round(T.Storage.NvmeGen4.bandwidth.to(GB / second).magnitude) < 10, "Prose: single-digit local GB/s")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    span_word_str = fmt_word(math.floor(span_decades))
     lat_reg_str = fmt_time(lat_reg, unit=nanosecond, precision=1)
     lat_l1_str = fmt_time(lat_l1, unit=nanosecond, precision=0)
     lat_l2_str = fmt_time(lat_l2, unit=nanosecond, precision=0)
@@ -1321,7 +1382,7 @@ class TierLatency:
     bw_ssd_str = fmt_bandwidth(T.Storage.NvmeGen4.bandwidth, unit=GB / second, precision=0)
 ```
 
-Access latency rises by five orders of magnitude from a register to an NVMe read, while bandwidth falls from terabytes per second at HBM to single gigabytes per second at local storage (@tbl-appdx-assumptions-tier-latency). @Sec-appdx-machine-foundations-latencies-every-programmer-know-e89f expresses the same tiers as decades and as multiples of a register access, which change more slowly than the values here.
+Access latency rises by more than `{python} TierLatency.span_word_str` orders of magnitude from a register to an NVMe read, while bandwidth falls from terabytes per second at HBM to single gigabytes per second at local storage (@tbl-appdx-assumptions-tier-latency). @Sec-appdx-machine-foundations-latencies-every-programmer-know-e89f expresses the same tiers as decades and as multiples of a register access, which change more slowly than the values here.
 
 | **Tier**                   | **Technology**    |               **Latency**                |            **Bandwidth**             |
 |:---------------------------|:------------------|:----------------------------------------:|:------------------------------------:|
@@ -1331,11 +1392,11 @@ Access latency rises by five orders of magnitude from a register to an NVMe read
 | **Accelerator memory**     | HBM3 (H100)       |    `{python} TierLatency.lat_hbm_str`    |  `{python} TierLatency.bw_hbm_str`   |
 | **Accelerator link**       | NVLink 4.0 (H100) |  `{python} TierLatency.lat_nvlink_str`   | `{python} TierLatency.bw_nvlink_str` |
 | **Host link**              | PCIe Gen5 x16     |   `{python} TierLatency.lat_pcie_str`    |  `{python} TierLatency.bw_pcie_str`  |
-| **Host memory (CPU side)** | DDR4/DDR5         | `{python} TierLatency.lat_host_dram_str` |  `{python} TierLatency.bw_dram_str`  |
+| **Host memory (CPU side)** | DDR4/DDR5 (tier)  | `{python} TierLatency.lat_host_dram_str` |  `{python} TierLatency.bw_dram_str`  |
 | **Network**                | InfiniBand NDR    |    `{python} TierLatency.lat_ib_str`     |   `{python} TierLatency.bw_ib_str`   |
 | **Local storage**          | NVMe SSD (Gen4)   |    `{python} TierLatency.lat_ssd_str`    |  `{python} TierLatency.bw_ssd_str`   |
 
-: **Latency and Bandwidth by Tier (H100 Node)**: Representative access latency and bandwidth from registers to local storage. Register, L1, and L2 latencies are generic on-chip anchors; the HBM row uses a microbenchmarked Hopper global-memory latency, and the host-memory row a CPU main-memory reference latency. NVLink bandwidth is the bidirectional total; other bandwidths are per direction. {#tbl-appdx-assumptions-tier-latency tbl-colwidths="[24,24,26,26]"}
+: **Latency and Bandwidth by Tier (H100 Node)**: Representative access latency and bandwidth from registers to local storage. Register, L1, and L2 latencies are generic on-chip anchors; the HBM row uses a microbenchmarked Hopper global-memory latency, and the host-memory row a CPU main-memory reference latency and a generic system-memory tier bandwidth, not the aggregate of a particular server's memory channels. NVLink bandwidth is the bidirectional total; other bandwidths are per direction. {#tbl-appdx-assumptions-tier-latency tbl-colwidths="[24,24,26,26]"}
 
 ### Interconnect specifications {#sec-appdx-assumptions-interconnect-specifications-0f6b}
 
@@ -1368,18 +1429,23 @@ class InterconnectConstants:
     direction_label = {"per_direction": "Per direction", "bidirectional_total": "Bidirectional total"}
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    nvlink_vs_pcie_ratio = (C.H100.nvlink.bandwidth_per_direction / C.H100.interconnect.bandwidth_per_direction).to_base_units().magnitude
+    # One-way rates on both sides: NVLink is quoted as a bidirectional total, PCIe per direction.
+    nvlink_over_pcie = (C.H100.nvlink.bandwidth_per_direction / C.H100.interconnect.bandwidth_per_direction).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(
-        C.H100.nvlink.bandwidth_per_direction > 5 * C.H100.interconnect.bandwidth_per_direction,
-        "H100 NVLink per-direction bandwidth should exceed PCIe Gen5 x16 by several times",
-    )
+    check(6.5 < nvlink_over_pcie < 7.5, f"Prose says NVLink carries about seven times PCIe per direction, got {nvlink_over_pcie:.2f}.")
     check(F.InfiniBand_NDR.bandwidth > F.InfiniBand_HDR.bandwidth > F.InfiniBand_EDR.bandwidth, "InfiniBand generations must rise")
     check(C.H100.interconnect.bandwidth > F.InfiniBand_NDR.bandwidth, "PCIe Gen5 x16 should exceed one InfiniBand NDR port")
+    check(C.B200.interconnect.bandwidth_per_direction == C.H100.interconnect.bandwidth_per_direction, "Prose: shared H100 and B200 host rate")
+    check(F.RoCE_100G.bandwidth.to("gigabit / second").magnitude == 100, "Prose: RoCE 100 GbE line rate")
+    check(F.RoCE_400G.bandwidth.to("gigabit / second").magnitude == 400, "Prose: RoCE 400 GbE line rate")
+    check(F.Ethernet_10G.bandwidth.to("gigabit / second").magnitude == 10, "Prose: Ethernet 10 GbE line rate")
+    check(F.Ethernet_100G.bandwidth.to("gigabit / second").magnitude == 100, "Prose: Ethernet 100 GbE line rate")
+    check(F.Ethernet_400G.bandwidth.to("gigabit / second").magnitude == 400, "Prose: Ethernet 400 GbE line rate")
+    check(F.Ethernet_800G.bandwidth.to("gigabit / second").magnitude == 800, "Prose: Ethernet 800 GbE line rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    nvlink_vs_pcie_ratio_mult_str = fmt_multiple(nvlink_vs_pcie_ratio, precision=1, commas=False)
+    nvlink_over_pcie_mult_str = fmt_multiple(round(nvlink_over_pcie), precision=0, commas=False)
     pcie3_bw_str = fmt_bandwidth(C.V100.interconnect.bandwidth, unit=GB / second, precision=2)
     pcie4_bw_str = fmt_bandwidth(C.A100.interconnect.bandwidth, unit=GB / second, precision=0)
     pcie5_bw_str = fmt_bandwidth(C.H100.interconnect.bandwidth, unit=GB / second, precision=0)
@@ -1423,7 +1489,7 @@ class InterconnectConstants:
     nvme5_bw_str = fmt_bandwidth(T.Storage.NvmeGen5.bandwidth, unit=GB / second, precision=0)
 ```
 
-On the reference node, NVLink delivers roughly `{python} InterconnectConstants.nvlink_vs_pcie_ratio_mult_str` the one-way bandwidth of the PCIe host link, and the host link runs faster than the node's InfiniBand NDR port (@tbl-assumptions-interconnect). The boundary a transfer crosses therefore sets its cost before its size does. Every rate is quoted in GB/s for comparison, with the direction convention each vendor uses; a bidirectional total halves for a one-way transfer. NVLink and PCIe rates follow accelerator product documentation [@nvidia2017gpu; @NVIDIA2020; @choquette2023]. The InfiniBand architecture specification anchors the protocol family [@infiniband2000spec], while current high-speed product families and Ethernet roadmaps anchor modern link-rate examples [@nvidia2026quantumX800; @ethernetAlliance2025roadmap]. @Sec-hardware-acceleration-hostaccelerator-communication-bb7a develops the transfer-time model these rates feed. The speed of light in fiber, which bounds every cross–data center round trip, is a physical constant kept with the other durable values in @sec-appdx-machine-foundations-numbers-know-b531.
+On the reference node, NVLink carries about `{python} InterconnectConstants.nvlink_over_pcie_mult_str` the PCIe host link's rate in each direction, and the host link runs faster than the node's InfiniBand NDR port (@tbl-assumptions-interconnect). The boundary a transfer crosses therefore sets its cost before its size does. Every rate is quoted in GB/s for comparison, with the direction convention each vendor uses; a bidirectional total halves for a one-way transfer. NVLink and PCIe rates follow accelerator product documentation [@nvidia2017gpu; @NVIDIA2020; @choquette2023]. The InfiniBand architecture specification anchors the protocol family [@infiniband2000spec], while current high-speed product families and Ethernet roadmaps anchor modern link-rate examples [@nvidia2026quantumX800; @ethernetAlliance2025roadmap]. @Sec-hardware-acceleration-hostaccelerator-communication-bb7a develops the transfer-time model these rates feed. The speed of light in fiber, which bounds every cross–data center round trip, is a physical constant kept with the other durable values in @sec-appdx-machine-foundations-numbers-know-b531.
 
 | **Link**                      | **Device or Generation** |                  **Bandwidth**                  | **Convention**                                   |                   **Latency**                   |
 |:------------------------------|:-------------------------|:-----------------------------------------------:|:-------------------------------------------------|:-----------------------------------------------:|
@@ -1490,7 +1556,7 @@ class EconomicConstants:
     cloud_electricity_per_kwh_unit_str = fmt_unit(Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate)
 ```
 
-Converting a training run's megawatt-hours or a dataset's cross-region transfer volume into dollars requires baseline utility and network rates. These **pricing assumptions**\index{Assumptions!pricing} underpin total cost of ownership (TCO) and energy-cost napkin math in @tbl-assumptions-economic. They are illustrative hyperscaler-order rates for ratio analysis (similar in spirit to carbon accounting examples in [@patterson2021carbon]), not quotes for a specific region or contract. Local values should replace these anchors when absolute price dominates. Accelerator list prices are kept with each chip, in @tbl-assumptions-h100 and @tbl-accelerator-economics.
+Converting a training run's megawatt-hours or a dataset's cross-region transfer volume into dollars requires baseline utility and network rates. These **pricing assumptions**\index{Assumptions!pricing} underpin total cost of ownership (TCO) and energy-cost napkin math in @tbl-assumptions-economic. They are illustrative hyperscaler-order rates for ratio analysis, similar in spirit to the carbon-accounting examples in @patterson2021carbon, rather than quotes for a specific region or contract. Local values should replace these anchors when absolute price dominates. Accelerator list prices are kept with each chip, in @tbl-assumptions-h100 and @tbl-accelerator-economics.
 
 | **Assumption**                |                           **Value**                            |                             **Unit**                            |
 |:------------------------------|:--------------------------------------------------------------:|:---------------------------------------------------------------:|
@@ -1528,6 +1594,8 @@ class ScaleConstants:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # No guard: registry fields are displayed without arithmetic.
+    check(1e9 <= ReferenceStats.Workloads.GoogleSearchesPerDay < 1e12, "Prose: billions of queries per day")
+    check((units.VIDEO_4K_WIDTH, units.VIDEO_4K_HEIGHT) == (3840, 2160), "Prose: UHD 4K frame dimensions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     GOOGLE_SEARCHES_PER_DAY_val_str = fmt_count(ReferenceStats.Workloads.GoogleSearchesPerDay, scale="B", precision=1, commas=False)
@@ -1598,6 +1666,7 @@ class RooflineEstimate:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(gemm_intensity > ridge, "The large GEMM must sit above the ridge")
     check(abs(decode_intensity.magnitude - 1) < 1e-9, f"FP16 decode intensity should be 1 FLOP/byte; got {decode_intensity}")
+    check(ridge > 10 * decode_intensity, "Prose: decode sits over a decade below the ridge")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100.compute.peak_flops, unit=TFLOPs / second, precision=0, commas=False)
@@ -1619,7 +1688,7 @@ For the stated H100 and workload intensities, which operations are compute bound
 For an H100 at FP16/BF16 peak, use `{python} RooflineEstimate.h100_fp16_tflop_per_s_str` peak compute and `{python} RooflineEstimate.h100_bw_tb_per_s_str` memory bandwidth.
 
 **Math**:
-Divide peak FLOP/s by memory bandwidth to get the roofline ridge point\index{Ridge point!appendix refresher}: `{python} RooflineEstimate.h100_fp16_tflop_per_s_str`/`{python} RooflineEstimate.h100_bw_tb_per_s_str` $\approx$ `{python} RooflineEstimate.ridge_str`. A large general matrix multiply (GEMM) with $\SquareGemmDimension=$ `{python} RooflineEstimate.gemm_n_str` has intensity $\SquareGemmDimension/3 \approx$ `{python} RooflineEstimate.gemm_intensity_str`.
+Divide peak FLOP/s by memory bandwidth to get the roofline ridge point\index{Ridge point!appendix refresher}: `{python} RooflineEstimate.h100_fp16_tflop_per_s_str` $\div$ `{python} RooflineEstimate.h100_bw_tb_per_s_str` $\approx$ `{python} RooflineEstimate.ridge_str`. A large general matrix multiply (GEMM) with $\SquareGemmDimension=$ `{python} RooflineEstimate.gemm_n_str` has intensity $\SquareGemmDimension/3 \approx$ `{python} RooflineEstimate.gemm_intensity_str`.
 
 **Result**:
 Operations above `{python} RooflineEstimate.ridge_str` are compute bound; operations below it are bandwidth bound. The GEMM example is compute bound, while a single-token autoregressive decode at FP16, with intensity of about `{python} RooflineEstimate.decode_intensity_str`, is deeply bandwidth bound.
@@ -1727,6 +1796,8 @@ class ElectricityEstimate:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.7 < tdp_share < 0.9, f"TDP-only energy should be most, not all, of the reported GPT-3 energy; got {tdp_share}")
+    check(Models.Language.GPT3.training_hardware_label == 'V100', "Prose: GPT-3 reconstruction uses V100s")
+    check(gpt3_days >= 14, "Prose: multi-week cluster run")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v100_tdp_w_str = fmt_power(v100_tdp_q, unit=watt, precision=0, commas=False)
@@ -1743,7 +1814,7 @@ class ElectricityEstimate:
     tdp_share_pct_str = fmt_percent(tdp_share, precision=0, commas=False, style="prose")
 ```
 
-When a training job scales beyond one accelerator to a multi-week cluster run, thermal design power and duration turn hardware utilization into megawatt-hours and utility cost. Multiplying the V100 power envelope (@tbl-assumptions-v100), the reconstructed GPT-3 cluster duration (@tbl-assumptions-models), and the cloud electricity rate (@tbl-assumptions-economic) estimates the accelerator-only electricity bill; @sec-appdx-machine-foundations-dimensional-analysis-76b3 verifies that the units of such a product reduce to energy, and @sec-responsible-engineering-tco-calculation-methodology-7cb0 extends the accounting to total cost and carbon at deployment scale.
+When a training job scales beyond one accelerator to a multi-week cluster run, multiplying the V100 power envelope (@tbl-assumptions-v100) by the reconstructed GPT-3 accelerator count and run duration (@tbl-assumptions-models) estimates accelerator energy use in megawatt-hours at thermal design power. Applying the cloud electricity rate (@tbl-assumptions-economic) gives the accelerator-only electricity bill. @Sec-appdx-machine-foundations-dimensional-analysis-76b3 verifies that power times duration has units of energy, and @sec-responsible-engineering-tco-calculation-methodology-7cb0 extends the accounting to total cost and carbon at deployment scale.
 
 ::: {#nbk-appendix-assumptions-electricity-cost .callout-notebook title="Estimate accelerator electricity cost"}
 
@@ -1766,19 +1837,19 @@ Energy follows directly from power and time, while the dollar figure depends on 
 
 ## Assumption Provenance {#sec-appdx-assumption-provenance}
 
-Those three calculations mix an H100 vendor datasheet ceiling, a book convention for Adam training state, a published reconstruction of the GPT-3 training run, and an illustrative utility rate, and treating all four as interchangeable measurements would misstate what an estimate proves. Each quantitative input in this appendix therefore carries a provenance record that places it in an explicit evidence class alongside its primary references (@tbl-assumption-provenance-catalog). Vendor specifications and standards define published limits, peer-reviewed measurements provide empirical anchors, and explicitly marked editorial scenarios supply illustrative values where no durable universal constant exists. Every value is read from the book's hardware, model, systems, and infrastructure registries, which record the same provenance per entry. Checking the evidence class before trusting a number keeps vendor ceilings distinct from empirical anchors and scenario placeholders.
+Those three calculations mix an H100 vendor datasheet ceiling, a book convention for Adam training state, a published reconstruction of the GPT-3 training run, and an illustrative utility rate, and treating all four as interchangeable measurements would misstate what an estimate proves. Each quantitative input in this appendix therefore carries a provenance record that places it in an explicit evidence class alongside its primary references (@tbl-assumption-provenance-catalog). Vendor specifications and standards define published limits, peer-reviewed measurements provide empirical anchors, and explicitly marked editorial scenarios supply illustrative values where no durable universal constant exists. For inputs drawn from the book's hardware, model, systems, and infrastructure registries, each registry entry records the same provenance. Checking the evidence class before trusting a number keeps vendor ceilings distinct from empirical anchors and scenario placeholders.
 
-| **Appendix section**            | **Source type**                                                                                                                     | **Primary references**                                                                                                                                                                                                                                                 |
-|:--------------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Accelerator specifications**  | Vendor datasheet peaks and list-price ranges; editorial CPU/mobile anchors; release-year format support; advertised marketing peaks | [@nvidia2017gpu; @nvidia2018t4; @NVIDIA2020; @nvidia_tf32; @choquette2021; @choquette2023; @nvidia2024blackwell; @amd2023mi300x; @intel2023gaudi2; @intel2024gaudi3; @cerebras2024s1; @jouppi2017; @jouppi2023; @googleCloudTpuV6eDocs]; editorial for CPU/mobile rows |
-| **Model specifications**        | Published papers, model reports, benchmark references, and official docs; GPT-3 run reconstruction; GPT-4 size from public analysis | [@devlin2019; @radford2019language; @brown2020language; @patterson2021carbon; @dubey2024llama; @he2016; @sandler2018; @ultralytics2023yolov8Docs; @naumov2019deep; @banbury2021mlperf; @openai2023gpt4; @semianalysisGPT4]                                             |
-| **Training memory conventions** | Book convention (mixed-precision Adam layout)                                                                                       | [@kingma2014adam; @kalamkar2019; @micikevicius2017mixed; @nvidia_tensors_fp16_2017]                                                                                                                                                                                    |
-| **Energy constants**            | Published 45 nm arithmetic/DRAM estimates; add-versus-multiply scaling                                                              | [@horowitz2014; @dally2021] for arithmetic/DRAM; editorial for register/SRAM, MobileNetV2, and 5G rows                                                                                                                                                                 |
-| **Interconnect bandwidth**      | Vendor specs; InfiniBand standard; product and roadmap documentation; representative latency tiers                                  | [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @infiniband2000spec; @nvidia2026quantumX800; @ethernetAlliance2025roadmap]                                                                                                                                               |
-| **Economic assumptions**        | Illustrative cloud/utility rates                                                                                                    | [@patterson2021carbon] (methodology context)                                                                                                                                                                                                                           |
-| **Scale references**            | Illustrative workload rates; standard video conventions                                                                             | Editorial for workload rates; standard format definitions for video                                                                                                                                                                                                    |
-| **Unit conventions**            | Decimal SI; book notation                                                                                                           | Editorial                                                                                                                                                                                                                                                              |
-| **Worked estimates**            | Derived from the rows above                                                                                                         | As for the inputs they use                                                                                                                                                                                                                                             |
+| **Appendix section**            | **Source type**                                                                                                                     | **Primary references**                                                                                                                                                                                                                                                                                                                                         |
+|:--------------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Accelerator specifications**  | Vendor datasheet peaks and list-price ranges; editorial CPU/mobile anchors; release-year format support; advertised marketing peaks | [@nvidia2017gpu; @nvidia2020v100datasheet; @nvidia2018t4; @NVIDIA2020; @nvidia2021a10080gb; @nvidia_tf32; @choquette2021; @choquette2023; @nvidia2024blackwell; @amd2023mi300x; @intel2023gaudi2; @intel2024gaudi3; @cerebras2024s1; @jouppi2017; @jouppi2020; @jouppi2023; @googleCloudTpuV6eDocs; @dally2023; @nvidia2026hgx]; editorial for CPU/mobile rows |
+| **Model specifications**        | Published papers, model reports, benchmark references, and official docs; GPT-3 run reconstruction; GPT-4 size from public analysis | [@devlin2019; @radford2019language; @brown2020language; @patterson2021carbon; @dubey2024llama; @he2016; @sandler2018; @ultralytics2023yolov8Docs; @naumov2019deep; @banbury2021mlperf; @openai2023gpt4; @semianalysisGPT4]                                                                                                                                     |
+| **Training memory conventions** | Book convention (mixed-precision Adam layout)                                                                                       | [@kingma2014adam; @kalamkar2019; @micikevicius2017mixed; @nvidia_tensors_fp16_2017]                                                                                                                                                                                                                                                                            |
+| **Energy constants**            | Published `{python} EnergyConstants.horowitz_node_nm_str` nm arithmetic/DRAM estimates; add-versus-multiply scaling                 | [@horowitz2014; @dally2021] for arithmetic/DRAM; editorial for register/SRAM, MobileNetV2, and 5G rows                                                                                                                                                                                                                                                         |
+| **Interconnect bandwidth**      | Vendor specs; InfiniBand standard; product and roadmap documentation; representative latency tiers                                  | [@nvidia2017gpu; @NVIDIA2020; @choquette2023; @infiniband2000spec; @nvidia2026quantumX800; @ethernetAlliance2025roadmap]                                                                                                                                                                                                                                       |
+| **Economic assumptions**        | Illustrative cloud/utility rates                                                                                                    | [@patterson2021carbon] (methodology context)                                                                                                                                                                                                                                                                                                                   |
+| **Scale references**            | Illustrative workload rates; standard video conventions                                                                             | Editorial for workload rates; standard format definitions for video                                                                                                                                                                                                                                                                                            |
+| **Unit conventions**            | Decimal SI; book notation                                                                                                           | Editorial                                                                                                                                                                                                                                                                                                                                                      |
+| **Worked estimates**            | Derived from the rows above                                                                                                         | As for the inputs they use                                                                                                                                                                                                                                                                                                                                     |
 
 : **Assumption Provenance Catalog**: Quick map from appendix section to source class and bibliography. {#tbl-assumption-provenance-catalog tbl-colwidths="[26,28,46]"}
 

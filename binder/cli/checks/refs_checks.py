@@ -1437,6 +1437,91 @@ def run_mitpress_capitalized_refs(vc: Any, root: Path) -> ValidationRunResult:
     )
 
 
+def ref_sentence_position(line: str, lines: List[str], idx: int, col: int, ref_end: int) -> tuple[bool, bool]:
+    """Return (is_sentence_start, is_mid_sentence) for a reference.
+
+    Shared by xref-case (the @-prefix) and callout-ref-case (the noun before
+    a custom callout \\ref{}), so both follow one sentence-position rule.
+    `idx` is the 1-based line number; `col` is where the reference starts.
+    """
+    before = line[:col].rstrip()
+    is_sentence_start = False
+    is_mid_sentence = False
+
+    if not before:
+        # Line-start ref: classify by the preceding non-blank line.
+        # A blank line, a sentence-final prev line, a heading, or a div
+        # close => sentence start. Only call mid-sentence when the prev
+        # line genuinely ends inside a clause (lowercase word, digit,
+        # comma, semicolon) -- a symmetric-conservative test that
+        # mirrors the same-line rule and avoids treating metadata (a
+        # standalone \index{} line) as running prose.
+        prev = ""
+        prev_blank = False
+        for pi in range(idx - 2, -1, -1):
+            ps = lines[pi].strip()
+            if not ps:
+                prev_blank = True
+                break
+            prev = ps
+            break
+        # Strip trailing \index{...} tags -- they are metadata
+        # appended to the paragraph, not sentence content.
+        prev = re.sub(r'(\s*\\index\{[^}]*\})+\s*$', '', prev)
+        if prev_blank or not prev:
+            is_sentence_start = True
+        elif (prev[-1] in ".?!"
+                or prev.startswith("#")
+                or prev.endswith(":::")):
+            is_sentence_start = True
+        elif prev[-1].islower() or prev[-1].isdigit() or prev[-1] in ",;":
+            is_mid_sentence = True
+    else:
+        last = before[-1]
+        if re.search(r'[.?!]\s*$', before):
+            is_sentence_start = True
+        elif last in ",;":
+            is_mid_sentence = True
+        elif last == "(":
+            # Parenthetical: "(see @sec-x)" lowercases, but
+            # "Foo. (@Sec-x ...)" opens a sentence inside parens.
+            head = before[:-1].rstrip()
+            if head and head[-1] in ".?!":
+                is_sentence_start = True
+            else:
+                is_mid_sentence = True
+        elif last.islower() or last.isdigit():
+            # Preceded by a lowercase word or a number -> the ref
+            # sits inside a clause. (Uppercase/acronym before is
+            # left unflagged on purpose -- it may end a clause.)
+            is_mid_sentence = True
+        elif re.search(r':\s*$', before):
+            # A colon splits two ways (MIT Press house style):
+            #   * after a bold structural label ("**Setup**: @Fig- shows
+            #     ...") the colon introduces a complete sentence, so the
+            #     ref is a sentence start and takes a capital prefix
+            #     (emphasis.md bold lead-in rule).
+            #   * in plain running prose ("...as follows: @sec-3 derives
+            #     ...") the colon introduces a single clause, so the ref
+            #     is mid-sentence and takes a lowercase prefix.
+            # Drop any \index{} tag before testing the label shape. A task
+            # checkbox ("- [ ] **Label**:") is still a bold lead-in
+            # (added 2026-12-21; it was read as plain prose).
+            head = re.sub(r'\\index\{[^}]*\}', '', before[:-1]).strip()
+            is_label_leadin = bool(
+                re.fullmatch(r'(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?\*\*[^*]+\*\*', head)
+            )
+            after_ref = line[ref_end:].strip()
+            if after_ref and after_ref[0] not in ".,;:)]":
+                if is_label_leadin:
+                    is_sentence_start = True
+                else:
+                    is_mid_sentence = True
+        # otherwise (em-dash, other punctuation): neutral, no flag
+
+    return is_sentence_start, is_mid_sentence
+
+
 def run_xref_sentence_start_case(vc: Any, root: Path) -> ValidationRunResult:
     """Flag crossref prefix casing that fights sentence position."""
     start = time.time()
@@ -1446,59 +1531,6 @@ def run_xref_sentence_start_case(vc: Any, root: Path) -> ValidationRunResult:
     alg_bracket_re = re.compile(r"\[(Algorithm|algorithm)\s+(@[Aa]lgo?-[\w-]+)\]")
     bare_alg_re = re.compile(r"(?<!\[)\b(Algorithm|algorithm)\s+@[Aa]lgo?-[\w-]+")
     footnote_def = re.compile(r"^\s*\[\^fn-")
-
-    def classify_position(line: str, lines: List[str], idx: int, col: int, ref_end: int) -> tuple[bool, bool]:
-        """Return (is_sentence_start, is_mid_sentence) for a reference."""
-        before = line[:col].rstrip()
-        is_sentence_start = False
-        is_mid_sentence = False
-
-        if not before:
-            prev = ""
-            prev_blank = False
-            for pi in range(idx - 2, -1, -1):
-                ps = lines[pi].strip()
-                if not ps:
-                    prev_blank = True
-                    break
-                prev = ps
-                break
-            prev = re.sub(r'(\s*\\index\{[^}]*\})+\s*$', '', prev)
-            if prev_blank or not prev:
-                is_sentence_start = True
-            elif (prev[-1] in ".?!"
-                    or prev.startswith("#")
-                    or prev.endswith(":::")):
-                is_sentence_start = True
-            elif prev[-1].islower() or prev[-1].isdigit() or prev[-1] in ",;":
-                is_mid_sentence = True
-        else:
-            last = before[-1]
-            if re.search(r'[.?!]\s*$', before):
-                is_sentence_start = True
-            elif last in ",;":
-                is_mid_sentence = True
-            elif last == "(":
-                head = before[:-1].rstrip()
-                if head and head[-1] in ".?!":
-                    is_sentence_start = True
-                else:
-                    is_mid_sentence = True
-            elif last.islower() or last.isdigit():
-                is_mid_sentence = True
-            elif re.search(r':\s*$', before):
-                head = re.sub(r'\\index\{[^}]*\}', '', before[:-1]).strip()
-                is_label_leadin = bool(
-                    re.fullmatch(r'(?:[-*+]\s+|\d+[.)]\s+)?\*\*[^*]+\*\*', head)
-                )
-                after_ref = line[ref_end:].strip()
-                if after_ref and after_ref[0] not in ".,;:)]":
-                    if is_label_leadin:
-                        is_sentence_start = True
-                    else:
-                        is_mid_sentence = True
-
-        return is_sentence_start, is_mid_sentence
 
     for file in files:
         lines = vc._read_text(file).splitlines()
@@ -1524,7 +1556,7 @@ def run_xref_sentence_start_case(vc: Any, root: Path) -> ValidationRunResult:
                 ref_type = m.group(1)
                 is_capitalized = ref_type[0].isupper()
                 type_lower = ref_type.lower()
-                is_sentence_start, is_mid_sentence = classify_position(
+                is_sentence_start, is_mid_sentence = ref_sentence_position(
                     line, lines, idx, m.start(), m.end()
                 )
 
@@ -1562,7 +1594,7 @@ def run_xref_sentence_start_case(vc: Any, root: Path) -> ValidationRunResult:
 
             for m in alg_bracket_re.finditer(line):
                 direct_ref = m.group(2)
-                is_sentence_start, _ = classify_position(
+                is_sentence_start, _ = ref_sentence_position(
                     line, lines, idx, m.start(), m.end()
                 )
                 stem = direct_ref[2:]
@@ -1923,12 +1955,27 @@ def run_redundant_xref_prefix(vc: Any, root: Path) -> ValidationRunResult:
     )
 
 
+# The prose noun accepted before each custom callout prefix's \ref{}. Shared by
+# callout-ref-noun (a noun is present) and callout-ref-case (how it is cased).
+# "notebook" stays matchable so callout-ref-case can name it as retired.
+CALLOUT_REF_NOUNS = {
+    "nbk": r"notebooks?|napkin[ -]math",
+    "pri": r"principles?",
+    "dfn": r"definitions?|invariants?",
+    "exmp": r"examples?",
+    "lhs": r"lighthouses?",
+    "psp": r"(?:systems )?perspectives?",
+    "thrm": r"theorems?",
+    "chk": r"checkpoints?",
+    "cs": r"case stud(?:y|ies)",
+    "ws": r"war stor(?:y|ies)",
+}
+
+
 def run_callout_ref_noun(vc: Any, root: Path) -> ValidationRunResult:
     """A \\ref{} to a custom numbered callout must follow its noun (added 2026-10-01)."""
     t0 = time.time()
-    nouns = {"nbk": r"notebooks?|napkin[ -]math", "pri": r"principles?", "dfn": r"definitions?|invariants?",
-             "exmp": r"examples?", "lhs": r"lighthouses?", "psp": r"perspectives?", "thrm": r"theorems?",
-             "chk": r"checkpoints?", "cs": r"case stud(?:y|ies)", "ws": r"war stor(?:y|ies)"}
+    nouns = CALLOUT_REF_NOUNS
     files = vc._qmd_files(root)
     issues: List[ValidationIssue] = []
     pat = re.compile(r"\\ref\{(" + "|".join(nouns) + r")-[^}]+\}")
@@ -1960,6 +2007,75 @@ def run_callout_ref_noun(vc: Any, root: Path) -> ValidationRunResult:
         files_checked=len(files), issues=issues,
         elapsed_ms=int((time.time() - t0) * 1000),
     )
+
+
+def run_callout_ref_case(vc: Any, root: Path) -> ValidationRunResult:
+    """The noun before a custom callout \\ref{} follows sentence position (added 2026-12-21).
+
+    \\ref{} prints only the number, so the noun before it prints exactly as
+    typed. Good: "in napkin math \\ref{nbk-x}", "(war story \\ref{ws-x})", and
+    "Napkin math \\ref{nbk-x} shows" at a sentence start or after a bold label.
+    Bad: Title Case ("War Story"), a capital mid-sentence, a lowercase sentence
+    start, and the retired noun "notebook". Headings belong to headers:case.
+    """
+    t0 = time.time()
+    files = vc._qmd_files(root)
+    issues: List[ValidationIssue] = []
+    nouns = CALLOUT_REF_NOUNS
+    noun_alt = "|".join(f"(?:{n})" for n in nouns.values())
+    pat = re.compile(
+        r"(?i)(?<![\w-])(?P<noun>" + noun_alt + r")[\s~]*\\ref\{(?P<pfx>"
+        + "|".join(nouns) + r")-[^}]+\}")
+    footnote_lead = re.compile(r"^\s*\[\^fn-[^\]]+\]:\s*$")
+
+    for file in files:
+        lines = vc._read_text(file).splitlines()
+        in_code = False
+        for idx, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code or stripped.startswith(("#|", ":::", "<!--", "#")):
+                continue
+            for m in pat.finditer(line):
+                noun = m.group("noun")
+                if not re.fullmatch(f"(?i)(?:{nouns[m.group('pfx').lower()]})", noun):
+                    continue  # a noun for a different callout type
+                if footnote_lead.match(line[:m.start()]):
+                    position = (True, False)
+                else:
+                    position = ref_sentence_position(line, lines, idx, m.start(), m.end())
+                problem = _callout_noun_problem(noun, *position)
+                if problem:
+                    code, message = problem
+                    issues.append(ValidationIssue(
+                        file=vc._relative_file(file), line=idx, code=code,
+                        severity="error", message=message, context=stripped[:120]))
+    return ValidationRunResult(
+        name="callout-ref-case",
+        description="Custom callout reference nouns follow sentence position",
+        files_checked=len(files), issues=issues,
+        elapsed_ms=int((time.time() - t0) * 1000),
+    )
+
+
+def _callout_noun_problem(noun: str, starts_sentence: bool, mid_sentence: bool) -> Optional[Tuple[str, str]]:
+    """Return (error code, message) when ``noun`` is retired or miscased, else None."""
+    if noun.lower().startswith("notebook"):
+        return ("callout_ref_retired_noun",
+                f'"{noun} \\ref{{nbk-...}}" uses the retired noun; write "napkin math"')
+    words = re.split(r"[ -]", noun)
+    if any(w[:1].isupper() for w in words[1:]):
+        return ("callout_ref_title_case",
+                f'"{noun}" is Title Case; write "{noun[0]}{" ".join(words).lower()[1:]}"')
+    if noun[0].isupper() and mid_sentence:
+        return ("callout_ref_mid_sentence_capital",
+                f'"{noun}" is mid-sentence; lowercase it ("{noun.lower()}")')
+    if noun[0].islower() and starts_sentence:
+        return ("callout_ref_sentence_start_lowercase",
+                f'"{noun}" starts a sentence; capitalize the first letter only ("{noun[0].upper()}{noun[1:]}")')
+    return None
 
 
 def run_margin_pointers(vc: Any, root: Path) -> ValidationRunResult:

@@ -311,7 +311,9 @@ class ValidateCommand:
             Scope("xref-case", "_run_xref_sentence_start_case",
                   note="@-prefix casing must match sentence position: @Fig- at a sentence start, @fig- mid-sentence (both directions; sec/fig/tbl/eq/lst/alg)"),
             Scope("callout-ref-noun", "_run_callout_ref_noun",
-                  note="\\ref{} to a custom callout prints a bare number; a noun (notebook, principle, lighthouse, ...) must precede it"),
+                  note="\\ref{} to a custom callout prints a bare number; a noun (napkin math, principle, lighthouse, ...) must precede it"),
+            Scope("callout-ref-case", "_run_callout_ref_case",
+                  note='noun before a custom callout \\ref{} follows sentence position: "napkin math \\ref{}" mid-sentence, "Napkin math \\ref{}" at a start; never Title Case or retired "notebook"'),
             Scope("margin-pointers", "_run_margin_pointers",
                   note="margin pointers cite exactly one same-volume @sec- label; arrow matches direction (↩ earlier chapter, ↪ later chapter or appendix) and wording; one pointer per target per chapter"),
             Scope("callout-ref-form", "_run_callout_ref_form",
@@ -807,6 +809,10 @@ class ValidateCommand:
                   note="appendix LEGO cells exec against live registry"),
             Scope("anchors", "_run_registry_anchors",
                   note="paper anchor validation"),
+            Scope("drift-table", "_run_registry_drift_table",
+                  note="drift tool CANONICAL rows match the live registry (2026-12-17)"),
+            Scope("pins", "_run_registry_pins",
+                  note="hand-typed numbers in quizzes/alt text/tex still match their source (2026-12-17)"),
         ],
         "sources": [
             Scope("citations", "_run_sources"),
@@ -5850,6 +5856,18 @@ class ValidateCommand:
         return self._run_registry_repo_check(
             "verify_paper_anchors", "registry-anchors", "Paper anchor validation")
 
+    def _run_registry_pins(self, root: Path) -> ValidationRunResult:
+        """registry --scope pins: pinned static-text numbers still match MLSysIM or their chapter."""
+        return self._run_registry_repo_check(
+            "check_registry_pins", "registry-pins",
+            "Pinned hand-typed numbers vs their source")
+
+    def _run_registry_drift_table(self, root: Path) -> ValidationRunResult:
+        """registry --scope drift-table: CANONICAL drift rows agree with the live registry."""
+        return self._run_registry_repo_check(
+            "verify_drift_table", "registry-drift-table",
+            "Drift-tool canonical table vs live registry")
+
     # ------------------------------------------------------------------
     # Content tree: require the canonical two-volume frontmatter shape.
     # ------------------------------------------------------------------
@@ -7100,6 +7118,10 @@ class ValidateCommand:
     def _run_callout_ref_noun(self, root: Path) -> ValidationRunResult:
         """A \\ref{} to a custom numbered callout must follow its noun."""
         return _import_check_module("refs_checks").run_callout_ref_noun(self, root)
+
+    def _run_callout_ref_case(self, root: Path) -> ValidationRunResult:
+        """The noun before a custom callout \\ref{} follows sentence position."""
+        return _import_check_module("refs_checks").run_callout_ref_case(self, root)
 
     def _run_margin_pointers(self, root: Path) -> ValidationRunResult:
         """Margin navigation pointers follow the house form."""

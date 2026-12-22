@@ -14,14 +14,14 @@ Every fleet is built from single machines, and this book assumes that the reader
 
 This appendix is a reference for single-node performance and for the single-machine quantities that fleet-scale arguments take as given. Start from the symptom or the missing quantity:
 
-- **When a single accelerator is slow**: Use the iron law mapping (@sec-appdx-dam-taxonomy-iron-law-mapping) and the bottleneck diagnostic (@sec-appdx-dam-taxonomy-bottleneck-diagnostic) to decide which term binds.
+- **When a single accelerator is slow**: Use the iron law mapping (@sec-appdx-dam-taxonomy-iron-law-mapping) and the bottleneck diagnostic (@sec-appdx-dam-taxonomy-bottleneck-diagnostic) to decide which iron-law term dominates.
 - **When deciding whether a kernel is memory bound or compute bound**: Use the roofline bound (@sec-appdx-dam-taxonomy-roofline).
 - **When a byte must cross a memory boundary**: Use the memory hierarchy (@sec-appdx-dam-taxonomy-memory-hierarchy) to see which tier sets its cost.
 - **When a trace shows many short kernels, launch gaps, or attention intermediates written to device memory**: Use the kernel-level levers (@sec-appdx-dam-taxonomy-kernel-levers).
 - **When sizing model state**: Use the training memory accounting (@sec-appdx-dam-taxonomy-training-memory) for bytes per parameter.
 - **When estimating training compute or decode cost**: Use transformer arithmetic (@sec-appdx-dam-taxonomy-transformer-arithmetic).
 - **When data loading or gradient transfer should hide behind compute**: Use the overlap techniques (@sec-appdx-dam-taxonomy-dam-coordination-sum-max).
-- **When a profile must confirm which term binds**: Use the tooling map (@sec-appdx-dam-taxonomy-tooling-map).
+- **When a profile must confirm which iron-law term dominates**: Use the tooling map (@sec-appdx-dam-taxonomy-tooling-map).
 - **When grading single-machine efficiency against its limit**: Use the D·A·M scorecard (@sec-appdx-dam-taxonomy-dam-scorecard).
 
 When training is slow on a single GPU, check utilization, data wait time, and model FLOPs utilization (MFU), then map each to its Data, Algorithm, or Machine axis. When serving misses a latency target, identify whether the regime is latency-bound (overhead), memory-bound (weight/KV movement), or compute-bound. When cost is exploding, use the D·A·M rubric to ensure that effort targets the dominant term, not a nonbottleneck.
@@ -49,7 +49,19 @@ When training is slow on a single GPU, check utilization, data wait time, and mo
 from mlsysim import *
 from mlsysim.core.units import *
 
-from mlsysim.fmt import check, fmt, fmt_arithmetic_intensity, fmt_bandwidth, fmt_flop_rate, fmt_frac, fmt_percent, fmt_qty_int
+from mlsysim.fmt import (
+    check,
+    fmt,
+    fmt_arithmetic_intensity,
+    fmt_bandwidth,
+    fmt_flop_rate,
+    fmt_frac,
+    fmt_int,
+    fmt_math,
+    fmt_percent,
+    fmt_qty_int,
+    fmt_word,
+)
 
 class DAMTaxonomy:
     """
@@ -65,16 +77,19 @@ class DAMTaxonomy:
 
     # Iron-law and roofline example: batch-1 decode
     ex2_params = m.parameters
+    train_factor = Literature.Chinchilla.ComputeConstant
+    decode_factor = Literature.Chinchilla.DecodeConstant
     ex2_latency = 0.050 * second  # scenario assumption
     h100_fp16_peak = h.compute.peak_flops
     h100_hbm_bandwidth = h.memory.bandwidth
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     # Step 1: Iron-law utilization at an assumed batch-1 latency
+    ex2_params_b = ex2_params.to(param).magnitude / 1e9
     ex2_flops_per_pass = calc_transformer_decode_flops(ex2_params)
     ex2_achieved_rate = (ex2_flops_per_pass / ex2_latency).to(TFLOP / second)
     ex2_util = (ex2_achieved_rate / h100_fp16_peak).to("").magnitude * 100
-    ex2_model_size = ex2_params.to(param).magnitude * 2 * byte
+    ex2_model_size = ex2_params.to(param).magnitude * BYTES_FP16
     h100_ridge_q = h100_fp16_peak / h100_hbm_bandwidth
     h100_ridge_flop_per_byte = h100_ridge_q.to(flop / byte).magnitude
 
@@ -89,6 +104,13 @@ class DAMTaxonomy:
     check(ex2_util < 10, f"Batch-1 utilization ({ex2_util:.1f}%) unexpectedly high.")
     check(290 < h100_ridge_flop_per_byte < 300, f"H100 ridge point changed: {h100_ridge_flop_per_byte:.1f}")
     check(roof_decode_ratio < 0.01, f"Batch-1 decode roofline fraction ({roof_decode_ratio:.4f}) unexpectedly high.")
+    check(train_factor == 6, "Prose: Training takes six FLOPs per parameter per token")
+    check(decode_factor == 2, "Prose: Decode takes two FLOPs per parameter per token")
+    check(ex2_params_b == 7, "Prose: Seven billion parameters in the decode example")
+    check(ex2_flops_per_pass.to(flop).magnitude == 2 * ex2_params.to(param).magnitude, "Prose: One multiply and one addition per decoded weight")
+    check(BYTES_FP16 == 2 * byte, "Prose: Each FP16 weight occupies two bytes")
+    check(abs(ex2_model_size.to(byte).magnitude - 14_000_000_000) < 1, "Prose: One FP16 read per weight requires 14 decimal GB")
+    check(h100_fp16_peak == h.compute.precision_flops["fp16_dense"], "Prose: Peak must use dense FP16 throughput")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     h100_ridge_str = fmt_arithmetic_intensity(h100_ridge_q, precision=1, commas=False)
@@ -97,37 +119,43 @@ class DAMTaxonomy:
     roof_decode_intensity_str = fmt_arithmetic_intensity(roof_decode_intensity_q, precision=0)
     roof_decode_attainable_str = fmt_flop_rate(roof_decode_attainable_q, unit=TFLOP / second, precision=2)
     roof_decode_pct_str = fmt_percent(roof_decode_ratio, precision=1, style="prose")
+    ex2_params_b_str = fmt_int(ex2_params_b)
+    decode_factor_word_str = fmt_word(decode_factor)
+    train_total_math = fmt_math(rf"{fmt_int(train_factor)}\Parameters\DatasetSize")
+    decode_token_math = fmt_math(rf"{fmt_int(decode_factor)}\Parameters")
 ```
 
 The Data · Algorithm · Machine (D·A·M) taxonomy is the diagnostic framework for single-node ML systems engineering: it formalizes how information flow, mathematical logic, and physical execution interact across three diagnostic axes,[^fn-mece-v2-exclusive] while recognizing that real systems can involve mixed causes or interactions between axes.
 
-[^fn-mece-v2-exclusive]: **MECE (mutually exclusive, collectively exhaustive)**: A classification principle from management consulting (popularized by McKinsey) requiring that categories do not overlap and together cover every possibility. Applied to systems engineering, it is useful as an idealized decomposition, but D·A·M bottlenecks often overlap in practice. A kernel can be simultaneously memory-bound, synchronization-heavy, and poorly matched to available hardware.
+[^fn-mece-v2-exclusive]: **Overlapping diagnostic axes**: The D·A·M taxonomy is not strictly mutually exclusive and collectively exhaustive (MECE), because bottlenecks often overlap across axes in practice. A single kernel can be simultaneously memory-bound, synchronization-heavy, and poorly matched to available hardware.
 
 ## Diagnostic Summary {#sec-appdx-dam-taxonomy-diagnostic-summary}
 
-When performance stalls or behavior degrades on a single node, the first diagnostic question is whether the flow of work is blocked by memory movement, arithmetic volume, or hardware throughput. The D·A·M taxonomy maps these three failure modes directly to the iron law of ML systems, the single-machine equation that @sec-vol2-introduction-fleet-law restates before extending it to the Fleet Law. Each axis plays a distinct role, binds on a distinct physical quantity (bandwidth, operations, or peak throughput), and answers to its own high-leverage optimization (@tbl-v2-dam-components-ref).
+When performance stalls or behavior degrades on a single node, the first diagnostic question is whether the flow of work is blocked by memory movement, arithmetic volume, or hardware throughput. The D·A·M taxonomy maps these three failure modes directly to the iron law of ML systems, the single-machine equation that @sec-vol2-introduction-fleet-law restates before extending it to the Fleet Law. Each axis plays a distinct role, limits execution through a distinct physical quantity (samples per task, operations, or peak throughput), and answers to its own high-leverage optimization (@tbl-v2-dam-components-ref).
 
 | **Axis**          |          **Role**          |  **Physical constraint**   | **High-leverage optimization** |
 |:------------------|:--------------------------:|:--------------------------:|:------------------------------:|
-| **Data (D)**      | **Information** (The Fuel) |  Bandwidth ($\Bandwidth$)  |   I/O Pipeline Optimization    |
+| **Data (D)**      | **Information** (The Fuel) |      Samples per task      |   I/O Pipeline Optimization    |
 | **Algorithm (A)** | **Logic** (The Blueprint)  | Operations ($\Operations$) |       Model Compression        |
 | **Machine (M)**   |  **Physics** (The Engine)  |  Throughput ($\PeakRate$)  |     Hardware Acceleration      |
 
-: **D·A·M Axis Reference**: Each axis maps to a distinct physical constraint and a high-impact optimization strategy. Start diagnosis here: identify which constraint is binding, then follow the optimization lever. {#tbl-v2-dam-components-ref}
+: **D·A·M Axis Reference**: Each axis maps to a distinct physical constraint and a high-impact optimization strategy. Start diagnosis here: identify which constraint is limiting, then follow the optimization lever. {#tbl-v2-dam-components-ref}
 
-The three axes seldom bind in isolation. Pruning weights to cut operations can fragment memory access, and a denser storage format that saves bytes can saturate the host CPUs that must decode it before the accelerator sees any data. Because an intervention on one axis shifts pressure onto the other two, diagnosis has to account for the regions where axes overlap. @Fig-appdx-dam-taxonomy draws the three axes as overlapping sets. Each circle carries the factor its axis contributes to @eq-appdx-dam-iron-law-product, and each pairwise overlap names the question its two axes must answer together. Data and Algorithm decide what the model learns from, Data and Machine decide how information moves, and Algorithm and Machine decide how computation executes efficiently. A bottleneck that sits in an overlap needs a fix that respects both of its axes, and the center, where all three meet, is the domain of ML systems engineering.
+The three axes seldom limit execution in isolation. Pruning weights to cut operations can fragment memory access, and a denser storage format that saves bytes can saturate the host CPUs that must decode it before the accelerator sees any data. Because an intervention on one axis shifts pressure onto the other two, diagnosis has to account for the regions where axes overlap. @Fig-appdx-dam-taxonomy draws the three axes as overlapping sets. Each circle carries the factor its axis contributes to execution time (formalized next in @eq-appdx-dam-iron-law-product), and each pairwise overlap names the question its two axes must answer together. Data and Algorithm decide what the model learns from, Data and Machine decide how information moves, and Algorithm and Machine decide how computation executes efficiently. A bottleneck that sits in an overlap needs a fix that respects both of its axes, and the center, where all three meet, is the domain of ML systems engineering.
 
-::: {#fig-appdx-dam-taxonomy fig-env="figure" fig-pos="htb" fig-cap="**The D·A·M Intersection Landscape**: Each circle is one diagnostic axis (Data, information; Algorithm, logic; Machine, physics), labeled with the factor it contributes to execution time in @eq-appdx-dam-iron-law-product. Each pairwise overlap names the question its two axes must answer jointly (what to learn from, how to move information, and how to execute efficiently). At the center, where all three meet, is ML systems engineering." fig-alt="Three overlapping circles labeled Data D (information, Samples per Task), Algorithm A (logic, FLOPs per Sample), and Machine M (physics, Seconds per FLOP). The Data and Algorithm overlap reads What to learn from, the Data and Machine overlap reads How to move information, and the Algorithm and Machine overlap reads How to execute efficiently. A box at the center where all three circles meet reads ML systems engineering."}
+::: {#fig-appdx-dam-taxonomy fig-env="figure" fig-pos="htb" fig-cap="**The D·A·M Intersection Landscape**: Each circle is one diagnostic axis (Data, information; Algorithm, logic; Machine, physics), labeled with the factor it contributes to execution time, introduced next in @eq-appdx-dam-iron-law-product. Each pairwise overlap names the question its two axes must answer jointly (what to learn from, how to move information, and how to execute efficiently). At the center, where all three meet, is ML systems engineering." fig-alt="Three overlapping circles labeled Data D (information, Samples per Task), Algorithm A (logic, FLOPs per Sample), and Machine M (physics, Seconds per FLOP). The Data and Algorithm overlap reads What to learn from, the Data and Machine overlap reads How to move information, and the Algorithm and Machine overlap reads How to execute efficiently. A box at the center where all three circles meet reads ML systems engineering."}
 ![](images/svg/dam-taxonomy.svg){width="90%"}
 :::
 
+The overlap view explains why optimizing one axis can shift pressure onto another, yet qualitative labels alone cannot determine which resource dominates a slow step. Separating those overlapping regimes quantitatively requires turning the three axes into an explicit time equation.
+
 ## Iron Law Mapping {#sec-appdx-dam-taxonomy-iron-law-mapping}
 
-When a training step or serving request runs slower than expected on a single GPU, the first question is whether the time went to moving bytes, executing arithmetic, or waiting on dispatch overhead. The iron law answers that question in two steps. The first step factors execution time along the three D·A·M axes. A task processes some number of samples (examples in vision or tabular workloads, tokens in language models), each sample costs some number of operations, and the machine takes some time to complete each operation. By dimensional cancellation, total execution time $\Time$ (seconds) is the product of these three factors\index{Iron law of ML systems!D·A·M factoring} (@eq-appdx-dam-iron-law-product):
+For any single-GPU training step or serving request, the iron law decomposes runtime in two steps. The first step factors execution time along the three D·A·M axes. A task processes some number of samples (examples in vision or tabular workloads, tokens in language models), each sample costs some number of operations, and the machine takes some time to complete each operation. By dimensional cancellation, total execution time $\Time$ (seconds) is the product of these three factors\index{Iron law of ML systems!D·A·M factoring} (@eq-appdx-dam-iron-law-product):
 
 $$ \Time = \underbrace{\left(\frac{\text{Samples}}{\text{Task}}\right)}_{\text{Data (D)}} \times \underbrace{\left(\frac{\text{FLOPs}}{\text{Sample}}\right)}_{\text{Algorithm (A)}} \times \underbrace{\left(\frac{\text{Seconds}}{\text{FLOP}}\right)}_{\text{Machine (M)}} $$ {#eq-appdx-dam-iron-law-product}
 
-The first two factors fix the total arithmetic work $\Operations$. Training a model with $\Parameters$ parameters on $\DatasetSize$ tokens costs roughly $6\Parameters\DatasetSize$ operations across the forward and backward passes (@eq-appdx-dam-training-flops), and inference costs roughly $2\Parameters$ operations per token in the forward pass. The third factor is the realized time per operation, and no real machine achieves its datasheet value of $1/\PeakRate$.
+The first two factors fix the total arithmetic work $\Operations$. Training a model with $\Parameters$ parameters on $\DatasetSize$ tokens costs roughly `{python} DAMTaxonomy.train_total_math` operations across the forward and backward passes (@eq-appdx-dam-training-flops), and inference costs roughly `{python} DAMTaxonomy.decode_token_math` operations per token in the forward pass. The third factor is the realized time per operation, and no real machine achieves its datasheet value of $1/\PeakRate$.
 
 The second step explains the gap. Executing an operation requires moving its operands through memory and interconnect, driving the arithmetic units at some realized utilization, and paying fixed control costs. Assuming these three costs occur in sequence, the iron law unpacks execution time into their sum (@eq-appdx-dam-iron-law-sum):
 
@@ -145,12 +173,12 @@ $$ \SequentialExecutionTime= \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}
 
 The systems engineer's job is to make these components run in parallel, not in series. Prefetching, separate CUDA streams, asynchronous gradient synchronization, and double buffering each let one axis proceed while another is in flight (@tbl-v2-dam-overlap).
 
-| **Technique**           |  **D·A·M axes overlapped**   | **Implementation**                                                                              |
-|:------------------------|:----------------------------:|:------------------------------------------------------------------------------------------------|
-| **Prefetching**         |         D overlaps M         | DataLoader with `prefetch_factor`, `pin_memory=True`                                            |
-| **CUDA Streams**        |         D overlaps M         | Separate streams for H2D transfer and compute                                                   |
-| **Async Gradient Sync** | M (communication) overlaps A | Overlap gradient AllReduce with remaining backward computation as gradient buckets become ready |
-| **Double Buffering**    |         D overlaps M         | Fill buffer $\BufferIndex+1$ while computing on buffer $\BufferIndex$                           |
+| **Technique**           |          **D·A·M axes overlapped**           | **Implementation**                                                                              |
+|:------------------------|:--------------------------------------------:|:------------------------------------------------------------------------------------------------|
+| **Prefetching**         |                 D overlaps M                 | DataLoader with `prefetch_factor`, `pin_memory=True`                                            |
+| **CUDA Streams**        |                 D overlaps M                 | Separate streams for host-to-device (H2D) transfer and compute                                  |
+| **Async Gradient Sync** | D/M (gradient transfer) overlaps M (compute) | Overlap gradient AllReduce with remaining backward computation as gradient buckets become ready |
+| **Double Buffering**    |                 D overlaps M                 | Fill buffer $\BufferIndex+1$ while computing on buffer $\BufferIndex$                           |
 
 : **D·A·M Overlap Techniques**: Each technique allows one D·A·M axis to execute while another is in flight, converting the iron law's additive terms into overlapped terms. {#tbl-v2-dam-overlap}
 
@@ -160,13 +188,6 @@ This overlap view still leaves one practical question: whether a workload is wai
 
 [^fn-intensity-v2-ratio]: **Arithmetic intensity**\index{Arithmetic intensity!appendix refresher}: The ratio of floating-point operations to bytes transferred (FLOP/byte). It determines whether a workload is memory-bound or compute-bound by comparison against the hardware's *ridge point* ($\PeakRate/\Bandwidth$).
 
-The following symptoms are screening signals, not diagnoses. A workload whose arithmetic intensity sits left of $\PeakRate/\Bandwidth$ cannot keep the accelerator fed with enough useful work per byte. Raw utilization must still be read alongside memory-bandwidth utilization, data-loader wait, kernel occupancy, and trace gaps.
-
-*   **Low GPU utilization** ($<$ 80 percent): Screen for data, CPU, or launch starvation. Confirm with data-loader wait, host CPU saturation, memory-bandwidth counters, and timeline gaps.
-*   **High GPU utilization** ($>$ 95 percent): Treat this as machine bound only if compute units are busy and memory bandwidth is not saturated. If memory bandwidth is saturated, the bottleneck is still on the Data/Machine boundary.
-*   **If batch size is 1**: Treat this as a warning that latency or launch overhead may matter. For large language model (LLM) decode, batch-1 execution is often memory-bandwidth bound unless traces show dispatch gaps.
-*   **If arithmetic intensity is below the ridge point** (about `{python} DAMTaxonomy.h100_ridge_str` on H100): The workload is likely memory bound (Data/Machine boundary).
-
 ### The roofline bound {#sec-appdx-dam-taxonomy-roofline}
 
 Arithmetic intensity is a property of the workload and its implementation, not of the hardware. A large matrix multiply reuses each weight it loads across many multiply-accumulates and so has high intensity. An element-wise operation, or the generation of a single token, uses each loaded value only once or twice. The ridge point belongs to a simple upper bound on single-device throughput, the Roofline Model\index{Roofline model!single-machine recap} [@williams2009]. A kernel with arithmetic intensity $\ArithmeticIntensity$, running on a device with peak compute rate $\PeakRate$ and memory bandwidth $\Bandwidth$, can attain at most
@@ -175,19 +196,28 @@ $$ \AttainableComputeRate(\ArithmeticIntensity) = \min\!\left(\PeakRate,\; \Arit
 
 On log-log axes, the bound is a bandwidth roof of slope one ($\ArithmeticIntensity\times \Bandwidth$) that meets a flat compute roof ($\PeakRate$) at the ridge point $\RooflineRidgePoint = \PeakRate/\Bandwidth$. Left of the ridge, a kernel is memory bound, and only more bandwidth or fewer bytes per operation raises its ceiling. Right of the ridge, it is compute bound, and only a faster or better-used datapath helps. In D·A·M terms, the compute roof belongs to the Machine axis, and the bandwidth roof marks the Data/Machine boundary, where the bytes that Data and Algorithm move meet the bandwidth that Machine supplies. The Algorithm axis decides where on the intensity axis the kernel sits. The roofline is a ceiling, not a prediction. A kernel far below both roofs is limited by something the model omits, such as launch overhead, synchronization, or low occupancy. @Fig-roofline-landscape draws both roofs for an H100 and places decode, prefill, and training workloads against them.
 
-For an H100, the book's hardware constants give a dense FP16 peak of `{python} DAMTaxonomy.h100_peak_tflops_str` and a high-bandwidth memory (HBM) bandwidth of `{python} DAMTaxonomy.h100_hbm_tbs_str`, which places the ridge at about `{python} DAMTaxonomy.h100_ridge_str`. Batch-1 decode of a 7-billion-parameter language model stored in 16-bit precision performs about two operations per parameter for each generated token (one multiply and one add). It must read every two-byte weight once, so its intensity is about `{python} DAMTaxonomy.roof_decode_intensity_str`. @Eq-appdx-dam-roofline then caps attainable throughput at `{python} DAMTaxonomy.roof_decode_attainable_str`, roughly `{python} DAMTaxonomy.roof_decode_pct_str` of peak, however well the kernels are written. Serving $\BatchSize$ sequences in one decode step reuses each loaded weight $\BatchSize$ times and raises the intensity to roughly $\BatchSize$ FLOP/byte, until key-value cache traffic, which grows with batch size and context length, begins to dominate the bytes moved. That arithmetic is why batching is the first lever of every serving system. @Sec-appdx-fleet-foundations-comm-compute-ratio carries the same reasoning to the network, where interconnect bandwidth takes the place of HBM bandwidth.
+For an H100, the book's hardware constants give a dense FP16 peak of `{python} DAMTaxonomy.h100_peak_tflops_str` and a high-bandwidth memory (HBM) bandwidth of `{python} DAMTaxonomy.h100_hbm_tbs_str`, which places the ridge at about `{python} DAMTaxonomy.h100_ridge_str`. Batch-1 decode of a `{python} DAMTaxonomy.ex2_params_b_str`-billion-parameter language model stored in 16-bit precision performs about `{python} DAMTaxonomy.decode_factor_word_str` operations per parameter for each generated token (one multiply and one add). It must read every two-byte weight once, so its intensity is about `{python} DAMTaxonomy.roof_decode_intensity_str`. @Eq-appdx-dam-roofline then caps attainable throughput at `{python} DAMTaxonomy.roof_decode_attainable_str`, roughly `{python} DAMTaxonomy.roof_decode_pct_str` of peak, however well the kernels are written. Serving $\BatchSize$ sequences in one decode step reuses each loaded weight $\BatchSize$ times and raises the intensity to roughly $\BatchSize$ FLOP/byte, until key-value cache traffic, which grows with batch size and context length, begins to dominate the bytes moved. That arithmetic is why batching is the first lever of every serving system. @Sec-appdx-fleet-foundations-comm-compute-ratio carries the same reasoning to the network, where interconnect bandwidth takes the place of HBM bandwidth.
 
 ### Bottleneck diagnostic {#sec-appdx-dam-taxonomy-bottleneck-diagnostic}
 
-An optimization pays only when it shortens the iron-law term that binds, so adding peak FLOP/s to a memory-bound kernel, adding memory bandwidth to a compute-bound kernel, or adding either resource to a latency-bound kernel leaves step time unchanged while wasting engineering effort (@tbl-v2-bottleneck-actions).
+A workload whose arithmetic intensity sits left of $\PeakRate/\Bandwidth$ cannot keep the accelerator fed with enough useful work per byte, yet raw GPU utilization alone cannot confirm the cause. An engineer must read raw utilization alongside memory-bandwidth utilization, data-loader wait, kernel occupancy, and trace gaps, using four symptoms as screening signals rather than final diagnoses:
+
+- **Low GPU utilization** ($<$ 80 percent): Screen for data, CPU, or launch starvation. Confirm with data-loader wait, host CPU saturation, memory-bandwidth counters, and timeline gaps.
+- **High GPU utilization** ($>$ 95 percent): Treat this as machine bound only if compute units are busy and memory bandwidth is not saturated. If memory bandwidth is saturated, the bottleneck is still on the Data/Machine boundary.
+- **Batch size of 1**: Treat this as a warning that latency or launch overhead may matter. For large language model (LLM) decode, batch-1 execution is often memory-bandwidth bound unless traces show dispatch gaps.
+- **Arithmetic intensity below the ridge point** (about `{python} DAMTaxonomy.h100_ridge_str` on H100): The workload is likely memory bound (Data/Machine boundary).
+
+When computation and memory transfers overlap fully, an optimization pays only when it shortens the iron-law term that binds, so adding peak FLOP/s to a memory-bound kernel, adding memory bandwidth to a compute-bound kernel, or adding either resource to a latency-bound kernel leaves step time unchanged while wasting engineering effort (@tbl-v2-bottleneck-actions).
 
 | **If the workload is...** |               **Dominant term**               | **Optimization that works**                                             | **Optimization that is wasted**                           |
 |:--------------------------|:---------------------------------------------:|:------------------------------------------------------------------------|:----------------------------------------------------------|
 | **Memory-Bound**          |            $\DataVolume/\Bandwidth$           | Quantization, pruning, batching, kernel fusion, higher memory bandwidth | More peak FLOP/s alone                                    |
-| **Compute-Bound**         | $\Operations/(\PeakRate \cdot \EfficiencyHw)$ | Better kernels, Tensor Cores, faster GPU, lower precision               | More memory bandwidth (not binding)                       |
+| **Compute-Bound**         | $\Operations/(\PeakRate \cdot \EfficiencyHw)$ | Better kernels, Tensor Cores, faster GPU, lower precision               | More memory bandwidth (not the limiting constraint)       |
 | **Latency-Bound**         |                   $\Latency$                  | Batching requests, kernel fusion, async dispatch                        | More peak FLOP/s or memory bandwidth (overhead dominates) |
 
 : **What Works vs. What Is Wasted**: Optimizing the wrong term yields limited improvement and poor cost efficiency. A memory-bound model will not speed up from more peak FLOP/s alone; it needs higher arithmetic intensity, less data movement, or a faster memory subsystem. {#tbl-v2-bottleneck-actions}
+
+Roofline analysis and profiler counters isolate whether a workload is limited by bytes, arithmetic, or dispatch overhead, keeping engineering effort focused on the dominant term. When bytes set the limit, reducing the volume moved or raising effective bandwidth depends on which tier of the accelerator's memory hierarchy each transfer crosses.
 
 ## Accelerator Memory Hierarchy {#sec-appdx-dam-taxonomy-memory-hierarchy}
 
@@ -211,7 +241,21 @@ An optimization pays only when it shortens the iron-law term that binds, so addi
 # └─────────────────────────────────────────────────────────────────────────────
 import math
 
-from mlsysim.fmt import check, fmt_bandwidth, fmt_count, fmt_memory, fmt_memory_capacity, fmt_multiple, fmt_params, fmt_percent, fmt_sci_flops
+from mlsysim.fmt import (
+    check,
+    fmt_bandwidth,
+    fmt_count,
+    fmt_memory,
+    fmt_memory_capacity,
+    fmt_multiple,
+    fmt_params,
+    fmt_percent,
+    fmt_sci_flops,
+    fmt_display_math,
+    fmt_int,
+    fmt_math,
+    fmt_word,
+)
 
 class SingleMachineRecap:
     """Prerequisite recap: memory tiers, training-state bytes, transformer arithmetic."""
@@ -220,6 +264,10 @@ class SingleMachineRecap:
     h = Hardware.Cloud.H100
     m = Scenarios.DenseLLMPretrainingReference.workload  # Archetype A running instance (GPT-3, 175B dense)
     hbm_cap = h.memory.capacity
+    int8_width = PRECISION_MAP["int8"]
+    fp8_width = PRECISION_MAP["fp8"]
+    mfu_low = Literature.Training.MfuLow
+    mfu_high = Literature.Training.MfuHigh
     hbm_budget = h.memory.labeled_capacity  # 80 GB decimal nameplate budget
     hbm_bw = h.memory.bandwidth
     l2_cap = h.memory.l2_cache
@@ -237,6 +285,7 @@ class SingleMachineRecap:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     params = params_q.to(param).magnitude
+    int8_bytes = int8_width.to(byte).magnitude
     state_bpp_sum = BYTES_FP16 + BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE  # table rows
     ckpt_bpp_sum = BYTES_FP16 + BYTES_FP32 + BYTES_ADAM_STATE
     train_state_q = (params * state_bpp).to(TB)
@@ -258,9 +307,22 @@ class SingleMachineRecap:
     check(min_devices == 35, "2.8 TB divided by the 80 GB H100 nameplate must give 35 devices")
     check(abs(layer_params_ratio - 1) < 0.02, "12 N_L d^2 should match GPT-3 within 2 percent")
     check(abs((train_flops_q / registry_flops_q).to("").magnitude - 1) < 0.01, "6PD should match registry training FLOPs")
+    check(h.interconnect.direction == "per_direction", "Prose: PCIe rate counts one direction")
+    check(round(hbm_pcie_ratio) > 1, "Prose: Displayed PCIe factor must show slower transfers than HBM")
+    check(h.nvlink.direction == "bidirectional_total", "Prose: Halving NVLink assumes a two-way total")
+    check(round(hbm_budget.to(GB).magnitude) == 80, "Prose: H100 nameplate rounds to eighty GB")
+    check(hbm_cap == 80 * GiB, "Prose: The H100 memory bank has an 80 GB nameplate")
+    check(int8_width == fp8_width and int8_bytes == 1, "Prose: FP8 and INT8 each occupy one byte")
+    check(flops_per_param_token == 6, "Prose: Training takes six FLOPs per parameter per token")
+    check(mfu_low == 0.30 and mfu_high == 0.50, "Prose: MFU thresholds are 30 and 50 percent")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     hbm_cap_str = fmt_memory_capacity(hbm_cap, precision=0)
+    int8_bytes_word_str = fmt_word(int8_bytes)
+    train_token_math = fmt_math(rf"{fmt_int(flops_per_param_token)}\Parameters")
+    train_flops_math = fmt_display_math(rf" \TrainingCompute \approx {fmt_int(flops_per_param_token)}\Parameters \DatasetSize")
+    mfu_low_pct_str = fmt_percent(mfu_low, precision=0, style="symbol")
+    mfu_high_pct_str = fmt_percent(mfu_high, precision=0, style="symbol")
     hbm_bw_str = fmt_bandwidth(hbm_bw, unit=TB / second, precision=2)
     l2_str = fmt_memory_capacity(l2_cap, precision=0)
     pcie_bw_str = fmt_bandwidth(pcie_bw, unit=GB / second, precision=0)
@@ -324,7 +386,7 @@ Four techniques shorten one device's step without changing the model's mathemati
 
 ## Numeric Precision and Training Memory {#sec-appdx-dam-taxonomy-training-memory}
 
-Whether a large model fits in an 80 GB H100 memory bank or must be partitioned across dozens of accelerators depends on how many bytes each parameter and optimizer state occupies. In the number formats listed in the notation conventions at the front of the book, FP32 occupies `{python} SingleMachineRecap.fp32_bytes_str` bytes, BF16 and FP16 occupy `{python} SingleMachineRecap.fp16_bytes_str`, and FP8 and INT8 occupy one. **Mixed-precision training**\index{Mixed-precision training!appendix refresher} runs the forward and backward passes in a 16-bit format for speed and memory, while it keeps an FP32 master copy of the weights so that small updates are not lost to rounding. The Adaptive Moment Estimation (Adam) optimizer adds two FP32 moment estimates per parameter. @Tbl-appdx-dam-training-state totals the resulting bytes per parameter.
+Whether a large model fits in an `{python} SingleMachineRecap.hbm_cap_str` H100 memory bank or must be partitioned across dozens of accelerators depends on how many bytes each parameter and optimizer state occupies. In the number formats listed in the notation conventions at the front of the book, FP32 occupies `{python} SingleMachineRecap.fp32_bytes_str` bytes, BF16 and FP16 occupy `{python} SingleMachineRecap.fp16_bytes_str`, and FP8 and INT8 occupy `{python} SingleMachineRecap.int8_bytes_word_str`. **Mixed-precision training**\index{Mixed-precision training!appendix refresher} runs the forward and backward passes in a 16-bit format for speed and memory, while it keeps an FP32 master copy of the weights so that small updates are not lost to rounding. The Adaptive Moment Estimation (Adam) optimizer adds two FP32 moment estimates per parameter. @Tbl-appdx-dam-training-state totals the resulting bytes per parameter.
 
 | **State**              | **Format** |                   **Bytes per parameter**                    |          **In a resumable checkpoint**           |
 |:-----------------------|:----------:|:------------------------------------------------------------:|:------------------------------------------------:|
@@ -336,7 +398,7 @@ Whether a large model fits in an 80 GB H100 memory bank or must be partitioned a
 
 : **Mixed-Precision Adam Memory per Parameter**: Persistent training state before activations, framework metadata, and communication buffers. The checkpoint omits gradients because a resumed run recomputes them in its first step. {#tbl-appdx-dam-training-state}
 
-For Archetype A, the `{python} SingleMachineRecap.params_b_str`-parameter dense model the chapters use as their running instance, the training state is `{python} SingleMachineRecap.train_state_str` and a resumable checkpoint is `{python} SingleMachineRecap.ckpt_str`. A single H100 offers `{python} SingleMachineRecap.hbm_cap_str` of HBM, so budgeting against that published nameplate capacity requires at least `{python} SingleMachineRecap.min_devices_str` devices for the persistent state alone before a single activation is stored. That floor is why the model state must be partitioned across devices, which @sec-distributed-training-systems develops. Serving the same model needs only the 16-bit weights, `{python} SingleMachineRecap.weights_str`, plus the key-value cache.
+For Archetype A, the `{python} SingleMachineRecap.params_b_str`-parameter dense model the chapters use as their running instance, the training state is `{python} SingleMachineRecap.train_state_str` and a resumable checkpoint is `{python} SingleMachineRecap.ckpt_str`. A single H100 offers `{python} SingleMachineRecap.hbm_cap_str` of HBM, so budgeting against that published nameplate capacity requires at least `{python} SingleMachineRecap.min_devices_str` devices for the persistent state alone before a single activation is stored. That floor is why the model state must be partitioned across devices, which @sec-distributed-training-systems develops. Serving the same model needs the 16-bit weights, `{python} SingleMachineRecap.weights_str`, plus the key-value cache.
 
 Activations are the other large consumer of training memory. The intermediate tensors that the backward pass needs grow with batch size, sequence length, hidden width, and depth, and for long sequences they can exceed the parameter state. **Activation checkpointing**\index{Activation checkpointing!appendix refresher} stores only selected activations and recomputes the rest during the backward pass, trading additional compute for memory.
 
@@ -346,17 +408,17 @@ Most worked examples in this book use decoder-only transformers, and three count
 
 Each transformer layer holds four $\HiddenDimension\times \HiddenDimension$ attention projections and a feed-forward block that expands to $4\HiddenDimension$ and back, about $12\HiddenDimension^2$ weights in total. A model thus has roughly $\Parameters\approx 12 \LayerCount \HiddenDimension^2$ parameters excluding embeddings. GPT-3 has $\LayerCount =$ `{python} SingleMachineRecap.layers_str` and $\HiddenDimension=$ `{python} SingleMachineRecap.hidden_str`, which gives `{python} SingleMachineRecap.layer_params_b_str` against its published `{python} SingleMachineRecap.params_b_str`.
 
-Every weight contributes one multiply and one add per token, so a forward pass costs about $2\Parameters$ FLOPs per token. The backward pass computes gradients with respect to both activations and weights and costs about twice the forward pass, so training costs about $6\Parameters$ FLOPs per token and
+Every weight contributes one multiply and one add per token, so a forward pass costs about `{python} DAMTaxonomy.decode_token_math` FLOPs per token. The backward pass computes gradients with respect to both activations and weights and costs about twice the forward pass, so training costs about `{python} SingleMachineRecap.train_token_math` FLOPs per token and
 
-$$ \TrainingCompute \approx 6\Parameters \DatasetSize$$ {#eq-appdx-dam-training-flops}
+`{python} SingleMachineRecap.train_flops_math` {#eq-appdx-dam-training-flops}
 
-in total. For GPT-3, trained on `{python} SingleMachineRecap.tokens_b_str` billion tokens, @eq-appdx-dam-training-flops gives `{python} SingleMachineRecap.train_flops_str`, within 1 percent of the reported `{python} SingleMachineRecap.registry_flops_str`. The rule omits the attention-score products, which add at most about $\SequenceLength/(6\HiddenDimension)$ to the weight FLOPs, or `{python} SingleMachineRecap.attn_pct_str` for GPT-3 at $\SequenceLength=$ `{python} SingleMachineRecap.seq_len_str`. That fraction stays small while the context is short compared with the hidden width and grows with long contexts.
+in total. For GPT-3, trained on `{python} SingleMachineRecap.tokens_b_str` billion tokens, @eq-appdx-dam-training-flops gives `{python} SingleMachineRecap.train_flops_str`, within 1 percent of the reported `{python} SingleMachineRecap.registry_flops_str`. The rule omits the two attention matrix products that form scores and mix values, which add at most about $\SequenceLength/(6\HiddenDimension)$ to the weight FLOPs, or `{python} SingleMachineRecap.attn_pct_str` for GPT-3 at $\SequenceLength=$ `{python} SingleMachineRecap.seq_len_str`. That fraction stays small while the context is short compared with the hidden width and grows with long contexts.
 
-Serving an autoregressive model has two phases with different physics. *Prefill* processes the whole prompt at once as matrix-matrix products, so its arithmetic intensity is high and it tends to be compute bound. *Decode* generates one token per step for each sequence as matrix-vector products; at batch size 1 it reads every weight to perform two FLOPs per weight, the memory-bound regime that the H100 roofline example quantifies. To avoid recomputing attention over the whole prefix at every step, decode stores each layer's keys and values in a **key-value (KV) cache**\index{KV cache!appendix refresher} of $2 \LayerCount \HiddenDimension\, \ElementStorageSize$ bytes per token for standard multihead attention, or `{python} SingleMachineRecap.kv_per_token_str` per token for GPT-3 in FP16. Grouped-query attention, which shares each key-value head across several query heads, shrinks the cache by the ratio of query heads to key-value heads (@eq-kv-bytes-per-token). @Sec-appdx-inference-scale-kv-cache-fundamentals-2ccd sizes that cache against device memory.
+Serving an autoregressive model has two phases with different physics. *Prefill* processes the whole prompt at once as matrix-matrix products, so its arithmetic intensity is high and it tends to be compute bound. *Decode* generates one token per step for each sequence as matrix-vector products; at batch size 1 it reads every weight to perform `{python} DAMTaxonomy.decode_factor_word_str` FLOPs per weight, the memory-bound regime that the H100 roofline example quantifies. To avoid recomputing attention over the whole prefix at every step, decode stores each layer's keys and values in a **key-value (KV) cache**\index{KV cache!appendix refresher} of $2 \LayerCount \HiddenDimension\, \ElementStorageSize$ bytes per token for standard multihead attention (where $\ElementStorageSize$ is the storage width per element in bytes), or `{python} SingleMachineRecap.kv_per_token_str` per token for GPT-3 in FP16. Grouped-query attention, which shares each key-value head across several query heads, shrinks the cache by the ratio of query heads to key-value heads (@eq-kv-bytes-per-token). @Sec-appdx-inference-scale-kv-cache-fundamentals-2ccd sizes that cache against device memory.
 
 ## Tooling Map {#sec-appdx-dam-taxonomy-tooling-map}
 
-Back-of-envelope byte and FLOP counts narrow the likely bottleneck, but hardware and runtime counters must confirm which iron-law term actually binds before an engineer rewrites a kernel or data pipeline. Each D·A·M axis is exposed by a distinct set of profiling utilities and primary metrics (@tbl-v2-dam-tooling).
+Back-of-envelope byte and FLOP counts narrow the likely bottleneck, but hardware and runtime counters must confirm which iron-law term actually dominates before an engineer rewrites a kernel or data pipeline. Each D·A·M axis is exposed by a distinct set of profiling utilities and primary metrics (@tbl-v2-dam-tooling).
 
 | **Axis**      |         **Key metric**        |     **Primary tool**     |       **Secondary tool**      |
 |:--------------|:-----------------------------:|:------------------------:|:-----------------------------:|
@@ -372,11 +434,11 @@ The efficiency ratios in @tbl-v2-dam-scorecard grade a system's performance agai
 
 [^fn-mfu-v2-scorecard]: **MFU (model FLOPs utilization)**: Counts only *useful* model computation in the numerator. Gradient synchronization, memory management, and other overhead within the measurement window remain in elapsed time and lower the reported ratio.
 
-| **Axis**      |           **Metric**           |                                  **Definition**                                  | **Failing grade**  | **Passing grade**  |
-|:--------------|:------------------------------:|:--------------------------------------------------------------------------------:|:------------------:|:------------------:|
-| **Data**      |        **I/O Overhead**        |              $\frac{\text{Data Wait Time}}{\text{Total Step Time}}$              |      $>$ 10%       |       $<$ 1%       |
-| **Algorithm** | **Compression/Sparsity Ratio** | $\frac{\text{Effective or active parameters}}{\text{Dense baseline parameters}}$ | Workload-dependent | Workload-dependent |
-| **Machine**   |            **MFU**             |            $\frac{\text{achieved model FLOP/s}}{\text{peak FLOP/s}}$             |      $<$ 30%       |      $>$ 50%       |
+| **Axis**      |           **Metric**           |                                  **Definition**                                  |                 **Failing grade**                 |                 **Passing grade**                  |
+|:--------------|:------------------------------:|:--------------------------------------------------------------------------------:|:-------------------------------------------------:|:--------------------------------------------------:|
+| **Data**      |        **I/O Overhead**        |              $\frac{\text{Data Wait Time}}{\text{Total Step Time}}$              |                      $>$ 10%                      |                       $<$ 1%                       |
+| **Algorithm** | **Compression/Sparsity Ratio** | $\frac{\text{Effective or active parameters}}{\text{Dense baseline parameters}}$ |                 Workload-dependent                |                 Workload-dependent                 |
+| **Machine**   |            **MFU**             |            $\frac{\text{achieved model FLOP/s}}{\text{peak FLOP/s}}$             | $<$ `{python} SingleMachineRecap.mfu_low_pct_str` | $>$ `{python} SingleMachineRecap.mfu_high_pct_str` |
 
 : **The D·A·M Efficiency Rubric**: Use these three numbers to characterize single-machine maturity. {#tbl-v2-dam-scorecard tbl-colwidths="[13,24,33,15,15]"}
 
@@ -408,4 +470,4 @@ This progression exposes cases where higher single-node MFU comes at the expense
 
 ## Summary {#sec-appdx-dam-taxonomy-summary}
 
-The D·A·M taxonomy provides the diagnostic baseline for every ML systems analysis. Isolating the bottleneck to Data, Algorithm, or Machine ensures that optimization efforts target the binding constraint. Alongside that diagnostic lens, the memory hierarchy, the byte accounting of mixed-precision training, and the transformer counting rules supply the quantities that fleet-scale arguments take as given. This single-node discipline is the prerequisite for the fleet-scale engineering addressed throughout this book.
+The D·A·M taxonomy provides the diagnostic baseline for every ML systems analysis. Isolating the bottleneck to Data, Algorithm, or Machine ensures that optimization efforts target the limiting constraint. Alongside that diagnostic lens, the memory hierarchy, the byte accounting of mixed-precision training, and the transformer counting rules supply the quantities that fleet-scale arguments take as given. This single-node discipline is the prerequisite for the fleet-scale engineering addressed throughout this book.

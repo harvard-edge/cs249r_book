@@ -130,3 +130,22 @@ def test_relocated_preface_includes_still_reach_canonical_files(tmp_path, quoted
     assert source.read_bytes() == original
     assert ConfigManager(tmp_path).active_index_source() == "vol4/frontmatter/about.qmd"
     assert b"\r\n" in (books / "index.qmd").read_bytes()
+
+
+@pytest.mark.parametrize("volume", ("vol1", "vol2", "vol3", "vol4"))
+def test_html_configs_use_root_index_sidebar_and_absolute_footer_urls(volume):
+    """Every HTML config must bind Homepage to rendered index.qmd and use canonical
+    absolute mlsysbook.ai URLs in page-footer (relative ../volN/ breaks on nested pages)."""
+    config = yaml.safe_load((ROOT / f"books/config/_quarto-html-{volume}.yml").read_text())
+    render_list = config["project"]["render"]
+    assert render_list.count("index.qmd") == 1
+    assert config["website"]["sidebar"][0]["contents"][0]["href"] == "index.qmd"
+    footer = yaml.safe_dump(config["website"].get("page-footer", {}))
+    assert "../vol" not in footer, f"Relative ../vol link in {volume} page-footer: {footer}"
+
+
+def test_audio_overviews_heading_is_headline_case():
+    import json
+
+    manifest = json.loads((ROOT / "books/shared/media/audio-overviews.json").read_text())
+    assert manifest["heading"] == "Listen to an Audio Overview"
