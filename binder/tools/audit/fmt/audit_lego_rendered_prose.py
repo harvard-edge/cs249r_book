@@ -41,7 +41,7 @@ from audit_lego_html import (  # noqa: E402
     _display_kind,
 )
 
-from cell_exec import qmd_blocks
+from binder.cli.core.cell_exec import qmd_blocks  # noqa: E402
 
 try:
     from bs4 import BeautifulSoup

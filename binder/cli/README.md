@@ -16,7 +16,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 |-------|----------|--------|
 | **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus three `*_checks.py` files whose checks are moving to `binder/topics/` (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
+| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus two `*_checks.py` files whose checks are moving to `binder/topics/` (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (covers all 28 Binder check groups and error codes; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Core primitives** | `binder/cli/core/*.py` | Native CLI primitives (`config.py`, `project_config.py`, `discovery.py`, `errors.py`, `bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`, `artifacts.py`, `parallel.py`, `workspace.py`, etc.) |
@@ -29,7 +29,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `cli --scope contract` → `binder/cli/checks/cli_contract.py`
 - `cli --scope binder-canonical` → `binder/cli/checks/binder_canonical.py`
 - `cli --scope boundary` → `binder/cli/checks/binder_boundary.py`
-- `code --scope lego-dead-code` → `binder/cli/checks/lego_dead_code.py`
+- `code` (all scopes), and `refs --scope python-syntax|inline-python|inline` → `binder/topics/code/`, one file per check
 - `bib` and `sources` (all scopes) → `binder/topics/bib/`, one file per check
 - `prose`, `punctuation`, and `spelling` (all scopes) → `binder/topics/prose/`, one file per check
 - `tables` and `listings` (all scopes) → `binder/topics/tables/`, one file per check

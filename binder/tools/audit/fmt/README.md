@@ -71,10 +71,8 @@ Archived output: `books/_build/html-audit/<vol>/<chapter>.html`
 | `audit_html.py` | Scan rendered HTML narrative for spurious `.0` |
 | `audit_lego_html.py` | Compare computed inline Python values against rendered HTML |
 | `audit_lego_rendered_prose.py` | Verify inline Python displays in rendered HTML prose context (reports under `books/_build/audit/`) |
-| `cell_exec.py` | Shared headless execution helpers for audit scripts that evaluate Quarto Python cells |
 | `codemod_fmt.py` | Paired (cell + prose) rewrite codemod for typed-formatter migrations |
 | `spurious_zero.py` | Shared false-positive filters (prose + HTML) |
-| `visible_text.py` | Render a QMD prose line to the visible character stream a reader sees |
 | `render_html.sh` | Sequential build, archive, and audit of all chapters in a volume (`vol1`–`vol4`) |
 
 ## Shared filters

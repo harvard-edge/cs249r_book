@@ -1,9 +1,8 @@
-"""
-Execute Python blocks in QMD files to verify zero runtime errors.
+"""Run a page's Python cells and report the first one that fails.
 
-This ensures every code cell in Quarto markdown runs cleanly under the
-mlsysim environment without syntax errors, runtime exceptions, Pint unit
-dimension mismatch, or failed check() invariant guards.
+A page that runs without error is remembered in ``.cache/binder``, so it is not run again
+until its cells, its data files, or MLSysIM change. ``BINDER_NO_CACHE=1`` runs it anyway.
+`cell_exec.py` runs cells to read the values they compute.
 """
 
 from __future__ import annotations
@@ -19,7 +18,9 @@ import tempfile
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
+
+from binder.cli.core.qmd import iter_fenced_blocks
 
 _CACHE_VERSION = 1
 _CACHE_FILENAME = "code_exec_v1.json"
@@ -33,26 +34,29 @@ _MEM_CACHE_META: Optional[Tuple[str, int, int]] = None
 _MEM_CACHE_KEYS: set[str] = set()
 
 
-@dataclass
-class CodeExecIssue:
-    file: Path
+@dataclass(frozen=True)
+class CellFailure:
+    """The first cell on a page that raises an error. ``line`` is its opening fence."""
+
     line: int
-    block_index: int
     message: str
-    context: str = ""
+    context: str
 
 
 def _cache_disabled() -> bool:
+    """Return True when the user asked for a fresh run."""
     return os.environ.get("BINDER_NO_CACHE") == "1"
 
 
 def _cache_path(repo_root: Path) -> Path:
+    """Return the file that lists the pages known to run."""
     override = os.environ.get("BINDER_CACHE_DIR")
     base = Path(override) if override else (repo_root / ".cache" / "binder")
     return base / _CACHE_FILENAME
 
 
 def _mlsysim_tree_digest(root_dir: Path) -> str:
+    """Hash the name, size, and time of every MLSysIM source and data file."""
     h = hashlib.sha256()
     if not root_dir.is_dir():
         h.update(b"missing")
@@ -129,6 +133,7 @@ def _chapter_cache_key(
 
 
 def _load_clean_keys(path: Path) -> set[str]:
+    """Return the keys of the pages known to run."""
     global _MEM_CACHE_META, _MEM_CACHE_KEYS
     try:
         st = path.stat()
@@ -156,6 +161,7 @@ def _load_clean_keys(path: Path) -> set[str]:
 
 
 def _record_clean_key_atomic(path: Path, cache_key: str) -> None:
+    """Add a key to the cache file in one step, so parallel runs never see half a file."""
     global _MEM_CACHE_META, _MEM_CACHE_KEYS
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -172,7 +178,8 @@ def _record_clean_key_atomic(path: Path, cache_key: str) -> None:
             existing.append(cache_key)
         if len(existing) > _CACHE_MAX_ENTRIES:
             existing = existing[-_CACHE_MAX_ENTRIES:]
-        data = json.dumps({"version": _CACHE_VERSION, "clean_keys": existing}, separators=(",", ":"))
+        content = {"version": _CACHE_VERSION, "clean_keys": existing}
+        data = json.dumps(content, separators=(",", ":"))
         fd, tmp_name = tempfile.mkstemp(prefix=".code_exec_", suffix=".tmp", dir=str(path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -194,88 +201,52 @@ def _record_clean_key_atomic(path: Path, cache_key: str) -> None:
         pass
 
 
-def check_code_exec(path: Path, text: str | None = None) -> List[CodeExecIssue]:
-    """Execute all python blocks in a QMD file sequentially."""
-    if text is None:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except Exception as exc:
-            return [CodeExecIssue(file=path, line=1, block_index=0, message=f"Failed to read file: {exc}")]
-
-    if "```{python}" not in text:
-        return []
-
-    lines = text.splitlines(keepends=True)
-    in_cell = False
-    cell_start_line = 0
-    cell_lines: list[str] = []
-    cells: list[tuple[int, str]] = []
-
-    for lineno, line in enumerate(lines, 1):
-        if line.startswith("```{python}"):
-            in_cell = True
-            cell_start_line = lineno
-            cell_lines = []
-        elif in_cell and line.startswith("```"):
-            in_cell = False
-            cells.append((cell_start_line, "".join(cell_lines)))
-            cell_lines = []
-        elif in_cell:
-            cell_lines.append(line)
-
+def first_failure(path: Path, text: str) -> Optional[CellFailure]:
+    """Run the cells of the page at *path* in order, stopping at the first that fails."""
+    blocks = [b for b in iter_fenced_blocks(text) if b.info.startswith("{python}")]
+    cells = [(block.start_line, block.body) for block in blocks]
     if not cells:
-        return []
-
+        return None
     repo_root = Path(__file__).resolve().parents[3]
-    use_cache = not _cache_disabled()
-    cpath = _cache_path(repo_root) if use_cache else None
-    cache_key: Optional[str] = None
-    if use_cache and cpath is not None:
-        cache_key = _chapter_cache_key(path, cells, repo_root)
-        if cache_key in _load_clean_keys(cpath):
-            return []
+    if _cache_disabled():
+        return _run(cells, repo_root)
+    cache, key = _cache_path(repo_root), _chapter_cache_key(path, cells, repo_root)
+    if key in _load_clean_keys(cache):
+        return None
+    failure = _run(cells, repo_root)
+    if failure is None:
+        _record_clean_key_atomic(cache, key)
+    return failure
 
-    issues: List[CodeExecIssue] = []
-    scope: Dict = {}
-    books_dir = repo_root / "books"
-    mlsysim_dir = repo_root / "mlsysim"
 
-    for p in (str(mlsysim_dir), str(repo_root)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
-
-    old_cwd = os.getcwd()
+def _run(cells: List[Tuple[int, str]], repo_root: Path) -> Optional[CellFailure]:
+    """Run cells in one namespace from ``books/``, with their output hidden."""
+    for folder in (str(repo_root / "mlsysim"), str(repo_root)):
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
     os.environ.setdefault("MPLBACKEND", "Agg")
-
+    namespace: dict = {}
+    started_in = os.getcwd()
     try:
-        os.chdir(books_dir if books_dir.is_dir() else repo_root)
-        for idx, (lineno, block) in enumerate(cells):
-            clean_lines = [line for line in block.splitlines() if not line.strip().startswith("#|")]
-            code = "\n".join(clean_lines)
+        os.chdir(repo_root / "books")
+        for index, (line, code) in enumerate(cells):
             try:
-                with warnings.catch_warnings():
+                with (
+                    warnings.catch_warnings(),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
                     warnings.simplefilter("ignore")
-                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                        exec(code, scope)
+                    exec(code, namespace)
             except (Exception, SystemExit) as exc:
-                first_code_line = next((l.strip() for l in clean_lines if l.strip()), "")
-                issues.append(
-                    CodeExecIssue(
-                        file=path,
-                        line=lineno,
-                        block_index=idx,
-                        message=f"Block {idx} failed: {type(exc).__name__}: {exc}",
-                        context=first_code_line,
-                    )
-                )
-                break  # Subsequent blocks in the file depend on earlier scope
+                # Later cells use what this one defines, so running them says nothing.
+                source = (text.strip() for text in code.splitlines())
+                first = next((text for text in source if text and not text.startswith("#|")), "")
+                message = f"Block {index} failed: {type(exc).__name__}: {exc}"
+                return CellFailure(line, message, first)
+        return None
     finally:
-        plt_mod = sys.modules.get("matplotlib.pyplot")
-        if plt_mod is not None:
-            plt_mod.close("all")
-        os.chdir(old_cwd)
-
-    if not issues and use_cache and cpath is not None and cache_key is not None:
-        _record_clean_key_atomic(cpath, cache_key)
-
-    return issues
+        pyplot = sys.modules.get("matplotlib.pyplot")
+        if pyplot is not None:
+            pyplot.close("all")
+        os.chdir(started_in)

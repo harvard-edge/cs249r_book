@@ -244,7 +244,6 @@ class StagedPartition:
     captions_baseline_changed: bool
     accepted_fps_changed: bool
     accepted_fps_notation_changed: bool
-    lego_units_baseline_changed: bool
     registry_manifest_changed: bool
     currency_checker_changed: bool
     explore_runtime_changed: bool
@@ -318,7 +317,6 @@ class StagedPartition:
         captions_baseline_changed = False
         accepted_fps_changed = False
         accepted_fps_notation_changed = False
-        lego_units_baseline_changed = False
         registry_manifest_changed = False
         currency_checker_changed = False
         explore_runtime_changed = False
@@ -454,11 +452,6 @@ class StagedPartition:
             ):
                 accepted_fps_notation_changed = True
             if (
-                rel_repo == "books/config/binder/baselines/lego_units_baseline.json"
-                or rel_book == "config/binder/baselines/lego_units_baseline.json"
-            ):
-                lego_units_baseline_changed = True
-            if (
                 rel_repo == "books/config/binder/baselines/registry_migration_manifest.json"
                 or rel_book == "config/binder/baselines/registry_migration_manifest.json"
             ):
@@ -531,7 +524,6 @@ class StagedPartition:
             captions_baseline_changed=captions_baseline_changed,
             accepted_fps_changed=accepted_fps_changed,
             accepted_fps_notation_changed=accepted_fps_notation_changed,
-            lego_units_baseline_changed=lego_units_baseline_changed,
             registry_manifest_changed=registry_manifest_changed,
             currency_checker_changed=currency_checker_changed,
             explore_runtime_changed=explore_runtime_changed,
@@ -675,10 +667,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         # ---- structure ----
         _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
 
-        # ---- refs (the rest are topic checks) ----
-        _spec("refs", "python-syntax", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("refs", "inline", Locality.FILE_LOCAL, "chapter_qmds"),
-
         # ---- figures (the rest are topic checks) ----
         _spec(
             "figures",
@@ -722,22 +710,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             for check in TOPIC_CHECKS
             if check.default
         ),
-
-        # ---- code (8 scopes) ----
-        _spec("code", "exec", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("code", "inline-order", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("code", "python-echo", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("code", "str-latex-leak", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("code", "lego-dead-code", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("code", "lego-prose-literals", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "code",
-            "lego-units",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="lego_units_baseline_changed",
-        ),
-        _spec("code", "python-dollar-collision", Locality.FILE_LOCAL, "chapter_qmds"),
 
         # ---- notation (the rest are topic checks) ----
         _spec(

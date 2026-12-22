@@ -43,7 +43,6 @@ GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
     "binder/cli/checks/_registry_checks.py",
     "binder/cli/checks/figure_print_scale.py",
     "binder/cli/checks/figures_checks.py",
-    "binder/cli/checks/rendered_doubled_words.py",
     "binder/cli/commands/audit.py",
     "binder/cli/commands/debug.py",
     "binder/cli/commands/formatting.py",

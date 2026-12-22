@@ -54,7 +54,6 @@ EXPECTED_BASELINE_FILES = (
     "bib_lint_style_baseline.json",
     "captions_baseline.json",
     "epubcheck-baseline.json",
-    "lego_units_baseline.json",
     "registry_migration_manifest.json",
 )
 

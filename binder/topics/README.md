@@ -7,6 +7,7 @@ topics/
 ├── check.py       what a check is, and the one loop that runs any check
 ├── registry.py    the list of topics
 ├── bib/
+├── code/
 ├── figures/
 ├── footnotes/
 ├── index/
@@ -50,6 +51,6 @@ topics/
 pytest binder/tests/topics
 ```
 
-`bib/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`,
+`bib/`, `code/`, `figures/`, `footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`,
 `refs/`, `structure/`, and `tables/` have moved here so far. Most other checks are still in
 `binder/cli/checks/`.

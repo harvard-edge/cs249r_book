@@ -46,7 +46,7 @@ fixtures:
 | `test_precommit_runner.py` | Single-process batched `book-check-all` runner (`SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, `StagedPartition` escalations, formatters, and taxonomy fast path). |
 | `test_monorepo_boundaries.py` | Cross-subsystem coupling invariants: Binder stays scoped to `books/` + `bibs/`, retired taxonomy shims stay deleted, no shadow CLI imports, and `GRANDFATHERED_CLI_TO_TOOLS` may only shrink. |
 | `test_binder_boundary.py` | Compiler vs. book-data invariants (`BINDER-BOUND-001` through `BINDER-BOUND-006`): `binder.yaml` schema/path validation, `repo2docker` coexistence, scratch-file tracking, and public privacy guard. |
-| `test_all_qmd_execution.py` | Full-corpus execution sweep running every `{python}` cell across `books/vol1`–`books/vol4` via `code_exec.py` (slow; skip during quick CLI edits and run before pushing chapter/simulator changes). |
+| `test_all_qmd_execution.py` | Full-corpus execution sweep running every `{python}` cell across `books/vol1`–`books/vol4` via `binder/cli/core/cell_runner.py` (slow; skip during quick CLI edits and run before pushing chapter/simulator changes). |
 
 ## Optional External Tools
 

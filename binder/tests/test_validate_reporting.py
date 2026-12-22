@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from binder.cli.commands.validate import ValidateCommand, ValidationRunResult
+from binder.topics.code import python_syntax, rendered_python_leak
 
 
 def _command(book_dir: Path) -> ValidateCommand:
@@ -25,16 +26,27 @@ def test_a_check_scans_a_single_file_path(tmp_path):
     assert result.issues[0].file == "chapter.qmd"
 
 
-def test_python_syntax_reports_book_relative_path_for_single_file(tmp_path):
+def test_topic_check_reports_book_relative_path_for_single_file(tmp_path):
     chapter = tmp_path / "vol1" / "01_intro"
     chapter.mkdir(parents=True)
     qmd = chapter / "01_intro.qmd"
     qmd.write_text("```{python}\nx = (\n```\n", encoding="utf-8")
 
-    result = _command(tmp_path)._run_python_syntax(qmd)
+    result = _command(tmp_path)._run_topic_check(python_syntax.CHECK, qmd, SimpleNamespace())
 
     assert result.issues and result.issues[0].file == "vol1/01_intro/01_intro.qmd"
     assert result.issues[0].suggestion
+
+
+def test_rendered_check_on_a_chapter_reports_a_missing_build(tmp_path):
+    qmd = tmp_path / "chapter.qmd"
+    qmd.write_text("# A\n", encoding="utf-8")
+
+    result = _command(tmp_path)._run_topic_check(
+        rendered_python_leak.CHECK, qmd, SimpleNamespace()
+    )
+
+    assert [issue.code for issue in result.issues] == ["html_audit_missing"]
 
 
 def test_checker_error_names_the_scope_and_a_rerun_command():

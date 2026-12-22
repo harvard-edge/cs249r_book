@@ -29,8 +29,6 @@ Remaining top-level audit and verification entry points under `binder/tools/audi
 | `book_check_registry_sources.py` | Ban legacy flat constants and alias paths in QMD LEGO cells |
 | `generate_appendix_constants.py` | Verify (`--verify`) or regenerate appendix assumption-table LEGO cells against live `mlsysim` registries |
 | `appendix_lineage.py` | Book-side lineage gates for numbers appearing in assumption appendices |
-| `book_check_lego_equations.py` | Verify prose `A / B = C` equations backed by `{python}` references |
-| `book_check_lego_load_pint.py` | Static lint ensuring physical `*_value` assignments do not use bare floats |
 | `book_check_lego_quantity_flow.py` | Advisory audit for LEGO quantity-flow and source discipline |
 | `book_check_lego_scenario_inputs.py` | Advisory audit for LEGO scenario inputs that should move into `mlsysim` |
 | `lego_focal_verify.py` | Verify LEGO focal-point coherence across QMD chapters |

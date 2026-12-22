@@ -58,5 +58,5 @@ prose supplies the noun.
 `callouts.py`, `labels.py`, and `markdown.py` hold what several checks share. Callout
 prefixes come from `books/config/shared/base/custom-numbered-blocks.yml`.
 
-The remaining `refs` scopes, `python-syntax`, `inline-python`, and `inline`, check
-Python code. They are in `binder/cli/checks/refs_checks.py`.
+The other `refs` scopes, `python-syntax`, `inline-python`, and `inline`, are in
+[`code/`](../code/README.md).

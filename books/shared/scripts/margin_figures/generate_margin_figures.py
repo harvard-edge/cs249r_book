@@ -79,7 +79,7 @@ def lego(chap: str, name: str):
     per chapter, so a second lookup continues from where the first stopped
     instead of re-running the chapter.
     """
-    from binder.tools.audit.fmt.cell_exec import exec_cell_code, make_exec_namespace
+    from binder.cli.core.cell_exec import exec_cell_code, make_exec_namespace
 
     state = _CHAPTER_STATE.get(chap)
     qmd = VOL4 / chap / f"{chap}.qmd"

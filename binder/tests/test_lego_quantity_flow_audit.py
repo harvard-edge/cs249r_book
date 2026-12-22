@@ -5,8 +5,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from binder.cli.checks.lego_prose_literals import check_file as check_prose_literals
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "binder" / "tools" / "audit"))
 
@@ -83,34 +81,3 @@ class X:
 ```""",
     )
     assert "QF007" in _rules(qmd)
-
-
-def test_prose_literals_flags_inline_code_suppression(tmp_path: Path):
-    inline_marker = "lego" + "-ok: illustrative input"
-    qmd = _write_qmd(
-        tmp_path,
-        f"""```{{python}}
-class X:
-    latency = 0.5  # {inline_marker}
-```""",
-    )
-    issues = check_prose_literals(qmd)
-    assert any("inline LEGO suppression" in labels for _, _, labels in issues)
-
-
-def test_prose_literals_allows_block_suppression_marker(tmp_path: Path):
-    qmd = _write_qmd(
-        tmp_path,
-        """::: {#exmp-demo .callout-example}
-```{python}
-class X:
-    value = 1
-```
-<!-- lego-ok-block: narrative exception queued for review -->
-This passage uses 70 percent as a qualitative range.
-<!-- end lego-ok-block -->
-:::
-""",
-    )
-    issues = check_prose_literals(qmd, strict=True)
-    assert not any("inline LEGO suppression" in labels for _, _, labels in issues)

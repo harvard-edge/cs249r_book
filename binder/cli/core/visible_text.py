@@ -1,6 +1,4 @@
-#!/usr/bin/env python3
-"""
-visible_text.py — render a prose line to the *characters a reader sees*.
+"""Render a prose line as the characters a reader sees.
 
 Used by the fmt migration's equivalence check (ASSESSMENT.md §0a, Regime 2):
 a multiplier migration moves the glyph from the string into the prose
@@ -70,8 +68,3 @@ def to_visible(s: str) -> str:
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
-
-if __name__ == "__main__":
-    import sys
-    for line in sys.stdin:
-        print(to_visible(line.rstrip("\n")))

@@ -16,12 +16,12 @@ if str(ROOT / "binder" / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "binder" / "tools"))
 
 from binder.cli.checks import (
-    code_exec,
     concept_maps,
     figure_data_provenance as fdp,
     figure_print_scale as fps,
 )
 from binder.cli.core.bib_parser import parse_bib
+from binder.cli.core.cell_runner import first_failure
 from binder.tools.scripts.content import format_python_in_qmd as fpiq
 from taxonomy.src import field_graph
 from taxonomy.src.common import ConceptGraphError
@@ -141,11 +141,11 @@ def test_figure_print_scale_cache_hit_prose_edit_and_invalidation(
 
 
 # ---------------------------------------------------------------------------
-# 3. code_exec caching, invalidation, and plt.close("all") cleanup
+# 3. cell_runner caching, invalidation, and plt.close("all") cleanup
 # ---------------------------------------------------------------------------
 
 
-def test_code_exec_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch) -> None:
+def test_cell_runner_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch) -> None:
     cache_dir = tmp_path / "cache"
     monkeypatch.setenv("BINDER_CACHE_DIR", str(cache_dir))
     monkeypatch.delenv("BINDER_NO_CACHE", raising=False)
@@ -176,7 +176,7 @@ def test_code_exec_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch)
     write_chapter("Initial prose.", plot_body)
 
     # 1. Cold run executes once, closes all matplotlib figures, and caches clean run.
-    assert code_exec.check_code_exec(qmd) == []
+    assert first_failure(qmd, qmd.read_text()) is None
     assert marker.read_text() == "1"
     import matplotlib.pyplot as plt
     assert plt.get_fignums() == []
@@ -184,22 +184,22 @@ def test_code_exec_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch)
 
     # 2. Prose-only edit hits cache without executing Python cells.
     write_chapter("Edited prose paragraph with extra words.", plot_body)
-    assert code_exec.check_code_exec(qmd) == []
+    assert first_failure(qmd, qmd.read_text()) is None
     assert marker.read_text() == "1"
 
     # 3. Editing chapter data/*.csv invalidates cache and re-executes.
     data_csv.write_text("a\n2\n", encoding="utf-8")
-    assert code_exec.check_code_exec(qmd) == []
+    assert first_failure(qmd, qmd.read_text()) is None
     assert marker.read_text() == "2"
 
     # 4. Editing cell code invalidates cache and re-executes.
     write_chapter("Edited prose paragraph with extra words.", plot_body + "\nx = 99")
-    assert code_exec.check_code_exec(qmd) == []
+    assert first_failure(qmd, qmd.read_text()) is None
     assert marker.read_text() == "3"
 
     # 5. BINDER_NO_CACHE=1 forces execution even when cached.
     monkeypatch.setenv("BINDER_NO_CACHE", "1")
-    assert code_exec.check_code_exec(qmd) == []
+    assert first_failure(qmd, qmd.read_text()) is None
     assert marker.read_text() == "4"
     monkeypatch.delenv("BINDER_NO_CACHE", raising=False)
 
@@ -211,10 +211,8 @@ def test_code_exec_cache_invalidation_and_plt_close(tmp_path: Path, monkeypatch)
         "raise RuntimeError('intentional failure')\n"
     )
     write_chapter("Broken chapter.", fail_body)
-    issues1 = code_exec.check_code_exec(qmd)
-    issues2 = code_exec.check_code_exec(qmd)
-    assert len(issues1) == 1 and "intentional failure" in issues1[0].message
-    assert len(issues2) == 1
+    for _ in range(2):
+        assert "intentional failure" in first_failure(qmd, qmd.read_text()).message
     assert marker.read_text() == "6"
 
 

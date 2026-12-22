@@ -1,9 +1,5 @@
 """Tests for the fmt-migration visible-text normalizer (Regime-2 equivalence)."""
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/audit/fmt"))
-from visible_text import to_visible  # noqa: E402
+from binder.cli.core.visible_text import to_visible
 
 
 def test_multiplier_glyph_relocation_equivalent():

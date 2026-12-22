@@ -155,7 +155,7 @@ CH=books/vol1/01_introduction/01_introduction.qmd
 ./binder/binder check refs --scope inline --path "$CH"
 ```
 
-**Prose-unit contract (two lanes):** `lego-prose-units` (`binder/cli/checks/lego_prose_units.py`)
+**Prose-unit contract (two lanes):** `lego-prose-units` (`binder/topics/code/lego_prose_units.py`)
 flags domain glyphs (`FLOP/byte`, `TFLOP/s`, `g/kWh`, `GB`, …) immediately after a
 **closed** `` `{python} *_str` `` output. `prose-contract` (`check math --scope prose-contract`,
 `binder/topics/math/prose_contract.py`) flags `%`, `$`, scale,

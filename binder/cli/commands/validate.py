@@ -45,7 +45,6 @@ from binder.cli.commands._validation_targets import (
     expand_qmd_roots,
     is_chapter_qmd,
 )
-from binder.cli.core.project_config import resolve_baseline_path
 from binder.cli.core.validation_types import (
     ASSIGN_PATTERN as ASSIGN_PATTERN,
     CANONICAL_INLINE_SUFFIXES as CANONICAL_INLINE_SUFFIXES,
@@ -70,6 +69,7 @@ from binder.cli.core.validation_types import (
 )
 from binder.topics.check import Check, run_check
 from binder.topics.bib import verify
+from binder.topics.code import inline, lego_prose_literals
 from binder.topics.math import attr_leaks
 from binder.topics.refs import cross_refs, duplicates, labels, orphans
 from binder.topics.registry import checks_in_group
@@ -225,18 +225,7 @@ class ValidateCommand:
             Scope("boundary", "_run_binder_boundary", default=True,
                   note="verify binder/ contains no book data, legacy paths, or repo2docker collisions"),
         ],
-        "refs": [
-            # All Volume IV Python cells are syntax-checked in the curated refs gate.
-            Scope("python-syntax", "_run_python_syntax", default=True),
-            # inline-python + self-ref currently fail on dev (corpus debt).
-            # Runnable on demand via --scope or --all-scopes.
-            Scope("inline-python", "_run_inline_python", default=False),
-            # inline scope is run with --check-patterns OFF in the curated set
-            # (matches former pre-commit hook). Pattern hazards still live in
-            # the corpus; opt in with --check-patterns when cleaning them up.
-            Scope("inline", "_run_inline_refs"),
-            *_topic_scopes("refs"),
-        ],
+        "refs": _topic_scopes("refs"),
         "labels": _topic_scopes("labels"),
         "headers": _topic_scopes("headers"),
         "bib": _topic_scopes("bib"),
@@ -285,53 +274,7 @@ class ValidateCommand:
                   note="concepts used before their owning chapter (schema v2 maps)"),
             *_topic_scopes("structure"),
         ],
-        "code": [
-            Scope("exec", "_run_code_exec",
-                  note="execute all {python} cells to verify zero runtime errors", default=True),
-            Scope("inline-order", "_run_inline_ref_order",
-                  note="inline {python} references must not appear before their defining cell"),
-            Scope("python-echo", "_run_python_echo",
-                  note="echo: false on python blocks"),
-            Scope("str-latex-leak", "_run_str_latex_leak",
-                  note="*_str exports must not contain raw LaTeX"),
-            Scope("lego-dead-code", "_run_lego_dead_code",
-                  note="LEGO variables defined but never referenced"),
-            Scope("lego-prose-literals", "_run_lego_prose_literals",
-                  note="hardcoded numbers in callout walkthroughs that share {python} refs"),
-            Scope("lego-prose-units", "_run_lego_prose_units",
-                  note="unit/currency tokens after {python} *_str refs", default=False),
-            Scope("rendered-doubled-words", "_run_rendered_doubled_words",
-                  note="doubled words visible only after {python} substitution "
-                       "(executes cells; no Quarto build)", default=False),
-            Scope("lego-load-pint", "_run_lego_load_pint",
-                  note="physical *_value assignments must use ureg/registry", default=False),
-            Scope("lego-equations", "_run_lego_equations",
-                  note="A/B=C prose lines must match computed values", default=False),
-            Scope("lego-units", "_run_lego_units",
-                  note="LEGO unit discipline (fail on new findings above baseline)", default=True),
-            # Added 2026-08-17 after a pass that hand-tightened stage-3 guards
-            # across ~15 chapters (46f6f80d, and the fix(...) run that followed).
-            # lego.md forbids a guard that only proves a value exists or is
-            # positive: it passes even when a registry change invalidates the
-            # prose claim it is supposed to protect. Opt-in until the existing
-            # occurrences are retired, then flip to default=True.
-            Scope("lego-guard-strength", "_run_lego_guard_strength",
-                  note="stage-3 check() guards must bound the prose claim, "
-                       "not merely assert existence or positivity", default=False),
-            Scope("lego-cell-architecture", "_run_lego_cell_architecture",
-                  note="single-class and class-first placement invariants", default=False),
-            Scope("lego-stage4-purity", "_run_lego_stage4_purity",
-                  note="Stage 4 (OUTPUT) contains strictly display string assignments", default=False),
-            # Added 2026-05-26: \\${python} collision — escaped dollar before
-            # {python} silently fails to render; correct form is \\$\\`{python}.
-            Scope("python-dollar-collision", "_run_python_dollar_collision",
-                  note="\\${python} collision — escaped dollar silently kills inline expr"),
-            # Added 2026-05-26: scan built HTML for literal {python} text that
-            # leaked through Quarto (expression failed to evaluate). Requires
-            # a prior html-audit build. Default=False (opt-in audit).
-            Scope("rendered-python-leak", "_run_rendered_python_leak",
-                  note="literal {python} leaked into rendered HTML", default=False),
-        ],
+        "code": _topic_scopes("code"),
         "tables": _topic_scopes("tables"),
         "listings": _topic_scopes("listings"),
         "index": _topic_scopes("index"),
@@ -518,8 +461,7 @@ class ValidateCommand:
         # corpus has known noise that needs cleanup before flipping default).
         parser.add_argument("--check-patterns", action="store_true", default=False, help="refs --scope inline: include pattern hazard checks (opt-in; noisy on dev)")
         parser.add_argument("--no-check-patterns", action="store_false", dest="check_patterns", help="refs --scope inline: skip pattern hazard checks (default)")
-        parser.add_argument("--check-scope", action="store_true", default=False, help="refs --scope inline: retired (its analysis was removed); reports an error if passed")
-        parser.add_argument("--no-check-scope", action="store_false", dest="check_scope", help="refs --scope inline: skip scope analysis")
+        parser.add_argument("--strict", action="store_true", default=False, help="code --scope lego-prose-literals: also flag every quantity in a callout that displays a computed value")
         parser.add_argument("--include-lightbox", action="store_true", default=False, help="math --scope attr-leaks: also surface fig-cap/tbl-cap math that leaks into HTML lightbox tooltips (warning, opt-in; ~70 pre-existing instances on dev)")
         parser.add_argument("--figures", action="store_true", help="labels: filter to figures")
         parser.add_argument("--tables", action="store_true", help="labels: filter to tables")
@@ -749,9 +691,6 @@ class ValidateCommand:
             # Some runners need extra kwargs
             if scope_obj.check is not None:
                 results.append(self._run_topic_check(scope_obj.check, root, ns))
-            elif method_name == "_run_inline_refs":
-                results.append(method(root, check_patterns=ns.check_patterns,
-                                      check_scope=getattr(ns, 'check_scope', False)))
             elif method_name == "_run_check_references":
                 results.append(method(root, ns))
             elif method_name in (
@@ -794,6 +733,10 @@ class ValidateCommand:
             return attr_leaks.WITH_LIGHTBOX
         if check is cross_refs.CHECK and is_set("citations_in_code") != is_set("citations_in_raw"):
             return cross_refs.IN_CODE if is_set("citations_in_code") else cross_refs.IN_RAW
+        if check is inline.CHECK and is_set("check_patterns"):
+            return inline.WITH_PATTERNS
+        if check is lego_prose_literals.CHECK and is_set("strict"):
+            return lego_prose_literals.STRICT
         if check is verify.CHECK and is_set("offline"):
             return verify.OFFLINE
         if check in (duplicates.CHECK, orphans.CHECK):
@@ -819,14 +762,14 @@ class ValidateCommand:
             files = self._bib_files(root)
         elif check.suffix == ".html":
             repo_root = self.config_manager.root_dir
-            files = self._files_with_suffix(root, ".html")
-            if not files and root.is_dir():
-                root = repo_root / "books" / "_build" / "html-audit"
-                files = self._files_with_suffix(root, ".html")
+            built = repo_root / "books" / "_build"
+            if root.suffix != ".html" and not root.resolve().is_relative_to(built.resolve()):
+                root = built / "html-audit"  # the book's source stands for its built pages
                 if not root.exists():
                     issue = self._missing_html_audit(root, repo_root)
                     return self._result(
                         check.report_name, check.description, 0, [issue], time.time())
+            files = self._files_with_suffix(root, ".html")
             read_text = self._read_text
 
             def display_path(path: Path) -> str:
@@ -1258,159 +1201,12 @@ class ValidateCommand:
             start,
         )
 
-    _CALLOUT_OPEN_RE = re.compile(r"^:{3,}\s*\{([^}]*)\}")
-    _ATTR_CLASS_RE = re.compile(r"\.([A-Za-z0-9_-]+)")
-
-    def _run_python_syntax(self, root: Path) -> ValidationRunResult:
-        """Compile every ```{python} code block to catch syntax errors."""
-        return _import_check_module("refs_checks").run_python_syntax(self, root)
-
-    def _run_inline_python(self, root: Path) -> ValidationRunResult:
-        """refs --scope inline-python: flag inline Python syntax and placement hazards."""
-        return _import_check_module("refs_checks").run_inline_python(self, root)
-
-    def _run_inline_refs(self, root: Path, check_patterns: bool,
-                         check_scope: bool = False) -> ValidationRunResult:
-        """refs --scope inline: flag inline Python references not defined in Python cells."""
-        return _import_check_module("refs_checks").run_inline_refs(
-            self, root, check_patterns, check_scope=check_scope
-        )
-
     def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
         """Report outdated Explore inputs before the book falls back to static figures."""
         return _import_check_module("figures_checks").run_explore_bindings(self, root)
 
     # The baseline generator sets this to False to count every violation.
     use_captions_baseline = True
-
-    # ------------------------------------------------------------------
-    # Python Code Block Live Execution Verification
-    # ------------------------------------------------------------------
-
-    def _run_code_exec(self, root: Path) -> ValidationRunResult:
-        """Execute all {python} blocks in QMD files to verify zero runtime errors."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        from binder.cli.checks.code_exec import check_code_exec
-
-        for f in files:
-            exec_issues = check_code_exec(f)
-            for ei in exec_issues:
-                issues.append(
-                    ValidationIssue(
-                        file=self._relative_file(f),
-                        line=ei.line,
-                        code="python_exec_error",
-                        message=ei.message,
-                        severity="error",
-                        context=ei.context,
-                    )
-                )
-
-        return ValidationRunResult(
-            name="exec",
-            description=f"Python cell execution ({len(files)} files)",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    # ------------------------------------------------------------------
-    # Inline Reference Execution Order
-    # ------------------------------------------------------------------
-
-    def _run_inline_ref_order(self, root: Path) -> ValidationRunResult:
-        """Check that inline {python} references appear after their defining cell."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        from binder.cli.checks.inline_ref_order import check_inline_order
-
-        for f in files:
-            order_issues = check_inline_order(f, self._read_text(f))
-            for oi in order_issues:
-                issues.append(
-                    ValidationIssue(
-                        file=self._relative_file(f),
-                        line=oi.line,
-                        code="inline_ref_before_definition",
-                        message=oi.message,
-                        severity="error",
-                        context=oi.raw,
-                    )
-                )
-
-        return ValidationRunResult(
-            name="inline-order",
-            description="Inline {python} references defined before use",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_python_echo(self, root: Path) -> ValidationRunResult:
-        """Ensure every ```{python} block has #| echo: false (code must not appear in output)."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        block_start_re = re.compile(r"^```\{python\}")
-        block_end_re = re.compile(r"^```\s*$")
-        # Quarto chunk option: #| echo: false (with optional whitespace)
-        echo_false_re = re.compile(r"#\|\s*echo\s*:\s*false", re.IGNORECASE)
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            i = 0
-            while i < len(lines):
-                line = lines[i]
-                if not block_start_re.match(line):
-                    i += 1
-                    continue
-                start_line = i + 1
-                found_echo_false = False
-                j = i + 1
-                # Scan option lines: #| key: value, or blank, until we hit code or closing ```
-                while j < len(lines):
-                    next_line = lines[j]
-                    if block_end_re.match(next_line):
-                        break
-                    stripped = next_line.strip()
-                    if echo_false_re.search(stripped):
-                        found_echo_false = True
-                        break
-                    # Option line or blank — keep scanning
-                    if stripped.startswith("#|") or not stripped:
-                        j += 1
-                        continue
-                    # Non-option line (actual code or comment) — options are done
-                    break
-                if not found_echo_false:
-                    issues.append(
-                        ValidationIssue(
-                            file=self._relative_file(file),
-                            line=start_line,
-                            code="python_missing_echo_false",
-                            message="Python block must include #| echo: false — code must not appear in rendered output",
-                            severity="error",
-                            context=lines[i].strip()[:120],
-                            suggestion="Add `#| echo: false` as the first line after ```{python}",
-                        )
-                    )
-                # Advance past this block to the line after closing ```
-                k = j
-                while k < len(lines) and not block_end_re.match(lines[k]):
-                    k += 1
-                i = k + 1
-
-        return ValidationRunResult(
-            name="python-echo",
-            description="Check Python blocks have echo: false",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
 
     def _run_concept_order(self, root: Path) -> ValidationRunResult:
         """Report schema-v2 concepts touched before their owning chapter teaches them."""
@@ -1420,122 +1216,6 @@ class ValidateCommand:
         """Validate concept-map YAML files and QMD frontmatter wiring."""
         return _import_check_module("structure_checks").run_concept_maps(
             self, root, include_order=include_order
-        )
-
-    # Backslash-LaTeX commands commonly seen leaking. Kept conservative —
-    # adding new commands here is safe (more catches), but any addition that
-    # introduces false positives in legitimate prose should be reviewed.
-    _ATTR_LATEX_COMMANDS = (
-        r"times|frac|approx|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|"
-        r"iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|"
-        r"omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega|"
-        r"sqrt|sum|int|cdot|leq|geq|neq|partial|nabla|infty|"
-        r"log|ln|exp|min|max|pm|mp|forall|exists|in|notin|to|gets|"  # codespell:ignore notin
-        r"mapsto|rightarrow|Rightarrow|prod|equiv|sim|propto|"
-        r"land|lor|neg|text|mathbf|mathit|mathcal|mathbb"
-    )
-
-    # ------------------------------------------------------------------
-    # Code: LaTeX inside *_str Python exports (the original bug)
-    # ------------------------------------------------------------------
-    #
-    # WHY THIS EXISTS
-    #
-    # The `_str` suffix is the project's convention for "this Python value is
-    # plain text destined for an inline `{python}` substitution". Inline
-    # `{python}` substitutions happen AFTER Pandoc's math parser runs, so any
-    # raw LaTeX (`$...$`, `\\command`, `^{...}`) embedded in a `_str` export
-    # survives into the rendered output as literal text. The fix is either:
-    #   - Wrap the export in fmt_math() — and rename it `_math` so the
-    #     suffix tells the next reader "this is a Markdown-wrapped LaTeX
-    #     object, not a plain string."
-    #   - Or compute and emit the value as plain text / Unicode.
-    # See the project prose style guide ("Anti-pattern: bare LaTeX inside a
-    # `_str` export").
-
-    # `_str` assignments inside Python code blocks. Capture the variable name
-    # so we can include it in the error message and skip `_math`/other names.
-    _STR_ASSIGN_RE = re.compile(
-        r"""^\s*(?P<lhs>[A-Za-z_][A-Za-z0-9_.]*_str)\s*=\s*(?P<rhs>[fFrR]{0,2}["'].*)$"""
-    )
-    # Common LaTeX commands likely to appear inside an f-string. Pre-compiled
-    # with the leading backslash already escaped for the Python source.
-    _STR_LATEX_CMD_RE = re.compile(rf"\\\\(?:{_ATTR_LATEX_COMMANDS})\b")
-    # `$...$` math span inside a Python string. Conservative on two axes:
-    #   1. Requires a non-space char immediately after the opening `$` to
-    #      avoid matching legitimate uses of `$` for currency in plain prose.
-    #   2. Excludes `$` immediately followed by `{` — that is f-string
-    #      substitution syntax for currency formatting (`f"${rate:.0f}"`),
-    #      which writes a literal `$` followed by the substituted value.
-    #      Math spans never have `${`-form openings.
-    _STR_DOLLAR_MATH_RE = re.compile(r"(?<!\\)\$(?!\{)[^\s$][^$\n]{0,80}?(?<!\\)\$")
-    # `^{...}` inside a Python string — LaTeX-only syntax, never legitimate
-    # in a plain `_str` value.
-    _STR_CARET_BRACE_RE = re.compile(r"\^\{[^}\n]{1,40}\}")
-    # Comment / docstring discriminator: skip lines that are obviously
-    # docstrings or comments (these don't affect rendering).
-    _PY_COMMENT_RE = re.compile(r"^\s*#")
-
-    def _run_str_latex_leak(self, root: Path) -> ValidationRunResult:
-        """`*_str` exports must be plain text — no embedded LaTeX."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        block_start = re.compile(r"^```\{python\}")
-        block_end = re.compile(r"^```\s*$")
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_python = False
-            for idx, line in enumerate(lines, 1):
-                if block_start.match(line):
-                    in_python = True
-                    continue
-                if block_end.match(line):
-                    in_python = False
-                    continue
-                if not in_python:
-                    continue
-                if self._PY_COMMENT_RE.match(line):
-                    continue
-
-                m = self._STR_ASSIGN_RE.match(line)
-                if not m:
-                    continue
-                lhs = m.group("lhs")
-                rhs = m.group("rhs")
-
-                hits: list[tuple] = []
-                if self._STR_DOLLAR_MATH_RE.search(rhs):
-                    hits.append(("str_export_dollar_math",
-                                 f"`{lhs}` contains `$...$` math — `_str` exports must be plain text. "
-                                 f"Rename to `{lhs[:-4]}_math` and wrap in `fmt_math(...)`."))
-                if self._STR_LATEX_CMD_RE.search(rhs):
-                    hits.append(("str_export_latex_cmd",
-                                 f"`{lhs}` contains a LaTeX command (`\\\\times`, `\\\\frac`, `\\\\alpha`, …) — "
-                                 f"`_str` exports must be plain text. Rename to `{lhs[:-4]}_math` and wrap in `fmt_math(...)`."))
-                if self._STR_CARET_BRACE_RE.search(rhs):
-                    hits.append(("str_export_caret_brace",
-                                 f"`{lhs}` contains `^{{...}}` / `_{{...}}` — `_str` exports must be plain text. "
-                                 f"Rename to `{lhs[:-4]}_math` and wrap in `fmt_math(...)`, or emit Unicode (³, ₂, …)."))
-
-                for code, message in hits:
-                    issues.append(ValidationIssue(
-                        file=self._relative_file(file),
-                        line=idx,
-                        code=code,
-                        message=message,
-                        severity="error",
-                        context=line.strip()[:160],
-                    ))
-
-        return ValidationRunResult(
-            name="str-latex-leak",
-            description="*_str Python exports must not contain raw LaTeX (use fmt_math())",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
         )
 
     # ------------------------------------------------------------------
@@ -2056,7 +1736,6 @@ class ValidateCommand:
         if root and root.name in all_vols:
             return [root.name]
         return ["vol1", "vol2"]
-
 
     def _pdf_targets(self, root: Path, flags: Dict[str, bool]) -> Tuple[Path, Path, List[str]]:
         """Return ``(repo_root, quarto_dir, volumes)`` for a built-PDF scope."""
@@ -2808,277 +2487,6 @@ class ValidateCommand:
     # check summary table.
     # ------------------------------------------------------------------
 
-    def _run_lego_dead_code(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-dead-code: LEGO variables defined but never used.
-
-        Native implementation backed by cli.checks.lego_dead_code.
-        """
-        from binder.cli.checks.lego_dead_code import audit_paths
-
-        t0 = time.time()
-        files = self._qmd_files(root)
-        issues = self._issues_from_violations(audit_paths(files)) if files else []
-        return ValidationRunResult(
-            name="lego-dead-code",
-            description="LEGO variables defined but never referenced",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_lego_prose_literals(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-prose-literals: walkthrough prose must not hardcode computed operands."""
-        return self._run_registry_file_check(
-            root, "check_lego_prose_literals", "lego-prose-literals", "LEGO walkthrough prose literal scan")
-
-    def _run_lego_prose_units(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-prose-units: units after {python} *_str in prose."""
-        return self._run_registry_file_check(
-            root, "check_lego_prose_units", "lego-prose-units", "LEGO prose unit-after-_str scan")
-
-    def _run_rendered_doubled_words(self, root: Path) -> ValidationRunResult:
-        """code --scope rendered-doubled-words: doubled words after substitution.
-
-        Source-level scans cannot see these: in ```{python} X.fps_str` FPS`` the
-        source holds one "FPS" and the render shows two. Executes LEGO cells.
-        """
-        return self._run_registry_file_check(
-            root, "check_rendered_doubled_words", "rendered-doubled-words", "doubled words in substituted prose")
-
-    def _run_lego_load_pint(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-load-pint: physical *_value must use ureg/registry."""
-        return self._run_registry_file_check(
-            root, "check_lego_load_pint", "lego-load-pint", "LEGO pint LOAD lint")
-
-    def _run_lego_equations(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-equations: numeric A/B=C coherence in prose."""
-        return self._run_registry_file_check(
-            root, "check_lego_equations", "lego-equations", "LEGO equation coherence")
-
-    def _run_lego_cell_architecture(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-cell-architecture: single-class and class-first placement."""
-        return self._run_registry_file_check(
-            root, "check_lego_cell_architecture", "lego-cell-architecture", "LEGO cell architecture scan")
-
-    def _run_lego_stage4_purity(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-stage4-purity: Stage 4 display string purity."""
-        return self._run_registry_file_check(
-            root, "check_lego_stage4_purity", "lego-stage4-purity", "LEGO Stage 4 purity scan")
-
-    # ── LEGO stage-3 guard strength ────────────────────────────────────────
-    #
-    # lego.md, "Stage 3 (GUARD) Rule: Guard the Prose Claims":
-    #
-    #     Loose check (Forbidden): check(result > 0) or check(die_area is not
-    #     None). Loose checks pass even when a parameter change invalidates
-    #     the text!
-    #
-    # A guard exists so that a registry or formula change fails loudly instead
-    # of silently drifting away from the sentence it backs. A positivity or
-    # existence assertion cannot do that: almost every physical quantity in the
-    # book is positive, so the check is true before and after the drift.
-    #
-    # Added 2026-08-17, after a pass hand-tightened these across ~15 chapters.
-
-    #: Predicate shapes that prove nothing about the prose claim.
-    _WEAK_GUARD_PATTERNS = (
-        (re.compile(r"^.+\bis\s+(?:not\s+)?None$"), "existence only"),
-        (re.compile(r"^len\s*\(.+\)\s*(?:>|>=|!=)\s*0$"), "non-empty only"),
-        (re.compile(r"^.+?(?:>|>=|!=)\s*0(?:\.0+)?\s*(?:\*\s*[\w.]+)?$"), "positivity only"),
-    )
-
-    @staticmethod
-    def _first_call_argument(text: str) -> str | None:
-        """Return the first top-level argument of a call, given the text after '('.
-
-        Splits on the first comma that is not nested inside brackets or quotes,
-        so `check(abs(a - b) < 0.1, "msg")` yields `abs(a - b) < 0.1`.
-        """
-        depth = 0
-        quote = None
-        for idx, ch in enumerate(text):
-            if quote:
-                if ch == quote and (idx == 0 or text[idx - 1] != "\\"):
-                    quote = None
-                continue
-            if ch in "\"'":
-                quote = ch
-            elif ch in "([{":
-                depth += 1
-            elif ch in ")]}":
-                if depth == 0:
-                    return text[:idx]
-                depth -= 1
-            elif ch == "," and depth == 0:
-                return text[:idx]
-        return None
-
-    def _run_lego_guard_strength(self, root: Path) -> ValidationRunResult:
-        """code --scope lego-guard-strength: stage-3 guards must bound the claim."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-        call = re.compile(r"\bcheck\s*\(")
-
-        for file in files:
-            in_python = False
-            for idx, line in enumerate(self._read_text(file).splitlines(), 1):
-                stripped = line.strip()
-                if stripped.startswith("```"):
-                    # Track only python cells; guards live nowhere else.
-                    in_python = (not in_python) and "{python}" in stripped
-                    continue
-                if not in_python or stripped.startswith("#"):
-                    continue
-                m = call.search(line)
-                if not m:
-                    continue
-                predicate = self._first_call_argument(line[m.end():])
-                if predicate is None:
-                    continue  # guard wraps onto the next line; skip rather than guess
-                predicate = predicate.strip()
-                for pattern, why in self._WEAK_GUARD_PATTERNS:
-                    if pattern.match(predicate):
-                        issues.append(
-                            ValidationIssue(
-                                file=self._relative_file(file),
-                                line=idx,
-                                code="lego_guard_strength",
-                                message=(
-                                    f"Guard asserts {why}; bound the prose claim "
-                                    f"instead (see lego.md stage 3)"
-                                ),
-                                severity="warning",
-                                context=predicate[:120],
-                            )
-                        )
-                        break
-
-        return ValidationRunResult(
-            name="lego-guard-strength",
-            description="Stage-3 check() guards must bound the prose claim",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
-    def _run_lego_units(self, root: Path) -> ValidationRunResult:
-        """Report LEGO unit issues above the recorded baseline. New issues fail the check."""
-        import json
-        from binder.cli.checks.lego_units import lint_file
-
-        t0 = time.time()
-        repo = self.config_manager.root_dir
-        qmd_files = self._qmd_files(root)
-        baseline = resolve_baseline_path(repo, "lego_units_baseline.json")
-        allowed: set[tuple[str, str, str]] = set()
-        if baseline.exists():
-            for entry in json.loads(baseline.read_text(encoding="utf-8")):
-                allowed.add((entry["rule"], entry["file"], entry["message"]))
-
-        issues: list[ValidationIssue] = []
-        for qmd in qmd_files:
-            for issue in lint_file(qmd, repo):
-                key = (issue.rule, issue.file, issue.message)
-                if key in allowed:
-                    continue
-                issues.append(
-                    ValidationIssue(
-                        file=issue.file,
-                        line=issue.line,
-                        code=issue.rule,
-                        message=issue.message,
-                        severity=issue.severity,
-                    )
-                )
-        return ValidationRunResult(
-            name="lego-units",
-            description=f"LEGO unit discipline lint ({len(qmd_files)} files)",
-            files_checked=len(qmd_files),
-            issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    # ------------------------------------------------------------------
-    # Check 1: \${python} collision detector  (code group)
-    # ------------------------------------------------------------------
-    #
-    # An escaped dollar immediately before {python} — i.e. \${python} —
-    # silently fails to render as an inline expression. The correct form
-    # is \$\`{python}  (backtick between \$ and {python}).
-    # Zero violations expected on the current corpus; this prevents
-    # regression.
-
-    # Pattern: backslash-dollar immediately before {python} WITHOUT a
-    # preceding backtick.  The negative lookbehind ensures we skip the
-    # correct form \$`{python}.
-    _DOLLAR_PYTHON_COLLISION = re.compile(
-        r"(?<!`)"           # not preceded by backtick (the correct form)
-        r"\\\$\{python\}"   # literal \${python}
-    )
-
-    def _run_python_dollar_collision(self, root: Path) -> ValidationRunResult:
-        r"""Flag \${python} in QMD prose — silently fails to render."""
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        raw_latex_start = re.compile(r"^\\\[|^\$\$|^\\begin\{")
-        raw_latex_end = re.compile(r"^\\\]|^\$\$|^\\end\{")
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            in_raw_latex = False
-            for idx, line in enumerate(lines, 1):
-                stripped = line.strip()
-                # Toggle code fences
-                if stripped.startswith("```"):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                # Skip raw LaTeX blocks (display math, \begin{} environments).
-                # A block that opens and closes on one line (`$$ x $$`) must not
-                # switch the state on, or the prose after it goes unscanned.
-                if raw_latex_start.match(stripped):
-                    one_line = (
-                        (stripped.startswith("$$") and stripped.count("$$") >= 2)
-                        or (stripped.startswith("\\[") and "\\]" in stripped)
-                        or (stripped.startswith("\\begin{") and "\\end{" in stripped)
-                    )
-                    in_raw_latex = not one_line
-                    continue
-                if in_raw_latex:
-                    if raw_latex_end.match(stripped) or stripped.endswith(("$$", "\\]")):
-                        in_raw_latex = False
-                    continue
-
-                for m in self._DOLLAR_PYTHON_COLLISION.finditer(line):
-                    context = line[max(0, m.start() - 10): min(len(line), m.end() + 20)].strip()
-                    issues.append(
-                        ValidationIssue(
-                            file=self._relative_file(file),
-                            line=idx,
-                            code="python_dollar_collision",
-                            message=(
-                                r"\${python} silently fails to render — "
-                                r"use \$\`{python} (backtick between \$ and {python})"
-                            ),
-                            severity="error",
-                            context=context,
-                            suggestion=r"\${python} x_str` → \$`{python} x_str`",
-                        )
-                    )
-
-        return ValidationRunResult(
-            name="python-dollar-collision",
-            description=r"\${python} collision detector (prevents silent render failure)",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
     # ------------------------------------------------------------------
     # Check 3: PDF UserWarning check  (pdf group, default=False)
     # ------------------------------------------------------------------
@@ -3130,18 +2538,6 @@ class ValidateCommand:
         return self._result("pdf-warnings", f"PDF UserWarning scan ({', '.join(volumes)})",
                             checked, issues, t0)
 
-    # ------------------------------------------------------------------
-    # Check 6: rendered {python} leak check  (code group, default=False)
-    # ------------------------------------------------------------------
-    #
-    # Post-render: scan all HTML files in _build/html-audit/ for literal
-    # {python} text that escaped Quarto inline-expression evaluation.
-    # Excludes {python} inside <code> tags (legitimate code listings).
-
-    _RENDERED_PYTHON_LEAK = re.compile(r"\{python\}")
-    # Match {python} inside <code>...</code> — these are legitimate.
-    _CODE_TAG_PYTHON = re.compile(r"<code[^>]*>.*?\{python\}.*?</code>", re.DOTALL)
-
     def _missing_html_audit(self, html_root: Path, repo_root: Path) -> ValidationIssue:
         """Issue for a rendered-HTML scope whose cached html-audit build is absent."""
         rel = self._pdf_rel(html_root, repo_root)
@@ -3154,50 +2550,3 @@ class ValidateCommand:
             suggestion="Populate the cache first: binder/tools/audit/fmt/render_html.sh",
         )
 
-    def _run_rendered_python_leak(self, root: Path) -> ValidationRunResult:
-        """Scan built HTML for literal {python} that leaked through Quarto."""
-        t0 = time.time()
-        repo_root = Path(__file__).resolve().parents[3]
-        html_audit_dir = repo_root  / "books" / "_build" / "html-audit"
-        issues: List[ValidationIssue] = []
-
-        if not html_audit_dir.is_dir():
-            return self._result("rendered-python-leak", "Literal {python} leak scan", 0,
-                                [self._missing_html_audit(html_audit_dir, repo_root)], t0)
-
-        html_files = sorted(html_audit_dir.rglob("*.html"))
-        for html_file in html_files:
-            try:
-                content = html_file.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-
-            # Blank {python} inside <code> tags (legitimate) without shifting
-            # offsets, so line numbers still index into the file.
-            cleaned = self._CODE_TAG_PYTHON.sub(
-                lambda c: re.sub(r"[^\n]", " ", c.group(0)), content)
-
-            for m in self._RENDERED_PYTHON_LEAK.finditer(cleaned):
-                line_num = cleaned.count("\n", 0, m.start()) + 1
-                start_ctx = max(0, m.start() - 40)
-                end_ctx = min(len(cleaned), m.end() + 40)
-                context = cleaned[start_ctx:end_ctx].replace("\n", " ").strip()[:120]
-                issues.append(ValidationIssue(
-                    file=str(html_file.relative_to(repo_root)),
-                    line=line_num,
-                    code="rendered_python_leak",
-                    message=(
-                        "Literal {python} found in rendered HTML — "
-                        "Quarto failed to evaluate an inline expression"
-                    ),
-                    severity="error",
-                    context=context,
-                ))
-
-        return ValidationRunResult(
-            name="rendered-python-leak",
-            description=f"Literal {{python}} leak scan ({len(html_files)} HTML files)",
-            files_checked=len(html_files),
-            issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
