@@ -23,6 +23,7 @@ from binder.topics.check import Check, Finding, Page
 from binder.topics.tables.markdown import (
     LABELED_CAPTION,
     PIPE_ROW,
+    follows_table,
     is_prose,
     starts_pipe_table,
 )
@@ -71,21 +72,26 @@ def _nearby_text(lines: list[str], start: int, end: int) -> str:
     """Return the text around a table where its caption could be.
 
     Text above counts as well, so a misplaced caption is reported once, by
-    ``caption-position``, and not also as missing here.
-
-    Known gap: the upward search passes ``:::`` lines, so the first table in a
-    callout is not reported when the text just before the callout is a caption.
+    ``caption-position``, and not also as missing here. A caption that already
+    belongs to another table does not count.
     """
-    after = [line for line in lines[end:] if line.strip()][:5]
+    after: list[str] = []
+    for index in range(end, len(lines)):
+        if len(after) == 5 or starts_pipe_table(lines, index):
+            break
+        if lines[index].strip():
+            after.append(lines[index])
     before: list[str] = []
-    for line in reversed(lines[:start]):
-        text = line.strip()
+    for index in range(start - 1, -1, -1):
+        text = lines[index].strip()
         if len(before) == 3 or text.startswith(("#", "```", "|")):
             break
+        if _ANY_CAPTION.match(lines[index]):
+            if not follows_table(lines, index):
+                before.append(lines[index])
+            break
         if text:
-            before.append(line)
-            if text.startswith(":") and not text.startswith("::"):
-                break
+            before.append(lines[index])
     return "\n".join(after + before)
 
 

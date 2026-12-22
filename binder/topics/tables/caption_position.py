@@ -19,7 +19,7 @@ from typing import Iterator, Optional
 from binder.topics.check import Check, Finding, Page
 from binder.topics.tables.markdown import (
     LABELED_CAPTION,
-    PIPE_ROW_START,
+    follows_table,
     is_prose,
     starts_pipe_table,
 )
@@ -31,7 +31,7 @@ def find(page: Page) -> Iterator[Finding]:
     for index, prose in enumerate(is_prose(lines)):
         if not prose or not LABELED_CAPTION.match(lines[index]):
             continue
-        if _follows_table(lines, index):
+        if follows_table(lines, index):
             continue
         table = _table_below(lines, index)
         if table is None:
@@ -50,15 +50,6 @@ def find(page: Page) -> Iterator[Finding]:
                 "`: **Title**: explanation. {#tbl-id}`."
             ),
         )
-
-
-def _follows_table(lines: list[str], caption: int) -> bool:
-    """True when the nearest content above the caption is a table row."""
-    for line in reversed(lines[:caption]):
-        text = line.strip()
-        if text and not text.startswith(("\\index{", ":::")):
-            return PIPE_ROW_START.match(line) is not None
-    return False
 
 
 def _table_below(lines: list[str], caption: int) -> Optional[int]:

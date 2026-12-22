@@ -24,6 +24,15 @@ def starts_pipe_table(lines: list[str], index: int) -> bool:
     )
 
 
+def follows_table(lines: list[str], caption: int) -> bool:
+    """True when the nearest content above the caption is a table row."""
+    for line in reversed(lines[:caption]):
+        text = line.strip()
+        if text and not text.startswith(("\\index{", ":::")):
+            return PIPE_ROW_START.match(line) is not None
+    return False
+
+
 def is_prose(lines: list[str]) -> list[bool]:
     """For each line, True when it is outside code blocks and is not a ``:::`` fence."""
     flags = []

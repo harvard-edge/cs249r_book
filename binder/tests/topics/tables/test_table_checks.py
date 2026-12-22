@@ -35,6 +35,14 @@ CASES = {
         f"::: {{.callout-note}}\n{ROWS}:::\n",
         [(2, "table_missing_caption")],
     ),
+    "callout after a captioned table": (
+        "tables:caption-required",
+        f"{GOOD_TABLE}\n::: {{.callout-note}}\n{ROWS}:::\n",
+        [(8, "table_missing_caption")],
+    ),
+    "no caption before a captioned table": (
+        "tables:caption-required", f"{ROWS}\n{GOOD_TABLE}", [(1, "table_missing_caption")]),
+    "misplaced caption": ("tables:caption-required", f"{CAPTION}\n{ROWS}", []),
     "no label": (
         "tables:caption-required",
         f"{ROWS}\n: **Title**: Text.\n",
