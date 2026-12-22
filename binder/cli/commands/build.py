@@ -830,7 +830,7 @@ class BuildCommand:
             volume: Optional specific volume ('vol1'..'vol4'). If omitted, reset all book volumes.
 
         Returns:
-            True if at least one config was reset successfully.
+            True if every config was reset.
         """
         format_type = format_type.lower()
         if format_type not in {"html", "pdf", "epub"}:
@@ -843,6 +843,7 @@ class BuildCommand:
             targets = self.config_manager.iter_volume_configs(format_type)
 
         reset_count = 0
+        failed = False
         reset_volumes: List[str] = []
         stem_prefix = f"_quarto-{format_type}-"
 
@@ -877,9 +878,12 @@ class BuildCommand:
                 console.print(f"[green]✓[/green] Reset config: {rel}")
             except Exception as e:
                 console.print(f"[red]❌ Failed to reset {cfg.name}: {e}[/red]")
+                failed = True
 
         if reset_count == 0:
             console.print("[red]❌ No configs were reset.[/red]")
+            return False
+        if failed:
             return False
 
         scope = volume if volume else (", ".join(reset_volumes) or "all volumes")

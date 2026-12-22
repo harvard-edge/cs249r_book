@@ -110,15 +110,8 @@ class ConfigManager:
         # this lived at books/ with the volumes under contents/,
         # and books/ held a second, drifting copy that fed nothing. See
         # docs/REPO_LAYOUT.md.
-        try:
-            configured_books = resolve_books_dir(self.root_dir)
-        except Exception:
-            configured_books = self.root_dir / "books"
-
-        try:
-            configured_parent_books = resolve_books_dir(self.root_dir.parent)
-        except Exception:
-            configured_parent_books = self.root_dir.parent / "books"
+        configured_books = resolve_books_dir(self.root_dir)
+        configured_parent_books = resolve_books_dir(self.root_dir.parent)
 
         if (configured_books / "config").exists():
             # Running from the repository root (or configured books_dir via binder.yaml)

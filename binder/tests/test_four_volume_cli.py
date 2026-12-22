@@ -301,3 +301,16 @@ def test_build_reset_config_supports_all_four_volumes(tmp_path: Path):
         content = cfg.get_volume_config(vol, "pdf").read_text(encoding="utf-8")
         assert f"# - {vol}/01_ch/01_ch.qmd" not in content
         assert f"- {vol}/01_ch/01_ch.qmd" in content
+
+
+def test_reset_fails_when_one_config_cannot_be_reset(tmp_path):
+    """A failure in one volume must not end in a success message for all of them."""
+    configs = [tmp_path / "_quarto-html-vol1.yml", tmp_path / "_quarto-html-vol2.yml"]
+    for config in configs:
+        config.write_text("project:\n  type: book\n", encoding="utf-8")
+    manager = Mock(book_dir=tmp_path)
+    manager.iter_volume_configs.return_value = configs
+    build = BuildCommand(manager, None)
+    assert build.reset_build_config("html") is True
+    configs[1].write_bytes(b"\xff\xfe")
+    assert build.reset_build_config("html") is False

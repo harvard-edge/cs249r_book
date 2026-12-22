@@ -117,7 +117,12 @@ def load_pdf_chapter_map(
     chapter_starts: List[Tuple[int, str]] = []
     try:
         outline = reader.outline or []
-    except Exception:
+    except Exception as exc:
+        print(
+            f"binder layout: could not read the bookmarks of {pdf_path} "
+            f"({type(exc).__name__}: {exc}), so findings will not name their chapter",
+            file=sys.stderr,
+        )
         outline = []
     for item in outline:
         if isinstance(item, list):

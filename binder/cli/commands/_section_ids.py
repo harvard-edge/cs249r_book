@@ -12,93 +12,24 @@ from rich.console import Console
 
 console = Console()
 
+# Changing this list changes the labels that new headings get.
+_STOP_WORDS = frozenset(
+    """
+    a an the and or but in on at to for of with by from is it as be was are were been
+    being have has had do does did will would could should may might shall can not no so
+    if than that this these those then there what which who whom how when where why all
+    each every both few more most other some such only own same too very
+    """.split()
+)
+
 
 def _simple_slugify(text: str) -> str:
     """Convert header text to a slug, removing stopwords."""
-    try:
-        from nltk.corpus import stopwords
-
-        stop_words = set(stopwords.words("english"))
-    except Exception:
-        stop_words = {
-            "a",
-            "an",
-            "the",
-            "and",
-            "or",
-            "but",
-            "in",
-            "on",
-            "at",
-            "to",
-            "for",
-            "of",
-            "with",
-            "by",
-            "from",
-            "is",
-            "it",
-            "as",
-            "be",
-            "was",
-            "are",
-            "were",
-            "been",
-            "being",
-            "have",
-            "has",
-            "had",
-            "do",
-            "does",
-            "did",
-            "will",
-            "would",
-            "could",
-            "should",
-            "may",
-            "might",
-            "shall",
-            "can",
-            "not",
-            "no",
-            "so",
-            "if",
-            "than",
-            "that",
-            "this",
-            "these",
-            "those",
-            "then",
-            "there",
-            "what",
-            "which",
-            "who",
-            "whom",
-            "how",
-            "when",
-            "where",
-            "why",
-            "all",
-            "each",
-            "every",
-            "both",
-            "few",
-            "more",
-            "most",
-            "other",
-            "some",
-            "such",
-            "only",
-            "own",
-            "same",
-            "too",
-            "very",
-        }
     words = text.lower().split()
     filtered = []
     for word in words:
         word = re.sub(r"[^\w\s]", "", word)
-        if word and word not in stop_words:
+        if word and word not in _STOP_WORDS:
             filtered.append(word)
     return "-".join(filtered)
 
