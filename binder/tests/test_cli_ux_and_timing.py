@@ -294,6 +294,16 @@ def test_case_study_sources_skips_vol1_edits_when_files_passed(tmp_path):
     assert any(i.code == "no-citation" for i in res_vol4.issues)
 
 
+def test_the_case_study_check_covers_every_war_story_in_the_book():
+    """The boxes were renamed once and the check went on passing without reading any."""
+    from binder.cli.checks.case_study_provenance import REPO, collect
+
+    chapters = (REPO / "books").glob("vol[1-4]/**/*.qmd")
+    boxes = sum(page.read_text(encoding="utf-8").count(".callout-war-story") for page in chapters)
+    checked, _ = collect()
+    assert checked == boxes > 0
+
+
 def test_figure_print_scale_filters_out_chapters_without_fig_divs(tmp_path):
     no_fig = tmp_path / "no_fig.qmd"
     no_fig.write_text("```{python}\nx = 1\n```\n", encoding="utf-8")

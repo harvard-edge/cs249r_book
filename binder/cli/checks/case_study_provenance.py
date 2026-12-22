@@ -43,7 +43,8 @@ if __package__ in (None, ""):
 
 from binder.cli.core.qmd import iter_qmd_files
 
-CALLOUT = "callout-case-study"
+# The chapters call these boxes war stories; ``case-study`` is the older class name.
+CALLOUTS = re.compile(r"\.callout-(?:war-story|case-study)\b")
 REPO = Path(__file__).resolve().parents[3]
 
 # Prose that claims an authority. Harmless with a citation; a fabrication risk
@@ -125,7 +126,7 @@ def blocks(lines: list[str]):
         Tuple of (start_line_number, callout_body_string).
     """
     for i, line in enumerate(lines):
-        if CALLOUT not in line:
+        if not CALLOUTS.search(line):
             continue
         depth, body = 0, []
         for j in range(i, len(lines)):
