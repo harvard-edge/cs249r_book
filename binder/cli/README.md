@@ -16,7 +16,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 |-------|----------|--------|
 | **Router + inline checks** | `binder/cli/commands/validate.py` | Registers all check groups and scopes (`default=True` curated gates + `default=False` opt-in scopes; run `./binder/binder check` for the live inventory) |
 | **Batched pre-commit runner** | `binder/cli/commands/_precommit_runner.py` | `SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, and `StagedPartition` escalation powering `book-check-all` |
-| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus the three `*_checks.py` domain suites (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
+| **Extracted check modules** | `binder/cli/checks/*.py` | Standalone native modules, including `_epub_checks.py`, `_pdf_checks.py`, `_registry_checks.py`, and `reference_check.py`, plus three `*_checks.py` files whose checks are moving to `binder/topics/` (which currently still take `vc` (`ValidateCommand`), with migration to a narrow `CheckContext` tracked in [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md#next-architectural-milestone)) |
 | **PDF layout helpers** | `binder/cli/layout/*.py` | Extracted PDF source mapping (`source_map.py`) and table-audit/contact-sheet helpers (`table_audit.py`) |
 | **Compiler check catalog** | `binder/cli/data/` | `check_catalog.yaml` (covers all 28 Binder check groups and error codes; book-owned editorial rules and baselines live in [`books/config/binder/`](../../books/config/binder/README.md)) |
 | **Core primitives** | `binder/cli/core/*.py` | Native CLI primitives (`config.py`, `project_config.py`, `discovery.py`, `errors.py`, `bib_gateway.py`, `bib_mechanical.py`, `bib_parser.py`, `bib_sync_preserve.py`, `artifacts.py`, `parallel.py`, `workspace.py`, etc.) |
@@ -37,6 +37,7 @@ This file covers check implementation conventions, script ownership rules, pre-c
 - `markup` and `json` (all scopes) → `binder/topics/markup/`, one file per check
 - `index` (all scopes) → `binder/topics/index/`, one file per check
 - `refs` (except `python-syntax`, `inline-python`, and `inline`) and `labels` → `binder/topics/refs/`, one file per check
+- `structure` (except `concept-maps` and `concept-order`), `headers`, and `content` → `binder/topics/structure/`, one file per check
 - `images` (all scopes) and `figures` (except the four that run code or audit datasets) → `binder/topics/figures/`, one file per check
 - `epub|pdf|registry|references` → `binder/cli/checks/{_epub_checks,_pdf_checks,_registry_checks,reference_check}.py`
 - `bib mechanical|sync` → `binder/cli/core/bib_mechanical.py`, `binder/cli/core/bib_sync_preserve.py`

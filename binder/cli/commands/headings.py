@@ -16,12 +16,8 @@ Subcommands:
     dry-run  — Preview what apply would change across the whole book.
     apply    — Rewrite headings in place to sentence-case compliance.
 
-This module owns the full implementation — no subprocess, no external
-script. Invoked from:
-    - ``./binder/binder headings {check,dry-run,apply}`` (CLI)
-    - ``validate.py:_run_heading_case`` (imports ``find_violations``
-      and emits ``ValidationIssue`` objects for the rich check table)
-    - Pre-commit: ``./binder/binder check headers`` (includes ``ids`` + ``case`` scopes)
+The rule is in ``binder/cli/core/heading_case.py``. ``./binder/binder check headers
+--scope case`` (``binder/topics/structure/case.py``) reports the same headings.
 """
 
 from __future__ import annotations

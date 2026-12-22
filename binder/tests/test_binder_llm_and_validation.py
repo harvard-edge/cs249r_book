@@ -12,7 +12,6 @@ Guards against regressions in:
 import io
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from rich.console import Console
@@ -59,28 +58,6 @@ def test_resolve_pdf_volumes_preserves_multiple_flags():
 
     vols_path = cmd._resolve_pdf_volumes(Path("books/vol3"), Path("books"))
     assert vols_path == ["vol3"]
-
-
-def test_content_tree_skips_outside_volume_collection():
-    """Ensure content-tree validation is a no-op when path is not a volume collection."""
-    cmd = object.__new__(ValidateCommand)
-    # 2026-10-13: anchor to the repo root; relative paths made this test pass
-    # only when pytest ran from the repo root, and fail from binder/.
-    repo = Path(__file__).resolve().parents[2]
-    # Chapter directory
-    r_dir = cmd._run_content_tree(repo / "books/vol1/introduction")
-    assert len(r_dir.issues) == 0
-    assert r_dir.files_checked == 0
-
-    # Chapter file
-    r_file = cmd._run_content_tree(repo / "books/vol1/introduction/introduction.qmd")
-    assert len(r_file.issues) == 0
-    assert r_file.files_checked == 0
-
-    # Volume directory
-    r_vol = cmd._run_content_tree(repo / "books/vol1")
-    assert len(r_vol.issues) == 0
-    assert r_vol.files_checked == 2
 
 
 def test_build_json_redirects_nested_output_to_stderr():
@@ -142,66 +119,6 @@ def test_maintain_volume_bib_resolves_script_independently_of_cwd(monkeypatch):
         repo_root = Path(__file__).resolve().parents[2]
         script = repo_root / "binder" / "tools" / "scripts" / "structure" / "build_volume_bib.py"
         assert script.exists()
-
-
-def test_purpose_stack_validation_and_guidance():
-    """Ensure purpose-stack check provides clean, structured issue reports with template suggestions."""
-    with TemporaryDirectory() as tmpdir:
-        d = Path(tmpdir)
-        cm = SimpleNamespace(repo_root=d, book_dir=d)
-        cmd = ValidateCommand(cm, None)
-
-        chap_dir = d / "01_test"
-        chap_dir.mkdir(parents=True)
-        svg_dir = chap_dir / "images" / "svg"
-        svg_dir.mkdir(parents=True)
-        svg_file = svg_dir / "margin_stack.svg"
-        svg_file.write_text("<svg></svg>", encoding="utf-8")
-
-        # 1. Valid chapter (stack has no caption by default)
-        qmd = chap_dir / "01_test.qmd"
-        qmd.write_text(
-            '# Test Chapter\n\n'
-            '## Purpose {.unnumbered .unlisted}\n\n'
-            '::: {.column-margin}\n'
-            '![](images/svg/margin_stack.svg){width="100%"}\n'
-            ':::\n\n'
-            '_Why does the system behave this way?_\n\n'
-            'Chapter text begins here.\n',
-            encoding="utf-8",
-        )
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is True
-        assert len(res.issues) == 0
-
-        # Also verify margin_caption_required does not require a caption for margin_stack.svg
-        [margin_res] = cmd._run_group("figures", "margin-caption-required", d, SimpleNamespace())
-        assert margin_res.passed is True
-        assert len(margin_res.issues) == 0
-
-        # 2. Missing purpose heading
-        qmd.write_text('# Test Chapter\n\nChapter text without purpose.\n', encoding="utf-8")
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is False
-        assert len(res.issues) == 1
-        assert res.issues[0].code == "purpose_heading_missing"
-        assert res.issues[0].line == 1
-        assert "## Purpose {.unnumbered .unlisted}" in res.issues[0].suggestion
-
-        # 3. Missing hook question
-        qmd.write_text(
-            '# Test Chapter\n\n'
-            '## Purpose {.unnumbered .unlisted}\n\n'
-            '::: {.column-margin}\n'
-            '![](images/svg/margin_stack.svg){width="100%"}\n'
-            ':::\n\n'
-            'Chapter text begins without a hook question.\n',
-            encoding="utf-8",
-        )
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is False
-        codes = {i.code for i in res.issues}
-        assert "purpose_hook_missing" in codes
 
 
 def test_dedicated_check_help_panels():

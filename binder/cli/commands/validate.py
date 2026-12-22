@@ -238,16 +238,7 @@ class ValidateCommand:
             *_topic_scopes("refs"),
         ],
         "labels": _topic_scopes("labels"),
-        "headers": [
-            # ids: vol1 complete; opt-in scope for vol2/3/4 as sections are finalized.
-            Scope("ids", "_run_headers", default=False),
-            Scope("case", "_run_mitpress_heading_case",
-                  note="MIT Press headline-case (§10.3.1)"),
-            Scope("blank-before", "_run_heading_blank_before",
-                  note="a heading or fenced div needs a blank line before it, or Pandoc folds it into the paragraph and its {#sec-}/{#fig-} anchor is lost"),
-            Scope("unnumbered-target", "_run_unnumbered_sec_targets",
-                  note="@sec- refs to a section of an .unnumbered page render as ?@sec in the PDF; name the page in words instead"),
-        ],
+        "headers": _topic_scopes("headers"),
         "bib": _topic_scopes("bib"),
         "footnotes": _topic_scopes("footnotes"),
         "figures": [
@@ -292,34 +283,7 @@ class ValidateCommand:
             # chapter) are a sculpting worklist, so they stay out of the gate.
             Scope("concept-order", "_run_concept_order", default=False,
                   note="concepts used before their owning chapter (schema v2 maps)"),
-            Scope("heading-levels", "_run_heading_levels",
-                  note="H1→H2→H3 hierarchy"),
-            Scope("h2-landings", "_run_h2_landings",
-                  note="## sections need prose before ### subsections"),
-            # 2026-10-13: two chapter renumberings (vol2 swap, vol3 split) left
-            # number-offset stale, so chapters printed the wrong number and no
-            # check noticed. The offset must equal the NN_ folder prefix minus one.
-            Scope("number-offset", "_run_number_offset",
-                  note="chapter number-offset matches its NN_ folder"),
-            # 2026-10-13: a top-level `number-sections: false` added to the
-            # volume entry files for the HTML landing page became book-wide
-            # metadata in the PDF, so every chapter went unnumbered and every
-            # figure printed as 0.x. Entry files may only switch it off for HTML.
-            Scope("pdf-entry-numbering", "_run_pdf_entry_numbering",
-                  note="volume PDF entry files must not turn number-sections off book-wide"),
-            Scope("parts", "_run_parts",
-                  note="part keys valid"),
-            Scope("purpose-unnumbered", "_run_purpose_unnumbered",
-                  note="Purpose sections unnumbered"),
-            Scope("purpose-stack", "_run_purpose_stack",
-                  note="every chapter opens with Purpose section, architecture stack SVG, and hook question"),
-            # Added 2026-08-17. purpose.md anti-pattern 8a: an appendix opens
-            # with one unheaded orientation paragraph, never a chapter-style
-            # Purpose heading or italic hook question. A sweep that reshaped the
-            # openings finished vol1 but left three vol2 appendices behind.
-            Scope("appendix-opening", "_run_appendix_opening_shape",
-                  note="appendices open with an unheaded orientation paragraph, "
-                       "not a Purpose heading or hook question"),
+            *_topic_scopes("structure"),
         ],
         "code": [
             Scope("exec", "_run_code_exec",
@@ -444,10 +408,7 @@ class ValidateCommand:
             # Manual / CI-only by design.
             Scope("hallucinator", "_run_check_references", default=False),
         ],
-        "content": [
-            # Release-only structure check for the canonical two-volume tree.
-            Scope("tree", "_run_content_tree", default=False),
-        ],
+        "content": _topic_scopes("content"),
     }
 
     def __init__(self, config_manager, chapter_discovery):
@@ -1315,97 +1276,6 @@ class ValidateCommand:
             self, root, check_patterns, check_scope=check_scope
         )
 
-    # ------------------------------------------------------------------
-    # Headers  (ported from manage_section_ids.py --verify)
-    # ------------------------------------------------------------------
-
-    def _run_headers(self, root: Path) -> ValidationRunResult:
-        """headers --scope ids: flag headings without a ``{#sec-...}`` ID.
-
-        Headings inside code fences, HTML comments, and class divs are skipped, as are
-        ``.unnumbered`` headings.
-        """
-        start = time.time()
-        files = self._qmd_files(root)
-        issues: List[ValidationIssue] = []
-
-        header_pat = re.compile(r"^(#{1,6})\s+(.+?)(?:\s*\{[^}]*\})?$")
-        div_start_pat = re.compile(r"^:::\s*\{\.")
-        div_end_pat = re.compile(r"^:::\s*$")
-        code_block_pat = re.compile(r"^```[^`]*$")
-        sec_id_pat = re.compile(r"\{#sec-[^}]+\}")
-
-        for file in files:
-            lines = self._read_text(file).splitlines()
-            in_code = False
-            in_div = False
-            in_html_comment = False
-
-            for idx, line in enumerate(lines, 1):
-                stripped = line.strip()
-                # HTML comments are tracked OUTSIDE code blocks. A code fence
-                # inside an HTML comment (e.g. a hidden TikZ example) is just
-                # text, not a real fence — toggling in_code on it would mis-
-                # classify the rest of the file. See `_maintain_section_ids`
-                # in maintenance.py for the matching writer-side fix.
-                if not in_code:
-                    if "<!--" in stripped and "-->" not in stripped:
-                        in_html_comment = True
-                        continue
-                    if in_html_comment:
-                        if "-->" in stripped:
-                            in_html_comment = False
-                        continue
-                if code_block_pat.match(stripped):
-                    in_code = not in_code
-                    continue
-                if in_code:
-                    continue
-                if div_start_pat.match(stripped):
-                    in_div = True
-                    continue
-                if div_end_pat.match(stripped):
-                    in_div = False
-                    continue
-                if in_div:
-                    continue
-
-                match = header_pat.match(line)
-                if not match:
-                    continue
-
-                # Extract existing attributes
-                existing_attrs = ""
-                if "{" in line:
-                    attrs_start = line.find("{")
-                    attrs_end = line.rfind("}")
-                    if attrs_end > attrs_start:
-                        existing_attrs = line[attrs_start : attrs_end + 1]
-
-                if ".unnumbered" in existing_attrs:
-                    continue
-
-                if not sec_id_pat.search(line):
-                    title = match.group(2).strip()
-                    issues.append(
-                        ValidationIssue(
-                            file=self._relative_file(file),
-                            line=idx,
-                            code="missing_section_id",
-                            message=f"Header missing section ID: {title}",
-                            severity="error",
-                            context=line.strip()[:160],
-                        )
-                    )
-
-        return ValidationRunResult(
-            name="headers",
-            description="Verify section headers have {#sec-...} IDs",
-            files_checked=len(files),
-            issues=issues,
-            elapsed_ms=int((time.time() - start) * 1000),
-        )
-
     def _run_explore_bindings(self, root: Path) -> ValidationRunResult:
         """Report outdated Explore inputs before the book falls back to static figures."""
         return _import_check_module("figures_checks").run_explore_bindings(self, root)
@@ -1542,10 +1412,6 @@ class ValidateCommand:
             elapsed_ms=int((time.time() - start) * 1000),
         )
 
-    def _run_parts(self, root: Path) -> ValidationRunResult:
-        """structure --scope parts: flag part keys missing from ``summaries.yml``."""
-        return _import_check_module("structure_checks").run_parts(self, root)
-
     def _run_concept_order(self, root: Path) -> ValidationRunResult:
         """Report schema-v2 concepts touched before their owning chapter teaches them."""
         return _import_check_module("structure_checks").run_concept_order(self, root)
@@ -1555,22 +1421,6 @@ class ValidateCommand:
         return _import_check_module("structure_checks").run_concept_maps(
             self, root, include_order=include_order
         )
-
-    def _run_heading_levels(self, root: Path) -> ValidationRunResult:
-        """Detect heading level skips outside of div contexts."""
-        return _import_check_module("structure_checks").run_heading_levels(self, root)
-
-    def _run_pdf_entry_numbering(self, root: Path) -> ValidationRunResult:
-        """Flag a top-level ``number-sections: false`` in a volume's PDF entry file."""
-        return _import_check_module("structure_checks").run_pdf_entry_numbering(self, root)
-
-    def _run_number_offset(self, root: Path) -> ValidationRunResult:
-        """Require each chapter's ``number-offset`` to equal its folder number minus one."""
-        return _import_check_module("structure_checks").run_number_offset(self, root)
-
-    def _run_h2_landings(self, root: Path) -> ValidationRunResult:
-        """Require H2 sections to orient readers before H3 subsections."""
-        return _import_check_module("structure_checks").run_h2_landings(self, root)
 
     # Backslash-LaTeX commands commonly seen leaking. Kept conservative —
     # adding new commands here is safe (more catches), but any addition that
@@ -1767,14 +1617,6 @@ class ValidateCommand:
     # ------------------------------------------------------------------
     # Purpose sections must be unnumbered
     # ------------------------------------------------------------------
-
-    def _run_purpose_unnumbered(self, root: Path) -> ValidationRunResult:
-        """Ensure all '## Purpose' headings have {.unnumbered}."""
-        return _import_check_module("structure_checks").run_purpose_unnumbered(self, root)
-
-    def _run_purpose_stack(self, root: Path) -> ValidationRunResult:
-        """Ensure every chapter has Purpose section, architecture stack SVG, and hook question."""
-        return _import_check_module("structure_checks").run_purpose_stack(self, root)
 
     # ------------------------------------------------------------------
     # EPUB validation
@@ -2518,99 +2360,6 @@ class ValidateCommand:
             "verify_drift_table", "registry-drift-table",
             "Drift-tool canonical table vs live registry")
 
-    # ------------------------------------------------------------------
-    # Content tree: require the canonical two-volume frontmatter shape.
-    # ------------------------------------------------------------------
-
-    def _run_content_tree(self, root: Path) -> ValidationRunResult:
-        """Ensure book volumes have the expected release-time structure and frontmatter.
-
-        Verifies that target volumes carry required structural elements (such as
-        ``frontmatter/`` and ``frontmatter/notation.qmd``). Automatically adapts
-        between individual volume scope (when run against a volume directory) and
-        full project scope (discovering all volume folders under ``books/``). If run
-        outside a volume directory or collection, safely returns a no-op result.
-
-        Args:
-            root: Scoping path (file, volume directory, or repository root).
-
-        Returns:
-            ValidationRunResult containing any discovered structural issues.
-        """
-        t0 = time.time()
-        if not root.is_dir():
-            return ValidationRunResult(
-                name="content-tree",
-                description="Content tree (volume frontmatter required)",
-                files_checked=0,
-                issues=[],
-                elapsed_ms=int((time.time() - t0) * 1000),
-            )
-
-        if root.name.startswith("vol") and root.parent.name in ("books", "contents"):
-            contents_dir = root.parent
-            target_vols = [root.name]
-        elif (root / "books").is_dir():
-            contents_dir = root / "books"
-            target_vols = sorted([
-                d.name for d in contents_dir.iterdir()
-                if d.is_dir() and d.name.startswith("vol") and d.name[3:].isdigit()
-            ])
-        else:
-            contents_dir = root
-            target_vols = sorted([
-                d.name for d in contents_dir.iterdir()
-                if d.is_dir() and d.name.startswith("vol") and d.name[3:].isdigit()
-            ])
-
-        if not target_vols or not (contents_dir / "vol1").is_dir():
-            return ValidationRunResult(
-                name="content-tree",
-                description="Content tree (volume frontmatter required)",
-                files_checked=0,
-                issues=[],
-                elapsed_ms=int((time.time() - t0) * 1000),
-            )
-
-        required_paths = []
-        for vol in target_vols:
-            required_paths.append((f"{vol}/frontmatter", True))
-            required_paths.append((f"{vol}/frontmatter/notation.qmd", False))
-
-        issues: List[ValidationIssue] = []
-        for rel, is_dir in required_paths:
-            path = contents_dir / rel
-            if is_dir:
-                if not path.is_dir():
-                    issues.append(
-                        ValidationIssue(
-                            file=str(path),
-                            line=0,
-                            code="content-tree",
-                            message=f"Required directory missing: {rel}",
-                            severity="error",
-                        )
-                    )
-            else:
-                if not path.is_file():
-                    issues.append(
-                        ValidationIssue(
-                            file=str(path),
-                            line=0,
-                            code="content-tree",
-                            message=f"Required file missing: {rel}",
-                            severity="error",
-                        )
-                    )
-        elapsed = int((time.time() - t0) * 1000)
-        return ValidationRunResult(
-            name="content-tree",
-            description="Content tree (volume frontmatter required)",
-            files_checked=len(required_paths),
-            issues=issues,
-            elapsed_ms=elapsed,
-        )
-
     def _run_check_references(self, root: Path, ns: Optional[argparse.Namespace] = None) -> ValidationRunResult:
         """Validate .bib references against academic DBs (native implementation)."""
         repo_root = self.config_manager.root_dir
@@ -2854,33 +2603,6 @@ class ValidateCommand:
         else:
             console.print(f"[green]{payload.get('message', 'Operation succeeded')}[/green]")
 
-    def _run_mitpress_heading_case(self, root: Path) -> ValidationRunResult:
-        """Enforce H1/H2 headline case + H3+ sentence case (MIT Press §10.3.1).
-
-        Native implementation: imports ``find_violations`` from
-        ``cli.core.heading_case`` directly. Emits one ValidationIssue per
-        violation with the offending current form and the expected
-        sentence-case form.
-        """
-        from binder.cli.core.heading_case import find_violations
-        t0 = time.time()
-        qmd_files = [str(f) for f in self._qmd_files(root)]
-        violations = find_violations(qmd_files)
-        issues: List[ValidationIssue] = []
-        for v in violations:
-            rel = v.path.replace(str(root) + "/", "")
-            issues.append(ValidationIssue(
-                file=rel, line=v.line, code="heading-case",
-                message=f"expected: {v.expected.strip()}",
-                severity="error", context=v.current.strip(),
-            ))
-        return ValidationRunResult(
-            name="heading-case",
-            description="H1/H2 headline + H3+ sentence case (§10.3.1)",
-            files_checked=len(qmd_files), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
     def _run_notation_consistency(self, root: Path) -> ValidationRunResult:
         """Notation conventions vs the Notations chapter (BW, R_peak, L_lat, D_vol).
 
@@ -2954,78 +2676,6 @@ class ValidateCommand:
             description="Notation conventions: BW, R_peak, L_lat, D_vol (Notations chapter)",
             files_checked=explicit_count if explicit_count is not None else len(seen_files),
             issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_heading_blank_before(self, root: Path) -> ValidationRunResult:
-        """Flag ATX headings that directly follow a non-blank line (added 2026-10-01).
-
-        Pandoc requires a blank line before a heading. Without one the heading
-        is folded into the preceding paragraph and its {#sec-...} id prints as
-        literal text, so every @sec- reference to it renders "?@sec-...".
-        342 vol3/vol4 headings lost their blank line in late-September edits
-        and the Volume III PDF printed 664 unresolved section references.
-        """
-        t0 = time.time()
-        issues: List[ValidationIssue] = []
-        files = self._qmd_files(root)
-        for f in files:
-            lines = self._read_text_cached(f).split("\n")
-            fence = False
-            for i, ln in enumerate(lines):
-                if ln.startswith("```"):
-                    fence = not fence
-                    continue
-                if fence or i == 0:
-                    continue
-                prev = lines[i - 1]
-                is_heading = re.match(r"#{1,6} \S", ln) and not prev.startswith(("---", ":::", "<!--"))
-                # A fenced div opener after a prose line is folded the same way, losing its
-                # {#fig-}/{#tbl-} id (vol4 fig-14-authority-handshake-fsm, 2026-10-01).
-                is_div = re.match(r":{3,} ?\{", ln) and not re.match(r":{3,}", prev) and not prev.startswith(("---", "```"))
-                if (is_heading or is_div) and prev.strip():
-                    issues.append(ValidationIssue(
-                        file=self._relative_file(f), line=i + 1, code="heading-blank-before",
-                        message="heading has no blank line before it; Pandoc will fold it into the paragraph",
-                        severity="error", context=ln[:120]))
-        return ValidationRunResult(
-            name="heading-blank-before",
-            description="Headings are preceded by a blank line",
-            files_checked=len(files), issues=issues,
-            elapsed_ms=int((time.time() - t0) * 1000),
-        )
-
-    def _run_unnumbered_sec_targets(self, root: Path) -> ValidationRunResult:
-        """Flag @sec- references whose target sits on an .unnumbered page (added 2026-10-01).
-
-        Quarto cannot number a section of an unnumbered page, so the PDF prints
-        "?@sec-...". Found as four vol4 refs into the reader guide.
-        """
-        t0 = time.time()
-        files = self._qmd_files(root)
-        texts = {f: self._read_text_cached(f) for f in files}
-        unnumbered = set()
-        for f, txt in texts.items():
-            first = next((l for l in txt.split("\n") if l.startswith("# ")), "")
-            page_unnumbered = ".unnumbered" in first
-            for m in re.finditer(r"^#{1,6} .*\{#(sec-[A-Za-z0-9_-]+)([^}]*)\}", txt, re.M):
-                if page_unnumbered or ".unnumbered" in m.group(2):
-                    unnumbered.add(m.group(1))
-        issues: List[ValidationIssue] = []
-        for f, txt in texts.items():
-            for m in re.finditer(r"@(?:S|s)(ec-[A-Za-z0-9_-]+)", txt):
-                label = "s" + m.group(1)
-                label = label.rstrip(".-_")
-                if label in unnumbered:
-                    issues.append(ValidationIssue(
-                        file=self._relative_file(f), line=txt.count("\n", 0, m.start()) + 1,
-                        code="unnumbered-sec-target", severity="error",
-                        message=f"@{label} points into an unnumbered page; the PDF prints ?@{label}",
-                        suggestion="Name the page in words (for example 'the reader guide') instead of a numbered reference."))
-        return ValidationRunResult(
-            name="unnumbered-sec-target",
-            description="No @sec- references into unnumbered pages",
-            files_checked=len(files), issues=issues,
             elapsed_ms=int((time.time() - t0) * 1000),
         )
 
@@ -3262,10 +2912,6 @@ class ValidateCommand:
             elif ch == "," and depth == 0:
                 return text[:idx]
         return None
-
-    def _run_appendix_opening_shape(self, root: Path) -> ValidationRunResult:
-        """structure --scope appendix-opening: appendices open unheaded."""
-        return _import_check_module("structure_checks").run_appendix_opening_shape(self, root)
 
     def _run_lego_guard_strength(self, root: Path) -> ValidationRunResult:
         """code --scope lego-guard-strength: stage-3 guards must bound the claim."""

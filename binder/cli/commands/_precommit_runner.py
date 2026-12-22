@@ -672,33 +672,8 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("registry", "drift-table", Locality.SPECIALIZED_HOOK, "none"),
         _spec("registry", "pins", Locality.SPECIALIZED_HOOK, "none"),
 
-        # ---- headers (3 scopes) ----
-        _spec(
-            "headers",
-            "case",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="heading_rules_changed",
-        ),
-        _spec("headers", "blank-before", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("headers", "unnumbered-target", Locality.CORPUS_GLOBAL, "chapter_qmds"),
-
-        # ---- structure (9 scopes) ----
+        # ---- structure ----
         _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
-        _spec("structure", "heading-levels", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("structure", "h2-landings", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("structure", "number-offset", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "structure",
-            "pdf-entry-numbering",
-            Locality.FILE_LOCAL,
-            "raw_book_qmds",
-            notes="Unfiltered raw_book_qmds so index-volN.qmd & volN/index.qmd are checked",
-        ),
-        _spec("structure", "parts", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("structure", "purpose-unnumbered", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("structure", "purpose-stack", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("structure", "appendix-opening", Locality.FILE_LOCAL, "chapter_qmds"),
 
         # ---- refs (the rest are topic checks) ----
         _spec("refs", "python-syntax", Locality.FILE_LOCAL, "chapter_qmds"),
@@ -818,6 +793,13 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         ),
         _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),  # refs:citations covers edits
         _spec("sources", "case-studies", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "structure",
+            "pdf-entry-numbering",
+            Locality.FILE_LOCAL,
+            "raw_book_qmds",
+            notes="The first page of a volume is not a chapter",
+        ),
         _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
         _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
         _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),

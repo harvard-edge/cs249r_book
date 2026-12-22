@@ -12,11 +12,12 @@ from binder.topics import (
     notation,
     prose,
     refs,
+    structure,
     tables,
 )
 from binder.topics.check import Check
 
-TOPICS = (bib, figures, footnotes, index, markup, math, notation, prose, refs, tables)
+TOPICS = (bib, figures, footnotes, index, markup, math, notation, prose, refs, structure, tables)
 
 CHECKS: tuple[Check, ...] = tuple(check for topic in TOPICS for check in topic.CHECKS)
 

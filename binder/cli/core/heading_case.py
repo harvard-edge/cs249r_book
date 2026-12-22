@@ -106,8 +106,7 @@ class Violation:
 def find_violations(paths: Iterable[str]) -> List[Violation]:
     """Return all heading-case violations across the given .qmd files.
 
-    Used by ``binder check headers --scope case`` (native, no subprocess)
-    and by ``binder headings check``.
+    Used by ``binder headings check``.
     """
     result: List[Violation] = []
     for path in paths:
@@ -437,10 +436,8 @@ def _strip_ignore(src: str) -> set:
     return skip
 
 
-def _process_file(path: str, dry_run: bool = True) -> List[Tuple[int, str, str]]:
-    """Process a single .qmd file. Returns (line, old_line, new_line) tuples for H3+ violations."""
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+def heading_changes(src: str) -> List[Tuple[int, str, str]]:
+    """Return (line, old_line, new_line) for each H3+ heading in a page that breaks the rule."""
     skip = _strip_ignore(src)
     lines = src.split("\n")
     changes: List[Tuple[int, str, str]] = []
@@ -460,9 +457,18 @@ def _process_file(path: str, dry_run: bool = True) -> List[Tuple[int, str, str]]
         if new_text != text:
             new_line = f"{hashes} {new_text}{attrs}"
             changes.append((i, line.rstrip(), new_line))
-            if not dry_run:
-                lines[i - 1] = new_line
+    return changes
+
+
+def _process_file(path: str, dry_run: bool = True) -> List[Tuple[int, str, str]]:
+    """Return the changes one .qmd file needs, and write them unless ``dry_run`` is set."""
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    changes = heading_changes(src)
     if changes and not dry_run:
+        lines = src.split("\n")
+        for number, _, new_line in changes:
+            lines[number - 1] = new_line
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines))
     return changes
@@ -484,6 +490,7 @@ __all__ = [
     "_strip_ignore",
     "apply_fixes",
     "find_violations",
+    "heading_changes",
     "is_exempt_callout_title",
     "is_exempt_heading",
     "transform_sentence_case",
