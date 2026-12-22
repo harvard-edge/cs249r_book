@@ -21,7 +21,6 @@ from binder.cli.checks import (
     concept_maps,
     figure_data_provenance as fdp,
     figure_print_scale as fps,
-    notation_strict,
 )
 from binder.tools.scripts.content import format_python_in_qmd as fpiq
 from taxonomy.src import field_graph
@@ -366,7 +365,7 @@ def test_load_taxonomy_yaml_preserves_quoted_overflow_strings(tmp_path: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# 7. Supporting micro-optimizations: format_python_in_qmd, notation_strict, fdp
+# 7. Supporting micro-optimizations: format_python_in_qmd, fdp
 # ---------------------------------------------------------------------------
 
 
@@ -376,18 +375,6 @@ def test_format_python_in_qmd_in_process_black_behavior() -> None:
     assert fpiq.run_black("x = 'norm'", 88, skip_string_normalization=False) == 'x = "norm"'
     with pytest.raises(subprocess.CalledProcessError):
         fpiq.run_black("def broken(:", 88)
-
-
-def test_notation_table_macros_cache_invalidates_on_edit(tmp_path: Path) -> None:
-    notation_file = tmp_path / "books" / "vol1" / "frontmatter" / "notation.qmd"
-    notation_file.parent.mkdir(parents=True)
-    notation_file.write_text("| Symbol | Meaning |\n|---|---|\n| $\\Alpha$ | one |\n", encoding="utf-8")
-    assert notation_strict.notation_table_macros(tmp_path, "vol1") == {"Alpha"}
-
-    notation_file.write_text("| Symbol | Meaning |\n|---|---|\n| $\\Beta$ | two |\n", encoding="utf-8")
-    st = notation_file.stat()
-    os.utime(notation_file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
-    assert notation_strict.notation_table_macros(tmp_path, "vol1") == {"Beta"}
 
 
 def test_fdp_single_walk_stray_discovery_and_indexed_bib_hash(tmp_path: Path) -> None:

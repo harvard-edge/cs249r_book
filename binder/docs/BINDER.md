@@ -178,7 +178,7 @@ BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass per-file cache
 | `images` | Formats, external URLs, SVG XML | |
 | `json` | JSON syntax in book tree | |
 | `units` | mlsysim physics unit tests | |
-| `notation` | Iron-law symbol consistency | |
+| `notation` | Registered macros, notation pages, and forms in math | |
 | `spelling` | aspell on prose / TikZ | opt-in (needs aspell) |
 | `epub` | Source hygiene; opt-in: smoke, epubcheck | `hygiene --fix` auto-repairs source |
 | `pdf` | Built-PDF cross-ref scans, plus LaTeX-log gates (overfull boxes, missing glyphs) | post-build, requires artifact; see [Log-based PDF gates](#log-based-pdf-gates) |

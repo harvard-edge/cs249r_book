@@ -140,7 +140,6 @@ def test_precommit_config_consolidated_hooks_and_wave_a_paths() -> None:
         "books/config/binder/rules/footnote_caps_allowlist.txt",
         "books/config/binder/rules/unit_token_allowlist.txt",
         "books/config/binder/baselines/captions_baseline.json",
-        "books/config/binder/baselines/notation_strict_baseline.json",
         "books/config/binder/baselines/accepted_fps.json",
         "books/config/binder/baselines/registry_migration_manifest.json",
         "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
@@ -261,7 +260,6 @@ def test_staged_partition_distinguishes_chapter_entry_and_volume_buckets(tmp_pat
     assert vol4_ch.resolve() in part.vol4_qmds
     assert vol4_ch.resolve() not in part.vol12_qmds
     assert part.notation_qmds == (vol1_not.resolve(),)
-    assert part.notation_qmd_volumes == ("vol1",)
     assert part.touched_volumes == ("vol1", "vol4")
 
 
@@ -269,10 +267,9 @@ def test_staged_partition_wave_a_escalations(tmp_path: Path) -> None:
     books = tmp_path / "books"
     captions = books / "config" / "binder" / "baselines" / "captions_baseline.json"
     epoch = books / "vol2" / "15_sustainable_ai" / "data" / "epoch_sustainability_manifest.json"
-    not_base = books / "config" / "binder" / "baselines" / "notation_strict_baseline.json"
     explore_reg = books / "_extensions" / "mlsysbook-ext" / "figure-explore" / "figure-registry.json"
     currency_py = tmp_path / "binder" / "topics" / "math" / "currency.py"
-    for p in (captions, epoch, not_base, explore_reg, currency_py):
+    for p in (captions, epoch, explore_reg, currency_py):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("{}", encoding="utf-8")
 
@@ -283,9 +280,6 @@ def test_staged_partition_wave_a_escalations(tmp_path: Path) -> None:
     p_ep = StagedPartition.from_inputs(tmp_path, books, [epoch])
     assert p_ep.datapackage_or_manifest is True
     assert p_ep.book_jsons == ()
-
-    p_not = StagedPartition.from_inputs(tmp_path, books, [not_base])
-    assert p_not.notation_baseline_changed is True
 
     p_exp = StagedPartition.from_inputs(tmp_path, books, [explore_reg])
     assert p_exp.explore_runtime_changed is True
@@ -776,7 +770,7 @@ def test_fault_injection_stray_dataset_file_caught(tmp_path: Path, capsys) -> No
     )
 
 
-def test_fault_injection_notation_forms_and_notation_qmd_escalation(tmp_path: Path, capsys) -> None:
+def test_notation_page_edit_rechecks_every_chapter_in_the_volume(tmp_path: Path, capsys) -> None:
     books = tmp_path / "books"
     vol1_not = books / "vol1" / "frontmatter" / "notation.qmd"
     ch = books / "vol1" / "01_intro" / "01_intro.qmd"
@@ -793,48 +787,13 @@ def test_fault_injection_notation_forms_and_notation_qmd_escalation(tmp_path: Pa
     assert by_name["notation-forms"]["files_checked"] == 1
     assert any(i["code"] == "notation-mathrm-subscript" for i in by_name["notation-forms"]["issues"])
 
-    # Verify notation:strict escalates to include sibling vol1 chapters when notation.qmd changes
-    captured_targets: list[Path] = []
-    cmd = _make_validate_cmd(tmp_path)
-    from binder.cli.commands.validate import ValidationRunResult
-
-    def spy_strict(root: Path):
-        if cmd._target_files is not None:
-            captured_targets.extend(cmd._target_files)
-        return ValidationRunResult(
-            name="notation-strict",
-            description="stub",
-            files_checked=len(captured_targets),
-            issues=[],
-            elapsed_ms=0,
-        )
-
-    cmd._run_notation_strict = spy_strict  # type: ignore[method-assign]
-    runner = PreCommitRunner(cmd)
-    from argparse import Namespace
-    ns = Namespace(
-        files=[str(vol1_not)],
-        scope=["strict"],
-        all_scopes=False,
-        citations_in_code=False,
-        citations_in_raw=False,
-        check_patterns=False,
-        check_scope=False,
-        include_lightbox=False,
-        figures=False,
-        tables=False,
-        sections=False,
-        equations=False,
-        listings=False,
-        all_types=False,
-        vol1=False,
-        vol2=False,
-        vol3=False,
-        vol4=False,
-        path=None,
+    # Removing a row can leave any chapter of the volume with an undeclared symbol.
+    ok, summary = _run_precommit_json(
+        tmp_path, capsys, "--group", "notation", "--scope", "strict", str(vol1_not)
     )
-    runner.run(ns, [vol1_not], selected_groups=["notation"], selected_scopes=["strict"])
-    assert ch.resolve() in {p.resolve() for p in captured_targets}
+    assert ok is False
+    strict = _run_by_name(summary)["notation-strict"]
+    assert {issue["file"] for issue in strict["issues"]} == {"vol1/01_intro/01_intro.qmd"}
 
 
 def test_fault_injection_registry_sources_absorbs_legacy_import_and_bad_path(
@@ -905,34 +864,6 @@ def test_taxonomy_fix_a_catches_staffml_json_drift(monkeypatch, capsys) -> None:
     assert ok is False
     assert "mlsys-taxonomy.json is missing or out of sync" in out
     assert "./taxonomy/taxonomy build" in out
-
-
-def test_notation_strict_and_collisions_share_cached_registry(monkeypatch, capsys) -> None:
-    from binder.cli.checks import notation_strict as ns
-
-    load_calls = 0
-    orig_load = ns.Registry.load
-
-    def counting_load(cls, repo: Path):
-        nonlocal load_calls
-        load_calls += 1
-        return orig_load(repo)
-
-    monkeypatch.setattr(ns.Registry, "load", classmethod(counting_load))
-    target = ROOT / "books" / "vol1" / "01_introduction" / "01_introduction.qmd"
-    ok, summary = _run_precommit_json(
-        ROOT,
-        capsys,
-        "--group", "notation",
-        "--scope", "strict",
-        "--scope", "collisions",
-        str(target),
-    )
-    assert ok is True
-    assert load_calls == 1
-    by_name = _run_by_name(summary)
-    assert by_name["notation-strict"]["files_checked"] == 1
-    assert by_name["notation-collisions"]["files_checked"] == 1
 
 
 # ---------------------------------------------------------------------------

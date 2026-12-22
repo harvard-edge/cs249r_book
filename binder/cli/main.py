@@ -465,39 +465,10 @@ class MLSysBookCLI:
         return self.validate_command.run(args)
 
     def handle_notation_command(self, args):
-        """Notation tools: report, find, verify, concordance, assign, apply (binder/cli/checks/notation_strict.py).
+        """Look up, replace, and verify the symbols in math."""
+        from binder.cli.commands import notation
 
-        ./binder/binder notation report <files>        raw symbols per section, with candidates
-        ./binder/binder notation report --json <files> the same as a work package
-        ./binder/binder notation find "link bandwidth" search the registry by meaning
-        ./binder/binder notation verify <REF> <files>  prove rendering is unchanged since REF
-        ./binder/binder notation assign <glossary.json> <file>   exact edits from a chapter glossary
-        ./binder/binder notation concordance <Macro> [--json]  every use of one macro, in context
-        ./binder/binder notation apply <assignments.json> <file>
-        """
-        from binder.cli.checks import notation_strict as ns
-        if not args or args[0] in ("help", "--help", "-h"):
-            console.print(self.handle_notation_command.__doc__, markup=False)
-            return True
-        sub, rest = args[0], args[1:]
-        if sub == "report":
-            return ns.main(rest) == 0
-        if sub == "find":
-            return ns.main(["--find", " ".join(rest)]) == 0
-        if sub == "verify" and rest:
-            return ns.main(["--verify-rendering", rest[0], *rest[1:]]) == 0
-        if sub == "concordance" and rest:
-            return ns.main(["--concordance", *rest]) == 0
-        if sub == "assign" and len(rest) == 2:
-            return ns.main(["--assign", rest[0], rest[1]]) == 0
-        if sub == "apply" and len(rest) == 2:
-            return ns.main(["--apply", rest[0], rest[1]]) == 0
-        if sub in ("report", "find", "verify", "concordance", "assign", "apply"):
-            console.print(f"[red]❌ binder notation {_rich_escape(sub)}: wrong number of arguments[/red]")
-        else:
-            console.print(f"[red]❌ Unknown notation subcommand: {_rich_escape(sub)}[/red]")
-        console.print(self.handle_notation_command.__doc__, markup=False)
-        return False
+        return notation.run(args)
 
     def handle_fix_command(self, args):
         """Handle fix (maintenance) namespace command.

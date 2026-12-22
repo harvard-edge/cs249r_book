@@ -32,7 +32,7 @@ release scripts, documentation, and generated-asset workflows.
 | [`audit/`](audit/README.md) | Durable audit helpers, style/LEGO/registry scanners, and rendered HTML/PDF verification tools (`checks/`, `fmt/`, `math_render/`). |
 | [`dependencies/`](dependencies/README.md) | Dependency manifests (`requirements.txt`, `requirements.lock.txt`, R and TeX Live package lists). |
 | [`figures/`](figures/README.md) | Pure re-export shim of `mlsysim.viz.style` (`style.py`) imported by chapter cells. |
-| [`notation/`](notation/README.md) | KaTeX Node mini-package (`render_math.js`) and built-in macro list (`katex_builtins.json`) used by `binder/cli/checks/notation_strict.py`. |
+| [`notation/`](notation/README.md) | KaTeX Node mini-package (`render_math.js`) used by `./binder/binder notation verify`. |
 
 ## Figure Tool Ownership
 

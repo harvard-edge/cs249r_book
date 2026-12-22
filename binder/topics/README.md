@@ -10,6 +10,7 @@ topics/
 ├── index/
 ├── markup/
 ├── math/
+├── notation/
 ├── prose/
 └── tables/
     ├── README.md            what the topic covers
@@ -45,5 +46,5 @@ topics/
 pytest binder/tests/topics
 ```
 
-`footnotes/`, `index/`, `markup/`, `math/`, `prose/`, and `tables/` have moved here so far. Most
-other checks are still in `binder/cli/checks/`.
+`footnotes/`, `index/`, `markup/`, `math/`, `notation/`, `prose/`, and `tables/` have moved
+here so far. Most other checks are still in `binder/cli/checks/`.

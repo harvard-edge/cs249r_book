@@ -2,7 +2,7 @@
 
 Provides:
   - ``CorpusCache``: per-run shared in-memory cache of discovered QMD lists,
-    file text, parsed bibliography keys, and ``notation_strict.Registry``.
+    file text, and parsed bibliography keys.
   - ``StagedPartition``: partitions staged file paths into exact file classes
     and escalation triggers (matching the Wave A ``books/config/binder/`` and
     ``books/vol2/15_sustainable_ai/data/`` canonical paths).
@@ -60,12 +60,8 @@ class CorpusCache:
     book_dir: Path
     chapter_qmds_all: list[Path] | None = None
     chapter_qmds_by_vol: dict[str, list[Path]] = field(default_factory=dict)
-    all_qmds_by_vol: dict[str, list[Path]] = field(default_factory=dict)
-    quiz_jsons_by_vol: dict[str, list[Path]] = field(default_factory=dict)
     text_by_path: dict[Path, str] = field(default_factory=dict)
     lines_by_path: dict[Path, list[str]] = field(default_factory=dict)
-    notation_registry: Any | None = None
-    mlsysim_notation_loaded: bool = False
     bib_keys_by_path: dict[Path, set[str]] = field(default_factory=dict)
     captions_baseline: dict[str, dict[str, int]] | None = None
 
@@ -114,35 +110,6 @@ class CorpusCache:
                 else []
             )
             self.chapter_qmds_by_vol[vol] = cached
-        return list(cached)
-
-    def get_all_qmds_for_volume(self, vol: str) -> list[Path]:
-        """Return all QMD files (unfiltered by ``is_chapter_qmd``) for one volume."""
-        cached = self.all_qmds_by_vol.get(vol)
-        if cached is None:
-            vol_dir = self.book_dir / vol
-            cached = iter_qmd_files(vol_dir) if vol_dir.is_dir() else []
-            self.all_qmds_by_vol[vol] = cached
-        return list(cached)
-
-    def get_quiz_jsons_for_volume(self, vol: str) -> list[Path]:
-        """Return all ``*_quizzes.json`` files for one volume."""
-        cached = self.quiz_jsons_by_vol.get(vol)
-        if cached is None:
-            vol_dir = self.book_dir / vol
-            found: list[Path] = []
-            if vol_dir.is_dir():
-                for dirpath, dirnames, filenames in os.walk(vol_dir):
-                    dirnames[:] = [
-                        d for d in dirnames
-                        if d not in GENERATED_DIRS and not d.endswith("_files")
-                    ]
-                    for fname in filenames:
-                        if fname.endswith("_quizzes.json"):
-                            found.append(Path(dirpath) / fname)
-                found.sort()
-            self.quiz_jsons_by_vol[vol] = found
-            cached = found
         return list(cached)
 
 
@@ -276,7 +243,6 @@ class StagedPartition:
     datapackage_or_manifest: bool
     figure_data_provenance_checker_changed: bool
     captions_baseline_changed: bool
-    notation_baseline_changed: bool
     accepted_fps_changed: bool
     accepted_fps_notation_changed: bool
     scaffold_baseline_changed: bool
@@ -285,7 +251,6 @@ class StagedPartition:
     currency_checker_changed: bool
     explore_runtime_changed: bool
     touched_volumes: tuple[str, ...]
-    notation_qmd_volumes: tuple[str, ...]
     binder_yaml_changed: bool = False
     abbreviations_rule_changed: bool = False
     concept_terms_rule_changed: bool = False
@@ -302,6 +267,11 @@ class StagedPartition:
     deleted_book_paths: tuple[Path, ...] = ()
     has_deleted_book_files: bool = False
     deleted_image_files: bool = False
+
+    @property
+    def chapters_and_quizzes(self) -> list[Path]:
+        """The files whose math the notation checks read."""
+        return [*self.raw_book_qmds, *self.quiz_jsons]
 
     @classmethod
     def from_inputs(
@@ -345,12 +315,10 @@ class StagedPartition:
         dataset_files: list[Path] = []
 
         touched_vols: set[str] = set()
-        notation_vols: set[str] = set()
 
         datapackage_or_manifest = False
         figure_data_provenance_checker_changed = False
         captions_baseline_changed = False
-        notation_baseline_changed = False
         accepted_fps_changed = False
         accepted_fps_notation_changed = False
         scaffold_baseline_changed = False
@@ -480,11 +448,6 @@ class StagedPartition:
             ):
                 captions_baseline_changed = True
             if (
-                rel_repo == "books/config/binder/baselines/notation_strict_baseline.json"
-                or rel_book == "config/binder/baselines/notation_strict_baseline.json"
-            ):
-                notation_baseline_changed = True
-            if (
                 rel_repo == "books/config/binder/baselines/accepted_fps.json"
                 or rel_book == "config/binder/baselines/accepted_fps.json"
             ):
@@ -537,8 +500,6 @@ class StagedPartition:
                     vol4_qmds.append(path)
                 if rel_book.endswith("frontmatter/notation.qmd"):
                     notation_qmds.append(path)
-                    if vol in _VOLUME_SET:
-                        notation_vols.add(vol)
             elif path.name.endswith("_concepts.yml") or path.name.endswith("_concepts.yaml"):
                 concept_ymls.append(path)
                 if vol in _VOLUME_SET:
@@ -580,7 +541,6 @@ class StagedPartition:
             datapackage_or_manifest=datapackage_or_manifest,
             figure_data_provenance_checker_changed=figure_data_provenance_checker_changed,
             captions_baseline_changed=captions_baseline_changed,
-            notation_baseline_changed=notation_baseline_changed,
             accepted_fps_changed=accepted_fps_changed,
             accepted_fps_notation_changed=accepted_fps_notation_changed,
             scaffold_baseline_changed=scaffold_baseline_changed,
@@ -589,7 +549,6 @@ class StagedPartition:
             currency_checker_changed=currency_checker_changed,
             explore_runtime_changed=explore_runtime_changed,
             touched_volumes=tuple(sorted(touched_vols)),
-            notation_qmd_volumes=tuple(sorted(notation_vols)),
             binder_yaml_changed=binder_yaml_changed,
             abbreviations_rule_changed=abbreviations_rule_changed,
             concept_terms_rule_changed=concept_terms_rule_changed,
@@ -891,7 +850,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         ),
         _spec("code", "python-dollar-collision", Locality.FILE_LOCAL, "chapter_qmds"),
 
-        # ---- notation (7 scopes) ----
+        # ---- notation (the rest are topic checks) ----
         _spec(
             "notation",
             "consistency",
@@ -900,19 +859,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="accepted_fps_notation_changed",
             notes="Filtered to vol1/vol2 for exact parity with audit.scan scope='both'",
         ),
-        _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
-        _spec("notation", "coverage", Locality.VOLUME_LOCAL, "raw_book_qmds"),
-        _spec("notation", "forms", Locality.FILE_LOCAL, "vol14_chapter_qmds"),
-        _spec(
-            "notation",
-            "strict",
-            Locality.FILE_LOCAL,
-            "notation_strict_files",
-            escalate_on="notation_baseline_changed",
-            notes="Escalates to VOLUME_LOCAL when frontmatter/notation.qmd changes",
-        ),
-        _spec("notation", "collisions", Locality.FILE_LOCAL, "notation_collision_files"),
-        _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "notation_conventions_files"),
 
         # ---- sources (2 scopes) ----
         _spec("sources", "citations", Locality.FILE_LOCAL, "raw_book_qmds_ns_files"),
@@ -936,6 +882,10 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             "currency_files",
             escalate_on="currency_checker_changed",
         ),
+        _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
+        _spec("notation", "strict", Locality.VOLUME_LOCAL, "chapters_and_quizzes"),
+        _spec("notation", "collisions", Locality.FILE_LOCAL, "chapters_and_quizzes"),
+        _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "chapters_and_quizzes"),
     ]
 )
 
@@ -1016,8 +966,8 @@ def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bo
         return bool(partition.chapter_qmds)
     if kind == "notation_qmds":
         return bool(partition.notation_qmds)
-    if kind == "notation_conventions_files":
-        return bool(partition.raw_book_qmds or partition.quiz_jsons)
+    if kind == "chapters_and_quizzes":
+        return bool(partition.chapters_and_quizzes)
     return True
 
 
@@ -1029,6 +979,8 @@ def _should_run_volume_local(spec: ScopeSpec, partition: StagedPartition) -> boo
     kind = spec.target_kind
     if kind == "concept_maps":
         return bool(partition.raw_book_qmds or partition.concept_ymls)
+    if kind == "chapters_and_quizzes":
+        return bool(partition.chapters_and_quizzes)
     if kind == "raw_book_qmds":
         return bool(partition.raw_book_qmds)
     if kind == "chapter_qmds":
@@ -1349,48 +1301,16 @@ class PreCommitRunner:
                 target_files=list(partition.svg_files),
             )
 
-        if kind == "vol14_chapter_qmds":
+        if kind == "chapters_and_quizzes":
             if escalated:
                 return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            if not partition.chapter_qmds:
+            if not partition.chapters_and_quizzes:
                 return []
             return self._run_one(
                 spec,
                 self.book_dir,
                 self._clone_ns(ns, files=[]),
-                target_files=list(partition.chapter_qmds),
-            )
-
-        if kind == "notation_strict_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            targets: list[Path] = [*partition.raw_book_qmds, *partition.quiz_jsons]
-            # Escalate to VOLUME_LOCAL for any volume whose frontmatter/notation.qmd changed:
-            # removing a row in notation.qmd can make sibling chapters out-of-scope.
-            for vol in partition.notation_qmd_volumes:
-                targets.extend(cache.get_all_qmds_for_volume(vol))
-                targets.extend(cache.get_quiz_jsons_for_volume(vol))
-            targets = list(dict.fromkeys(targets))
-            if not targets:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=targets,
-            )
-
-        if kind == "notation_collision_files":
-            if escalated:
-                return self._run_one(spec, self.book_dir, self._clone_ns(ns, files=[]))
-            targets = list(dict.fromkeys([*partition.raw_book_qmds, *partition.quiz_jsons]))
-            if not targets:
-                return []
-            return self._run_one(
-                spec,
-                self.book_dir,
-                self._clone_ns(ns, files=[]),
-                target_files=targets,
+                target_files=partition.chapters_and_quizzes,
             )
 
         raise ValueError(f"Unsupported target_kind {kind!r} for {spec.group}:{spec.scope}")

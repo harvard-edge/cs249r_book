@@ -57,6 +57,7 @@ class Check:
     hook rechecks every page. ``suffix`` is the type of file the check reads, or a tuple
     of types; ``.html`` means the built site.
     ``needs`` names a program the check runs; without it, the check fails and says so.
+    ``guide`` is the path of a document that explains the rule.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
 
@@ -70,6 +71,7 @@ class Check:
         Callable[[Sequence[Page], Sequence[Page]], Iterable[tuple[Page, Finding]]]
     ] = None
     note: str = ""
+    guide: str = ""
     skip: tuple[str, ...] = ()
     baseline: str = ""
     rule_file: str = ""
@@ -141,7 +143,7 @@ def _issues_on(check: Check, path: str, read: Callable[[], str]) -> Iterator[Val
     """Yield the check's findings on one page."""
     try:
         for found in check.find(Page(path, read())):
-            yield _issue(path, found)
+            yield _issue(path, found, check.guide)
     except Exception as exc:  # a crash or unreadable file must fail the run, not pass
         yield _issue(path, _crash(check, exc, f"--path {path}"))
 
@@ -161,12 +163,12 @@ def _issues_across(
     """Yield the findings of a check that compares pages."""
     try:
         for page, found in search():
-            yield _issue(page.path, found)
+            yield _issue(page.path, found, check.guide)
     except Exception as exc:  # a crash must fail the run, not pass the book
         yield _issue("(all pages)", _crash(check, exc, ""))
 
 
-def _issue(path: str, found: Finding) -> ValidationIssue:
+def _issue(path: str, found: Finding, guide: str = "") -> ValidationIssue:
     """Attach a path to a finding."""
     return ValidationIssue(
         file=path,
@@ -176,6 +178,7 @@ def _issue(path: str, found: Finding) -> ValidationIssue:
         severity=found.severity,
         context=found.context,
         suggestion=found.suggestion,
+        rule_doc=guide,
     )
 
 

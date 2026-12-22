@@ -1,9 +1,9 @@
-"""Cross-check notation_strict.extract_math against Pandoc's own parse.
+"""Cross-check ``chapter_math`` against Pandoc's own parse.
 
 Pandoc is the parser the book build uses. For every .qmd under books/vol*/,
 the multiset of math strings our extractor finds must equal the multiset of
 Math nodes in Pandoc's JSON AST. Run directly (`python3 -m pytest` or
-`python3 binder/tests/test_notation_strict_extraction.py [files...]`).
+`python3 binder/tests/topics/notation/test_math_extraction.py [files...]`).
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from binder.cli.checks.notation_strict import extract_math  # noqa: E402
+from binder.topics.notation.markdown import chapter_math  # noqa: E402
 
 PANDOC = shutil.which("pandoc") or "/Applications/quarto/bin/tools/aarch64/pandoc"
 PANDOC_FORMAT = "markdown+tex_math_dollars-tex_math_single_backslash-raw_tex"
@@ -58,7 +58,7 @@ def pandoc_math(src: str) -> collections.Counter:
 
 
 def ours(src: str) -> collections.Counter:
-    return collections.Counter(" ".join(s.text.split()) for s in extract_math(_strip_for_pandoc(src), include_captions=False))
+    return collections.Counter(" ".join(s.text.split()) for s in chapter_math(_strip_for_pandoc(src)) if s.source == "body")
 
 
 def compare(path: Path):

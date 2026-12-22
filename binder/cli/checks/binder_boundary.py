@@ -65,7 +65,7 @@ ALLOWED_BINDER_DATA_FILES: frozenset[str] = frozenset({
     "binder/tools/dependencies/requirements.txt",
     "binder/tools/dependencies/requirements.lock.txt",
     "binder/tools/audits/svg_glyph_outlines.json",
-    "binder/tools/notation/katex_builtins.json",
+    "binder/topics/notation/katex_builtins.json",
     "binder/tools/notation/package.json",
     "binder/tools/notation/package-lock.json",
     "binder/vscode-ext/package.json",

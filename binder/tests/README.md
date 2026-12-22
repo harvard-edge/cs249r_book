@@ -55,8 +55,8 @@ Core unit and contract tests run with Python dependencies alone
 opt-in checks use external tools (tests skip cleanly when optional binaries are
 absent):
 
-- **Node.js + KaTeX** (`cd binder/tools/notation && npm ci`) — required for KaTeX MathML equivalence tests in `test_notation_strict.py` and VS Code extension contract checks in `test_vscode_ext_contract.py` (see [`binder/tools/notation/README.md`](../tools/notation/README.md)).
-- **Pandoc / Quarto** — used by Pandoc math-extraction and Quarto filter/render tests (`test_notation_strict_extraction.py`, `test_mechanism_lessons.py`, filter tests).
+- **Node.js + KaTeX** (`cd binder/tools/notation && npm ci`) — required for KaTeX MathML equivalence tests in `test_notation_command.py` and VS Code extension contract checks in `test_vscode_ext_contract.py` (see [`binder/tools/notation/README.md`](../tools/notation/README.md)).
+- **Pandoc / Quarto** — used by Pandoc math-extraction and Quarto filter/render tests (`topics/notation/test_math_extraction.py`, `test_mechanism_lessons.py`, filter tests).
 - **`aspell`** — required locally for opt-in `./binder/binder check spelling` scopes (`prose`, `tikz`).
 - **Java (JRE 8+) + `epubcheck`** — required for full W3C `./binder/binder check epub --scope epubcheck` validation (`hygiene` and `smoke` layers run without Java).
 

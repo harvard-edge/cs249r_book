@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from binder.topics import footnotes, index, markup, math, prose, tables
+from binder.topics import footnotes, index, markup, math, notation, prose, tables
 from binder.topics.check import Check
 
-TOPICS = (footnotes, index, markup, math, prose, tables)
+TOPICS = (footnotes, index, markup, math, notation, prose, tables)
 
 CHECKS: tuple[Check, ...] = tuple(check for topic in TOPICS for check in topic.CHECKS)
 
