@@ -52,6 +52,23 @@ CUSTOM_REF_RE = re.compile(
 )
 
 
+def _drop_shared_hooks(config: dict[str, Any], quarto_dir: Path, harness_dir: Path) -> None:
+    """Replace shared settings files that run hooks with copies in *harness_dir* that do not.
+
+    Quarto adds the hooks of a ``metadata-files`` entry to those in the main file, so an empty
+    list there does not turn them off, and they expect a whole volume.
+    """
+    names = config.get("metadata-files", [])
+    for index, name in enumerate(names):
+        shared = yaml.safe_load((quarto_dir / name).read_text(encoding="utf-8")) or {}
+        project = shared.get("project") or {}
+        if "pre-render" in project or "post-render" in project:
+            shared["project"] = {k: v for k, v in project.items() if not k.endswith("-render")}
+            copy = harness_dir / Path(name).name
+            copy.write_text(yaml.safe_dump(shared, sort_keys=False), encoding="utf-8")
+            names[index] = copy.relative_to(quarto_dir).as_posix()
+
+
 def _local_render_env(config_manager: Any) -> dict[str, str]:
     """Return an environment that imports Python sources from this worktree."""
     from binder.cli.core.process import local_render_env
@@ -633,6 +650,7 @@ def render_mapped_chapter(
 
     config["project"]["output-dir"] = output_dir.relative_to(quarto_dir).as_posix()
     config["project"]["post-render"] = []
+    _drop_shared_hooks(config, quarto_dir, harness_dir)
     config["project"]["render"] = ["index.qmd", mapped_rel]
     output_stem = f"Mapped-{source_path.stem}"
     config["book"]["output-file"] = output_stem

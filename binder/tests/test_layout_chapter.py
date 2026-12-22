@@ -4,11 +4,14 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import yaml
+
 from binder.cli.commands.layout_chapter import (
     H1_RE,
     _appendix_counter_hook,
     _callout_number_prefix,
     _correct_custom_callout_tex,
+    _drop_shared_hooks,
     _fragment_owner,
     _inject_folio_after_h1,
     _local_render_env,
@@ -248,3 +251,18 @@ def test_correct_custom_callout_tex_leaves_external_reference_unchanged():
     assert corrected == tex
     assert headings == 0
     assert references == 0
+
+
+def test_one_chapter_does_not_run_the_hooks_of_a_whole_volume(tmp_path: Path):
+    harness = tmp_path / "tmp" / "harness"
+    harness.mkdir(parents=True)
+    (tmp_path / "plain.yml").write_text("citation: true\n", encoding="utf-8")
+    (tmp_path / "shared.yml").write_text(
+        "project:\n  type: book\n  post-render: [figures.py]\nciteproc: true\n", encoding="utf-8"
+    )
+    config = {"metadata-files": ["plain.yml", "shared.yml"]}
+    _drop_shared_hooks(config, tmp_path, harness)
+    assert config["metadata-files"] == ["plain.yml", "tmp/harness/shared.yml"]
+    copy = yaml.safe_load((harness / "shared.yml").read_text(encoding="utf-8"))
+    assert copy == {"project": {"type": "book"}, "citeproc": True}
+    assert "figures.py" in (tmp_path / "shared.yml").read_text(encoding="utf-8")
