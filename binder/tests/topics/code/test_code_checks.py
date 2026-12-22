@@ -245,6 +245,10 @@ UNITS = [
     ("a_str = fmt_mass(x)", "`{python} C.a_str` kg", True),
     ("a_str = fmt_angular_velocity(x)", "`{python} C.a_str` rad/s", True),
     ("a_str = fmt(3, suffix=' GB')", "`{python} C.a_str` GB", True),
+    ("first_s_str = fmt_int(x)", "`{python} C.first_s_str` seconds", False),
+    ("a_pct_str = fmt_percent(x)", "`{python} C.a_pct_str` percent", False),
+    ("a_pct_str = fmt_percent(x, style='number')", "`{python} C.a_pct_str`%", False),
+    ("a_pct_str = fmt_percent(x, style='prose')", "`{python} C.a_pct_str` percent", True),
 ]
 # fmt: on
 

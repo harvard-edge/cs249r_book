@@ -16,6 +16,7 @@ Good, since plain ``fmt()`` leaves the unit to the prose:
 
 from __future__ import annotations
 
+import ast
 import re
 from typing import Iterator
 
@@ -23,32 +24,6 @@ from binder.cli.core.qmd import lines_outside_code
 from binder.topics.check import Check, Finding, Page
 from binder.topics.code.cells import Cell, cells
 
-_CLASS = re.compile(r"^class\s+(\w+)", re.MULTILINE)
-# Formatters that print the unit.
-_WITH_UNIT = re.compile(
-    r"^\s*(\w+_str)\s*=\s*(fmt_(?:"
-    r"acceleration|angle|angular_acceleration|angular_velocity|area|arithmetic_intensity|"
-    r"bandwidth|battery_capacity|capacitance|carbon_intensity|charge|compute_efficiency|"
-    r"current|decibel|density|emissions|energy|energy_per_bit|energy_per_byte|"
-    r"energy_per_flop|energy_per_op|eur|flop_rate|flops|flow_rate|force|force_rate|"
-    r"fps|frequency|heat_capacity|heat_flux|illuminance|inductance|inertia|jerk|"
-    r"latency|length|mass|mass_flow|mass_flow_rate|memory|memory_capacity|"
-    r"motor_constant|ops_rate|params|percent|power|power_rate|qty|rate|resistance|"
-    r"sci_qty|specific_heat|stiffness|temperature|temperature_rate|thermal_resistance|"
-    r"throughput|time|token_rate|tokens|torque|torque_constant|torque_rate|usd|"
-    r"velocity|voltage|volume|volumetric_flow|water|water_intensity|water_rate"
-    r"))\s*\(",
-    re.MULTILINE | re.IGNORECASE,
-)
-# "energy_kwh_str = fmt(...)" names a unit, so its value should have one.
-_NAMED_WITH_UNIT = re.compile(
-    r"^\s*(\w+_(?:w|kw|mw|j|mj|wh|kwh|mwh|gwh|gb|tb|gib|ms|s|kg|gbps|tflop|tonnes?)_str)"
-    r"\s*=\s*fmt\s*\(",
-    re.MULTILINE | re.IGNORECASE,
-)
-_WITH_SUFFIX = re.compile(
-    r"(\w+_str)\s*=\s*fmt(?:_int|_percent|_unit|_val)?\([^)]*suffix\s*=\s*['\"]([^'\"]+)['\"]"
-)
 _UNIT_AFTER_VALUE = re.compile(
     r"`\{python\}\s+([A-Za-z_][\w.]*_str)`\s*"
     r"((?:"
@@ -91,6 +66,11 @@ _UNITS_BY_SUFFIX = {
     "m2": {"m²", "m^2", "square meter", "square meters"},
     "w_per_cm2": {"w/cm²", "w/cm^2", "w per square centimeter"},
 }
+# These print a number alone, whatever the name says. lego-units reports a misleading name.
+_NUMBER_ONLY = {
+    "fmt", "fmt_count", "fmt_count_range", "fmt_int", "fmt_magnitude", "fmt_qty_int", "fmt_range",
+    "fmt_ratio", "fmt_sci", "fmt_val",
+}  # fmt: skip
 # What each formatter prints. fmt_qty prints any unit, so only the name tells.
 _UNITS_BY_FORMATTER = {
     "fmt_percent": {"percent", "%"},
@@ -182,20 +162,30 @@ def _units_in_name(name: str) -> set[str]:
     return _UNITS_BY_SUFFIX.get(match[1].lower(), set()) if match else set()
 
 
+def _units_of(name: str, call: ast.Call) -> set[str]:
+    """Return the units shown by ``name = fmt_...(...)``."""
+    formatter = getattr(call.func, "id", "")
+    options = {word.arg: getattr(word.value, "value", None) for word in call.keywords}
+    if isinstance(suffix := options.get("suffix"), str):
+        unit = suffix.strip().lower().lstrip("~")
+        return {"percent", "%"} if unit in ("percent", "%") else {unit}
+    if formatter == "fmt_percent" and options.get("style", "number") == "number":
+        return set()  # prints "85"
+    if not formatter.startswith("fmt") or formatter in _NUMBER_ONLY:
+        return set()
+    return _UNITS_BY_FORMATTER.get(formatter, set()) | _units_in_name(name)
+
+
 def _shown_units(cell: Cell) -> dict[str, set[str]]:
     """Map each ``Class.name_str`` that a cell defines to the units its value shows."""
-    owner = _CLASS.search(cell.source)
-    if not owner:
-        return {}
-    found = {}
-    for name, formatter in _WITH_UNIT.findall(cell.source):
-        found[name] = _UNITS_BY_FORMATTER.get(formatter.lower(), set()) | _units_in_name(name)
-    for name in _NAMED_WITH_UNIT.findall(cell.source):
-        found[name] = _units_in_name(name)
-    for name, suffix in _WITH_SUFFIX.findall(cell.source):
-        unit = suffix.strip().lower().lstrip("~")
-        found[name] = {"percent", "%"} if unit in ("percent", "%") else {unit}
-    return {f"{owner[1]}.{name}": units for name, units in found.items()}
+    return {
+        f"{owner.name}.{node.targets[0].id}": _units_of(node.targets[0].id, node.value)
+        for owner in cell.classes()
+        for node in owner.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Call)
+    }
 
 
 def _normalized(unit: str) -> str:
