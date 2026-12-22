@@ -1,6 +1,8 @@
 // Every authored self-check must work in the reader. This takes the questions
 // from the chapters, renders them through the book's own HTML filters and
 // answers them in a browser. Run with `npm run test:quizzes`; needs Quarto.
+// Set SOCRATIQ_READER to another reader.js, such as the live one, to check that
+// it can grade the current book.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
@@ -14,7 +16,7 @@ import {catalog, volumes} from '../src_reader/progress/catalog.mjs';
 
 const books = fileURLToPath(new URL('../../books/', import.meta.url));
 const site = 'https://quiz-contract.test';
-const reader = readFileSync(join(books, 'shared/assets/scripts/socratiq/reader.js'), 'utf8');
+const reader = readFileSync(process.env.SOCRATIQ_READER || join(books, 'shared/assets/scripts/socratiq/reader.js'), 'utf8');
 
 /** Keep each `##` section that has questions, with a stub for its prose. */
 function selfChecks(source) {
