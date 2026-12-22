@@ -1,7 +1,7 @@
 """Shared PDF path resolution and outline/chapter-map helpers for Binder core.
 
 Owns volume-to-PDF filename resolution, build-log discovery with staleness
-checks, and PDF bookmark/page-label parsing so ``commands/_pdf_checks.py`` and
+checks, and PDF bookmark/page-label parsing so ``checks/_pdf_checks.py`` and
 ``commands/layout.py`` form an acyclic dependency graph.
 """
 
@@ -39,8 +39,7 @@ class _PdfVolumeMap(dict):
 
 
 PDF_BY_VOLUME = _PdfVolumeMap({
-    **{vol: resolve_volume_pdf(vol) for vol in resolve_volume_names()},
-    "tinytorch": resolve_volume_pdf("tinytorch"),
+    vol: resolve_volume_pdf(vol) for vol in resolve_volume_names()
 })
 
 

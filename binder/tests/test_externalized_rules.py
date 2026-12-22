@@ -10,8 +10,14 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from binder.cli.checks import mitpress_terms, prose_integrity, spelling_prose, spelling_tikz
-from binder.cli.commands import _index_checks, headings
+from binder.cli.checks import (
+    _index_checks,
+    mitpress_terms,
+    prose_integrity,
+    spelling_prose,
+    spelling_tikz,
+)
+from binder.cli.commands import headings
 from binder.cli.commands._precommit_runner import SCOPE_SPECS, StagedPartition
 from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.project_config import (

@@ -8,7 +8,7 @@ import pymupdf
 import pytest
 
 from binder.cli.checks.margin_geometry import scan_page
-from binder.cli.commands import _pdf_checks
+from binder.cli.checks import _pdf_checks
 
 SCRIPT = Path(__file__).resolve().parents[2] / "shared/scripts/compress_pdf.py"
 spec = importlib.util.spec_from_file_location("book_pdf_compression", SCRIPT)

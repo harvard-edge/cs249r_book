@@ -15,15 +15,14 @@ from binder.cli.core.pdf import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PDF_CHECKS_PATH = REPO_ROOT / "binder" / "cli" / "commands" / "_pdf_checks.py"
+PDF_CHECKS_PATH = REPO_ROOT / "binder" / "cli" / "checks" / "_pdf_checks.py"
 
 
-def test_pdf_by_volume_covers_four_volumes_tinytorch_and_dynamic_fallback():
+def test_pdf_by_volume_covers_four_volumes_and_dynamic_fallback():
     assert PDF_BY_VOLUME["vol1"] == "Machine-Learning-Systems-Vol1.pdf"
     assert PDF_BY_VOLUME["vol2"] == "Machine-Learning-Systems-Vol2.pdf"
     assert PDF_BY_VOLUME["vol3"] == "Machine-Learning-Systems-Vol3.pdf"
     assert PDF_BY_VOLUME["vol4"] == "Machine-Learning-Systems-Vol4.pdf"
-    assert PDF_BY_VOLUME["tinytorch"] == "TinyTorch.pdf"
     assert PDF_BY_VOLUME["vol5"] == "Machine-Learning-Systems-Vol5.pdf"
     assert PDF_BY_VOLUME.get("vol6") == "Machine-Learning-Systems-Vol6.pdf"
 
@@ -70,7 +69,7 @@ def test_chapter_for_sheet_boundaries():
 
 
 def test_pdf_checks_has_zero_imports_from_layout():
-    """AST guard: commands/_pdf_checks.py must never import layout or LayoutCommand."""
+    """AST guard: checks/_pdf_checks.py must never import layout or LayoutCommand."""
     source = PDF_CHECKS_PATH.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(PDF_CHECKS_PATH))
     violations: list[str] = []

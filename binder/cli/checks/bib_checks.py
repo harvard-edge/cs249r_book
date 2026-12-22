@@ -23,7 +23,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from binder.cli.core.project_config import default_repo_root, resolve_bib_path, resolve_rule_path
-from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
+from binder.cli.core.validation_types import (
+    NON_CITATION_PREFIXES,
+    ValidationIssue,
+    ValidationRunResult,
+)
 
 
 @dataclass(frozen=True)
@@ -49,11 +53,7 @@ _BIB_CITE_RE = re.compile(r"(?<![=,(])\[?@([A-Za-z][\w:.-]*)\b")
 _BIB_ENTRY_RE = re.compile(r"^@(?P<entry_type>\w+)\s*\{\s*(?P<key>[\w:.-]+)\s*,", re.M)
 _BIB_FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _BIB_SINGLE_LETTER_RE = re.compile(r"^[A-Z](\.[A-Z])*$")
-_BIB_NON_CITE_PREFIXES = (
-    "sec-", "fig-", "tbl-", "eq-", "lst-", "exr-", "exm-", "thm-",
-    "cor-", "cnj-", "def-", "prp-", "rem-", "prf-", "alg-", "algo-",
-    "ch-", "nb-",
-)
+_BIB_NON_CITE_PREFIXES = NON_CITATION_PREFIXES
 _BIB_FALSE_POSITIVE_KEYS = {
     "media", "keyframes", "import", "supports", "page", "font-face",
     "charset", "namespace", "document",
@@ -1105,8 +1105,9 @@ def run_bib_links(vc: Any, root: Path) -> ValidationRunResult:
 def run_bib_verify(vc: Any, root: Path) -> ValidationRunResult:
     """Verify BibTeX entries against the cryptographic ledger and primary databases.
 
-    Reads the verification manifest (review/bib-verification/manifest.json or
-    binder/tools/bib_verification_manifest.json). Checks sha256 hash of normalized
+    Reads the verification manifest configured via ``project.bibliography.manifest``
+    (defaulting to ``bibs/manifest.json``, with fallback to
+    ``review/bib-verification/manifest.json``). Checks sha256 hash of normalized
     entry text to detect tampering or unverified modifications. If entries
     lack verification or hash has drifted, flags them. For unverified entries
     with DOIs, performs live verification against Crossref / DataCite APIs.
@@ -1128,13 +1129,9 @@ def run_bib_verify(vc: Any, root: Path) -> ValidationRunResult:
     issues: List[ValidationIssue] = []
     ledger_path = resolve_bib_path("manifest", vc.config_manager.root_dir)
     if not ledger_path.exists():
-        legacy = vc.config_manager.root_dir / "binder" / "tools" / "bib_verification_manifest.json"
-        if legacy.exists():
-            ledger_path = legacy
-        else:
-            fallback = vc.config_manager.root_dir / "review" / "bib-verification" / "manifest.json"
-            if fallback.exists():
-                ledger_path = fallback
+        fallback = vc.config_manager.root_dir / "review" / "bib-verification" / "manifest.json"
+        if fallback.exists():
+            ledger_path = fallback
 
     if not ledger_path.exists():
         issues.append(ValidationIssue(

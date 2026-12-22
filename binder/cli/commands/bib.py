@@ -34,6 +34,7 @@ from binder.cli.core.cli_args import (
 )
 from binder.cli.core.discovery import display_path, qmd_files_under
 from binder.cli.core.project_config import resolve_bib_path
+from binder.cli.core.validation_types import NON_CITATION_PREFIXES
 
 
 def _import_bib_gateway():
@@ -286,7 +287,7 @@ class BibCommand:
         keys = {
             k.rstrip(".,;:")
             for k in keys
-            if not k.startswith(("fig-", "tbl-", "sec-", "eq-", "lst-", "alg-", "algo-", "Algo-"))
+            if not k.lower().startswith(NON_CITATION_PREFIXES)
         }
         return keys
 
@@ -555,11 +556,8 @@ class BibCommand:
 
     def _run_update(self, root: Path, dry_run: bool = False) -> bool:
         """Run betterbib sync-preserve on .bib files."""
-        repo = self.config_manager.root_dir
-        script = repo / "binder" / "tools" / "bib_sync_preserve.py"
-        if not script.is_file():
-            console.print(f"[red]Missing {script}[/red]")
-            return False
+        from binder.cli.checks.bib_lint import validate_entry
+        from binder.cli.core import bib_sync_preserve
 
         # Check if betterbib is available
         try:
@@ -584,24 +582,22 @@ class BibCommand:
             f"[bold]Updating {len(bib_files)} .bib file(s) with betterbib sync-preserve...[/bold]\n"
         )
 
-        cmd = [sys.executable, str(script)]
+        argv: List[str] = []
         if dry_run:
-            cmd.append("--dry-run")
+            argv.append("--dry-run")
         if root.is_file() and root.suffix == ".bib":
-            cmd.append(str(root))
+            argv.append(str(root))
         else:
-            cmd.extend(str(b) for b in bib_files)
+            argv.extend(str(b) for b in bib_files)
 
-        result = subprocess.run(
-            cmd,
-            cwd=str(repo),
-            text=True,
-        )
-        if result.returncode == 0:
+        returncode = bib_sync_preserve.main(argv, entry_validator=validate_entry)
+        if returncode == 0:
             console.print("\n[green]Done.[/green]")
             return True
-        console.print(f"\n[red]{script.name} exited with code {result.returncode}; "
-                      "see the failures it printed above.[/red]")
+        console.print(
+            f"\n[red]bib_sync_preserve.py exited with code {returncode}; "
+            "see the failures it printed above.[/red]"
+        )
         return False
 
     # ------------------------------------------------------------------

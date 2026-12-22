@@ -708,7 +708,7 @@ class LayoutCommand:
 
     def _purpose(self, pdf_path: Path, volume: str, *, chapter: Optional[str] = None) -> bool:
         """Gate: no chapter's Purpose section may overflow past its opener page."""
-        from binder.cli.commands._pdf_checks import scan_purpose_overflow
+        from binder.cli.checks._pdf_checks import scan_purpose_overflow
 
         issues = scan_purpose_overflow(pdf_path, volume, self._repo_root(), chapter=chapter)
         if issues:

@@ -25,9 +25,8 @@ console = Console()
 def discover_volumes(book_dir: Path) -> List[str]:
     """Dynamically discover all volume directories under book_dir.
 
-    Scans the given directory for subdirectories matching the pattern ``vol\\d+``
-    as well as standalone named volumes like ``tinytorch``. Sorts volume names
-    numerically (e.g., vol1, vol2, vol3, vol4), followed by non-numeric volumes.
+    Scans the given directory for subdirectories matching the pattern ``vol\\d+``.
+    Sorts volume names numerically (e.g., vol1, vol2, vol3, vol4).
     If the directory does not exist or yields no volume folders, returns the
     configured default list from ``books/config/binder/binder.yaml`` (or
     ``["vol1", "vol2", "vol3", "vol4"]`` when absent).
@@ -44,8 +43,6 @@ def discover_volumes(book_dir: Path) -> List[str]:
         d.name for d in book_dir.iterdir()
         if d.is_dir() and re.match(r"^vol\d+$", d.name)
     ]
-    if (book_dir / "tinytorch").is_dir():
-        vols.append("tinytorch")
     if not vols:
         return resolve_volume_names(book_dir)
     return sorted(
@@ -57,12 +54,11 @@ def discover_volumes(book_dir: Path) -> List[str]:
 def format_volume_display_name(volume: str) -> str:
     """Format volume identifier into human-friendly display name.
 
-    Converts identifiers like ``"vol1"`` to ``"Volume I"``, ``"vol4"`` to
-    ``"Volume IV"``, and ``"tinytorch"`` to ``"TinyTorch"``. Any other volume
-    identifier is capitalized.
+    Converts identifiers like ``"vol1"`` to ``"Volume I"`` and ``"vol4"`` to
+    ``"Volume IV"``. Any other volume identifier is capitalized.
 
     Args:
-        volume: Volume directory identifier (e.g., ``"vol1"``, ``"tinytorch"``).
+        volume: Volume directory identifier (e.g., ``"vol1"``, ``"vol4"``).
 
     Returns:
         Formatted human-readable display string.
@@ -71,8 +67,6 @@ def format_volume_display_name(volume: str) -> str:
     if volume.startswith("vol") and volume[3:].isdigit():
         num = int(volume[3:])
         return f"Volume {roman_map.get(num, str(num))}"
-    if volume == "tinytorch":
-        return "TinyTorch"
     return volume.capitalize()
 
 
@@ -295,7 +289,7 @@ class ChapterDiscovery:
         """
         if "/" in chapter_spec:
             parts = chapter_spec.split("/", 1)
-            if parts[0] in self.get_available_volumes() or re.match(r"^vol\d+$", parts[0]) or parts[0] == "tinytorch":
+            if parts[0] in self.get_available_volumes() or re.match(r"^vol\d+$", parts[0]):
                 return parts[0], parts[1]
         return None, chapter_spec
 

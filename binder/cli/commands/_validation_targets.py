@@ -13,7 +13,7 @@ import subprocess
 
 from binder.cli.core.discovery import VOLUME_DIRS
 
-VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4", "tinytorch")
+VOLUME_FLAGS = ("vol1", "vol2", "vol3", "vol4")
 DIRECT_SUFFIXES = {"code": ".qmd", "json": ".json"}
 BATCH_GROUPS = frozenset({"code"})
 

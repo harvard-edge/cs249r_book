@@ -316,7 +316,7 @@ def _find_volume_root(path: Path) -> Optional[Path]:
     """Find the containing volume directory for a path, if any.
 
     Traverses upward from the given path until a volume root directory
-    (e.g., 'vol1', 'vol4', 'tinytorch') is identified.
+    (e.g., 'vol1', 'vol4') is identified.
 
     Args:
         path: File or directory path.
@@ -328,7 +328,7 @@ def _find_volume_root(path: Path) -> Optional[Path]:
     if curr.is_file():
         curr = curr.parent
     while curr and curr != curr.parent:
-        if (curr.name.startswith("vol") and curr.name[3:].isdigit()) or curr.name == "tinytorch":
+        if curr.name.startswith("vol") and curr.name[3:].isdigit():
             return curr
         curr = curr.parent
     return None

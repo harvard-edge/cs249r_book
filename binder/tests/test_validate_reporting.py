@@ -3,7 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from binder.cli.commands import _index_checks
+from binder.cli.checks import _index_checks
 from binder.cli.commands.validate import ValidateCommand, ValidationRunResult
 
 

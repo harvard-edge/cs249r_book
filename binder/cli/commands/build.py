@@ -96,7 +96,7 @@ class BuildCommand:
             return True
 
         # Lazy import: don't pay the cost when building HTML or PDF.
-        from binder.cli.commands._epub_checks import find_hygiene_issues
+        from binder.cli.checks._epub_checks import find_hygiene_issues
 
         repo_root = self.config_manager.root_dir
         issues, files_checked = find_hygiene_issues(repo_root)
@@ -154,7 +154,7 @@ class BuildCommand:
             console.print("[yellow]⚠ Skipping post-build EPUB validation (--skip-validate)[/yellow]")
             return True
 
-        from binder.cli.commands._epub_checks import (
+        from binder.cli.checks._epub_checks import (
             _discover_built_epubs,
             emit_github_annotations,
             run_epubcheck_on,
@@ -296,7 +296,7 @@ class BuildCommand:
 
         console.print(f"[cyan]🔍 Post-build PDF validation ({format_volume_display_name(volume)})[/cyan]")
 
-        from binder.cli.commands._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
+        from binder.cli.checks._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
 
         quarto_dir = self.config_manager.book_dir
         latex_log = default_log_path(quarto_dir, volume)
@@ -558,7 +558,7 @@ class BuildCommand:
             if format_type == "epub":
                 return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
             if format_type == "pdf" and not skip_validate:
-                from binder.cli.commands._pdf_checks import verify_pdf, format_failure_report
+                from binder.cli.checks._pdf_checks import verify_pdf, format_failure_report
                 issues = verify_pdf(artifact, log_path=getattr(self, "_last_build_log", None))
                 if issues:
                     console.print(format_failure_report("Chapter PDF", artifact, issues), markup=False)
@@ -964,7 +964,7 @@ def parse_build_args(args):
     """Parse ``binder build`` arguments into format, scope, and target components.
 
     Extracts output format ('html', 'pdf', 'epub'), volume selectors
-    (e.g., '--vol1', '--vol4', '-1', '--tinytorch'), multi-volume flags ('--all'),
+    (e.g., '--vol1', '--vol4', '-1'), multi-volume flags ('--all'),
     chapter targets, and execution toggles ('--skip-hygiene', '--skip-validate',
     '--layout', '--no-cover', '--print-marks').
 
@@ -1033,8 +1033,6 @@ def parse_build_args(args):
             explicit_volumes.add(val if val.startswith("vol") else f"vol{val}")
         elif lower == "--physical":
             explicit_volumes.add("vol4")
-        elif lower in ("--tinytorch",):
-            explicit_volumes.add("tinytorch")
 
     if len(explicit_volumes) > 1:
         raise ValueError("Select only one volume for a build")
@@ -1053,8 +1051,6 @@ def parse_build_args(args):
             volume = v if v.startswith("vol") else f"vol{v}"
         elif lower == "--physical":
             volume = "vol4"
-        elif lower in ("--tinytorch", "tinytorch"):
-            volume = "tinytorch"
         elif lower == "--all":
             build_all = True
         elif lower == "--isolated":

@@ -38,7 +38,7 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from binder.cli.commands import reference_check
+from binder.cli.checks import reference_check
 from binder.cli.commands._validation_targets import (
     BATCH_GROUPS,
     VOLUME_FLAGS,
@@ -931,7 +931,6 @@ class ValidateCommand:
         parser.add_argument("--vol2", action="store_true", help="Scope to Volume II")
         parser.add_argument("--vol3", action="store_true", help="Scope to Volume III")
         parser.add_argument("--vol4", action="store_true", help="Scope to Volume IV")
-        parser.add_argument("--tinytorch", action="store_true", help="Scope to TinyTorch")
         parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
         parser.add_argument("--plain", action="store_true", help="Emit unstyled, machine-parseable single-line diagnostics")
         parser.add_argument("--verbose", "-v", action="store_true", default=True, help="Show context for each issue (default)")
@@ -1125,7 +1124,7 @@ class ValidateCommand:
         if ns.path:
             target = f" --path {ns.path}"
         else:
-            target = "".join(f" --{flag}" for flag in ("vol1", "vol2", "vol3", "vol4", "tinytorch")
+            target = "".join(f" --{flag}" for flag in VOLUME_FLAGS
                              if getattr(ns, flag, False))
         failing = [run for run in runs if not run.passed and run.group and run.scope]
         if not failing:
@@ -5125,7 +5124,7 @@ class ValidateCommand:
     # EPUB validation
     #
     # Three scopes share this section, each targeting a different layer of
-    # the EPUB build pipeline. See binder/cli/commands/_epub_checks.py for
+    # the EPUB build pipeline. See binder/cli/checks/_epub_checks.py for
     # the per-check logic and the rationale for the layering.
     #
     #   hygiene   — source-level invariants (pre-build, fast, pre-commit)
@@ -5151,7 +5150,7 @@ class ValidateCommand:
         in place first, so the returned issue list holds only what the fix
         could not repair; the description reports how many were fixed.
         """
-        from binder.cli.commands._epub_checks import (
+        from binder.cli.checks._epub_checks import (
             find_hygiene_issues,
             fix_hygiene_issues,
         )
@@ -5340,7 +5339,7 @@ class ValidateCommand:
         Runs against every EPUB discovered under `_build/epub-vol*/`.
         Does not require Java — safe to run on any dev machine.
         """
-        from binder.cli.commands._epub_checks import (
+        from binder.cli.checks._epub_checks import (
             _discover_built_epubs,
             run_smoke_checks_on,
         )
@@ -5404,7 +5403,7 @@ class ValidateCommand:
         default `max_errors=None` treats ERRORs as report-only, which
         matches the current grandfathered CI policy.
         """
-        from binder.cli.commands._epub_checks import (
+        from binder.cli.checks._epub_checks import (
             _discover_built_epubs,
             emit_github_annotations,
             run_epubcheck_on,
@@ -5525,7 +5524,6 @@ class ValidateCommand:
         vol2: bool = False,
         vol3: bool = False,
         vol4: bool = False,
-        tinytorch: bool = False,
     ) -> List[str]:
         """Resolve the target volumes to verify for PDF artifact checks.
 
@@ -5540,7 +5538,6 @@ class ValidateCommand:
             vol2: True if Volume II explicitly requested.
             vol3: True if Volume III explicitly requested.
             vol4: True if Volume IV explicitly requested.
-            tinytorch: True if TinyTorch volume explicitly requested.
 
         Returns:
             List of volume identifier strings to check.
@@ -5554,8 +5551,6 @@ class ValidateCommand:
             volumes.append("vol3")
         if vol4:
             volumes.append("vol4")
-        if tinytorch:
-            volumes.append("tinytorch")
         if volumes:
             return volumes
         from binder.cli.core.discovery import discover_volumes
@@ -5597,7 +5592,7 @@ class ValidateCommand:
 
     def _missing_pdf(self, pdf_path: Path, vol: str, repo_root: Path) -> ValidationIssue:
         """Issue for a PDF scope whose input artifact has not been built."""
-        from binder.cli.commands._pdf_checks import PdfIssue
+        from binder.cli.checks._pdf_checks import PdfIssue
 
         return self._pdf_issue(
             PdfIssue(code="missing-pdf",
@@ -5630,7 +5625,7 @@ class ValidateCommand:
         plus any failed checklist row that has no issue of its own; its last issue carries
         the formatted checklist as context.
         """
-        from binder.cli.commands._pdf_checks import format_checklist, default_log_path, verify_volume_pdf
+        from binder.cli.checks._pdf_checks import format_checklist, default_log_path, verify_volume_pdf
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5667,7 +5662,7 @@ class ValidateCommand:
 
     def _run_pdf_numbering(self, root: Path, **flags: bool) -> ValidationRunResult:
         """pdf --scope numbering: scan built volume PDFs for object-numbering regressions."""
-        from binder.cli.commands._pdf_checks import default_pdf_path, scan_pdf_numbering
+        from binder.cli.checks._pdf_checks import default_pdf_path, scan_pdf_numbering
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5689,7 +5684,7 @@ class ValidateCommand:
         are legitimately small) and that sit above the caption line. One issue
         per figure page, with the smallest size seen.
         """
-        from binder.cli.commands._pdf_checks import default_pdf_path
+        from binder.cli.checks._pdf_checks import default_pdf_path
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5740,7 +5735,7 @@ class ValidateCommand:
         """
         import importlib.util
 
-        from binder.cli.commands._pdf_checks import default_pdf_path, scan_table_prose_spacing
+        from binder.cli.checks._pdf_checks import default_pdf_path, scan_table_prose_spacing
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5766,7 +5761,7 @@ class ValidateCommand:
 
     def _run_pdf_purpose_overflow(self, root: Path, **flags: bool) -> ValidationRunResult:
         """Check that chapter Purpose sections fit on their opener page in the built PDF."""
-        from binder.cli.commands._pdf_checks import default_pdf_path, scan_purpose_overflow
+        from binder.cli.checks._pdf_checks import default_pdf_path, scan_purpose_overflow
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)
@@ -5792,7 +5787,7 @@ class ValidateCommand:
     def _run_registry_file_check(self, root: Path, check: str, name: str,
                                  description: str) -> ValidationRunResult:
         """Run one ``_registry_checks.<check>(repo, paths=...)`` over the QMD files under ``root``."""
-        from binder.cli.commands import _registry_checks
+        from binder.cli.checks import _registry_checks
 
         t0 = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -5829,7 +5824,7 @@ class ValidateCommand:
     def _run_registry_repo_check(self, check: str, name: str, description: str,
                                  files_checked: int = 1) -> ValidationRunResult:
         """Run one repo-wide ``_registry_checks.<check>(repo)`` gate."""
-        from binder.cli.commands import _registry_checks
+        from binder.cli.checks import _registry_checks
 
         t0 = time.time()
         raw = getattr(_registry_checks, check)(_registry_checks.repo_root_from_here())
@@ -5838,7 +5833,7 @@ class ValidateCommand:
 
     def _run_registry_tests(self, root: Path) -> ValidationRunResult:
         """registry --scope tests: run MLSysIM registry gates and book usage checks."""
-        from binder.cli.commands._registry_checks import registry_test_files, repo_root_from_here
+        from binder.cli.checks._registry_checks import registry_test_files, repo_root_from_here
 
         return self._run_registry_repo_check(
             "run_registry_pytest", "registry-tests", "mlsysim registry pytest gates",
@@ -5884,20 +5879,20 @@ class ValidateCommand:
                 elapsed_ms=int((time.time() - t0) * 1000),
             )
 
-        if (root.name.startswith("vol") or root.name == "tinytorch") and root.parent.name in ("books", "contents"):
+        if root.name.startswith("vol") and root.parent.name in ("books", "contents"):
             contents_dir = root.parent
             target_vols = [root.name]
         elif (root / "books").is_dir():
             contents_dir = root / "books"
             target_vols = sorted([
                 d.name for d in contents_dir.iterdir()
-                if d.is_dir() and ((d.name.startswith("vol") and d.name[3:].isdigit()) or d.name == "tinytorch")
+                if d.is_dir() and d.name.startswith("vol") and d.name[3:].isdigit()
             ])
         else:
             contents_dir = root
             target_vols = sorted([
                 d.name for d in contents_dir.iterdir()
-                if d.is_dir() and ((d.name.startswith("vol") and d.name[3:].isdigit()) or d.name == "tinytorch")
+                if d.is_dir() and d.name.startswith("vol") and d.name[3:].isdigit()
             ])
 
         if not target_vols or not (contents_dir / "vol1").is_dir():
@@ -7669,7 +7664,7 @@ class ValidateCommand:
     def _run_index_module_check(self, root: Path, check: str, name: str,
                                 description: str) -> ValidationRunResult:
         """Run one ``_index_checks.<check>`` function and wrap its findings."""
-        from binder.cli.commands import _index_checks
+        from binder.cli.checks import _index_checks
 
         t0 = time.time()
         explicit_targets = getattr(self, "_target_files", None)
@@ -8463,7 +8458,7 @@ class ValidateCommand:
         """pdf --scope pdf-warnings: scan built PDF text for leaked Python ``UserWarning`` lines."""
         import shutil
 
-        from binder.cli.commands._pdf_checks import _pdftotext, default_pdf_path
+        from binder.cli.checks._pdf_checks import _pdftotext, default_pdf_path
 
         t0 = time.time()
         repo_root, quarto_dir, volumes = self._pdf_targets(root, flags)

@@ -245,8 +245,6 @@ def resolve_volume_pdf(vol: str, repo_root: Path | str | None = None) -> str:
         pdf_name = vol_cfg.get("pdf")
         if isinstance(pdf_name, str) and pdf_name.strip():
             return pdf_name.strip()
-    if vol == "tinytorch":
-        return "TinyTorch.pdf"
     if vol.startswith("vol") and vol[3:].isdigit():
         return f"Machine-Learning-Systems-Vol{vol[3:]}.pdf"
     return f"{vol.capitalize()}.pdf"
@@ -263,8 +261,6 @@ def resolve_volume_title(vol: str, repo_root: Path | str | None = None) -> str:
     if vol.startswith("vol") and vol[3:].isdigit():
         num = int(vol[3:])
         return f"Volume {_ROMAN_NUMERALS.get(num, str(num))}"
-    if vol == "tinytorch":
-        return "TinyTorch"
     return vol.capitalize()
 
 

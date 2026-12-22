@@ -1,7 +1,7 @@
 """Unit tests for check_bold_definitions ensuring emphasis-bold.md invariants."""
 
 from pathlib import Path
-from binder.cli.commands._index_checks import check_bold_definitions
+from binder.cli.checks._index_checks import check_bold_definitions
 
 
 def test_bold_definitions_clean_case(tmp_path: Path):

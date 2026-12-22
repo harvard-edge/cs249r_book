@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from rich.console import Console
 
-from binder.cli.commands._index_checks import check_tag_placement
+from binder.cli.checks._index_checks import check_tag_placement
 from binder.cli.commands.validate import ValidateCommand
 import binder.cli.main as m
 
@@ -116,7 +116,7 @@ def test_build_json_redirects_nested_output_to_stderr():
 
 def test_check_xref_resolves_across_containing_volume():
     """Ensure xrefs resolve against containing volume when scanning a single file."""
-    from binder.cli.commands._index_checks import check_xref_resolves
+    from binder.cli.checks._index_checks import check_xref_resolves
     p = Path("books/vol1/introduction/introduction.qmd")
     if p.is_file():
         issues = check_xref_resolves(p)

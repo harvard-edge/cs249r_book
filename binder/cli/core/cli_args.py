@@ -11,27 +11,20 @@ from binder.cli.core.discovery import VOLUME_DIRS, discover_volumes, format_volu
 
 def canonical_volumes(
     book_dir: Optional[Path] = None,
-    *,
-    include_tinytorch: bool = False,
 ) -> tuple[str, ...]:
     """Return canonical volume identifiers in deterministic numeric order.
 
     Always includes at least ``VOLUME_DIRS`` (``vol1``..``vol4``) so CLI flags
     remain stable in isolated test fixtures that only populate one volume.
     Any additional ``volN`` directories discovered under ``book_dir`` are
-    appended in numeric order. ``tinytorch`` is included only when
-    ``include_tinytorch=True``.
+    appended in numeric order.
     """
     discovered = discover_volumes(book_dir) if book_dir is not None else list(VOLUME_DIRS)
     vols: list[str] = list(VOLUME_DIRS)
     for v in discovered:
-        if v == "tinytorch":
-            continue
         if v not in vols:
             vols.append(v)
     vols.sort(key=lambda v: (0, int(v[3:])) if v.startswith("vol") and v[3:].isdigit() else (1, v))
-    if include_tinytorch:
-        vols.append("tinytorch")
     return tuple(vols)
 
 
@@ -53,7 +46,6 @@ def add_volume_flags(
     *,
     volumes: Optional[Sequence[str]] = None,
     book_dir: Optional[Path] = None,
-    include_tinytorch: bool = False,
     include_all: bool = False,
     all_dest: str = "all_volumes",
     mutually_exclusive: bool = False,
@@ -69,7 +61,7 @@ def add_volume_flags(
     vols = (
         tuple(volumes)
         if volumes is not None
-        else canonical_volumes(book_dir, include_tinytorch=include_tinytorch)
+        else canonical_volumes(book_dir)
     )
     target = (
         parser.add_mutually_exclusive_group(required=required)
@@ -111,7 +103,6 @@ def selected_volumes(
     default_all: bool = False,
     volumes: Optional[Sequence[str]] = None,
     book_dir: Optional[Path] = None,
-    include_tinytorch: bool = False,
     all_dest: str = "all_volumes",
 ) -> list[str]:
     """Resolve the ordered list of selected volume IDs from parsed CLI flags.
@@ -126,7 +117,7 @@ def selected_volumes(
     vols = (
         tuple(volumes)
         if volumes is not None
-        else canonical_volumes(book_dir, include_tinytorch=include_tinytorch)
+        else canonical_volumes(book_dir)
     )
     explicit_vol = getattr(ns, "volume", None)
     if getattr(ns, all_dest, False) or explicit_vol == "all":
@@ -145,7 +136,6 @@ def selected_volume(
     *,
     volumes: Optional[Sequence[str]] = None,
     book_dir: Optional[Path] = None,
-    include_tinytorch: bool = False,
     all_dest: str = "all_volumes",
 ) -> Optional[str]:
     """Return the single selected volume ID, or ``None`` if none selected.
@@ -158,7 +148,6 @@ def selected_volume(
         default_all=False,
         volumes=volumes,
         book_dir=book_dir,
-        include_tinytorch=include_tinytorch,
         all_dest=all_dest,
     )
     if not chosen:

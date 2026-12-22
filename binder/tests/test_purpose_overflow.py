@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from binder.cli.commands import _pdf_checks as checks
+from binder.cli.checks import _pdf_checks as checks
 from binder.cli.commands.layout import LayoutCommand
 from binder.cli.core.discovery import ChapterDiscovery
 

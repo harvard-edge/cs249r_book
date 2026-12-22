@@ -665,10 +665,6 @@ def add_entry(
             bib_path = fallback
 
     manifest_path = resolve_bib_path("manifest", repo_root)
-    if not manifest_path.is_file():
-        legacy = repo_root / "binder" / "tools" / "bib_verification_manifest.json"
-        if legacy.is_file():
-            manifest_path = legacy
 
     if not bib_path.is_file():
         return False, f"Bibliography file not found: {bib_path}", None

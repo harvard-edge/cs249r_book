@@ -17,7 +17,7 @@ from binder.cli.checks.binder_boundary import (
     REPO2DOCKER_CONFLICT_FILES,
     run_boundary,
 )
-from binder.cli.commands._pdf_checks import scan_build_log
+from binder.cli.checks._pdf_checks import scan_build_log
 from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.project_config import (
     PROJECT_CONFIG_REL_PATH,

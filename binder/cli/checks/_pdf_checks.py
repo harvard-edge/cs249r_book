@@ -1067,7 +1067,7 @@ def format_checklist(result: PdfValidationResult) -> str:
     """Human-readable checklist for console output."""
     vol_label = {
         "vol1": "Volume I", "vol2": "Volume II", "vol3": "Volume III",
-        "vol4": "Volume IV", "tinytorch": "TinyTorch",
+        "vol4": "Volume IV",
     }.get(result.volume, result.volume)
     lines = [f"PDF validation ({vol_label}): {result.pdf_path.name}", ""]
     for item in result.checks:

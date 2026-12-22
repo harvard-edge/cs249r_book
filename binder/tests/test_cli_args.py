@@ -24,20 +24,11 @@ def test_canonical_volumes_defaults_and_extra_discovery(tmp_path: Path):
     (tmp_path / "vol1").mkdir()
     assert canonical_volumes(tmp_path) == ("vol1", "vol2", "vol3", "vol4")
 
-    # Additional numeric volumes sort numerically; tinytorch is opt-in.
+    # Additional numeric volumes sort numerically; non-volume directories are ignored.
     (tmp_path / "vol5").mkdir()
     (tmp_path / "vol10").mkdir()
-    (tmp_path / "tinytorch").mkdir()
+    (tmp_path / "other").mkdir()
     assert canonical_volumes(tmp_path) == ("vol1", "vol2", "vol3", "vol4", "vol5", "vol10")
-    assert canonical_volumes(tmp_path, include_tinytorch=True) == (
-        "vol1",
-        "vol2",
-        "vol3",
-        "vol4",
-        "vol5",
-        "vol10",
-        "tinytorch",
-    )
 
 
 def test_volume_flag_usage():

@@ -643,8 +643,6 @@ class MLSysBookCLI:
             m_vol = re.match(r"^--?(vol\d+)$", arg.lower())
             if m_vol:
                 volume = m_vol.group(1)
-            elif arg.lower() in ("--tinytorch", "tinytorch"):
-                volume = "tinytorch"
             elif arg == "--chapter" and i + 1 < len(args):
                 i += 1
                 chapter = args[i]
@@ -674,7 +672,7 @@ class MLSysBookCLI:
         Returns:
             True on valid arguments, False on unknown or conflicting arguments.
         """
-        usage = "Usage: ./binder/binder list [--vol1|--vol2|--vol3|--vol4|--volume VOL|--tinytorch]"
+        usage = "Usage: ./binder/binder list [--vol1|--vol2|--vol3|--vol4|--volume VOL]"
         if args and args[0].lower() in ("help", "-h", "--help"):
             console.print(usage, markup=False)
             return True
@@ -693,7 +691,7 @@ class MLSysBookCLI:
                     console.print(usage, markup=False)
                     return False
                 val = args[i + 1].lower()
-                if not (re.match(r"^vol\d+$", val) or val == "tinytorch"):
+                if not re.match(r"^vol\d+$", val):
                     console.print(f"[red]❌ Unknown volume: {_rich_escape(args[i + 1])}[/red]")
                     console.print(usage, markup=False)
                     return False
@@ -712,14 +710,6 @@ class MLSysBookCLI:
                     console.print(usage, markup=False)
                     return False
                 volume = val
-                i += 1
-                continue
-            if lower in ("--tinytorch", "tinytorch"):
-                if volume is not None and volume != "tinytorch":
-                    console.print(f"[red]❌ Multiple volumes specified: {volume}, tinytorch[/red]")
-                    console.print(usage, markup=False)
-                    return False
-                volume = "tinytorch"
                 i += 1
                 continue
             console.print(f"[red]❌ Unknown argument: {_rich_escape(tok)}[/red]")

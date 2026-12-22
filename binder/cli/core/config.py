@@ -170,7 +170,7 @@ class ConfigManager:
         """Return the Quarto config path for ``volume`` and ``format_type`` without fallback.
 
         Args:
-            volume: Volume identifier (e.g. ``'vol1'``..``'vol4'``, ``'tinytorch'``)
+            volume: Volume identifier (e.g. ``'vol1'``..``'vol4'``)
             format_type: Format type (``'html'``, ``'pdf'``, ``'epub'``)
 
         Raises:
@@ -233,7 +233,7 @@ class ConfigManager:
 
         Args:
             format_type: Format type ('html', 'pdf', 'epub')
-            volume: Optional volume (e.g., 'vol1', 'vol2', 'vol4', 'tinytorch') for volume-specific builds
+            volume: Optional volume (e.g., 'vol1', 'vol2', 'vol4') for volume-specific builds
 
         Returns:
             Name of the config file that was copied
@@ -277,7 +277,7 @@ class ConfigManager:
             if index_candidate.is_file() and volume_index_bytes(self.book_dir, index_candidate) == content:
                 return index_candidate.relative_to(self.book_dir).as_posix()
         for vol_dir in self.book_dir.iterdir():
-            if vol_dir.is_dir() and (vol_dir.name.startswith("vol") or vol_dir.name == "tinytorch"):
+            if vol_dir.is_dir() and vol_dir.name.startswith("vol"):
                 for rel in ("index.qmd", "frontmatter/about.qmd"):
                     idx = vol_dir / rel
                     if idx.is_file() and volume_index_bytes(self.book_dir, idx) == content:

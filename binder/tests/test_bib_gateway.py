@@ -74,27 +74,40 @@ def test_add_entry_success(tmp_path: Path):
     assert "@article{new2024paper," in content
 
 
-def test_add_entry_legacy_fallback(tmp_path: Path):
-    """Fallback to books/references.bib and binder/tools/bib_verification_manifest.json if bibs/ not present."""
+def test_add_entry_books_references_fallback_and_no_legacy_tools_manifest(tmp_path: Path):
+    """Fallback to books/references.bib uses bibs/manifest.json and never reads binder/tools/."""
     bib_file = tmp_path / "books" / "references.bib"
     bib_file.parent.mkdir(parents=True)
     bib_file.write_text("@article{existing,\n  title = {Existing},\n  year = {2020},\n}\n", encoding="utf-8")
 
-    manifest_file = tmp_path / "binder" / "tools" / "bib_verification_manifest.json"
-    manifest_file.parent.mkdir(parents=True, exist_ok=True)
-    manifest_file.write_text("{}", encoding="utf-8")
+    # A stale binder/tools/ manifest must NOT satisfy verification manifest resolution.
+    stale_manifest = tmp_path / "binder" / "tools" / "bib_verification_manifest.json"
+    stale_manifest.parent.mkdir(parents=True, exist_ok=True)
+    stale_manifest.write_text("{}", encoding="utf-8")
 
     entry_data = {
-        "key": "legacy2024",
+        "key": "fallback2024",
         "entry_type": "article",
-        "fields": {"title": "Legacy Test", "year": "2024"},
+        "fields": {"title": "Fallback Test", "year": "2024"},
         "evidence": {"source": "crossref"},
     }
 
+    ok_missing, msg_missing, rec_missing = bib_gateway.add_entry(
+        tmp_path, entry_data, check_duplicates=True
+    )
+    assert not ok_missing
+    assert rec_missing is None
+    assert "Verification manifest not found" in msg_missing
+
+    manifest_file = tmp_path / "bibs" / "manifest.json"
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text("{}", encoding="utf-8")
+
     ok, msg, rec = bib_gateway.add_entry(tmp_path, entry_data, check_duplicates=True)
-    assert ok
+    assert ok, msg
     assert rec is not None
-    assert "legacy2024" in json.loads(manifest_file.read_text(encoding="utf-8"))
+    assert "fallback2024" in json.loads(manifest_file.read_text(encoding="utf-8"))
+    assert json.loads(stale_manifest.read_text(encoding="utf-8")) == {}
 
 
 def test_add_entry_rejects_duplicate_key(tmp_path: Path):

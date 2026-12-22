@@ -244,6 +244,11 @@ EXCLUDED_CITATION_PREFIXES = (
     "fig-", "tbl-", "sec-", "eq-", "lst-", "alg-", "algo-", "ch-", "nb-",
     "Fig-", "Tbl-", "Sec-", "Eq-", "Lst-", "Alg-", "Algo-",
 )
+# Lowercase non-citation cross-reference prefixes (Quarto core + theorem/exercise families).
+NON_CITATION_PREFIXES = (
+    tuple(dict.fromkeys(p.lower() for p in EXCLUDED_CITATION_PREFIXES))
+    + ("exr-", "exm-", "thm-", "cor-", "cnj-", "def-", "prp-", "rem-", "prf-")
+)
 
 __all__ = [
     "ASSIGN_PATTERN",
@@ -258,6 +263,7 @@ __all__ = [
     "INLINE_EXPR_PATTERN",
     "INLINE_REF_PATTERN",
     "LATEX_OPERATOR_AFTER_PATTERN",
+    "NON_CITATION_PREFIXES",
     "TUPLE_ASSIGN_PATTERN",
     "ValidationIssue",
     "ValidationRunResult",

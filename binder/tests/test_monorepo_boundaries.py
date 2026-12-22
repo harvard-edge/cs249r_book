@@ -40,19 +40,16 @@ INDEPENDENT_TREES = (
 # Ratchet invariant: this set may ONLY shrink as tools are migrated or retired;
 # no new file under binder/cli/ may introduce a dependency on binder/tools/.
 GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
-    "binder/cli/checks/bib_checks.py",
+    "binder/cli/checks/_registry_checks.py",
     "binder/cli/checks/figure_print_scale.py",
     "binder/cli/checks/figures_checks.py",
     "binder/cli/checks/notation_strict.py",
     "binder/cli/checks/rendered_doubled_words.py",
-    "binder/cli/commands/_registry_checks.py",
     "binder/cli/commands/audit.py",
-    "binder/cli/commands/bib.py",
     "binder/cli/commands/debug.py",
     "binder/cli/commands/formatting.py",
     "binder/cli/commands/maintenance.py",
     "binder/cli/commands/validate.py",
-    "binder/cli/core/bib_gateway.py",
 })
 
 # Top-level import prefixes owned by Binder (including legacy sys.path shorthands).
@@ -190,7 +187,7 @@ def _find_layer_violations(target_dir: Path, forbidden: frozenset[str]) -> list[
 
 
 def test_independent_packages_never_import_binder() -> None:
-    """mlsysim, labs, tinytorch, and taxonomy/src must never import binder, cli.*, or core.*."""
+    """mlsysim, labs, tinytorch, taxonomy/src, and taxonomy/scripts must never import binder, cli.*, or core.*."""
     violations: list[str] = []
     for rel_tree in INDEPENDENT_TREES:
         for path in _iter_python_files(REPO_ROOT / rel_tree):

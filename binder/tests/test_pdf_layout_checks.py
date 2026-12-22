@@ -14,7 +14,7 @@ import shutil
 
 import pytest
 
-from binder.cli.commands._pdf_checks import (
+from binder.cli.checks._pdf_checks import (
     PdfCheckItem,
     PdfIssue,
     PdfValidationResult,
@@ -122,7 +122,7 @@ def test_pdf_text_scan_flags_bare_crossrefs(monkeypatch, tmp_path):
     pdf = tmp_path / "artifact.pdf"
     pdf.write_bytes(b"%PDF placeholder")
     monkeypatch.setattr(
-        "binder.cli.commands._pdf_checks._pdftotext",
+        "binder.cli.checks._pdf_checks._pdftotext",
         lambda _: (
             "Adversarial training is covered in @sec-robust-ai. "
             "Decorators like @staticmethod, emails like a@b.com, and "
@@ -142,7 +142,7 @@ def test_pdf_text_scan_flags_question_mark_crossrefs_once(monkeypatch, tmp_path)
     pdf = tmp_path / "artifact.pdf"
     pdf.write_bytes(b"%PDF placeholder")
     monkeypatch.setattr(
-        "binder.cli.commands._pdf_checks._pdftotext",
+        "binder.cli.checks._pdf_checks._pdftotext",
         lambda _: "Broken output shows ?@tbl-defense-selection-framework.",
     )
 
@@ -156,7 +156,7 @@ def test_pdf_text_scan_flags_layout_offset_leaks(monkeypatch, tmp_path):
     pdf = tmp_path / "artifact.pdf"
     pdf.write_bytes(b"%PDF placeholder")
     monkeypatch.setattr(
-        "binder.cli.commands._pdf_checks._pdftotext",
+        "binder.cli.checks._pdf_checks._pdftotext",
         lambda _: "Roofline position10[-25mm] depends on the workload.",
     )
 
@@ -171,7 +171,7 @@ def test_pdf_text_scan_flags_numeric_appendix_callout_prefix(monkeypatch, tmp_pa
     pdf = tmp_path / "Machine-Learning-Systems-Vol1.pdf"
     pdf.write_bytes(b"%PDF placeholder")
     monkeypatch.setattr(
-        "binder.cli.commands._pdf_checks._pdftotext",
+        "binder.cli.checks._pdf_checks._pdftotext",
         lambda _: (
             "napkin math 16.1: valid final chapter\n"
             "Systems Perspective 18.1: invalid appendix prefix\n"
@@ -1124,7 +1124,7 @@ def test_missing_glyph_skipped_when_no_log():
 
 def test_default_log_path_discovers_sibling_log(tmp_path):
     """With latex-clean: false the .log sits beside the .tex in the quarto dir."""
-    from binder.cli.commands._pdf_checks import default_log_path
+    from binder.cli.checks._pdf_checks import default_log_path
 
     assert default_log_path(tmp_path, "vol1") is None  # nothing built yet
     (tmp_path / "Machine-Learning-Systems-Vol1.log").write_text("ok", encoding="utf-8")
@@ -1137,7 +1137,7 @@ def test_default_log_path_discovers_sibling_log(tmp_path):
 def test_default_log_path_discovers_preserved_volume_log_and_rejects_stale(tmp_path):
     import os
 
-    from binder.cli.commands._pdf_checks import default_log_path, default_pdf_path
+    from binder.cli.checks._pdf_checks import default_log_path, default_pdf_path
 
     pdf = default_pdf_path(tmp_path, "vol2")
     pdf.parent.mkdir(parents=True)
@@ -1155,7 +1155,7 @@ def test_default_log_path_discovers_preserved_volume_log_and_rejects_stale(tmp_p
 def test_volume_verification_uses_preserved_log_without_explicit_argument(tmp_path, monkeypatch):
     import fitz
 
-    from binder.cli.commands._pdf_checks import default_pdf_path, verify_volume_pdf
+    from binder.cli.checks._pdf_checks import default_pdf_path, verify_volume_pdf
 
     pdf = default_pdf_path(tmp_path, "vol2")
     pdf.parent.mkdir(parents=True)
@@ -1173,7 +1173,7 @@ def test_volume_verification_uses_preserved_log_without_explicit_argument(tmp_pa
 
     # Missing text-extraction tooling must fail independently without hiding
     # the diagnostic already present in the authoritative LaTeX log.
-    monkeypatch.setattr("binder.cli.commands._pdf_checks.shutil.which", lambda name: None)
+    monkeypatch.setattr("binder.cli.checks._pdf_checks.shutil.which", lambda name: None)
     result = verify_volume_pdf(tmp_path, "vol2")
     assert not result.ok
     assert any(issue.code == "pdftotext-missing" for issue in result.issues)
@@ -1213,7 +1213,7 @@ def test_build_postflight_does_not_substitute_console_output_for_latex_log(tmp_p
 
     import fitz
 
-    from binder.cli.commands._pdf_checks import default_pdf_path
+    from binder.cli.checks._pdf_checks import default_pdf_path
     from binder.cli.commands.build import BuildCommand
 
     pdf = default_pdf_path(tmp_path, "vol2")
@@ -1315,7 +1315,7 @@ def test_missing_glyph_reports_partial_attribution(tmp_path):
 def test_stale_log_is_not_auto_discovered(tmp_path):
     """A log older than the PDF describes a different render; do not trust it."""
     import os
-    from binder.cli.commands._pdf_checks import default_log_path, default_pdf_path
+    from binder.cli.checks._pdf_checks import default_log_path, default_pdf_path
 
     log = tmp_path / "Machine-Learning-Systems-Vol1.log"
     log.write_text("ok", encoding="utf-8")
@@ -1336,7 +1336,7 @@ def test_stale_log_is_not_auto_discovered(tmp_path):
 
 def test_log_discovered_when_pdf_absent(tmp_path):
     """No PDF to compare against: fall back to using the log rather than skipping."""
-    from binder.cli.commands._pdf_checks import default_log_path
+    from binder.cli.checks._pdf_checks import default_log_path
 
     log = tmp_path / "Machine-Learning-Systems-Vol1.log"
     log.write_text("ok", encoding="utf-8")

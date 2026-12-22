@@ -205,8 +205,6 @@ def test_bare_chapter_words_are_not_silent_full_volume_aliases(query):
     ('-1', 'vol1'),
     ('--vol4', 'vol4'),
     ('--physical', 'vol4'),
-    ('--tinytorch', 'tinytorch'),
-    ('tinytorch', 'tinytorch'),
 ])
 def test_explicit_volume_selectors_still_select_volumes(token, expected):
     cli = object.__new__(MLSysBookCLI)

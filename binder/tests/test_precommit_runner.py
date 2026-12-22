@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from binder.cli.checks.external_images import ImageDownloader
-from binder.cli.commands import _index_checks, _registry_checks
+from binder.cli.checks import _index_checks, _registry_checks
 from binder.cli.commands._precommit_runner import (
     Locality,
     PreCommitRunner,
@@ -831,7 +831,6 @@ def test_fault_injection_notation_forms_and_notation_qmd_escalation(tmp_path: Pa
         vol2=False,
         vol3=False,
         vol4=False,
-        tinytorch=False,
         path=None,
     )
     runner.run(ns, [vol1_not], selected_groups=["notation"], selected_scopes=["strict"])
@@ -945,7 +944,7 @@ def test_canonical_imports_succeed_without_shadow_roots() -> None:
         "from binder.cli.main import main; "
         "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
         "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
-        "binder.cli.commands._index_checks, binder.cli.commands._registry_checks; "
+        "binder.cli.checks._index_checks, binder.cli.checks._registry_checks; "
         "shadows = [m for m in ('cli', 'core', 'commands', 'checks', 'layout') if m in sys.modules]; "
         "assert not shadows, f'Shadow modules loaded: {shadows}'"
     )
@@ -1188,7 +1187,7 @@ def test_volume_of_ignores_ancestor_dirs_and_concept_maps_validate_taxonomy_poli
         citations_in_code=False, citations_in_raw=False, check_patterns=False,
         check_scope=False, include_lightbox=False, figures=False, tables=False,
         sections=False, equations=False, listings=False, all_types=False,
-        vol1=False, vol2=False, vol3=False, vol4=False, tinytorch=False, path=None,
+        vol1=False, vol2=False, vol3=False, vol4=False, path=None,
     )
 
     concept_yml = books / "vol2" / "01_scale" / "01_scale_concepts.yml"

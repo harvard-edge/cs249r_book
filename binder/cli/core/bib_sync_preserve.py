@@ -23,25 +23,25 @@ should not be run unattended.
 
 from __future__ import annotations
 
-import argparse
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any
+import argparse
 import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Sequence
+import unicodedata
 
 
-REPO = Path(__file__).resolve().parents[2]
-if str(REPO) not in sys.path:
+REPO = Path(__file__).resolve().parents[3]
+if __package__ in (None, "") and str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from binder.cli.core.bib_mechanical import apply_mechanical_fixes_to_file  # noqa: E402
-from binder.cli.checks.bib_lint import parse_bib  # noqa: E402
-from binder.cli.checks.bib_lint import format_entry  # noqa: E402
-from binder.cli.checks.bib_lint import validate_entry  # noqa: E402
+from binder.cli.core.bib_parser import format_entry, parse_bib  # noqa: E402
 
 
 TEXT_EXTS = {".qmd", ".tex", ".md", ".markdown", ".mkd"}
@@ -291,11 +291,88 @@ def _merge_same_work_entry(orig, new):
     )
 
 
-def _entry_error_messages(entry) -> list[str]:
+_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    "inproceedings": ("author", "title", "booktitle", "publisher", "year"),
+    "article": ("author", "title", "journal", "year"),
+    "book": ("title", "publisher", "year"),
+    "incollection": ("author", "title", "booktitle", "publisher", "year"),
+    "techreport": ("author", "title", "institution", "year"),
+    "phdthesis": ("author", "title", "school", "year"),
+    "mastersthesis": ("author", "title", "school", "year"),
+    "misc": ("title",),
+}
+
+
+def _fallback_entry_error_messages(entry: Any) -> list[str]:
+    """Check core §5 error rules without importing ``binder.cli.checks``."""
+    errors: list[str] = []
+    for req in _REQUIRED_FIELDS.get(entry.entry_type, ()):
+        if entry.has(req):
+            continue
+        if req == "year" and entry.has("date"):
+            continue
+        if req == "author" and entry.entry_type == "book" and entry.has("editor"):
+            continue
+        errors.append(f"@{entry.entry_type} missing required field `{req}`")
+
+    for field in entry.fields:
+        bad = [
+            ch
+            for ch in field.value
+            if ch not in "\n\r\t"
+            and (
+                unicodedata.category(ch).startswith("C")
+                or (ord(ch) >= 0x1F000 and unicodedata.category(ch) == "So")
+            )
+        ]
+        if bad:
+            escaped = ", ".join(f"U+{ord(ch):04X}" for ch in dict.fromkeys(bad))
+            errors.append(f"field `{field.name}` contains production-fragile glyph(s) {escaped}")
+
+    author = entry.get("author")
+    if author:
+        names: list[str] = []
+        current: list[str] = []
+        depth = 0
+        i = 0
+        val = author.value
+        while i < len(val):
+            ch = val[i]
+            if ch == "{":
+                depth += 1
+                current.append(ch)
+                i += 1
+            elif ch == "}":
+                depth = max(depth - 1, 0)
+                current.append(ch)
+                i += 1
+            elif depth == 0 and val[i : i + 5].lower() == " and ":
+                names.append("".join(current))
+                current = []
+                i += 5
+            else:
+                current.append(ch)
+                i += 1
+        names.append("".join(current))
+        if any(not name.strip().strip("{}").strip() for name in names):
+            errors.append("author list contains an empty name segment")
+        if re.search(r"\bet al\b", author.value, re.IGNORECASE):
+            errors.append("author list contains `et al.`")
+        if "---" in author.value or "—" in author.value:
+            errors.append("author list uses em-dash repeat shorthand")
+    return errors
+
+
+def _entry_error_messages(
+    entry: Any,
+    entry_validator: Callable[[Any], Sequence[Any]] | None = None,
+) -> list[str]:
     """Return the messages of error-severity bib lint violations for ``entry``."""
+    if entry_validator is None:
+        return _fallback_entry_error_messages(entry)
     return [
         v.message
-        for v in validate_entry(entry)
+        for v in entry_validator(entry)
         if v.severity == "error"
     ]
 
@@ -318,6 +395,7 @@ def _review_entry_pairs(
     *,
     reserved_keys: set[str] | None = None,
     global_original_keys: set[str] | None = None,
+    entry_validator: Callable[[Any], Sequence[Any]] | None = None,
 ) -> tuple[list, list[Rename], list[str]]:
     """Decide, entry by entry, whether to keep the synced record or the original.
 
@@ -356,7 +434,7 @@ def _review_entry_pairs(
     for i, (old, new) in enumerate(zip(original_entries, synced_entries)):
         if _same_work(old, new):
             merged_new = _merge_same_work_entry(old, new)
-            new_errors = _entry_error_messages(merged_new)
+            new_errors = _entry_error_messages(merged_new, entry_validator=entry_validator)
             fallback = None
             fallback_errors: list[str] = []
             if new_errors and old.entry_type != new.entry_type:
@@ -367,7 +445,7 @@ def _review_entry_pairs(
                     raw=new.raw,
                     start_line=new.start_line,
                 )
-                fallback_errors = _entry_error_messages(fallback)
+                fallback_errors = _entry_error_messages(fallback, entry_validator=entry_validator)
             if new_errors and fallback_errors:
                 if old.key != new.key:
                     if new.key in reserved_keys or (
@@ -662,6 +740,7 @@ def _sync_entries(
     label: str,
     reserved_keys: set[str] | None = None,
     global_original_keys: set[str] | None = None,
+    entry_validator: Callable[[Any], Sequence[Any]] | None = None,
 ) -> tuple[list, list[Rename], list[str]]:
     """Run betterbib on a temp copy of ``entries`` and review the result against the originals.
 
@@ -685,10 +764,16 @@ def _sync_entries(
         synced_entries,
         reserved_keys=reserved_keys,
         global_original_keys=global_original_keys,
+        entry_validator=entry_validator,
     )
 
 
-def sync_one(bib_path: Path, dry_run: bool = False) -> bool:
+def sync_one(
+    bib_path: Path,
+    dry_run: bool = False,
+    *,
+    entry_validator: Callable[[Any], Sequence[Any]] | None = None,
+) -> bool:
     """Sync one bibliography file and propagate citekey renames."""
     bib_path = bib_path.resolve()
     if not bib_path.is_file():
@@ -713,6 +798,7 @@ def sync_one(bib_path: Path, dry_run: bool = False) -> bool:
                 label=label,
                 reserved_keys=reserved_keys,
                 global_original_keys=global_original_keys,
+                entry_validator=entry_validator,
             )
             merged_entries.extend(merged_batch)
             renames.extend(batch_renames)
@@ -770,7 +856,11 @@ def sync_one(bib_path: Path, dry_run: bool = False) -> bool:
     return True
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    entry_validator: Callable[[Any], Sequence[Any]] | None = None,
+) -> int:
     """Sync each ``.bib`` file named on the command line.
 
     Returns 0 when every file succeeds, 1 when any fails or no ``.bib`` file
@@ -790,7 +880,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ok = True
     for path in targets:
-        ok &= sync_one(path, dry_run=ns.dry_run)
+        ok &= sync_one(path, dry_run=ns.dry_run, entry_validator=entry_validator)
     return 0 if ok else 1
 
 

@@ -256,7 +256,6 @@ def test_project_config_resolvers_live_repo() -> None:
     assert resolve_volume_names(repo) == list(DEFAULT_VOLUME_NAMES)
     assert resolve_volume_pdf("vol1", repo) == "Machine-Learning-Systems-Vol1.pdf"
     assert resolve_volume_pdf("vol4", repo) == "Machine-Learning-Systems-Vol4.pdf"
-    assert resolve_volume_pdf("tinytorch", repo) == "TinyTorch.pdf"
     assert resolve_volume_pdf("vol5", repo) == "Machine-Learning-Systems-Vol5.pdf"
     assert resolve_volume_title("vol1", repo) == "Volume I: Introduction to Machine Learning Systems"
     assert resolve_volume_title("vol4", repo) == "Volume IV: Physical AI Systems"

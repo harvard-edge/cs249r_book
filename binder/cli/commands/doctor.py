@@ -326,7 +326,7 @@ class DoctorCommand:
             )
 
         # --- 3. Built EPUB artifacts ------------------------------------
-        from binder.cli.commands._epub_checks import _discover_built_epubs, find_hygiene_issues
+        from binder.cli.checks._epub_checks import _discover_built_epubs, find_hygiene_issues
 
         repo_root = self.config_manager.root_dir
         epubs = _discover_built_epubs(repo_root)

@@ -6,7 +6,7 @@ EPUB build's preflight while CI, which starts from a clean checkout, passed.
 
 from pathlib import Path
 
-from binder.cli.commands._epub_checks import find_hygiene_issues
+from binder.cli.checks._epub_checks import find_hygiene_issues
 
 BAD_SVG = '<svg xmlns="http://www.w3.org/2000/svg" aria-label="bad\x03label"></svg>\n'
 
