@@ -327,6 +327,7 @@ export class CustomAPIAdapter {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let pending = '';
     let finished = false;
     
     while (true) {
@@ -338,6 +339,10 @@ export class CustomAPIAdapter {
       
       for (const rawLine of lines) {
         const line = rawLine.trim();
+        if (!line && pending) {
+          console.error('[CUSTOM_API] Skipped an unreadable stream event');
+          pending = '';
+        }
         const isEvent = line.startsWith('data:');
         // Ollama sends JSON objects directly without 'data: ' prefix
         if (!isEvent && !(provider === 'ollama' && line.startsWith('{'))) continue;
@@ -345,13 +350,11 @@ export class CustomAPIAdapter {
         if (data === '[DONE]') return;
         if (!data) continue;
 
+        // One event can span several data lines. A blank line ends it.
+        pending += (pending ? '\n' : '') + data;
         let parsed;
-        try {
-          parsed = JSON.parse(data);
-        } catch (e) {
-          console.error('[CUSTOM_API] Failed to parse streaming JSON:', e);
-          continue;
-        }
+        try { parsed = JSON.parse(pending); } catch { continue; }
+        pending = '';
         if (!parsed) continue;
         const content = this._extractContentFromStreamingResponse(parsed, provider);
         if (content) yield content;
@@ -374,7 +377,9 @@ export class CustomAPIAdapter {
   static _isFinished(parsed) {
     const reason = normalizeFinishReason(parsed.choices?.[0]?.finish_reason ?? parsed.candidates?.[0]?.finishReason
       ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason);
-    if (parsed.error || (reason && reason !== 'stop')) throw this._incompleteError();
+    const choice = parsed.choices?.[0];
+    const refused = choice?.delta?.refusal || choice?.message?.refusal;
+    if (parsed.error || refused || (reason && reason !== 'stop')) throw this._incompleteError();
     return reason === 'stop';
   }
   

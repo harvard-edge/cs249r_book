@@ -250,6 +250,9 @@ test('Study Tools accepts each normal ending and rejects every other one', async
     ['open-router', ': OPENROUTER PROCESSING\n\n' + lines(chat('Text', 'stop'), chat('', 'stop'))],
     ['anthropic', lines(text('Text'), ...stop('end_turn'))],
     ['google-gemini', lines(geminiEvent('STOP', { text: 'Text' }))],
+    ['openai', 'data: {"choices":[{"delta":{"content":"Text"},\ndata: "finish_reason":"stop"}]}\n\n'],
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{},\r\ndata: "finish_reason":"stop"}]}'],
+    ['openai', (lines(chat('Text'), chat('', 'stop'))).replaceAll('\n\n', '\n')],
     ['ollama', local({ response: 'Text', done: false }, { response: '', done: true }) + '\n'],
     ['ollama', local({ response: 'Text', done: false }, { response: '', done: true, done_reason: 'stop' })],
   ];
@@ -259,6 +262,8 @@ test('Study Tools accepts each normal ending and rejects every other one', async
     ['openai', lines(chat('Text'))],
     ['openai', lines(chat('Text', 'length')).trimEnd()],
     ['openai', lines(chat('Text', 'content_filter')) + 'data: [DONE]\n\n'],
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{},\ndata: "finish_reason":"length"}]}\n\ndata: [DONE]\n\n'],
+    ['openai', lines(chat('Text'), { choices: [{ delta: { content: null, refusal: 'Declined' } }] }, chat('', 'stop'))],
     ['open-router', lines(chat('Text'), { error: { message: 'Upstream' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })],
     ['anthropic', lines(text('Text'))],
     ['anthropic', lines(text('Text'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })],
@@ -275,7 +280,17 @@ test('Study Tools accepts each normal ending and rejects every other one', async
 });
 
 test('a null content delta is an empty one', () => {
-  assert.deepEqual(parseByokEvent(JSON.stringify({ choices: [{ delta: { content: null }, finish_reason: 'length' }] })), { content: '', finishReason: 'length' });
+  assert.deepEqual(parseByokEvent(JSON.stringify({ choices: [{ delta: { content: null, refusal: null }, finish_reason: 'length' }] })), { content: '', finishReason: 'length' });
+});
+
+test('the reader reports a refusal sent in its own field', async () => {
+  const delta = (fields, finish_reason = null) => ({ choices: [{ delta: fields, finish_reason }] });
+  for (const before of [[], [delta({ content: 'Partial' })]]) {
+    saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY }, { sessionStore: makeStore(), localStore: makeStore() });
+    const events = [...before, delta({ content: null, refusal: 'Declined' }), delta({}, 'stop')];
+    await assert.rejects(createExplanationRequest({ fetchImpl: async () => sse(events) })({ source: { quote: 'Passage' }, question: 'Explain this.' }),
+      error => /^Your AI provider declined/.test(error.message) && error.partialAnswer === undefined);
+  }
 });
 
 test('Study Tools reads the text after a thinking block and rejects a cut-off answer', async () => {
@@ -292,6 +307,7 @@ test('Study Tools reads the text after a thinking block and rejects a cut-off an
   }
   useProvider('openai');
   await assert.rejects(single({ choices: [{ message: { content: 'Partial' }, finish_reason: 'length' }] }), /stopped before the answer was complete/);
+  await assert.rejects(single({ choices: [{ message: { content: null, refusal: 'Declined' }, finish_reason: 'stop' }] }), /stopped before the answer was complete/);
 
   useProvider('anthropic');
   globalThis.fetch = async () => sse([thinking, text('Partial'), ...stop('max_tokens')]);

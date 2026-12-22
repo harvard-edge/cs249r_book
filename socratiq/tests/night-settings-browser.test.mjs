@@ -21,7 +21,8 @@ test('constructed legacy settings and import corruption preserve stored data', {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     browser = await testBrowser.launch({ headless: true });
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => (new URL(route.request().url()).origin === 'https://mlsysbook.ai' && new URL(route.request().url()).pathname.startsWith('/api/socratiq/')) ? route.abort() : route.continue());
     await page.addInitScript(() => localStorage.setItem('userSettings', '{constructed broken JSON'));
@@ -81,60 +82,119 @@ test('constructed legacy settings and import corruption preserve stored data', {
         ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
       },
     });
-    const switching = await page.evaluate(async () => {
-      const { SettingsManager } = await import('/js/components/settings/settings.js');
+    // Each scenario starts from a working Anthropic key and records, after every step,
+    // what Study sends, what the reader panel would use, the form, and stored keys.
+    const otherTab = await context.newPage();
+    await otherTab.goto('http://127.0.0.1:4193/indexHtml.js');
+    const byokModule = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name).find(name => name.includes('byok-provider.js')));
+    await page.exposeFunction('clearKeyInOtherTab', () => otherTab.evaluate(async url => { (await import(url)).clearByokConfig(); }, byokModule));
+    const scenario = (saveLocally, steps) => page.evaluate(async ({ saveLocally, steps, module }) => {
+      const { SettingsManager, setupModal } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');
       const { tryMultipleProvidersSingle } = await import('/js/libs/agents/cloudflareAgent.js');
-      const key = 'sk-ant-constructed-remembered-key';
-      const newKey = 'sk-constructed-second-key';
-      const anthropic = { enabled: true, provider: 'anthropic', endpoint: 'https://api.anthropic.com/v1/messages', model: 'claude-sonnet-5-6', apiKey: key, saveLocally: true, modelChecked: true };
-      const remembered = () => ['socratiq_byok_persisted_v1', 'userSettings'].map(name => localStorage.getItem(name)?.includes(key) === true);
+      const { readActiveByokConfig, saveByokConfig } = await import(module);
+      const keys = { old: 'sk-ant-constructed-first-key', new: 'sk-constructed-second-key' };
+      const keyIn = value => Object.keys(keys).filter(name => value?.includes(keys[name])).join() || 'none';
+      localStorage.setItem('userSettings', '{"customAPI":{}}');
+      saveByokConfig({ enabled: true, provider: 'anthropic', model: 'claude-haiku-5-5', apiKey: keys.old, saveLocally });
+      const host = document.createElement('div');
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = htmlContent;
+      document.body.append(host);
+      const field = id => root.querySelector(id);
+      new SettingsManager(root).init();
+      setupModal(root);
+      field('#settings-btn').click();
       const originalFetch = window.fetch;
-      const run = async steps => {
-        localStorage.setItem('userSettings', JSON.stringify({ customAPI: anthropic }));
-        localStorage.setItem('socratiq_byok_persisted_v1', JSON.stringify({ version: 1, ...anthropic }));
-        sessionStorage.removeItem('socratiq_byok_session_v1');
-        const host = document.createElement('div');
-        const root = host.attachShadow({ mode: 'open' });
-        root.innerHTML = htmlContent;
-        document.body.append(host);
-        const manager = new SettingsManager(root);
-        manager.init();
-        const field = id => root.querySelector(id);
-        const edit = (id, value, type) => { field(id).value = value; field(id).dispatchEvent(new Event(type, { bubbles: true })); };
-        const loaded = field('#api-key').value === key;
-        const results = [];
-        for (const step of steps) {
-          edit(...step);
-          manager.updateSlider(1);
-          let sent = null;
-          window.fetch = async (url, options) => { sent = { host: new URL(url).host, leaked: JSON.stringify(options).includes(key) }; return new Response('', { status: 401 }); };
-          await tryMultipleProvidersSingle({ prompt: 'Constructed question' }).catch(() => {});
-          results.push({ ...sent, key: field('#api-key').value, remember: field('#save-locally').checked, remembered: remembered() });
+      const results = [];
+      for (const [id, value] of [[], ...steps]) {
+        root.querySelectorAll('.popover-socratiq').forEach(popover => popover.remove());
+        if (id === 'other tab clears') {
+          await window.clearKeyInOtherTab();
+          // Another tab's storage writes arrive a moment later.
+          for (let wait = 0; wait < 500 && keyIn(localStorage.getItem('userSettings')) !== 'none'; wait++) await new Promise(resolve => setTimeout(resolve, 20));
         }
+        else if (id === 'close') field('#modal1 #close-btn').click();
+        else if (id && value === undefined) field(id).click();
+        else if (id) {
+          field(id).value = keys[value] ?? value;
+          for (const type of ['input', 'change']) field(id).dispatchEvent(new Event(type, { bubbles: true }));
+        }
+        const messages = [...root.querySelectorAll('.popover-socratiq')].map(popover => popover.textContent).join(' ');
+        // The shared service receives no personal key, so only the host matters there.
+        let study = 'none';
+        window.fetch = async (url, options) => { study = `${new URL(url).host} ${keyIn(JSON.stringify(options))}`; return new Response('', { status: 401 }); };
+        await tryMultipleProvidersSingle({ prompt: 'Constructed question' }).catch(() => {});
         window.fetch = originalFetch;
-        host.remove();
-        return { loaded, results };
+        const reader = readActiveByokConfig();
+        results.push({
+          study,
+          reader: reader.enabled ? `${reader.provider} ${keyIn(reader.apiKey)}` : 'shared',
+          form: `${field('#ai-provider').value} ${keyIn(field('#api-key').value)} ${field('#save-locally').checked}`,
+          stored: [localStorage.getItem('socratiq_byok_persisted_v1'), localStorage.getItem('userSettings'), sessionStorage.getItem('socratiq_byok_session_v1')].map(keyIn).join(),
+          status: field('#study-model-status')?.textContent,
+          waiting: messages.includes('Your current settings stay active'),
+        });
+      }
+      const result = { results, model: field('#api-model').value, endpoint: field('#api-endpoint').value };
+      host.remove();
+      return result;
+    }, { saveLocally, steps, module: byokModule });
+
+    for (const saveLocally of [true, false]) {
+      const stored = saveLocally ? 'old,old,old' : 'none,none,old';
+      const current = { study: 'api.anthropic.com old', reader: 'anthropic old', form: `anthropic old ${saveLocally}`, stored, status: 'Connected: Anthropic Claude (claude-haiku-5-5)', waiting: false };
+      const unfinished = provider => ({ ...current, form: `${provider} none false`, waiting: true });
+      const check = async (label, steps, expected, end = {}) => {
+        const { results, ...last } = await scenario(saveLocally, steps);
+        assert.deepEqual(results, [current, ...expected], `${label}, remembered: ${saveLocally}`);
+        for (const [name, value] of Object.entries(end)) assert.equal(last[name], value, label);
       };
-      return {
-        provider: await run([['#ai-provider', 'openai', 'change'], ['#api-model', 'typed-model', 'input'], ['#api-key', newKey, 'input']]),
-        ollama: await run([['#ai-provider', 'ollama', 'change']]),
-        address: await run([['#api-endpoint', 'https://api.anthropic.com/v1/other', 'change'], ['#api-endpoint', 'https://constructed.invalid/v1/messages', 'change']]),
-      };
+      const restored = { model: 'claude-haiku-5-5', endpoint: 'https://api.anthropic.com/v1/messages' };
+      const anotherHost = 'https://constructed.invalid/v1/messages';
+
+      await check('close an unfinished switch', [['#ai-provider', 'openai'], ['#api-model', 'typed'], ['#show-answers'], ['close']],
+        [unfinished('openai'), unfinished('openai'), { ...unfinished('openai'), waiting: false }, current], restored);
+      await check('choose the old provider again', [['#ai-provider', 'openai'], ['#ai-provider', 'anthropic']], [unfinished('openai'), current], restored);
+      await check('return to the old address', [['#api-endpoint', anotherHost], ['#api-endpoint', restored.endpoint]], [unfinished('anthropic'), current], restored);
+      await check('an http address drops the key', [['#api-endpoint', restored.endpoint.replace('https', 'http')], ['close']], [unfinished('anthropic'), current], restored);
+      await check('a key the provider would not issue changes nothing', [['#ai-provider', 'openai'], ['#api-key', 'not-a-key'], ['close']],
+        [unfinished('openai'), { ...unfinished('openai'), waiting: false }, current], restored);
+      await check('a blank provider keeps a key pasted before its address', [['#ai-provider', ''], ['#api-key', 'new'], ['#api-endpoint', anotherHost], ['close']],
+        [unfinished(''), { ...unfinished(''), form: ' new false' }, { ...unfinished(''), form: ' new false' }, current], restored);
+
+      const switched = { study: 'api.openai.com new', reader: 'openai new', form: 'openai new false', stored: 'none,none,new', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
+      await check('a session-only replacement key is not stored', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#show-answers'], ['close']],
+        [unfinished('openai'), switched, switched, switched]);
+      await check('a replacement key is remembered only on request', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#save-locally']],
+        [unfinished('openai'), switched, { ...switched, form: 'openai new true', stored: 'new,new,new' }]);
+      await check('a local service needs no key', [['#ai-provider', 'ollama']],
+        [{ study: 'localhost:11434 none', reader: 'ollama none', form: 'ollama none false', stored: 'none,none,none', status: 'Connected: Ollama (gemma3:270m)', waiting: false }]);
+
+      const off = { study: 'mlsysbook.ai none', reader: 'shared', stored: 'none,none,none', status: 'Free shared model' };
+      await check('turning personal AI off removes every copy of the key', [['#custom-api-toggle'], ['#custom-api-toggle'], ['close']],
+        [{ ...off, form: 'anthropic none false', waiting: false }, { ...off, form: 'anthropic none false', waiting: true }, { ...off, form: 'anthropic none false', waiting: false }]);
+
+      // This tab keeps its own session copy, but nothing writes the key back to shared storage.
+      const cleared = { ...current, stored: 'none,none,old' };
+      await check('a key cleared in another tab', [['other tab clears'], ['#show-answers'], ['#api-model', 'claude-haiku-5-5 ']],
+        [cleared, cleared, { ...cleared, form: 'anthropic old false', status: 'Connected: Anthropic Claude (claude-haiku-5-5 )' }]);
+    }
+    await otherTab.close();
+
+    // A cut-off reported by the provider is not a network failure.
+    const cutOff = [{ choices: [{ delta: { content: 'Constructed partial answer.' } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }];
+    await page.route('https://api.openai.com/**', route => route.fulfill({ contentType: 'text/event-stream', headers: { 'access-control-allow-origin': '*' }, body: cutOff.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') }));
+    await page.evaluate(() => {
+      window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
+      window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'query', text: 'Constructed cut-off question' } }));
     });
-    const cleared = { leaked: false, key: '', remember: false, remembered: [true, true] };
-    assert.deepEqual(switching, {
-      provider: { loaded: true, results: [
-        { host: 'api.openai.com', ...cleared },
-        { host: 'api.openai.com', ...cleared },
-        { host: 'api.openai.com', leaked: false, key: 'sk-constructed-second-key', remember: false, remembered: [false, false] },
-      ] },
-      ollama: { loaded: true, results: [{ host: 'localhost:11434', ...cleared, remembered: [false, false] }] },
-      address: { loaded: true, results: [
-        { host: 'api.anthropic.com', leaked: true, key: 'sk-ant-constructed-remembered-key', remember: true, remembered: [true, true] },
-        { host: 'constructed.invalid', ...cleared },
-      ] },
-    });
+    const widgetText = () => page.evaluate(() => [...document.querySelectorAll('*')].map(element => element.shadowRoot?.querySelector('#message-container')?.textContent || '').join(' '));
+    for (let attempt = 0; attempt < 100 && !/stopped before the answer|unable to connect/.test(await widgetText()); attempt++) await page.waitForTimeout(100);
+    const answer = await widgetText();
+    assert.match(answer, /Constructed partial answer\./);
+    assert.match(answer, /Your AI provider stopped before the answer was complete/);
+    assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
     const readerClear = await page.evaluate(async () => {
       const { SettingsManager } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');

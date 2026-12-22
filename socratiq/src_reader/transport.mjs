@@ -1,6 +1,6 @@
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
 import { ATTEMPT_VERDICTS, buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
-import { readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
+import { DECLINED_MESSAGE, readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
 import { learnerCalibration } from '../src_shared/calibration.mjs';
 
 const DEFAULT_ENDPOINT = `${SOCRATIQ_API_BASE}/ai/stream`;
@@ -548,7 +548,7 @@ export function createExplanationRequest({
       if (finishReason && finishReason !== 'stop') {
         // A provider stop such as a content filter is not a cut-off: its partial text is not kept.
         const stopped = new Error(usingByok
-          ? 'Your AI provider declined or could not finish this answer. Try rephrasing your question.'
+          ? DECLINED_MESSAGE
           : 'The explanation service could not finish this answer. Please try again.');
         stopped.discardPartial = true;
         throw stopped;

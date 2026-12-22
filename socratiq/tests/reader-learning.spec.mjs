@@ -247,6 +247,19 @@ test('Focused Reader footer displays Free shared model status and connects/disco
   expect(storageCheck.persisted).toBeNull();
   expect(storageCheck.legacyKey).toBe('');
 
+  // Study Tools can point a key at a proxy. A model edit here keeps it there; a new key goes to the provider.
+  const endpointAfterConnect = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('socratiq_byok_session_v1')).endpoint);
+  await page.evaluate(() => {
+    const saved = JSON.parse(sessionStorage.getItem('socratiq_byok_session_v1'));
+    sessionStorage.setItem('socratiq_byok_session_v1', JSON.stringify({...saved, endpoint: 'https://constructed-proxy.invalid/v1/messages'}));
+  });
+  await byokBox.locator('.reader-byok-model').fill('constructed-model');
+  await byokBox.getByRole('button', {name: 'Connect model', exact: true}).click();
+  expect(await endpointAfterConnect()).toBe('https://constructed-proxy.invalid/v1/messages');
+  await byokBox.locator('.reader-byok-key').fill('sk-ant-constructed-another-key');
+  await byokBox.getByRole('button', {name: 'Connect model', exact: true}).click();
+  expect(await endpointAfterConnect()).toBe('https://api.anthropic.com/v1/messages');
+
   await byokBox.getByRole('button', {name: 'Use free shared model', exact: true}).click();
   await expect(page.locator('#socratiq-reader .reader-model-status')).toHaveText('Free shared model');
 });

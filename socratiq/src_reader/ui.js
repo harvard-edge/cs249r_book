@@ -394,11 +394,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       byokStatusNode.textContent = validation.reason;
       return;
     }
+    // A key stays with the address it was saved for, which Study Tools can set.
+    const active = readActiveByokConfig();
+    const sameKey = active.enabled && active.provider === provider && active.apiKey === apiKey;
     const saved = saveByokConfig({
       enabled: true,
       provider,
       model: byokModelInput.value.trim() || spec.defaultModel,
-      endpoint: spec.endpoint,
+      endpoint: sameKey ? active.endpoint : spec.endpoint,
       apiKey,
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',

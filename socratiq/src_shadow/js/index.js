@@ -1411,6 +1411,17 @@ async function handleQueryActionStream(
     await saveChatHistory();
   } catch (error) {
     console.error("Error processing streamed response:", error);
+    if (error.incomplete) {
+      // The connection worked, so keep what arrived instead of going offline.
+      const partial = `${new_ans}\n\n**${error.message}**\n\n---\n---\n---\n`;
+      alert(shadowRoot, error.message, "error");
+      updateMarkdownPreview(partial, clone);
+      add_copy_paste_share_buttons(shadowRoot, clone, get_reference_buttons(shadowRoot, clone, []), partial);
+      await removeElementById(clone, "progress");
+      assignAndTrackUniqueIds(clone, ["markdown-preview"]);
+      await saveChatHistory();
+      return;
+    }
     alert(shadowRoot, error + ". Network error.", "error");
 
     await handleOfflineResponse(text, clone);

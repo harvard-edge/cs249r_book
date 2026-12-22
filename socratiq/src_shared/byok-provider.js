@@ -168,6 +168,8 @@ export function normalizeFinishReason(reason) {
   return reason || null;
 }
 
+export const DECLINED_MESSAGE = 'Your AI provider declined or could not finish this answer. Try rephrasing your question.';
+
 const ALLOWED_HTTPS_KEY_HOSTS = new Set([
   'openrouter.ai',
   'generativelanguage.googleapis.com',
@@ -781,6 +783,11 @@ export function parseByokEvent(rawData, format = 'openai') {
 
   const choice = payload?.choices?.[0];
   if (!choice) return { content: '', finishReason: null };
+  if (choice.delta?.refusal) {
+    const declined = new Error(DECLINED_MESSAGE);
+    declined.discardPartial = true;
+    throw declined;
+  }
   const content = choice.delta?.content ?? '';
   if (typeof content !== 'string') {
     throw new Error('The custom AI provider returned an unexpected response.');
