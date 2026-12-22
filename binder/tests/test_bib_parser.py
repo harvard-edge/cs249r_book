@@ -186,7 +186,6 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
 
     for script in (
         "binder/cli/checks/bib_lint.py",
-        "binder/cli/checks/footnote_caps.py",
         "binder/cli/main.py",
     ):
         proc = subprocess.run(
@@ -217,7 +216,7 @@ def test_standalone_cli_and_canonical_imports(tmp_path: Path):
 
     canonical_modules = (
         "binder.cli.checks.bib_lint",
-        "binder.cli.checks.footnote_caps",
+        "binder.topics.registry",
         "binder.cli.layout.table_audit",
         "binder.cli.checks._pdf_checks",
         "binder.cli.checks.percent_prose",

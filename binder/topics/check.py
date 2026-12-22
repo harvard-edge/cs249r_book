@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 from binder.cli.core.captions import within_baseline
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
@@ -41,9 +41,14 @@ class Finding:
 class Check:
     """One rule, run as ``binder check <group> --scope <name>``.
 
-    ``find`` reports problems on one page. ``skip`` lists path parts such as
-    ``/frontmatter/`` whose pages are exempt. ``baseline`` names the entry in
-    ``captions_baseline.json`` that forgives older violations, if any.
+    Give it one of two functions. ``find`` reports problems on one page.
+    ``find_across`` receives every page at once, for rules that compare pages,
+    and yields each finding with the page it belongs to.
+
+    ``skip`` lists path parts such as ``/frontmatter/`` whose pages are exempt.
+    ``baseline`` names the entry in ``captions_baseline.json`` that forgives
+    older violations. ``rule_file`` names the file in ``books/config/binder/rules``
+    the check reads; when that file changes, the commit hook rechecks every page.
     ``report_name`` and ``description`` appear in results and ``--json``.
     """
 
@@ -51,11 +56,18 @@ class Check:
     name: str
     report_name: str
     description: str
-    find: Callable[[Page], Iterable[Finding]]
+    find: Optional[Callable[[Page], Iterable[Finding]]] = None
+    find_across: Optional[Callable[[Sequence[Page]], Iterable[tuple[Page, Finding]]]] = None
     note: str = ""
     skip: tuple[str, ...] = ()
     baseline: str = ""
+    rule_file: str = ""
     default: bool = True
+
+    def __post_init__(self) -> None:
+        """Reject a check that has neither function, or both."""
+        if (self.find is None) == (self.find_across is None):
+            raise ValueError(f"{self.group}:{self.name} needs exactly one of find, find_across")
 
     def applies_to(self, path: str) -> bool:
         """Return False for pages this check exempts."""
@@ -73,11 +85,12 @@ def run_check(
 ) -> ValidationRunResult:
     """Run ``check`` over ``files`` and return its result."""
     started = time.time()
-    issues: list[ValidationIssue] = []
-    for file in files:
-        path = display_path(file)
-        if check.applies_to(path):
-            issues.extend(_issues_on_page(check, file, path, read_text))
+    paths = [(file, display_path(file)) for file in files]
+    pages = (Page(path, read_text(file)) for file, path in paths if check.applies_to(path))
+    if check.find_across is not None:
+        issues = list(_issues_across(check, list(pages)))
+    else:
+        issues = [issue for page in pages for issue in _issues_on(check, page)]
     if check.baseline and use_baseline:
         issues = within_baseline(issues, check.baseline)
     return ValidationRunResult(
@@ -89,32 +102,48 @@ def run_check(
     )
 
 
-def _issues_on_page(
-    check: Check, file: Path, path: str, read_text: Callable[[Path], str]
-) -> Iterator[ValidationIssue]:
-    """Yield the check's findings, or one error if the check itself crashed."""
+def _issues_on(check: Check, page: Page) -> Iterator[ValidationIssue]:
+    """Yield the check's findings on one page."""
     try:
-        for found in check.find(Page(path, read_text(file))):
-            yield ValidationIssue(
-                file=path,
-                line=found.line,
-                code=found.code,
-                message=found.message,
-                severity=found.severity,
-                context=found.context,
-                suggestion=found.suggestion,
-            )
+        for found in check.find(page):
+            yield _issue(page.path, found)
     except Exception as exc:  # a crash must fail the run, not pass the page
-        yield ValidationIssue(
-            file=path,
-            line=0,
-            code="checker_error",
-            message=(
-                f"The {check.name} check could not process this file "
-                f"({type(exc).__name__}: {exc}); nothing after this point was checked."
-            ),
-            suggestion=(
-                "Fix the file if it is malformed, otherwise fix the checker; reproduce with "
-                f"./binder/binder check {check.group} --scope {check.name} --path <file>."
-            ),
-        )
+        yield _issue(page.path, _crash(check, exc, f"--path {page.path}"))
+
+
+def _issues_across(check: Check, pages: Sequence[Page]) -> Iterator[ValidationIssue]:
+    """Yield the findings of a check that compares pages."""
+    try:
+        for page, found in check.find_across(pages):
+            yield _issue(page.path, found)
+    except Exception as exc:  # a crash must fail the run, not pass the book
+        yield _issue("(all pages)", _crash(check, exc, ""))
+
+
+def _issue(path: str, found: Finding) -> ValidationIssue:
+    """Attach a path to a finding."""
+    return ValidationIssue(
+        file=path,
+        line=found.line,
+        code=found.code,
+        message=found.message,
+        severity=found.severity,
+        context=found.context,
+        suggestion=found.suggestion,
+    )
+
+
+def _crash(check: Check, exc: Exception, target: str) -> Finding:
+    """Describe a check that crashed."""
+    return Finding(
+        line=0,
+        code="checker_error",
+        message=(
+            f"The {check.name} check crashed ({type(exc).__name__}: {exc}); "
+            "nothing after this point was checked."
+        ),
+        suggestion=(
+            "Fix the page if it is malformed, otherwise fix the check; reproduce with "
+            f"./binder/binder check {check.group} --scope {check.name} {target}".rstrip()
+        ),
+    )

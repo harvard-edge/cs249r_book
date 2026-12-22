@@ -29,6 +29,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from binder.cli.commands._validation_targets import is_chapter_qmd
 from binder.cli.core.project_config import DEFAULT_RULE_FILES
 from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
+from binder.topics.check import Check as TopicCheck
 from binder.topics.registry import CHECKS as TOPIC_CHECKS
 
 
@@ -671,6 +672,17 @@ def _spec(
     )
 
 
+# The StagedPartition flag that is set when a rule file changes.
+_RULE_FILE_FLAGS = {"footnote_caps_allowlist.txt": "footnote_caps_allowlist_changed"}
+
+
+def _topic_escalation(check: TopicCheck) -> str | None:
+    """Return the flag that makes a topic check read every page, if it has one."""
+    if check.baseline:
+        return "captions_baseline_changed"
+    return _RULE_FILE_FLAGS[check.rule_file] if check.rule_file else None
+
+
 # Exhaustive registry covering every active default=True scope in
 # ValidateCommand.GROUPS plus the opt-in pre-commit scopes
 # (figures:print-scale, figures:explore-bindings).
@@ -765,22 +777,6 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
         _spec("refs", "unlinked-prose-refs", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec("refs", "cross-volume-epub-refs", Locality.CORPUS_GLOBAL, "chapter_qmds"),
 
-        # ---- footnotes (8 scopes) ----
-        _spec("footnotes", "placement", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("footnotes", "integrity", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec(
-            "footnotes",
-            "capitalization",
-            Locality.FILE_LOCAL,
-            "chapter_qmds",
-            escalate_on="footnote_caps_allowlist_changed",
-        ),
-        _spec("footnotes", "slug-taxonomy", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("footnotes", "silence-rule", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("footnotes", "physical-units", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("footnotes", "sentence-count", Locality.FILE_LOCAL, "chapter_qmds"),
-        _spec("footnotes", "lead-in-capitalization", Locality.FILE_LOCAL, "chapter_qmds"),
-
         # ---- figures (11 scopes: 9 default + 2 opt-in pre-commit) ----
         _spec("figures", "captions", Locality.FILE_LOCAL, "chapter_qmds"),
         _spec(
@@ -847,14 +843,14 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
             escalate_on="deleted_image_files",
         ),
 
-        # ---- checks from binder/topics (each reads one page at a time) ----
+        # ---- checks from binder/topics ----
         *(
             _spec(
                 check.group,
                 check.name,
-                Locality.FILE_LOCAL,
+                Locality.CORPUS_GLOBAL if check.find_across else Locality.FILE_LOCAL,
                 "chapter_qmds",
-                escalate_on="captions_baseline_changed" if check.baseline else None,
+                escalate_on=_topic_escalation(check),
             )
             for check in TOPIC_CHECKS
             if check.default

@@ -381,28 +381,7 @@ class ValidateCommand:
             Scope("verify", "_run_bib_verify", default=False,
                   note="cryptographic ledger & primary database verification (opt-in)"),
         ],
-        "footnotes": [
-            Scope(
-                "definition-shape",
-                "_run_footnote_definition_shape",
-                note="bold head + colon per book-prose §5 (shapes S1–S5)",
-                default=False,
-            ),
-            Scope("placement", "_run_footnote_placement"),
-            Scope("integrity", "_run_footnote_refs"),
-            Scope("cross-chapter", "_run_footnote_cross_chapter", default=False),
-            Scope("capitalization", "_run_footnote_capitalization"),
-            Scope("slug-taxonomy", "_run_footnote_slug_taxonomy",
-                  note="canonical 3-token / 2-hyphen fn-topic-slug format"),
-            Scope("silence-rule", "_run_footnote_silence_rule",
-                  note="no elementary SI or CS 101 gloss definitions"),
-            Scope("physical-units", "_run_footnote_physical_units",
-                  note="physical unit capitalization (e.g. pJ/bit vs PJ/bit)"),
-            Scope("sentence-count", "_run_footnote_sentence_count",
-                  note="enforce <= 3 sentences per footnote definition (Litmus Gate 4)"),
-            Scope("lead-in-capitalization", "_run_footnote_lead_in_colon_capitalization",
-                  note="CMOS §6.63 / §14.19 bold lead-in colon capitalization"),
-        ],
+        "footnotes": _topic_scopes("footnotes"),
         "figures": [
             Scope("captions", "_run_figures"),
             Scope("explore-bindings", "_run_explore_bindings", default=False,
@@ -1974,18 +1953,6 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
-
-    # ------------------------------------------------------------------
-    # Footnote Placement  (ported from check_forbidden_footnotes.py)
-    # ------------------------------------------------------------------
-
-    def _run_footnote_placement(self, root: Path) -> ValidationRunResult:
-        """footnotes --scope placement: flag footnotes in forbidden or misanchored spots."""
-        return _import_check_module("footnotes_checks").run_footnote_placement(self, root)
-
-    def _run_footnote_refs(self, root: Path) -> ValidationRunResult:
-        """footnotes --scope integrity: check footnote references against definitions."""
-        return _import_check_module("footnotes_checks").run_footnote_refs(self, root)
 
     def _run_mitpress_caption_head_style(self, root: Path) -> ValidationRunResult:
         """figures --scope caption-heads: check captions use ``**Bold Title**: Explanation``."""
@@ -4441,42 +4408,6 @@ class ValidateCommand:
             issues=issues,
             elapsed_ms=int((time.time() - start) * 1000),
         )
-
-    # ------------------------------------------------------------------
-    # Cross-chapter footnote duplicates  (ported from audit_footnotes_cross_chapter.py)
-    # ------------------------------------------------------------------
-
-    def _run_footnote_cross_chapter(self, root: Path) -> ValidationRunResult:
-        """Find duplicate footnote IDs across chapters."""
-        return _import_check_module("footnotes_checks").run_footnote_cross_chapter(self, root)
-
-    def _run_footnote_capitalization(self, root: Path) -> ValidationRunResult:
-        """footnotes --scope capitalization: flag lowercase footnote openings."""
-        return _import_check_module("footnotes_checks").run_footnote_capitalization(self, root)
-
-    def _run_footnote_definition_shape(self, root: Path) -> ValidationRunResult:
-        """Footnote definition lines must match one canonical opener shape."""
-        return _import_check_module("footnotes_checks").run_footnote_definition_shape(self, root)
-
-    def _run_footnote_slug_taxonomy(self, root: Path) -> ValidationRunResult:
-        """Validate that footnote IDs follow canonical 3-token / 2-hyphen fn-topic-slug format."""
-        return _import_check_module("footnotes_checks").run_footnote_slug_taxonomy(self, root)
-
-    def _run_footnote_silence_rule(self, root: Path) -> ValidationRunResult:
-        """Flag elementary SI unit definitions or generic CS 101 glosses."""
-        return _import_check_module("footnotes_checks").run_footnote_silence_rule(self, root)
-
-    def _run_footnote_physical_units(self, root: Path) -> ValidationRunResult:
-        """Flag physical unit capitalization mismatches (e.g. PJ/bit instead of pJ/bit)."""
-        return _import_check_module("footnotes_checks").run_footnote_physical_units(self, root)
-
-    def _run_footnote_sentence_count(self, root: Path) -> ValidationRunResult:
-        """Enforce maximum 3 sentences per footnote definition (Litmus Gate 4)."""
-        return _import_check_module("footnotes_checks").run_footnote_sentence_count(self, root)
-
-    def _run_footnote_lead_in_colon_capitalization(self, root: Path) -> ValidationRunResult:
-        """Enforce CMOS §6.63 / §14.19 bold lead-in colon capitalization."""
-        return _import_check_module("footnotes_checks").run_footnote_lead_in_colon_capitalization(self, root)
 
     # ------------------------------------------------------------------
     # Spelling checks
