@@ -1460,7 +1460,7 @@ $$\SustainableAttemptRate=\min\left(\frac{\AcceleratorCount}{\AttemptGenerationT
 
 @Eq-vol3-trajectory-curation-throughput-bound identifies the limiting stage in this stipulated model. Its planned admitted-record rate is $\SustainableAttemptRate \cdot \AdmissionRouteYield$, where $\AdmissionRouteYield$ is the route yield. Actual throughput can be lower because of credits, scheduling, or another shared service. Smaller writes can exceed the conservative storage term, so that term alone does not diagnose an observed storage bottleneck.
 
-The bound separates the stage that limits throughput from the stage that drives cost. When deterministic verifiers run on inexpensive CPU slots, starving that pool stalls the whole collector even though generation compute and task yield still dominate the active-resource charge per admitted record (whereas a dedicated fleet billed during idle wall time has a different cost boundary). Deterministic verification is not inexpensive for every workload; adding a model judge or a human reviewer can change that split, as Exercise 5 in @sec-vol3-14_trajectory_curation-exercises works out for a route in which human review dominates. Napkin math \ref{nbk-14-collection-bottleneck} evaluates the deterministic case on a representative deployment under active-resource accounting, where unused capacity is redeployed or unbilled.
+The bound separates the stage that limits throughput from the stage that drives cost. When deterministic verifiers run on inexpensive CPU slots, starving that pool stalls the whole collector even though generation compute and task yield still dominate the active-resource charge per admitted record (whereas a dedicated fleet billed during idle wall time has a different cost boundary). Deterministic verification is not inexpensive for every workload; adding a model judge or a human reviewer can change that split. Napkin math \ref{nbk-14-collection-bottleneck} evaluates the deterministic case on a representative deployment under active-resource accounting, where unused capacity is redeployed or unbilled.
 
 ```{python}
 #| echo: false
@@ -1879,106 +1879,6 @@ For further reading, start with these:
 - **Hidden technical debt in machine learning systems** [@sculley2015hidden]: A comprehensive systems catalog of data dependencies and feedback loops that any self-improving corpus pipeline inherits.
 - **Datasheets for datasets** [@gebru2021]: The documentation discipline that a corpus manifest adapts into versioned, machine-auditable metadata fields.
 - **Reward-model overoptimization** [@gao2023scaling]: A controlled empirical study showing how aggressive optimization against a learned proxy reward drives proxy scores up while true task quality degrades.
-
-## Exercises {#sec-vol3-14_trajectory_curation-exercises}
-
-```{python}
-#| echo: false
-#| label: trajectory-curation-exercise-attempts
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ ATTEMPT BUDGETS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Sampling and review exercises in @sec-vol3-14_trajectory_curation-exercises.
-# │ Goal:    Compute the attempts available under each proposed change.
-# │ Show:    Freed attempts and revised attempts per fixture or task.
-# │ How:     Redistribute the easy band's budget or halve the review cohort's rate.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, fmt_math
-
-class ExerciseAttempts:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    easy = 200  # scenario assumption: easy fixtures
-    hard = 400  # scenario assumption: hard fixtures
-    medium = 400  # scenario assumption: medium fixtures
-    initial = 8  # scenario assumption: attempts per fixture
-    review = 10  # scenario assumption: attempts per task before review changes
-    divisor = 2  # scenario assumption: halve the attempts per task
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    fixtures = easy + medium + hard
-    attempts = fixtures * initial
-    freed = easy * initial
-    revised = initial + freed / hard
-    reduced = review / divisor
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(easy == 200 and hard == 400 and medium == 400 and initial == 8, "Prose: sampling band sizes and attempts per fixture")
-    check(fixtures == 1_000 and attempts == 8_000, "Prose: 8,000 attempts for 1,000 fixtures")
-    check(freed == 1_600 and revised == 12, "Prose: easy attempts move evenly to hard fixtures")
-    check(review == 10 and divisor == 2 and reduced == 5, "Prose: the second proposal halves attempts per task")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    easy_str = fmt_int(easy)
-    hard_str = fmt_int(hard)
-    medium_str = fmt_int(medium)
-    fixtures_str = fmt_int(fixtures)
-    attempts_str = fmt_int(attempts)
-    freed_str = fmt_int(freed)
-    reduced_str = fmt_int(reduced)
-    initial_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(initial)}")
-    revised_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(revised)}")
-    review_math = fmt_math(rf"\IndependentAttemptCount={fmt_int(review)}")
-```
-
-Every given in these exercises is a hypothetical problem input chosen for round arithmetic, not a measurement of any system. Each problem asks for a calculation and the curation or collection decision it supports.
-
-1. **Sizing a protected split (Basic).** A collection job makes $\IndependentAttemptCount=5$ attempts on each of 2,000 repair tasks. A colleague proposes assigning individual traces to training with probability $\TrainingSplitFraction=0.9$ and to the final test otherwise.
-
-    a. Compute the fraction and number of tasks whose attempts straddle the partition, and the smallest $\IndependentAttemptCount$ at which a majority of tasks straddle.
-    b. Compute the probability that a given test attempt has at least one sibling attempt of the same task in training, and state what the resulting test score measures.
-    c. The team switches to a group split (@sec-vol3-flywheel-evaluation). Treating tasks as independent trials with an acceptance rate near one half, compute how many task groups the final test must hold for the standard error of its task-level acceptance rate to be at most 0.025, and what fraction of the 2,000 tasks that reserves.
-
-2. **Ordering an admission route (Basic).** A demonstration route has three independent predicates beyond record adequacy: a permitted-use lookup $\text{chk}_{\text{use}}$ that takes 0.05 s and passes 70 percent of records, a sandboxed test run $\text{chk}_{\text{out}}$ that takes 30 s and passes 50 percent, and a model-judged target review $\text{chk}_{\text{target}}$ that takes 4 s and passes 80 percent. Target review does not need the test result, and the current order is $\text{chk}_{\text{use}}\to \text{chk}_{\text{out}}\to \text{chk}_{\text{target}}$.
-
-    a. Rank the predicates by cost per rejection (@eq-vol3-trajectory-curation-order-rule) and choose the order.
-    b. Compute $\ExpectedCheckingTime$ per attempted record and per admitted record for the current and chosen orders (@eq-verifier-cost-cascade), and the fraction of verifier-slot work the change saves.
-    c. A colleague proposes dropping $\text{chk}_{\text{target}}$ instead, because it lowers checking time per admitted record further. Compute that figure and the new yield, and explain why the comparison with part (b) is not a cost comparison at all.
-
-3. **Three denominators for one mixture (Basic).** A retained demonstration pool holds 20,000 direct-success records averaging 6,000 stored tokens and 1,000 selected target tokens, and 5,000 recovery records averaging 30,000 stored tokens and 2,500 selected target tokens.
-
-    a. Compute the recovery class's share of records, stored tokens, and selected targets, and the stored tokens per target token for each class.
-    b. The team wants recovery to supply half of the selected targets. Holding total selected targets at the current value, compute the presentations each class needs, how many recovery records must repeat, and the change in processed tokens.
-    c. Holding processed tokens at the current value instead, compute the total selected targets at the same half-and-half mixture. State which budget this team should fix when training time is the scarce resource, and what the arithmetic cannot decide.
-
-4. **Spending a sampling budget on contrast (Intermediate).** A collector has `{python} ExerciseAttempts.attempts_str` attempts for `{python} ExerciseAttempts.fixtures_str` repair fixtures in three difficulty bands: `{python} ExerciseAttempts.hard_str` fixtures with per-attempt pass rate $\AttemptPassProbability=0.1$, `{python} ExerciseAttempts.medium_str` with $\AttemptPassProbability=0.5$, and `{python} ExerciseAttempts.easy_str` with $\AttemptPassProbability=0.9$. Attempts are independent, and each fixture receives `{python} ExerciseAttempts.initial_math`.
-
-    a. For each band and in total, compute the expected number of fixtures that yield at least one success and the expected number of mixed groups (@eq-vol3-trajectory-curation-informative). Compute the attempts spent per mixed group.
-    b. A colleague proposes dropping the easy band and spending its `{python} ExerciseAttempts.freed_str` attempts on the hard band at `{python} ExerciseAttempts.revised_math`. Compute the new expected number of mixed groups and state what the imitation corpus loses.
-    c. Decide whether to adopt the proposal for preference-pair harvesting and for an imitation artifact, and explain why the easy band's all-success groups are not wasted attempts.
-
-5. **Reviewing after selection (Intermediate).** A cohort makes `{python} ExerciseAttempts.review_math` independent attempts on each of 200 tasks. Each attempt succeeds with probability 0.2 and costs \$0.50 for generation, verification, and storage. Every successful attempt goes to human target review at \$6, which passes 75 percent of the successes it sees, independently. The selector emits at most one artifact per task, the first passing success in attempt order.
-
-    a. Compute the expected number of emitted artifacts, the cohort cost, and $\CostPerEmittedArtifact$ (@eq-cost-usable).
-    b. The team instead reviews a task's successes in attempt order and stops at its first pass. Show that the set of emitting tasks is unchanged, and compute the expected reviews per task, the new cohort cost, and $\CostPerEmittedArtifact$.
-    c. A second proposal halves $\IndependentAttemptCount$ to `{python} ExerciseAttempts.reduced_str` with the stopping review in place. Compute $\CostPerEmittedArtifact$ and the emitted count, and decide between the two proposals, naming what the cheaper unit price costs the corpus.
-
-6. **The research agent's collector (Intermediate).** The research agent reads untrusted sources, so each collection record keeps the retrieved pages that its claims cite, and the permitted-use review of that retained content is expensive. A collector runs 32 accelerators at 40 accelerator-seconds per attempt, checks attempts on 16 verifier slots, and writes records of at most 1 GB to a store that sustains 500 MB/s (decimal units). The independent predicates take and pass as follows: record adequacy $\text{chk}_{\text{record}}$, 0.02 s and 98 percent; permitted use $\text{chk}_{\text{use}}$, 6 s and 60 percent; citation grounding $\text{chk}_{\text{out}}$, 3 s and 70 percent; target review $\text{chk}_{\text{target}}$, 2 s and 90 percent. No predicate depends on another's result. Use the saturated planning model with sufficient end-to-end credits, no additional shared service bottleneck, and each write charged at its record ceiling; the calculated rate is not a measurement of actual collector throughput.
-
-    a. Order the predicates by @eq-vol3-trajectory-curation-order-rule and compute $\ExpectedCheckingTime$ and the yield $\AdmissionRouteYield$.
-    b. Evaluate @eq-vol3-trajectory-curation-throughput-bound, name the limiting stage in this model, and compute its planned admitted records per hour. Compute the write bandwidth that would make generation the limiting stage, and the admitted rate then.
-    c. The limiting stage differs from the repair collector of napkin math \ref{nbk-14-collection-bottleneck}. Explain why, and evaluate a proposal to cut the record ceiling to 100 MB by truncating retrieved pages. Propose a design that lowers stored bytes without weakening $\text{chk}_{\text{record}}$ or $\text{chk}_{\text{use}}$.
-
-7. **Staging production feedback for the support agent (Advanced).** The support agent serves customers who are waiting, so its collector captures production sessions it cannot delay or pause. Sessions finish at $\ArrivalRate=50$ per second and last 120 s on average, with capture running throughout. A policy-grounding judge assesses each captured record on $\WorkerCount=40$ slots in a mean of 0.6 s. Records have a ceiling of 250 KB, and staging holds $\StagingStoreCapacity=4$ GB and at most 10,000 outstanding records (decimal units). During an incident the judge's endpoint degrades and every assessment runs to its 10 s timeout. The controller needs 20 s to act, and staging starts nearly empty.
-
-    a. Compute the nominal utilization, the degraded capacity, and the staging growth rate. Compute the time until the byte limit and until the record-count limit is reached, and state which runs out first.
-    b. Size the high watermark on the limiting constraint, counting records from sessions already capturing and growth during the controller's delay.
-    c. Backpressure on the source is unavailable here, unlike in the repair collector. Compute the capture fraction that holds staging steady during the incident, and critique a proposal to keep capturing only the shortest sessions. State what the corpus manifest must record about the uncaptured sessions.
-
-8. **Designing a leakage screen within a review budget (Advanced).** A corpus of 100,000 records is screened with 128-component MinHash signatures before split assignment (@sec-vol3-trajectory-dedup-minhash). Assume that 2,000 record pairs are true relatives with Jaccard similarity 0.8 and that every other pair has similarity 0.1. Reviewers can inspect 20,000 candidate pairs per screening pass.
-
-    a. For banding designs of 32 bands of 4 rows, 16 of 8, and 8 of 16, compute the expected false candidates among unrelated pairs and the recall of true relatives. Decide which designs fit the review budget.
-    b. Redesign the screen so that it keeps the recall of the 32-by-4 design and fits the budget, using the full signature. Justify the chosen threshold with the estimator's standard error, and estimate the machine work it adds.
-    c. Name a relationship that no choice of bands will catch, and the mechanism that must catch it instead.
 
 ::: {.callout-chapter-connection title="From corpus membership to learning targets"}
 
