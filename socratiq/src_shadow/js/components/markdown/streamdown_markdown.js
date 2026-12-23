@@ -1,6 +1,7 @@
 // streamdown_markdown.js - STREAMDOWN-powered markdown with custom features
 // This file uses STREAMDOWN's core libraries for powerful streaming markdown
 
+import { isComposing } from '../../../../src_shared/composing.js';
 import mermaid from 'mermaid';
 import katex from 'katex';
 import markdownit from 'markdown-it';
@@ -1258,8 +1259,7 @@ export function initializeSpoilerEditing(preview) {
     
     // Handle enter key press
     editableText.addEventListener('keydown', (e) => {
-      // Enter also confirms Japanese, Chinese and Korean input. That is not a send.
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) {
         e.preventDefault();
         submitEditedText(editableText.textContent, e);
       }
