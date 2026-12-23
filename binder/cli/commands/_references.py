@@ -223,11 +223,8 @@ def _fingerprint(ref: Any) -> str:
 
 
 def _verified_fingerprints(cache: Dict[str, dict]) -> set:
-    """Return the fingerprints that the cache has as verified for every entry that shares them."""
-    verified, failed = set(), set()
-    for entry in cache.values():
-        (verified if entry.get("status") == "verified" else failed).add(entry.get("fingerprint"))
-    return verified - failed
+    """Return the fingerprints that the cache has as verified."""
+    return {entry.get("fingerprint") for entry in cache.values() if entry.get("status") == "verified"}
 
 
 def _load_cache(cache_path: Path) -> Dict[str, dict]:
@@ -242,8 +239,13 @@ def _load_cache(cache_path: Path) -> Dict[str, dict]:
 
 
 def _save_cache(cache_path: Path, updates: Dict[str, dict]) -> None:
-    """Merge ``updates`` into the on-disk cache and rewrite it, creating parent dirs."""
-    existing = _load_cache(cache_path)
+    """Write ``updates`` to the cache on disk, in place of older answers to the same lookups."""
+    answered = {entry["fingerprint"] for entry in updates.values()}
+    existing = {
+        key: entry
+        for key, entry in _load_cache(cache_path).items()
+        if entry.get("fingerprint") not in answered
+    }
     existing.update(updates)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with open(cache_path, "w", encoding="utf-8") as f:

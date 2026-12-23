@@ -233,13 +233,16 @@ def test_an_incomplete_report_is_an_error(lookup):
     assert "incomplete" in issue.message
 
 
-def test_a_failure_counts_more_than_an_older_success_of_a_twin(lookup):
+def test_the_last_answer_for_a_twin_counts(lookup):
     check(lookup)
     (lookup.root / "keys.txt").write_text("good2020\n")
     lookup.answers["A"] = "not_found"
     check(lookup, refs_only_keys_file="keys.txt")
     again = check(lookup, refs_skip_verified=True)
     assert [issue.file for issue in again.issues] == ["good2020", "twin2020"]
+    lookup.answers.clear()
+    check(lookup, refs_only_keys_file="keys.txt")
+    assert check(lookup, refs_skip_verified=True).files_checked == 0
 
 
 def test_only_a_report_can_be_replayed(lookup):
