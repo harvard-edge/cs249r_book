@@ -85,9 +85,6 @@ class LiveWorkflows(unittest.TestCase):
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
                 self.assertNotIn("continue-on-error", step)
-                if step.get("uses", "").startswith("actions/checkout@") and step["with"].get("path") != "destination":
-                    self.assertEqual(step["with"]["ref"], "${{ github.sha }}")
-                    self.assertNotIn("if", step)
         self.assertNotIn("if", first)
         self.assertNotIn("permissions", first)
         self.assertEqual(workflow["jobs"]["guard"].get("if"), guard_condition)
@@ -126,6 +123,29 @@ class LiveWorkflows(unittest.TestCase):
         self.confirmation(validate, ["CONFIRM"], allowed=[{"CONFIRM": "PUBLISH"}],
                           refused=[{"CONFIRM": ""}, {"CONFIRM": "publish"}])
 
+    def test_every_job_uses_the_dispatched_commit(self):
+        import yaml
+        for name in ("publish-live", "gateway-publish-live", "preview-dev", "build-component", "validate-dev"):
+            for job in yaml.safe_load((WORKFLOWS / f"socratiq-{name}.yml").read_text())["jobs"].values():
+                for step in job.get("steps", []):
+                    options = step.get("with", {})
+                    if step.get("uses", "").startswith("actions/checkout@") and options.get("path") != "destination":
+                        with self.subTest(workflow=name):
+                            # Without a ref, checkout uses the same commit.
+                            self.assertEqual(options.get("ref", "${{ github.sha }}"), "${{ github.sha }}")
+                            self.assertNotIn("repository", options)
+                            self.assertNotIn("if", step)
+
+    def test_releases_package_only_validated_code(self):
+        import yaml
+        jobs = {name: yaml.safe_load((WORKFLOWS / f"socratiq-{name}.yml").read_text())["jobs"]
+                for name in ("publish-live", "preview-dev", "build-component")}
+        for name in ("publish-live", "preview-dev"):
+            self.assertEqual(jobs[name]["build"]["uses"], "./.github/workflows/socratiq-build-component.yml")
+        self.assertEqual(jobs["preview-dev"]["preview"]["needs"], "build")
+        self.assertEqual(jobs["build-component"]["validate"]["uses"], "./.github/workflows/socratiq-validate-dev.yml")
+        self.assertEqual(jobs["build-component"]["package"]["needs"], "validate")
+
     def run_step(self, workflow, job, name, gh, **env):
         """Run one workflow step with a stand-in `gh` whose body is `gh`."""
         import yaml
@@ -144,20 +164,43 @@ class LiveWorkflows(unittest.TestCase):
 
     def test_shared_guard_needs_a_recent_green_run(self):
         now = datetime.now(timezone.utc)
-        for conclusion, age, allowed in (("success", 1, True), ("failure", 1, False), ("success", 25, False), (None, 0, False)):
-            run = json.dumps({"conclusion": conclusion, "updated_at": (now - timedelta(hours=age)).isoformat(),
-                              "html_url": "", "head_sha": SHA}) if conclusion else ""
-            with self.subTest(conclusion=conclusion, age=age):
+
+        def run(conclusion, age, event="push", repository="owner/repo"):
+            return {"status": "completed", "conclusion": conclusion, "event": event, "head_sha": SHA, "html_url": "",
+                    "updated_at": (now - timedelta(hours=age)).isoformat(), "head_repository": {"full_name": repository}}
+
+        cases = {
+            "recent green run": ([run("success", 1)], True),
+            "newest run failed": ([run("failure", 1), run("success", 2)], False),
+            "old green run": ([run("success", 25)], False),
+            "only a pull request": ([run("success", 1, event="pull_request")], False),
+            "only a fork": ([run("success", 1, repository="fork/repo")], False),
+            "no runs": ([], False),
+        }
+        for name, (runs, allowed) in cases.items():
+            with self.subTest(name):
+                # Answer only the right request, through the workflow's own filter.
+                gh = ('[[ $2 == "repos/owner/repo/actions/workflows/socratiq-validate-dev.yml/runs?branch=dev&"* ]] || exit 1\n'
+                      f"jq -c \"$4\" <<< '{json.dumps({'workflow_runs': runs})}'")
                 passed, output = self.run_step(
-                    "infra-publish-guard.yml", "guard", "Query latest", f"echo '{run}'", OWNER="owner", REPO="repo",
+                    "infra-publish-guard.yml", "guard", "Query latest", gh, OWNER="owner", REPO="repo",
                     WORKFLOW="socratiq-validate-dev.yml", BRANCH="dev", MAX_AGE="1440", EVENT="")
                 self.assertEqual((passed, "gate_status=ok" in output), (allowed, allowed))
 
+    def test_shared_guard_reads_dev_by_default(self):
+        import yaml
+        inputs = yaml.safe_load((WORKFLOWS / "infra-publish-guard.yml").read_text())[True]["workflow_call"]["inputs"]
+        self.assertEqual((inputs["branch"]["default"], inputs["max_age_minutes"]["default"]), ("dev", 1440))
+
     def test_preview_refuses_replaced_reader_files(self):
-        same, newer = "echo 'reader.js 1'", f"[[ $2 == *ref={SHA} ]] && echo 'reader.js 1' || echo 'reader.js 2'"
-        for gh, allowed in ((same, True), (newer, False), ("exit 1", False), ("true", False)):
-            with self.subTest(gh=gh):
-                passed, _ = self.run_step("socratiq-preview-dev.yml", "preview", "Refuse reader files", gh)
+        folder = "repos/owner/repo/contents/books/shared/assets/scripts/socratiq?ref="
+        for built, latest, allowed in (("1", "1", True), ("1", "2", False), ("", "1", False), ("1", "", False), ("", "", False)):
+            files = {SHA: built, "dev": latest}
+            gh = "case $2 in\n" + "".join(
+                f"'{folder}{ref}') [[ -n '{sha}' ]] || exit 1; echo '[{{\"name\": \"reader.js\", \"sha\": \"{sha}\"}}]' ;;\n"
+                for ref, sha in files.items()) + "*) exit 1 ;;\nesac | jq -r \"$4\""
+            with self.subTest(built=built, latest=latest):
+                passed, _ = self.run_step("socratiq-preview-dev.yml", "preview", "Refuse reader files", "set -o pipefail\n" + gh)
                 self.assertEqual(passed, allowed)
 
     def test_cache_purge_follows_both_releases(self):
@@ -168,7 +211,8 @@ class LiveWorkflows(unittest.TestCase):
         reader, gateway = (yaml.safe_load((WORKFLOWS / name).read_text())["name"]
                            for name in ("socratiq-publish-live.yml", "socratiq-gateway-publish-live.yml"))
         self.assertLessEqual({reader, gateway}, set(watched))
-        # The final URL check runs only after a reader release.
+        # The final URL check runs only after a reader release, and no other purge can drop it.
+        self.assertIn(f"github.event.workflow_run.name == '{reader}' && format('socratiq-purge-{{0}}', github.run_id)", purge)
         self.assertIn(f"github.event.workflow_run.name == '{reader}' && github.event.workflow_run.head_branch == 'main'", purge)
 
 
