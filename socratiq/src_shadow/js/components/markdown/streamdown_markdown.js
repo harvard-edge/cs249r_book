@@ -992,6 +992,8 @@ function createUserInputBox(question) {
       </div>
     </div>`;
   box.querySelector('.editable-text').textContent = question;
+  box.question = question;
+  initializeSpoilerEditing(box);
   return box;
 }
 
@@ -1222,11 +1224,15 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
     </div>
   `;
 
-  preview.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
-  if (userInput) preview.querySelector('.streamdown-wrapper').prepend(createUserInputBox(userInput));
+  // Leave the box in place while the answer streams, so an edit in progress survives.
+  const current = preview.querySelector(':scope > .user-input-resubmit');
+  const box = userInput && (current?.question === userInput ? current : createUserInputBox(userInput));
+  for (const node of [...preview.childNodes]) if (node !== box) node.remove();
+  if (box && box !== current) preview.append(box);
+  preview.insertAdjacentHTML('beforeend', DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY));
 
   // Initialize editable inputs (preserved functionality)
-  initializeSpoilerEditing(preview);
+  initializeSpoilerEditing(preview.querySelector('.streamdown-wrapper'));
 
   // Add questions section (preserved functionality)
   if (questions.length > 0) {
@@ -1303,6 +1309,7 @@ function submitEditedText(text, e) {
     detail: {
       text,
       type: "query",
+      diagramId,
       ele: aiMessageElement,
       fromRightClickMenu: false,
       source: {

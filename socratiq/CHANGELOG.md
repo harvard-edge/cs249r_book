@@ -21,6 +21,7 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 ### Study chat
 
 - Show your question above each answer in a box you can edit and send again. Recent preview builds showed its HTML code instead. HTML inside an AI answer still appears as plain text.
+- Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
 
 ### Progress
 

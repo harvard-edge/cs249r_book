@@ -1239,7 +1239,7 @@ async function handleQueryActionStream(
       shadowRoot,
       clone,
       ref_buttons_container,
-      accumulatedResponse
+      new_ans
     );
 
     await removeElementById(clone, "progress");
