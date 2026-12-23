@@ -76,7 +76,7 @@ run the commands from the repository root.
 3. Merge the new book into `dev` and wait until the book preview has been
    published, so that the tests and the SocratiQ preview use the new pages.
    Then prepare SocratiQ up to the last step before going live: version,
-   tests, preview on `dev`, merge to `main`, and an approver who is available.
+   tests, preview on `dev`, and merge to `main`.
    The sections below describe each step.
 4. Publish the book and check a chapter in each volume.
 5. Publish SocratiQ. Only now announce features that the new guides describe.
@@ -138,13 +138,8 @@ the same bytes is safe.
   `main`. The repository variable `DEV_REPO_URL` must reference this mirror.
   Give `SSH_DEPLOY_KEY` write access only to that mirror.
 - Live delivery expects the root of `gh-pages` to serve
-  `https://mlsysbook.ai/`. Before enabling releases, configure the
-  `socratiq-browser-production` GitHub environment with required reviewers,
-  no self-approval and only the protected `main` branch. The workflow names
-  the environment. Repository administrators configure the protections.
-  The confirmation job reads the environment before scheduling deployment.
-  Missing reviewers, self-approval or an unrestricted branch policy stop
-  both publishing and rollback. Verify the branch rule selects only main.
+  `https://mlsysbook.ai/`. Live releases work like the other products: a
+  manual run from `main`, a typed confirmation, and a green validation on `dev`.
 - Each volume home and chapter page must already load exactly one shared
   reader script with the matching `data-volume` and the production
   `data-endpoint`. A page without one stops the release. A rollback reports
@@ -157,22 +152,22 @@ the same bytes is safe.
 
 ## Preview and publish
 
-1. After the reviewed change reaches `dev`, open **Actions → SocratiQ browser
-   preview (dev)** and dispatch on `dev`. This is manual so a routine source
-   edit cannot silently replace the reader for every preview volume.
+1. After the reviewed change reaches `dev`, **💬 SocratiQ · 👁️ Preview (Dev)**
+   validates it and updates the dev site. It runs when the shipped reader files
+   change. You can also dispatch it on `dev`.
 2. Check [the dev site](https://harvard-edge.github.io/cs249r_book_dev/).
    In each volume, try a reading mark, reload, a checkpoint or recall prompt,
    the progress dashboard, and Study tools. Check a backup and restore in a
    separate browser profile. Include phone keyboard and dark-mode checks.
-3. Once the approved candidate reaches `main`, confirm **SocratiQ validation**
-   on `dev` is green within the publish guard's window. Rerun that validation
+3. Once the approved candidate reaches `main`, confirm
+   **💬 SocratiQ · ✅ Validate (Dev)** on `dev` is green within the publish guard's window. Rerun that validation
    on `dev` if stale. Compare the preview and intended package manifests.
    The live workflow also compares each preview manifest and both scripts
    byte for byte to the candidate before writing. If any disagree, refresh
    the preview and repeat the learner checks. Rollback uses the archive.
-4. Dispatch **Actions → SocratiQ browser publish (live)** on `main` with
-   `confirm` set to `PUBLISH` and `rollback` empty. Review the source SHA
-   and approve the protected deployment only after checking the candidate.
+4. Check the candidate's source SHA. Then dispatch
+   **💬 SocratiQ · 🚀 Publish (Live)** on `main` with `confirm` set to `PUBLISH`
+   and `rollback` empty.
 5. Check the job summary for the source and destination commits. Require the
    Pages revision check to succeed. Then require **Verify active SocratiQ URLs
    after cache purge** in the subsequent **Purge Cloudflare Cache** workflow
@@ -180,8 +175,8 @@ the same bytes is safe.
    profile after rollout. Already open tabs may retain the old reader until
    reload. A revision-specific HTTP check does not invalidate browser caches.
 
-For new releases both workflows call `socratiq-component-build.yml`, which validates the exact
-commit via `socratiq-validate.yml`, rebuilds, compares both JavaScript files
+For new releases both workflows call `socratiq-build-component.yml`, which validates the exact
+commit via `socratiq-validate-dev.yml`, rebuilds, compares both JavaScript files
 with the committed artifacts and uploads a same-run package. The write job
 checks the manifest, version banners, lengths and SHA-256 digests. Its only
 permitted changes are `reader.js`, `study.js` and `release.json` in each
@@ -189,8 +184,8 @@ volume's component directory, plus the matching files in the immutable
 live archive at `/socratiq/releases/X.Y.Z/` and the initial recovery copy
 described above. Preview has no permanent archive.
 The workflows share the corresponding taxonomy deployment locks and refuse
-non-fast-forward pushes. A delayed run checks the current source branch
-against its dispatch SHA before deployment. If another publisher wins the race, inspect the
+non-fast-forward pushes. A live run checks that `main` has not advanced
+before deployment, and a preview stops if `dev` has newer reader files. If another publisher wins the race, inspect the
 new destination and dispatch again.
 
 ## Recovery
@@ -220,7 +215,7 @@ To restore a previously archived version, dispatch the same live workflow
 from `main` with `confirm` set to `ROLLBACK` and `rollback` set to the exact
 published version. Use `0.0.0` to restore the original pre-versioning pair
 if the bootstrap archive exists. Rollback keeps the main-only confirmation,
-protected environment, current main revision check and deployment tests.
+current main revision check and deployment tests.
 It skips the dev freshness guard and current build so a failing or expired
 development check cannot prevent recovery of reviewed, archived bytes. Restoration
 reads the archived package from the checked-out Pages branch, checks it and
