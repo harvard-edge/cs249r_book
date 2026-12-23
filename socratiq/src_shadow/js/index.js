@@ -825,6 +825,13 @@ async function loadContentAndRetrieveDetails(shadowEle) {
   return lastSavedID;
 }
 
+// Keep the text of an answer that stopped early, with a lasting note. Only
+// follow-up questions are shown after %%%, so the note goes before it.
+function withIncompleteNote(answer, message) {
+  const end = answer.includes("%%%") ? answer.indexOf("%%%") : answer.length;
+  return `${answer.slice(0, end)}\n\n> ${message}\n\n---\n---\n---\n${answer.slice(end)}`;
+}
+
 //  TODO: add user input
 async function handleGeneralAction(
   text,
@@ -948,12 +955,19 @@ margin-bottom: 1.5rem;
 
     // Once all chunks have been processed, use the complete response
     // updateMarkdownPreview(accumulatedResponse);
+    accumulatedResponse += "\n\n---\n---\n---\n\n";
   } catch (error) {
     console.error("Error processing streamed response:", error);
-    alert(shadowRoot, error + ". Please try again.", "error");
+    if (error.incomplete) {
+      accumulatedResponse = withIncompleteNote(accumulatedResponse, error.message);
+      updateMarkdownPreview(accumulatedResponse, clone);
+      alert(shadowRoot, error.message, "error");
+    } else {
+      accumulatedResponse += "\n\n---\n---\n---\n\n";
+      alert(shadowRoot, error + ". Please try again.", "error");
+    }
   }
   // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
-  accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
 
   progressCount += 1;
   showProgressItem(progress, progressCount);
@@ -1413,9 +1427,7 @@ async function handleQueryActionStream(
     console.error("Error processing streamed response:", error);
     if (error.incomplete) {
       // The connection worked, so keep what arrived instead of going offline.
-      // Only follow-up questions are shown after %%%, so the note goes before it.
-      const end = new_ans.includes("%%%") ? new_ans.indexOf("%%%") : new_ans.length;
-      const partial = `${new_ans.slice(0, end)}\n\n> ${error.message}\n\n---\n---\n---\n${new_ans.slice(end)}`;
+      const partial = withIncompleteNote(new_ans, error.message);
       alert(shadowRoot, error.message, "error");
       updateMarkdownPreview(partial, clone);
       add_copy_paste_share_buttons(shadowRoot, clone, get_reference_buttons(shadowRoot, clone, []), partial);

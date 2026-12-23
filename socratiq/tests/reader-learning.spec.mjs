@@ -343,6 +343,8 @@ const openModelSettings = async (tab, link) => {
   await tab.goto('/vol1/chapter/');
   await tab.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
   await tab.getByRole('button', {name: link, exact: true}).click();
+  // The panel focuses the key field a frame later, which would redirect text typed before then.
+  await expect(tab.locator('#socratiq-reader .reader-byok-key')).toBeFocused();
 };
 
 test('A new tab asks for a session-only key instead of using the shared model', async ({page, context}) => {
@@ -374,4 +376,28 @@ test('The reader edits a keyless local service and keeps its address', async ({p
   });
   expect(await connectModel(page, {key: 'sk-constructed-third-key'})).toMatchObject({endpoint: 'not a url'});
   await expect(page.locator('#socratiq-reader .reader-byok-status')).toContainText('at your saved custom address.');
+});
+
+test('The form shows where a key would go before the reader pastes one', async ({page}) => {
+  const useAddress = (endpoint, provider = 'openai') => page.evaluate(value => {
+    sessionStorage.setItem('socratiq_byok_session_v1', JSON.stringify({version: 1, modelChecked: true, enabled: true, model: 'constructed-model', apiKey: '', ...value}));
+    window.dispatchEvent(new Event('socratiq:byok-changed'));
+  }, {endpoint, provider});
+  const address = page.locator('#socratiq-reader .reader-byok-address');
+  const choose = provider => page.locator('#socratiq-reader .reader-byok-provider').evaluate((select, value) => {select.value = value; select.dispatchEvent(new Event('change'));}, provider);
+  await openModelSettings(page, 'Connect your own Gemini or Claude');
+  await expect(address).toBeHidden();
+  await useAddress('https://constructed-user:constructed-pass@constructed-proxy.invalid:8443/constructed-path?key=constructed-query');
+  await expect(address).toBeVisible();
+  await expect(address).toHaveText('Your questions and key go to constructed-proxy.invalid:8443, the address set in Study tools.');
+  await expect(page.locator('#socratiq-reader .reader-byok-key')).toHaveAccessibleDescription(/constructed-proxy\.invalid:8443/);
+  await choose('anthropic');
+  await expect(address).toBeHidden();
+  await expect(address).toHaveText('');
+  await choose('openai');
+  await expect(address).toContainText('constructed-proxy.invalid:8443');
+  await useAddress('<b>not a url</b>');
+  await expect(address).toContainText('go to an address that cannot be read');
+  await useAddress('https://api.openai.com/v1/chat/completions');
+  await expect(address).toBeHidden();
 });

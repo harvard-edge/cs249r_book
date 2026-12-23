@@ -227,21 +227,24 @@ test('constructed legacy settings and import corruption preserve stored data', {
       if (route.request().postDataJSON().stream) return route.fulfill({ contentType: 'text/event-stream', headers, body: cutOff().map(event => `data: ${JSON.stringify(event)}\n\n`).join('') });
       return route.fulfill({ headers, json: { choices: [quizEndings[quizRequests++ % 2]] } });
     });
-    // The note stays in the answer itself, wherever the text stopped.
+    // The note stays in the answer itself and in its copied text, wherever the text stopped.
     const lastAnswer = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container .markdown-preview-container') ?? []]).at(-1)?.textContent || '');
-    for (const [name, rest] of [['plain', ''], ['delimited', `\n\n%%%\n\n${followUps}`], ['undelimited', `\n\n${followUps}`], ['unfinished', '\n\n%%%\n\nWhat is constr']]) {
-      partialAnswer = `Constructed ${name} answer.${rest}`;
-      await page.evaluate(() => {
+    const lastCopy = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container [data-markdown]') ?? []]).at(-1)?.dataset.markdown || '');
+    for (const type of ['query', 'general']) for (const [name, rest] of [['plain', ''], ['delimited', `\n\n%%%\n\n${followUps}`], ['undelimited', `\n\n${followUps}`], ['unfinished', '\n\n%%%\n\nWhat is constr']]) {
+      partialAnswer = `Constructed ${type} ${name} answer.${rest}`;
+      await page.evaluate(type => {
         window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
-        window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'query', text: 'Constructed cut-off question' } }));
-      });
+        window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type, text: 'Constructed cut-off question' } }));
+      }, type);
       let answer = '';
-      for (let attempt = 0; attempt < 50 && !(answer.includes(`Constructed ${name} answer.`) && /stopped before the answer|unable to connect/.test(answer)); attempt++) {
+      for (let attempt = 0; attempt < 50 && !(answer.includes(`Constructed ${type} ${name} answer.`) && /stopped before the answer|unable to connect/.test(answer)); attempt++) {
         await page.waitForTimeout(100);
         answer = await lastAnswer();
       }
-      assert.match(answer, new RegExp(`Constructed ${name} answer\\.`));
-      assert.match(answer, /Your AI provider stopped before the answer was complete/, name);
+      assert.match(answer, new RegExp(`Constructed ${type} ${name} answer\\.`));
+      assert.match(answer, /Your AI provider stopped before the answer was complete/, `${type} ${name}`);
+      for (let attempt = 0; attempt < 50 && !(await lastCopy()).includes(`Constructed ${type} ${name} answer.`); attempt++) await page.waitForTimeout(100);
+      assert.match((await lastCopy()).split('%%%')[0], /\n> Your AI provider stopped before the answer was complete/, `copied ${type} ${name}`);
       assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
       if (name === 'delimited') assert.match(answer, /Who constructed it\?/);
     }

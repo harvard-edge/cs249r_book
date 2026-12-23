@@ -172,7 +172,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
             <button type="button" class="reader-byok-sso">Sign in with OpenRouter (Gemini / Claude / GPT)</button>
             <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (${BYOK_PROVIDERS['google-gemini'].defaultModel})</option><option value="anthropic">Anthropic Claude (${BYOK_PROVIDERS.anthropic.defaultModel})</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (${BYOK_PROVIDERS.openai.defaultModel})</option><option value="groq">Groq (${BYOK_PROVIDERS.groq.defaultModel})</option><option value="ollama">Local Ollama (${BYOK_PROVIDERS.ollama.defaultModel})</option></select></label>
             <label>Model<input type="text" class="reader-byok-model" value="${BYOK_PROVIDERS['google-gemini'].defaultModel}" maxlength="160"></label>
-            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
+            <p class="reader-byok-address" id="reader-byok-address" hidden></p>
+            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" aria-describedby="reader-byok-address" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
             <label class="selection-clip-option"><input type="checkbox" class="reader-byok-remember"><span>Remember key in this browser</span></label>
             <div class="reader-preference-actions"><button type="button" class="reader-byok-connect">Connect model</button><button type="button" class="reader-byok-disconnect">Use free shared model</button></div>
             <p class="reader-byok-status" role="status" aria-live="polite"></p>
@@ -304,6 +305,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const byokModelInput = shell.querySelector('.reader-byok-model');
   const byokPortalLink = shell.querySelector('.reader-byok-portal');
   const byokKeyInput = shell.querySelector('.reader-byok-key');
+  const byokAddressNode = shell.querySelector('.reader-byok-address');
   const byokRememberInput = shell.querySelector('.reader-byok-remember');
   const byokConnectBtn = shell.querySelector('.reader-byok-connect');
   const byokDisconnectBtn = shell.querySelector('.reader-byok-disconnect');
@@ -345,6 +347,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let loaded = {};
   const addressFor = (config, provider) => (config.enabled && config.provider === provider ? config.endpoint : BYOK_PROVIDERS[provider].endpoint);
 
+  // Say where a key would go before the reader pastes one. Only the host is
+  // shown, because an address can also carry credentials.
+  function refreshByokAddress(provider) {
+    const endpoint = addressFor(loaded, provider);
+    byokAddressNode.hidden = isOfficialHost({ provider, endpoint });
+    let host = 'an address that cannot be read';
+    try { host = new URL(endpoint).host || host; } catch { /* Keep the general text. */ }
+    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your questions and key go to ${host}, the address set in Study tools.`;
+  }
+
   function refreshByokUI() {
     const cfg = readActiveByokConfig();
     const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
@@ -355,6 +367,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
     if (byokRememberInput) byokRememberInput.checked = Boolean(cfg.saveLocally);
     updateByokPortal(cfg.provider);
+    refreshByokAddress(cfg.provider);
     refreshByokStatus();
   }
 
@@ -390,6 +403,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     byokStatusNode.textContent = '';
     byokModelInput.value = spec.defaultModel;
     updateByokPortal(spec.id);
+    refreshByokAddress(spec.id);
   });
 
   byokSsoBtn?.addEventListener('click', () => {
@@ -1149,10 +1163,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryPlainMessage = '';
   }
 
-  // The shared model reports how long to wait. Count it down, then try once more.
+  // Identifies the service that the next question would use.
+  function activeService() {
+    const { enabled, provider, endpoint, model, apiKey } = readActiveByokConfig();
+    return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
+  }
+
+  // The service reports how long to wait. Count it down, then try once more, but
+  // only with that service: the reader decides whether to ask a different one.
   // The alert text is set once; the ticking number is hidden from screen readers
   // so the alert is not re-announced every second.
-  function startRetryCountdown(seconds, message) {
+  function startRetryCountdown(seconds, message, service) {
     cancelRetryCountdown();
     const failedKey = passageKey(activeSource);
     const reason = message.replace(/\s*Wait a moment, then try again\.$/, '');
@@ -1163,7 +1184,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryTimer = setInterval(() => {
       remaining -= 1;
       if (remaining > 0) { retryCountdown.textContent = `${remaining} s`; return; }
-      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey;
+      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey && activeService() === service;
       cancelRetryCountdown();
       if (!stillWaiting) return;
       autoRetryUsed = true;
@@ -1249,6 +1270,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     activeUserTurn = userTurn;
     let historyTrimmed = false;
     let succeeded = false;
+    const service = activeService();
     activeController = controller;
     activeAnswerNode = answerNode;
     activeMode = mode;
@@ -1415,7 +1437,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       status.textContent = '';
       const wait = Number(error?.retryAfterSeconds);
       if (Number.isFinite(wait) && wait > 0 && wait <= MAX_AUTO_RETRY_SECONDS && !autoRetryUsed) {
-        startRetryCountdown(Math.ceil(wait), getReadableError(error));
+        startRetryCountdown(Math.ceil(wait), getReadableError(error), service);
       }
     } finally {
       if (activeController === controller) {
