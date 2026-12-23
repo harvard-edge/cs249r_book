@@ -1236,7 +1236,7 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
 
   // Add questions section (preserved functionality)
   if (questions.length > 0) {
-    addQuestionsToPreview(preview, questions, contentToRender);
+    addQuestionsToPreview(preview, questions, contentToRender, userInput);
   }
 }
 
@@ -1293,6 +1293,7 @@ export function initializeSpoilerEditing(preview) {
 
 // Submit edited text (preserved functionality)
 function submitEditedText(text, e) {
+  if (!text.trim()) return;
   const aiMessageElement = findClosestAIMessage(e.target);
   
   if (!aiMessageElement) {
@@ -1323,7 +1324,7 @@ function submitEditedText(text, e) {
 }
 
 // Add questions to preview (preserved functionality)
-function addQuestionsToPreview(preview, questions, contentToRender) {
+function addQuestionsToPreview(preview, questions, contentToRender, userInput = '') {
   const relatedDiv = document.createElement('div');
   relatedDiv.innerHTML = `
     <p style="display: flex; align-items: center;margin-top: 10px;margin-bottom: 4px;">
@@ -1346,7 +1347,8 @@ function addQuestionsToPreview(preview, questions, contentToRender) {
     button.style.color = "royalblue";
     button.style.textAlign = "left";
     button.addEventListener('click', function(event) {
-      const prompt = `Use this question: ${question} to expand upon this content ${contentToRender}`;
+      // An answer can depend on its question, so send both.
+      const prompt = `Use this question: ${question} to expand upon this content ${userInput}\n\n${contentToRender}`;
       general_agent(prompt);
     });
     relatedDiv.appendChild(button);

@@ -228,14 +228,23 @@ test('built chat shows the question box for follow-up and offline answers', {tim
     const followUp = 'What limits latency?';
     let offline = false;
     await page.route(/\/ai\/stream/, route => {
+      requests.push(route.request().postData() || '');
       if (offline) return route.abort();
       return route.fulfill({status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({choices: [{delta: {content: `${passage}\n\n%%%\n${followUp}`}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`});
     });
     const answers = study.locator('#message-container .ai-message-chat');
     const message = await ask(study);
+    await message.locator('.user-input-resubmit').evaluate(box => { box.open = true; });
+    await message.locator('.editable-text').fill('  ');
+    const first = requests.length;
+    await message.locator('.editable-text').press('Enter');
+    await page.waitForTimeout(500);
+    assert.equal(requests.length, first, 'an emptied question is not sent');
+    await page.evaluate(() => window.addEventListener('aiActionCompleted', event => { if (event.detail.type === 'general') window.followUpPrompt = event.detail.text; }));
     await holdNextAnswer(page);
     await message.getByText(followUp).last().click();
     await expect(answers).toHaveCount(3); // The welcome message is the first.
+    assert.match(await page.evaluate(() => window.followUpPrompt), /^Use this question: What limits latency\? .*Explain memory bandwidth\.\s+Memory bandwidth measures/);
     await expect(answers.last()).toContainText(passage);
     await answers.last().locator('.user-input-resubmit').evaluate(box => { box.open = true; });
     const sent = requests.length;

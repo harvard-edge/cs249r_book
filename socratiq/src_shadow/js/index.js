@@ -908,26 +908,28 @@ async function handleGeneralAction(
     console.error("Error processing streamed response:", error);
     alert(shadowRoot, error + ". Please try again.", "error");
   }
-  // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
-  accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
+  try {
+    // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
+    accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
 
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-  const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
-  add_copy_paste_share_buttons(
-    shadowRoot,
-    clone,
-    ref_buttons_container,
-    accumulatedResponse
-  );
+    progressCount += 1;
+    showProgressItem(progress, progressCount);
+    const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
+    add_copy_paste_share_buttons(
+      shadowRoot,
+      clone,
+      ref_buttons_container,
+      accumulatedResponse
+    );
 
-  removeElementById(clone, "progress");
+    removeElementById(clone, "progress");
 
-  assignUniqueIdsToElementAndChildren(clone);
-  if (!ele) scrollToTopSmooth(shadowRoot);
-  replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
-
-  unlock();
+    assignUniqueIdsToElementAndChildren(clone);
+    if (!ele) scrollToTopSmooth(shadowRoot);
+    replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
+  } finally {
+    unlock();
+  }
   await saveChatHistory();
 }
 
@@ -1664,7 +1666,7 @@ async function handleMermaidDiagramAction(text, id) {
             // Remove loaders before inserting diagram
             removeSkeletonLoaders(storedData.clone);
             insertDiagramElements(messageContent, storedData.clone);
-            await saveChatHistory();
+            await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
           } else if (!answered) {
             mermaidCache.set(id, {
               code: result.code,
@@ -1694,7 +1696,7 @@ async function handleMermaidDiagramAction(text, id) {
       const waiting = takeWaitingAnswer(id);
       if (waiting) {
         removeSkeletonLoaders(waiting.clone);
-        await saveChatHistory();
+        await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
       }
     } else mermaidCache.set(id, { failed: true, timestamp: Date.now() });
     return {
