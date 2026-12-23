@@ -6776,11 +6776,11 @@ These models give an initial communication budget, not a complete prediction of 
 # │          @sec-inference-scale-communication-overhead-analysis-c1cf.
 # │ Goal:    Pin the interconnect spec table to the registry (the old table
 # │          hand-typed latencies that contradicted every registry anchor:
-# │          NVLink 1 us vs 500 ns, PCIe Gen5 5 us vs 1 us, IB HDR 2-5 us vs
-# │          7 us, Eth 100G 10 us vs 50 us).
+# │          NVLink 1 us vs 500 ns, PCIe Gen5 5 us vs 1 us, Eth 100G 10 us
+# │          vs 50 us).
 # │ Show:    Physical bandwidth and latency for the four candidate fabrics.
 # │ How:     H100.nvlink (instance link), H100.interconnect + Tech PCIeGen5
-# │          latency, Systems.Fabrics.InfiniBand_HDR / Ethernet_100G.
+# │          latency, Systems.Fabrics.InfiniBand_NDR / Ethernet_100G.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.fmt import check, fmt_bandwidth, fmt_time
 
@@ -6789,7 +6789,7 @@ class InterconnectSpecs:
     nvlink = Hardware.Cloud.H100.nvlink
     pcie_bw = Hardware.Cloud.H100.interconnect.bandwidth
     pcie_latency = Hardware.Tech.Interconnect.PCIeGen5.latency
-    ib_hdr = Systems.Fabrics.InfiniBand_HDR
+    ib_ndr = Systems.Fabrics.InfiniBand_NDR
     eth_100g = Systems.Fabrics.Ethernet_100G
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
@@ -6805,9 +6805,9 @@ class InterconnectSpecs:
     nvlink_latency_str = fmt_time(nvlink.latency, nanosecond, precision=0, commas=False)
     pcie_bw_str = fmt_bandwidth(pcie_bw, unit=GB / second, precision=0, commas=False)
     pcie_latency_str = fmt_time(pcie_latency, microsecond, precision=0, commas=False)
-    ib_hdr_gbit_str = fmt_bandwidth(ib_hdr.bandwidth, unit=Gbps, precision=0, commas=False)
-    ib_hdr_gb_str = fmt_bandwidth(ib_hdr.bandwidth, unit=GB / second, precision=0, commas=False)
-    ib_hdr_latency_str = fmt_time(ib_hdr.latency, microsecond, precision=0, commas=False)
+    ib_ndr_gbit_str = fmt_bandwidth(ib_ndr.bandwidth, unit=Gbps, precision=0, commas=False)
+    ib_ndr_gb_str = fmt_bandwidth(ib_ndr.bandwidth, unit=GB / second, precision=0, commas=False)
+    ib_ndr_latency_str = fmt_time(ib_ndr.latency, microsecond, precision=0, commas=False)
     eth_gbit_str = fmt_bandwidth(eth_100g.bandwidth, unit=Gbps, precision=0, commas=False)
     eth_gb_str = fmt_bandwidth(eth_100g.bandwidth, unit=GB / second, precision=1, commas=False)
     eth_latency_str = fmt_time(eth_100g.latency, microsecond, precision=0, commas=False)
@@ -6819,10 +6819,10 @@ Communication overhead depends heavily on the interconnect technology, because e
 |:-------------------|:-----------------------------------------------------------------------------------------:|:-----------------------------------------------:|:----------------------:|
 | **NVLink (H100)**  |                         `{python} InterconnectSpecs.nvlink_bw_str`                        | `{python} InterconnectSpecs.nvlink_latency_str` |     Intra-node TP      |
 | **PCIe Gen5**      |                          `{python} InterconnectSpecs.pcie_bw_str`                         |  `{python} InterconnectSpecs.pcie_latency_str`  | Intra-node (no NVLink) |
-| **InfiniBand HDR** | `{python} InterconnectSpecs.ib_hdr_gbit_str` (`{python} InterconnectSpecs.ib_hdr_gb_str`) | `{python} InterconnectSpecs.ib_hdr_latency_str` |       Inter-node       |
+| **InfiniBand NDR** | `{python} InterconnectSpecs.ib_ndr_gbit_str` (`{python} InterconnectSpecs.ib_ndr_gb_str`) | `{python} InterconnectSpecs.ib_ndr_latency_str` |       Inter-node       |
 | **Ethernet 100G**  |    `{python} InterconnectSpecs.eth_gbit_str` (`{python} InterconnectSpecs.eth_gb_str`)    |   `{python} InterconnectSpecs.eth_latency_str`  | Inter-node (commodity) |
 
-: **Data-Center Interconnect Specifications**: Per-direction bandwidth, latency, and intended scope for NVLink (`{python} InterconnectSpecs.nvlink_bidir_bw_str` bidirectional aggregate on H100), PCIe Gen5, InfiniBand HDR, and 100G Ethernet, establishing the physical limits that bound achievable sharding speedups. {#tbl-inference-interconnect-specs}
+: **Data-Center Interconnect Specifications**: Per-direction bandwidth, latency, and intended scope for NVLink (`{python} InterconnectSpecs.nvlink_bidir_bw_str` bidirectional aggregate on H100), PCIe Gen5, InfiniBand NDR, and 100G Ethernet, establishing the physical limits that bound achievable sharding speedups. The InfiniBand and Ethernet latencies are end-to-end values across several switch hops, so they exceed the single-hop startup latencies modeled in @sec-network-fabrics. {#tbl-inference-interconnect-specs}
 
 For tensor parallelism the latency column, not the bandwidth column, decides placement. Decode divides a small per-layer compute time across the group while still paying two collectives per layer for every generated token, so the fixed per-collective latency in @tbl-inference-interconnect-specs sets the overhead share. A decode collective carries only the step's new tokens across the hidden width, so its bandwidth-only transfer time on NVLink is far smaller than its startup, synchronization, and launch costs, as the constructed decode budget for the reference replica in @sec-inference-scale-replica-decode-budget works through. An inter-node link with higher per-message latency would multiply that cost on every token. That decode regime is why tensor-parallel groups are normally kept inside one NVLink domain.
 
@@ -9471,7 +9471,7 @@ The second experiment targets\index{Operator fusion!case study} exposed attentio
 
 Communication remains `{python} ReplicaDecodeBudget.allreduce_ms_str`, unchanged in absolute time even as its share of the shorter step grows, and it costs far more than launch and transfer alone predict. Spread across the `{python} ReplicaDecodeBudget.allreduces_per_step_str` AllReduces of an `{python} ReplicaDecodeBudget.n_layers_str`-layer step, that interval implies about `{python} ReplicaDecodeBudget.allreduce_per_collective_us_str` per collective, against roughly `{python} ReplicaDecodeBudget.collective_estimate_us_str` of launch and transfer, or about `{python} ReplicaDecodeBudget.allreduce_estimate_ms_str` per step. The difference may reflect the protocol and synchronization cost of small collectives that @sec-performance-engineering-overlap flags for measurement, and a trace that attributed it would make communication the next experiment.
 
-The third experiment changes how much output each step yields. Assume a draft model proposes $\SpeculativeDraftLength=$ `{python} SpeculativeSpeedup.K_str` tokens in `{python} ReplicaDecodeBudget.draft_ms_str`, verification costs one round-two step, and each candidate is accepted independently with probability $\DraftTokenAcceptanceProbability=$ `{python} SpeculativeSpeedup.alpha_case_str`. @Eq-speculative-expected-tokens gives `{python} ReplicaDecodeBudget.emitted_str` tokens per round, so a `{python} ReplicaDecodeBudget.round_ms_str` round yields `{python} ReplicaDecodeBudget.speculative_ms_str` per emitted token, an amortized `{python} ReplicaDecodeBudget.speedup_str`-fold improvement in TPOT. The tokens, however, arrive in blocks. The gap between blocks is a whole round, `{python} ReplicaDecodeBudget.round_ms_str`, which exceeds the same `{python} ReplicaDecodeBudget.tpot_target_ms_str` if the endpoint also states it as a per-gap TBT target. Speculation thus meets an average-cadence contract with room to spare while missing a per-gap one on every round, which is why the TPOT and TBT targets of @sec-inference-scale-singlemachine-serving-insufficient-3f13 are stated separately. The gain also belongs to batch one; as the speculative-decoding policy in @sec-inference-scale-speculative-decoding-c438 warns, larger batches consume the spare compute that made verification cheap.
+The third experiment changes how much output each step yields. Assume a draft model proposes $\SpeculativeDraftLength=$ `{python} SpeculativeSpeedup.K_str` tokens in `{python} ReplicaDecodeBudget.draft_ms_str`, verification costs one `{python} ReplicaDecodeBudget.round2_total_ms_str` step from the second experiment, and each candidate is accepted independently with probability $\DraftTokenAcceptanceProbability=$ `{python} SpeculativeSpeedup.alpha_case_str`. @Eq-speculative-expected-tokens gives `{python} ReplicaDecodeBudget.emitted_str` tokens per round, so a `{python} ReplicaDecodeBudget.round_ms_str` round yields `{python} ReplicaDecodeBudget.speculative_ms_str` per emitted token, an amortized `{python} ReplicaDecodeBudget.speedup_str`-fold improvement in TPOT. The tokens, however, arrive in blocks. The gap between blocks is a whole round, `{python} ReplicaDecodeBudget.round_ms_str`, which exceeds the same `{python} ReplicaDecodeBudget.tpot_target_ms_str` if the endpoint also states it as a per-gap TBT target. Speculation thus meets an average-cadence contract with room to spare while missing a per-gap one on every round, which is why the TPOT and TBT targets of @sec-inference-scale-singlemachine-serving-insufficient-3f13 are stated separately. The gain also belongs to batch one; as the speculative-decoding policy in @sec-inference-scale-speculative-decoding-c438 warns, larger batches consume the spare compute that made verification cheap.
 
 The budget exposes bottleneck displacement\index{Bottleneck!displacement} without crediting a system improvement to an isolated kernel speedup. Precision changes one interval, fusion and replay change others, and speculation changes the output per round; their benefits compose only on a shared accounting boundary, with quality preserved. What the sequence produces is a set of candidate replica configurations, not a serving result. Accepting one for production means replacing the illustrative intervals with measurements, preserving the request-length distribution and offered load, and measuring SLO goodput (@sec-inference-scale-serving-tax-overhead-distribution-5ef3) at the batch the scheduler will actually admit. Memory freed by INT4 weights can permit that larger batch, but neither the freed capacity nor a faster batch-one step shows that the service meets every target at once.
 

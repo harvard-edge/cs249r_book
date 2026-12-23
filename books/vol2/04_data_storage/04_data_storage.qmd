@@ -638,7 +638,7 @@ No single storage device can hold a petabyte-scale training corpus, absorb multi
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Hardware
 from mlsysim.core.units import GiB
-from mlsysim.fmt import fmt_bandwidth, fmt_time, fmt_multiple, check, fmt_int, fmt_memory_capacity, fmt_usd
+from mlsysim.fmt import fmt_bandwidth, fmt_time, fmt_multiple, check, fmt_int, fmt_memory_capacity, fmt_qty_range, fmt_usd
 from mlsysim.core.units import nanosecond
 
 class StorageHierarchyTable:
@@ -649,7 +649,8 @@ class StorageHierarchyTable:
     hbm_latency = Hardware.Tech.Memory.HopperGlobalMemory.latency  # measured Hopper HBM load latency
     host_dram_latency = Hardware.Tech.Memory.HostDram_Latency2009.latency  # CPU main-memory reference
     host_dram_bw = Hardware.Tech.Storage.HostDram.bandwidth
-    nvme_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth
+    nvme_bw = Hardware.Tech.Storage.NvmeGen4.bandwidth  # one drive
+    nvme_node_bw = Systems.Storage.LocalNvmeGen4_7T68x4.aggregate_bandwidth  # the four-drive node stripe
     pfs_bw = Systems.Storage.PfsOneTbPerSecond.bandwidth
     hbm_cost = Infrastructure.Pricing.Storage.HbmEquivalentPerGb.rate
     dram_cost = Infrastructure.Pricing.Storage.HostDramLowPerGb.rate
@@ -674,7 +675,7 @@ class StorageHierarchyTable:
     get_low_str = fmt_int(get_low_ms)
     get_high_str = fmt_int(get_high_ms)
     hbm_capacity_gb_str = fmt_memory_capacity(hbm_capacity, unit=GiB, precision=0, commas=False)
-    nvme_bw_low_gb_str = fmt_int(nvme_bw.to(GB / second).magnitude)  # lower bound of a "7--25 GB/s" range
+    nvme_bw_range_str = fmt_qty_range(nvme_bw, nvme_node_bw, GB / second, precision=0)  # one drive to four
     pfs_bw_tb_str = fmt_int(pfs_bw.to(TB / second).magnitude)  # lower bound of a "1+ TB/s" figure
     hbm_cost_usd_str = fmt_usd(hbm_cost, per="GB", precision=0, approx=True)
     dram_cost_usd_str = fmt_usd(dram_cost, per="GB", precision=0, approx=True)
@@ -694,7 +695,7 @@ class StorageHierarchyTable:
 |:-------------------------|:----------------------------------------------------:|:--------------------------------------------------------------:|:----------------------------------------------------------:|:-------------------------------------------------------------------------------:|
 | **GPU HBM**              | `{python} StorageHierarchyTable.hbm_capacity_gb_str` |     `{python} StorageHierarchyTable.h100_bw_tb_per_s_str`      |    ~`{python} StorageHierarchyTable.hbm_latency_ns_str`    |        `{python} StorageHierarchyTable.hbm_cost_usd_str` acquisition cost       |
 | **Host DRAM**            |                     512 GB--2 TB                     |   `{python} StorageHierarchyTable.host_dram_bw_gb_per_s_str`   | ~`{python} StorageHierarchyTable.host_dram_latency_ns_str` |       `{python} StorageHierarchyTable.dram_cost_usd_str` acquisition cost       |
-| **Local NVMe SSD**       |                       4--30 TB                       |  `{python} StorageHierarchyTable.nvme_bw_low_gb_str`--25 GB/s  |   ~`{python} StorageHierarchyTable.nvme_latency_us_str`    |     `{python} StorageHierarchyTable.nvme_cost_usd_per_month_str` provisioned    |
+| **Local NVMe SSD**       |                       4--30 TB                       |       `{python} StorageHierarchyTable.nvme_bw_range_str`       |   ~`{python} StorageHierarchyTable.nvme_latency_us_str`    |     `{python} StorageHierarchyTable.nvme_cost_usd_per_month_str` provisioned    |
 | **Parallel File System** |                       100+ PB                        | `{python} StorageHierarchyTable.pfs_bw_tb_str`+ TB/s aggregate |                           ~1 ms                            | `{python} StorageHierarchyTable.pfs_cost_usd_per_month_str` provisioned/service |
 | **Object Storage**       |                   Very large pool                    |    `{python} StorageHierarchyTable.object_bw_str` aggregate    |      ~`{python} StorageHierarchyTable.get_low_str` ms      |      `{python} StorageHierarchyTable.object_cost_usd_per_month_str` service     |
 | **Archive/Cold Storage** |                   Very large pool                    |                             1 GB/s                             |                      Minutes to hours                      |     `{python} StorageHierarchyTable.archive_cost_usd_per_month_str` service     |
@@ -938,7 +939,7 @@ The rest of the chapter numbers the six tiers by distance from the accelerator, 
   \draw[fill=gray!15, draw=gray!30, rounded corners=1.5pt, line width=0.4pt] (\xbwtrack, 2.48) rectangle ++(1.3, 0.24);
   \fill[TealLine!80, rounded corners=1.2pt] (\xbwtrack+0.02, 2.50) rectangle ++(0.56, 0.20);
   % Metrics
-  \node[metric_chip] at (\xbwlabel, 2.6) {\textbf{\scriptsize\textcolor{TealDark}{7--25 GB/s}}};
+  \node[metric_chip] at (\xbwlabel, 2.6) {\textbf{\scriptsize\textcolor{TealDark}{7--28 GB/s}}};
   \node[metric_chip] at (\xcap, 2.6) {\scriptsize\textcolor{TextDark}{4--30 TB}};
   \node[metric_chip] at (\xcost, 2.6) {\scriptsize\textcolor{TextDark}{\raisebox{0.5pt}{\textasciitilde}}\$0.10\,/\,GB};
 
@@ -4927,7 +4928,7 @@ The running example, a `{python} CheckpointModelIntro.gpt3_params_b_str`-paramet
 | Adam moments (two FP32 states)                                                                                                                        |    `{python} CheckpointModelIntro.adam_moments_gb_str`     | GPU HBM (distributed)                                      |
 | Single resumable checkpoint                                                                                                                           |     `{python} CheckpointModelIntro.ckpt_total_gb_str`      | NVMe $\to$ PFS $\to$ Object Storage                        |
 | All checkpoints (`{python} StorageFuelLineContext.training_window_days_str`, `{python} StorageFuelLineContext.checkpoint_interval_attr_str` interval) |  `{python} StorageFootprintTable.ckpt_fleet_total_pb_str`  | NVMe (transient) $\to$ PFS (recent) $\to$ Object (archive) |
-| Archive (retained checkpoints + dataset)                                                                                                              |  `{python} StorageFootprintTable.archive_lineage_tb_str`   | Glacier                                                    |
+| Archive (retained checkpoints + dataset)                                                                                                              |  `{python} StorageFootprintTable.archive_lineage_tb_str`   | Object Storage                                             |
 
 : **`{python} CheckpointModelIntro.gpt3_params_b_str`-Parameter Training Storage Footprint**: Volume and primary storage tier for each data category in a `{python} StorageFuelLineContext.training_window_attr_str`, `{python} StorageFuelLineContext.run_nodes_str`-node training run. {#tbl-data-storage-175b-footprint}
 
