@@ -49,6 +49,13 @@ volumes share one slides version. The TinyML courseware archives attached to
 the same release are HarvardX files, passed through unchanged, so they carry
 no MLSysBook version.
 
+Study sheets follow the same rule, because students print them. The publish
+workflow runs `build.py --release X.Y.Z`, which puts the version and month in
+the footer of both pages and in the PDF properties, and the release stops if any
+page lacks it. Other builds say "development copy". All volumes share one study
+sheets version. The sheets are release files with no site of their own, so they
+have no `release-manifest.json` or footer pill, and no `site_only` option.
+
 Tier A projects additionally produce:
 
 5. **A `release_hash`** — Merkle-style SHA-256 over input bytes,
@@ -105,6 +112,7 @@ wrong — file an issue.
 | Labs | B | Marimo notebooks, evolve constantly |
 | Instructors | B | Instructor guide, lower citation stakes |
 | Slides | B | Lecture decks, iterate with the book, not formally cited |
+| Study Sheets | B | Chapter review sheets, iterate with the book, not formally cited |
 
 Tier A and Tier B share the workflow UX. They differ in:
 
@@ -188,6 +196,7 @@ shared/release/release-card.html                ← about-page snippet
 .github/workflows/kits-publish-live.yml
 .github/workflows/labs-publish-live.yml
 .github/workflows/instructors-publish-live.yml
+.github/workflows/studysheets-publish-live.yml   ← no manifest: release files only
 
 # Per-project Quarto/Next config: meta tag + pill include
 staffml/app/src/components/Footer.tsx    ← StaffML uses build-time bake
