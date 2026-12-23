@@ -1,8 +1,7 @@
 # StaffML Vault
 
 The authoritative home of the StaffML question corpus: the per-question YAML
-source, the taxonomy, release artifacts, schema, and the review ledger that
-got us here.
+source, the taxonomy, release artifacts, and schema.
 
 > **Corpus license**: [CC-BY-NC-4.0](questions/LICENSE) — non-commercial use
 > only with attribution. Commercial licensing requires written permission.
@@ -12,7 +11,6 @@ got us here.
 
 ```
 staffml/vault/
-├── ARCHITECTURE.md          ← v2.2 design doc (definitive)
 ├── TESTING.md               ← test plan; see vault-cli for impl
 ├── README.md                ← this file
 ├── release-policy.yaml      ← SINGLE filter predicate for "what is published"
@@ -91,7 +89,7 @@ Full CLI reference in [`../vault-cli/README.md`](../vault-cli/README.md).
 
 Every output is a function of the YAML source, versioned by `release_hash`
 (SHA-256 Merkle over content_hashes + taxonomy + chains + zones + policy +
-canon_version leaves; ARCHITECTURE.md §3.5). Paper and site agree by
+canon_version leaves). Paper and site agree by
 construction — they read from the same `vault.db`.
 
 ## How to add a question
@@ -142,7 +140,7 @@ vault ship 1.0.0 --env production --canary-percent 10
   (Pint).
 - **Weekly**: secret-leak grep.
 
-Full specification: ARCHITECTURE.md §5.
+The checks are in [`validator.py`](../vault-cli/src/vault_cli/validator.py). See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for how the vault fits with the site.
 
 ## License
 

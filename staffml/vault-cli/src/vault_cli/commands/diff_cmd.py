@@ -1,7 +1,7 @@
 """``vault diff <from> <to> [--classify]`` — compare two release artifacts (B.10).
 
-Classifies each modification as cosmetic / semantic / structural per §4 of
-ARCHITECTURE.md so maintainers can spot breaking changes before ship.
+Classifies each modification as cosmetic / semantic / structural
+so maintainers can spot breaking changes before ship.
 """
 
 from __future__ import annotations

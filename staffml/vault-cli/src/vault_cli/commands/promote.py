@@ -1,4 +1,4 @@
-"""``vault promote`` — move drafts to published (B.12 / §4.4).
+"""``vault promote`` — move drafts to published.
 
 Sets ``status: published`` and bumps ``provenance: llm-draft`` →
 ``llm-then-human-edited`` (since promoting implies human review). Records

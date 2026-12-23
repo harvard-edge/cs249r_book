@@ -3,7 +3,7 @@
  *
  * Mirror of @staffml/vault-types (codegen'd from LinkML). During Phase 3 the
  * shared package is defined at staffml/vault-types/ via pnpm
- * workspace protocol (ARCHITECTURE.md §13).
+ * workspace protocol.
  */
 
 export interface Env {

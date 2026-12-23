@@ -589,13 +589,13 @@ def register(app: typer.Typer) -> None:
         skip_snapshot: bool = typer.Option(
             False, "--skip-snapshot",
             help="Skip pre-deploy R2 snapshot. Only for dev/test — production "
-                 "requires the snapshot per §6.3.",
+                 "requires the snapshot.",
         ),
     ) -> None:
         """Deploy a release to D1 with synchronous pre-deploy R2 snapshot.
 
         This primitive + `_do_deploy()`
-        helper is now shared with `vault ship`'s d1 leg. §6.2's "default
+        helper is now shared with `vault ship`'s d1 leg. The "default
         rollback = snapshot restore — always works" depends on this
         having taken a real R2 backup; ship now uses the same code path
         so the snapshot is guaranteed.
@@ -628,7 +628,7 @@ def register(app: typer.Typer) -> None:
         env: str = typer.Option(..., "--env", help="staging | production"),
         method: str = typer.Option(
             "snapshot", "--method",
-            help="snapshot (restore R2 backup — primary path §6.2) | sql (apply d1-rollback.sql — debug)",
+            help="snapshot (restore R2 backup — primary path) | sql (apply d1-rollback.sql — debug)",
         ),
         releases_dir: Path = typer.Option(Path("staffml/vault/releases"), "--releases-dir"),
         worker_dir: Path = typer.Option(Path("staffml/vault-worker"), "--worker-dir"),
@@ -640,7 +640,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Roll back a release. Default method: R2 snapshot restore.
 
-        This is the §6.2 primary-rollback path. `--method sql`
+        This is the primary-rollback path. `--method sql`
         falls back to the inverse migration for targeted repairs.
         """
         import subprocess
@@ -722,7 +722,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Atomic three-surface release: D1 → Next.js → paper-tag.
 
-        Ordering is load-bearing per §6.1.1: D1 first (rollback-cheap via R2
+        Ordering is load-bearing: D1 first (rollback-cheap via R2
         snapshot), Next.js second (rollback-cheap via `wrangler pages rollback`),
         paper-tag LAST (remote-durable; never force-pushed; rollback = manual
         forward-fix release).
@@ -746,7 +746,7 @@ def register(app: typer.Typer) -> None:
         def d1_forward() -> dict:
             # Ship's d1 leg now goes through _do_deploy so
             # the R2 snapshot is taken as part of shipping. Previously ship
-            # bypassed the snapshot, which nulled §6.2's "default rollback
+            # bypassed the snapshot, which nulled the "default rollback
             # = snapshot restore" contract.
             console.print(f"[cyan]leg 1/3[/cyan] D1 deploy (with R2 snapshot) → {d1_env_name}")
             return _do_deploy(version, env, release_dir, worker_dir, skip_snapshot=False)

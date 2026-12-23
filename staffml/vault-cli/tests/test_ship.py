@@ -1,4 +1,4 @@
-"""Tests for vault ship commit protocol (§6.1.1)."""
+"""Tests for vault ship commit protocol."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def test_pre_paper_failure_auto_rolls_back(tmp_path: Path) -> None:
 
 def test_paper_leg_failure_needs_manual(tmp_path: Path) -> None:
     """paper-leg failure MUST NOT auto-rollback earlier legs (git tag push
-    cannot be un-pushed safely per §6.1.1)."""
+    cannot be un-pushed safely)."""
     journal = tmp_path / ".ship-journal.json"
     d1_rolled: list[str] = []
 

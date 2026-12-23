@@ -9,8 +9,6 @@ the YAML split in Phase 1). We therefore report raw per-cell counts AND
 explicitly mark exemplar eligibility as ``unknown`` pending Phase-1 provenance
 backfill. The audit shape is stable so Phase-1 re-runs slot in without
 refactoring.
-
-Referenced from ARCHITECTURE.md §14 Phase 0 milestone.
 """
 
 from __future__ import annotations

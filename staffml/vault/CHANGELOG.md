@@ -211,7 +211,7 @@ Rebased the vault's data model on the four-axis taxonomy described in the
 StaffML paper (`interviews/paper/paper.tex` §3). Classification now lives
 in the YAML body, not the filesystem path; the filesystem carries only
 `track` for navigability. This reverses the pre-v1.0 "path-as-classification"
-design decision (ARCHITECTURE.md §3.3 path hardening) which could not
+design decision which could not
 represent the paper's full 6-level × 11-zone taxonomy.
 
 ### Why

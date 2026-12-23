@@ -5,7 +5,7 @@ Produces ``vault.db`` as a build artifact. Consumed by:
 - D1 migration emitter (SQL → UPSERT deltas),
 - ``vault serve`` via Datasette for ad-hoc exploration.
 
-The SQLite file is never hashed directly (ARCHITECTURE.md §3.5 — not
+The SQLite file is never hashed directly (it is not
 byte-reproducible). ``release_hash`` is computed over YAML inputs.
 """
 

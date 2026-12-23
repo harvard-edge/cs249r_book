@@ -3,7 +3,7 @@
 /**
  * Phase-6 paper-prominence card — "Read the paper" above the fold on About.
  *
- * ARCHITECTURE.md §9 + §14 Phase 6: academic readers land on About wanting to
+ * Academic readers land on About wanting to
  * cite the work. v1 buried the paper link in the footer. This card surfaces
  * it near the hero with copy-able BibTeX tied to the release hash — so
  * citations are reproducible-by-release.
@@ -18,7 +18,7 @@ export interface PaperCitationCardProps {
   releaseHash: string;    // full hex digest; first 7 chars are shown above the fold.
   buildDate: string;      // ISO 8601 (e.g. "2026-04-22T12:34:56Z"); required because
                           // the citation year is derived from it for stable hydration.
-  doi?: string;           // optional — register via Zenodo per ARCHITECTURE.md §15 #2
+  doi?: string;           // optional — register via Zenodo
   className?: string;
 }
 

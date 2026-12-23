@@ -1,7 +1,7 @@
 """Release-policy filter predicate — SINGLE source of truth.
 
 No consumer (paper exporter, site, D1 migration emitter) may re-implement this
-logic. The import-graph CI check enforces that. See ARCHITECTURE.md §11.3.
+logic. See staffml/ARCHITECTURE.md.
 """
 
 from __future__ import annotations

@@ -63,8 +63,7 @@ export default function AboutPage() {
         {/* ─── Paper prominence (Phase 6 — above the fold) ─── */}
         {/* Academic readers land here wanting to cite the work. Card sits
             above the Numbers banner so the paper link + BibTeX are visible
-            without scrolling (ARCHITECTURE.md §9;
-            after cutover, instrument About→Paper click-rate). */}
+            without scrolling. */}
         <section className="mb-8">
           <PaperCitationCard
             paperUrl={PAPER_URL}

@@ -1,7 +1,7 @@
 """Release artifact management.
 
-Implements ARCHITECTURE.md §4.2 primitives (snapshot, migrations emit,
-export paper, tag) and §4.3 composed `publish`. Staging uses
+Implements the release primitives (snapshot, migrations emit,
+export paper, tag) and the composed `publish`. Staging uses
 ``releases/.pending-<v>/`` with atomic ``rename(2)`` as the final step.
 """
 
@@ -189,7 +189,7 @@ def _diff_table(
     new_cols, new = _dump_table(new_db, table, pk_cols)
     # Use the new schema's columns for INSERTs; rollback uses the prev schema's
     # columns for anything only the prev had. If columns diverge, the release
-    # is schema-changing and must ship hand-authored up/down SQL (see §6.2).
+    # is schema-changing and must ship hand-authored up/down SQL.
     write_cols = new_cols or prev_cols
     if not write_cols:
         return {"added": 0, "removed": 0, "modified": 0}

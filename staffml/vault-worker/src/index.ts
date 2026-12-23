@@ -1,7 +1,7 @@
 /**
  * StaffML Vault Worker — edge API over D1.
  *
- * Implements ARCHITECTURE.md §10 with v2.1 + v2.2 refinements:
+ * Behavior:
  * - X-Vault-Release is INFORMATIONAL (not hard-reject) — soft SLI signal.
  * - schema_fingerprint verified against sqlite_master at cold start; on
  *   mismatch, serves cached-only (Cache API) with X-Vault-Degraded (no 5xx).
@@ -92,7 +92,7 @@ function maybeInvalidateSchemaCache(releaseId: string | undefined): void {
 
 // Module-level manifest memo (60s TTL). Before this,
 // getManifest hit D1 on every request — including cache-hit requests —
-// which silently blew the §10.4 "~5 D1 reads/session" cost target.
+// which silently blew the "~5 D1 reads/session" cost target.
 let manifestMemo: { manifest: Manifest; at: number } | null = null;
 const MANIFEST_TTL_MS = 60_000;
 
@@ -185,7 +185,7 @@ function decodeCursor(s: string | null): Cursor | null {
 
 /**
  * Build a stable Cache API key keyed by release_id so a deploy atomically
- * invalidates all cached entries (ARCHITECTURE.md §6.1.1 correctness boundary).
+ * invalidates all cached entries.
  *
  * The release_id is injected into the cache URL as a path prefix so the CF
  * edge cache treats different releases as disjoint namespaces.

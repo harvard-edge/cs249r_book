@@ -2,7 +2,7 @@
 
 Authoring, building, and releasing the StaffML question vault.
 
-See ARCHITECTURE.md (staffml/vault/ARCHITECTURE.md) for design intent.
+See staffml/ARCHITECTURE.md for how the parts fit together.
 """
 
 from vault_cli._version import __version__

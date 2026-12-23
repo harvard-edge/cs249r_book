@@ -21,8 +21,6 @@ Reads: ``staffml/vault/releases/<version>/vault.db`` (preferred), or
 Writes: ``macros.tex`` + ``corpus_stats_export.json`` (DB snapshot sidecar) alongside
 this script's parent. The canonical ``corpus_stats.json`` for matplotlib figures
 comes from ``analyze_corpus.py`` (reads generated staffml/vault ``corpus.json``); the exporter does not overwrite it.
-
-ARCHITECTURE.md §4.2 (vault export-paper).
 """
 
 from __future__ import annotations

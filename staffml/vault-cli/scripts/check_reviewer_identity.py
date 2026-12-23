@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """CI check: `vault promote --reviewed-by` cannot be spoofed.
 
-ARCHITECTURE.md §13 requires the reviewer identity in
-a promotion PR to match the committer email; without this check, any
+The reviewer identity in a promotion PR must
+match the committer email; without this check, any
 contributor can promote drafts claiming to be someone else.
 
 Runs in CI on every PR touching vault/questions/. For each question newly

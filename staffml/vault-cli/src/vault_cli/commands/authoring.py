@@ -202,12 +202,12 @@ def register(app: typer.Typer) -> None:
         Appends to ``id-registry.yaml`` (append-only) and auto-populates
         ``authors`` from ``git config user.email``.
         Runs ``git pull --rebase`` on the registry first to reduce collision
-        rate, per §3.3 concurrency contract.
+        rate.
         """
         # v1.0: classification lives in YAML, filesystem uses track only.
         # v2 ID scheme: <track>-<yyyymm>-<4hex> (see docs/ID_SCHEMES.md).
 
-        # §3.3: git pull --rebase on the registry before allocation.
+        # git pull --rebase on the registry before allocation.
         if not skip_rebase:
             import contextlib
             with contextlib.suppress(FileNotFoundError):
@@ -400,7 +400,7 @@ def register(app: typer.Typer) -> None:
         """Reclassify a question by moving its file. Uses git mv for history.
 
         Refuses on dirty tree, on chain-breakage, and on target
-        cells excluded by the applicability matrix — matching the §4.1 contract.
+        cells excluded by the applicability matrix.
         """
         parts = to.split("/")
         if len(parts) != 3:
@@ -527,7 +527,7 @@ def register(app: typer.Typer) -> None:
         """Promote a question to the curated exemplar pool.
 
         Refuses unless provenance is ``human`` or
-        ``llm-then-human-edited`` with a verified ``human_reviewed`` record — per §12.2. For external PRs, CI gates on a
+        ``llm-then-human-edited`` with a verified ``human_reviewed`` record. For external PRs, CI gates on a
         maintainer-approval label ``exemplar-approved``.
         """
         loaded, _ = load_all(vault_dir)

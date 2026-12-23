@@ -1,5 +1,5 @@
 /**
- * Token-bucket rate limiter backed by Workers KV (ARCHITECTURE.md §10.3).
+ * Token-bucket rate limiter backed by Workers KV.
  *
  * One bucket per (IP, endpoint-class) keyed in RATE_LIMIT_KV. Endpoint classes:
  *   - 'default' : 60 req/min per IP on GET endpoints (overridable via env).

@@ -77,7 +77,7 @@ export default function DashboardPage() {
 
         {/* Phase-5 chain CTR. Hidden until at least one badge has been
             shown (otherwise it would render 0/0 on first load). The 15%
-            target is from ARCHITECTURE.md §8 — clearing it is the gate
+            target is the gate
             to building out additional chain UX (sidebar filter, /chains
             browse, dashboard chain-completion tracking). */}
         {summary.chainBadgesShown > 0 && (
@@ -95,7 +95,7 @@ export default function DashboardPage() {
                       ? "bg-accentGreen/10 text-accentGreen"
                       : "bg-textTertiary/10 text-textTertiary",
                   )}
-                  title="Phase-5 promotion gate (ARCHITECTURE.md §8): 15%"
+                  title="Target for adding more chain features: 15%"
                 >
                   Gate: 15%
                 </span>

@@ -1,6 +1,6 @@
 """Invariant checker.
 
-Implements the tiered checks in ARCHITECTURE.md §5. Fast-tier checks run in
+Implements the tiered vault checks. Fast-tier checks run in
 the pre-commit hook; structural-tier checks run in CI; slow-tier checks run
 nightly.
 
@@ -393,7 +393,7 @@ def _check_format_markers(loaded: list[LoadedQuestion]) -> list[InvariantFailure
 
 
 def _check_taxonomy_dag(vault_dir: Path) -> list[InvariantFailure]:
-    """Invariant #14: topic prerequisite edges form a DAG (B.8 / §5).
+    """Invariant #14: topic prerequisite edges form a DAG.
 
     Edges are declared per topic in schema/taxonomy_data.yaml as
     ``edges: [{target, edge_type: prerequisite}]``; other edge types
@@ -456,7 +456,7 @@ def _check_taxonomy_dag(vault_dir: Path) -> list[InvariantFailure]:
 def _check_applicability(
     loaded: list[LoadedQuestion], vault_dir: Path
 ) -> list[InvariantFailure]:
-    """Invariant #15: no questions in (track, topic) cells marked excluded (B.8 / §5)."""
+    """Invariant #15: no questions in (track, topic) cells marked excluded."""
     matrix_path = vault_dir / "data" / "applicable_cells.json"
     if not matrix_path.exists():
         return []
@@ -494,7 +494,7 @@ def _check_applicability(
 
 def slow_tier(loaded: list[LoadedQuestion], vault_dir: Path) -> list[InvariantFailure]:
     """Nightly tier — #21 scenario near-duplicate detection via MinHash/LSH blocking,
-    then Jaro-Winkler within candidate pairs (B.9 / §5 invariant 21-22).
+    then Jaro-Winkler within candidate pairs (invariants 21-22).
     """
     return _scenario_dedup_lsh(loaded, vault_dir)
 

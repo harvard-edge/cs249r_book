@@ -4,7 +4,7 @@ Cloudflare Worker serving the StaffML vault API over D1.
 
 The deployed service is `staffml-vault` (`staffml-vault-staging` for staging). The private npm package is `staffml-vault-worker`. See the [Cloudflare service inventory](../CLOUDFLARE.md) for resource identities and environment isolation notes.
 
-Implements ARCHITECTURE.md §10 with v2.1 refinements.
+See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for how it fits with the site and vault.
 
 ## Deploy (user action — requires Cloudflare account + authenticated wrangler)
 

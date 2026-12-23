@@ -18,9 +18,9 @@ let currentRelease = null;          // learned from /manifest
 let cacheName = `${CACHE_PREFIX}${VERSION}-unknown`;
 
 // Manifest-polling throttle: don't fetch /manifest on every
-// intercepted request — that doubles worker load and nullifies the §10.4
-// cost model. Cap at once per 5 minutes; release-change latency is well
-// under the §6.1.1 10-minute grace window.
+// intercepted request — that doubles worker load.
+// Cap at once per 5 minutes; release-change latency is well
+// under the 10-minute grace window.
 const MANIFEST_POLL_MS = 5 * 60 * 1000;
 let lastManifestCheckMs = 0;
 // If the manifest hasn't succeeded in > 24h, don't blindly
@@ -102,7 +102,7 @@ self.addEventListener("activate", (event) => {
 
 async function updateReleaseFromManifest(api) {
   // TTL-throttle to once per 5 minutes. Previous per-request
-  // polling doubled worker load and nullified the §10.4 cost model.
+  // polling doubled worker load.
   const now = Date.now();
   if (now - lastManifestCheckMs < MANIFEST_POLL_MS) return;
   lastManifestCheckMs = now;
