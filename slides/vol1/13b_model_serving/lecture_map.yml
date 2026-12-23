@@ -4,7 +4,8 @@ title: "Model Serving, Part 2"
 subtitle: "Serving a stream of tokens"
 layer: serving
 minutes: 75
-notes_minutes: 72
+notes_minutes: 71.5
+core_minutes: 51.5
 target_ideas: 30
 thesis: "A language-model server meets two deadlines from one memory. Decode bandwidth sets the floor of every token, the KV cache sets how many conversations share each weight read, and the scheduler decides who waits, so a tighter deadline, a longer context, or an idle slot each shows up as fewer tokens per accelerator and more joules and dollars per token."
 
@@ -23,33 +24,33 @@ recall: "Part 1 (Lecture 13), from memory: which three quantities size a serving
 driving_question: "A chat answer is hundreds of tokens produced one at a time. How does one accelerator serve many conversations at once without breaking either deadline, and what does each token cost?"
 
 goals:
-  - "Say which phase sets TTFT and which sets TPOT, and compute the decode floor and its speculative-decoding gain."
-  - "Work a continuous-batching schedule step by step, and find the largest decode batch a TPOT target allows."
-  - "Budget an accelerator's KV memory, and show how paging and sharing raise the number of conversations it holds."
-  - "Decide when to split prefill and decode across accelerators, and price a token in joules and dollars."
+  - "Explain what sets the wait for the first token and the wait for each later one."
+  - "Find how many conversations can share a decode step before a deadline is missed."
+  - "Work out how many conversations fit in memory, and how paging fits more."
+  - "Decide when prefill and decode need separate GPUs, and what a token costs."
 
 running_example: "Three models carry the lecture, each where its numbers come from. GPT-2 XL on one H100 (the chapter's bandwidth-bound lighthouse): 3 GB FP16 weights, 0.9 ms decode floor, 314.6 MB of KV cache for a full 1,024-token context, 1,010 tokens/s at batch 1 and 8,200 at batch 32 (§13.10.2). Llama 3 8B on one H100 (the chapter's case study, §13.10.7, §13.11.3): 131,072 bytes of FP16 cache per token, 16.1 GB FP16 or 4 GB INT4 weights, 1,000-token prompts and 256-token answers, 41.3 ms model-side TTFT, 1.2 ms decode floor and 1.25 ms modeled TPOT (with 16-bit KV streaming and CUDA Graph capture), $4/hour. Llama 2 70B on 8x H100 carries the hook and synthesis with measured MLPerf data. Measured anchors from the serving literature: Splitwise (Patel et al. 2024, DGX-A100 and DGX-H100), Orca (Yu et al. 2022), Sarathi-Serve (Agrawal et al. 2024), vLLM (Kwon et al. 2023), DistServe (Zhong et al. 2024), Elsworth et al. 2025."
 
 segments:
-  - name: Two Deadlines
+  - name: "Deadlines"
     divider_question: "What sets the time to the first token, and the time to each next one?"
     read: "§13.10.1, §13.10.2, §13.10.5 (Speculative decoding)"
     concept_questions: [1, 2, 3, 4]
     land: "Prefill is arithmetic over the whole prompt and sets TTFT; decode is one weight read per step and sets TPOT; at batch one that read uses a sliver of the TPOT target, and the rest of the target is room to share the read."
-    minutes: 9.5
-  - name: Sharing the Step
+    minutes: 8.5
+  - name: "Sharing"
     divider_question: "How many conversations can share one decode step, and who waits?"
     read: "§13.10.2 (batching changes which bytes dominate), §13.10.4 (Continuous batching)"
     concept_questions: [5, 6, 7, 8]
     land: "A decode step costs one weight read plus every sequence's cache read, so a TPOT target caps the batch; iteration-level scheduling keeps that batch full, and chunked prefill keeps a long prompt from stalling it."
-    minutes: 16
-  - name: The Cache Budget
+    minutes: 18.5
+  - name: "Cache"
     divider_question: "How many conversations fit in memory, and how much of it does allocation waste?"
     read: "§13.10.6 (PagedAttention), §13.10.7, §13.10.8"
     concept_questions: [9, 10, 11, 12]
     land: "Memory left after the weights, divided by each conversation's cache, sets concurrency; reserving for the longest possible answer wastes most of it, and paging and sharing give it back."
-    minutes: 16
-  - name: Splitting the Phases
+    minutes: 16.5
+  - name: "Splitting"
     divider_question: "Should prefill and decode run on the same accelerator?"
     read: "Outside the chapter: Zhong et al. 2024 (DistServe), Patel et al. 2024 (Splitwise); §13.10.1 for the two phases"
     concept_questions: [13]
@@ -60,7 +61,7 @@ segments:
     read: "§13.10.8 (Napkin Math 13.5), §13.11.3"
     concept_questions: [14, 15]
     land: "Power is paid per step whether one sequence or a full batch rides it, so joules and dollars per token are set by how full each decode step runs."
-    minutes: 5
+    minutes: 9
 
 concept_questions:
   - id: 1
