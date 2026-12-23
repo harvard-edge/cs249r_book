@@ -289,9 +289,9 @@ def demonstrate_crisis():
 
     # Different weight configurations to try
     configurations = [
-        (1.0, 1.0, -0.5, "Diagonal line (positive slope)"),
+        (1.0, 1.0, -0.5, "Diagonal line (negative slope)"),
         (1.0, 1.0, -1.5, "Diagonal line (shifted)"),
-        (-1.0, 1.0, 0.0, "Diagonal line (negative slope)"),
+        (-1.0, 1.0, 0.0, "Diagonal line (positive slope)"),
         (1.0, -1.0, 0.0, "Diagonal line (other direction)"),
         (2.0, 2.0, -1.0, "Steep diagonal"),
         (0.0, 1.0, -0.5, "Horizontal split"),

@@ -58,8 +58,7 @@ This milestone has **two parts** that progressively showcase your TinyTorch modu
 
 **Why This Comparison Matters:**
 - Same dataset, different architecture
-- Direct proof that spatial operations help
-- ~10% accuracy gain from exploiting locality
+- Similar accuracy with 3× fewer parameters, from sharing weights across positions
 
 ### Part 2: CIFAR-10 (optional scale-up, requires download)
 
@@ -69,7 +68,7 @@ This milestone has **two parts** that progressively showcase your TinyTorch modu
 
 - **Dataset:** CIFAR-10 (60K images, 32x32 RGB, 10 classes)
 - **Architecture:** Deeper CNN with BatchNorm + data augmentation
-- **Expected:** 70%+ accuracy
+- **Expected:** 37% in one recorded `--quick-test` run (chance is 10%)
 - **Key Learning:** "YOUR DataLoader + CNN scale to realistic vision!"
 
 **What Part 2 Showcases:**
@@ -96,7 +95,7 @@ This milestone has **two parts** that progressively showcase your TinyTorch modu
 </thead>
 <tbody>
 <tr><td><b>01 (TinyDigits)</b></td><td>1K train</td><td>8×8 gray</td><td>Simple CNN</td><td>86-87% (50 epochs)</td><td>~2 min</td><td>3× fewer parameters, not higher accuracy</td></tr>
-<tr><td><b>02 (CIFAR-10)</b></td><td>50K train</td><td>32×32 RGB</td><td>Deeper CNN</td><td>65-75%</td><td>30-60 min</td><td>MLPs struggle here</td></tr>
+<tr><td><b>02 (CIFAR-10)</b></td><td>50K train</td><td>32×32 RGB</td><td>Deeper CNN</td><td>37% (one <code>--quick-test</code> run, 1K training images)</td><td>about 1.5 hours</td><td>MLPs struggle here</td></tr>
 </tbody>
 </table>
 

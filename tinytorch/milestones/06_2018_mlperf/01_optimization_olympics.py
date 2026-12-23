@@ -4,8 +4,8 @@ The MLPerf Era (2018-Present): The Hardware Optimization Olympics
 =============================================================================
 
 📚 HISTORICAL CONTEXT:
-In 2018, a consortium of 30+ leading AI companies and academic institutions (including
-Google, Harvard, Stanford, and Intel) founded MLPerf (now MLCommons). Their core
+MLPerf (now MLCommons) launched in 2018, and by the end of that year it had the support of
+more than 30 companies and several universities (including Google, Harvard, Stanford, and Intel). Their core
 insight was transformative: accuracy alone is meaningless without measuring efficiency,
 latency, and hardware throughput under strict statistical measurement discipline.
 
@@ -23,7 +23,7 @@ Using YOUR Tiny🔥Torch systems implementations, you will optimize trained neur
 networks and evaluate them against rigorous MLPerf-inspired benchmarks. You will
 measure real wall-clock latency, parameter memory reduction, and Pareto trade-offs!
 
-✅ REQUIRED MODULES (Run after Module 20):
+✅ REQUIRED MODULES (Run after Module 19):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Module 01 (Tensor)        : YOUR strided tensor data structure
   Module 03 (Layers)        : YOUR Linear projection layers
@@ -397,7 +397,7 @@ def step_2_quantize(model, param_bytes, baseline_acc, X_test, y_test, Quantizer,
         FP32 (32-bit) → INT8 (8-bit) = 4× smaller
 
         Before:  [0.123, -0.456, 0.789]  (4 bytes each)
-        After:   [31, -117, 127]         (1 byte each + scale)
+        After:   [-10, -128, 127]        (1 byte each + scale and zero point)
 
     Trade-off: Memory savings vs potential accuracy loss.
     The measured accuracy change depends on the model and dataset.
@@ -1468,7 +1468,7 @@ def run_olympics():
         console.print(Panel(
             f"[red]Import Error: {e}[/red]\n\n"
             f"[yellow]This milestone requires optimization modules.[/yellow]\n"
-            f"[dim]Make sure you've completed and exported modules 01-03, 14-19[/dim]",
+            f"[dim]Make sure you've completed and exported modules 01-04, 06, 07, 09, 11-19[/dim]",
             title="Missing Modules",
             border_style="red"
         ))

@@ -10,10 +10,10 @@ could learn useful internal representations - ending the AI Winter that began
 after the 1969 XOR crisis.
 
 🎯 MILESTONE 3: MULTI-LAYER PERCEPTRON ON TINYDIGITS
-The 1986 backpropagation paper proved multi-layer networks could solve
-real-world problems. Let's recreate that breakthrough using YOUR Tiny🔥Torch!
+You will train a hidden layer to turn pixel values into features that tell
+handwritten digits apart. Backpropagation adjusts the weights of both layers.
 
-✅ REQUIRED MODULES (Run after Module 08):
+✅ REQUIRED MODULES (Run after Module 07):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Module 01 (Tensor)        : YOUR data structure with autodiff
   Module 02 (Activations)   : YOUR ReLU activation
@@ -22,7 +22,6 @@ real-world problems. Let's recreate that breakthrough using YOUR Tiny🔥Torch!
   Module 05 (DataLoader)    : YOUR data batching system
   Module 06 (Autograd)      : YOUR automatic differentiation
   Module 07 (Optimizers)    : YOUR SGD optimizer
-  Module 08 (Training)      : YOUR training loops
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 🏗️ ARCHITECTURE (The Classic MLP):
@@ -36,17 +35,17 @@ real-world problems. Let's recreate that breakthrough using YOUR Tiny🔥Torch!
 
     Sample 8×8 Digit Images:              What the Hidden Layer Learns:
 
-    ┌────────┐  ┌────────┐               • Edge detectors (horizontal, vertical)
-    │░░██░░░░│  │░░░██░░░│               • Curve patterns (loops in 0, 6, 8, 9)
-    │░██░░░░░│  │░░░██░░░│               • Stroke endings (1, 7 vs 8, 0)
-    │░██░░░░░│  │░░░██░░░│               • Intersection points (4, 8)
+    ┌────────┐  ┌────────┐               • 32 weighted sums of the pixels
+    │░░██░░░░│  │░░░██░░░│               • Tuned by backprop, not by hand
+    │░██░░░░░│  │░░░██░░░│               • Useful for telling digits apart
+    │░██░░░░░│  │░░░██░░░│
     │░██░░░░░│  │░░░██░░░│
     │░██░░░░░│  │░░░██░░░│               32 hidden units = 32 feature detectors
     │░░██████│  │░░░██░░░│               that YOUR network learns automatically!
     └────────┘  └────────┘
        "1"         "7"
 
-🔍 MLP LIMITATION (Why CNNs will be better):
+🔍 MLP LIMITATION (What CNNs change):
     MLP treats each pixel INDEPENDENTLY - no spatial awareness!
 
     ┌────────────────────────────────────────────────────────────────────┐
@@ -55,7 +54,7 @@ real-world problems. Let's recreate that breakthrough using YOUR Tiny🔥Torch!
     │ MLP doesn't know that p₁ and p₂ are NEIGHBORS!                     │
     │ Shifting an image 1 pixel changes ALL feature values!              │
     │                                                                    │
-    │ This is why Milestone 04 (CNNs) will show ~10% improvement:        │
+    │ Milestone 04 (CNNs) matches this accuracy with 3× fewer parameters:│
     │ CNNs exploit SPATIAL STRUCTURE that MLPs ignore.                   │
     └────────────────────────────────────────────────────────────────────┘
 
@@ -66,10 +65,10 @@ real-world problems. Let's recreate that breakthrough using YOUR Tiny🔥Torch!
   - Ships with TinyTorch (~310 KB, no download!)
 
 📊 EXPECTED RESULTS:
-- Training time: ~1-2 minutes
+- Training time: seconds
 - Accuracy: 75-85% (decent for 8×8 images without spatial features!)
-- Parameters: 2,378 (64×32 + 32 + 32×10 + 10)
-- 📌 BASELINE: CNN (Milestone 04) will show improvement by using spatial structure!
+- Parameters: 2,410 (64×32 + 32 + 32×10 + 10)
+- 📌 BASELINE: CNN (Milestone 04) reaches similar accuracy with 3× fewer parameters
 """
 
 import sys
@@ -116,7 +115,7 @@ MIN_TEST_ACCURACY = 75.0
 # │ Module 02: ReLU     │ Non-linearity after hidden     │ Enables learning non-linear │
 # │                     │ layer (64→32)                  │ digit patterns              │
 # │                     │                                │                             │
-# │ Module 03: Linear   │ Two layers: feature extraction │ 2,378 parameters total      │
+# │ Module 03: Linear   │ Two layers: feature extraction │ 2,410 parameters total      │
 # │                     │ (64→32)+classification (32→10 )│ learned by YOUR autograd    │
 # │                     │                                │                             │
 # │ Module 04: Loss     │ CrossEntropyLoss for           │ Multi-class loss guides     │
@@ -126,7 +125,7 @@ MIN_TEST_ACCURACY = 75.0
 # │                     │ (no need to load all at once)  │ over dataset                │
 # │                     │                                │                             │
 # │ Module 06: Autograd │ .backward() computes gradients │ Chain rule through 2 layers │
-# │                     │ for 2,378 parameters           │ automatically               │
+# │                     │ for 2,410 parameters           │ automatically               │
 # │                     │                                │                             │
 # │ Module 07: SGD      │ Updates all weights each step  │ Stochastic gradient descent │
 # │                     │                                │ with learning rate          │
@@ -140,9 +139,9 @@ MIN_TEST_ACCURACY = 75.0
 # │ XOR (Milestone 02)   │ This Milestone          │ Why It Matters             │
 # ├──────────────────────┼─────────────────────────┼────────────────────────────┤
 # │ 2 inputs             │ 64 inputs (8×8 image)   │ Images are high-dim!       │
-# │ 4 data points        │ 150+ data points        │ Need more data to learn    │
+# │ 4 data points        │ 1,000 data points       │ Need more data to learn    │
 # │ Binary classification│ 10-way classification   │ Multi-class is harder      │
-# │ 13 parameters        │ 2,378 parameters        │ More capacity = more power │
+# │ 17 parameters        │ 2,410 parameters        │ More capacity = more power │
 # │ No batching          │ DataLoader batching     │ Memory efficiency matters  │
 # │ BinaryCrossEntropy   │ CrossEntropyLoss        │ Different loss for multi   │
 # └──────────────────────┴─────────────────────────┴────────────────────────────┘
@@ -699,7 +698,7 @@ def train_mlp():
 
         "[bold]💡 What YOU Just Accomplished:[/bold]\n"
         "  ✓ Built multi-layer network with YOUR components\n"
-        "  ✓ Trained on TinyDigits (synthetic handwritten digits)\n"
+        "  ✓ Trained on TinyDigits (handwritten digits)\n"
         "  ✓ Used YOUR DataLoader for efficient batching\n"
         + generalization +
         "  ✓ Backprop through hidden layers works on image data!\n"

@@ -27,9 +27,9 @@ The TinyVerse suite comprises four distinct modalities and task domains:
 | Dataset | Modality | Tasks & Milestones | Samples / Size | Storage Footprint |
 |:---|:---|:---|---:|---:|
 | **TinyDigits** | Vision (8x8 grayscale images) | MLP revival (M03), LeNet CNN (M04), MLPerf INT8 quantization (M06) | 1,000 train + 200 test | ~310 KB (`.pkl`) |
-| **TinyPy** | Source Code (Python AST) | TinyGPT code completion, syntax verification (M05 Part 3) | 102 verified snippets, 1,738 lines | ~73 KB (`.txt`) |
+| **TinyPy** | Source Code (Python AST) | TinyGPT code completion, syntax verification (M05 Part 3) | 156 verified snippets, 2,672 lines | ~73 KB (`.txt`) |
 | **TinyShakespeare** | Literature & Drama | TinyGPT autoregressive character modeling (M05 Part 1) | Curated excerpt (~3,800 tokens) | ~21 KB (`.txt`) |
-| **TinyTalks** | Conversational Q&A | Generative Q&A, Overfitting Detective, Memorization diagnostics (M05 Part 4) | 431 total Q&A pairs (81 TinyTorch, 350 general) | ~53 KB (`.txt`) |
+| **TinyTalks** | Conversational Q&A | Generative Q&A, Overfitting Detective, Memorization diagnostics (M05 Part 4) | 382 total Q&A pairs (81 TinyTorch, 301 general) | ~32 KB (`.txt`) |
 
 ### Are relationships between data instances explicit?
 - **TinyDigits**: Clean stratified split across ten digit classes (0 to 9), with fixed random seed 42 to ensure identical train and test splits across runs.
@@ -89,8 +89,8 @@ Bundled directly within the `tinytorch/datasets/` directory of the official Tiny
 - **TinyDigits**: Open educational release (scikit-learn / BSD-compatible).
 - **TinyPy**: MIT License (included in `datasets/tinypy/LICENSE`).
 - **TinyShakespeare**: Public Domain (included in `datasets/tinyshakespeare/LICENSE`).
-- **TinyTalks**: MIT License (included in `datasets/tinytalks/LICENSE`).
-- **Dataset Suite**: MIT License.
+- **TinyTalks**: CC BY 4.0 (included in `datasets/tinytalks/LICENSE`).
+- **Dataset Suite**: each dataset keeps its own license.
 
 ### Who maintains the dataset?
 Maintained by the TinyTorch maintainers and the Edge Computing Lab. Issues, suggestions, and snippet contributions can be submitted via GitHub issues and pull requests.

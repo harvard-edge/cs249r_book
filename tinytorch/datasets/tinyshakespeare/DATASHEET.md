@@ -15,7 +15,7 @@ Originally extracted from Project Gutenberg by Andrej Karpathy (2015). Bundled a
 ## Composition
 
 ### What do the instances that comprise the dataset represent?
-The dataset consists of continuous English dramatic dialogue and poetry from William Shakespeare plays (including *Coriolanus*, *Julius Caesar*, and sonnets).
+The dataset consists of continuous English dramatic dialogue and poetry from William Shakespeare's plays (the bundled sample is from *Coriolanus*).
 
 ### How many instances are there in total?
 * **Bundled Sample (`tinyshakespeare_sample.txt`):** 21,096 characters (801 lines).

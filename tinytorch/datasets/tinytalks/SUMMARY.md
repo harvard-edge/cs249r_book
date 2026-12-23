@@ -159,18 +159,16 @@ Following "Datasheets for Datasets" (Gebru et al., 2018):
 - Parse Q&A pairs
 - Character tokenization
 - Prepare for transformer
-- TinyTorch integration (pseudocode)
 
 ---
 
 ## 🎯 Key Features
 
 ### For Students
-✅ **Fast Training**: See results in 3-5 minutes
 ✅ **Verifiable**: Can check if answers are correct
 ✅ **Progressive**: Difficulty increases gradually
 ✅ **Engaging**: Conversational Q&A format
-✅ **Achievable**: Students will succeed (~80% accuracy)
+✅ **Achievable**: Students will succeed
 
 ### For Educators
 ✅ **Well-Documented**: Comprehensive README + DATASHEET
@@ -189,11 +187,6 @@ Following "Datasheets for Datasets" (Gebru et al., 2018):
 ---
 
 ## 🚀 Next Steps
-
-### Immediate Use
-1. **Training Script**: Create `milestones/05_2017_transformer/tinybot_demo.py`
-2. **Test Training**: Verify 3-5 minute training works
-3. **Validate Learning**: Confirm ~80% accuracy on Level 1-2
 
 ### Future Enhancements (Roadmap)
 

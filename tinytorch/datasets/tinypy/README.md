@@ -3,9 +3,9 @@
 **A curated, syntactically verified Python corpus designed for learning code completion and autoregressive language modeling.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Size: ~67KB](https://img.shields.io/badge/Size-~67KB-green.svg)]()
+[![Size: ~73KB](https://img.shields.io/badge/Size-~73KB-green.svg)]()
 [![Syntax: 100% Valid AST](https://img.shields.io/badge/Syntax-100%25%20AST%20Valid-brightgreen.svg)]()
-[![Snippets: 102](https://img.shields.io/badge/Snippets-102-orange.svg)]()
+[![Snippets: 156](https://img.shields.io/badge/Snippets-156-orange.svg)]()
 
 ## Overview
 
@@ -13,7 +13,7 @@
 
 While traditional language modeling curricula often rely on literary texts such as Shakespeare, code completion has emerged as the defining practical generative AI workload in modern software engineering. TinyPy provides students with a lightweight, clean, and self-contained corpus of idiomatic Python that trains in minutes on standard consumer hardware.
 
-Every single function and class in TinyPy is verified with Python's abstract syntax tree parser (`ast.parse`). Every snippet includes explicit type annotations, complete docstrings, clean four-space indentation, and clean return statements.
+Every single function and class in TinyPy is verified with Python's abstract syntax tree parser (`ast.parse`). Most snippets include type annotations and docstrings.
 
 ## Why Code Completion as an Educational Workload?
 
@@ -36,23 +36,23 @@ Code completion offers unique pedagogical advantages over unstructured natural l
   <tbody>
     <tr>
       <td><b>Total Snippets</b></td>
-      <td>102 curated code snippets</td>
+      <td>156 code snippets, 111 of them distinct</td>
     </tr>
     <tr>
       <td><b>Total Classes</b></td>
-      <td>12 complete object-oriented classes</td>
+      <td>24 classes</td>
     </tr>
     <tr>
       <td><b>Total Functions (including methods)</b></td>
-      <td>148 functions with full type signatures</td>
+      <td>214 functions</td>
     </tr>
     <tr>
       <td><b>Total Lines of Code</b></td>
-      <td>2,379 lines</td>
+      <td>2,672 lines</td>
     </tr>
     <tr>
       <td><b>File Size</b></td>
-      <td>67,460 bytes (~67.5 KB)</td>
+      <td>73,129 bytes (~73 KB)</td>
     </tr>
     <tr>
       <td><b>Character Vocabulary</b></td>
@@ -60,11 +60,11 @@ Code completion offers unique pedagogical advantages over unstructured natural l
     </tr>
     <tr>
       <td><b>Whitespace Tokens</b></td>
-      <td>8,069 tokens</td>
+      <td>8,811 tokens</td>
     </tr>
     <tr>
       <td><b>Unique Words / Identifiers</b></td>
-      <td>2,113 unique vocabulary items</td>
+      <td>2,144 unique vocabulary items</td>
     </tr>
     <tr>
       <td><b>Abstract Syntax Tree (AST) Variety</b></td>
@@ -181,7 +181,7 @@ python create_tinypy.py --output tinypy_sample.txt
 
 - **Zero External Dependencies:** Only standard library Python modules (`math`, `typing`, `ast`, `argparse`, `pathlib`) are used.
 - **Pedagogical Clarity:** Every algorithm follows standard textbook implementations with intuitive variable naming.
-- **Fast Training Loop:** At ~67 KB, a 4-layer transformer can complete several epochs in under two minutes on a standard CPU.
+- **Fast Training Loop:** At ~73 KB, a 4-layer transformer can complete several epochs in under two minutes on a standard CPU.
 - **Reproducible:** Generation is completely deterministic and versioned alongside TinyTorch.
 
 ## License

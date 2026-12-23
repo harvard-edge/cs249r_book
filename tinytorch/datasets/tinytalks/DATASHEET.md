@@ -28,12 +28,12 @@ Each instance represents a question-answer pair in natural language. Questions a
 
 ### 5. How many instances are there in total?
 
-**350 question-answer pairs** distributed across 5 difficulty levels:
-- Level 1 (Greetings & Identity): 50 pairs
-- Level 2 (Simple Facts): 100 pairs
-- Level 3 (Basic Math): 50 pairs
-- Level 4 (Common Sense Reasoning): 100 pairs
-- Level 5 (Multi-turn Context): 50 pairs
+**301 question-answer pairs** distributed across 5 difficulty levels:
+- Level 1 (Greetings & Identity): 47 pairs
+- Level 2 (Simple Facts): 82 pairs
+- Level 3 (Basic Math): 45 pairs
+- Level 4 (Common Sense Reasoning): 87 pairs
+- Level 5 (Multi-turn Context): 40 pairs
 
 ### 6. Does the dataset contain all possible instances or is it a sample?
 
@@ -73,9 +73,9 @@ Partially. Level 5 (Multi-turn Context) contains sequential Q&A pairs where the 
 ### 11. Are there recommended data splits?
 
 Yes, we provide:
-- **Training set**: 245 pairs (70%)
-- **Validation set**: 53 pairs (15%)
-- **Test set**: 52 pairs (15%)
+- **Training set**: 210 pairs (70%)
+- **Validation set**: 45 pairs (15%)
+- **Test set**: 46 pairs (15%)
 
 The splits maintain proportional representation of all 5 difficulty levels and are deterministic (same split every time).
 
@@ -176,14 +176,13 @@ Yes, the primary use case:
 - **Task**: Autoregressive language modeling (transformer training)
 - **Model**: TinyGPT (small GPT-style transformer)
 - **Milestone**: TinyTorch Module 13 - Transformers
-- **Performance**: Achieves ~80% accuracy on Level 1-2 questions after 3-5 minutes of training
 
 ### 26. Is there a repository that links to any or all papers or systems that use the dataset?
 
 The dataset is hosted at: https://github.com/harvard-edge/cs249r_book/tree/main/tinytorch/datasets/tinytalks
 
 Usage examples:
-- `milestones/05_2017_transformer/tinybot_demo.py` - Main training script
+- `milestones/05_2017_transformer/04_tinygpt_chat.py` - Trains on the separate TinyTorch question-and-answer corpus, `tinytalks_tinytorch.txt`
 - `examples/demo_usage.py` - Data loading examples
 
 ### 27. What (other) tasks could the dataset be used for?
@@ -199,7 +198,7 @@ Potential uses:
 ### 28. Is there anything about the composition of the dataset or the way it was collected and preprocessed/cleaned/labeled that might impact future uses?
 
 Considerations:
-- **Size limitation**: 350 pairs may be insufficient for production models (by design)
+- **Size limitation**: 301 pairs may be insufficient for production models (by design)
 - **Simplicity**: Limited complexity may not reflect real-world conversational AI challenges
 - **English-only**: v1.0 is monolingual
 - **Character-level**: Designed for character tokenization; may need adjustment for other tokenizers

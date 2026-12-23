@@ -7,9 +7,9 @@ This directory contains datasets for TinyTorch milestone examples.
 ```
 datasets/
 ├── tinydigits/         ← 8×8 handwritten digits (ships with repo, ~310KB)
-├── tinypy/             ← curated, verified Python code for code completion (~67KB)
+├── tinypy/             ← curated, verified Python code for code completion (~73KB)
 ├── tinyshakespeare/    ← bundled sample of Shakespeare plays (~21KB)
-├── tinytalks/          ← conversational Q&A text for transformers (~40KB)
+├── tinytalks/          ← conversational Q&A text for transformers (~32KB)
 ├── DATASHEET.md        ← Comprehensive TinyVerse suite datasheet (Gebru et al.)
 └── README.md           ← This file
 ```
@@ -26,7 +26,7 @@ datasets/
 
 ### TinyPy
 - **Used by:** Milestone 05 Part 3 (Code completion and syntax verification)
-- **Contents:** 102 curated Python snippets across math, sorting, data structures, and deep learning primitives
+- **Contents:** 156 Python snippets across math, sorting, data structures, and deep learning primitives
 - **Format:** Clean, 100% AST-valid Python source code
 - **Size:** ~73 KB
 - **Documentation:** README.md and DATASHEET.md
@@ -34,9 +34,9 @@ datasets/
 
 ### TinyTalks
 - **Used by:** Milestone 05 Part 4 (Conversational modeling and Overfitting Detective)
-- **Contents:** 350 general Q&A pairs plus 81 specialized TinyTorch Concepts Q&A pairs with train/test splits
+- **Contents:** 301 general Q&A pairs plus 81 specialized TinyTorch Concepts Q&A pairs with train/test splits
 - **Format:** Plain text (Q: / A: lines), character-level friendly
-- **Size:** ~53 KB combined
+- **Size:** ~32 KB combined
 - **Documentation:** README.md and DATASHEET.md
 - **Purpose:** Conversational text, concept retrieval, and measuring memorization versus generalization
 
@@ -84,7 +84,7 @@ The milestones automatically download larger datasets when needed:
 
 ## Total Repository Size
 
-- **Shipped data:** ~440 KB (TinyDigits, TinyPy, TinyTalks, TinyShakespeare combined)
+- **Shipped data:** ~475 KB (TinyDigits, TinyPy, TinyTalks, TinyShakespeare combined)
 - **USB-friendly:** Entire repo fits on any device
 - **Offline-capable:** Core milestones work without internet
 - **Git-friendly:** No large binary files in version control

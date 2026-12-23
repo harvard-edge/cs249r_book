@@ -10,9 +10,9 @@ key innovation: SELF-ATTENTION allows each position to attend to all others,
 enabling parallel training and capturing long-range dependencies.
 
 🎯 MILESTONE 05: PROVE YOUR ATTENTION MECHANISM WORKS
-Before GPT changed everything, Vaswani et al. proved transformers work using
-simple sequence tasks. Now YOU must prove YOUR attention implementation works
-by passing THREE increasingly difficult challenges.
+Before GPT changed everything, Vaswani et al. showed that transformers work on
+machine translation. Now YOU must show that YOUR attention works by passing
+THREE increasingly difficult challenges on short sequences.
 
 ✅ REQUIRED MODULES (Run after Module 13):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -90,11 +90,11 @@ by passing THREE increasingly difficult challenges.
   ✅ Challenge 2: 95%+ accuracy on copying
   ✅ Challenge 3: 90%+ accuracy on mixed tasks
 
-  Pass all three = Your attention is production-ready!
+  Pass all three = Your attention can route information between positions.
 
 🔥 WHAT THIS PROVES ABOUT YOUR IMPLEMENTATION:
   • Query-Key-Value computation works correctly
-  • Attention weights are computed properly (softmax(Q·K/√d))
+  • Attention learns which positions to read (the Module 12 tests check the √d scaling)
   • Multi-head attention aggregates information from multiple perspectives
   • Positional encoding preserves sequence position information
   • YOUR architecture can dynamically route information based on context

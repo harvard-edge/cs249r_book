@@ -157,59 +157,6 @@ def example5_prepare_for_transformer():
     return train_text, vocab, char_to_idx
 
 
-def example6_using_with_tinytorch():
-    """Example 6: Using with TinyTorch (pseudocode)"""
-    print("\n" + "=" * 60)
-    print("Example 6: Using with TinyTorch (Pseudocode)")
-    print("=" * 60)
-    
-    print("""
-  # Import TinyTorch components
-  from tinytorch.models.transformer import GPT
-  from tinytorch.text.tokenization import CharTokenizer
-  from tinytorch.core.optimizers import Adam
-  from tinytorch.core.losses import CrossEntropyLoss
-  
-  # Load dataset
-  with open('datasets/tinytalks/splits/train.txt', 'r') as f:
-      train_text = f.read()
-  
-  # Initialize tokenizer
-  tokenizer = CharTokenizer()
-  tokenizer.fit(train_text)
-  
-  # Initialize model
-  model = GPT(
-      vocab_size=len(tokenizer),
-      embed_dim=128,
-      num_layers=4,
-      num_heads=4,
-      max_seq_len=64
-  )
-  
-  # Initialize optimizer and loss
-  optimizer = Adam(model.parameters(), lr=0.001)
-  criterion = CrossEntropyLoss()
-  
-  # Training loop (simplified)
-  for epoch in range(10):
-      # ... create batches from train_text ...
-      # ... forward pass ...
-      # ... compute loss ...
-      # ... backward pass ...
-      # ... optimizer step ...
-      print(f"Epoch {epoch+1}, Loss: {loss}")
-  
-  # Generate text
-  prompt = "Q: What is your name?"
-  response = model.generate(prompt, tokenizer)
-  print(response)
-  """)
-    
-    print(f"\n  See milestones/05_2017_transformer/tinybot_demo.py")
-    print(f"  for a complete working example!")
-
-
 def main():
     """Run all examples"""
     print("\n")
@@ -223,7 +170,6 @@ def main():
     qa_pairs = example3_parse_qa_pairs()
     vocab, char_to_idx, idx_to_char = example4_character_tokenization()
     train_text, vocab, char_to_idx = example5_prepare_for_transformer()
-    example6_using_with_tinytorch()
     
     print("\n" + "=" * 60)
     print("  ✅ All examples completed successfully!")

@@ -40,7 +40,9 @@ No. All 1,200 instances have complete pixel grids and verified ground-truth labe
 ## Collection Process
 
 ### How was the data associated with each instance acquired?
-Raw 8x8 normalized digit arrays were extracted from the canonical NIST downsampled distribution using a deterministic random seed (`seed=42`).
+Raw 8x8 digit arrays come from scikit-learn's copy of the UCI Optical Recognition of Handwritten Digits test set, sampled with a fixed random seed (`seed=42`).
+
+Source data: E. Alpaydin and C. Kaynak (1998), Optical Recognition of Handwritten Digits, UCI Machine Learning Repository, https://doi.org/10.24432/C50P49.
 
 ### What mechanisms were used to collect the data?
 Scripted automated extraction using `create_tinydigits.py`.

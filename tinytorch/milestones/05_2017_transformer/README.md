@@ -167,8 +167,7 @@ In Part 4, you train TinyGPT on curated question and answer pairs covering TinyT
 2. **The Overfitting Detective Experiment:**
    The TinyGPT model has approximately 218,000 learnable parameters, while the TinyTalks concept corpus is approximately 13.7 KB (about 13,700 characters). Because the model has more parameter capacity than the dataset has characters, it can easily achieve near-zero training loss through rote memorization.
    By splitting the corpus into an explicit training split (64 concept pairs) and a held-out test split (17 unseen concept pairs), students observe the classic machine learning phenomenon:
-   - Early Epochs (Underfitting): Both train and test losses decrease as the model learns basic character statistics and formatting.
-   - Middle Epochs (Sweet Spot): Train loss drops further, and test loss achieves its minimum.
+   - Early Epochs (Sweet Spot): Both losses fall well below the untrained model's. In our recorded runs test loss was already at its lowest after epoch 1; in yours, look for the epoch with the lowest test loss.
    - Late Epochs (Overfitting): Train loss drops below 0.50 as the model memorizes the training questions, while test loss rises as the generalization gap widens.
 
 ### Commands to Run
