@@ -116,9 +116,6 @@ CASES = {
     "asterisks": (
         "citations", "See *Source: [@k].*\n",
         [(1, "asterisk_sources"), (1, "missing_periods")]),
-
-    "no provenance": ("case-study-provenance", "a\n" + story("Text."), [(2, "no-provenance")]),
-    "provenance": ("case-study-provenance", story("Text.\n\n**Provenance:** report."), []),
 }
 # fmt: on
 

@@ -2,7 +2,6 @@
 
 from binder.topics.bib import (
     case_studies,
-    case_study_provenance,
     duplicate_keys,
     hygiene,
     integrity,
@@ -27,5 +26,4 @@ CHECKS = (
     verify.CHECK,
     source_notes.CHECK,
     case_studies.CHECK,
-    case_study_provenance.CHECK,
 )
