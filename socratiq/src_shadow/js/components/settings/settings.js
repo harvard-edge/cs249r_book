@@ -322,18 +322,16 @@ export class SettingsManager {
 
     const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
     if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
-    if (typeof readActiveByokConfig === "function") {
-      const byok = readActiveByokConfig();
-      if (byok?.enabled) {
-        this.settings.customAPI = {
-          provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
-          endpoint: byok.endpoint,
-          model: byok.model,
-          apiKey: byok.apiKey,
-          saveLocally: Boolean(byok.saveLocally && !isGithubIo),
-          enabled: true,
-        };
-      }
+    const byok = readActiveByokConfig();
+    if (byok?.enabled) {
+      this.settings.customAPI = {
+        provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
+        endpoint: byok.endpoint,
+        model: byok.model,
+        apiKey: byok.apiKey,
+        saveLocally: Boolean(byok.saveLocally && !isGithubIo),
+        enabled: true,
+      };
     }
     const preferenceLevel = readLearnerPreferences().level;
     // A valid shared preference takes precedence after reader edits.
@@ -633,11 +631,9 @@ export class SettingsManager {
     });
 
     openRouterSsoButton?.addEventListener("click", () => {
-      if (typeof startOpenRouterPKCE === "function") {
-        void startOpenRouterPKCE().catch((err) => {
-          showPopover(this.shadowEle, err?.message || "Could not start OpenRouter SSO", "error");
-        });
-      }
+      void startOpenRouterPKCE().catch((err) => {
+        showPopover(this.shadowEle, err?.message || "Could not start OpenRouter SSO", "error");
+      });
     });
 
     if (typeof window !== "undefined") {
@@ -713,7 +709,7 @@ export class SettingsManager {
   // Applies and stores the service, then tells the reader panel. Returns false,
   // with nothing changed, if the key does not fit the provider's format.
   updateCustomAPI(provider, endpoint, model, apiKey, saveLocally, enabled) {
-    if (enabled && apiKey && typeof validateByokKeyFormat === "function") {
+    if (enabled && apiKey) {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
       if (!check.valid) {
         showPopover(this.shadowEle, check.reason, "error");
@@ -735,20 +731,18 @@ export class SettingsManager {
     const keepStored = !this.keyNotErased && keepsStoredKey(previous, this.settings.customAPI);
     if (keepStored) this.settings.customAPI.saveLocally = false;
     this.saveSettings(keepStored ? undefined : this.settings.customAPI);
-    if (typeof saveByokConfig === "function") {
-      this.isSyncingByok = true;
-      try {
-        saveByokConfig({
-          enabled: Boolean(enabled),
-          provider: provider || "google-gemini",
-          endpoint: endpoint || "",
-          model: model || "",
-          apiKey: apiKey || "",
-          saveLocally: this.settings.customAPI.saveLocally,
-        }, { keepStored });
-      } finally {
-        this.isSyncingByok = false;
-      }
+    this.isSyncingByok = true;
+    try {
+      saveByokConfig({
+        enabled: Boolean(enabled),
+        provider: provider || "google-gemini",
+        endpoint: endpoint || "",
+        model: model || "",
+        apiKey: apiKey || "",
+        saveLocally: this.settings.customAPI.saveLocally,
+      }, { keepStored });
+    } finally {
+      this.isSyncingByok = false;
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     // With this tab's key erased, use the service that another tab remembered.
@@ -760,7 +754,7 @@ export class SettingsManager {
     this.keyNotErased = Boolean(erasesKey) && !isByokCleared();
     if (this.keyNotErased) {
       showPopover(this.shadowEle, KEY_NOT_CLEARED, "error");
-    } else if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+    } else if (enabled && previous.apiKey && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
     } else if (enabled && provider && endpoint) {
       showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");
