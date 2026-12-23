@@ -165,8 +165,9 @@ async function answerAll() {
         item.querySelectorAll('input[type=radio]')[i].click();
         press(controls, 'Check answer');
         const choice = item.querySelectorAll('input[type=radio]')[i].closest('li');
-        // The answer names a letter, so the choices must show letters.
-        if (choice.parentElement.type.toLowerCase() !== 'a') throw new Error('Choices without letters: ' + choice.textContent);
+        // The answer names a letter, so the choices must show letters from A.
+        const list = choice.parentElement;
+        if (list.type.toLowerCase() !== 'a' || list.start !== 1 || list.reversed || list.querySelector('li[value]')) throw new Error('Choices without letters: ' + choice.textContent);
         outcome.push([choice.textContent, await settled(controls, Boolean)]);
         press(controls, 'Try again');
         await settled(controls, result => !result);
@@ -190,7 +191,7 @@ test('the volumes contain self-checks', () => {
 });
 
 // Spacing and math delimiters differ between the source and the page.
-const letters = text => text.replace(/[\s\\()]/g, '');
+const letters = text => text.replace(/\\[()[\]]|\s/g, '');
 
 for (const {volume, path, file, mentions} of chapters) {
   test(`${file}: ${mentions} questions`, async t => {
