@@ -180,6 +180,14 @@ def test_a_limit_below_one_is_an_error(lookup):
     assert lookup.asked == []
 
 
+@pytest.mark.parametrize("bib", ["", "@book{a,\n  title = {Too Short},\n}\n"])
+def test_nothing_to_look_up_does_not_pass(lookup, bib):
+    (lookup.root / "keys.txt").write_text("\n")
+    assert check(lookup, refs_only_keys_file="keys.txt").issues
+    (lookup.root / "books" / "references.bib").write_text(bib)
+    assert check(lookup).issues and lookup.asked == []
+
+
 @pytest.mark.parametrize("keys", ["good2020\nnone2020\n", "none2020\n"])
 def test_an_unknown_key_is_in_the_report(lookup, keys):
     (lookup.root / "keys.txt").write_text(keys)

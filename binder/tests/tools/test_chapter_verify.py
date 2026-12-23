@@ -187,6 +187,7 @@ def test_a_clean_pdf_passes_and_is_kept(repo, monkeypatch, pdf_text):
         ("! LaTeX Error: x", "tex errors"),
         ("\\begin{align}a", "align: begin=1 end=0"),
         ("\\[ a", "display brackets"),
+        ("% only a comment", "the LaTeX is empty"),
     ],
 )
 def test_an_error_in_the_latex_fails(repo, monkeypatch, pdf_text, tex, note):
@@ -227,6 +228,22 @@ def test_text_of_the_pdf(repo, monkeypatch, pdf_text):
     for text in ("See Figure ??", " \n\f"):
         pdf_text[""] = text
         assert verify_pdf(repo, monkeypatch).status == "fail"
+
+
+def test_a_damaged_pdf_fails_and_does_not_stop_the_audit(repo, monkeypatch):
+    monkeypatch.setattr(
+        chapter_pdf_verify.subprocess, "run",
+        lambda command, **k: subprocess.CompletedProcess(command, 1, "", "damaged"))
+    assert verify_pdf(repo, monkeypatch).status == "fail"
+
+
+def test_the_volume_is_known_to_the_numbering_check(repo, monkeypatch, pdf_text):
+    volumes = []
+    monkeypatch.setattr(
+        chapter_pdf_verify.verify.numbering, "faults",
+        lambda text, volume: volumes.append(volume) or [])
+    verify_pdf(repo, monkeypatch)
+    assert volumes == ["vol1"]
 
 
 def test_a_pdf_whose_text_cannot_be_read_fails(repo, monkeypatch):

@@ -251,14 +251,11 @@ def parse_report_keys(report_path: Path) -> List[str]:
     """
     keys: List[str] = []
     pattern = re.compile(r"^\s+\[([^\]]+)\]\s")
-    try:
-        with open(report_path, encoding="utf-8") as f:
-            for line in f:
-                m = pattern.match(line)
-                if m:
-                    keys.append(m.group(1))
-    except OSError:
-        pass
+    with open(report_path, encoding="utf-8") as f:
+        for line in f:
+            m = pattern.match(line)
+            if m:
+                keys.append(m.group(1))
     return keys
 
 
@@ -317,6 +314,9 @@ def run(
         all_refs.extend(_bib_entries_to_references(p))
 
     issues: List[dict] = []
+    if not all_refs and only_keys is None:
+        message = f"no entry has a title of {MIN_TITLE_WORDS} words or more to look up"
+        issues.append({"file": ", ".join(map(str, bib_paths)), "line": 0, "code": "references", "message": message, "severity": "error"})
     if only_keys is not None:
         found = {key for key, _ in all_refs}
         for key in sorted(set(only_keys) - found):
@@ -462,7 +462,7 @@ def check_references(
     report, keys_file = path_of("refs_only_from_report"), path_of("refs_only_keys_file")
     chosen = report or keys_file
     only_keys: Optional[List[str]] = None
-    if chosen and not chosen.exists():
+    if chosen and not chosen.is_file():
         message = f"{'Report' if report else 'Keys file'} not found: {chosen}"
         console.print(f"[red]{message}[/red]")
         return _result([ValidationIssue(str(chosen), 0, "references", message)])
@@ -471,6 +471,8 @@ def check_references(
     elif keys_file:
         lines = keys_file.read_text(encoding="utf-8").splitlines()
         only_keys = [line.strip() for line in lines if line.strip()]
+        if not only_keys:
+            return _result([ValidationIssue(str(keys_file), 0, "references", "has no keys")])
 
     output = options.get("refs_output")
     _, elapsed_ms, found, files_checked = run(

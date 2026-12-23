@@ -141,11 +141,16 @@ def _check_files(result: PdfResult, pdf: Path, tex: Path, log: Path) -> None:
         result.inline_math_lines,
     ) = _scan_tex(tex)
     result.pdf_text_hits, result.pdf_text_warnings = _scan_pdf_text(pdf)
-    result.pdf_text_hits += [
-        f"{error.code}: {error.message}"
-        for error in verify.examine(pdf, log).errors
-        if "crossref" not in error.code  # to a chapter that is not in this PDF
-    ]
+    try:
+        errors = verify.examine(pdf, log, result.vol).errors
+    except RuntimeError as unreadable:
+        result.pdf_text_hits.append(str(unreadable))
+    else:
+        result.pdf_text_hits += [
+            f"{error.code}: {error.message}"
+            for error in errors
+            if "crossref" not in error.code  # to a chapter that is not in this PDF
+        ]
     if result.pdf_text_warnings:
         count = len(result.pdf_text_warnings)
         result.note("xref warnings (single-chapter PDF)", f"{count} patterns")
@@ -171,7 +176,7 @@ def _scan_tex(tex: Path) -> tuple[list[str], list[str], int, int]:
     active_text = "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("%")
     )
-    hits: list[str] = []
+    hits: list[str] = [] if active_text.strip() else ["the LaTeX is empty"]
     for pat in TEX_ERROR_PATTERNS:
         if pat.search(active_text):
             hits.append(pat.pattern)
