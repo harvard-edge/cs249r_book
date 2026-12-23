@@ -185,7 +185,9 @@ def test_nothing_to_look_up_does_not_pass(lookup, bib):
     (lookup.root / "keys.txt").write_text("\n")
     assert check(lookup, refs_only_keys_file="keys.txt").issues
     (lookup.root / "books" / "references.bib").write_text(bib)
-    assert check(lookup).issues and lookup.asked == []
+    report = lookup.root / "report.txt"
+    assert check(lookup, refs_output=str(report)).issues and lookup.asked == []
+    assert not report.exists()
 
 
 @pytest.mark.parametrize("keys", ["good2020\nnone2020\n", "none2020\n"])
@@ -201,6 +203,12 @@ def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):
     (lookup.root / "keys.txt").write_text("twin2020\nnone2020\n")
     result = check(lookup, refs_only_keys_file="keys.txt")
     assert result.files_checked == 1 and [issue.file for issue in result.issues] == ["none2020"]
+
+
+def test_a_reported_entry_whose_title_is_now_too_short_is_an_error(lookup):
+    (lookup.root / "report.txt").write_text("  [short2019] An older and longer title\n")
+    [issue] = check(lookup, refs_only_from_report="report.txt").issues
+    assert issue.file == "short2019" and "fewer than" in issue.message
 
 
 def test_an_entry_removed_since_the_report_is_settled(lookup):

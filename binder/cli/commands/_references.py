@@ -124,8 +124,8 @@ def _extract_arxiv_id(entry: dict) -> Optional[str]:
 def _bib_entries_to_references(bib_path: Path) -> List[Tuple[str, Any]]:
     """Parse a .bib file into ``(citekey, hallucinator.Reference)`` pairs.
 
-    Entries whose normalized title has fewer than ``MIN_TITLE_WORDS`` words are
-    skipped. Titles are ASCII-folded; DOI and arXiv ID are passed when present.
+    The reference is None for an entry whose normalized title has fewer than
+    ``MIN_TITLE_WORDS`` words, which is too few to look up. Titles are ASCII-folded; DOI and arXiv ID are passed when present.
     """
     with open(bib_path, encoding="utf-8", errors="replace") as f:
         bib_str = f.read()
@@ -137,6 +137,7 @@ def _bib_entries_to_references(bib_path: Path) -> List[Tuple[str, Any]]:
         key = entry.get("ID", "")
         title = _normalize_title(entry.get("title", ""))
         if not title or len(title.split()) < MIN_TITLE_WORDS:
+            out.append((key, None))
             continue
         title = _to_ascii(title)
         authors = _parse_authors(entry.get("author", ""))
@@ -314,18 +315,22 @@ def run(
         all_refs.extend(_bib_entries_to_references(p))
 
     issues: List[dict] = []
-    if not all_refs and only_keys is None:
-        message = f"no entry has a title of {MIN_TITLE_WORDS} words or more to look up"
-        issues.append({"file": ", ".join(map(str, bib_paths)), "line": 0, "code": "references", "message": message, "severity": "error"})
+    in_bib = {key for key, _ in all_refs}
+    all_refs = [(key, ref) for key, ref in all_refs if ref is not None]
     if only_keys is not None:
-        found = {key for key, _ in all_refs}
-        for key in sorted(set(only_keys) - found):
+        can_look_up = {key for key, _ in all_refs}
+        for key in sorted(set(only_keys) - can_look_up):
+            message = f"title has fewer than {MIN_TITLE_WORDS} words" if key in in_bib else "no such entry"
             if console:
-                console.print(f"[yellow]Not checked, no such entry: {key}[/yellow]")
-            if strict_keys:
-                message = "no entry with this key and a title that can be looked up"
+                console.print(f"[yellow]Not checked, {message}: {key}[/yellow]")
+            if key in in_bib or strict_keys:
                 issues.append({"file": key, "line": 0, "code": "references", "message": message, "severity": "error"})
         all_refs = [(k, r) for k, r in all_refs if k in only_keys]
+    elif not all_refs:  # nothing was checked, so there is no report either
+        message = f"no entry has a title of {MIN_TITLE_WORDS} words or more to look up"
+        files = ", ".join(map(str, bib_paths))
+        issues.append({"file": files, "line": 0, "code": "references", "message": message, "severity": "error"})
+        return False, int((time.time() - t0) * 1000), issues, 0
 
     if skip_verified and not thorough and cache_path:
         verified_before = _verified_fingerprints(_load_cache(cache_path))
