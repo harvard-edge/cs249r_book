@@ -8,7 +8,7 @@ format:
 
 # Fleet Foundations {#sec-appdx-fleet-foundations}
 
-Single-node performance engineering centers on memory hierarchy latencies and roofline ridge points. The moment a job spans multiple machines, network latency replaces cache latency, component failure becomes a statistical certainty, and interconnect bandwidth dictates scaling efficiency. This appendix gathers the fleet-scale constants, scaling laws, and thermal limits that underpin the book's multi-node chapters, giving readers the physical baselines needed to reason about cluster-scale infrastructure. In C³ terms, these numbers define the physical scale on which compute capacity, communication bandwidth, and coordination overhead become measurable.
+Single-node performance engineering centers on memory hierarchy latencies and roofline ridge points. The moment a job spans multiple machines, network latency adds to cache latency, component failure becomes a statistical certainty, and interconnect bandwidth can limit scaling efficiency. This appendix gathers the fleet-scale constants, scaling laws, and thermal limits that underpin the book's multi-node chapters, giving readers the physical baselines needed to reason about cluster-scale infrastructure. In C³ terms, these numbers define the physical scale on which compute capacity, communication bandwidth, and coordination overhead become measurable.
 
 ## How to Use This Appendix {.unnumbered}
 
@@ -22,7 +22,7 @@ This appendix is designed as a reference when translating fleet-scale design que
 
 ## The Three System Paradigms {#sec-appdx-fleet-foundations-system-paradigms}
 
-Machine learning infrastructure at scale inherits design DNA from two distinct computing lineages and then breaks the assumptions of both. A designer must understand where ML systems borrow from high-performance computing (HPC) and where they borrow from warehouse-scale computing (WSC) to choose the right design trade-offs. A system architect who treats ML training as "just HPC" will build infrastructure that cannot tolerate failures. One who treats it as "just web services" will build infrastructure that cannot sustain the tight coupling that synchronous training demands.
+Machine learning infrastructure at scale inherits design DNA from two distinct computing lineages and then breaks the assumptions of both. A designer must understand where ML systems borrow from high-performance computing (HPC) and where they borrow from warehouse-scale computing (WSC) to choose the right design trade-offs. A system architect who treats ML training as "just HPC" will build infrastructure that tolerates frequent failures poorly. One who treats it as "just web services" will build infrastructure that cannot sustain the tight coupling that synchronous training demands.
 
 ### High-performance computing {.unnumbered}
 
@@ -36,7 +36,7 @@ WSC systems descend from the web services tradition, aiming instead to maximize 
 
 ML systems require the computational throughput of HPC to train large models with synchronous gradient updates, yet they must operate at the scale and failure rates of WSC, where thousands of accelerators run for weeks. This tension produces a hybrid architecture that borrows selectively from both lineages.
 
-Training workloads are synchronous and bandwidth-hungry like HPC jobs, whereas long-running fleet operations demand WSC-style fault tolerance, and inference workloads reverse the blend by pairing WSC latency sensitivity with HPC compute density. To serve both regimes, the network fuses TCP/IP control planes with InfiniBand or NVLink data planes. Fault tolerance combines checkpoint/restart with **elastic training**\index{Elastic training!fleet fault tolerance} strategies where supported, which allow jobs to adjust resource allocations even when resharding, state restoration, or worker restarts remain necessary. Scheduling pairs all-or-nothing gang allocation for training with dynamic preemption and replacement. ML fleets therefore cannot adopt either HPC or WSC patterns wholesale; they combine elements from each according to the workload phase, as the design trade-offs across the three paradigms in @tbl-fleet-paradigm-comparison show.
+Training workloads are synchronous and bandwidth-hungry like HPC jobs, whereas long-running fleet operations demand WSC-style fault tolerance, and inference workloads reverse the blend by pairing WSC latency sensitivity with HPC compute density. To serve both regimes, the network fuses TCP/IP control planes with InfiniBand, RoCE, or NVLink data planes. Fault tolerance combines checkpoint/restart with **elastic training**\index{Elastic training!fleet fault tolerance} strategies where supported, which allow jobs to adjust resource allocations even when resharding, state restoration, or worker restarts remain necessary. Scheduling pairs all-or-nothing gang allocation for training with dynamic preemption and replacement. ML fleets therefore cannot adopt either HPC or WSC patterns wholesale; they combine elements from each according to the workload phase, as the design trade-offs across the three paradigms in @tbl-fleet-paradigm-comparison show.
 
 | **Dimension**   |   **HPC (supercomputer)**   |  **WSC (web cloud)**  | **ML fleet (AI cluster)**                |
 |:----------------|:---------------------------:|:---------------------:|:-----------------------------------------|
@@ -99,7 +99,7 @@ Five single-machine models reappear throughout the distributed chapters, each ex
 - **Roofline Model** (@sec-appdx-dam-taxonomy-roofline): At fleet scale, a third ceiling appears. **Network-bound**\index{Network-bound workload} workloads are limited by inter-node bandwidth, which the communication-computation ratio in @sec-appdx-fleet-foundations-comm-compute-ratio measures.
 - **Amdahl's law**: Caps strong-scaling speedup at $1/\SerialFraction$ for serial fraction $\SerialFraction$ [@amdahl1967]. At fleet scale, the serial fraction includes synchronization barriers, exposed collective communication, and pipeline bubbles (@sec-appdx-fleet-foundations-amdahls-fleet).
 - **Training state rule** (@sec-appdx-dam-taxonomy-training-memory): Mixed-precision training with the adaptive moment estimation (Adam) optimizer holds about `{python} FleetStateRule.state_bpp_str` bytes per parameter during training and about `{python} FleetStateRule.ckpt_bpp_str` bytes per parameter in a resumable checkpoint, before activations and framework metadata. At fleet scale, this footprint determines how model state is partitioned across devices (ZeRO, tensor parallelism, pipeline parallelism).
-- **Little's law** ($\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$) [@little1961]: Relates in-flight requests to arrival rate and time in system. At fleet scale, it sizes the number of serving replicas behind a load balancer (@sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0).
+- **Little's law** ($\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$) [@little1961]: Relates in-flight requests to arrival rate and time in system. At fleet scale, together with the concurrency each replica can sustain, it sizes the number of serving replicas behind a load balancer (@sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0).
 
 The transition from single-machine to fleet-scale reasoning requires extending these models with new dimensions: network topology, failure probability, and coordination overhead. The numbers in the next section provide the quantitative foundation for that extension.
 
@@ -178,7 +178,7 @@ class FleetNumbersHighlights:
 
 ::: {#psp-appendix-fleet-three-numbers .callout-perspective title="Three fleet numbers that matter most"}
 
-* **Bandwidth gap**: NVLink per-direction bandwidth within a node is ~`{python} FleetNumbersHighlights.nvlink_to_ib_ratio_mult_str` faster than an InfiniBand NDR port between nodes. This ratio determines where parallelism boundaries belong, with tensor parallelism within a node and pipeline and data parallelism across nodes.
+* **Bandwidth gap**: NVLink per-direction bandwidth within a node is ~`{python} FleetNumbersHighlights.nvlink_to_ib_ratio_mult_str` faster than an InfiniBand NDR port between nodes. This ratio strongly influences where parallelism boundaries belong, typically with tensor parallelism within a node and pipeline and data parallelism across nodes.
 * **MTBF scaling**: A cluster's mean time between failures is the single-component mean time to failure (MTTF) divided by the number of components ($1/\RequiredComponentCount$ scaling). At `{python} FleetNumbersHighlights.cl_mega_str` GPUs, expect a failure every `{python} FleetNumbersHighlights.mtbf_100k_min_str`.
 * **Effective utilization**: When single-device MFU, multi-node scaling efficiency, and dedicated-cluster runtime goodput compound, a dedicated cluster with `{python} FleetNumbersHighlights.cluster_1024_gpus_str` delivers roughly `{python} FleetNumbersHighlights.eff_fraction_pct_str` of its peak FLOP/s as useful training work (@sec-appdx-fleet-foundations-weak-scaling-fleet). In this product, runtime goodput deducts only overheads outside the training step, leaving pipeline bubbles inside scaling efficiency.
 
@@ -304,7 +304,7 @@ Three structural relationships govern how bandwidth, reliability, and collective
 
 #### Network hierarchy ratio {.unnumbered}
 
-The bandwidth gap between intra-node and inter-node communication is an important architectural comparison. Chip-to-chip links, such as NVLink and inter-chip interconnect (ICI), connect through short, wide, dedicated paths on a shared substrate. Inter-node links (InfiniBand, Ethernet) must traverse cables, switches, and protocol stacks. These design differences often favor intra-node bandwidth, but lane counts, multiple network ports, and topology determine the actual ratio.
+The bandwidth gap between intra-node and inter-node communication is an important architectural comparison. Chip-to-chip links, such as NVLink and inter-chip interconnect (ICI), connect accelerators through wide, dedicated paths that are usually short. Inter-node links (InfiniBand, Ethernet) must traverse cables, switches, and protocol stacks. These design differences often favor intra-node bandwidth, but lane counts, multiple network ports, and topology determine the actual ratio.
 
 Currently, NVLink 4.0 provides `{python} FleetInvariantNumbers.nvlink_to_ib_ratio_mult_str` more per-direction bandwidth than an InfiniBand NDR port. The ratio compares one accelerator's aggregate intra-node connectivity with one network port; it is not a universal constant. Parallelism placement must compare the workload's traffic with the sustained bandwidth actually provisioned at each boundary.
 
@@ -409,7 +409,7 @@ class FleetCommNumbers:
     )
 ```
 
-The bandwidth cliff between intra-node fabrics and scale-out network ports decides where tensor, pipeline, and data-parallel traffic must stay local (@tbl-fleet-bandwidth-hierarchy).
+The bandwidth cliff between intra-node fabrics and scale-out network ports helps decide where tensor, pipeline, and data-parallel traffic must stay local (@tbl-fleet-bandwidth-hierarchy).
 
 | **Interconnect**                                         |                   **Bandwidth**                    | **Typical role**                            |
 |:---------------------------------------------------------|:--------------------------------------------------:|:--------------------------------------------|
@@ -486,9 +486,9 @@ class FleetComputationNumbers:
 
 ### Compute numbers {.unnumbered}
 
-Raw peak FLOP/s is a necessary but misleading metric for fleet capacity planning. Single-device execution losses and additional scaling losses reduce effective throughput. Multiplying the two is valid only when their measurement windows exclude overlapping costs. Understanding these losses transforms fleet sizing from guesswork into engineering.
+Raw peak FLOP/s is a necessary but misleading metric for fleet capacity planning. Single-device execution losses and additional scaling losses reduce effective throughput. Multiplying the corresponding efficiency factors is valid only when their measurement windows exclude overlapping costs. Understanding these losses transforms fleet sizing from guesswork into engineering.
 
-MFU measures what fraction of peak FLOP/s a training workload actually achieves. Well-optimized large-model training on current hardware achieves `{python} FleetComputationNumbers.mfu_range_str` MFU. The gap comes from memory stalls, kernel launch overhead, pipeline bubbles, and suboptimal operator fusion. These are workload-dependent reference values. Fleet-step MFU already includes in-step communication and pipeline losses; a separate scaling factor applies only to a single-device baseline that excludes those losses.
+MFU measures what fraction of peak FLOP/s a training workload achieves in operations that directly advance the model. Well-optimized large-model training on current hardware achieves `{python} FleetComputationNumbers.mfu_range_str` MFU. The gap comes from memory stalls, kernel launch overhead, pipeline bubbles, and suboptimal operator fusion. These are workload-dependent reference values. Fleet-step MFU already includes in-step communication and pipeline losses; a separate scaling factor applies only to a single-device baseline that excludes those losses.
 
 Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation survives as accelerators are added. Modeled scaling efficiency for the `{python} FleetQuickRef.gpt3_b_str` reference job (@tbl-fleet-scaling-efficiency) shows how per-GPU throughput erodes as cluster size grows at a fixed global batch.
 
@@ -509,7 +509,7 @@ At fleet scale, coordination (failure recovery, checkpointing, and maintenance) 
 
 #### Failure rates by cluster size {.unnumbered}
 
-Cluster MTBF scaling (@tbl-fleet-mtbf, calculated for a per-GPU MTTF of `{python} FleetInvariantNumbers.gpu_mttf_hours_str`) dictates the required checkpoint frequency. As accelerator counts grow from hundreds to tens of thousands, the interval between expected hardware interruptions shrinks from days to minutes.
+Cluster MTBF scaling (@tbl-fleet-mtbf, calculated for a per-GPU MTTF of `{python} FleetInvariantNumbers.gpu_mttf_hours_str`) helps set the checkpoint frequency, together with the cost of saving a checkpoint. As accelerator counts grow from hundreds to tens of thousands, the interval between expected hardware interruptions shrinks from days to minutes.
 
 ```{python}
 #| echo: false
@@ -919,7 +919,7 @@ class FleetRoofline:
 
 Fleet performance rests on per-accelerator performance. @Sec-appdx-dam-taxonomy-roofline states the single-accelerator roofline, $\AttainableComputeRate = \min(\PeakRate, \ArithmeticIntensity\times \Bandwidth)$, and its ridge point $\RooflineRidgePoint = \PeakRate/\Bandwidth$, which is about `{python} FleetRoofline.ridge_str` for an H100. A kernel below the ridge is memory bound, and a kernel above it is compute bound.
 
-The roofline is a single-accelerator bound, but its logic is what scales. At fleet level the limiting bandwidth is no longer HBM but the interconnect, and the bytes moved are the gradients and activations crossing the network. The ratio of network time to local arithmetic time is the communication-computation ratio (@sec-appdx-fleet-foundations-comm-compute-ratio), the roofline of the fleet and the lens the rest of this section applies.
+The roofline is a single-accelerator bound, but its logic is what scales. At fleet level, interconnect bandwidth adds a second limit beside HBM, and the bytes it carries are the gradients and activations crossing the network. The ratio of network time to local arithmetic time is the communication-computation ratio (@sec-appdx-fleet-foundations-comm-compute-ratio), the roofline of the fleet and the lens the rest of this section applies.
 
 ```{python}
 #| echo: false
@@ -1015,9 +1015,9 @@ class FleetAmdahlExample:
     speedup_8192_mult_str = fmt_multiple(speedups[8192], precision=2, commas=False)
 ```
 
-When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leave a residual equal to `{python} FleetAmdahlExample.s_fleet_pct_str` of a fixed job's single-device run time that does not shrink as devices are added, adding thousands of extra GPUs cannot accelerate that job by more than `{python} FleetAmdahlExample.max_speedup_mult_str`. Amdahl's law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it covers every operation that forces all $\DeviceCount$ GPUs to wait:
+When exposed AllReduce collectives, pipeline bubbles, or checkpoint flushes leave a residual equal to `{python} FleetAmdahlExample.s_fleet_pct_str` of a fixed job's single-device run time that does not shrink as devices are added, adding thousands of extra GPUs cannot accelerate that job by more than `{python} FleetAmdahlExample.max_speedup_mult_str`. Amdahl's law establishes that the maximum speedup of a parallel system is limited by its serial fraction $\SerialFraction$. At fleet scale, the "serial fraction" includes more than sequential code; it also covers any waiting across the $\DeviceCount$ GPUs that does not shrink as devices are added:
 
-- **AllReduce synchronization**: All GPUs must complete their gradient computation before any can proceed.
+- **AllReduce synchronization**: All GPUs must contribute their gradients before any can use the reduced result.
 - **Pipeline bubbles**: The warmup and cooldown phases of pipeline parallelism leave stages idle.
 - **Checkpoint writes**: Even asynchronous checkpoints contend for storage bandwidth.
 - **Python-level overhead**: Single-threaded operations in the training loop (data loading, metric logging).
@@ -1030,7 +1030,7 @@ With that `{python} FleetAmdahlExample.s_fleet_pct_str` fixed-workload residual�
 - With 8,192 GPUs: about `{python} FleetAmdahlExample.speedup_8192_mult_str` speedup (nearly at the Amdahl limit)
 - With $\DeviceCount\to \infty$: capped at `{python} FleetAmdahlExample.max_speedup_mult_str`
 
-With `{python} FleetAmdahlExample.s_fleet_pct_str` serial overhead, no amount of hardware can deliver more than `{python} FleetAmdahlExample.max_speedup_mult_str` speedup on this fixed workload. That ceiling is why fleet-scale training does not add more GPUs to the same problem. It scales the problem (weak scaling) to keep the serial fraction small relative to the total work.
+With `{python} FleetAmdahlExample.s_fleet_pct_str` serial overhead, no amount of hardware can deliver more than `{python} FleetAmdahlExample.max_speedup_mult_str` speedup on this fixed workload. That ceiling limits what additional GPUs can do for the same problem, so fleet-scale training often scales the problem (weak scaling) to keep the serial fraction small relative to the total work.
 
 ```{python}
 #| echo: false
@@ -1177,7 +1177,7 @@ The ratio is the time-domain form of the **communication intensity** (CI)\index{
 
 $$ \CommunicationComputeRatio\approx \frac{\NetworkTrafficVolume/\NetworkBandwidth}{\Operations/\RealizedDeviceComputeRate} = \CommunicationIntensity \times \frac{\RealizedDeviceComputeRate}{\NetworkBandwidth}, \qquad \CommunicationIntensity = \frac{\NetworkTrafficVolume}{\Operations} $$ {#eq-fleet-ci-rho}
 
-@Eq-fleet-ci-rho shows that exposed communication begins when $\CommunicationIntensity$ exceeds $\NetworkBandwidth/\RealizedDeviceComputeRate$, the network counterpart of the roofline ridge point. Because a device executes far more FLOP/s than its network link moves bytes per second, that threshold is a small fraction of a byte per FLOP, and a faster accelerator lowers it further. An accelerator upgrade alone can therefore turn a compute-bound job into a communication-bound one.
+@Eq-fleet-ci-rho shows that communication outlasts computation, leaving some of it exposed even under full overlap, when $\CommunicationIntensity$ exceeds $\NetworkBandwidth/\RealizedDeviceComputeRate$, the network counterpart of the roofline ridge point. Because a device executes far more FLOP/s than its network link moves bytes per second, that threshold is a small fraction of a byte per FLOP, and a faster accelerator lowers it further. An accelerator upgrade alone can therefore turn a compute-bound job into a communication-bound one.
 
 Communication-to-computation ratios across representative scenarios (@tbl-fleet-comm-comp) reveal why the parallelism strategy must match the workload's arithmetic footprint. Comparing a multi-billion-parameter model against a smaller architecture on the same interconnect shows how quickly collective synchronization can overtake local compute.
 

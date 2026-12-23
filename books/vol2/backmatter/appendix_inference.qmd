@@ -10,7 +10,7 @@ Serving a model at scale is governed by the mathematics of waiting lines and the
 
 ## How to Use This Appendix {.unnumbered}
 
-This appendix is a quantitative reference for serving systems. Use the queuing surrogate to screen batch sizes and estimate mean delay under its stated assumptions, then validate tail latency with measurements or simulation. Use the key-value cache arithmetic to size memory or to determine when the cache, rather than compute, caps throughput.
+This appendix is a quantitative reference for serving systems. Use the queuing surrogate to screen batch sizes and estimate mean delay under its stated assumptions, then validate tail latency with measurements or simulation. Use the key-value cache arithmetic to size memory and estimate the maximum number of concurrent requests that fit at a given context length.
 
 - **When a serving tier misses its latency target under load**: Use the queuing model in @sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0 to separate waiting, batch-formation, and service time.
 - **When choosing a batch size**: Use the worked example in @sec-appdx-inference-scale-worked-example-gpt3-serving-100-qps-edcf and the decision framework in @sec-appdx-inference-scale-decision-framework-batch-size-selection-given-sla-8e4e.
@@ -26,7 +26,7 @@ Processing requests one at a time leaves GPU tensor cores starved for work, yet 
 
 #### Queuing notation and batched service rate {#sec-appdx-inference-scale-mgck-queue-model-gpu-serving-c4c4}
 
-The **M/G/c/K notation**\index{M/G/c/K queues} names four characteristics that a production GPU-serving model may need to represent. Together, these four fields specify the arrival process, the service-time distribution, the server count, and the queue capacity:
+The **M/G/c/K notation**\index{M/G/c/K queues} names four characteristics that a production GPU-serving model may need to represent. Together, these four fields specify the arrival process, the service-time distribution, the server count, and the system capacity:
 
 - **M (Markov arrivals)**: Requests arrive according to a Poisson process with rate $\ArrivalRate$. This process models the memoryless property of user requests, where arrival of one request does not predict the timing of the next.
 - **G (General service distribution)**: Service times follow a general distribution, not restricted to exponential. GPU inference times depend on batch size and show deterministic components (compute) mixed with stochastic variation (memory contention, kernel scheduling).
@@ -45,7 +45,7 @@ For a batched inference system with batch size $\BatchSize$, service time become
 
 $$\BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime+ \MarginalRequestServiceTime\cdot \BatchSize$$ {#eq-service-time-batch}
 
-where $\BatchFixedOverheadTime$ represents fixed service overhead (kernel launch, weight loading from high-bandwidth memory (HBM)) and $\MarginalRequestServiceTime$ represents marginal per-request computation time. This linear model captures the first-order behavior observed in production systems, though actual service times may show slight sublinearity due to memory bandwidth saturation at large batch sizes.
+where $\BatchFixedOverheadTime$ represents fixed service overhead (kernel launch, weight loading from high-bandwidth memory (HBM)) and $\MarginalRequestServiceTime$ represents marginal per-request computation time. This linear model captures the first-order behavior observed in production systems, though actual service times may grow faster than linearly when memory bandwidth saturates at large batch sizes.
 
 The **effective service rate**\index{Effective service rate} for batched processing divides the batch size by the batch execution time. That ratio determines the maximum sustained request throughput at a given batch size:
 
@@ -55,13 +55,13 @@ The effective rate increases with batch size, approaching the asymptotic limit $
 
 #### Response time analysis {#sec-appdx-inference-scale-response-time-analysis-ffc3}
 
-Amortizing fixed launch and weight-loading overhead raises server throughput, but a client experiences end-to-end latency rather than kernel throughput alone. Before a request ever executes on the accelerator, it must wait for prior batches to clear and pause in the staging buffer while peer requests arrive to complete its own batch, splitting total response time $\RequestResponseTime$ into three sequential components:
+Amortizing fixed launch and weight-loading overhead raises server throughput, but a client experiences end-to-end latency rather than kernel throughput alone. Before a request ever executes on the accelerator, it must pause in the staging buffer while peer requests arrive to complete its batch, and that batch must then wait for prior batches to clear, splitting total response time $\RequestResponseTime$ into three sequential components:
 
 $$ \mathbb{E}[\RequestResponseTime] = \QueueWaitTime + \mathbb{E}[\BatchFormationDelay] + \mathbb{E}[\BatchServiceTime] $$
 
 where:
 
-- $\QueueWaitTime$ is the expected waiting time in queue before joining a batch
+- $\QueueWaitTime$ is the expected time a formed batch waits in the queue before execution begins
 - $\mathbb{E}[\BatchFormationDelay]$ is the expected per-request batch-accumulation delay before dispatch
 - $\mathbb{E}[\BatchServiceTime]$ is the expected inference time once the batch executes
 
@@ -759,7 +759,7 @@ Evaluating @eq-kv-cache-size for a concrete multi-GPU node shows how quickly the
 
 `{python} AppdxKVCacheSizing.kv_per_req_display_math`
 
-Across `{python} AppdxKVCacheSizing.num_gpus_str`$\times$ A100 `{python} AppdxKVCacheSizing.gpu_mem_str` GPUs (`{python} AppdxKVCacheSizing.total_hbm_str` total HBM), storing model weights in FP16 consumes `{python} AppdxKVCacheSizing.weights_mem_str`, leaving `{python} AppdxKVCacheSizing.remaining_mem_str` for activation and KV cache memory. Dividing that residual capacity by the per-request cache gives a capacity-only upper bound of `{python} AppdxKVCacheSizing.max_batch_size_str` concurrent requests. This bound assumes balanced sharding, budgets against the published `{python} AppdxKVCacheSizing.gpu_mem_str` device nameplate (@sec-appdx-fleet-unit-conventions), and reserves no memory for activations, workspaces, runtime state, or allocator losses; an implementable batch may need to be smaller. Together with @tbl-batch-size-comparison, this capacity ceiling closes the two-layer serving model: queuing dynamics set the minimum batch size needed for stability and latency headroom, while HBM capacity caps the maximum concurrent batch at long context lengths.
+Across `{python} AppdxKVCacheSizing.num_gpus_str`$\times$ A100 `{python} AppdxKVCacheSizing.gpu_mem_str` GPUs (`{python} AppdxKVCacheSizing.total_hbm_str` total HBM), storing model weights in FP16 consumes `{python} AppdxKVCacheSizing.weights_mem_str`, leaving `{python} AppdxKVCacheSizing.remaining_mem_str` for activation and KV cache memory. Dividing that residual capacity by the per-request cache gives a capacity-only upper bound of `{python} AppdxKVCacheSizing.max_batch_size_str` concurrent requests. This bound assumes balanced sharding, budgets against the published `{python} AppdxKVCacheSizing.gpu_mem_str` device nameplate (@sec-appdx-fleet-unit-conventions), and reserves no memory for activations, workspaces, runtime state, or allocator losses; an implementable batch may need to be smaller. This capacity ceiling is a decode-memory bound, separate from the prefill analysis of @tbl-batch-size-comparison: queuing dynamics set the minimum batch size needed for stability and utilization headroom, while HBM capacity caps the number of concurrent requests whose KV caches fit at long context lengths. A serving replica must satisfy both bounds.
 
 ## Summary {.unnumbered}
 

@@ -22,17 +22,17 @@ Here, $\FleetEnergyProductivity$ denotes useful computation per unit energy; the
 
 :::
 
-A specialized accelerator still holds only as much model state as its memory allows, and that capacity gives the first reason to divide a model. When parameters, gradients, and optimizer states outgrow a single package, the computation can proceed only by splitting that state across multiple devices.
+A specialized accelerator still holds only as much model state as its memory allows, and that capacity gives the first reason to divide a model. When parameters, gradients, and optimizer states outgrow a single accelerator's memory, the system can divide the state across accelerators or move selected components, such as optimizer states, to host memory.
 
 ::: {#pri-memory-capacity-gap .callout-principle title="The memory capacity gap"}
 
-**Heuristic**: Frontier model memory requirements have grown faster and more irregularly than single-accelerator HBM capacity.
+**Heuristic**: Frontier model memory requirements have grown faster and more irregularly than single-accelerator high-bandwidth memory (HBM) capacity.
 
-**Implication**: When a model and its training state exceed one device's memory, the system must divide that state across devices. Part II develops the parallelism strategies for doing so: tensor parallelism divides individual operations, and pipeline parallelism assigns groups of layers to different devices. Complementary data parallelism distributes training examples across model replicas. Because per-device bandwidth falls roughly tenfold at each physical boundary, from device memory to the node interconnect to the cluster fabric, the division that exchanges the most data, tensor parallelism, stays inside the fastest domain. Part I establishes the capacity and communication constraints those strategies must respect.
+**Implication**: When a model and its training state exceed one device's memory and must remain in device memory, the system must divide that state across devices. Part II develops the parallelism strategies for doing so: tensor parallelism divides individual operations, and pipeline parallelism assigns groups of layers to different devices. Complementary data parallelism distributes training examples across model replicas. Because per-device bandwidth falls roughly tenfold at each physical boundary, from device memory to the node interconnect to the cluster fabric, the division that exchanges the most data, tensor parallelism, is usually kept inside the fastest domain. Part I establishes the capacity and communication constraints those strategies must respect.
 
 :::
 
-Dividing a model across more accelerators packs more of them into each rack, and the rack's power budget is the first limit on that density. Keeping latency-sensitive peers close enough for high-bandwidth copper links concentrates electrical draw into a narrow physical footprint.
+Dividing a model across more accelerators creates pressure to pack them densely, and the rack's power budget is the first limit on that density. Keeping latency-sensitive peers close enough for high-bandwidth copper links concentrates electrical draw into a narrow physical footprint.
 
 ::: {#pri-power-density-wall .callout-principle title="The power density wall"}
 
@@ -65,17 +65,17 @@ $$ \PointToPointTransferTime(\PointToPointMessageSize) = \MessageStartupLatency+
 
 :::
 
-The $\MessageStartupLatency$-$\LinkBandwidth$ model prices one message on one path. When every worker communicates at once, those messages compete for the links that join one half of the cluster to the other, and the capacity of that cut bounds their aggregate rate.
+The $\MessageStartupLatency$-$\LinkBandwidth$ model prices one message on one path. When many workers communicate at once, their messages can compete for the links that join one half of the cluster to the other, and the capacity of that cut bounds the aggregate rate of the traffic crossing it.
 
 ::: {#pri-bisection-bandwidth .callout-principle title="The bisection bandwidth theorem"}
 
-**Bound**: Communication that crosses a network cut is limited by the aggregate bandwidth of that cut. For traffic that must cross between two halves of a cluster, the minimum bisection bandwidth bounds the achievable transfer rate.
+**Bound**: Communication that crosses a network cut is limited by the aggregate bandwidth of that cut. The minimum bisection bandwidth is the smallest such capacity over all divisions of the cluster into two equal halves, and it bounds the transfer rate for traffic that must cross the worst-case division.
 
 **Implication**: Synchronized training requires bisection bandwidth commensurate with the traffic crossing the fabric. A collective operation coordinates communication among a group of workers; AllReduce, for example, combines their contributions and returns the result to every worker. Part I explains how network topology limits this traffic; Part II develops the collective algorithms that generate it.
 
 :::
 
-A fabric that carries every exchange on time still helps only if the training pipeline can keep the accelerators fed. Every training step begins by pulling fresh batches from storage, so an underprovisioned input path stalls the cluster before arithmetic or gradient exchange even starts.
+A fabric that carries every exchange on time still helps only if the training pipeline can keep the accelerators fed. Every training step consumes fresh batches from storage, so an underprovisioned input path eventually stalls the cluster, however fast its arithmetic and gradient exchange may be.
 
 ::: {#pri-io-wall .callout-principle title="The I/O wall"}
 
@@ -87,7 +87,7 @@ where $\StorageBandwidth$ is aggregate storage bandwidth, $\InputConsumerAcceler
 
 :::
 
-Meeting that demand requires a hierarchy rather than a single undifferentiated storage pool. No single storage medium offers both the petabyte capacity of a training corpus and the terabyte-per-second bandwidth of an accelerator pod.
+Meeting that demand economically calls for a hierarchy rather than a single undifferentiated storage pool. No single storage medium combines the low cost per byte that a petabyte training corpus requires with the low latency and high per-device bandwidth that accelerators need.
 
 ::: {#pri-storage-hierarchy .callout-principle title="The storage hierarchy principle"}
 
