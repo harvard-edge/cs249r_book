@@ -770,7 +770,9 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     };
   }
 
-  if (normalized.apiKey) {
+  // Ollama on this computer needs no key. Older versions could save another
+  // provider's key with its address, so never send one there.
+  if (normalized.apiKey && provider !== 'ollama') {
     headers.Authorization = `Bearer ${normalized.apiKey}`;
   }
 

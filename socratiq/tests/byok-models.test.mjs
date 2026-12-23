@@ -345,7 +345,10 @@ test('a key entered for a local server is sent to it', () => {
   const headers = (provider, endpoint, apiKey) => buildByokRequest({ config: { enabled: true, provider, model: 'typed', endpoint, apiKey }, messages }).headers;
   assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', KEY).Authorization, `Bearer ${KEY}`);
   assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', '').Authorization, undefined);
-  assert.equal(headers('ollama', 'http://localhost:11434/v1/chat/completions', '').Authorization, undefined);
+  assert.equal(headers('anthropic', 'http://localhost:1234/v1/messages', KEY)['x-api-key'], KEY);
+  assert.equal(headers('google-gemini', 'http://localhost:1234/v1beta', KEY)['x-goog-api-key'], KEY);
+  // An older version could save another provider's key with Ollama's address.
+  for (const host of ['localhost', '127.0.0.1']) assert.doesNotMatch(JSON.stringify(headers('ollama', `http://${host}:11434/v1/chat/completions`, KEY)), new RegExp(KEY));
 });
 
 test('a session-only key never reaches shared storage', () => {
