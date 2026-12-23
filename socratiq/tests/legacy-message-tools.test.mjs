@@ -152,6 +152,7 @@ test('built chat shows the question in an editable box, keeps answer markup as t
     await expect(box).toHaveCount(1);
     await box.locator('summary').click();
     await expect(box.locator('.editable-text')).toHaveText(question);
+    assert.equal(await box.locator('.editable-text').evaluate(node => node.contentEditable), 'plaintext-only');
     await expect(message).not.toContainText('class="user-input-resubmit"');
     // Copy uses this answer's Markdown, without the box.
     assert.match(await message.getAttribute('data-markdown'), /^Memory bandwidth measures/);
@@ -291,7 +292,15 @@ test('built chat never puts a late diagram in a newer answer, and stops waiting 
     await resend('Draw a diagram of latency.');
     await expect(message.getByText('Diagram:')).toBeVisible();
     await expect.poll(() => waiting.length).toBe(2);
+    // The first of two diagrams fails after its question was replaced.
+    await resend('Draw a diagram of throughput.');
+    await expect(message.locator('.editable-text')).toHaveText('Draw a diagram of throughput.');
+    await expect(message.getByText('Diagram:')).toBeVisible();
+    await expect.poll(() => waiting.length).toBe(3);
     await waiting[1].fulfill({status: 500, json: {}});
+    await page.waitForTimeout(500);
+    await expect(message.locator('.skeleton-loader, .loader').first()).toBeAttached();
+    await waiting[2].fulfill({status: 500, json: {}});
     await expect(message.locator('.skeleton-loader, .loader')).toHaveCount(0);
     await expect(message).toContainText(passage);
   });

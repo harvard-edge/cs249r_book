@@ -1631,6 +1631,13 @@ async function createQuadrantChart(data) {
   }
 }
 
+// The answer waiting for this diagram, unless its question was sent again since.
+function takeWaitingAnswer(id) {
+  const waiting = diagramElementMap.get(id);
+  diagramElementMap.delete(id);
+  return waiting?.clone.querySelector(`#${waiting.previewId}`) ? waiting : null;
+}
+
 async function handleMermaidDiagramAction(text, id) {
   try {
     const prompt = getConfig_mermaid.get_field("prompt") + "\n" + text;
@@ -1650,18 +1657,15 @@ async function handleMermaidDiagramAction(text, id) {
         // If we get a successful result, use it immediately
         if (result.success) {
           const messageContent = `${result.element.outerHTML}`;
-          const storedData = diagramElementMap.get(id);
+          const answered = diagramElementMap.has(id);
+          const storedData = takeWaitingAnswer(id);
 
-          // The question may have been edited and sent again in the meantime.
-          if (storedData && !storedData.clone.querySelector(`#${storedData.previewId}`)) {
-            diagramElementMap.delete(id);
-          } else if (storedData) {
+          if (storedData) {
             // Remove loaders before inserting diagram
             removeSkeletonLoaders(storedData.clone);
             insertDiagramElements(messageContent, storedData.clone);
             await saveChatHistory();
-            diagramElementMap.delete(id);
-          } else {
+          } else if (!answered) {
             mermaidCache.set(id, {
               code: result.code,
               content: messageContent,
@@ -1686,10 +1690,13 @@ async function handleMermaidDiagramAction(text, id) {
   } catch (error) {
     console.error("Error in handleMermaidDiagramAction:", error);
     // Do not leave the answer waiting for a diagram that will not come.
-    const waiting = diagramElementMap.get(id);
-    if (waiting) removeSkeletonLoaders(waiting.clone);
-    else mermaidCache.set(id, { failed: true, timestamp: Date.now() });
-    diagramElementMap.delete(id);
+    if (diagramElementMap.has(id)) {
+      const waiting = takeWaitingAnswer(id);
+      if (waiting) {
+        removeSkeletonLoaders(waiting.clone);
+        await saveChatHistory();
+      }
+    } else mermaidCache.set(id, { failed: true, timestamp: Date.now() });
     return {
       success: false,
       error: error.message,

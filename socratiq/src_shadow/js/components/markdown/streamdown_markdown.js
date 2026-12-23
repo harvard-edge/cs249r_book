@@ -1251,7 +1251,8 @@ export function initializeSpoilerEditing(preview) {
     if (!editableText || !enterButton) return;
 
     // Sanitizing removes this attribute, also from saved chats.
-    editableText.setAttribute('contenteditable', 'true');
+    // Plain text only, so pasting cannot add markup. Older browsers refuse that value.
+    try { editableText.contentEditable = 'plaintext-only'; } catch { editableText.contentEditable = 'true'; }
     // Add tooltip-style hint
     editableText.setAttribute('title', 'Click to edit, press Enter to submit');
     
