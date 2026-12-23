@@ -1,3 +1,5 @@
+import { BYOK_PROVIDERS } from '../src_shared/byok-provider.js';
+
 export const htmlContent = `
 <!DOCTYPE html>
 <html lang="en">
@@ -592,7 +594,7 @@ export const htmlContent = `
           <label for="api-model" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">Model</label>
           <input type="text" id="api-model" 
             class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-zinc-700 dark:text-white"
-            placeholder="Model name (e.g., gemini-2.5-flash, claude-sonnet-4-20250514)">
+            placeholder="Model name (e.g., ${BYOK_PROVIDERS['google-gemini'].defaultModel}, ${BYOK_PROVIDERS.anthropic.defaultModel})">
         </div>
 
         <!-- API Endpoint URL Input -->

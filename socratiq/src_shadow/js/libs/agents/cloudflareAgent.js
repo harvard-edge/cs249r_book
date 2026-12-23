@@ -200,6 +200,7 @@ async function tryMultipleProvidersSingle(
         return fullResponse;
       }
     } catch (error) {
+      if (error.incomplete) throw error;
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
@@ -253,6 +254,7 @@ async function* tryMultipleProvidersStream(
         return; // Success with custom API
       }
     } catch (error) {
+      if (error.incomplete) throw error;
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
@@ -437,6 +439,12 @@ async function callCloudflareWithLegacyFormat(legacyParams, provider = DEFAULT_P
 // Get current user settings from localStorage
 function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
+}
+
+// Identifies the service that the next request would use.
+export function currentService() {
+  const { enabled, provider, endpoint, model, apiKey } = getCurrentSettings().customAPI ?? {};
+  return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
 }
 
 export {
