@@ -36,7 +36,6 @@ export async function clearSession() {
     localStorage.removeItem("tinytorch_token");
     localStorage.removeItem("tinytorch_refresh_token");
     localStorage.removeItem("tinytorch_user");
-    sessionStorage.removeItem("tinytorch_location_checked");
 
     // 2. Clear all Supabase and auth-related keys from localStorage
     const keysToRemove = [];

@@ -2,7 +2,7 @@ import { injectStyles } from './modules/styles.js';
 import { renderLayout, updateNavState } from './modules/ui.js';
 import { getSession } from './modules/state.js';
 import { openModal, closeModal, handleToggle, handleAuth, handleLogout, setMode, verifySession, signInWithSocial, supabase } from './modules/auth.js';
-import { openProfileModal, closeProfileModal, handleProfileUpdate, geocodeAndSetCoordinates, checkAndAutoUpdateLocation, setupProfileDeleteEvents } from './modules/profile.js';
+import { openProfileModal, closeProfileModal, handleProfileUpdate, geocodeAndSetCoordinates, setupProfileDeleteEvents } from './modules/profile.js';
 import { setupCameraEvents } from './modules/camera.js';
 import { getBasePath } from './modules/config.js';
 
@@ -57,8 +57,6 @@ import { getBasePath } from './modules/config.js';
         // 3. Verify Session (Async)
         verifySession();
         
-        // 3.5 Check and Auto-update Location (Async, non-blocking)
-        checkAndAutoUpdateLocation();
     });
 
     // 2.7 Listen for Auth Changes (Fixes OAuth redirect lag)

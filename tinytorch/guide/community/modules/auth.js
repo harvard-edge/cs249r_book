@@ -415,7 +415,6 @@ export async function handleLogout() {
         localStorage.removeItem("tinytorch_token");
         localStorage.removeItem("tinytorch_refresh_token");
         localStorage.removeItem("tinytorch_user");
-        sessionStorage.removeItem("tinytorch_location_checked");
         updateNavState();
         closeProfileModal();
         window.location.href = basePath + '/index.html';

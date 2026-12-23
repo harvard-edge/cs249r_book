@@ -17,6 +17,9 @@ for the canonical list.
 - `tito nbgrader generate` no longer stages a notebook whose solution markers are gone, which could release typed answers.
 - `tito system update` now updates `tinytorch/extensions/` and `tinytorch/models/`, and names the folders it replaces. An existing install gets those two folders from the update after this one.
 - `tito setup` installs into the `.venv` it creates.
+- Tests of supplied code are now worth 0 points, so an untouched notebook earns nothing. The course total drops from 1,915 points to 1,342. Regenerate and re-release assignments to pick this up.
+- TinyDigits is distributed under CC BY 4.0, the license of its UCI source.
+- The community site no longer looks up a visitor's location from their IP address.
 
 ## [0.2.4] — 2026-12-18
 
