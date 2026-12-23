@@ -9,7 +9,7 @@ test('legacy study reviews, deck ownership, backups, and saved-message export', 
   let browser;
   try {
     for(let attempt=0;attempt<100;attempt++) {
-      try {if((await fetch('http://127.0.0.1:4187')).ok) break;} catch {}
+      try {if((await fetch('http://127.0.0.1:4187/js/index.js')).ok) break;} catch {}
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     browser=await chromium.launch({headless:true});

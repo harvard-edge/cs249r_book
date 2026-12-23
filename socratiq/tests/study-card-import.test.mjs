@@ -29,6 +29,15 @@ test('import validation rejects an invalid final record before the input can be 
   for (const data of [null, [], {}, { chapter_card_sets: {} }, { chapter_card_sets: [{ chapter: -1, cards: [] }] }, { chapter_card_sets: [{ chapter: 0, cards: Array.from({ length: 10001 }, (_, id) => ({ id, question: 'Q', answer: 'A' })) }] }]) assert.throws(() => validateFlashcardImport(data));
 });
 
+test('import accepts 1,000 decks and 10,000 cards, and rejects one more of either', () => {
+  const decks = count => ({ chapter_card_sets: Array.from({ length: count }, (_, chapter) => ({ chapter, cards: [] })) });
+  const cards = count => ({ chapter_card_sets: [{ chapter: 0, cards: Array.from({ length: count }, (_, id) => ({ id, question: 'Q', answer: 'A' })) }] });
+  assert.equal(validateFlashcardImport(decks(1000)).chapter_card_sets.length, 1000);
+  assert.throws(() => validateFlashcardImport(decks(1001)));
+  assert.equal(validateFlashcardImport(cards(10000)).chapter_card_sets[0].cards.length, 10000);
+  assert.throws(() => validateFlashcardImport(cards(10001)));
+});
+
 test('Anki parsing keeps the first headerless card and round trips quoted multiline content', t => {
   t.mock.method(console, 'error', () => {});
   const parsed = AnkiConverter.parseAnkiCSV('\n#separator:tab\n\nFront one\tBack one\n# Constructed ignored comment\nFront two\tBack two');

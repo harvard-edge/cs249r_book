@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {fileURLToPath} from 'node:url';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 test('flashcard exports, imports, active selections and starter cards preserve user decks', {timeout: 60000}, async t => {
   const port = Number(process.env.STUDY_DECK_PORT || 4268);

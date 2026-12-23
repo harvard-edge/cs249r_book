@@ -1,9 +1,10 @@
 // Opt-in live evaluation of SocratiQ tutoring modes. Excluded from CI.
 //
 // Injects the local reader bundle into public MLSysBook chapters (the site's own
-// reader.js is replaced, so only the local build runs), drives each mode through
-// the real reader UI, and sends requests to the live gateway. Saves the raw
-// request and SSE response for every request, a manifest, and a scored summary.
+// reader.js is replaced, so only the local build runs), follows a script of
+// explanation, check and follow-up steps in the real reader UI, and sends requests to the live gateway. Saves the raw
+// request and SSE response of the last request in each step, a manifest, and a
+// scored summary.
 //
 // The checks below are deterministic and were fixed before the first run (run 1
 // scored rendered text by mistake; scoring now uses the streamed Markdown, with

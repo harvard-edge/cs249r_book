@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {readFile, writeFile} from 'node:fs/promises';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 // Constructed questions and scores exercise browser IndexedDB; no provider calls.
 test('legacy quizzes isolate same-title volumes, retain old records, and preserve selected source scope', {timeout:90000}, async () => {
@@ -18,14 +18,14 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
     const baseUrl=`http://127.0.0.1:${server.httpServer.address().port}`;
     browser=await testBrowser.launch({headless:true});
     const page=await browser.newPage();
-    await page.route('**/night-quiz-harness.html',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Constructed quiz storage harness</title><body></body>'}));
+    await page.route('**/quiz-fixture.html',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Constructed quiz storage harness</title><body></body>'}));
     // Keep ini_quiz's chat callback isolated from the widget bootstrap.
     await page.route('**/js/index.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
     if(process.env.QUIZ_STORAGE_BASELINE) {
       const source=await readFile(process.env.QUIZ_STORAGE_BASELINE,'utf8');
       await page.route('**/js/components/quiz/quiz-storage.js',route=>route.fulfill({contentType:'text/javascript',body:source}));
     }
-    await page.goto(`${baseUrl}/night-quiz-harness.html`);
+    await page.goto(`${baseUrl}/quiz-fixture.html`);
     const receipt=await page.evaluate(async()=>{
       const api=await import('/js/components/quiz/quiz-storage.js');
       const {getDBInstance}=await import('/js/libs/utils/indexDb.js');

@@ -20,8 +20,8 @@ test('review commits before refreshing card state for the next grade', {timeout:
     await server.listen();
     browser = await chromium.launch({headless: true});
     const page = await browser.newPage();
-    await page.route('**/night-qa-blank', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><title>Constructed review interleaving</title>'}));
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/night-qa-blank`);
+    await page.route('**/blank', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><title>Constructed review interleaving</title>'}));
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/blank`);
     const result = await page.evaluate(async () => {
       const {SpacedRepetitionModal} = await import('/js/components/spaced_repetition/spaced-repetition-modal-handler.js');
       const {FlashCard} = await import('/js/components/spaced_repetition/spaced-repetition.js');

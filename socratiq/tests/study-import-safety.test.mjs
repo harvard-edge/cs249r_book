@@ -8,8 +8,8 @@ import {execFileSync} from 'node:child_process';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-import {testBrowser} from './legacy-test-browser.mjs';
-const output=resolve(process.env.SOCRATIQ_TEST_RECEIPT_DIR||'/tmp/socratiq-sidebar-redteam');
+import {testBrowser} from './study-test-browser.mjs';
+const output=resolve(process.env.SOCRATIQ_TEST_RECEIPT_DIR||'/tmp/socratiq-study-import-safety');
 test('imported title question and tag stay literal and inert in both production sidebar renderers',{timeout:90000},async()=>{
  await mkdir(output,{recursive:true});
  // A local preview may already own a fixed port. Always test our Vite instance.
@@ -51,7 +51,7 @@ test('imported title question and tag stay literal and inert in both production 
    return{input:data,storedChapters:chapters,storedCards:cards,modal:modalResult,ui:uiResult};
   });
   await writeFile(resolve(output,'raw.json'),JSON.stringify({result,blocked},null,2));await page.screenshot({path:resolve(output,'sidebar.png')});
-  const hashes={};for(const file of ['src_shadow/js/components/spaced_repetition/spaced-repetition-modal-handler.js','src_shadow/js/components/spaced_repetition/handlers/ui-handler.js','src_shadow/js/components/spaced_repetition/utils/sidebar-text.js','tests/night-redteam-sidebar.test.mjs']){const data=await readFile(new URL('../'+file,import.meta.url));hashes[file]=createHash('sha256').update(data).digest('hex');await writeFile(resolve(output,file.replaceAll('/','__')+'.snapshot'),data);}
+  const hashes={};for(const file of ['src_shadow/js/components/spaced_repetition/spaced-repetition-modal-handler.js','src_shadow/js/components/spaced_repetition/handlers/ui-handler.js','src_shadow/js/components/spaced_repetition/utils/sidebar-text.js','tests/study-import-safety.test.mjs']){const data=await readFile(new URL('../'+file,import.meta.url));hashes[file]=createHash('sha256').update(data).digest('hex');await writeFile(resolve(output,file.replaceAll('/','__')+'.snapshot'),data);}
   await writeFile(resolve(output,'manifest.json'),JSON.stringify({timestamp:new Date().toISOString(),command:process.argv,kind:'Constructed validated import and production sidebar browser regression',sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:Boolean(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim()),hashes,seeds:'none'},null,2));
   assert.equal(result.storedChapters.find(chapter=>chapter.chapter===876).title,result.input.chapter_card_sets[0].title);
   for(const name of ['modal','ui']){const raw=result[name];assert.equal(raw.active,0,`${name} creates active imported HTML`);assert.deepEqual(raw.executed,{title:false,question:false,tag:false});assert(raw.chapterText.includes(result.input.chapter_card_sets[0].title));assert(raw.tagText.includes(result.input.chapter_card_sets[0].cards[0].tags[0]));assert(raw.tags.includes(result.input.chapter_card_sets[0].cards[0].tags[0]));}

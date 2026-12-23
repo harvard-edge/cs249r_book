@@ -23,10 +23,10 @@ test('stored quiz history exports both PDF tables through the ESM plugin', {time
     const port = server.httpServer.address().port;
     browser = await chromium.launch({headless: true});
     const page = await browser.newPage();
-    await page.route('**/night-qa-blank', route => route.fulfill({
+    await page.route('**/blank', route => route.fulfill({
       contentType: 'text/html', body: '<!doctype html><title>Constructed PDF fixture</title>',
     }));
-    await page.goto(`http://127.0.0.1:${port}/night-qa-blank`);
+    await page.goto(`http://127.0.0.1:${port}/blank`);
     // Load dependencies before creating the stored attempt, avoiding optimizer reloads.
     await page.evaluate(async () => {
       await import('/js/components/quiz/generateQuizPDF.js');

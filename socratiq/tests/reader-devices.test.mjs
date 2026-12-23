@@ -49,7 +49,7 @@ test('independent production-bundle browser and viewport matrix', {timeout: 2400
   const manifest = {
     classification: 'Measured browser interactions on authored HTML and constructed provider responses',
     started: new Date().toISOString(), codeSHA: runGit('rev-parse', 'HEAD'), dirty: Boolean(runGit('status', '--porcelain')),
-    command: 'node --test tests/independent-user-qa.test.mjs',
+    command: 'node --test tests/reader-devices.test.mjs',
     testHash: digest(await readFile(new URL(import.meta.url))),
     filters: {browsers: process.env.QA_BROWSERS || null, volumes: process.env.QA_VOLUMES || null, devices: process.env.QA_DEVICES || null},
     workingDiffHash: digest(execFileSync('git', ['diff', 'HEAD'], {cwd: repo, maxBuffer: 64 * 1024 * 1024})),

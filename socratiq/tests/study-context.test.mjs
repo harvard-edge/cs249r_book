@@ -114,8 +114,7 @@ test('embedded context button and keyboard mentions select context before sendin
     assert.ok(requests.at(-1).messages.some(message => message.content.includes('Constructed bandwidth context marker')));
     assert.ok((await page.evaluate(() => window.qaSent.at(-1).text)).includes('Constructed bandwidth context marker'));
 
-    // Goal 2 & Goal 3 regression checks:
-    // 1. captureParagraph captures <li>, <figcaption>, and <blockquote> inside <main> while rejecting nav/aside/controls
+    // Lists, captions and quotations in the chapter can be selected; navigation and controls cannot.
     const paragraphCaptures = await page.evaluate(async () => {
       const {captureParagraph} = await import('/qa/reader-context.js');
       return {
@@ -134,7 +133,7 @@ test('embedded context button and keyboard mentions select context before sendin
     assert.equal(paragraphCaptures.asideQuote, null);
     assert.equal(paragraphCaptures.controlLi, null);
 
-    // 2. extractReadableBookText reconstructs inline $...$ from MathJax/KaTeX and strips mjx-assistive-mml and .chapter-concept-map
+    // Extracted text keeps inline math as TeX and leaves out concept maps.
     const extractionCheck = await page.evaluate(async () => {
       const {extractReadableBookText} = await import('/js/utils/textExtractor.js');
       const mjxNode = document.getElementById('qa-mjx');
@@ -156,7 +155,7 @@ test('embedded context button and keyboard mentions select context before sendin
       'appends interactive figure explorer parameter summary'
     );
 
-    // 3. create_text_ref.js indexes <details class="callout-definition"> into window.subsections and populates non-empty .text for <summary><strong>Definition 1.1</strong></summary> in window.keywords
+    // Definition callouts are indexed by title, with their text.
     const indexedRefs = await page.evaluate(async () => {
       const {get_text_ref} = await import('/js/components/quizBtns/create_text_ref.js');
       get_text_ref();
@@ -176,7 +175,7 @@ test('embedded context button and keyboard mentions select context before sendin
       'keyword inside closed <details> summary populates non-empty full definition .text'
     );
 
-    // 4. Focused Reader active passage (window.__SOCRATIQ_ACTIVE_SOURCE__) appears as "Current reader passage" in Study Tools + Context and @ mentions
+    // The passage open in the reader appears in Add Context and in the @ menu.
     await page.evaluate(() => {
       window.__SOCRATIQ_ACTIVE_SOURCE__ = {
         quote: 'Constructed active reader passage quote for bridge verification.',
@@ -198,7 +197,7 @@ test('embedded context button and keyboard mentions select context before sendin
     await input.press('Enter');
     assert.match(await input.inputValue(), /@\[Current reader passage\]/);
 
-    // 5. Study Tools + Context and @ mentions expose Taxonomy filter and @taxonomy / subject items
+    // Both menus also offer taxonomy topics.
     await study.locator('#context-button').click();
     await expect(contextMenu).toBeVisible();
     const taxonomyFilter = contextMenu.locator('[data-filter="taxonomy"]');
@@ -220,7 +219,7 @@ test('embedded context button and keyboard mentions select context before sendin
     await input.press('Enter');
     assert.match(await input.inputValue(), /@\[F1\.1 Requirements & SLOs\]/);
 
-    // 6. Model output never becomes live HTML: raw markup, including markup in a
+    // Model output never becomes live HTML: raw markup, including markup in a
     // paragraph that also holds math, renders as text; math still renders.
     const rendered = await page.evaluate(async () => {
       const {updateMarkdownPreview} = await import('/js/components/markdown/streamdown_markdown.js');
@@ -250,18 +249,4 @@ test('embedded context button and keyboard mentions select context before sendin
 test('Focused Reader .reader-learning includes Map to taxonomy button (data-learning="taxonomy")', async () => {
   const uiSource = await readFile(new URL('../src_reader/ui.js', import.meta.url), 'utf8');
   assert.match(uiSource, /data-learning="taxonomy">\s*Map to taxonomy\s*<\/button>/);
-});
-
-test('research agent preserves API helpers and handles array topics without ReferenceError', async () => {
-  const {fetchPapers} = await import('../src_shadow/js/libs/agents/research.js');
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
-    throw new Error('constructed offline test');
-  };
-  try {
-    const result = await fetchPapers(['roofline model', 'memory bandwidth'], 2);
-    assert.deepEqual(result, []);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
 });

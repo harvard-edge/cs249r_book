@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { testBrowser } from './legacy-test-browser.mjs';
+import { testBrowser } from './study-test-browser.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -17,7 +17,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
   const errors = [];
   try {
     for (let attempt = 0; attempt < 100; attempt++) {
-      try { if ((await fetch('http://127.0.0.1:4193')).ok) break; } catch {}
+      try { if ((await fetch('http://127.0.0.1:4193/js/index.js')).ok) break; } catch {}
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     browser = await testBrowser.launch({ headless: true });

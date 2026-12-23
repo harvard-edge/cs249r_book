@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {expect} from '@playwright/test';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 test('Section Quiz uses the visible section once and preserves technical notation', {timeout:60000}, async t => {
   const server = await createServer({
@@ -36,6 +36,8 @@ test('Section Quiz uses the visible section once and preserves technical notatio
       <p style="margin-top:120vh">PRIVATE_BELOW</p></section></main></div>
       <script type="module">window.__SOCRATIQ_EMBEDDED__=true;import('/js/index.js').then(()=>window.SocratiqStudy.open());</script>`});
   });
+  // The flashcard deck selected in local storage names the chapter of a new quiz.
+  await page.addInitScript(() => localStorage.setItem('current_chapter', JSON.stringify({chapter:7, title:'Memory'})));
   await page.goto(origin + '/vol1/serving/?PRIVATE_QUERY#PRIVATE_FRAGMENT');
   const study = page.locator('#widget-chat-container');
   await expect(study.locator('#quiz-button')).toBeVisible({timeout:20000});
@@ -61,6 +63,7 @@ test('Section Quiz uses the visible section once and preserves technical notatio
     for (const fragment of question.split('______')) assert.ok(passage.includes(fragment.trim()), question);
   }
   await expect(study.locator('.ai-message-chat[data-type=quiz]')).toHaveAttribute('data-prompt', passage);
+  await expect(study.locator('.ai-message-chat[data-type=quiz] [chapter-title]').first()).toHaveAttribute('chapter-title', 'Chapter 7: Memory');
 
   // Summative retry uses one message and cannot turn wrapper text into
   // questions when the selected material has no usable passage.

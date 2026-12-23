@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn, execFileSync} from 'node:child_process';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {spawn} from 'node:child_process';
+import {testBrowser} from './study-test-browser.mjs';
 
-const port = Number(process.env.NIGHT_STORAGE_PORT || 4191);
+const port = Number(process.env.STUDY_STORAGE_PORT || 4191);
 const origin = `http://127.0.0.1:${port}`;
 
-test('legacy storage preserves constructed records through repairs and saves', {timeout: 90000}, async t => {
+test('Study storage keeps saved records through repairs and saves', {timeout: 90000}, async t => {
   const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--config', 'vite.config.dev.mjs', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {cwd: new URL('..', import.meta.url), stdio: 'ignore'});
   let browser;
   try {
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt++) {
-      try { if ((await fetch(origin)).ok) { ready = true; break; } } catch {}
+      try { if ((await fetch(`${origin}/js/index.js`)).ok) { ready = true; break; } } catch {}
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.ok(ready, 'isolated fixture server started');
@@ -20,26 +20,8 @@ test('legacy storage preserves constructed records through repairs and saves', {
     const withPage = async run => {
       const context = await browser.newContext();
       const page = await context.newPage();
-      await page.route('**/night-storage-fixture', route => route.fulfill({contentType:'text/html',body:'<!doctype html><title>Constructed storage regression fixture</title><main id="message-container"><p>Constructed saved message</p></main>'}));
-      if (process.env.NIGHT_STORAGE_BASELINE) {
-        for (const file of ['js/libs/utils/indexDb.js', 'js/libs/utils/save_chats.js', 'js/components/quiz/chapterMapService.js', 'js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js']) {
-          const body = execFileSync('git', ['show', `HEAD:socratiq/src_shadow/${file}`], {encoding: 'utf8'});
-          await page.route(`**/${file}`, async route => {
-            if (file.endsWith('spaced-repetition-indexdb.js')) {
-              // Keep Vite's bare-import transformation while restoring the
-              // baseline save method under test.
-              const response = await route.fetch();
-              const current = await response.text();
-              const start = source => source.indexOf('  async saveToLocalStorage(');
-              const end = source => source.indexOf('  purgeCardFromMemory(', start(source));
-              const originalMethod = body.slice(start(body), end(body));
-              return route.fulfill({response, body:current.slice(0,start(current))+originalMethod+current.slice(end(current))});
-            }
-            return route.fulfill({contentType:'text/javascript', body});
-          });
-        }
-      }
-      await page.goto(`${origin}/night-storage-fixture`);
+      await page.route('**/storage-fixture', route => route.fulfill({contentType:'text/html',body:'<!doctype html><title>Constructed storage regression fixture</title><main id="message-container"><p>Constructed saved message</p></main>'}));
+      await page.goto(`${origin}/storage-fixture`);
       try { await run(page); } finally { await context.close(); }
     };
 
@@ -230,7 +212,7 @@ test('legacy storage preserves constructed records through repairs and saves', {
           controls:!!container.querySelector('button[data-quiz-id="constructed"]') && !!container.querySelector('input[type="radio"]'),
           svg:!!container.querySelector('svg circle'), saved:(await manager.get('tinyMLDB_chats',7)).html_content};
       });
-      if (process.env.NIGHT_STORAGE_SCREENSHOT) await page.screenshot({path:process.env.NIGHT_STORAGE_SCREENSHOT,fullPage:true});
+      if (process.env.STUDY_STORAGE_SCREENSHOT) await page.screenshot({path:process.env.STUDY_STORAGE_SCREENSHOT,fullPage:true});
       assert.equal(result.first.id,7);
       assert.equal(result.stale.id,7);
       assert.ok(result.text.includes('Constructed restored message'));
@@ -482,16 +464,16 @@ test('legacy storage preserves constructed records through repairs and saves', {
       assert.ok(result.labels.flat().includes('Cumulative quiz passed'));
       assert.ok(result.datasets.every(dataset=>!/(Completed|Remaining)/.test(dataset.label)));
       assert.match(result.legend,/Recorded results do not measure chapter completion/);
-      if(process.env.NIGHT_STORAGE_PROGRESS_SCREENSHOT) {
-        await page.screenshot({path:process.env.NIGHT_STORAGE_PROGRESS_SCREENSHOT,fullPage:true});
+      if(process.env.STUDY_STORAGE_PROGRESS_SCREENSHOT) {
+        await page.screenshot({path:process.env.STUDY_STORAGE_PROGRESS_SCREENSHOT,fullPage:true});
         await page.locator('.stats-body').evaluate(element=>{element.scrollTop=300;});
-        await page.screenshot({path:process.env.NIGHT_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-chart.png'),fullPage:true});
+        await page.screenshot({path:process.env.STUDY_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-chart.png'),fullPage:true});
         await page.setViewportSize({width:375,height:812});
         await page.locator('.stats-body').evaluate(element=>{element.scrollTop=0;});
         await page.waitForTimeout(1200);
-        await page.screenshot({path:process.env.NIGHT_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-phone.png'),fullPage:true});
+        await page.screenshot({path:process.env.STUDY_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-phone.png'),fullPage:true});
         await page.locator('.stats-body').evaluate(element=>{element.scrollTop=350;});
-        await page.screenshot({path:process.env.NIGHT_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-phone-chart.png'),fullPage:true});
+        await page.screenshot({path:process.env.STUDY_STORAGE_PROGRESS_SCREENSHOT.replace('.png','-phone-chart.png'),fullPage:true});
       }
     }));
 

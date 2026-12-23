@@ -7,7 +7,7 @@ import {readFile} from 'node:fs/promises';
 import {createServer as createHttpServer} from 'node:http';
 import {createHash} from 'node:crypto';
 import {createServer} from 'vite';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 import {safeSourceUrl, safeSourcePosition} from '../src_shadow/js/components/tooltip/source-url.js';
 
 const invalidUrls = [
