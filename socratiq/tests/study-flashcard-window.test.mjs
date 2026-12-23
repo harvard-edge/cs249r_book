@@ -63,6 +63,8 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
         for (const [key, value] of Object.entries(local)) localStorage.setItem(key, JSON.stringify(value));
       }, {data, local});
       const open = async (page = firstPage) => {
+        // Leaving a page while it still imports modules is an error in WebKit.
+        await page.waitForLoadState('networkidle');
         await page.goto(`${origin}/test_website/encryption_textbook/index.html`);
         await page.locator('#flashcards-button').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#newDeckBtn').waitFor({state: 'attached', timeout: 60000});
