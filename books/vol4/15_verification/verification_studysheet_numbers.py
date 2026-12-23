@@ -63,9 +63,8 @@ def numbers() -> dict:
     ramp_r = round(vr * ar / (2 * j) * 1e3, 1)
     bound_r = pre_r + brake_r + ramp_r + inset
     assert abs(bound_r - restricted.result.required_distance.to("mm").magnitude) < 0.1
-    # Finish answer: weaker braking cancels nearly half of the saving the lower speed alone would give
-    speed_only = pre_r + round(vr ** 2 / (2 * a) * 1e3, 1) + round(vr * a / (2 * j) * 1e3, 1) + inset
-    assert 0.45 < (bound_r - speed_only) / (bound - speed_only) < 0.5
+    # Finish answer: weaker braking leaves the braking distance almost unchanged at the lower speed
+    assert abs(brake_r - brake) / brake < 0.01
     n.update(vr=f(vr, 1), ar=f(ar, 3), mu=f(aisle.mu_inspected_floor, 2), prer=f(pre_r, 1),
              braker=f(brake_r, 1), rampr=f(ramp_r, 1), boundr=f(bound_r, 1),
              cutr=f((1 - bound_r / bound) * 100, 0), cutv=f((1 - vr / v) * 100, 0))

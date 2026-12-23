@@ -21,7 +21,7 @@ which kernel runs on which device. These choices can change \hl{speed or memory 
 \idea{Frameworks solve three problems.}{Execution (when operations run) mainly sets overhead. Differentiation (gradients)
   adds bytes $\DataVolume$ and operations $\Operations$. Abstraction (kernel, data layout, precision) mainly sets efficiency.}
 \idea{Eager mode is easy to debug.}{It runs each operation as Python calls it, so you can inspect every value. The host (CPU) takes
-  microseconds to issue (dispatch) each one. If kernels finish sooner than that, the accelerator waits.}
+  microseconds to issue (dispatch) each one. If kernels finish sooner than that, the device waits.}
 \idea{Compilers need a graph.}{A static graph records every operation before any runs, so a compiler can combine them.
   Just-in-time (JIT) compilers do this for parts of eager code, but not across code they cannot capture.}
 \idea{Fusion cuts trips to memory.}{Fusion merges a chain of operations into one kernel, with one read, one write,
@@ -72,7 +72,7 @@ read, plus the device's cost of running the kernels back to back.\par}
 Fused chain & Bytes read and written: $2\ChainedOperationCount\TensorElementCount\ElementStorageSize$ unfused, $2\TensorElementCount\ElementStorageSize$ fused\\
 Compile breakeven & $\CompilationBreakevenCount = \dfrac{\CompilationTime}{\EagerExecutionTime - \CompiledExecutionTime}$ runs\\
 Saved activations & $\ActivationMemory \approx \BatchSize\,\LayerCount\,\SequenceLength\,\HiddenDimension\,\LayerSavedTensorCount\,\ElementStorageSize$\\
-Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$, ignoring startup. Once running, a batch takes compute $+\ \BatchTransferTime$ in turns, or about $\max($compute$, \BatchTransferTime)$ if they overlap. Overlap needs pinned memory (pages that never move) and a separate stream (work queue)\\
+Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$, ignoring startup. Once running, a batch takes compute $+\ \BatchTransferTime$ if copy and compute take turns, or about $\max($compute$, \BatchTransferTime)$ if they overlap. Overlap needs pinned memory (pages that never move) and a separate stream (work queue)\\
 \end{sheettable}
 \vspace{3pt}
 {\fontsize{8.4}{10.4}\selectfont\color{muted}The chain has $\ChainedOperationCount$ elementwise operations on $\TensorElementCount$ values of
@@ -103,9 +103,9 @@ you are choosing a framework & rule out any that cannot run the model on the tar
   \val{q2min} minutes. (b) No. \val{q2nb} runs do not repay a compile, so stay in eager mode.}
 \columnbreak
 \ans{3}{(a) \val{q3b} $\times$ \val{q3l} $\times$ \val{q3s} $\times$ \val{q3d} $\times$ \val{q3k} $\times$ \val{q3bytes} bytes
-  $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Split the batch into \val{q3micro}
-  micro-batches of \val{q3b} and add up their gradients, or use checkpointing (``Gradients cost memory'').}
-\ans{4}{(a) The copy takes \val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. In turn: \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms.
+  $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Run \val{q3micro} smaller
+  batches of \val{q3b} and add up their gradients, or use checkpointing (``Gradients cost memory'').}
+\ans{4}{(a) The copy takes \val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. Taking turns: \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms.
   Overlapped: \val{q4ovl} ms, the longer one. (b) Copy and compute share one stream, or the host waits for each
   copy, perhaps because the batch is not in pinned memory (``Host copy'').}
 \end{answers}
@@ -144,14 +144,14 @@ Device time stays \val{wtdev}~$\mu$s.\par\vspace{4pt}
   {A code change can force a new compile. In an illustrative ResNet-50 run of \val{m2img} images, eager mode takes
    \val{m2eager} s. With \val{m2rec} compiles of \val{m2comp} s, compiled mode takes \val{m2compiled} s.}{}
 \mistake{``No-grad puts the model in evaluation mode.''}%
-  {No-grad only stops saving activations for gradients. Until you also set evaluation mode, dropout still zeroes random values, so predictions
+  {No-grad only turns off recording operations and saving activations. Without evaluation mode, dropout still zeroes random values, so predictions
    for one input can vary.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} in eager mode, \val{q1kword} elementwise operations run one after another on \val{q1n} \val{q1bits}-bit values: a bias add, dropout, and ReLU (negatives become zero). Memory bandwidth is \val{wbw} TB/s; ignore values saved for backward.
-  (a) How many bytes move, and in how long, unfused and fused? (b) How much host time does fusion save?
+  (a) How many bytes move, and how long does that take, unfused and fused? (b) How much host time does fusion save?
 \item \assumed{} a model run takes \val{q2te} ms in eager mode and \val{q2tc} ms compiled. Compiling takes \val{q2comp} s. Would you
   compile it for (a) a service with \val{q2rps} runs per second all day, or (b) a notebook that recompiles every \val{q2nb} runs?
 \item \assumed{} training uses $\BatchSize =$ \val{q3b}, $\LayerCount =$ \val{q3l}, $\SequenceLength =$ \val{q3s},

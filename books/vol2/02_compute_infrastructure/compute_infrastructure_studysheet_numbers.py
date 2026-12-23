@@ -59,7 +59,7 @@ def numbers() -> dict:
     wgb = r.weight_bytes.to("GB").magnitude
     flops = r.flops_per_step.to("flop").magnitude
     n.update(wparams=f"{dec.workload.parameters.to('param').magnitude / 1e9:.1f}", wgb=f"{wgb:.1f}",
-             wgflop=c(flops / 1e9), wtcomp=f"{r.compute_time.to('ms').magnitude:.2f}",
+             wgflop=f"{flops / 1e9:.1f}", wtcomp=f"{r.compute_time.to('ms').magnitude:.2f}",
              wtmem=f"{r.memory_time.to('ms').magnitude:.1f}", wshare=f"{r.memory_share * 100:.1f}",
              wintensity=c(flops / r.weight_bytes.to("byte").magnitude))
     # Roofline points (chapter: RooflineLandscapeMath)

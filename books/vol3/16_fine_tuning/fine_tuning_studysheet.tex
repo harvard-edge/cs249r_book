@@ -18,19 +18,19 @@ when run on its own (\hl{closed-loop acceptance}). A lower training loss does no
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Behavior has three homes.}{Weights hold stable procedures. The context holds contracts that change, such as
+\idea{Behavior has three homes.}{Weights hold stable procedures. The context holds facts that change, such as
   tool schemas (call formats) and permissions. The runtime software enforces what weights cannot guarantee.}
-\idea{Train only on selected responses.}{The rest stays in the input as context. Training on observations teaches the
+\idea{Train only on selected responses.}{The rest stays as input context. Training on observations teaches the
   model to invent tool results. Never add a stop token (end marker) to a cut-off response.}
-\idea{Rebuild the input the model saw.}{Keep exactly what it received, in order. If old turns are pruned or
-  summarized, store the $\TurnHorizon$ calls separately. If each call adds equally many tokens, storage grows up to
+\idea{Rebuild the input the model saw.}{Keep it exactly, in order. If old turns are pruned or
+  summarized, store the $\TurnHorizon$ model calls separately. If each call adds equally many tokens, storage grows up to
   $(\TurnHorizon+1)/2$ times.}
 \idea{Distillation imitates checked teacher runs.}{The teacher may be a larger model or the same model with a longer prompt.
   A cheaper student model learns to produce the actions in runs that pass verification.}
 \idea{Where error is measured matters.}{Recordings can miss states the model's own actions lead to. Train on
   recoveries from injected faults, and have an expert label states the model visits (dataset aggregation, DAgger).}
 \idea{Release on closed-loop acceptance.}{Compare losses only on the same unseen tokens and mask. On the same tasks
-  and budgets, compare acceptance, valid calls, calls to renamed tools, cost per accepted task, and old skills.}
+  and budgets, compare acceptance, valid calls (also to renamed tools), cost per accepted task, and old skills.}
 \end{ideas}
 
 \vspace{10pt}
@@ -91,7 +91,7 @@ when run on its own (\hl{closed-loop acceptance}). A lower training loss does no
   {\PreferenceMargin = \PreferenceScale(\PreferredReferenceRelativeScore - \DispreferredReferenceRelativeScore),
    \quad \text{loss} = -\log\SigmoidFunction(\PreferenceMargin)}%
   {A pair is a preferred ($w$) and dispreferred ($l$) continuation of one context, with margin $\PreferenceMargin$. $\Delta$ is the log-probability of the
-   selected tokens under the model minus that under its starting checkpoint. $\PreferenceScale$ sets how strongly training resists drift.}%
+   selected tokens under the model minus that under its starting checkpoint. $\PreferenceScale$ sets how close training keeps the model to it.}%
   {$\SigmoidFunction(\PreferenceMargin)=1/(1+e^{-\PreferenceMargin})$ measures fit to one pair, not the chance of success.
    The loss, data source and trained weights (all or a small adapter) are independent choices.}{}
 \end{rightcol}
@@ -113,7 +113,7 @@ when run on its own (\hl{closed-loop acceptance}). A lower training loss does no
   \val{bsplitn} = \val{bexsplit}\% (Weight of one record in a batch). (c) Half of \val{bpnext} (the calls plus one), or \val{bpexp}$\times$
   (Rebuild the input the model saw).}
 \ans{4}{(a) No. A's loss averages all predicted tokens, B's only targets. (b) Recompute both on the same unseen
-  tokens with the same mask and averaging. (c) Closed-loop trials on the same unseen tasks and budgets, scored on the five measures in Release on closed-loop acceptance.}
+  tokens with the same mask and averaging. (c) Closed-loop trials on the same unseen tasks and budgets, scored on the measures in Release on closed-loop acceptance.}
 \end{answers}
 
 \begin{leftcol}
@@ -154,16 +154,16 @@ The tool output in the same record grows to \val{yobs} tokens. Nothing else chan
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Packing is just a speedup; it does not change what is learned.''}%
-  {Packing puts several examples in one row. With ordinary attention, tokens
-   read earlier examples, changing what is learned. Use block-diagonal attention (each example sees only itself)
-   and never train one example to predict the next.}{}
+  {Packing puts many examples in one sequence. With ordinary attention, tokens
+   read earlier examples, changing what is learned. Use block-diagonal attention (each example sees only itself).
+   Never train one to predict the next.}{}
 \mistake{``A pair score of \val{dpsig} means a \val{dpsigpct}\% chance of success.''}%
   {With $\PreferredReferenceRelativeScore$ = \val{dpdw} and $\DispreferredReferenceRelativeScore$ = $\val{dpdl}$, $\PreferenceScale$ = \val{dpbeta} gives $\PreferenceMargin$ = \val{dpz} and
    $\SigmoidFunction(\PreferenceMargin)=\val{dpsig}$, but $\PreferenceScale$ = \val{dpbetatwo} gives \val{dpztwo} and \val{dpsigtwo}. A training setting ($\PreferenceScale$) changes the score, so it is not a success rate.}{}
 \mistake{``Training \val{adfrac}\% of the weights takes \val{adfrac}\% of the memory.''}%
   {An adapter is a small trained add-on that works only with its own base, which stays frozen in memory. In an \val{adbase}-billion-weight model, a frozen weight takes \val{adfrozenb} bytes and a trained
    one \val{adtrainb}, with its gradient and optimizer values. The base (\val{adbasegb}~GB) and adapters (\val{adadaptgb}~GB) take \val{adkept}\% of
-   full training's \val{adfull}~GB. Sharing a base does not isolate agents' faults.}{}
+   full training's \val{adfull}~GB. Adapters served by one process all fail if it crashes.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -174,9 +174,9 @@ The tool output in the same record grows to \val{yobs} tokens. Nothing else chan
   (c) At \val{qe}\%, at what $\TurnHorizon$ is the first capped?
 \item A repair agent should (i) inspect the failing test before editing, (ii) call \texttt{read\_file} with its renamed
   argument \texttt{target\_uri}, and (iii) never write outside the workspace. Which of the three homes fits each? Why?
-\item \assumed{} a batch has one repair trace (\val{batchlong} targets) and \val{batchcount} lookup records (\val{batchshort} each).
-  (a) What is the trace's loss share under token and example averaging? (b) What if it is split into \val{bpieces} per-call records
-  of \val{bpiece} targets? (c) If each call adds equally many tokens and drops none, by what factor does the trace's storage grow?
+\item \assumed{} a batch has one repair record (\val{batchlong} targets) and \val{batchcount} lookup records (\val{batchshort} each).
+  (a) What is the repair's loss share under token and example averaging? (b) What if it is split into \val{bpieces} per-call records
+  of \val{bpiece} targets? (c) If each call adds equally many tokens and drops none, by what factor does its storage grow?
 \item Checkpoint A was trained with loss on all tokens, B with a mask. A shows the lower training loss.
   (a) Does that show A is better? (b) How would you compare the losses fairly? (c) What evidence decides the release?
 \end{qs}

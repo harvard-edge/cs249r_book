@@ -63,9 +63,9 @@ The \val{clusternodes} nodes share a \val{pfsaggregate} TB/s file system. Size t
   {\begin{gathered}\RequiredInputBandwidth = \InputConsumerAcceleratorCount \, \TargetComputeTimeFraction \,
    \frac{\BatchDataVolume}{\IronLawComputeTime}\\[2pt]
    \InputPipelineServiceRate = \min_{\InputPipelineStageIndex} \InputStageServiceRate_{\InputPipelineStageIndex} \geq \RequiredInputBandwidth\end{gathered}}%
-  {Each of $\InputConsumerAcceleratorCount$ accelerators reads its own batch of $\BatchDataVolume$ bytes, computes on it for
-   $\IronLawComputeTime$, and should be busy a fraction $\TargetComputeTimeFraction$ of the time. Stage
-   $\InputPipelineStageIndex$, such as decoding, runs at rate $\InputStageServiceRate_{\InputPipelineStageIndex}$. The slowest stage sets $\InputPipelineServiceRate$.}%
+  {The job needs input bandwidth $\RequiredInputBandwidth$ if each of $\InputConsumerAcceleratorCount$ accelerators computes on its own
+   $\BatchDataVolume$-byte batch for $\IronLawComputeTime$ and is busy a fraction $\TargetComputeTimeFraction$ of the time. Stage
+   $\InputPipelineStageIndex$, such as decoding, runs at rate $\InputStageServiceRate_{\InputPipelineStageIndex}$. The slowest sets $\InputPipelineServiceRate$.}%
   {Compare all stages in the same units, compressed or decoded bytes.}{}
 \fcard{Tier as a cache}%
   {\mathbb{E}[\TieredRequestServiceTime] = \HotTierHitProbability\,\HotTierServiceTime
@@ -78,8 +78,8 @@ The \val{clusternodes} nodes share a \val{pfsaggregate} TB/s file system. Size t
   {\MinimumPrefetchBufferCount = \left\lceil \frac{\TailStepIoTime}{\IronLawComputeTime} \right\rceil}%
   {Keep $\MinimumPrefetchBufferCount$ batches ready to cover a slow read of $\TailStepIoTime$ (p99: 1 read in 100 is slower).
    Host memory per node $=$ depth $\times$ batch bytes $\times$ accelerators per node.}%
-  {If reads are slower than compute on average, no queue is deep enough. If reading overlaps compute, the step then takes
-   the read time, and the waiting share is (read $-$ compute)$\,/\,$read.}{}
+  {If batches arrive more slowly than compute uses them on average, no queue is deep enough. If loading overlaps compute, the
+   waiting share is (time between arrivals $-$ compute)$\,/\,$time between arrivals.}{}
 \fcard{Checkpoint size and pause}%
   {\text{bytes} = \val{bytesperparam}\,\Parameters, \qquad
    \CheckpointWriteTime = \frac{\text{bytes} / \text{nodes}}{\text{local bandwidth}}}%
@@ -103,8 +103,8 @@ The \val{clusternodes} nodes share a \val{pfsaggregate} TB/s file system. Size t
   $\val{missx} - \val{halfden}\,\HotTierHitProbability = \val{halfmean}$ gives $\HotTierHitProbability = \val{halfnum}/\val{halfden} \approx \val{halfhit}$\%.}
 \columnbreak
 \ans{3}{(a) $\lceil \val{pnine} / \val{pms} \rceil = \val{depth}$ batches per GPU; $\val{depth} \times \val{pmb}$ MB
-  $\times\, \val{pgpus} = \val{pbuffer}$ MB. (b) No. Every read is slower than compute, so any queue drains. Each GPU waits
-  $(\val{slowms} - \val{pms}) \div \val{slowms} = \val{stallpct}$\% of the step (Prefetch depth card).}
+  $\times\, \val{pgpus} = \val{pbuffer}$ MB. (b) No. Batches arrive too slowly, so any queue drains. Each GPU waits
+  $(\val{slowms} - \val{pms}) \div \val{slowms} = \val{stallpct}$\% of the step (Prefetch depth, front).}
 \ans{4}{(a) Metadata. The evidence is metadata operations at their limit while data servers sit mostly idle. Pack the images into shards: \val{filesper}$\times$ fewer files.
   (b) $\val{roreplicas} \times \val{roweights}$ GB $=$ \val{rototal} GB: \val{roobjtime} s from the object store,
   \val{ropfstime} s from the file system, which would starve training jobs sharing it. Total bandwidth is the limit.}
@@ -154,7 +154,7 @@ interval. What changes if it writes to local drives first?
 \sheetsec{Common mistakes}
 \mistake{``If a pipeline worker crashes, just replay its work.''}%
   {If the worker already saved an event's row, appending it again counts that event twice in training. With a
-   stable key (feature version, event ID), a replay overwrites it.}{}
+   stable key, such as the event's ID, a replay overwrites it.}{}
 \mistake{``Object storage is cheap, so stream from it on every pass.''}%
   {Reads that cross a region or cloud boundary are billed per byte. At \$\val{egress}/GB, reading a \val{corpustb} TB corpus \val{epochs} times
    costs \$\val{perrun} per run, while a year of object storage costs \$\val{storeyear}.}{}
@@ -167,12 +167,12 @@ interval. What changes if it writes to local drives first?
 \item \assumed{} \val{hitpct}\% of reads hit local NVMe, and misses take \val{missx}$\times$ as long. Reads run one at a time.
   (a) What share of the all-hot rate (every read hits) is delivered? (b) What hit rate gives half of the all-hot rate?
 \item \assumed{} compute takes \val{pms} ms per batch, a p99 read takes \val{pnine} ms, a decoded batch is \val{pmb} MB, and a node has
-  \val{pgpus} GPUs. Reading overlaps compute. (a) How many ready batches per GPU cover a p99 read? How much host memory per node? (b) If every
-  read takes \val{slowms} ms instead, does a deeper queue help? What share of each step is spent waiting?
+  \val{pgpus} GPUs. Reading overlaps compute. (a) How many ready batches per GPU cover a p99 read? How much host memory per node? (b) If a batch
+  reaches each GPU only every \val{slowms} ms, does a deeper queue help? What share of each step is spent waiting?
 \item What limits each job? (a) Training goes from \val{shards} shards to \val{files} million
   single-image files, and loading stalls although the file system is rated at \val{ratedbw} GB/s. What evidence would confirm your answer?
-  What is the fix? (b) \assumed{} a new model's \val{roweights} GB of weights are loaded into \val{roreplicas} serving copies at once. How long
-  does it take from an object store serving \val{roobject} GB/s in total? From all of a \val{ropfs} TB/s file system?
+  What fixes it? (b) \assumed{} a new model's \val{roweights} GB of weights are loaded into \val{roreplicas} copies at once to serve users. How long
+  does it take from an object store supplying \val{roobject} GB/s in total? From all of a \val{ropfs} TB/s file system?
 \end{qs}
 \end{rightcol}
 \end{document}

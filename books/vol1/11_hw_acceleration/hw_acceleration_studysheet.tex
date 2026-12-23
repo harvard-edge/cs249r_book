@@ -70,7 +70,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   {\AttainableComputeRate = \min(\PeakRate,\ \Bandwidth \times \ArithmeticIntensity), \qquad \RooflineRidgePoint = \frac{\PeakRate}{\Bandwidth}}%
   {Arithmetic intensity $\ArithmeticIntensity$ is the operations done per byte moved. Below the ridge $\RooflineRidgePoint$,
    memory bandwidth $\Bandwidth$ limits the attainable rate $\AttainableComputeRate$. Above it, the peak rate $\PeakRate$ of the precision in use does.}%
-  {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run below this bound. A dense layer uses each weight once per input in a batch of $\BatchSize$, so at FP16 $\ArithmeticIntensity \approx \BatchSize$ while weights are most of the bytes.
+  {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run slower. A dense layer does 2 operations per 2-byte FP16 weight for each input in a batch of $\BatchSize$, so $\ArithmeticIntensity \approx \BatchSize$ when weights are most of the bytes.
    If decoding (generating) a token (piece of text) reads all weights from HBM, its time is at least weight bytes $\div$ $\Bandwidth$.\par
    H100 peaks, in trillions of operations per second: \val{hpeaksixteen} TFLOP/s at FP16 (16-bit) and \val{hpeakeight} TOPS at INT8 (8-bit). Bandwidth: \val{hbw} TB/s.}%
   {\begin{tikzpicture}[sheet]
@@ -140,12 +140,12 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
 \begin{answers}
 \ans{Finish}{\val{gops} billion $\div$ \val{yweightgb} GB $=$ \val{yintensity} op/byte, far below \val{ridgeeight}, so bandwidth
   is still the limit. Time: \val{yweightgb} GB $\div$ \val{hbw} TB/s $=$ \val{yfloorms} ms at best, \val{yspeedup}$\times$ faster
-  (\val{ycut}\% less time). All of it comes from halving the bytes.}
+  (\val{ycut}\% less time) because the bytes are halved.}
 \ans{1}{(a) \val{qonetotal} $\div$ (\val{qoneserialfrac} $+$ \val{qonepg}) $=$ \val{qonespeed}$\times$. (b) \val{qonetotal} $\div$ \val{qoneserialfrac} $=$ \val{qoneceiling}$\times$.
-  (c) Data loading, which sets that limit.}
+  (c) Fix data loading first.}
 \ans{2}{(a) \val{edram} $\div$ \val{esram} $=$ \val{dramoversram} reads. (b) First design: \val{qtwonaiveacc} $\times$ \val{edram} $+$
   \val{qtwomac} $=$ \val{qtwonaive} pJ. Array: \val{qtwosysacc} $\times$ \val{edram} $\div$ \val{qtwowidth} $+$ \val{qtwomac} $=$ \val{qtwosys} pJ,
-  \val{qtworatio}$\times$ less. (c) Each operand serves \val{qtwowidth} MACs.}
+  \val{qtworatio}$\times$ less. (c) Sums stay on chip, and each operand serves \val{qtwowidth} MACs.}
 \columnbreak
 \ans{3}{(a) The ridge is \val{ridgesixteen} op/byte. LayerNorm and the classifier are below it (bandwidth). The convolution is above it (compute).
   (b) \val{hbw} $\times$ \val{qthreeln} $=$ \val{qthreelnrate}, \val{hbw} $\times$ \val{qthreehead} $=$ \val{qthreeheadrate}, and the peak, \val{qthreeconvrate} TFLOP/s.
@@ -174,7 +174,7 @@ GPT-2 XL (\val{gparams} billion parameters, \val{gweightgb} GB at FP16) generate
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Do INT8 weights help decoding?}
-The same model and H100, now with INT8 weights (1 byte each) on the INT8 path (\val{hpeakeight} TOPS).\par\vspace{4pt}
+Use the same model and H100 with INT8 weights (1 byte each) and INT8 arithmetic (\val{hpeakeight} TOPS).\par\vspace{4pt}
 \textbf{Given:} each token still needs \val{gops} billion operations but reads only \val{yweightgb} GB. The INT8 ridge is
 \val{hpeakeight} $\div$ \val{hbw} $=$ \val{ridgeeight} op/byte.\par
 \textbf{You:} find the intensity, decide whether bandwidth or compute is the limit, and find the shortest time per token.
@@ -200,11 +200,11 @@ Where does the speedup come from?
 \item \assumed{} a new accelerator runs \val{qonefrac}\% of a training step's original time \val{qonegain}$\times$ faster. The other
   \val{qoneserial}\% is data loading, which does not change. (a) Find the speedup of the step. (b) What is the highest speedup any
   accelerator could give? (c) What would you fix first?
-\item Use the front's energy scale. (a) How many 8 KB SRAM reads use as much energy as one DRAM access? (b) \assumed{} one design
+\item Use the front's energy scale. (a) How many 8 KB SRAM reads use the energy of one DRAM access? (b) \assumed{} one design
   makes \val{qtwonaiveacc} DRAM accesses per multiply-accumulate (MAC). A \val{qtwowidth}-wide systolic array keeps sums on chip and reads
-  2 operands from DRAM per \val{qtwowidth} MACs. Arithmetic adds \val{qtwomac} pJ per MAC. Find each design's energy per MAC. (c) Why is the array's lower?
+  2 operands from DRAM per \val{qtwowidth} MACs. Counting only DRAM and arithmetic (\val{qtwomac} pJ per MAC), find each design's energy per MAC. (c) Why is the array's lower?
 \item On the H100 at FP16, LayerNorm (a normalization kernel) does \val{qthreeln} op/byte, ResNet-50's dense classifier \val{qthreehead} at batch
-  \val{qthreebatch}, and its stage-3 convolution \val{qthreeconv}. For each, find (a) the limit (bandwidth or compute), (b) the highest rate, and (c) a fix to try.
+  \val{qthreebatch}, and a convolution \val{qthreeconv}. For each, find (a) the limit, (b) the highest rate, and (c) a fix to try.
 \item A batch-one kernel runs far below peak. What would a profile show, and what would you do, if the limit is (a) bandwidth or
   (b) launch overhead?
 \end{qs}

@@ -28,22 +28,22 @@ the model fits this budget. How much each saving helps \hl{depends on the hardwa
   first. Retrain (quantization-aware training, QAT) only if PTQ misses the target.}
 \idea{Quantize last.}{Prune, distill and merge batch normalization (which rescales outputs) into the layer before it. Then
   calibrate value ranges, which those steps change.}
-\idea{Byte savings multiply, but speed does not.}{Conversions and poorly fitting shapes limit speed. Measure latency, energy
-  and accuracy on the device, and check that the model's confidence still matches how often it is right.}
+\idea{Byte savings multiply, but speedups do not.}{Conversions and poorly fitting shapes limit speed. Measure latency, energy
+  and accuracy on the device, and check that the model's confidence matches how often it is right.}
 \end{ideas}
 
 \vspace{12pt}
 \sheetsec{When each technique helps}
 \begin{sheettable}{@{}p{56pt} L l@{}}
 \thead{Technique} & \thead{Helps when} & \thead{Costs}\\ \midrule
-Structured pruning & whole channels are removed and the rest fit the matrix unit's fixed-size tiles & fine-tuning\\
+Structured pruning & channels (filters) are removed and the rest fill the hardware's fixed-size blocks (tiles) & fine-tuning\\
 Unstructured pruning & the kernel (the operation's code) skips zeros; space is saved only if the share of zeros exceeds index bytes $\div$ (value $+$ index bytes) & index bytes\\
 Distillation & a small student model, trained to mimic a larger teacher, fits the budget & training\\
 Quantization & storage is the limit, or the device has a fast kernel for the format & calibration\\
 \end{sheettable}
 \vspace{8pt}
 {\fontsize{8.6}{11}\selectfont\textbf{Accuracy-efficiency frontier.} Lowering the cost of a design on this frontier loses accuracy.
-  Fusing steps avoids memory trips between them, so it can move a model toward the frontier with little or no accuracy
+  Fusing steps avoids memory trips between them, which can move a model toward the frontier with little or no accuracy
   loss. Pruning, distillation and very low precision trade accuracy for savings. Stop once accuracy and resource targets are met.\par}
 \end{leftcol}%
 \begin{rightcol}
@@ -68,14 +68,14 @@ Quantization & storage is the limit, or the device has a fast kernel for the for
   \node[note, anchor=west] at ({\xs+\val{timesixteen}*\u+3},8) {\val{timesixteen} ms};
 \end{tikzpicture}\par}
 \vspace{8pt}
-{\fontsize{8.6}{11}\selectfont MobileNetV2, the camera model, spends its frame on arithmetic and activations (layer outputs), so structural techniques and fusion help. INT8 (8-bit integers) helps
+{\fontsize{8.6}{11}\selectfont MobileNetV2, the camera model, spends its time mostly on arithmetic and activations (layer outputs), so structural techniques and fusion help. INT8 (8-bit integers) helps
 by using an integer accelerator. GPT-2 XL, a language model, mostly reads bytes, so lower precision helps.\par}
 
 \vspace{12pt}
 \fcard{Decode time when memory bandwidth is the limit}%
   {\text{time per token} \approx \frac{\DataVolume}{\Bandwidth}}%
-  {For each token (batch size one), decoding reads all the weights and the key-value (KV) cache, which holds earlier tokens'
-   keys and values. $\DataVolume$ $=$ weight bytes $+$ cache bytes; $\Bandwidth$ is memory bandwidth.
+  {To generate each text token (batch size one), decoding reads all weights and the key-value (KV) cache, which holds data
+   from earlier tokens. $\DataVolume$ $=$ weight bytes $+$ cache bytes; $\Bandwidth$ is memory bandwidth.
    Weight bytes $=$ parameters $\times$ \val{fpbytes}, \val{intbytes} or \val{nibblebytes} bytes (\val{fpbits}, \val{intbits}, \val{nibblebits} bits).}%
   {Weight-only quantization does not shrink the cache. It saves time only if converting back (dequantization) is fused into the multiply.}{}
 \fcard{Amdahl's law for one stage}%
@@ -98,7 +98,7 @@ by using an integer accelerator. GPT-2 XL, a language model, mostly reads bytes,
 \begin{answers}
 \ans{Finish}{Each token reads \val{weighteight} $+$ \val{kvmb} $=$ \val{totaleight} MB. The time is \val{totaleight} MB $\div$ \val{phonebw} GB/s $=$
   \val{timeeight} ms (\val{rateeight} tokens/s), \val{speedeight}$\times$ faster than 16-bit. The energy is \val{totaleight} MB $\times$ \val{drampj} pJ/byte $=$
-  \val{energyeight} J, \val{energycuteight}$\times$ less. INT8 only halves the weight bytes, while INT4 quarters them (\val{speedfour}$\times$ faster). Neither shrinks the cache.}
+  \val{energyeight} J, \val{energycuteight}$\times$ less. INT8 only halves the weight bytes, while \val{nibblebits}-bit precision quarters them (\val{speedfour}$\times$ faster). Neither shrinks the cache.}
 \ans{1}{(a) $\QuantizationScale = \val{qrange}/\val{qsteps} = \val{qscale}$; $\QuantizationZeroPoint = \text{round}(\val{qneglo}/\val{qscale}) = \val{qzero}$;
   $\QuantizedIntegerCode = \text{round}(\val{qdiv} + \val{qzero}) = \val{qcode}$. (b) $\val{qscale} \times (\val{qcode} - \val{qzero}) = \val{qback}$, so the error is
   \val{qerr}. That is less than half a step, \val{qhalf} (see Affine quantization).}
@@ -106,9 +106,9 @@ by using an integer accelerator. GPT-2 XL, a language model, mostly reads bytes,
 \ans{2}{(a) Arithmetic and activations, because weight reads are only \val{mobileshare}\% of the frame. The structure tier cuts the arithmetic
   (channel pruning, distillation), and the execution tier cuts activation traffic (fusion). (b) INT8 lowered the precision and also moved the model onto the integer accelerator
   (see Where one result's time goes). (c) Time INT8 on the same CPU.}
-\ans{3}{(a) No. Each kept value costs \val{valuebytes} $+$ \val{indexbytes} $=$ \val{keptbytes} bytes, against \val{valuebytes} in the dense layer, so the stored layer is
+\ans{3}{(a) No. Each kept value costs \val{valuebytes} $+$ \val{indexbytes} $=$ \val{keptbytes} bytes, against \val{valuebytes} when dense, so the layer is
   \val{keptshare} $\times$ \val{keptbytes} $=$ \val{storedratio}$\times$ the dense size. It saves space only if more than
-  \val{indexbytes}/\val{keptbytes} of the weights (about \val{breakeveneight}\%) are zero. (b) Remove whole channels, which need no index (see When each technique helps).}
+  \val{indexbytes}/\val{keptbytes} of the weights (about \val{breakeveneight}\%) are zero. (b) Structured pruning: whole channels need no index (see When each technique helps).}
 \ans{4}{(a) $\val{unity}/(\val{restfrac} + \val{modelfrac}/\val{modelgain}) = \val{overall}\times$. (b)
   $\val{unity}/\val{restfrac} = \val{ceiling}\times$, the limit for an infinitely fast model (see Amdahl's law).}
 \end{answers}
@@ -169,7 +169,7 @@ smaller than the 4-bit one?
   (b) The 32-bit model took \val{cpuframe} ms on the CPU, and the INT8 model takes \val{npuframe} ms. Why did INT8 help so much? (c) What phone measurement would help
   separate the effect of lower precision from that of the new processor?
 \item Assume pruning sets \val{sparsepct}\% of a layer's weights to zero at scattered positions. Each remaining 8-bit value is stored with a 16-bit
-  column index. (a) Is the stored layer smaller than the dense one? (b) What would you do instead to save space?
+  column index. (a) Is the stored layer smaller than the dense one? (b) What other kind of pruning would save space?
 \item Assume a model takes \val{modelpct}\% of a request's latency and compression makes it \val{modelgain}$\times$ faster.
   (a) How much faster is the whole request? (b) What is the largest speedup that compressing the model could give?
 \end{qs}

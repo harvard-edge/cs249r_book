@@ -10,20 +10,20 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-When training is split across GPUs, they must exchange data. A \hl{collective} is a group exchange
+GPUs that share a training job must exchange data. A \hl{collective} is a group exchange
 defined by what each \emph{rank} (usually one GPU) holds afterward. Its \hl{schedule}, the order of sends, determines its time.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Choose a collective by its result.}{AllReduce leaves the full sum on every rank. It is ReduceScatter
-  (one summed piece, or \emph{shard}, per rank), then AllGather, each half the bytes. Call only what the next step needs.}
-\idea{Estimate each round's time from its chunk.}{Every round adds a startup to its transfer. A ring
+\idea{Choose a collective by its result.}{AllReduce gives every rank the full sum. It is ReduceScatter
+  (one summed piece, or \emph{shard}, per rank), then AllGather (all shards), each half the bytes. Call only what the next step needs.}
+\idea{Estimate each round's time from its chunk.}{Every round adds a startup delay to its transfer. A ring
   needs more rounds and smaller chunks as the group grows, so startup can dominate even for large tensors.}
-\idea{Rings save bytes; trees save rounds.}{Without compression or summing in network switches,
-  no AllReduce has a shorter transfer time than a ring. The simple tree needs few rounds but resends the whole tensor at each level.}
-\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast NVLink, send one shard per GPU across nodes,
+\idea{Rings move data faster, but trees need fewer rounds.}{With equal links and no compression
+  or summing in switches, no AllReduce transfers data faster than a ring. Each simple tree level resends the whole tensor.}
+\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast GPU links (NVLink), send one shard per GPU across nodes,
   then gather. Shards sharing a port take turns.}
 \idea{The slowest part limits AllToAll.}{Each rank sends different data to every other. The slowest of startup,
   sending, receiving, and the network's busiest links sets the minimum time. Uneven load can overload one receiver.}
@@ -155,7 +155,7 @@ A bucket is a group of gradients sent together. A ring sums one over NDR ports, 
 \item Transfer adds \val{bytessmall} and \val{byteslarge} ms. Ring totals: \res{\val{ringsmall} ms} and
   \res{\val{ringlarge} ms}, \val{ringslowdown}$\times$ as long for nearly equal bytes.
 \end{steps}
-\takeaway{Compare the chunk, not the bucket, with the knee. Fewer rounds or larger buckets reduce the startup share, but larger buckets start later.}
+\takeaway{Compare the chunk, not the bucket, with the knee. Fewer rounds or larger buckets reduce the startup share, but larger buckets take longer to fill.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -171,7 +171,7 @@ this? (c) Estimate a double binary tree's time.
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``An expert exchange takes as long as its average traffic.''}%
-  {With even routing, suppose each GPU receives \val{rxuniform} MB of tokens from the others. That takes at least
+  {With even routing, suppose each GPU receives \val{rxuniform} MB of tokens. That takes at least
    \val{bounduniform}\,$\MicroUnitPrefix$s on an NDR port. If one receives \val{skew}$\times$ as much (\val{rxhot} MB), the
    exchange takes at least \val{boundhot}\,$\MicroUnitPrefix$s.}{}
 \mistake{``Asynchronous AllReduce hides all communication.''}%

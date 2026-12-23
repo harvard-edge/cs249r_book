@@ -146,7 +146,7 @@ def numbers() -> dict:
     # Q4 ASSUMED: retry layers, attempts per layer, and blocking call pool limits
     q_layers, q_att = 2, 4
     q_pool, q_calls, q_cap = 256, 200, 48
-    n.update(qlayersphrase=f"{fmt_word(q_layers).capitalize()} nested layers",
+    n.update(qlayersphrase=f"{fmt_word(q_layers).capitalize()} nested software layers",
              qatt=f"{q_att}", qlayered=f"{q_att ** q_layers}",
              qpool=f"{q_pool}", qcalls=f"{q_calls}", qcap=f"{q_cap}",
              qfree=f"{q_pool - q_calls}", qprotected=f"{q_pool - q_cap}")

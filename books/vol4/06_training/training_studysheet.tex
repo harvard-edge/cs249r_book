@@ -4,7 +4,7 @@
 \input{training_studysheet_numbers}
 \sheetvolume{4}
 \sheetchapter{6}{Policy Training}
-\sheetsources{Numbers from the chapter's mlsysim scenarios for the cage-door latch on the warehouse mobile manipulator (illustrative); questions marked assumed use new inputs.}
+\sheetsources{Illustrative numbers from the chapter's scenarios for a robot opening a cage-door latch; questions marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -12,17 +12,17 @@
 \begin{bigidea}
 A policy is a model that proposes motions from sensor readings. Its weights keep no record of how it was trained,
 so its training score can rise without showing a \hl{hidden dependency} on demonstrations, a simulator or a base model.
-Once an action crosses the \hl{causal boundary} and moves the real machine, more training cannot undo it, so a
+Once an action crosses the \hl{causal boundary} from software to the real machine, more training cannot undo it, so a
 \hl{policy manifest} first records the training stages, base model, data and simulator gaps.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Every training source leaves a dependency that no score shows.}{Loss and simulated reward measure only
-  fit to that source, so policy rankings can reverse on hardware.}
-\idea{Squared error teaches the average action.}{If equally many demonstrators turn left and right at a
-  column, the average can hit it (mode averaging). More data does not help. A multimodal decoder can pick either route.}
+\idea{Every training source leaves a dependency that no score shows.}{A training score judges a policy only
+  on that source, so rankings can reverse on hardware.}
+\idea{Squared error teaches the average action.}{If demonstrators pass a column on both sides,
+  the average can hit it (mode averaging). More data does not help. A multimodal decoder models both routes and picks one.}
 \idea{Drift is a separate failure.}{Small errors carry the policy into states nobody demonstrated. A support
   monitor can flag these states. Recovery demonstrations help only where a return is still possible.}
 \idea{Check slack for asynchronous decoders.}{Slack is the renewal period (time between proposals) minus inference
@@ -43,7 +43,7 @@ Simulation RL & simulated attempts (rollouts) & the contact model; omitted mecha
 Trial on the machine & real rollouts & rig and states tried\\
 Pretrain, then post-train & other robots' data, then task data & the base model; old skills may be lost\\
 \end{sheettable}
-\par\vspace{4pt}{\fontsize{9}{11.4}\selectfont Offline RL estimates each action's value (expected total reward) from a fixed log. It can overrate actions the log
+\par\vspace{4pt}{\fontsize{9}{11.4}\selectfont Offline RL estimates each action's value (expected future reward) from a fixed log. It can overrate actions the log
   never tried, which the policy then picks. A conservative objective lowers those estimates, but it cannot teach
   behavior for states the log lacks.\par}
 \end{leftcol}%
@@ -84,8 +84,8 @@ Pretrain, then post-train & other robots' data, then task data & the base model;
    \end{tikzpicture}}
 \fcard{Bounded adaptation}%
   {\NominalControlCommand = \BaseControllerPolicy + \ResidualGate\,\FiniteChange\Policy}%
-  {Command $\NominalControlCommand$ adds a learned correction $\FiniteChange\Policy$ to a frozen policy
-   $\BaseControllerPolicy$. The gate sets $\ResidualGate = 0$ outside approved contact.}%
+  {Command $\NominalControlCommand$ adds a learned correction $\FiniteChange\Policy$ to a fixed policy
+   $\BaseControllerPolicy$. Gate $\ResidualGate$ is 1 in approved contact, otherwise 0.}%
   {Old trials do not cover a new checkpoint (saved set of weights).}{}
 \end{rightcol}
 
@@ -103,14 +103,14 @@ Pretrain, then post-train & other robots' data, then task data & the base model;
   decoder. Door: recovery demonstrations, where a return is possible. (c) The support monitor flags the state at the
   door but not at the column (key ideas on squared error and on drift).}
 \ans{4}{(a) \res{At most \val{supported} of \val{cells}}. Simulator gaps or machine limits could remove even that one. (b) No. The
-  other robots' episodes were not collected on this door and machine, so they support none of its cells (key idea on the manifest).}
+  other robots' data was not collected on this door and machine, so it supports no cell here (key idea on the manifest).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Can a diffusion decoder replace ACT?}
 ACT (Action Chunking with Transformers) decodes in one pass and takes \val{act}\,ms. A multimodal diffusion decoder
-takes \val{ddim}\,ms: \val{enc}\,ms to encode, then \val{evals} evaluations. The setpoint step is \val{step}\,ms, the
+takes \val{ddim}\,ms: \val{enc}\,ms to encode, then \val{evals} evaluations that refine a noisy action. The setpoint step is \val{step}\,ms, the
 renewal period \val{renew}\,ms and the jitter allowance \val{jitter}\,ms.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
@@ -143,21 +143,21 @@ continue only while its lease, the robot's state and the sensor evidence behind 
 \begin{practicebox}\boxtitle{The same decoder with \val{turnevals} evaluations}
 \assumed{} step distillation retrains the diffusion decoder to need \val{turnevals} evaluations. Other costs stay the same.\par\vspace{4pt}
 \textbf{Given:} $\ProposerInferenceTime$ = \val{enc} + \val{turnevals} $\times$ \val{pereval} = \val{turnlat}\,ms.\par
-\textbf{You:} (a) Does it fit the setpoint step? (b) How much renewal slack remains? (c) Does a run that is late by the full
+\textbf{You:} (a) Does it fit the setpoint step? (b) How much renewal slack remains? (c) Does a run late by the full
 jitter allowance miss the renewal?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Our regression policy has the lowest validation loss, so it won't steer into the column.''}%
-  {The held-out data contains the same two routes, so the mean still scores best. If left and right turns are
-   equally common and equally sharp, the mean turn is zero and the policy heads for the column.}{}
+  {Validation data, kept out of training, contains the same two routes, so the mean still scores best. If left and right turns are
+   equally common and sharp, the mean turn is zero and the policy heads for the column.}{}
 \mistake{``Wider randomization will close the simulator's gaps.''}%
   {Randomization varies only what the simulator models. Omitted backlash (gear play) or bus delay stays missing at any
    range, so measure it on the robot.}{}
 \mistake{``Fine-tuning fixed contact, so I only retest contact.''}%
   {Updating all the weights can change the output anywhere, so every behavior claim needs new trials. A gated
-   correction concentrates the risk at contact and the gate's edges, but free motion and stopping still need checks.}{}
+   correction concentrates the risk at contact and the gate's edges, but free motion and stopping need checks too.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -168,7 +168,7 @@ jitter allowance miss the renewal?
   (a) Find the peak force against the real plate (rigid arm) and the simulated spring. (b) Which result
   should you use until the arm is measured? Why?
 \item One policy steers at a column that demonstrators passed on either side. Another drifts until the gripper binds on a
-  sagging door. (a) Name each failure. (b) How would you retrain each? (c) What observation tells them apart?
+  sagging door. (a) Name each failure. (b) How would you retrain each? (c) What check while the robot runs tells them apart?
 \item The latch task has \val{cells} scenario cells, and demonstrations support \val{supported}. A team post-trains a base
   model, pretrained on other robots, on these demonstrations. The policy moves plausibly at a displaced plate nobody demonstrated. (a) At most how many cells can its ODD hold? (b) Does this motion add a cell? Why?
 \end{qs}

@@ -137,6 +137,7 @@ def numbers() -> dict:
     n.update(reachthree=pct(ccr.reach_shares[2]), cascceff=fx(ccr.per_accepted, 3),
              directceff=fx(ccr.direct_per_accepted, 3), fapct=pct(cc.false_accept_rate, 1),
              tieronexits=f"{cc.accepted_by_tier[0]:,}", harmeach=fx(usd(cc.harm_per_false_accept), 0),
+             cascaccepted=f"{ccr.accepted:,}",
              cascharm=fx(with_harm, 3))
 
     # ---- Check yourself
