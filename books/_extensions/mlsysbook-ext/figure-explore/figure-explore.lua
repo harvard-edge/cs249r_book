@@ -50,6 +50,14 @@ local function current_bundle(lesson)
   local bytes = f:read('*a'); f:close()
   return pandoc.utils.sha1(bytes) == lesson.bundle_sha1
 end
+-- A plot differs slightly between machines, so its player draws on the stored, reviewed copy.
+local function reviewed_plot(lesson)
+  local path = 'reviewed-plots/vol'..string.format('%d',lesson.volume)..'/'..lesson.figure_id..'.png'
+  local f = io.open(extension_dir .. '/' .. path, 'rb')
+  if not f then return nil end
+  local bytes = f:read('*a'); f:close()
+  return pandoc.utils.sha1(bytes) == lesson.art_sha1 and path or nil
+end
 local function enhance(el)
   local name=el.attributes['data-explore']
   if not name or not quarto.doc.is_format('html:js') then return nil end
@@ -71,6 +79,11 @@ local function enhance(el)
   local original_runtime = key and name:match('^original%-') and not lesson.bundle
   if original_runtime and (type(lesson.runtime_sha1) ~= 'string' or #lesson.runtime_sha1 ~= 40 or not lesson.runtime_sha1:match('^%x+$')) then
     warn('missing or invalid original runtime identity for '..key);return nil
+  end
+  local plot = nil
+  if key and lesson.art_kind == 'png' then
+    plot = reviewed_plot(lesson)
+    if not plot then warn('missing or changed reviewed plot for '..key);return nil end
   end
   local view_assets = ''
   for _,filename in ipairs({'figure-views.js','figure-explore.js','figure-views.css'}) do
@@ -94,7 +107,7 @@ local function enhance(el)
   local volume = lesson.volume and string.format('%d',lesson.volume) or ''
   if lesson.bundle then table.insert(scripts,{path=lesson.bundle,attribs={defer=true}}) end
   if name=='guided-figure' then table.insert(scripts,{path='guided-lessons-vol'..volume..'.js',attribs={defer=true}}) end
-  quarto.doc.add_html_dependency({name='mlsys-explore-'..name..((name=='guided-figure' or name=='mechanism-scene') and '-vol'..volume or ''),version=(lesson.bundle and '0.3.0-'..(lesson.runtime_sha1 or 'unversioned'):sub(1,12)..'-'..lesson.bundle_sha1:sub(1,12) or (name~='guided-figure' and lesson.runtime_sha1 and '0.2.0-'..lesson.runtime_sha1:sub(1,12) or '0.2.0')),scripts=scripts,stylesheets={lesson.stylesheet}})
+  quarto.doc.add_html_dependency({name='mlsys-explore-'..name..((name=='guided-figure' or name=='mechanism-scene') and '-vol'..volume or ''),version=(lesson.bundle and '0.3.0-'..(lesson.runtime_sha1 or 'unversioned'):sub(1,12)..'-'..lesson.bundle_sha1:sub(1,12) or (name~='guided-figure' and lesson.runtime_sha1 and '0.2.0-'..lesson.runtime_sha1:sub(1,12) or '0.2.0'))..(plot and '-'..lesson.art_sha1:sub(1,12) or ''),resources=plot and {{name=lesson.figure_id..'.png',path=plot}} or nil,scripts=scripts,stylesheets={lesson.stylesheet}})
   if playback then
     el.attributes['data-mlsys-movement-ms']=playback.movement
     el.attributes['data-mlsys-reading-pause-ms']=playback.hold
@@ -105,6 +118,10 @@ local function enhance(el)
     if lesson.bundle then el.attributes['data-mlsys-lesson-sha1']=lesson.lesson_sha1 end
     el.attributes['data-mlsys-art-sha1']=lesson.art_structural_sha1 or lesson.art_sha1
     el.attributes['data-mlsys-art-kind']=lesson.art_kind
+    if plot then
+      el.attributes['data-mlsys-art-file']=lesson.figure_id..'.png'
+      el.attributes['data-mlsys-art-beside']=lesson.script
+    end
   end
   return el
 end

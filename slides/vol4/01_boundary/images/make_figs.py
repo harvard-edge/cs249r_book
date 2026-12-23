@@ -136,7 +136,7 @@ def delay_bar(name, scanner=False):
     segs = [(backbone, ORANGE, 'perception\nmodel 22'), (29.6, LGRAY, 'camera and\nhandoff 29.6'), (lease, SLATE, 'chunk lease 60'), (tick + bus, GREEN, ''), (onset, '#8C8C8C', 'brake\nonset 20')]
     x = 0
     for i, (w, col, lab) in enumerate(segs):
-        gone = scanner and i in (0, 2)
+        gone = scanner and i <= 2
         ax.barh(0, w, left=x, color='white' if gone else col, edgecolor=col if gone else 'white', hatch='////' if gone else None, height=0.62, lw=1.2)
         if lab:
             tc = INK if col in (LGRAY,) or gone else 'white'
@@ -145,7 +145,7 @@ def delay_bar(name, scanner=False):
     xt = age + lease + (tick + bus) / 2
     ax.annotate('check 1 + bus 1', xy=(xt, -0.32), xytext=(xt, -0.62), ha='center', va='top', fontsize=9, color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0), annotation_clip=False)
     if scanner:
-        ax.text(0, 0.42, 'a scanner stop skips the hatched stages: 82 ms, or 123 mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
+        ax.text(0, 0.42, f'a scanner stop skips the hatched stages: {age + lease:.1f} ms, or {(age + lease) * 1.5:.0f} mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
     else:
         ax.text(0, 0.42, 'pre-brake delay 133.6 ms = 200.4 mm of travel at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=INK, fontweight='bold')
     ax.set_xlim(0, 136)

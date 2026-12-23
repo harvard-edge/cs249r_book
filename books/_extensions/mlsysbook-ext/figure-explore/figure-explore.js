@@ -152,6 +152,14 @@
     wrapper.append(image);
     return wrapper;
   };
+  // A plot's reviewed copy is published in the same folder as its player.
+  const reviewedPlot = outer => {
+    const {mlsysArtFile:file, mlsysArtBeside:player} = outer.dataset;
+    if (!file) return null;
+    const script = [...document.scripts].find(node => node.src && new URL(node.src).pathname.endsWith('/' + player));
+    if (!script) throw new Error('Cannot find the reviewed plot.');
+    return new URL(file, script.src).href;
+  };
   const verifyArtwork = async (outer, nodes) => {
     const images = [];
     for (const node of nodes) if (node.nodeType === 1) {
@@ -159,20 +167,21 @@
       images.push(...node.querySelectorAll('img'));
     }
     if (images.length !== 1 || !crypto.subtle) throw new Error('Cannot verify canonical artwork.');
-    const original = images[0], source = original.currentSrc || original.src;
+    const original = images[0], stored = reviewedPlot(outer);
+    const current = () => stored || original.currentSrc || original.src, source = current();
     const response = await fetch(source, {credentials:'same-origin'});
     if (!response.ok) throw new Error('Canonical artwork could not be fetched.');
     let bytes = await response.arrayBuffer();
     const svgText = outer.dataset.mlsysArtKind === 'svg' ? new TextDecoder().decode(bytes) : null;
     if (svgText !== null) bytes = new TextEncoder().encode(normalizeSvg(svgText));
     const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', bytes))].map(n => n.toString(16).padStart(2,'0')).join('');
-    if (hash !== outer.dataset.mlsysArtSha1 || source !== (original.currentSrc || original.src)) {
+    if (hash !== outer.dataset.mlsysArtSha1 || source !== current()) {
       throw new Error('Artwork changed since region review; review and recompile the lesson.');
     }
     if (svgText === null) {
       if (outer.dataset.mlsysArtKind !== 'png') return null;
       const wrapper = await verifiedPng(bytes, outer);
-      if (source !== (original.currentSrc || original.src)) {
+      if (source !== current()) {
         throw new Error('Artwork changed while the canonical PNG was decoded.');
       }
       return wrapper;

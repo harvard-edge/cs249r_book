@@ -4,7 +4,8 @@ title: "Model Serving, Part 1"
 subtitle: "Latency budgets, queues, and batching"
 layer: serving
 minutes: 75
-notes_minutes: 71.0
+notes_minutes: 71
+core_minutes: 49.5
 target_ideas: 30
 thesis: "Serving reverses training's priorities. Every request must finish before its deadline, so a service is sized by its latency budget and its queue's headroom, and each millisecond it will not spend waiting for a batch is paid for in accelerators."
 
@@ -17,35 +18,41 @@ hook:
 
 driving_question: "What does it take for every request, including the slowest, to finish before its deadline, and what does that cost?"
 
+goals:
+  - "Split one request's time across its stages, and predict what a faster model buys."
+  - "Size a fleet from a tail-latency target, using a simple model of the queue."
+  - "Choose how long to wait for a batch, and plan for model copies that start slowly."
+  - "Price a request in accelerators and dollars, and say when cheaper hardware wins."
+
 recall: "Lecture 12 measured one RTX 4090 two ways in MLPerf: one query at a time (SingleStream, 0.28 ms) and everything at once (Offline, 44,411 samples/s, 12.5x the one-at-a-time rate). Ask which of the two a photo-upload service runs. Answer: neither. Requests arrive at random and each must meet a tail deadline: MLPerf's Server scenario, Poisson arrivals scored against a p99 bound. Lecture 12 handed this lecture batching policy, queueing, and cold starts (TTFT and TPOT go to Lecture 13b). (Answered in segment 2 with measured Server against Offline data.)"
 
 running_example: "First half: the book's ResNet-50 image service on the reference H100 (reference profile, modeled from the iron law, not measured): 3.5 ms batch-1 forward pass, 8.6 ms end to end, 280 to 283 requests/s at batch 1, 7,040 images/s at batch 32, affine service time 3.50 ms + 0.033 ms per image. Measured anchors: MLPerf Inference v5.0 ResNet-50 on 8x H100-SXM (Offline 715,761 samples/s, Server 652,002 queries/s under a 15 ms p99 bound, submission 5.0-0010) and on L4 (SingleStream 0.414 ms, MultiStream batch 8 0.770 ms, Offline 38,566 samples/s on three L4s, 5.0-0047). A second model for the budget: DLRM (Lighthouse 13.1, embedding lookups 6 of 9 ms). The economics frame uses Example 13.12's three instance types (c5.xlarge CPU $0.17/h at 50 img/s; g4dn.xlarge T4 $0.53/h at 400 img/s; H100 $4/h at 7,040 img/s; illustrative cloud prices). LLM serving is Lecture 13b."
 
 segments:
-  - name: The Budget
+  - name: "Budget"
     divider_question: "Where does one request's time go?"
     read: "§13.1, §13.4"
     concept_questions: [17, 2, 3, 12, 4]
     land: "A request's deadline is shared by every stage on its path; the model is one slice, and which stage limits latency depends on the model, so a faster model buys far less than its own speedup."
-    minutes: 9.5
+    minutes: 8.5
   - name: Queues
     divider_question: "How much idle capacity must a service keep?"
     read: "§13.5"
     concept_questions: [5, 6, 7, 8, 13]
     land: "Waiting time grows as 1 / (1 - utilization), so a tail target fixes the highest safe utilization, and that utilization, not the peak rate, sizes the fleet; fan-out multiplies the tail."
-    minutes: 18.5
+    minutes: 17.5
   - name: Batching
     divider_question: "What does a batch buy, and who pays for it?"
     read: "§13.6"
     concept_questions: [9, 14, 10, 15]
     land: "A batch shares fixed costs and raises throughput almost for free in compute time, but every request pays the wait for the batch to form; the deadline sets the largest useful batch."
-    minutes: 16.0
+    minutes: 17
   - name: Cold Start
     divider_question: "How long before a new replica can help?"
     read: "§13.9.1 to §13.9.3, §13.12 (cold-start fallacy)"
     concept_questions: [11]
     land: "A replica is useless until its weights are loaded, its engine built, and its kernels warmed; that delay arrives exactly when a spike needs capacity, so it belongs in the capacity plan."
-    minutes: 7.0
+    minutes: 14.5
 
 concept_questions:
   - id: 1

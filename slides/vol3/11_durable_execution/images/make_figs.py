@@ -565,17 +565,17 @@ def diverge():
 def retention():
     t = {'log_mb': 3.96, 'snap_mb': 50}
     rows = [('Log (30 turns)', t['log_mb'], 'network', '3.96 MB'), ('Workspace snapshot', t['snap_mb'], 'compute', '50 MB')]
-    fig, ax = plt.subplots(figsize=(5.8, 1.8))
+    fig, ax = plt.subplots(figsize=(3.9, 2.1))
     for i, (lab, v, ck, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v, color=C[ck], height=0.6)
         ax.text(v + 1, y, txt, va='center', fontsize=14, fontweight='bold', color=C[ck])
-        ax.text(-1, y, lab, va='center', ha='right', fontsize=14, fontweight='bold', color=C['text'])
-    ax.set_xlim(0, 65)
+        ax.text(-1, y, lab.replace(' ', '\n', 1), va='center', ha='right', fontsize=14, fontweight='bold', color=C['text'])
+    ax.set_xlim(0, 75)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.tick_params(labelsize=12)
-    ax.set_xlabel('Bytes kept for recovery and replay (MB)', fontsize=12)
+    ax.set_xlabel('Bytes kept for recovery (MB)', fontsize=12)
     sp.save(fig, OUT / 'retention.svg')
 
 def thumbs():
