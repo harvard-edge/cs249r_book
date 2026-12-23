@@ -91,12 +91,12 @@ export async function answerGeneral(text, ele, difficulty) {
     removeElementById(clone, "progress");
 
     assignUniqueIdsToElementAndChildren(clone);
-    if (!ele) scrollToTopSmooth(session.root);
-    replaceElementsWithErrorNotice("skeleton-loader", session.root);
+    if (!ele && clone.isConnected) scrollToTopSmooth(session.root);
+    replaceElementsWithErrorNotice("skeleton-loader", clone);
   } finally {
     unlock();
   }
-  await saveChatHistory();
+  await saveChatHistory(clone);
 }
 
 // Answers a question with the passages of the page that match it best. ele is the
@@ -129,7 +129,15 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
 
   updateCloneAttributes(clone, text, "query");
   const unlock = lockMessage(clone);
+  try {
+    await writeAnswer({ text, ele, clone, difficulty, diagramId, unlock });
+  } finally {
+    unlock();
+  }
+}
 
+// unlock releases the message once its answer is complete, before the chat is saved.
+async function writeAnswer({ text, ele, clone, difficulty, diagramId, unlock }) {
   const progress = injectProgress(clone);
 
   addProgress(QUERYAGENTPROCESS, progress);
@@ -145,10 +153,7 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
 
   let new_ans = "";
 
-  const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3).catch(error => {
-    unlock();
-    throw error;
-  });
+  const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
 
   let backgroundContext = "";
   if (relevantParagraphs.length > 0) {
@@ -221,15 +226,15 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
       }
     }
 
-    if (!ele) scrollToTopSmooth(session.root);
+    if (!ele && clone.isConnected) scrollToTopSmooth(session.root);
 
     if (!diagramId) {
-      replaceElementsWithErrorNotice("skeleton-loader", session.root);
+      replaceElementsWithErrorNotice("skeleton-loader", clone);
     }
     // Saving waits two seconds. A resend need not, and a failed save must not
     // replace this answer, or a newer one, with the offline message.
     unlock();
-    await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+    await saveChatHistory(clone).catch(error => console.error("Could not save the chat:", error));
   } catch (error) {
     console.error("Error processing streamed response:", error);
     if (error.incomplete) {
@@ -241,14 +246,12 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
       await removeElementById(clone, "progress");
       assignAndTrackUniqueIds(clone, ["markdown-preview"]);
       unlock();
-      await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+      await saveChatHistory(clone).catch(error => console.error("Could not save the chat:", error));
       return;
     }
     alert(session.root, error + ". Network error.", "error");
 
     await handleOfflineResponse(text, clone, unlock);
-  } finally {
-    unlock();
   }
 }
 
@@ -309,9 +312,9 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     assignAndTrackUniqueIds(clone, ["markdown-preview"]);
     unlock();
-    await saveChatHistory();
+    await saveChatHistory(clone);
 
-    scrollToTopSmooth(session.root);
+    if (clone.isConnected) scrollToTopSmooth(session.root);
   } catch (error) {
     console.error("Error in offline response:", error);
     alert(session.root, "Failed to generate offline response", "error");

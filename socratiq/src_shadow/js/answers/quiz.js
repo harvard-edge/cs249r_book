@@ -86,7 +86,7 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
     showProgressItem(progress, 3);
     if (validQuiz(questions)) {
       showQuiz(clone);
-      if (!ele) scrollToTopSmooth(session.root);
+      if (!ele && clone.isConnected) scrollToTopSmooth(session.root);
       await ini_quiz(clone, questions, title, {sources: capture.sources, context: capture.context, quizType});
       if (offline) injectOfflineWarning(clone);
     } else {
@@ -97,5 +97,5 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
   } finally {
     prepared();
   }
-  await saveChatHistory();
+  await saveChatHistory(clone);
 }

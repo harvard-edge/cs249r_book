@@ -6,6 +6,7 @@ const validatorURL = new URL('../src_shadow/js/components/spaced_repetition/util
 const validatorSource = await readFile(validatorURL, 'utf8');
 const validatorModule = `data:text/javascript;base64,${Buffer.from(validatorSource).toString('base64')}`;
 const { validateFlashcardImport } = await import(validatorModule);
+const { FlashCard } = await import('../src_shadow/js/components/spaced_repetition/spaced-repetition.js');
 const ankiSource = (await readFile(new URL('../src_shadow/js/components/spaced_repetition/utils/anki-converter.js', import.meta.url), 'utf8')).replace("'./import-validation.js'", JSON.stringify(validatorModule));
 const { AnkiConverter } = await import(`data:text/javascript;base64,${Buffer.from(ankiSource).toString('base64')}`);
 const backup = () => ({ chapter_card_sets: [{ chapter: 1, cards: [{ id: 'constructed-card', question: 'Constructed question', answer: 'Constructed answer', customField: { source: 'constructed fixture' } }] }] });
@@ -101,4 +102,12 @@ test('import reads deck numbers stored as text and ignores a position that is no
   assert.deepEqual(validateFlashcardImport(bare), bare);
   assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: '7', cards: []}, {chapter: 7, cards: []}]}));
   assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: 'seven', cards: []}]}));
+});
+
+test('a stored field cannot replace a method of the card', () => {
+  const card = FlashCard.fromData({question: 'Q', answer: 'A', review: null, lastRating: 3, isDue: 1, note: 'kept'});
+  card.review(3);
+  assert.equal(card.lastRating, 3);
+  assert.equal(card.reviewHistory.length, 1);
+  assert.equal(card.note, 'kept');
 });

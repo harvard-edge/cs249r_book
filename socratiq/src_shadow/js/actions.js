@@ -62,5 +62,5 @@ async function handleAction({ detail }) {
 
 export function listenForActions() {
   window.addEventListener("aiActionCompleted", handleAction);
-  window.addEventListener("quizSubmitted", saveChatHistory);
+  window.addEventListener("quizSubmitted", () => saveChatHistory());
 }

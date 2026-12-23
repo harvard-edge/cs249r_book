@@ -63,6 +63,8 @@ Compared with the build of November 24, 2026:
 - Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
 - Keep the messages of both tabs when the same chat is open in two. The second tab saves its version as a new chat.
 - Keep the part of an answer that has arrived when you leave a chat before it is finished, with a note that says so.
+- Keep the text that has arrived when the connection breaks during an answer, with a note. It used to be replaced by passages from the page.
+- Leave the open chat alone when a quiz, report or answer for an earlier chat finishes late.
 - Never delete a newer chat from a list that another tab has made out of date.
 - Keep a chat on screen, and say so, when it cannot be saved before you open another one or start a new one. The chat you chose last is always the one that opens.
 - List saved chats under a readable title, and show no chats when none matches a search.

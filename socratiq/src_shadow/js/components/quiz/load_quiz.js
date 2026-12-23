@@ -5,7 +5,6 @@ import { validQuiz, sourceForQuote } from './validation.js';
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
-import { saveChatHistory } from '../../session.js';
 
 function attachQuizSubmitListener(button, handler) {
     let pending = false;
@@ -204,7 +203,6 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
     // Cancel the generation scroll and show the question in its final layout.
     // This also avoids motion for readers who request reduced animation.
     quizForm.querySelector('h4')?.scrollIntoView({behavior: 'instant', block: 'start'});
-    await saveChatHistory();
 }
 
 // Show precisely the selection captured before the IndexedDB transaction.

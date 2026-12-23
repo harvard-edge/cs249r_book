@@ -267,3 +267,20 @@ test('a restored chat loads nothing from another site', {timeout: 60000}, () => 
   assert.equal(await tab.locator('#kept').getAttribute('style'), 'color: red');
   assert.equal(await tab.locator('#local').getAttribute('fill'), 'url(#paint)');
 }));
+
+test('an answer that starts while another chat is being opened is kept', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'}, {id: 2, title: 'Two', html_content: '<p>Two.</p>'});
+  await tab.evaluate(async () => {
+    await storage.loadChat(root, 1);
+    const read = db.getByKey;
+    db.getByKey = async function(...args) {
+      db.getByKey = read;
+      container.insertAdjacentHTML('beforeend', '<div class="ai-message-chat"><p>Constructed early part</p></div>');
+      container.lastElementChild.answering = {};
+      return read.apply(db, args);
+    };
+    await storage.loadChat(root, 2);
+  });
+  assert.equal(await tab.evaluate(() => container.textContent), 'Two.');
+  assert.match((await chats(tab))[0].html_content, /Constructed early part.*not finished/s);
+}));

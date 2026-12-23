@@ -32,7 +32,13 @@ const selectedOf = (chapters, current) => chapters.find(deck => deck.is_current 
 
 const needsNumber = ({ chapter }) => typeof chapter === 'string' && deckNumber(chapter) !== null;
 
-const sameText = (a, b) => a.question === b.question && a.answer === b.answer;
+// True if stored already holds everything in card: its deck, its text and its reviews.
+function holdsCard(stored, card) {
+  const time = review => new Date(review?.date).getTime();
+  const reviews = new Set((Array.isArray(stored.reviewHistory) ? stored.reviewHistory : []).map(time));
+  return deckNumber(stored.chapter) === card.chapter && stored.question === card.question && stored.answer === card.answer
+    && card.reviewHistory.every(review => reviews.has(time(review)));
+}
 
 // Reads JSON from local storage. Returns null if there is none or it cannot be read.
 function readLocal(key) {
@@ -88,8 +94,9 @@ export class FlashcardStore {
   // Returns every deck and its cards, in display order. currentChapter is null when
   // there is no deck.
   async loadLibrary() {
-    await this.recoverLocalCards();
+    // In this order, so that recovered cards join a deck whose number was text.
     await this.numberDecks();
+    await this.recoverLocalCards();
     return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readonly', async tx => {
       const [chapters, current, cards] = await Promise.all([
         done(tx.objectStore('chapters').getAll()), done(tx.objectStore('current_chapter').getAll()), readCards(tx)]);
@@ -307,7 +314,10 @@ export class FlashcardStore {
           const chapter = deckNumber(row.chapter);
           const existing = await done(store.get(chapter));
           store.delete(row.chapter);
-          store.put({ ...row, ...existing, chapter });
+          const merged = { ...row, ...existing, chapter };
+          // The reader may have selected either copy.
+          if (row.is_current === 1) merged.is_current = 1;
+          store.put(merged);
         }
       }
       const cards = tx.objectStore('cards');
@@ -368,7 +378,12 @@ export class FlashcardStore {
         const name = set.title || (Array.isArray(names) && names.find(row => deckNumber(row?.chapter) === chapter)?.title);
         decks.push({ chapter, title: String(name || 'Cards from quizzes'), cards });
       }
-      if (rest.length) unreadable.push({ ...set, cards: rest });
+      if (rest.length) {
+        // The database has the title now. Without it here, this entry does not bring
+        // the deck back after the reader has deleted it.
+        const { title, ...untitled } = set;
+        unreadable.push({ ...untitled, cards: rest });
+      }
     }
     return { decks, unreadable };
   }
@@ -383,8 +398,9 @@ export class FlashcardStore {
           // Another card can have the same ID. Both are kept.
           let id = card.id;
           let stored = await done(store.get(id));
-          for (let copy = 1; stored && !sameText(stored, card); copy++) {
-            id = `${card.id}-recovered-${copy}`;
+          for (let copy = 1; stored && !holdsCard(stored, card); copy++) {
+            // An import accepts IDs of up to 256 characters.
+            id = `${String(card.id).slice(0, 200)}-recovered-${copy}`;
             stored = await done(store.get(id));
           }
           if (stored) continue;

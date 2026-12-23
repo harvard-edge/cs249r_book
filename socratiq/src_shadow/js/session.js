@@ -10,6 +10,9 @@ export const session = {
   systemPrompt: SYSTEM_PROMPT_ORIG,
 };
 
-export async function saveChatHistory() {
+// message is the answer that is ready to be saved, if there is one. If the reader has left
+// its chat, there is nothing to save: the chat that is open now did not change.
+export async function saveChatHistory(message) {
+  if (message && !message.isConnected) return;
   await saveOpenChat(session.root);
 }

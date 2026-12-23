@@ -274,7 +274,8 @@ export class CustomAPIAdapter {
         if (!line) checkComplete();
         const isEvent = line.startsWith('data:');
         // Ollama sends one JSON object per line, without a "data:" prefix.
-        const isObject = !isEvent && provider === 'ollama' && line;
+        // Its other endpoint sends events, with comments and fields that hold no text.
+        const isObject = !isEvent && provider === 'ollama' && line && !/^(:|(event|id|retry)(:|$))/.test(line);
         if (!isEvent && !isObject) continue;
         const data = isEvent ? line.slice(5).trim() : line;
         if (data === '[DONE]') { checkComplete(); return; }

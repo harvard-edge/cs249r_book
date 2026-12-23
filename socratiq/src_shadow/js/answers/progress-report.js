@@ -140,10 +140,10 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     await removeElementById(clone, "progress");
 
     assignUniqueIdsToElementAndChildren(clone);
-    scrollToTopSmooth(session.root);
-    replaceElementsWithErrorNotice("skeleton-loader", session.root);
+    if (clone.isConnected) scrollToTopSmooth(session.root);
+    replaceElementsWithErrorNotice("skeleton-loader", clone);
     prepared();
-    await saveChatHistory();
+    await saveChatHistory(clone);
   } catch (error) {
     console.error("Could not write the progress report:", error);
     alert(

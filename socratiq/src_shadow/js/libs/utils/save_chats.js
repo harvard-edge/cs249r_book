@@ -106,6 +106,12 @@ function copyMessages(container) {
   return copy;
 }
 
+// Changes when a message is added or removed, or when an answer starts or ends.
+function chatState(container) {
+  return [...container.children, ...[...container.querySelectorAll(".ai-message-chat")].flatMap(message =>
+    [message.answering || null, message.preparing || null])];
+}
+
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
   const messages = copyMessages(shadowEle.querySelector("#message-container"));
@@ -136,15 +142,17 @@ export async function saveOpenChat(shadowEle) {
   await (chat === openChat ? saveNow(shadowEle, chat) : chat.saved);
 }
 
-// Saves the open chat, then runs work, which may read the database. Starts again if a
-// new save began meanwhile, so the caller can replace the chat at once afterwards.
+// Saves the open chat, then runs work, which may read the database. Starts again if the
+// chat changed meanwhile, so the caller can replace the chat at once afterwards.
 // Resolves with work's result, with false, after telling the reader, if the chat could
 // not be saved, or with null if the reader has made another choice meanwhile.
 async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
+  const container = shadowEle.querySelector("#message-container");
   while (choice === choices) {
     const chat = openChat;
     const { requests } = chat;
-    const unsaved = chat.waiting || chat.failed || unfinishedAnswers(shadowEle.querySelector("#message-container")).includes(true);
+    const state = chatState(container);
+    const unsaved = chat.waiting || chat.failed || unfinishedAnswers(container).includes(true);
     const save = unsaved ? saveNow(shadowEle, chat) : chat.saved;
     // Read now: another save can start while this one is awaited.
     const { saved } = chat;
@@ -157,7 +165,10 @@ async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
       return false;
     }
     const result = await work();
-    if (choice === choices && chat.requests === requests && chat.saved === saved) return result;
+    const now = chatState(container);
+    const unchanged = chat === openChat && chat.requests === requests && chat.saved === saved
+      && now.length === state.length && now.every((part, index) => part === state[index]);
+    if (choice === choices && unchanged) return result;
   }
   return null;
 }
@@ -331,8 +342,8 @@ function chatTitle(element) {
 }
 
 // Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
-// Returns { id, version }, and the date of a new chat. With a version, a chat that another tab has changed since is
-// left alone, and these messages are saved as a new chat.
+// Returns { id, version }, and the date of a new chat. With a version, a chat that
+// another tab has changed since is left alone, and these messages are saved as a new chat.
 export async function saveMessages(element, id, { version } = {}) {
   try {
     if (!element) {

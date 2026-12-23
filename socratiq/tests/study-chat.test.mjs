@@ -397,3 +397,45 @@ test('built chat saves an edit in the reopened chat and leaves the others alone'
     assert.deepEqual(await savedRows(page), []);
   });
 });
+
+// Records the HTML of every chat that is written from now on.
+const recordSaves = page => page.evaluate(() => {
+  window.saves = [];
+  for (const name of ['put', 'add']) {
+    const real = IDBObjectStore.prototype[name];
+    IDBObjectStore.prototype[name] = function(row, ...rest) {
+      if (this.name === 'tinyMLDB_chats') window.saves.push(row.html_content);
+      return real.call(this, row, ...rest);
+    };
+  }
+});
+const requestQuiz = page => page.evaluate(text => window.dispatchEvent(new CustomEvent('aiActionCompleted',
+  {detail: {type: 'quiz', title: 'Constructed quiz', text}})), `${passage} Latency measures how long an individual request takes. `.repeat(4));
+
+test('built chat never saves a finished quiz as unfinished', {timeout: 90000}, () => fixture(async ({page, study}) => {
+  await recordSaves(page);
+  await requestQuiz(page);
+  await expect(study.locator('#message-container form[data-quiz]')).toBeVisible({timeout: 20000});
+  await page.waitForTimeout(5000);
+  const saves = await page.evaluate(() => window.saves);
+  assert.ok(saves.length > 0);
+  for (const html of saves) assert.doesNotMatch(html, /was not finished/);
+}));
+
+test('a quiz that is ready after the reader left its chat leaves the new chat alone', {timeout: 90000}, () => fixture(async ({page, study}) => {
+  await ask(study);
+  await page.waitForTimeout(3000);
+  await requestQuiz(page);
+  await expect(study.locator('#message-container .ai-message-chat')).toHaveCount(3);
+  await study.locator('#new-chat-btn').click();
+  await study.getByRole('button', {name: 'New Chat', exact: true}).click();
+  await expect(study.locator('#message-container .ai-message-chat')).toHaveCount(0);
+  await recordSaves(page);
+  // Something the reader is doing in the new chat, with a loading placeholder of its own.
+  await study.locator('#message-container').evaluate(container => {
+    container.innerHTML = '<div class="ai-message-chat"><div class="skeleton-loader">Constructed loader</div></div>';
+  });
+  await page.waitForTimeout(8000);
+  assert.deepEqual(await page.evaluate(() => window.saves), []);
+  await expect(study.locator('#message-container')).toHaveText('Constructed loader');
+}));

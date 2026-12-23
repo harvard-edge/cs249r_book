@@ -26,8 +26,9 @@ export class FlashCard {
     // fields as text or left them out, so a field that cannot be read gets its
     // default. A missing review date becomes null, which counts as due.
     static fromData(data) {
-        // Some versions stored lastRating, which is computed here.
-        const { lastRating, ...fields } = data;
+        // A stored field must not hide a method or getter of this class, such as the
+        // lastRating that some versions stored.
+        const fields = Object.fromEntries(Object.entries(data).filter(([key]) => !(key in FlashCard.prototype)));
         const number = (key, fallback, least = 0) => {
             const value = typeof data[key] === 'string' && data[key].trim() ? Number(data[key]) : data[key];
             return Number.isFinite(value) ? Math.max(least, value) : fallback;

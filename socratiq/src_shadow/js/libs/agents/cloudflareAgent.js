@@ -222,16 +222,24 @@ async function tryMultipleProvidersSingle(params) {
   throw new Error(`All providers failed. Last error: ${lastError.message}`);
 }
 
-// Yields the answer in chunks.
+// For a stream that broke off after some text had arrived. The caller keeps that text.
+function interruptedError(cause) {
+  const error = new Error('The connection ended before the answer was complete. Please try again.', { cause });
+  error.incomplete = true;
+  return error;
+}
+
+// Yields the answer in chunks. An error with incomplete set means that the chunks so far
+// are part of an answer.
 async function* tryMultipleProvidersStream(params) {
   // A custom API failure must not forward the learner's prompt to another service.
   const settings = getCurrentSettings();
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
+    let received = false;
     try {
       const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, true, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
       if (customResult) {
-        let received = false;
         for await (const chunk of customResult) {
           if (chunk) { received = true; yield chunk; }
         }
@@ -240,6 +248,7 @@ async function* tryMultipleProvidersStream(params) {
       }
     } catch (error) {
       if (error.incomplete) throw error;
+      if (received) throw interruptedError(error);
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
@@ -280,7 +289,7 @@ async function* tryMultipleProvidersStream(params) {
       // Trying again after some text was shown would repeat it.
       if (hasYieldedContent || error.message === "Request was cancelled") {
         clearTimeout(timeoutId);
-        throw error;
+        throw hasYieldedContent && !error.incomplete ? interruptedError(error) : error;
       }
     }
   }
@@ -401,12 +410,12 @@ function fingerprint(text) {
 
 // Names the service that the next request would use, so that the name can be stored.
 export function serviceName() {
-  const { enabled, provider, endpoint } = getCurrentSettings().customAPI ?? {};
+  const { enabled, provider, endpoint, apiKey } = getCurrentSettings().customAPI ?? {};
   if (!enabled) return 'shared';
   if (!URL.canParse(endpoint)) return provider;
-  // One host can offer several services, told apart by the rest of the address. That
-  // part can hold a key, so only its fingerprint is kept.
-  return `${provider} ${new URL(endpoint).host} ${fingerprint(endpoint)}`;
+  // One host can offer several services, told apart by the rest of the address or by the
+  // key. Both can be secret, so only their fingerprint is kept.
+  return `${provider} ${new URL(endpoint).host} ${fingerprint(JSON.stringify([endpoint, apiKey ?? '']))}`;
 }
 
 // Identifies the service that the next request would use. The result holds the

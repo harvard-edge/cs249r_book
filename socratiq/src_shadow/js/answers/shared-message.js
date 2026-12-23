@@ -46,7 +46,7 @@ function appendNewMessage(text) {
   assignUniqueIdsToElementAndChildren(clone);
   make_links_load_new_page(clone);
   scrollToBottom(session.root);
-  replaceElementsWithErrorNotice("skeleton-loader", session.root);
+  replaceElementsWithErrorNotice("skeleton-loader", clone);
 
   saveChatHistory();
 }

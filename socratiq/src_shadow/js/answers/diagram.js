@@ -52,5 +52,5 @@ export async function drawDiagram(text, id) {
   if (!message) return;
   removeSkeletonLoaders(message);
   if (!diagram.failed) insertDiagramElements(diagram.html, message);
-  await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+  await saveChatHistory(message).catch(error => console.error("Could not save the chat:", error));
 }

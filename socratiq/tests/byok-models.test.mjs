@@ -262,15 +262,18 @@ test('a personal key counts as cleared only when every copy is gone', () => {
 });
 
 test('two services on one host have different names, and a name holds no key', () => {
-  const name = path => {
+  const name = (path, apiKey = KEY) => {
     globalThis.window = undefined;
     globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: {
-      enabled: true, provider: 'openai', model: 'constructed', apiKey: KEY, endpoint: `https://user:secret@constructed.example${path}` } }) });
+      enabled: true, provider: 'openai', model: 'constructed', apiKey, saveLocally: true, endpoint: `https://user:secret@constructed.example${path}` } }) });
     return serviceName();
   };
-  const names = ['/one/v1', '/two/v1', '/v1?tenant=one', '/v1?tenant=two', '/secret/v1'].map(name);
+  const names = ['/one/v1', '/two/v1', '/v1?tenant=one', '/v1?tenant=two', '/secret/v1'].map(path => name(path));
   assert.equal(new Set(names).size, names.length);
   assert.equal(name('/one/v1'), names[0]);
+  // A gateway can tell its services apart by the key alone.
+  names.push(name('/one/v1', 'constructed-other-key'));
+  assert.notEqual(names.at(-1), names[0]);
   for (const text of names) assert.match(text, /^openai constructed\.example [0-9a-z]+$/);
 });
 
@@ -554,6 +557,8 @@ test('a damaged line in an Ollama answer marks the answer as incomplete', async 
     return text;
   };
   assert.equal(await read(`${good}\n${end}\n`), 'Text');
+  // Comments and other fields of an event stream hold no text.
+  assert.equal(await read(`: keepalive\n\nevent: message\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`), 'Text');
   for (const damaged of ['{"response":"lost"', 'garbage']) {
     await assert.rejects(read(`${good}\n${damaged}\n${end}\n`), { incomplete: true });
   }
