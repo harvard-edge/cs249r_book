@@ -33,8 +33,8 @@ Outside papers were read on 2026-10-17.
   - Micikevicius et al. 2022 (arXiv 2209.05433), Table 1: E4M3 max normal 448,
     min subnormal 2^-9; E5M2 max 57,344. The E4M3 value grid below is derived
     from that definition (one NaN pattern, 127 non-negative finite values).
-  - Chapter: FP16 max 65,504 (Sec. 10.3.1); storage 2x / 4x / 8x (table 7);
-    Horowitz energy (table 8); Napkin Math 10.1 and 10.4; listing 2 weights;
+  - Chapter: FP16 max 65,504 (Sec. 10.3.1); storage 2x / 4x / 8x (table 6);
+    Horowitz energy (table 7); Napkin Math 10.1 and 10.4; listing 2 weights;
     blur waterfall (fig-compression-waterfall, illustrative); GPT-2 XL
     streaming times (table 1).
   - Every value now comes from MLSysIM through calcs.py (imported; the
@@ -313,8 +313,8 @@ for k in (1, 2):
     ax.annotate('clipped: grows', (2.95, -0.47), (0.55, -0.66), fontsize=12, fontweight='bold', color=C['danger'], alpha=a, va='center', arrowprops=dict(arrowstyle='-|>', color=C['danger'], lw=1.4, alpha=a))
     for x in (ALPHA, BETA):
         ax.axvline(x, color=C['memory'], lw=1.2, ls='--')
-    ax.text(ALPHA, 0.72, 'α', ha='center', fontsize=13, fontweight='bold', color=C['memory'])
-    ax.text(BETA, 0.72, 'β', ha='center', fontsize=13, fontweight='bold', color=C['memory'])
+    ax.text(ALPHA, 0.88, 'α', ha='center', va='bottom', fontsize=14, fontweight='bold', color=C['memory'])
+    ax.text(BETA, 0.88, 'β', ha='center', va='bottom', fontsize=14, fontweight='bold', color=C['memory'])
     ax.axhline(0, color=C['neutral'], lw=0.8)
     ax.set_xlim(-1.75, 3.25)
     ax.set_ylim(-0.85, 0.85)
@@ -327,7 +327,7 @@ import csv
 # 2-step calibration range comparison matching vol1:fig-calibration-ranges (§10.3.3)
 # Step 1: mapping geometry; Step 2: trace test input x = 1.2 (clips on symmetric -> err 0.20; exact on asymmetric -> q = 89)
 for k in (1, 2):
-    fig, axes = plt.subplots(1, 2, figsize=(5.8, 1.95))
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 2.05))
     panels = [
         (-1.0, 1.0, -127, 127, 0, 'Symmetric: z = 0', 'memory', 1.2, 1.0, 127, 'x = 1.2 clips (q = 127)', 'danger'),
         (-0.5, 1.5, -128, 127, -64, 'Asymmetric: z = −64', 'data', 1.2, 1.2, 89, 'x = 1.2 fits (q = 89, err 0)', 'data'),
@@ -342,8 +342,11 @@ for k in (1, 2):
             ax.annotate('', (xq, 0.06), (xr, 0.94), arrowprops=dict(arrowstyle='-|>', color=col, lw=1.8))
             ax.plot([xr], [1], 'o', ms=7.5, color=col)
             ax.plot([xq], [0], 's', ms=6.5, color=col)
-            ax.text(xr, 1.22, lab.replace('-', '−'), ha='center', fontsize=14, fontweight='bold', color=col)
-            ax.text(xq, -0.38, qlab.replace('-', '−'), ha='center', fontsize=14, fontweight='bold', color=col)
+            near = xr == 0 and xr0 < 0.4  # keep the left tag off the zero tag
+            ha = 'right' if near else 'center'
+            dx = 0.07 if near else 0.0
+            ax.text(xr + dx, 1.24, lab.replace('-', '−'), ha=ha, fontsize=13, fontweight='bold', color=col)
+            ax.text(xq + dx, -0.24, qlab.replace('-', '−'), ha=ha, va='top', fontsize=13, fontweight='bold', color=col)
         a2 = 1.0 if k >= 2 else 0.0
         xr_t = (xtest - lo) / (hi - lo)
         xr_c = (xclip - lo) / (hi - lo)
@@ -354,10 +357,10 @@ for k in (1, 2):
         else:
             ax.annotate('', (xq_t, 0.07), (xr_c, 0.93), arrowprops=dict(arrowstyle='-|>', color=C['data'], lw=1.8, ls='--', alpha=a2))
             ax.plot([xq_t], [0], 'D', ms=7, color=C['data'], zorder=6, alpha=a2)
-        ax.text(0.5, -0.86, note_s, ha='center', fontsize=13.5, fontweight='bold', color=C[nck], alpha=a2)
-        ax.text(0.5, 1.66, title, ha='center', fontsize=15, fontweight='bold', color=C[ck])
+        ax.text(0.5, -1.12, note_s, ha='center', fontsize=13.5, fontweight='bold', color=C[nck], alpha=a2)
+        ax.text(0.5, 1.78, title, ha='center', fontsize=15, fontweight='bold', color=C[ck])
         ax.set_xlim(-0.18, 1.22)
-        ax.set_ylim(-1.05, 1.94)
+        ax.set_ylim(-1.3, 2.1)
         ax.axis('off')
     axes[0].text(-0.20, 1, 'real', ha='right', va='center', fontsize=14, fontweight='bold')
     axes[0].text(-0.20, 0, 'INT8', ha='right', va='center', fontsize=14, fontweight='bold', color=C['neutral'])
@@ -618,17 +621,17 @@ for k in (2,):
     a1.set_ylim(-0.5, 2.5)
     a2.axvline(FRAME_MS, color=C['danger'], lw=1.5, ls='--')
     a2.text(FRAME_MS + 3, -0.45, '33 ms budget', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='bottom')
-    fig.text(0.01, -0.08, 'Illustrative scenario (Example 10.1)', fontsize=12.5, color=C['neutral'])
+    fig.text(0.01, -0.08, 'Illustrative scenario', fontsize=12.5, color=C['neutral'])
     sp.save(fig, out / f'waterfall_step{k}.svg')
 fig, axes = plt.subplots(1, 2, figsize=(5.8, 1.55))
-for ax, key, title, ck in ((axes[0], 'tg', 'Generate (tg 128), tokens/s', 'memory'), (axes[1], 'pp', 'Prompt (pp 512), tokens/s', 'compute')):
+for ax, key, title, ck in ((axes[0], 'tg', 'Generate, tokens/s', 'memory'), (axes[1], 'pp', 'Read the prompt, tokens/s', 'compute')):
     rows = [('F16', f'lb_{key}16'), ('Q8_0', f'lb_{key}8'), ('Q4_0', f'lb_{key}4')]
     top = max((_NUMS[k] for _, k in rows))
     for i, (lab, k) in enumerate(rows):
         y = len(rows) - 1 - i
         ax.barh(y, _NUMS[k], color=C[ck] if lab == 'Q4_0' else C['neutral_l'], height=0.62)
         ax.text(_NUMS[k] + top * 0.02, y, _VALS[k], va='center', fontsize=13, fontweight='bold', color=C[ck] if lab == 'Q4_0' else C['text'])
-        ax.text(-top * 0.03, y, lab, va='center', ha='right', fontsize=13, fontweight='bold', color=C['text'])
+        ax.text(-top * 0.03, y, f"{lab} ({ {'F16': 16, 'Q8_0': 8, 'Q4_0': 4}[lab]}-bit)", va='center', ha='right', fontsize=13, fontweight='bold', color=C['text'])
     ax.set_xlim(0, top * 1.32)
     ax.set_yticks([])
     ax.set_title(title, fontsize=14, fontweight='bold', color=C[ck])
@@ -637,6 +640,6 @@ for ax, key, title, ck in ((axes[0], 'tg', 'Generate (tg 128), tokens/s', 'memor
     ax.spines['bottom'].set_visible(False)
     ax.grid(axis='x', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
-fig.subplots_adjust(wspace=0.6)
+fig.subplots_adjust(wspace=0.85)
 sp.save(fig, out / 'llamabench.svg')
 print('figures written')

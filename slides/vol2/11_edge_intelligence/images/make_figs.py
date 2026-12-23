@@ -16,7 +16,7 @@ Scenario values are labeled "illustrative", as the chapter labels them.
   - Training stack: EI figure 3 (10M parameters FP32: weights 40 MB,
     gradients 40, Adam 80, activations 200 assumed, 360 MB, 9x) and the
     keyboard allowance 200 to 300 MB (Sec. 11.3.1).
-  - Memory ladder: EI Sec. 11.3.4 figure (phone 16 GB, IoT device up to
+  - Memory ladder: EI Sec. 11.3.2 and 11.3.4 (decimal nameplate; phone 16 GB, IoT device up to
     1 GB, microcontroller 256 KB).
   - Apple Neural Engine ratings: MLSysIM vol2/11_edge_intelligence/data/apple_neural_engine.csv
     (Apple statements; A13 derived; precision never stated), as in EI
@@ -32,15 +32,15 @@ Scenario values are labeled "illustrative", as the chapter labels them.
     to 99 percent; FedSGD 626 IID, 483 non-IID; FedAvg rows by u).
   - Uplink: EI Napkin Math 11.3 (200 MB raw per week; 2.5 MB update;
     break-even 80 rounds; 7 and 168 rounds a week).
-  - Secure aggregation: EI figure 16 and Sec. 11.7.4 (redrawn; cell values
+  - Secure aggregation: EI figure 15 and Sec. 11.7.4 (redrawn; cell values
     illustrative).
   - Session outcomes: Bonawitz et al., "Towards Federated Learning at Scale,"
     MLSys 2019, Appendix A Table 1 (1,116,401 / 327,478 / 29,771).
   - AI Benchmark: MLSysIM vol2/11_edge_intelligence/data/ai_benchmark_socs.csv (ETH Zurich
-    AI Benchmark ranking, snapshot 2026-10-12), as in EI figure 17.
+    AI Benchmark ranking, snapshot 2026-10-12), as in EI figure 16.
   - Coverage funnel: illustrative cohort shares, after EI figure 13.
   - Forgetting: illustrative curves, after EI Sec. 11.5.2 figure.
-  - Shadow check: EI figure 20 (redrawn; letters illustrative).
+  - Shadow check: EI figure 19 (redrawn; letters illustrative).
 
 Run from this folder: python3 make_figs.py
 """
@@ -48,7 +48,7 @@ import sys as _sys; from pathlib import Path as _Path; _sys.path.insert(0, str(_
 from mlsysim.core.units import Q_
 from mlsysim.core.series_loader import load_series
 import mlsysim
-_NUMS = {'gb_ngram': 12.5, 'gb_server': 15.0, 'gb_fed': 15.8, 'gb_ngram_ci': 0.2, 'gb_server_ci': 0.5, 'gb_fed_ci': 0.3, 'gb_rel_gain': 5.0, 'gb_fed_logs': 16.4, 'gb_server_logs': 16.5, 'gb_fed_ctr': 2.35, 'gb_server_ctr': 2.36, 'gb_params_m': 1.4, 'gb_clients_m': 1.5, 'gb_sentences_m': 600.0, 'gb_mem_gb': 2.0, 'gb_rounds': 3000.0, 'gb_days_lo': 4.0, 'gb_days_hi': 5.0, 'gb_updates_lo': 100.0, 'gb_updates_hi': 500.0, 'fl_round_min_lo': 2.0, 'fl_round_min_hi': 3.0, 'fl_slowdown': 7.0, 'fl_daynight': 4.0, 'power_lo': 2.0, 'power_sus_hi': 3.0, 'power_burst': 10.0, 'battery_wh': 15.0, 'burst_hours': 1.5, 'uplink_lo': 1.0, 'uplink_hi': 10.0, 'phone_gb': 16.0, 'iot_gb': 1.0, 'mcu_kb': 256.0, 'mem_ratio': 65536.0, 'img_px': 224.0, 'img_kb': 151.0, 'img_sram_pct': 60.0, 'dl_control': 10.0, 'dl_arvr': 20.0, 'dl_camera': 33.0, 'dl_voice': 500.0, 'rtt_lo': 50.0, 'rtt_hi': 200.0, 'stack_params_m': 10.0, 'stack_weights_mb': 40.0, 'stack_grads_mb': 40.0, 'stack_adam_mb': 80.0, 'stack_persist_mb': 160.0, 'stack_acts_mb': 200.0, 'stack_total_mb': 360.0, 'stack_amp': 9.0, 'stack_floor': 4.0, 'stack_ceiling': 12.0, 'stack_act_factor': 5.0, 'phone_installed_gb': 8.0, 'allow_lo_mb': 200.0, 'allow_hi_mb': 300.0, 'kb_update_lo_mb': 50.0, 'kb_update_hi_mb': 100.0, 'kb_update_mb': 75.0, 'kb_allow_mb': 300.0, 'step_mb': 800.0, 'step_ratio': 20.0, 'a17_bw': 51.0, 'a17_bw1': 51.2, 'step_ms': 16.0, 'step_ms1': 15.6, 'h100_bw': 3350.0, 'hbm_over_sd8': 44.0, 'hbm_over_a17': 65.0, 'hbm_over_sd8_1': 43.5, 'hbm_over_a17_1': 65.4, 'weight_read_pct': 15.0, 'ane_a11': 0.6, 'ane_a11_year': 2017.0, 'ane_a17': 35.0, 'ane_a17_year': 2023.0, 'lora_dim': 768.0, 'lora_rank': 4.0, 'lora_full': 589824.0, 'lora_params': 6144.0, 'lora_cut_pct': 99.0, 'tinytl_saving': 6.5, 'wall_params_m': 10.0, 'wall_model_mb': 40.0, 'wall_contexts': 10.0, 'wall_copies_mb': 400.0, 'wall_adapter_kb': 200.0, 'wall_shared_mb': 42.0, 'wall_total_saving': 9.5, 'wall_context_saving': 200.0, 'adapter_width': 768.0, 'adapter_bottleneck': 16.0, 'adapter_params': 25360.0, 'adapter_kb': 50.7, 'job_w': 4.5, 'job_min': 30.0, 'job_h': 0.5, 'job_wh': 2.25, 'job_pct': 15.0, 'job_min_err_pct': 900.0, 'kws_lo_uj': 32.0, 'kws_lo_uj1': 31.5, 'kws_hi_uj': 156.0, 'kws_hi_uj1': 156.5, 'stm_ic_uj': 444.0, 'coral_mj': 4.8, 'orin_mj': 15.0, 'train_j_lo': 2.0, 'train_j_hi': 3.0, 'checks_lo': 12780.0, 'check_rate': 50.0, 'detector_mw': 1.57, 'detector_min_lo': 21.0, 'detector_min_hi': 32.0, 'overselect': 1.3, 'overselect_pct': 130.0, 'dropout_lo': 6.0, 'dropout_hi': 10.0, 'fedsgd_iid': 626.0, 'fedsgd_noniid': 483.0, 'fedavg_best_u': 1200.0, 'fedavg_best_iid': 18.0, 'fedavg_best_noniid': 173.0, 'fedavg_iid_gain': 34.8, 'fedavg_iid_gain0': 35.0, 'fedavg_e5_epochs': 5.0, 'fedavg_e5_noniid': 1000.0, 'fedavg_help_lo': 1.1, 'fedavg_help_hi': 2.8, 'raw_mb': 200.0, 'upd_params_m': 5.0, 'upd_bits': 4.0, 'upd_mb': 2.5, 'upd_ratio': 80.0, 'break_even': 80.0, 'daily_rounds': 7.0, 'daily_mb': 17.5, 'hourly_rounds': 168.0, 'hourly_mb': 420.0, 'adapter_upd_mb': 50.0, 'adapter_upload_min': 7.0, 'mask_a0': 7.5, 'mask_sum0': 0.3, 'mask_sum1': 0.2, 'mask_sum2': 0.2, 'mask_sum3': 0.4, 'sess_ok': 1116401.0, 'sess_late': 327478.0, 'sess_intr': 29771.0, 'sess_ok_pct': 75.0, 'sess_late_pct': 22.0, 'sess_intr_pct': 2.0, 'ai_first_year': 2020.0, 'ai_spread': 411.0, 'ai_spread_round': 400.0, 'ai_gen_spread': 14.0, 'cov_flag_deployed': 20.0, 'cov_flag_ratio': 2.0, 'cov_mid_deployed': 60.0, 'cov_mid_ratio': 0.92, 'cov_budget_deployed': 20.0, 'cov_budget_ratio': 0.25, 'cov_admitted': 40.0, 'cov_completed': 20.0, 'cov_budget_done': 1.0, 'cov_budget_fleet_pct': 20.0, 'cov_budget_done_pct': 5.0, 'gate_dis': 2.0, 'gate_n': 8.0, 'gate_pct': 25.0, 'gate_tau_pct': 10.0, 'rank_flag': 32.0, 'rank_mid': 16.0, 'fleet_devices_m': 50.0}
+_NUMS = {'gb_ngram': 12.5, 'gb_server': 15.0, 'gb_fed': 15.8, 'gb_ngram_ci': 0.2, 'gb_server_ci': 0.5, 'gb_fed_ci': 0.3, 'gb_rel_gain': 5.0, 'gb_fed_logs': 16.4, 'gb_server_logs': 16.5, 'gb_fed_ctr': 2.35, 'gb_server_ctr': 2.36, 'gb_params_m': 1.4, 'gb_clients_m': 1.5, 'gb_sentences_m': 600.0, 'gb_mem_gb': 2.0, 'gb_rounds': 3000.0, 'gb_days_lo': 4.0, 'gb_days_hi': 5.0, 'gb_updates_lo': 100.0, 'gb_updates_hi': 500.0, 'fl_round_min_lo': 2.0, 'fl_round_min_hi': 3.0, 'fl_slowdown': 7.0, 'fl_daynight': 4.0, 'power_lo': 2.0, 'power_sus_hi': 3.0, 'power_burst': 10.0, 'battery_wh': 15.0, 'burst_hours': 1.5, 'uplink_lo': 1.0, 'uplink_hi': 10.0, 'phone_gb': 16.0, 'iot_gb': 1.0, 'mcu_kb': 256.0, 'mem_ratio': 62500.0, 'img_px': 224.0, 'img_kb': 151.0, 'img_sram_pct': 59.0, 'dl_control': 10.0, 'dl_arvr': 20.0, 'dl_camera': 33.0, 'dl_voice': 500.0, 'rtt_lo': 50.0, 'rtt_hi': 200.0, 'stack_params_m': 10.0, 'stack_weights_mb': 40.0, 'stack_grads_mb': 40.0, 'stack_adam_mb': 80.0, 'stack_persist_mb': 160.0, 'stack_acts_mb': 200.0, 'stack_total_mb': 360.0, 'stack_amp': 9.0, 'stack_floor': 4.0, 'stack_ceiling': 12.0, 'stack_act_factor': 5.0, 'phone_installed_gb': 8.0, 'allow_lo_mb': 200.0, 'allow_hi_mb': 300.0, 'kb_update_lo_mb': 50.0, 'kb_update_hi_mb': 100.0, 'kb_update_mb': 75.0, 'kb_allow_mb': 300.0, 'step_mb': 800.0, 'step_ratio': 20.0, 'a17_bw': 51.0, 'a17_bw1': 51.2, 'step_ms': 16.0, 'step_ms1': 15.6, 'h100_bw': 3350.0, 'hbm_over_sd8': 44.0, 'hbm_over_a17': 65.0, 'hbm_over_sd8_1': 43.5, 'hbm_over_a17_1': 65.4, 'weight_read_pct': 15.0, 'ane_a11': 0.6, 'ane_a11_year': 2017.0, 'ane_a17': 35.0, 'ane_a17_year': 2023.0, 'lora_dim': 768.0, 'lora_rank': 4.0, 'lora_full': 589824.0, 'lora_params': 6144.0, 'lora_cut_pct': 99.0, 'tinytl_saving': 6.5, 'wall_params_m': 10.0, 'wall_model_mb': 40.0, 'wall_contexts': 10.0, 'wall_copies_mb': 400.0, 'wall_adapter_kb': 200.0, 'wall_shared_mb': 42.0, 'wall_total_saving': 9.5, 'wall_context_saving': 200.0, 'adapter_width': 768.0, 'adapter_bottleneck': 16.0, 'adapter_params': 25360.0, 'adapter_kb': 50.7, 'job_w': 4.5, 'job_min': 30.0, 'job_h': 0.5, 'job_wh': 2.25, 'job_pct': 15.0, 'job_min_err_pct': 900.0, 'kws_lo_uj': 32.0, 'kws_lo_uj1': 31.5, 'kws_hi_uj': 156.0, 'kws_hi_uj1': 156.5, 'stm_ic_uj': 444.0, 'coral_mj': 4.8, 'orin_mj': 15.0, 'train_j_lo': 2.0, 'train_j_hi': 3.0, 'checks_lo': 12780.0, 'check_rate': 50.0, 'detector_mw': 1.57, 'detector_min_lo': 21.0, 'detector_min_hi': 32.0, 'overselect': 1.3, 'overselect_pct': 130.0, 'dropout_lo': 6.0, 'dropout_hi': 10.0, 'fedsgd_iid': 626.0, 'fedsgd_noniid': 483.0, 'fedavg_best_u': 1200.0, 'fedavg_best_iid': 18.0, 'fedavg_best_noniid': 173.0, 'fedavg_iid_gain': 34.8, 'fedavg_iid_gain0': 35.0, 'fedavg_e5_epochs': 5.0, 'fedavg_e5_noniid': 1000.0, 'fedavg_help_lo': 1.1, 'fedavg_help_hi': 2.8, 'raw_mb': 200.0, 'upd_params_m': 5.0, 'upd_bits': 4.0, 'upd_mb': 2.5, 'upd_ratio': 80.0, 'break_even': 80.0, 'daily_rounds': 7.0, 'daily_mb': 17.5, 'hourly_rounds': 168.0, 'hourly_mb': 420.0, 'adapter_upd_mb': 50.0, 'adapter_upload_min': 7.0, 'mask_a0': 7.5, 'mask_sum0': 0.3, 'mask_sum1': 0.2, 'mask_sum2': 0.2, 'mask_sum3': 0.4, 'sess_ok': 1116401.0, 'sess_late': 327478.0, 'sess_intr': 29771.0, 'sess_ok_pct': 75.0, 'sess_late_pct': 22.0, 'sess_intr_pct': 2.0, 'ai_first_year': 2020.0, 'ai_spread': 411.0, 'ai_spread_round': 400.0, 'ai_gen_spread': 14.0, 'cov_flag_deployed': 20.0, 'cov_flag_ratio': 2.0, 'cov_mid_deployed': 60.0, 'cov_mid_ratio': 0.92, 'cov_budget_deployed': 20.0, 'cov_budget_ratio': 0.25, 'cov_admitted': 40.0, 'cov_completed': 20.0, 'cov_budget_done': 1.0, 'cov_budget_fleet_pct': 20.0, 'cov_budget_done_pct': 5.0, 'gate_dis': 2.0, 'gate_n': 8.0, 'gate_pct': 25.0, 'gate_tau_pct': 10.0, 'rank_flag': 32.0, 'rank_mid': 16.0, 'fleet_devices_m': 50.0}
 import sys
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
@@ -114,7 +114,7 @@ def hook():
 def fleetlaw_edge():
     fig, ax = canvas(4.8, 3.5)
     ax.text(2.4, 3.25, '$T_{\\mathrm{round}} = T_{\\mathrm{compute}} + T_{\\mathrm{comm}} + T_{\\mathrm{sync}} - T_{\\mathrm{overlap}}$', ha='center', va='center', fontsize=15, color=TXT)
-    terms = [('Compute', 'training on the slowest\nphone the round awaits\n(not divided by N)', V['c1_l'], V['c1']), ('Communication', 'update upload over\na 1 to 10 Mb/s uplink', V['c2_l'], V['c2']), ('Synchronization', 'wait until K valid\nreports arrive', V['c3_l'], V['c3']), ('Overlap', 'download and training\nthat run concurrently', V['fr_l'], V['fr'])]
+    terms = [('Compute', 'training on the slowest\nphone the round awaits\n(not divided by N)', V['c1_l'], V['c1']), ('Communication', 'update upload over\na 1 to 10 Mb/s uplink', V['c2_l'], V['c2']), ('Synchronization', 'wait until enough\nupdates arrive', V['c3_l'], V['c3']), ('Overlap', 'download and training\nthat run concurrently', V['fr_l'], V['fr'])]
     w, h = (2.3, 1.4)
     for i, (t, d, f, st) in enumerate(terms):
         x = 0.05 + i % 2 * (w + 0.1)
@@ -150,7 +150,7 @@ def boundary():
                 arrow(ax, cx, 1.62, cx, 1.22, V['mute'], alpha=a)
             if i == 1:
                 ax.annotate('', xy=(x + pw - 0.2, 1.0), xytext=(x + pw - 0.2, 0.62), arrowprops=dict(arrowstyle='-|>', color=V['c1'], lw=1.6, connectionstyle='arc3,rad=-1.2', alpha=a))
-                ax.text(x + pw - 0.02, 0.82, 'train', ha='left', va='center', fontsize=11.5, color=V['c1'], alpha=a)
+                ax.text(x + pw - 0.36, 1.3, 'trains here', ha='center', va='center', fontsize=11.5, color=V['c1'], alpha=a)
             if i == 2:
                 box(ax, x + 0.2, 1.65, pw - 0.4, 0.45, V['c1_l'], V['c1'], 'cloud trainer', fs=12.6, alpha=a)
                 arrow(ax, cx, 1.2, cx, 1.62, V['bad'], alpha=a, lw=2.2)
@@ -189,8 +189,8 @@ def amplifier():
     a_lo, a_hi, w = (200.0, 300.0, 40.0)
     for step in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(4.5, 3.5))
-        ax.axhspan(a_lo, a_hi, color=C['danger_l'], zorder=0)
-        ax.text(-0.12, (a_lo + a_hi) / 2, 'background\nallowance\n200 to\n300 MB', ha='center', va='center', fontsize=13, color=C['danger'], fontweight='bold')
+        ax.axhspan(a_lo, a_hi, xmax=(1.2 + 0.62) / (2.75 + 0.62), color=C['danger_l'], zorder=0)
+        ax.text(-0.57, a_lo - 6, 'background\nallowance:\n200 to 300', ha='left', va='top', fontsize=13, color=C['danger'], fontweight='bold')
         ax.bar(0, w, width=0.6, color='#9CA3AF', zorder=2)
         ax.text(0, w + 8, '40 MB', ha='center', va='bottom', fontsize=15, fontweight='bold', color=TXT)
         upto = {1: 1, 2: 3, 3: 4}[step]
@@ -214,7 +214,7 @@ def amplifier():
         out(fig, f'amp_step{step}')
 
 def memladder():
-    rows = [('Phone', 17179869184, '16 GiB'), ('IoT device', 1073741824, 'up to 1 GiB'), ('Microcontroller', 262144, '256 KiB')]
+    rows = [('Phone', 16e9, '16 GB'), ('IoT device', 1e9, 'up to 1 GB'), ('Microcontroller', 256e3, '256 KB')]
     fig, ax = plt.subplots(figsize=(3.4, 2.4))
     for i, (lab, v, s) in enumerate(rows):
         y = 2 - i
@@ -224,18 +224,16 @@ def memladder():
     ax.set_xscale('log')
     ax.set_xlim(100000.0, 1000000000000.0)
     ax.set_yticks([])
-    ax.set_xticks([1048576.0, 1073741824.0])
-    ax.set_xticklabels(['1 MiB', '1 GiB'], fontsize=12)
-    ax.set_xlabel('Memory (binary, log scale)', fontsize=12)
+    ax.set_xticks([1e6, 1e9])
+    ax.set_xticklabels(['1 MB', '1 GB'], fontsize=12)
+    ax.set_xlabel('Memory (log scale)', fontsize=12)
     out(fig, 'memladder')
 
 def npu_tops():
     from mlsysim import Literature
     rows = [r for r in load_series('vol2/11_edge_intelligence/data/apple_neural_engine.csv').entries if r['basis'] in ('stated', 'derived')]
     fig, ax = plt.subplots(figsize=(4.0, 3.2))
-    xs = [r['year'] for r in rows]
-    ys = [r['tops'] for r in rows]
-    ax.plot(xs, ys, color=C['compute'], lw=2.4, zorder=1)
+    # Points stay unjoined, as in the book: Apple does not state the rating precision.
     for r in rows:
         hollow = r['basis'] == 'derived'
         ax.scatter(r['year'], r['tops'], s=70, zorder=2, facecolor='white' if hollow else C['compute'], edgecolor=C['compute'], lw=2)
@@ -289,22 +287,21 @@ def tinytl():
             box(ax, x + 0.04, 1.66, 0.76, 0.28, V['bad_l'], V['bad'], 'save $A$', fs=11.0, color=V['bad_t'], bold=True)
         box(ax, 4.18, 1.72, 1.96, 0.68, V['bad_l'], V['bad'], '200 MB activations\n(360 MB: killed)', fs=11.5, color=V['bad_t'], bold=True)
         if step >= 2:
-            ax.text(0.04, 1.24, '2. Freeze W,\nbias-only', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['mute'])
+            ax.text(0.04, 1.24, '2. Train\nbiases only', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['mute'])
             for i in range(3):
                 x = 1.08 + i * 1.06
                 box(ax, x, 1.02, 0.84, 0.44, V['fr_l'], V['fr'], f'Conv {i + 1}\nfrozen', fs=11.0, color=V['mute'])
                 if i < 2:
                     arrow(ax, x + 0.85, 1.24, x + 1.05, 1.24, V['mute'], lw=1.4)
-            box(ax, 4.18, 0.94, 1.96, 0.60, V['c2_l'], V['c2'], 'no conv $A$ for $dW$\nbut lower accuracy', fs=11.5, color=V['c2_t'], bold=True)
+            box(ax, 4.18, 0.94, 1.96, 0.60, V['c2_l'], V['c2'], 'no saved conv inputs,\nbut lower accuracy', fs=11.5, color=V['c2_t'], bold=True)
         if step >= 3:
-            ax.text(0.04, 0.40, '3. TinyTL\n+ lite-res', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['ok_t'])
+            ax.text(0.04, 0.40, '3. TinyTL', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['ok_t'])
             for i in range(3):
                 x = 1.08 + i * 1.06
-                box(ax, x, 0.42, 0.84, 0.36, V['fr_l'], V['fr'], f'Conv {i + 1}*', fs=11.2, color=V['mute'])
-                box(ax, x + 0.02, 0.06, 0.80, 0.30, V['ok_l'], V['ok'], 'lite-res', fs=11.2, color=V['ok_t'], bold=True)
+                box(ax, x, 0.42, 0.84, 0.36, V['fr_l'], V['fr'], 'frozen', fs=11.2, color=V['mute'])
+                box(ax, x + 0.02, 0.06, 0.80, 0.30, V['ok_l'], V['ok'], 'module', fs=11.2, color=V['ok_t'], bold=True)
                 if i < 2:
                     arrow(ax, x + 0.85, 0.60, x + 1.05, 0.60, V['mute'], lw=1.3)
-                    arrow(ax, x + 0.83, 0.21, x + 1.07, 0.21, V['ok'], lw=1.3)
             box(ax, 4.18, 0.08, 1.96, 0.68, V['ok_l'], V['ok'], 'recovers accuracy\nup to 6.5× less RAM', fs=11.5, color=V['ok_t'], bold=True)
         out(fig, f'tinytl_step{step}', tight=False)
 
@@ -340,12 +337,12 @@ def battery():
 def tiny_energy():
     from mlsysim import load_series
     keep = {
-        'Syntiant Core 2\n(KWS, low-energy)': 'Syntiant Core 2, KWS (low-energy)',
-        'Syntiant Core 2\n(KWS, high-perf)': 'Syntiant Core 2, KWS (high-perf)',
-        'Syntiant Core 2\n(VWW)': 'Syntiant Core 2, visual wake words',
-        'Syntiant Core 2\n(IC)': 'Syntiant Core 2, image classification',
-        'STM32N6 NPU\n(KWS, low-power)': 'STM32N6 NPU, KWS (low-power)',
-        'STM32N6 NPU\n(VWW, high-perf)': 'STM32N6 NPU, VWW (high-perf)',
+        'Syntiant Core 2\n(KWS, low-energy)': 'Syntiant: keywords (low energy)',
+        'Syntiant Core 2\n(KWS, high-perf)': 'Syntiant: keywords (fast)',
+        'Syntiant Core 2\n(VWW)': 'Syntiant: visual wake words',
+        'Syntiant Core 2\n(IC)': 'Syntiant: image classification',
+        'STM32N6 NPU\n(KWS, low-power)': 'STM32N6: keywords (low power)',
+        'STM32N6 NPU\n(VWW, high-perf)': 'STM32N6: visual wake words',
     }
     rows = [
         (keep[d['name'].replace('\\n', '\n')], d['energy_uj'])
@@ -369,7 +366,7 @@ def tiny_energy():
     ax.set_yticks([])
     ax.set_xticks([100.0, 10000.0, 1000000.0])
     ax.set_xticklabels(['100 µJ', '10 mJ', '1 J'], fontsize=12.5)
-    ax.set_xlabel('Energy per MCU inference vs. one phone training second (log scale)', fontsize=12.5)
+    ax.set_xlabel('Energy per inference (log scale)', fontsize=12.5)
     out(fig, 'tiny_energy')
 
 def round_timeline():
@@ -379,7 +376,7 @@ def round_timeline():
     for step in (1, 2, 3):
         fig, ax = canvas(W, H)
         ax.text(0.02, 2.51, 'Server', ha='left', va='center', fontsize=15.5, fontweight='bold', color=V['c3_t'])
-        box(ax, 0.85, 2.3, 1.2, 0.42, V['c3_l'], V['c3'], 'select 1.3K', fs=15.5)
+        box(ax, 0.85, 2.3, 1.4, 0.42, V['c3_l'], V['c3'], 'select 1.3 × K', fs=14)
         if step == 3:
             box(ax, 5.0, 2.3, 1.1, 0.42, V['c3_l'], V['c3'], 'average K', fs=15.5)
         for i, (d, t, u) in enumerate(clients):
@@ -397,7 +394,7 @@ def round_timeline():
                 elif step == 3:
                     ax.add_patch(Rectangle((x0 + d + t, y - 0.1), u, 0.2, fc=V['c2_l'], ec=V['c2']))
         if step >= 2:
-            ax.text(x0 + 2.0, 2.17, 'local epochs E', ha='center', va='center', fontsize=13, color=V['c1'])
+            ax.text(x0 + 2.0, 2.17, 'local training', ha='center', va='center', fontsize=13, color=V['c1'])
         if step == 3:
             ax.plot([deadline, deadline], [0.55, 2.2], ls='--', color=V['bad'], lw=1.8)
             ax.text(deadline, 2.22, 'deadline', ha='center', va='bottom', fontsize=15.5, color=V['bad_t'], fontweight='bold')
@@ -420,13 +417,13 @@ def fedavg():
         u = [r[2] for r in rows]
         ax.scatter(u[1:], [r[3] for r in rows[1:]], s=55, color=C['memory'], zorder=3)
         ax.axhline(sgd_iid, color=C['memory'], ls='--', lw=1.4)
-        ax.text(2600, sgd_iid * 1.08, 'one step per round: 626', ha='right', va='bottom', fontsize=12.1, color=C['memory'])
+        ax.text(2600, sgd_iid * 1.08, 'IID, one step per round: 626', ha='right', va='bottom', fontsize=12.1, color=C['memory'])
         ax.text(best_u, best_iid * 0.75, 'IID: 18', ha='center', va='top', fontsize=13.2, color=C['memory'], fontweight='bold')
         if step == 2:
             ax.scatter(u[1:], [r[4] for r in rows[1:]], s=55, color=C['danger'], zorder=3, marker='s')
             ax.axhline(sgd_non, color=C['danger'], ls='--', lw=1.4)
-            ax.text(2600, sgd_non * 0.92, '483', ha='right', va='top', fontsize=12.1, color=C['danger'])
-            ax.text(6.5, 1100, 'non-IID, E = 5: 1,000', ha='left', va='bottom', fontsize=13.2, color=C['danger'], fontweight='bold')
+            ax.text(2600, sgd_non * 0.92, 'non-IID: 483', ha='right', va='top', fontsize=12.1, color=C['danger'])
+            ax.text(6.5, 1230, 'non-IID, 5 epochs: 1,000', ha='left', va='bottom', fontsize=13.2, color=C['danger'], fontweight='bold')
             ax.text(best_u, best_non * 0.72, 'non-IID: 173', ha='center', va='top', fontsize=13.2, color=C['danger'], fontweight='bold')
         ax.set_xscale('log')
         ax.set_yscale('log')
@@ -437,7 +434,7 @@ def fedavg():
         ax.set_yticks([10, 100, 1000])
         ax.set_yticklabels(['10', '100', '1,000'])
         ax.tick_params(labelsize=12)
-        ax.set_xlabel('Local updates per round, u (log)', fontsize=13.2)
+        ax.set_xlabel('Local steps per round (log scale)', fontsize=13.2)
         ax.set_ylabel('Rounds to 99%', fontsize=13.2)
         out(fig, f'fedavg_step{step}')
 
@@ -450,7 +447,7 @@ def uplink():
     ax.axhline(raw, color=C['data'], lw=2.2, ls='--')
     ax.text(178, raw - 12, 'raw images:\n200 MB a week', ha='right', va='top', fontsize=15, color=C['data'], fontweight='bold')
     ax.scatter([be], [raw], s=70, color=TXT, zorder=3)
-    ax.text(be - 14, raw + 22, 'break-even: 80', fontsize=15, ha='right', va='bottom', color=TXT)
+    ax.text(be - 9, raw + 14, 'break-even:\n80 rounds', fontsize=15, ha='right', va='bottom', color=TXT)
     ax.scatter([d_r], [d_mb], s=70, color=C['data'], zorder=3)
     ax.text(d_r + 11, d_mb, 'daily: 7 rounds', fontsize=15, va='center', color=C['data'])
     ax.scatter([h_r], [h_mb], s=70, color=C['danger'], zorder=3)
@@ -479,17 +476,17 @@ def secagg():
         ax.plot([0.05, W - 0.05], [yb_, yb_], ls='--', color=V['mute'], lw=1.3)
         ax.text(W - 0.05, yb_ + 0.05, 'visible to server', ha='right', va='bottom', fontsize=11.8, color=V['mute'])
         ax.text(W - 0.05, yb_ - 0.05, 'on the phones', ha='right', va='top', fontsize=11.8, color=V['mute'])
-        cells(ax, 0.75, 0.95, da, V['c1_l'], V['c1'], 'Δθ_A')
-        cells(ax, 0.75, 0.2, db, V['c1_l'], V['c1'], 'Δθ_B')
+        cells(ax, 0.75, 0.95, da, V['c1_l'], V['c1'], r'$\Delta\theta_A$')
+        cells(ax, 0.75, 0.2, db, V['c1_l'], V['c1'], r'$\Delta\theta_B$')
         cells(ax, 3.2, 0.58, s, '#E5E7EB', V['mute'], 'shared mask s', lab_left=False)
         a2 = 1.0 if step >= 2 else 0.0
         cells(ax, 0.75, 1.75, ya, V['c2_l'], V['c2'], 'A + s', alpha=a2)
         cells(ax, 3.2, 1.75, yb, V['c2_l'], V['c2'], 'B − s', alpha=a2, lab_left=False)
         if step >= 2:
-            ax.text(1.59, 2.2, 'looks random', ha='center', va='bottom', fontsize=12.3, color=V['c2_t'])
-            ax.text(4.04, 2.2, 'looks random', ha='center', va='bottom', fontsize=12.3, color=V['c2_t'])
+            ax.text(1.3, 2.13, 'looks random', ha='center', va='bottom', fontsize=12.3, color=V['c2_t'])
+            ax.text(4.45, 2.13, 'looks random', ha='center', va='bottom', fontsize=12.3, color=V['c2_t'])
         a3 = 1.0 if step == 3 else 0.0
-        cells(ax, 1.98, 2.35, tot, V['ok_l'], V['ok'], 'sum = Δθ_A + Δθ_B', alpha=a3, lab_left=False)
+        cells(ax, 1.98, 2.35, tot, V['ok_l'], V['ok'], r'sum = $\Delta\theta_A + \Delta\theta_B$', alpha=a3, lab_left=False)
         if step == 3:
             ax.text(1.9, 2.51, 's − s = 0', ha='right', va='center', fontsize=13.4, color=V['ok_t'], fontweight='bold')
         out(fig, f'secagg_step{step}', tight=False)
@@ -514,7 +511,7 @@ def secagg_drop():
             box(ax, 4.15, 1.65, 2.15, 0.55, V['bad_l'], V['bad'], "masks do not cancel;\nsum unreadable", fs=12.0, color=V['bad_t'])
         else:
             box(ax, 4.15, 1.65, 2.15, 0.55, V['ok_l'], V['ok'], "survivors send shares\nof C's mask seeds", fs=12.3)
-            box(ax, 4.15, 0.55, 2.15, 0.7, V['bad_l'], V['bad'], 'fewer than t survivors:\nround is abandoned', fs=12.3)
+            box(ax, 4.15, 0.55, 2.15, 0.7, V['bad_l'], V['bad'], 'too few survivors:\nround is abandoned', fs=12.3)
             ax.text(5.22, 2.42, "server rebuilds and\nsubtracts C's masks", ha='center', va='center', fontsize=12.3, color=V['ok_t'])
         out(fig, f'secagg_drop_step{step}', tight=False)
 
@@ -578,14 +575,13 @@ def coverage():
                 a1.bar(i, v, bottom=b, color=cols[kk], width=0.62, edgecolor='white')
                 if i == 0:
                     a1.text(i, b + v / 2, f'{v}', ha='center', va='center', fontsize=12, fontweight='bold', color='white' if kk != 1 else TXT)
-                elif i == 3 and v >= 6:
-                    a1.text(i, b + v / 2, f'{v}', ha='center', va='center', fontsize=11.5, fontweight='bold', color='white' if kk != 1 else TXT)
                 b += v
             a1.text(i, b + 2, f'{sum(d)}', ha='center', va='bottom', fontsize=13.4, fontweight='bold')
-        a1.text(3.38, 1.5, '1 budget\n(5%)', fontsize=12.0, color=C['danger'], va='bottom', fontweight='bold')
+        for y, t, col in ((29, '8 flagship', cols[0]), (17, '11 mid-tier', TXT), (5, '1 budget', cols[2])):
+            a1.text(3.4, y, t, fontsize=12.0, color=col, va='center', fontweight='bold')
         a1.set_xticks(range(4))
         a1.set_xticklabels(['Deployed', '\nAdmitted', 'Selected', '\nCompleted'], fontsize=11.8)
-        a1.set_xlim(-0.5, 4.1)
+        a1.set_xlim(-0.5, 4.75)
         a1.set_ylim(0, 112)
         a1.set_yticks([])
         a1.spines['left'].set_visible(False)
@@ -646,7 +642,7 @@ def gate():
             box(ax, x + 0.03, 1.4, cw - 0.06, 0.3, V['c1_l'], V['c1'], cand[k], fs=13.4, r=0.03)
             same = base[k] == cand[k]
             box(ax, x + 0.03, 1.0, cw - 0.06, 0.3, 'white' if same else V['c3_l'], V['fr'] if same else V['c3'], '=' if same else '≠', fs=13.4, r=0.03, color=TXT if same else V['c3_t'])
-        ax.text(x0, 0.62, '2 of 8 disagree: 25% > τ = 10%', ha='left', va='center', fontsize=13.4, color=V['bad_t'], fontweight='bold')
+        ax.text(x0, 0.62, '2 of 8 disagree: 25% (limit 10%)', ha='left', va='center', fontsize=13.4, color=V['bad_t'], fontweight='bold')
         box(ax, 4.75, 1.45, 1.6, 0.6, V['bad_l'], V['bad'], 'hold: candidate\nout of service', fs=12.3)
         arrow(ax, x0 + 8 * cw + 0.05, 1.15, 4.75, 1.6, V['bad'])
         if step == 2:

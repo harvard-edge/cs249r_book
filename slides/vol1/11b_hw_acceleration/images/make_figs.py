@@ -231,7 +231,21 @@ for k in (1, 2, 3):
 busy_rows = []
 for s, key, color_key in zip((SimpleNamespace(array_dim=128, busy_fraction=0.003921568627, cells=16384, cycles=255, fill_drain_cycles=254, first_full_cycle=254, full_cycles=0, name='One input row through a TPU v4 MXU (128 x 128) per weight load', rows=1), SimpleNamespace(array_dim=128, busy_fraction=0.335078534, cells=16384, cycles=382, fill_drain_cycles=254, first_full_cycle=254, full_cycles=0, name='128 input rows through a TPU v4 MXU per weight load', rows=128), SimpleNamespace(array_dim=128, busy_fraction=0.8012519562, cells=16384, cycles=1278, fill_drain_cycles=254, first_full_cycle=254, full_cycles=770, name='1,024 input rows through a TPU v4 MXU per weight load', rows=1024), SimpleNamespace(array_dim=128, busy_fraction=0.9416091954, cells=16384, cycles=4350, fill_drain_cycles=254, first_full_cycle=254, full_cycles=3842, name='4,096 input rows through a TPU v4 MXU per weight load', rows=4096)), ('b1', 'b128', 'b1024', 'b4096'), ('danger', 'memory', 'memory', 'data')):
     busy_rows.append((f"{ {'b1': '1', 'b128': '128', 'b1024': '1,024', 'b4096': '4,096'}[key]} input row" + ('' if {'b1': 1, 'b128': 128, 'b1024': 1024, 'b4096': 4096}[key] == 1 else 's'), 100 * {'b1': 0.003921568627, 'b128': 0.335078534, 'b1024': 0.8012519562, 'b4096': 0.9416091954}[key], color_key, f"{ {'b1': '0.4', 'b128': '34', 'b1024': '80', 'b4096': '94'}[key]}%"))
-sp.hbars(out / 'busy.svg', busy_rows, '%', log=False, size=(5.8, 1.9), xlabel='Busy fraction, 128 × 128 array, one weight tile (%, derived)')
+fig, ax = plt.subplots(figsize=(5.8, 1.9))
+for i, (label, value, color_key, text) in enumerate(busy_rows):
+    y = len(busy_rows) - 1 - i
+    ax.barh(y, value, color=C[color_key], height=0.62)
+    ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(value + 1.2, y, text, va='center', fontsize=13, fontweight='bold', color=C[color_key])
+ax.set_xlim(0, 112)
+ax.set_ylim(-0.6, len(busy_rows) - 0.4)
+ax.set_xticks([0, 25, 50, 75, 100])  # a busy fraction stops at 100 percent
+ax.set_yticks([])
+ax.spines['left'].set_visible(False)
+ax.grid(axis='x', color=C['grid'], linewidth=0.6)
+ax.set_axisbelow(True)
+ax.set_xlabel('Busy fraction, 128 × 128 array, one weight tile (%, derived)')
+sp.save(fig, out / 'busy.svg')
 
 def stationary_svg(kind):
     n, cell, gap, x0, y0 = (4, 52, 24, 92, 64)
@@ -273,7 +287,7 @@ ax.text(hi + 0.08, 1, '1.4–2.5×', va='center', fontsize=13, fontweight='bold'
 ax.annotate('', xy=(fc + 0.75, 0), xytext=(fc, 0), arrowprops=dict(arrowstyle='-|>', color=C['data'], lw=3))
 ax.plot([fc], [0], 'o', ms=9, color=C['data'])
 ax.text(fc + 0.83, 0, 'at least 1.3×', va='center', fontsize=13, fontweight='bold', color=C['data'])
-for y, label in ((1, 'Conv layers'), (0, 'FC, batch > 16')):
+for y, label in ((1, 'Convolution'), (0, 'Fully connected,\nbatch > 16')):
     ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
 ax.axvline(1, color=C['neutral'], lw=2)
 ax.text(1.03, 1.62, 'other dataflows = 1×', fontsize=10, color=C['neutral'], va='center')
@@ -320,7 +334,7 @@ def layertile_mats_svg(step):
     write_svg(f'layertile_mats_step{step}.svg', parts)
 
 def coalesce_svg(step):
-    """3-step memory coalescing & pointer chase matching vol1:fig-irregular-address-transactions (§11.5.3)."""
+    """3-step memory coalescing & pointer chase matching vol1:fig-irregular-address-transactions (§11.5.2)."""
     parts = svg_open(900, 360, (C['data'], C['danger'], C['memory'], C['compute']))
     # 4 memory sectors of 16 B each (each holding 4 x 4-byte words)
     sec_w, sec_h = 196, 46
@@ -367,8 +381,8 @@ def coalesce_svg(step):
 
     # Panel (c) Dependent pointer / index chase (step >= 3)
     if step >= 3:
-        parts.append(svg_text(20, 256, '(c) Dependent index chase (sparse / embedding lookup): serializes latency', 20, '700', C['compute'], 'start'))
-        steps_c = [('Load index', 'idx = 8', C['memory'], C['memory_l']), ('Compute addr', 'addr = 32', C['compute'], C['compute_l']), ('Wait HBM 378 ns', 'sector 2', C['danger'], C['danger_l']), ('Load payload', 'val = 9', C['data'], C['data_l'])]
+        parts.append(svg_text(20, 256, '(c) Index lookup (embedding table): each load waits for the one before', 20, '700', C['compute'], 'start'))
+        steps_c = [('Load index', 'idx = 8', C['memory'], C['memory_l']), ('Compute addr', 'addr = 32', C['compute'], C['compute_l']), ('Wait HBM 273 ns', 'sector 2', C['danger'], C['danger_l']), ('Load payload', 'val = 9', C['data'], C['data_l'])]
         for idx, (t1, t2, ec, fc) in enumerate(steps_c):
             bx = 16 + idx * 222
             parts.append(rect(bx, 274, 196, 68, fc, ec, 2.2, 6))
@@ -443,7 +457,7 @@ def capacity_fig(step):
         ax.text(335, y, f'{total:.0f} KB' + (': over' if over else ': fits'), va='center', fontsize=13, fontweight='bold', color=C['danger'] if over else C['data'], alpha=alpha)
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
     ax.axvline(budget, color=C['text'], lw=2, ls='--')
-    ax.text(budget + 2, 2.55, '228 KB', fontsize=11, fontweight='bold', color=C['text'])
+    ax.text(budget + 6, 2.55, '228 KB', fontsize=11, fontweight='bold', color=C['text'])
     ax.set_xlim(0, 450)
     ax.set_xticks([0, 100, 200, 300])
     ax.set_ylim(-0.6, 2.9)
@@ -471,7 +485,7 @@ def wave_svg(step):
             on = k < filled
             parts.append(rect(x, y, box, box, colour if on else 'white', colour if on else C['neutral'], 1.5, 3))
         parts.append('</g>')
-    parts.append(svg_text(40, 330, 'Each box is one SM of an A100', 18, '400', C['neutral'], 'start'))
+    parts.append(svg_text(40, 330, 'Each box is one SM of an A100. One wave gives each SM at most one tile.', 18, '400', C['neutral'], 'start'))
     write_svg(f'wave_step{step}.svg', parts)
 for k in (1, 2):
     wave_svg(k)
@@ -619,15 +633,6 @@ for k in (1, 2, 3, 4):
 def uj(scenario):
     return scenario.energy.to('microjoule').magnitude
 sp.hbars(out / 'boundary.svg', [('Unfused, FP16, 45 nm', uj(SimpleNamespace(energy=Q_(128.45056, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The FP16 stage-2 map crossing one unfused layer boundary', tensor_bytes=Q_(401408, 'B'), trips=2)), 'danger', '128 µJ'), ('Unfused, INT8, 45 nm', uj(SimpleNamespace(energy=Q_(64.22528, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The INT8 stage-2 map crossing one unfused layer boundary (write, then read)', tensor_bytes=Q_(200704, 'B'), trips=2)), 'memory', '64 µJ'), ('Unfused, INT8, 7 nm HBM2', uj(SimpleNamespace(energy=Q_(22.5792, 'µJ'), energy_per_byte=Q_(56.25, 'pJ / B'), name='The INT8 stage-2 map crossing one boundary at 7 nm HBM2 I/O energy, high end', tensor_bytes=Q_(200704, 'B'), trips=2)), 'neutral', '12.5 to 22.6 µJ'), ('Fused', 0.0, 'data', 'about 0: the map stays on chip')], 'µJ', log=False, size=(5.8, 2.0), xlabel='HBM energy per image at one layer boundary (µJ, derived)')
-fig, ax = plt.subplots(figsize=(4.6, 0.95))
-for y, (label, value, color_key, text) in enumerate((('Filters spilled', 5184.0, 'danger', '5,184 reads: 36×'), ('Filters held', 144.0, 'data', '144 reads'))):
-    ax.barh(y, value, color=C[color_key], height=0.62)
-    ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=14, fontweight='bold', color=C['text'])
-    ax.text(value + 80, y, text, va='center', fontsize=14, fontweight='bold', color=C[color_key])
-ax.set_xlim(0, 8200)
-ax.set_ylim(-0.5, 1.5)
-ax.axis('off')
-sp.save(fig, out / 'weight_reads.svg')
 
 def tiling_svg():
     side, x0, y0, tiles = (400, 40, 30, int(32.0))
@@ -657,8 +662,8 @@ W129, PAD129 = (129, 256)
 ax.axvspan(W129, PAD129, color=C['danger_l'], zorder=0)
 ax.plot([TILE], [100], 'o', ms=10, color=C['text'], zorder=5)
 ax.plot([W129], [100 * 0.50390625], 'o', ms=10, color=C['danger'], zorder=5)
-ax.text(134, 104, f'{TILE}: 100%', ha='left', fontsize=12, fontweight='bold', color=C['text'])
-ax.text(134, 44, '129: 50%', ha='left', fontsize=12, fontweight='bold', color=C['danger'])
+ax.text(140, 104, f'{TILE}: 100%', ha='left', fontsize=12, fontweight='bold', color=C['text'])
+ax.text(142, 42, '129: 50%', ha='left', fontsize=12, fontweight='bold', color=C['danger'])
 ax.set_xlim(64, 320)
 ax.set_ylim(0, 118)
 ax.set_xticks([64, 128, 192, 256, 320])
@@ -677,8 +682,8 @@ for k in (1, 2):
     for edge in (N0, 256.0, 384.0):
         ax.axvline(edge, color=C['neutral'], lw=1, ls=':')
     alpha = 1.0 if k == 2 else 0.0
-    ax.annotate('136: 148 TFLOP/s\n6% more work,\n36% more time', (N1, 148.2), xytext=(150, 22), textcoords='data', fontsize=11, fontweight='bold', color=C['danger'], alpha=alpha, arrowprops=dict(arrowstyle='->', color=C['danger'], alpha=alpha))
-    ax.annotate('128: 190 TFLOP/s', (N0, 189.7), xytext=(150, 284), textcoords='data', fontsize=11, fontweight='bold', color=C['data'], va='center', arrowprops=dict(arrowstyle='->', color=C['data']))
+    ax.annotate('136: 148\n6% more work,\n36% more time', (N1, 148.2), xytext=(150, 22), textcoords='data', fontsize=11, fontweight='bold', color=C['danger'], alpha=alpha, arrowprops=dict(arrowstyle='->', color=C['danger'], alpha=alpha))
+    ax.annotate('128: 190', (N0, 189.7), xytext=(150, 284), textcoords='data', fontsize=11, fontweight='bold', color=C['data'], va='center', arrowprops=dict(arrowstyle='->', color=C['data']))
     ax.text(300, 30, '???', fontsize=16, fontweight='bold', color=C['danger'], ha='center', alpha=1.0 if k == 1 else 0.0)
     ax.set_xlim(104, 520)
     ax.set_ylim(0, 300)

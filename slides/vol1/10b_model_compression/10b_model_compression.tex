@@ -78,7 +78,7 @@
 }
 \mlsystitle{Model Compression, Part~2}{A quantized value is a small integer and a shared scale. The range sets how much accuracy survives, and the limiting resource sets whether fewer bits run faster.}{cover_model_compression_blueprint.png}
 
-\begin{frame}{One INT8 recipe spares ResNet-50, breaks MobileNetV2}
+\begin{frame}{Does one 8-bit recipe work for both networks?}
   \mlsysactivity{Predict}{2 min}
   \begin{columns}[c]
     \begin{column}{0.50\textwidth}
@@ -114,14 +114,14 @@
   {\normalsize Which compression tier did Part 1 leave alone?\\ Which term of the deployment budget does each case still break?}\\[0.2cm]
   \uncover<2->{%
     \begin{minipage}[c]{0.48\textwidth}\centering
-      \includegraphics[width=\textwidth,height=3.6cm,keepaspectratio]{stream}\\
+      \parbox[c][2.9cm][c]{\textwidth}{\centering\includegraphics[width=\textwidth,height=2.8cm,keepaspectratio]{stream}}\\
       {\footnotesize Decode: token time, set by weight bytes}
     \end{minipage}\hfill
     \begin{minipage}[c]{0.50\textwidth}\centering
-      \includegraphics[width=\textwidth,height=3.6cm,keepaspectratio]{waterfall_step2}\\
+      \parbox[c][2.9cm][c]{\textwidth}{\centering\includegraphics[width=\textwidth,height=2.8cm,keepaspectratio]{waterfall_step2}}\\
       {\footnotesize Blur: frame time, still over 33 ms}
     \end{minipage}}
-  \mlsyscredit{Model Compression, table 1 (phone bus 51.2 GB/s); Example 10.1 and the compression-waterfall figure (blur frame times, illustrative).}
+  \mlsyscredit{Model Compression, table 1 (phone bus 51.2 GB/s) and figure 28 (blur frame times, illustrative).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     That collapse shows why precision is delicate, yet Part 1's open gaps still demand it. Recall which compression tier Part 1 left untouched and which term of the deployment budget (memory, latency, or energy) each case still breaks.
@@ -164,10 +164,10 @@
 \mlsysdivider{What does a narrower number keep, and what does it save?}{Model Compression, \S10.3.1, \S10.3.2}
 \section{Formats}
 
-\begin{frame}{Each format spends its bits on range, on precision, or on neither}
+\begin{frame}{Floats split bits between range and precision; integers do not}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=5.4cm,keepaspectratio]{formats_step}{3}
-  \mlsyscredit{Model Compression, \S10.3.1 and table 7; FP8 limits: Micikevicius et al. 2022, Table 1. Bit fields drawn to scale.}
+  \mlsyscredit{Model Compression, \S10.3.1 and table 6; FP8 limits: Micikevicius et al. 2022, Table 1. Bit fields drawn to scale.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     To see what shrinking bit width gives up, recall from Lecture 8b that FP32 spends 1 sign bit, 8 exponent bits on range, and 23 mantissa bits on precision within each power of two, while BF16 keeps that 8-bit exponent range and FP16 keeps a wider mantissa than BF16 at a 65,504 cap. Moving to 8 bits, Micikevicius et al. (2022) defined two 8-bit floating-point (FP8) formats that still keep an exponent. E4M3 trades range for finer steps up to 448 for weights and activations, while E5M2 reaches 57,344 for wider-range gradients. Below them, integers drop the exponent altogether. INT8 holds 256 evenly spaced levels at 4 times smaller storage than FP32, and 4-bit integer (INT4) holds 16 levels at 8 times smaller storage. Without an exponent, integers require a shared scale alongside the codes to span both 0.003 weights and 40 activations. Microscaling formats (one exponent per 32-value block) are left to reading, and Lecture 13 owns runtime precision selection.
@@ -251,14 +251,15 @@ typedef struct \{
       \centering\mlsyssteps[width=\textwidth,height=4.7cm,keepaspectratio]{energy_step}{2}
     \end{column}
     \begin{column}{0.30\textwidth}
-      \uncover<3->{%
+      \only<1-2|handout:0>{\raggedright\normalsize Which costs more energy: one INT8 multiply-accumulate, or reading 32 bits from DRAM?}%
+      \only<3->{%
         {\centering\mlsysphoto[width=\textwidth,height=2.2cm,keepaspectratio]{esp32-s3-board.jpg}\par}\vspace{0.12cm}
         \raggedright\footnotesize
-        \textbf{Capacity limit (MCU):}\\[0.06cm]
+        \textbf{Microcontroller:}\\[0.06cm]
         Keyword spotter drops \textbf{800 KB $\rightarrow$ 200 KB} (INT8), fitting inside \textbf{512 KB} SRAM.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Horowitz 2014 (45 nm), via Model Compression, table 8 and \S10.3.2. Spotter: Lighthouse 10.2. Photo: ESP32-S3, VectorVoyager (CC BY-SA 4.0).}
+  \mlsyscredit{Horowitz 2014 (45 nm), via Model Compression, table 7 and \S10.3.2. Spotter: Lighthouse 10.2. Photo: ESP32-S3, VectorVoyager (CC BY-SA 4.0).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Turning to what narrower formats save, recall Horowitz's 2014 45 nm chip-process measurements (Lecture 6; developed in Lecture 11). Against FP32, INT8 cuts add energy 30 times (0.90 to 0.03 picojoules, or pJ), multiply 18.5 times, and MAC 15.3 times. On the right, quantizing Part 1's keyword spotter shrinks weights from 800 KB to 200 KB inside a 512 KB microcontroller SRAM class (whereas the pictured Arduino Nano has smaller SRAM, Lecture 6), with activations still to verify. Predict which costs more, an INT8 MAC or a 32-bit DRAM read.
@@ -423,11 +424,11 @@ tensor([[-1.0039,  1.0039],
 
 \begin{frame}{A zero-point buys back half the levels for one-sided data}
   \centering
-  \only<1|handout:0>{\includegraphics[width=0.94\textwidth,height=2.85cm,keepaspectratio]{calranges_step1}}%
-  \only<2-|handout:1>{\includegraphics[width=0.94\textwidth,height=2.85cm,keepaspectratio]{calranges_step2}}\\[0.04cm]
+  \only<1|handout:0>{\includegraphics[width=0.94\textwidth,height=2.95cm,keepaspectratio]{calranges_step1}}%
+  \only<2-|handout:1>{\includegraphics[width=0.94\textwidth,height=2.95cm,keepaspectratio]{calranges_step2}}\\[0.04cm]
   \uncover<2->{\small ReLU6 output, $[0, 6]$: symmetric step $6/127 = 0.047$; asymmetric $6/255 = 0.024$.}\\[0.06cm]
   \uncover<3->{\includegraphics[width=0.80\textwidth,height=2.20cm,keepaspectratio]{zeropoint}}
-  \mlsyscredit{Model Compression, \S10.3.3 (interactive Explore figure: Symmetric vs.\ Asymmetric Ranges). Bars: Krishnamoorthi 2018, Table 3.}
+  \mlsyscredit{Model Compression, \S10.3.3 and figure 21. Bars: Krishnamoorthi 2018, Table 3.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Listing 2 used a symmetric grid with $z = 0$, so ask when a nonzero zero-point pays off on skewed tensors. Symmetric INT8 maps $[-1, 1]$ onto $[-127, 127]$ with $z = 0$, whereas asymmetric signed INT8 shifts unsigned codes down by 128, mapping $[-0.5, 1.5]$ onto $[-128, 127]$ with $z = -64$. Testing $x = 1.2$ clips to 1.0 symmetrically (error 0.20) while landing at code 89 (1.20) asymmetrically. For one-sided ReLU6 activations (ReLU capped over $[0, 6]$), asymmetric quantization spends all 255 steps on non-negative values, halving the step from 0.047 to 0.024. Below, Krishnamoorthi (2018, Table 3) measured per-channel PTQ (one scale per output channel) on MobileNet-v1 (the original MobileNet from Lecture 6) at 59.1 percent symmetric versus 70.3 percent asymmetric against 70.9 float. Even with that PTQ gap, many runtimes keep symmetric weights ($z_w = 0$) and asymmetric activations after ReLU, because $z_w = 0$ drops the runtime sum $z_w \sum x_q$ in $(w_q - z_w)(x_q - z_x)$ while quantization-aware training (QAT, Section 4) closes the gap.
@@ -462,7 +463,7 @@ tensor([[-1.0039,  1.0039],
     \bottomrule
   \end{tabular}\\[0.2cm]
   \uncover<4->{\small $4{,}170 \times s_w s_x = 0.388$ \ (exact: 0.375). \quad $M = s_w s_x / s_y = 0.0118$, \ $y_q = 49$.}
-  \mlsyscredit{Model Compression, \S10.3.3 (interactive Explore figure: Integer Layer Pipeline; requantization scale $M$). Worked numbers derived; $s_y = 1/127$.}
+  \mlsyscredit{Model Compression, \S10.3.3 and figure 23 (requantization scale $M$). Worked numbers derived; $s_y = 1/127$.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     With individual values mapped and bounded, how does a full layer compute in integers without overflowing? Trace one output across four stages. Inputs $w$ and $x$ quantize to INT8 with symmetric scales $s_w = 0.75/127$ and $s_x = 2/127$, giving $w_q = [85, -42, 127]$ and $x_q = [64, 127, 32]$. The layer multiplies pairs and accumulates the 32-bit integer (INT32) products ($5{,}440$, $-5{,}334$, and $4{,}064$) to 4,170. Even a single INT8 product needs 15 to 16 bits, so an 8-bit sum overflows immediately, whereas INT32 holds about 133,000 worst-case $127\times 127$ products ($2^{31}/127^2$, derived). As a float readback, $4{,}170\,s_w s_x = 0.388$ versus the exact 0.375. To return to INT8 with output scale $s_y = 1/127$, the layer rescales once by $M = s_w s_x / s_y = 0.0118$, rounding $4{,}170\,M$ to $y_q = 49$. Closing Section 2, two numbers fix the grid, interior error stays under half a step, and integer layers accumulate in INT32 and rescale once.
@@ -485,14 +486,14 @@ tensor([[-1.0039,  1.0039],
 \mlsysdivider{Which range should one scale cover?}{Model Compression, \S10.3.3 (calibration, granularity)}
 \section{Range}
 
-\begin{frame}{Clipping the tail cuts ResNet-50 error by 34\%}
+\begin{frame}{How far should one layer's range be clipped?}
   \mlsysactivity{Estimate}{1.5 min}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.45cm,keepaspectratio]{calhist_step}{3}\\[0.06cm]
-  \only<1|handout:0>{\small UINT8 max ($\beta = 2.09$, $s = 0.0082$) spends bins on a sparse tail. What if we clip it?}%
-  \only<2|handout:0>{\small KL-entropy ($\beta = 1.39$, $s = 0.0055$) clips 0.0003\% of values and cuts total RMSE by \textbf{34\%}.}%
-  \only<3-|handout:1>{\small Over-clipping ($\beta = 0.50$) clips 3.5\% of activations and raises RMSE \textbf{24.6$\times$} above KL-entropy.}
-  \mlsyscredit{Wu et al.\ 2020 (arXiv 2004.09602); Model Compression, \S10.3.3 (interactive Explore figure: Activation Clipping Trade-off). RMSE derived from profile.}
+  \only<1|handout:0>{\small Covering the maximum, $\beta = 2.09$, spends levels on a sparse tail. Does clipping it lower the error?}%
+  \only<2|handout:0>{\small Clipping at $\beta = 1.39$ loses 0.0003\% of values and cuts root-mean-square error (RMSE) by \textbf{34\%}.}%
+  \only<3-|handout:1>{\small Clip the rare tail: error falls \textbf{34\%}. Clip into the bulk, at $\beta = 0.50$: error is \textbf{24.6$\times$} the best.}
+  \mlsyscredit{Wu et al.\ 2020 (arXiv 2004.09602); Model Compression, \S10.3.3 and figure 20. RMSE derived from profile.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     Start by choosing one tensor's clipping range through calibration, passing a small unlabeled sample through the model. In a 2020 calibration study, Wu et al. profiled 32.9 million post-ReLU activations in ResNet-50 \texttt{layer1.0.conv2}. Covering the maximum at $\beta = 2.09$ wastes bins on a sparse tail, giving $s = 0.0082$ and root-mean-square error (RMSE) 0.00241. Predict how total RMSE moves as $\beta$ drops below 2.09.
@@ -543,7 +544,7 @@ tensor([[-1.0039,  1.0039],
   }
 \end{frame}
 
-\begin{frame}{Why MobileNetV2 collapsed: channel ranges differ 200$\times$}
+\begin{frame}{MobileNetV2 collapsed because its channel ranges differ widely}
   \centering
   \begin{tikzpicture}
     \node[anchor=south west, inner sep=0] (img) at (0,0)
@@ -560,15 +561,15 @@ tensor([[-1.0039,  1.0039],
         \draw[BlueLine, line width=1.6pt, rounded corners=2pt] (0.661,0.42) rectangle (0.695,0.50);
         \node[font=\footnotesize\bfseries, text=RedLine, fill=white, inner sep=1.5pt, align=center]
           at (0.655,0.80) {wide channels\\set the scale};
-        \node[font=\footnotesize\bfseries, text=BlueLine, fill=white, inner sep=1.5pt, anchor=north]
-          at (0.53,0.33) {narrow: a few codes, or one};}
+        \node[font=\footnotesize\bfseries, text=BlueLine, fill=white, inner sep=1.5pt, align=center]
+          at (0.655,0.30) {narrow channels\\get a few codes};}
     \end{scope}
   \end{tikzpicture}\\[0.06cm]
-  {\footnotesize Nagel et al.: $[-128, 128]$ and $(-0.5, 0.5)$ channels; one 8-bit scale rounds the narrow one to zero.}
+  {\footnotesize If one 8-bit scale must cover $[-128, 128]$, a channel within $(-0.5, 0.5)$ rounds entirely to zero.}
   \mlsyscredit{Nagel, van Baalen, Blankevoort, Welling 2019 (arXiv 1906.04721), Figure 2 (x-axis thinned for legibility): MobileNetV2 first depthwise layer.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Clipping rare tails helps within one distribution, yet some layers mix channels with vastly different ranges, which resolves the opening MobileNetV2 puzzle. In their 2019 quantization study (Figure 2), Nagel et al. plotted per-channel weight ranges in MobileNetV2's first depthwise convolution, which filters each channel separately (Lecture 6). Most of the 32 channels cluster tightly near zero, while a few span tens of units, up to 200 times wider. One scale per tensor must cover the widest red channels, forcing a step so coarse that the narrow blue channels collapse onto one or two codes. In Nagel et al.'s illustration, pairing a $[-128, 128]$ channel with a $(-0.5, 0.5)$ channel yields a step near 1 and rounds the entire narrow channel to zero.
+    Clipping rare tails helps within one distribution, yet some layers mix channels with vastly different ranges, which resolves the opening MobileNetV2 puzzle. In their 2019 quantization study (Figure 2), Nagel et al. plotted per-channel weight ranges in MobileNetV2's first depthwise convolution, which filters each channel separately (Lecture 6). Most of the 32 channels cluster tightly near zero, while a few span tens of units. One scale per tensor must cover the widest red channels, forcing a step so coarse that the narrow blue channels collapse onto one or two codes. In Nagel et al.'s illustration, pairing a $[-128, 128]$ channel with a $(-0.5, 0.5)$ channel yields a step near 1 and rounds the entire narrow channel to zero.
 
     \notecue{Next}{Give each output channel its own scale to see MobileNetV2 recover without retraining.}
   }
@@ -640,26 +641,26 @@ tensor([[-1.0039,  1.0039],
   }
 \end{frame}
 
-\begin{frame}{Diagnose: why does the INT8 model fail at night?}
+\begin{frame}[t]{Diagnose: why does the INT8 model fail at night?}
   \mlsysactivity{Diagnose}{2.5 min}
-  \vspace{-0.15cm}
+  \vspace{-0.45cm}
   \begin{columns}[T]
     \begin{column}{0.46\textwidth}
       \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
-        {\footnotesize\textbf{Symptom (illustrative):} static INT8 calibrated on 500 daytime frames. Night frames: INT8 loses 6 pts; FP32 loses 1. Name two causes and two fixes.}
+        {\footnotesize\textbf{Illustrative case:} ranges were set once, on 500 daytime frames. At night INT8 loses 6 points and FP32 loses 1.}
       \end{mlsyscard}
       \centering
-      \safeimg[width=0.68\textwidth,height=1.15cm,keepaspectratio]{camera_trap_badger.jpg}\\[-0.02cm]
-      {\scriptsize\textcolor{midgray}{Nighttime IR camera-trap frame (domain shift)}}
+      \safeimg[width=0.90\textwidth,height=1.95cm,keepaspectratio]{camera_trap_badger.jpg}\\[0.08cm]
+      {\footnotesize Camera-trap frame at night, in infrared}
     \end{column}
     \begin{column}{0.50\textwidth}
+      \vspace{0pt}{\normalsize Name two causes and two fixes.}\\[0.35cm]
       \uncover<2->{\small\raggedright
-        \textbf{Cause:} ranges frozen on daytime RGB miss nighttime IR statistics; activations clip or collapse onto few codes.\\[0.18cm]
-        \textbf{Fixes:} recalibrate on day + night frames; dynamic per-input ranges; per-channel scales or QAT if still short.\\[0.18cm]
-        \footnotesize\textcolor{midgray}{Real anchor: miscalibrated ranges collapse Inception v4 to 0.12\% (Wu et al.\ Table 5) and break wildlife IR traps (Lecture 12).}}
+        \textbf{Causes:} daytime ranges do not fit infrared frames, so activations clip or crowd onto a few codes.\\[0.3cm]
+        \textbf{Fixes:} recalibrate on day and night frames, or compute ranges for each input.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Scenario illustrative; Model Compression, \S10.3.3 and Checkpoint 10.2. Anchor: Wu et al.\ 2020. Photo: Dodro (CC BY 4.0), Wikimedia Commons.}
+  \mlsyscredit{Scenario illustrative; Model Compression, \S10.3.3 and Checkpoint 10.2. Photo: Dodro (CC BY 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Even when weights are well scaled, static quantization (freezing activation ranges offline during calibration) can fail when live inputs shift. In this illustrative camera-trap case (anchored by Wu et al. and previewing Lecture 12's wildlife infrared, or IR, shift), static INT8 calibrated on 500 daytime RGB frames loses 6 points at night while FP32 loses 1. Name two causes and two fixes.
@@ -689,7 +690,7 @@ tensor([[-1.0039,  1.0039],
 \begin{frame}{Eight bits stay on the accuracy plateau, and four bits fall off the cliff}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{cliff_step}{3}\\[0.05cm]
-  \uncover<3->{\small With the same networks and 4-bit weights, quantization-aware training recovers most of it.}
+  \uncover<3->{\small PTQ: post-training quantization. QAT: quantization-aware training.}
   \mlsyscredit{Krishnamoorthi 2018, Tables 3 (8-bit weights and activations) and 5 (4-bit weights).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
@@ -780,8 +781,8 @@ tensor([[-1.0039,  1.0039],
 \mlsysdivider{When do fewer bits make the device faster?}{Model Compression, \S10.3.5, \S10.4.1, \S10.5.4}
 \section{Speed}
 
-\begin{frame}{Fewer bytes speed the slope; INT8 lifts the roof}
-  \only<1-3|handout:0>{\mlsysactivity{Predict}{2 min}}
+\begin{frame}{Fewer bits help memory and compute in different ways}
+  \mlsysactivity{Predict}{2 min}
   \begin{columns}[c]
     \begin{column}{0.60\textwidth}
       \centering
@@ -792,8 +793,7 @@ tensor([[-1.0039,  1.0039],
     \begin{column}{0.38\textwidth}
       \begin{mlsyscard}{BlueLine}
         \footnotesize\textbf{(a) GPT-2 XL decode, phone}\\ FP16 $\rightarrow$ INT4 weights, batch one\\
-        \uncover<2->{\textbf{3.1$\times$}: 3.31 $\rightarrow$ 1.06 GB per token}\\
-        \uncover<4->{\textcolor{GreenLine}{Measured, OPT-175B 3-bit: 3.24$\times$, one A100 against five}}
+        \uncover<2->{\textbf{3.1$\times$}: 3.31 $\rightarrow$ 1.06 GB per token}
       \end{mlsyscard}
       \begin{mlsyscard}{OrangeLine}
         \footnotesize\textbf{(b) Large-batch MLP, H100}\\ FP16 $\rightarrow$ INT8\\
@@ -801,12 +801,12 @@ tensor([[-1.0039,  1.0039],
       \end{mlsyscard}
     \end{column}
   \end{columns}
-    \mlsyscredit{Model Compression, Napkin Math 10.2 and 10.4 (H100: NVIDIA 2022); roofline schematic, positions illustrative. Measured: Frantar et al. 2023, Table 6 (one A100 against five).}
+    \mlsyscredit{Model Compression, Napkin Math 10.2 and 10.4 (H100: NVIDIA 2022); roofline schematic, positions illustrative.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Whether fewer bits cut latency depends on Lecture 2's roofline (developed in Lecture 11), where bandwidth sets the slope and compute the roof. On the slope, batch-one GPT-2 XL phone decode (a) reads 3 GB of FP16 weights plus 0.31 GB of KV cache (Lecture 6b; 3.31 GB, 65 ms). On the 989 TFLOP/s FP16 roof sits a large-batch H100 MLP (b). Predict how INT4 weights move (a) and INT8 moves (b).
 
-    \notecue{Check}{INT4 cuts decode traffic to 1.06 GB, sliding (a) to 21 ms (3.1 times faster); a tempting guess is 4 times, overlooking the FP16 KV cache. INT8 doubles the H100 roof to 1,979 tera-ops/s, lifting (b) about 2 times while leaving weight-only INT4 decode (whose math stays FP16) unmoved. Similarly, 3-bit GPTQ (error-corrected) OPT-175B takes 71 ms per token on one A100 versus 230 ms FP16 on five A100s (3.24 times, shifting GPU count).}
+    \notecue{Check}{INT4 cuts decode traffic to 1.06 GB, sliding (a) to 21 ms (3.1 times faster); a tempting guess is 4 times, overlooking the FP16 KV cache. INT8 doubles the H100 roof to 1,979 tera-ops/s, lifting (b) about 2 times while leaving weight-only INT4 decode (whose math stays FP16) unmoved. Similarly, 3-bit GPTQ (error-corrected; Frantar et al. 2023, Table 6) OPT-175B takes 71 ms per token on one A100 versus 230 ms FP16 on five A100s (3.24 times, shifting GPU count).}
 
     \notecue{Watch for}{Without a faster integer datapath, compute-bound case (b) gains zero speedup.}
 
@@ -820,8 +820,8 @@ tensor([[-1.0039,  1.0039],
   \noindent{\footnotesize\textbf{llama-bench}, Llama 2 7B on an Apple M2 Ultra (800 GB/s), build 8e672efe}\par
   \vspace{0.05cm}\centering\safeimg[width=0.98\textwidth,height=3.2cm,keepaspectratio]{llamabench.pdf}\par
   \vspace{0.1cm}
-  \uncover<2->{\small\textcolor{BlueLine}{\textbf{Generate, memory bound:}} Q4\_0 \textbf{2.30$\times$} F16, from a file 3.53$\times$ smaller\\[0.05cm]
-  \textcolor{OrangeLine}{\textbf{Prompt, compute bound:}} Q4\_0 \textbf{0.88$\times$} F16, slower}
+  \uncover<2->{\small\textcolor{BlueLine}{\textbf{Generate, memory bound:}} 4-bit runs \textbf{2.30$\times$} as fast as 16-bit, from a file 3.53$\times$ smaller\\[0.05cm]
+  \textcolor{OrangeLine}{\textbf{Prompt, compute bound:}} 4-bit runs \textbf{0.88$\times$} as fast as 16-bit}
   \mlsyscredit{github.com/ggml-org/llama.cpp, discussion 4167 (M2 Ultra post, @ggerganov), llama-bench output (t/s column) redrawn (every row: 6.74 B weights, Metal, ngl 99). Ratios derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -854,7 +854,7 @@ tensor([[-1.0039,  1.0039],
   \begin{columns}[c]
     \begin{column}{0.57\textwidth}
       \centering\includegraphics[width=\textwidth,height=3.8cm,keepaspectratio]{pixel2}\\[0.1cm]
-      {\footnotesize Measured, MobileNetV2 classifier, Pixel 2}
+      {\footnotesize DSP: digital signal processor, integers only}
     \end{column}
     \begin{column}{0.41\textwidth}
       \centering
@@ -881,9 +881,9 @@ tensor([[-1.0039,  1.0039],
     \toprule
     \textbf{ResNet-50, FP32 $\rightarrow$ INT8, H100} & \textbf{Result} & \uncover<3->{\textbf{What backs it}} \\
     \midrule
-    Top-1 accuracy (limit 75.5\%) & 76.1 $\rightarrow$ 75.8\% & \uncover<3->{reported; passes} \\
-    Confidence-calibration error (limit 3.0\%) & 2.1 $\rightarrow$ \textcolor{RedLine}{3.4\%} & \uncover<3->{\textcolor{RedLine}{measured; \textbf{fails}}} \\
-    Batch-one latency & 1.3$\times$ & \uncover<3->{one engine profile, both precisions} \\
+    Top-1 accuracy (limit 75.5\%) & 76.1 $\rightarrow$ 75.8\% & \uncover<3->{illustrative; passes} \\
+    Confidence-calibration error (limit 3.0\%) & 2.1 $\rightarrow$ \textcolor{RedLine}{3.4\%} & \uncover<3->{\textcolor{RedLine}{illustrative; \textbf{fails}}} \\
+    Batch-one latency & 1.3$\times$ & \uncover<3->{modeled in both} \\
     Large-batch throughput & 5.9$\times$ & \uncover<3->{\textcolor{RedLine}{measured INT8 against modeled FP32}} \\
     Energy per image & 5.9$\times$ & \uncover<3->{\textcolor{RedLine}{assumes 700 W in both}} \\
     \uncover<3->{Tail latency, sustained power} & \uncover<3->{none} & \uncover<3->{\textcolor{RedLine}{not measured}} \\
@@ -891,12 +891,12 @@ tensor([[-1.0039,  1.0039],
   \end{tabular}\\[0.1cm]
   {\scriptsize Calibration error: how far predicted confidence is from observed accuracy.}\\[0.15cm]
   \uncover<2->{\normalsize Which claims are measured? Would you ship it?}
-  \mlsyscredit{Model Compression, table 13 and \S10.6.2: the chapter's ResNet-50 checkpoint (76.1\%), not Krishnamoorthi's ResNet-v1-50 (75.2\%) in the earlier bars.}
+  \mlsyscredit{Model Compression, table 12 and \S10.6.2: the chapter's ResNet-50 checkpoint (76.1\%), not Krishnamoorthi's ResNet-v1-50 (75.2\%) in the earlier bars.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Speed alone does not clear a model to ship. Table 13 profiles the chapter's ResNet-50 checkpoint (76.1 percent FP32, distinct from Krishnamoorthi's 75.2 percent). Judge which claims are measured and whether to ship.
+    Speed alone does not clear a model to ship. Table 12 profiles the chapter's ResNet-50 checkpoint (76.1 percent FP32, distinct from Krishnamoorthi's 75.2 percent). Judge which claims are measured and whether to ship.
 
-    \notecue{Check}{Do not ship yet. Top-1 passes at 75.8 against 75.5 percent, yet confidence-calibration error (confidence versus observed accuracy, distinct from range calibration; Lecture 12b) rises from 2.1 to 3.4 percent, failing 3.0 percent. Batch-one latency improves only 1.3 times because launches and weight reads dominate (Lecture 11). The 5.9 times large-batch throughput pairs measured MLPerf INT8 with modeled FP32 across stacks. Energy assumes 700 W in both, while tail latency (slowest requests, Lecture 12) and sustained power (steady continuous draw, Lecture 2) are missing. Recalibrate confidences or soften quantization, then remeasure both precisions on one stack, closing Section 5.}
+    \notecue{Check}{Do not ship yet. The chapter labels its accuracy and calibration values illustrative and models both latencies, so only INT8 throughput is measured. Top-1 passes at 75.8 against 75.5 percent, yet confidence-calibration error (confidence versus observed accuracy, distinct from range calibration; Lecture 12b) rises from 2.1 to 3.4 percent, failing 3.0 percent. Batch-one latency improves only 1.3 times because launches and weight reads dominate (Lecture 11). The 5.9 times large-batch throughput pairs measured MLPerf INT8 with modeled FP32 across stacks. Energy assumes 700 W in both, while tail latency (slowest requests, Lecture 12) and sustained power (steady continuous draw, Lecture 2) are missing. Recalibrate confidences or soften quantization, then remeasure both precisions on one stack, closing Section 5.}
 
     \notecue{Watch for}{A tempting mistake is fixating on the 0.3-point accuracy drop while missing the failed calibration limit and mismatched stacks.}
 
@@ -908,37 +908,14 @@ tensor([[-1.0039,  1.0039],
 
 \begin{frame}[t]{True or false: three claims about quantization}
   \mlsysactivity{Vote}{2 min}
-  \vspace{-0.15cm}
-  \begin{columns}[T]
-    \begin{column}{0.56\textwidth}
-      \vspace{0pt}\begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{INT8 PTQ costs at most one point.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} Per-tensor MobileNetV2 drops 71.9 $\rightarrow$ 0.1\%.}
-      \end{mlsyscard}\par\vspace{0.08cm}
-      \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{INT4 weights make decoding 4$\times$ faster.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} 3.1$\times$ on phone; slower if unpacked separately.}
-      \end{mlsyscard}\par\vspace{0.08cm}
-      \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{PTQ requires the labeled training set.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} A small unlabeled calibration set suffices.}
-      \end{mlsyscard}
-    \end{column}
-    \begin{column}{0.41\textwidth}
-      \vspace{0pt}\centering
-      \begin{tikzpicture}[font=\scriptsize, >=Stealth]
-        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.82cm] (a1) at (0, 3.6) {\textbf{Accuracy}\\Per-channel scales + representative calibration (or QAT)};
-        \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.82cm] (a2) at (0, 1.8) {\textbf{Speed}\\Fused in-kernel unpack + INT8/DSP hardware path};
-        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.82cm] (a3) at (0, 0.0) {\textbf{Ship decision}\\Verify accuracy, calibration error, and tail latency};
-        \draw[->, midgray, line width=1pt] (a1) -- (a2);
-        \draw[->, midgray, line width=1pt] (a2) -- (a3);
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
+  \vspace{-0.6cm}
+  \tfcard{Post-training INT8 costs at most one point of accuracy.}{MobileNetV2 with one scale per tensor drops from 71.9 to 0.1\%.}\par\vspace{0.02cm}
+  \tfcard{INT4 weights make decoding 4$\times$ faster.}{3.1$\times$ on the phone, and slower than FP16 if unpacked separately.}\par\vspace{0.02cm}
+  \tfcard{Post-training quantization needs the labeled training set.}{A small unlabeled calibration set is enough.}
   \mlsyscredit{Krishnamoorthi 2018, Table 3; Model Compression, Napkin Math 10.4, \S10.3.3, \S10.7.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Before returning to the opening puzzle, judge whether each of the three quantization claims on the left is true or false; the right diagram summarizes the accuracy, speed, and shipping checks behind them. Here PTQ stands for post-training quantization, converting a trained model without retraining.
+    Before returning to the opening puzzle, judge whether each of the three quantization claims is true or false. Here PTQ stands for post-training quantization, converting a trained model without retraining.
 
     \notecue{Check}{All three statements are false. First, INT8 PTQ does not guarantee under 1 point of loss, because per-tensor MobileNetV2 fell from 71.9 to 0.1 percent (and per-channel MobileNet-v1 scored 59.1 percent symmetric versus 70.3 percent asymmetric). A tempting error on claim 1 is assuming every network tolerates per-tensor scaling. Second, INT4 weights do not give a 4 times decode speedup, because phone GPT-2 XL reaches 3.1 times while the KV cache stays FP16, and separate dequantization runs slower than FP16. Third, PTQ requires only a small unlabeled calibration sample, whereas QAT requires labeled training data.}
 
@@ -1003,7 +980,7 @@ tensor([[-1.0039,  1.0039],
 
     \notecue{Teach}{In a 50-minute class, skip live discussion and assign one prompt as a short written reflection.}
 
-    \notecue{Next}{Explore Chapter 10's quantization sections, interactive figures, and primary papers.}
+    \notecue{Next}{Explore Chapter 10's quantization sections, figures, and primary papers.}
   }
 \end{frame}
 
@@ -1012,7 +989,7 @@ tensor([[-1.0039,  1.0039],
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.04cm}
     \item \textbf{Read:} Model Compression, \S10.3, \S10.4.1, \S10.5.4, \S10.6.2 (mlsysbook.ai).
-    \item \textbf{Explore:} \textit{Symmetric vs.\ Asymmetric Ranges}, \textit{Integer Layer Pipeline}, \textit{Activation Clipping Trade-off} (\S10.3.3) on mlsysbook.ai/vol1/.
+    \item \textbf{Study:} figures 20 (where to clip), 21 (symmetric and asymmetric ranges), and 23 (the integer layer).
     \item Krishnamoorthi, ``Quantizing Deep Convolutional Networks for Efficient Inference,'' 2018.
     \item Jacob et al., ``Quantization and Training for Integer-Arithmetic-Only Inference,'' CVPR 2018.
     \item Nagel et al., ICCV 2019 (equalization) and ``White Paper on Neural Network Quantization,'' 2021.
@@ -1022,7 +999,7 @@ tensor([[-1.0039,  1.0039],
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
-    Continue in Chapter 10 (\S10.3, \S10.4.1, \S10.5.4, \S10.6.2), work Napkin Math 10.1 to 10.4 by hand (redoing 10.4 for INT8), and try the three interactive \S10.3.3 figures, plus the TinyTorch quantization module if assigned. The six primary papers anchor today's results. Krishnamoorthi covers MobileNetV2 and Pixel 2, Jacob et al. introduce affine integer arithmetic, Nagel et al. explain per-channel ranges and quantization practice, and Dettmers, Frantar, and Lin cover LLM.int8(), GPTQ, and AWQ.
+    Continue in Chapter 10 (\S10.3, \S10.4.1, \S10.5.4, \S10.6.2), work Napkin Math 10.1 to 10.4 by hand (redoing 10.4 for INT8), and study figures 20, 21, and 23 in \S10.3.3, plus the TinyTorch quantization module if assigned. The six primary papers anchor today's results. Krishnamoorthi covers MobileNetV2 and Pixel 2, Jacob et al. introduce affine integer arithmetic, Nagel et al. explain per-channel ranges and quantization practice, and Dettmers, Frantar, and Lin cover LLM.int8(), GPTQ, and AWQ.
 
     \notecue{Teach}{In a 50-minute class, share the reading list briefly and move to the Lecture 11 bridge.}
 

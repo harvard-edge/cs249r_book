@@ -169,10 +169,10 @@
     \begin{column}{0.62\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.15cm}
-        \item Estimate a run's time and energy from $6PD$, peak rate, and utilization.
-        \item Count a step's memory: weights, gradients, optimizer state, activations.
-        \item Decide which memory terms a training scope creates.
-        \item Read a profile: busy time against MFU, and where the time went.
+        \item Estimate how long a training run takes and what it costs.
+        \item Count the memory that one training step holds.
+        \item Explain how the scope of fine-tuning decides what fits.
+        \item Read a profile and find where the time went.
       \end{itemize}
     \end{column}
     \begin{column}{0.35\textwidth}
@@ -203,10 +203,10 @@
 \mlsysdivider{How long does a training run take, and what does it cost?}{Model Training, \S8.2 and \S8.5}
 \section{Time}
 
-\begin{frame}{A training token costs $6P$ FLOPs; an inference token, $2P$}
+\begin{frame}{Each training token costs three times the FLOPs of inference}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.9cm,keepaspectratio]{flops_per_token_step}{2}\\[0.35cm]
-  \uncover<2->{\normalsize Backward: one product for the activation gradient, one for the weight gradient.}
+  {\normalsize $P$ is the number of parameters. \uncover<2->{Backward needs two products per weight.}}
   \mlsyscredit{Model Training, Lighthouse 8.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -226,6 +226,7 @@
 }
 \mlsysfocus{The Training-Time Law}{%
   $\displaystyle T_{\text{train}} = \frac{\overbrace{6PD}^{\text{work, } O}}{\underbrace{R_{\text{peak}}}_{\text{peak rate}} \times \underbrace{\eta_{\text{hw}}}_{\text{utilization}}}$\\[0.6cm]
+  {\small\textcolor{white!75}{$P$: parameters.\enspace $D$: training tokens.}}\\[0.3cm]
   {\small\textcolor{white!75}{Memory is not in the law. It decides whether the step runs at all.}}%
 }
 
@@ -247,11 +248,11 @@
       \uncover<2->{Tokens per step: $32 \times 1{,}024 = 32{,}768$\\[0.25cm]}
       \uncover<3->{$O_{\text{step}} = 6 \times 1.5\times10^{9} \times 32{,}768 \approx$ \textbf{295 TFLOP}\\[0.25cm]}
       \uncover<4->{$T_{\text{step}} = \dfrac{295\times10^{12}\ \text{FLOPs}}{989\times10^{12}\ \text{FLOP/s}\times 0.50} \approx$ \textbf{\textcolor{mlsysaccent}{0.60 s}}\\[0.25cm]}
-      \uncover<5->{Run: $1.5\times10^{21}\ \text{FLOPs} \div (295\times10^{12}\ \text{FLOPs/step}) \approx$ \textbf{5.1M steps}}
+      \uncover<5->{Run: $1.5\times10^{21} \div (295\times10^{12}) \approx$ \textbf{5.1M steps}}
     \end{column}
   \end{columns}
   \par\vspace{0.3cm}
-  \centering\colorbox{lightgray!25}{\parbox{0.94\textwidth}{\footnotesize\textcolor{midgray}{gpt2-xl config.json (excerpt):}\enspace\ttfamily "n\_layer": 48, "n\_embd": 1600, "n\_head": 25, "n\_ctx": 1024, "attn\_pdrop": 0.1}}
+  \centering\colorbox{lightgray!25}{\parbox{0.94\textwidth}{\footnotesize\textcolor{midgray}{gpt2-xl config.json (excerpt):}\enspace\ttfamily "n\_layer": 48, "n\_embd": 1600, "n\_ctx": 1024}}
   \mlsyscredit{Model Training, Lighthouse 8.1, Napkin Math 8.1, and \S8.6.6. Step count derived. Config: huggingface.co/openai-community/gpt2-xl, config.json (rev.\ 15ea56d).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -400,7 +401,7 @@
   \mlsyscredit{Model Training, \S8.3.2 and table 3 (FP32 throughout).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Start with the fixed per-parameter state, whose size depends on the optimizer. In pure FP32 (Table 3), every optimizer holds 4 bytes of weights and 4 bytes of gradients, or 8 bytes per parameter (B/param). Plain SGD stores nothing extra. Momentum adds one FP32 velocity buffer $v$, a running directional average of past gradients, reaching 12 B/param (the gold momentum band in Lecture 5's ResNet-50 memory trace). Adam stores both a first moment $m$ (smoothed gradients) and a second moment $v$ (squared-gradient average), totaling 16 B/param, double weights plus gradients. Memory-efficient optimizers such as Adafactor and 8-bit Adam compress these optimizer blocks.
+    Start with the fixed per-parameter state, whose size depends on the optimizer. In pure FP32 (Table 3), every optimizer holds 4 bytes of weights and 4 bytes of gradients, or 8 bytes per parameter (B/param). Plain SGD stores nothing extra. Momentum adds one FP32 velocity buffer, a running directional average of past gradients, reaching 12 B/param (the gold momentum band in Lecture 5's ResNet-50 memory trace). Adam stores both a first moment $m$ (smoothed gradients) and a second moment $v$ (squared-gradient average), totaling 16 B/param, double weights plus gradients. Memory-efficient optimizers such as Adafactor and 8-bit Adam compress these optimizer blocks.
 
     \notecue{Check}{Why pay 4 extra bytes per parameter for Adam over momentum? Adam often reaches target loss in fewer steps, though net wall-clock savings must be verified empirically. A tempting assumption is that fewer steps always mean faster training, yet added memory cost can offset that gain.}
 
@@ -411,13 +412,11 @@
 \end{frame}
 
 
-\begin{frame}{Mixed-precision Adam still holds 16 B/param: 24 GB for GPT-2 XL}
+\begin{frame}{Mixed-precision Adam still holds 16 bytes per parameter}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.1cm,keepaspectratio]{static_compare_step}{3}\\[0.12cm]
-  \uncover<3->{%
-    \colorbox{lightgray!25}{\parbox{0.92\textwidth}{\centering\footnotesize\textbf{ZeRO \S3.1 (SC 2020):}\enspace ``$2\Psi + 2\Psi + K\Psi = 16\Psi$ bytes'' $\rightarrow$ \textbf{24 GB} for 1.5B GPT-2}}\\[0.1cm]
-    {\small 8$\times$ the 3 GB of FP16 inference weights; \textbf{28\%} of an H100 (85.9 GB) before any activation.}}
-  \mlsyscredit{Model Training, \S8.3.2, Napkin Math 8.2, and \S8.6.3; Rajbhandari et al., ZeRO, SC 2020, \S3.1.}
+  \mlsyssteps[width=0.95\textwidth,height=4.1cm,keepaspectratio]{static_compare_step}{3}\\[0.3cm]
+  \uncover<3->{\normalsize GPT-2 XL: \textbf{24 GB}, or \textbf{28\%} of an H100, before any activation.}
+  \mlsyscredit{Model Training, \S8.3.2, Napkin Math 8.2, and \S8.6.3. An H100's 80 GB is 80 GiB, or 85.9 GB in decimal units.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Moving to 16-bit mixed precision leaves Adam's static footprint unchanged. For GPT-2 XL (1.5 billion weights), FP16 inference holds 2 bytes per parameter (B/param), or 3 GB. FP32 Adam uses 4 B weights (6 GB), 4 B gradients (6 GB), and 8 B moments (12 GB), or 16 B/param (24 GB). Mixed-precision Adam halves weights and gradients to 2 B (3 GB) each, yet adds a 4 B FP32 master copy (6 GB) so tiny updates do not round away in FP16, plus two FP32 moments (12 GB), still 16 B/param (24 GB). The Zero Redundancy Optimizer (ZeRO) paper (Rajbhandari et al., SC 2020, \S3.1) writes $2\Psi + 2\Psi + K\Psi = 16\Psi$ for $\Psi$ parameters and $K = 12$ B, 8 times inference weights and 28 percent of an H100's 85.9 GB (80 GiB, binary).
@@ -465,7 +464,7 @@
       \end{tikzpicture}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Training, \S8.1 self-check and \S8.3.2. The H100's 80 GB is 80 GiB, or 85.9 GB in the decimal units used for tensor sizes.}
+  \mlsyscredit{Model Training, \S8.3.2 (Adam footnote). The H100's 80 GB is 80 GiB, or 85.9 GB in the decimal units used for tensor sizes.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     GPT-2 XL's static state left room on one H100, yet scaling up hits the capacity wall immediately. Apply the 16 B/param rule to a 7B model that serves from 14 GB in FP16 on an H100 with 80 GiB, or 85.9 GB in decimal tensor units. Before reading on, calculate whether mixed-precision Adam fits before any activation enters memory.
@@ -507,7 +506,7 @@
     \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, minimum height=0.85cm, text width=3.5cm, align=center] (wr) at (9.6,0) {\textbf{Write to HBM (12 B)}\\$\theta,\ m,\ v$ (3 $\times$ FP32)};
     \draw[->, midgray, line width=1pt] (rd) -- (op);
     \draw[->, midgray, line width=1pt] (op) -- (wr);
-    \node[anchor=north, font=\scriptsize\bfseries, text=RedLine] at (4.8,-0.52) {Total HBM traffic: 28 B/param (far below H100 ridge of 295 FLOP/byte)};
+    \node[anchor=north, font=\scriptsize\bfseries, text=RedLine] at (4.8,-0.52) {28 bytes moved per parameter, so memory bandwidth sets the update time};
   \end{tikzpicture}
   \mlsyscredit{Code: github.com/pytorch/pytorch, torch/optim/adam.py at v2.5.1 (elided). Bytes: Model Training, \S8.3.2. Time and share derived for GPT-2 XL on one H100.}
   \note{%
@@ -541,7 +540,7 @@
 \begin{frame}{At batch 32, GPT-2 XL's step needs 311 GB, 3.6 times an H100}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.5cm,keepaspectratio]{gpt2_b32_step}{3}\\[0.3cm]
-  \uncover<3->{\normalsize The attention scores grow with sequence length squared.}
+  {\normalsize Static state is the weights, gradients, and optimizer state.}
   \mlsyscredit{Model Training, Napkin Math 8.3 and \S8.6.4 (mixed precision, 32 sequences of 1,024 tokens).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -555,14 +554,15 @@
   }
 \end{frame}
 
-\begin{frame}{Your turn: does Llama 3 8B fit on one H100?}
+\begin{frame}{Your turn: can one H100 fine-tune Llama 3 8B?}
   \mlsysactivity{Your turn}{3 min}
   \centering
-  \colorbox{lightgray!25}{\parbox{0.95\textwidth}{\centering\footnotesize\textbf{Fine-tuning scope (Llama 3 8B):} 8.0B params $\cdot$ mixed Adam 16 B/param $\cdot$ acts 36.5 GB (B=4, S=2,048, no stored attention scores) $\cdot$ LoRA 6.8M}}\\[0.08cm]
-  \mlsyssteps[width=0.95\textwidth,height=4.05cm,keepaspectratio]{llama_finetune_step}{3}\\[0.06cm]
+  {\footnotesize 8.0B parameters, mixed-precision Adam, 36.5 GB of activations.\\
+  Low-rank adaptation (LoRA) freezes the model and trains 6.8M added parameters.}\\[0.1cm]
+  \mlsyssteps[width=0.95\textwidth,height=3.8cm,keepaspectratio]{llama_finetune_step}{3}\\[0.06cm]
   \only<2|handout:0>{\small Full fine-tune: $16 + 112 + 36.5 \approx$ \textbf{\textcolor{RedLine}{165 GB}} (overflows 85.9 GB).}%
-  \only<3-|handout:1>{\small LoRA: $16 + 0.11 + 36.5 \approx$ \textbf{\textcolor{GreenLine}{53 GB}} (fits). Measured on GPT-3 175B: \textbf{1.2 TB $\rightarrow$ 350 GB}.}
-  \mlsyscredit{Model Training, Napkin Math 8.4 (Dubey et al.\ 2024). Measured: Hu et al., LoRA, 2021, \S4.2.}
+  \only<3-|handout:1>{\small LoRA: $16 + 0.11 + 36.5 \approx$ \textbf{\textcolor{GreenLine}{53 GB}} (fits).}
+  \mlsyscredit{Model Training, Napkin Math 8.4 (4 sequences of 2,048 tokens, attention scores not stored). LoRA: Hu et al.\ 2021.}
   \note{%
     \mlsysnotemeta{4.5 min}{Core}%
     Fine-tuning adapts pretrained weights, and scope sets which memory terms exist (Napkin Math 8.4). Recall Llama 3 8B (8.0B parameters, Lecture 6b) at $B=4, S=2{,}048$; its 36.5 GB activations assume attention scores are not stored (Part 2). Low-Rank Adaptation (LoRA, Hu et al., 2021, \S4.2) freezes base weights and trains thin low-rank matrix pairs for weight updates (measured on GPT-3 175B: 1.2 TB to 350 GB). Here, rank-16 adapters on Q and V add 6.8M parameters (0.08 percent). Compute both against 85.9 GB first.
@@ -589,10 +589,10 @@
 \mlsysdivider{Where does a run lose its time?}{Model Training, \S8.4.5 and \S8.5}
 \section{Lost Time}
 
-\begin{frame}{Large runs turn a fifth to under half of peak into model arithmetic}
+\begin{frame}{Published large runs use only 21 to 46 percent of peak}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{mfu_published_step}{2}\\[0.15cm]
-  {\normalsize MFU $=$ model FLOPs per step $\div$ (peak $\times$ step time). A busy GPU is not the same thing.}
+  {\normalsize Model FLOPs utilization (MFU) $=$ model FLOPs per step $\div$ (peak $\times$ step time)}
   \mlsyscredit{Chowdhery et al., PaLM, 2022, Table 3: MFU of four systems recomputed on one definition. GPT-2 XL: Model Training, \S8.2 (assumed).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -606,21 +606,21 @@
 
 \begin{frame}{A busy accelerator can still waste most of its peak}
   \centering
-  \safeimg[width=0.88\textwidth,height=4.1cm,keepaspectratio]{busy_mfu.pdf}\\[0.15cm]
+  \safeimg[width=0.88\textwidth,height=3.55cm,keepaspectratio]{busy_mfu.pdf}\\[0.15cm]
   \colorbox{lightgray!25}{\parbox{0.86\textwidth}{\footnotesize\textbf{nvidia-smi, ``Utilization: GPU''}: ``Percent of time over the past sample period during which one or more kernels was executing on the GPU.''}}\\[0.15cm]
   {\normalsize Busy time is an upper bound on MFU, never a measure of it.}
-  \mlsyscredit{Busy times: Model Training, \S8.5 self-check; MFU bars illustrative. Definition: NVIDIA, nvidia-smi documentation, docs.nvidia.com/deploy/nvidia-smi.}
+  \mlsyscredit{Memory-stalled: Model Training, \S8.5 self-check. ResNet-50 on an H100: \S8.4.2, MFU computed here. Definition: NVIDIA, nvidia-smi documentation, docs.nvidia.com/deploy/nvidia-smi.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Those low MFU figures seem to contradict dashboards showing a nearly full GPU. Recall from Lecture 7 that \texttt{nvidia-smi}, NVIDIA's GPU monitor, misleads on memory by reporting reserved pools; it misleads on compute too, because its GPU utilization counts only the share of time any kernel executed, regardless of how little hardware it used. Two jobs from the \S8.5 self-check separate busy time from illustrative MFU. The memory-stalled job runs 92 percent busy with saturated HBM bandwidth yet delivers low MFU, while the data-starved job runs 20 percent busy with idle gaps and a fully loaded host CPU. Busy time bounds MFU from above but never measures it.
+    Those low MFU figures seem to contradict dashboards showing a nearly full GPU. Recall from Lecture 7 that \texttt{nvidia-smi}, NVIDIA's GPU monitor, misleads on memory by reporting reserved pools; it misleads on compute too, because its GPU utilization counts only the share of time any kernel executed, regardless of how little hardware it used. Two jobs separate busy time from MFU. The memory-stalled job from the \S8.5 self-check runs 95 percent busy with saturated HBM bandwidth yet delivers 20 percent MFU, while ResNet-50 on an H100 (\S8.4.2) runs 52 percent busy because the host supplies too few images, for 13 percent MFU. Busy time bounds MFU from above but never measures it.
 
-    \notecue{Check}{Which job gains from a faster GPU? Neither does. A tempting answer is the 92 percent busy job, yet it stalls on memory and needs higher arithmetic intensity (more FLOPs per byte), while the data-starved job needs faster host input.}
+    \notecue{Check}{Which job gains from a faster GPU? Neither does. A tempting answer is the 95 percent busy job, yet it stalls on memory and needs higher arithmetic intensity (more FLOPs per byte), while the data-starved job needs faster host input.}
 
     \notecue{Next}{See how upgrading from an A100 to an H100 pushed ResNet-50 into the input-bound regime, or skip that optional slide to diagnose a profiler trace stalled by Python's Global Interpreter Lock (GIL).}
   }
 \end{frame}
 
-\begin{frame}{A faster accelerator made ResNet-50 input-bound}
+\begin{frame}{A faster accelerator left ResNet-50 waiting for images}
   \centering
   \mlsyssteps[width=0.80\textwidth,height=4.9cm,keepaspectratio]{resnet_feed_step}{2}
   \mlsyscredit{Model Training, \S8.4.2 (ResNet-50, 24.6 GFLOP per training image; 375 images/s per host worker).}
@@ -646,8 +646,8 @@
     \begin{column}{0.32\textwidth}
       \small\raggedright
       Python threads prepare each batch in 250 ms; the GPU computes it in 12 ms.\\[0.3cm]
-      \uncover<2->{Busy $= 12 / (250 + 12) \approx$ \textbf{4.6\%}. The data path limits throughput.\\[0.3cm]}
-      \uncover<3->{Fix: process workers, prefetching, or decoding on the accelerator.}
+      \uncover<2->{Busy \textbf{4.6\%}: Python's global interpreter lock (GIL) makes threads take turns.\\[0.3cm]}
+      \uncover<3->{Fix the data path: use process workers and prefetch.}
     \end{column}
   \end{columns}
   \mlsyscredit{Derived from Model Training, Example 8.2 (250 ms host preparation, 12 ms GPU compute, 4.6\% busy, drawn to scale).}
@@ -668,11 +668,11 @@
 \begin{frame}{Prefetching overlaps data loading with GPU compute}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.85cm,keepaspectratio]{prefetch_overlap_step}{3}\\[0.08cm]
-  {\footnotesize\textcolor{midgray}{O = open shard, R = read and decode batch, T = GPU train step (illustrative minutes).}}
+  {\footnotesize\textcolor{midgray}{O: open file. R: read and decode a batch. T: train on it. Times are illustrative minutes.}}
   \mlsyscredit{Model Training, \S8.6.2 (interactive Explore figure: Overlapped Data Prefetching; illustrative timings).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Once process workers avoid GIL serialization, asynchronous prefetching hides host preparation behind GPU compute, extending Lecture 7's copy-compute overlap. In the chapter's interactive Overlapped Data Prefetching schedule (\S8.6.2, illustrative minutes), O opens a shard, R reads and decodes, and T trains on the GPU. Running serially puts CPU open (0 to 7.5), CPU read (7.5 to 20), and GPU training (20 to 35) end to end, so three batches take 105 minutes at 43 percent GPU busy. With overlapped prefetching, while the GPU trains batch 1 (20 to 35), the host reads batch 2 (20 to 30) and opens file 2 (30 to 37.5), then reads batch 3 (37.5 to 50) while batch 2 trains (35 to 50). The GPU runs continuously from 20 to 65 minutes, finishing 40 minutes sooner, or 1.6 times faster. Overlap hides I/O latency only when host throughput matches or beats GPU demand; otherwise gaps shrink without vanishing.
+    Once process workers avoid GIL serialization, asynchronous prefetching hides host preparation behind GPU compute, extending Lecture 7's copy-compute overlap. In the chapter's interactive Overlapped Data Prefetching schedule (\S8.6.2, illustrative minutes), O opens a shard, R reads and decodes, and T trains on the GPU. Running serially, the host opens file 1 and reads batches 1 and 2 (0 to 30) before the GPU trains them (30 to 60), then opens file 2 and reads batch 3 (60 to 80) before the GPU trains it (80 to 95), so three batches take 95 minutes at 47 percent GPU busy. With overlapped prefetching, while the GPU trains batch 1 (20 to 35), the host reads batch 2 (20 to 30) and opens file 2 (30 to 37.5), then reads batch 3 (37.5 to 50) while batch 2 trains (35 to 50). The GPU runs continuously from 20 to 65 minutes, finishing 30 minutes sooner, or 1.5 times faster. Overlap hides I/O latency only when host throughput matches or beats GPU demand; otherwise gaps shrink without vanishing.
 
     \notecue{Next}{Estimate disk checkpoint overhead versus failure replay, or skip that optional slide to examine the profiling decision tree.}
   }
@@ -712,9 +712,8 @@
   }
 \end{frame}
 
-\begin{frame}{Fit first, then profile: idle gaps, capacity, kernels}
+\begin{frame}{Make the step fit first, then profile to find its limit}
   \centering
-  {\footnotesize\textbf{Fit first:} an out-of-memory step has no profile; reduce memory first (Part 2).}\\[0.08cm]
   \begin{tikzpicture}[font=\footnotesize, >=Stealth,
       q/.style={draw=BlueLine, fill=BlueL, rounded corners=3pt, align=center, minimum height=0.9cm, text width=3.0cm},
       a/.style={draw=RedLine, fill=RedL, rounded corners=3pt, align=center, minimum height=0.9cm, text width=3.4cm}]
@@ -866,7 +865,7 @@
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} MODEL TRAINING, PART 2}}\\[0.5cm]
   {\Large\bfseries How do we fit a 598 GB FP32 step on one 80 GB accelerator?}\\[0.4cm]
-  {\normalsize\textcolor{midgray}{Today we accounted for each memory term; next time we reduce each term and measure its cost.}}
+  {\normalsize\textcolor{midgray}{Today's 311 GB already uses 16-bit activations; in FP32 the same step needs 598 GB.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Today's 311 GB figure already assumed mixed precision. Lecture 8b starts from the 598 GB FP32 step and applies 16-bit formats, tiled attention (computing attention in small on-chip blocks), and micro-batching (splitting a batch into smaller pieces while accumulating gradients) to bring the step down to 66.8 GB on one H100 while pricing each technique explicitly. The Lecture 9 bridge on $D$ in $6PD$ follows at the end of Part 2.

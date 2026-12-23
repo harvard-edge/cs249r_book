@@ -17,10 +17,10 @@ chapter uses three:
   - Straggler (Napkin Math 7.4): Scenarios.HalfSpeedStraggler1K.
   - Serving (Sec. 7.11.2): Scenarios.ServingReplica99 and its two- and
     three-replica variants; KV cache of Models.Language.Llama3_70B at its full
-    context in BF16 (footnote 19).
+    context in BF16 (footnote 18).
 Not from MLSysIM, and typed below:
-  - Elastic (figure 16): four-node ring to three, 75 percent throughput.
-  - Fencing (figure 15): epochs 7 and 8.
+  - Elastic (figure 15): four-node ring to three, 75 percent throughput.
+  - Fencing (figure 14): epochs 7 and 8.
   - Degradation (Sec. 7.12.2 names the cascade): parameter counts and
     ImageNet-1K acc@1 from the torchvision 0.26 weights metadata, the same
     values as the slide's card: ViT_L_16 SWAG_E2E_V1 305.2M, 88.064;
@@ -312,57 +312,51 @@ ax.set_axisbelow(True)
 sp.save(fig, out / 'dcp_trace.svg')
 
 def budget(path, k):
-    """3-step Checkpoint Recovery Timeline matching Explore fig-checkpoint-recovery-timeline
-    and Napkin Math 7.3 (detect 60s + restart 180s + load 24.5s + warmup 120s = 6.4 min + rework)."""
-    fig, ax = plt.subplots(figsize=(4.4, 1.55))
-    # Top timeline track (y=1.15): progress sawtooth matching Explore
-    # 0 -> 140: progress climbs to durable checkpoint (140, 1.85)
-    ax.plot([0, 140], [0.85, 1.55], color=V['c1'], lw=2.6)
-    ax.plot([140, 140], [0.82, 1.72], color=V['ok'], lw=2.2, ls='--')
-    ax.plot([140], [1.55], 'o', ms=8, color=V['ok'], zorder=5)
-    txt(ax, 108, 1.78, 'durable ckpt', V['ok'], ha='center', va='bottom', fontsize=13.5)
-    # 140 -> 240: unsaved progress climbs, then crashes at x=240
-    ax.plot([140, 240], [1.55, 1.98], color=V['c2'], lw=2.4)
-    ax.plot([240, 240], [1.98, 1.55], color=V['bad'], lw=2.0, ls=':')
-    ax.plot([240], [1.98], 'X', ms=10, color=V['bad'], zorder=6)
-    txt(ax, 240, 2.13, 'fault', V['bad'], ha='center', va='bottom', fontsize=13.5)
-    # Step 2: flatline during 6.4 min recovery (x=240 -> 585)
-    if k >= 2:
-        ax.plot([240, 585], [1.55, 1.55], color=V['bad'], lw=2.4, ls='--')
-        txt(ax, 428, 1.65, 'flat (6.4 min)', V['bad'], ha='center', va='bottom', fontsize=13)
-    # Step 3: rework climbs back to pre-fault level (585 -> 685) then resumes new work (685 -> 760)
-    if k >= 3:
-        ax.plot([585, 685], [1.55, 1.98], color=V['bad'], lw=2.6)
-        ax.plot([685, 755], [1.98, 2.28], color=V['ok'], lw=2.6)
-        txt(ax, 720, 2.30, 'resumed', V['ok'], ha='center', va='bottom', fontsize=13.5)
-    # Bottom phase bar track (y=0.0)
-    parts = [('detect', 60.0, 'c3'), ('restart', 180.0, 'c1'), ('load', 24.5, 'ok'), ('warm up', 120.0, 'c2')]
-    scale = 345.0 / 384.5  # maps 384.5 s cleanly onto x=240..585
-    # Show T_ckpt / unsaved bars on left (x=0..240)
-    ax.barh(0, 140, left=0, color=V['c1_l'], edgecolor=V['c1'], height=0.52, lw=1.2)
-    txt(ax, 70, 0, '$T_{\\text{ckpt}}$', V['c1'], ha='center', va='center', fontsize=13.5)
-    ax.barh(0, 100, left=140, color=V['c2_l'], edgecolor=V['c2'], height=0.52, lw=1.2)
-    txt(ax, 190, 0, 'unsaved', '#b45309', ha='center', va='center', fontsize=12.5)
-    # Step 2: recovery segments
-    x = 240.0
-    a2 = 1.0 if k >= 2 else 0.0
-    for lab, sec, ck in parts:
+    """Checkpoint recovery timeline in three steps (Napkin Math 7.3: detect 60 s,
+    restart 180 s, load 24.5 s, warm up 120 s = 6.4 min, then rework). The four
+    recovery segments are to scale; the checkpoint, unsaved, and rework spans are not."""
+    fig, ax = plt.subplots(figsize=(5.6, 1.33))
+    x_ck, x_f, scale = (75.0, 165.0, 1.1)
+    x_r = x_f + 384.5 * scale
+    x_e = x_r + 95
+    s2, s3 = (k >= 2, k >= 3)
+    a2, a3 = (1.0 if s2 else 0.0, 1.0 if s3 else 0.0)
+    # Progress of the job over time
+    ax.plot([0, x_ck], [1.0, 1.45], color=V['c1'], lw=2.6)
+    ax.plot([x_ck, x_f], [1.45, 1.99], color=V['c2'], lw=2.6)
+    ax.plot([x_ck], [1.45], 'o', ms=8, color=V['ok'], zorder=5)
+    txt(ax, -4, 1.66, 'last save', V['ok'], ha='left', va='bottom', fontsize=11)
+    ax.plot([x_f], [1.99], 'X', ms=10, color=V['bad'], zorder=6)
+    txt(ax, x_f + 14, 2.0, 'fault', V['bad'], ha='left', va='center', fontsize=11)
+    ax.plot([x_f, x_f], [1.99, 1.45], color=V['bad'], lw=1.8, ls=':', alpha=a2)
+    ax.plot([x_f, x_r], [1.45, 1.45], color=V['bad'], lw=2.4, ls='--', alpha=a2)
+    txt(ax, (x_f + x_r) / 2, 1.53, 'no progress for 6.4 min', V['bad'], s2, ha='center', va='bottom', fontsize=11)
+    ax.plot([x_r, x_e], [1.45, 1.99], color=V['bad'], lw=2.6, alpha=a3)
+    ax.plot([x_e, x_e + 50], [1.99, 2.29], color=V['ok'], lw=2.6, alpha=a3)
+    txt(ax, x_e - 12, 2.1, 'new work', V['ok'], s3, ha='right', va='bottom', fontsize=11)
+    # What the time is spent on
+    def seg(x, w, fc, ec, a=1.0, ls='-'):
+        ax.barh(0.45, w, left=x, height=0.5, fc=fc, ec=ec, lw=1.2, ls=ls, alpha=a)
+    seg(0, x_ck, V['c1_l'], V['c1'])
+    txt(ax, x_ck / 2, 0.45, 'saved', V['c1'], ha='center', va='center', fontsize=11)
+    seg(x_ck, x_f - x_ck, V['c2_l'], V['c2'])
+    txt(ax, (x_ck + x_f) / 2, 0.45, 'unsaved', '#b45309', ha='center', va='center', fontsize=10)
+    x = x_f
+    for lab, sec, ck in [('detect', 60.0, 'c3'), ('restart', 180.0, 'c1'), ('load', 24.5, 'ok'), ('warm up', 120.0, 'c2')]:
         w = sec * scale
-        ax.barh(0, w, left=x, color=V[ck], height=0.52, edgecolor='white', lw=1.2, alpha=a2)
-        if lab == 'load':
-            txt(ax, x + w / 2, 0.50, 'load 24.5 s', V[ck], k >= 2, ha='center', va='bottom', fontsize=13)
-        else:
-            txt(ax, x + w / 2, -0.45, f'{lab}\n{sec:g} s', V[ck], k >= 2, ha='center', va='top', fontsize=12.5, linespacing=0.92)
+        seg(x, w, V[ck], 'white', a2)
+        for yy, s_ in ((-0.12, lab), (-0.5, f'{sec:g} s')):
+            txt(ax, x + w / 2, yy, s_, V[ck], s2, ha='center', va='baseline', fontsize=11)
         x += w
-    # Step 3: rework bar
-    a3 = 1.0 if k >= 3 else 0.0
-    ax.barh(0, 100, left=585, height=0.52, fc=C['danger_l'], ec=C['danger'], ls='--', lw=1.5, alpha=a3)
-    txt(ax, 635, 0, 'rework', C['danger'], k >= 3, ha='center', va='center', fontsize=10.5)
-    txt(ax, 635, -0.45, '$\\tau/2$\nreplayed', C['danger'], k >= 3, ha='center', va='top', fontsize=10, linespacing=0.95)
-    ax.set_xlim(-5, 765)
-    ax.set_ylim(-1.12, 2.62)
+    seg(x_r, 95, C['danger_l'], C['danger'], a3, '--')
+    txt(ax, x_r + 47, 0.45, 'rework', C['danger'], s3, ha='center', va='center', fontsize=11)
+    for yy, s_ in ((-0.12, 'replay'), (-0.5, 'lost work')):
+        txt(ax, x_r + 53, yy, s_, C['danger'], s3, ha='center', va='baseline', fontsize=11)
+    ax.set_xlim(-5, 748)
+    ax.set_ylim(-0.75, 2.6)
     ax.axis('off')
-    sp.save(fig, path)
+    fig.subplots_adjust(left=0.0, right=1.0, top=1.0, bottom=0.0)
+    save_fixed(fig, path)
 for k in (1, 2, 3):
     budget(out / f'budget_step{k}.svg', k)
 
@@ -371,7 +365,7 @@ def fencing(path, k):
     lanes = ['coordinator', 'old worker', 'replacement', 'checkpoint store']
     for i, nm in enumerate(lanes):
         y = 3 - i
-        ax.plot([0, 10], [y, y], color='#e2e8f0', lw=1)
+        ax.plot([0, 10], [y, y], color='#e2e8f0', lw=1, zorder=0.5)
         txt(ax, -0.2, y, nm, C['text'], ha='right', va='center', fontsize=11)
     box(ax, 0.2, 2.8, 3.6, 0.4, V['c3_l'], V['c3'])
     txt(ax, 2.0, 3.0, 'epoch 7', V['c3'], ha='center', va='center', fontsize=11)
@@ -422,7 +416,7 @@ def straggler(path, k):
     ax.axvline(bx, color=V['c3'], lw=2.5)
     txt(ax, bx + 0.04, len(ranks) - 0.5, 'AllReduce barrier', V['c3'], va='center', fontsize=13)
     txt(ax, 1.5, 4.65, '1,023 GPUs wait', C['neutral'], k >= 2, ha='center', va='bottom', fontsize=13)
-    txt(ax, 1.0, 1.0, 'half speed: 2 s', 'white', k >= 2, va='center', ha='center', fontsize=13)
+    txt(ax, bx + 0.04, 1.0, 'half speed: 2 s', C['danger'], k >= 2, va='center', ha='left', fontsize=13)
     ax.set_xlim(0, 2.75)
     ax.set_ylim(-0.6, 5.3)
     ax.set_yticks([])
@@ -435,7 +429,7 @@ for k in (1, 2):
 
 def elastic(path, k):
     fig, ax = plt.subplots(figsize=(5.6, 1.5))
-    titles = ['Ring of 4', 'N3 fails: rendezvous,\nreload checkpoint', 'Ring of 3,\n+1 shard each']
+    titles = ['Ring of 4', 'N3 fails: rendezvous,\nreload checkpoint', 'Ring of 3,\n+1/3 data each']
     thr = [100, 0, 75]
     for st in range(3):
         shown = st < k
@@ -578,39 +572,43 @@ def sdc_trace(path):
     sp.save(fig, path)
 sdc_trace(out / 'sdc_trace.svg')
 
-# F14: 3-panel compact fault signature banner for Diagnose cards
-def fault_sigs():
-    fig, axes = plt.subplots(1, 3, figsize=(4.5, 1.02))
-    # Panel A: Intermittent (passes cold, errors spike under heat)
-    ax = axes[0]
-    ax.plot([0, 3, 4, 4.3, 4.6, 5.5, 6.2, 6.5, 6.8, 8, 9], [0.2, 0.2, 0.2, 0.9, 0.2, 0.2, 0.2, 0.95, 0.2, 0.2, 0.85], color=V['c1'], lw=2)
-    ax.axvspan(3.5, 9.2, color=V['c2_l'], alpha=0.65)
-    txt(ax, 1.7, 0.82, 'cold: OK', V['ok'], ha='center', fontsize=12)
-    txt(ax, 6.4, 1.08, 'hot: err', V['c2'], ha='center', fontsize=12)
-    ax.set_title('A: Load bursts', fontsize=13, fontweight='bold', color=V['c1'], pad=3)
-    # Panel B: Fail-stop (heartbeats stop -> timeout)
-    ax = axes[1]
-    for t in (0.5, 1.5, 2.5, 3.5):
-        ax.plot([t, t], [0.15, 0.75], color=V['c3'], lw=2.2)
-    ax.plot([5.6], [0.45], 'X', ms=9, color=V['bad'])
-    txt(ax, 6.1, 0.45, 'timeout', V['bad'], ha='left', va='center', fontsize=12)
-    ax.set_title('B: Rank silence', fontsize=13, fontweight='bold', color=V['c2'], pad=3)
-    # Panel C: Correlated (driver rollout -> all crash together)
-    ax = axes[2]
-    for y in (0.2, 0.5, 0.8):
-        ax.plot([0, 4.6], [y, y], color=V['c1'], lw=2.2)
-        ax.plot([4.6], [y], 'X', ms=7.5, color=V['bad'])
-    ax.axvline(4.6, color=V['bad'], lw=1.4, ls='--')
-    txt(ax, 5.1, 0.5, 'driver\nrollout', V['bad'], ha='left', va='center', fontsize=12, linespacing=0.92)
-    ax.set_title('C: Fleet crash', fontsize=13, fontweight='bold', color=V['bad'], pad=3)
-    for a_ in axes:
-        a_.set_xlim(0, 9.5)
-        a_.set_ylim(0, 1.25)
-        a_.set_xticks([]); a_.set_yticks([])
-        for sp_ in a_.spines.values():
+# F14: one fault signature above each Diagnose card, drawn at card width
+def draw_fault_signatures():
+    def panel(name, draw):
+        fig, ax = plt.subplots(figsize=(1.85, 0.75))
+        draw(ax)
+        ax.set_xlim(0, 10)
+        ax.set_ylim(0, 1.5)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for sp_ in ax.spines.values():
+            sp_.set_visible(True)
             sp_.set_color('#cbd5e1')
-    fig.subplots_adjust(wspace=0.14)
-    sp.save(fig, out / 'fault_sigs.svg')
+        fig.subplots_adjust(left=0.01, right=0.99, top=0.98, bottom=0.02)
+        save_fixed(fig, out / f'fault_sig_{name}.svg')
+
+    def intermittent(ax):
+        ax.axvspan(4.85, 10, color=V['c2_l'], lw=0)
+        ax.plot([0, 5.3, 5.6, 5.9, 7.2, 7.5, 7.8, 9.0, 9.3, 9.6, 10], [0.2, 0.2, 0.85, 0.2, 0.2, 0.85, 0.2, 0.2, 0.85, 0.2, 0.2], color=V['c1'], lw=2)
+        txt(ax, 2.42, 1.18, 'cold: correct', V['ok'], ha='center', va='center', fontsize=9.5)
+        txt(ax, 7.42, 1.18, 'hot: errors', '#b45309', ha='center', va='center', fontsize=9.5)
+
+    def failstop(ax):
+        for t in (0.6, 1.7, 2.8, 3.9):
+            ax.plot([t, t], [0.2, 0.8], color=V['c3'], lw=2.4)
+        txt(ax, 2.3, 1.18, 'heartbeats', V['c3'], ha='center', va='center', fontsize=9.5)
+        ax.plot([7.5], [0.5], 'X', ms=10, color=V['bad'])
+        txt(ax, 7.5, 1.18, 'timeout', V['bad'], ha='center', va='center', fontsize=9.5)
+
+    def correlated(ax):
+        for y in (0.2, 0.5, 0.8):
+            ax.plot([0.3, 6.0], [y, y], color=V['c1'], lw=2.2)
+            ax.plot([6.0], [y], 'X', ms=8, color=V['bad'], zorder=5)
+        txt(ax, 2.6, 1.18, '3 nodes', V['c1'], ha='center', va='center', fontsize=9.5)
+        txt(ax, 7.4, 1.18, 'driver update', V['bad'], ha='center', va='center', fontsize=9.5)
+    panel('a', intermittent)
+    panel('b', failstop)
+    panel('c', correlated)
 
 # F25: torchrun 4-rank restart lifecycle diagram
 def torchrun_lifecycle():
@@ -634,18 +632,18 @@ def torchrun_lifecycle():
 
 # F26: RPO & RTO promise check (2-step)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.6, 1.35))
+    fig, ax = plt.subplots(figsize=(5.6, 1.15))
     # Top row: RPO check (30 min interval vs 15 min promise)
     ax.barh(1, 30, color=V['c2_l'], edgecolor=V['c2'], height=0.5, lw=1.5)
-    ax.axvline(15, ymin=0.52, ymax=0.95, color=V['c1'], lw=2.2, ls='--')
-    txt(ax, 15, 1.34, 'RPO limit: 15 min', V['c1'], ha='center', va='bottom', fontsize=10)
+    ax.plot([15, 15], [0.7, 1.3], color=V['c1'], lw=2.4)
+    txt(ax, 15, 1.34, 'RPO target: 15 min', V['c1'], ha='center', va='bottom', fontsize=10)
     txt(ax, 7.5, 1, '30 min interval', '#b45309', ha='center', va='center', fontsize=10.5)
     txt(ax, 31.2, 1, 'FAIL (up to 30 min lost)' if k >= 2 else '?', V['bad'] if k >= 2 else C['neutral'], ha='left', va='center', fontsize=11)
     # Bottom row: RTO check (12 min reload vs 10 min promise)
     ax.barh(0, 12, color=V['c3_l'], edgecolor=V['c3'], height=0.5, lw=1.5)
-    ax.axvline(10, ymin=0.06, ymax=0.48, color=V['c1'], lw=2.2, ls='--')
-    txt(ax, 10, -0.34, 'RTO limit: 10 min', V['c1'], ha='center', va='top', fontsize=10)
-    txt(ax, 6, 0, '12 min', V['c3'], ha='center', va='center', fontsize=10.5)
+    ax.plot([10, 10], [-0.3, 0.3], color=V['c1'], lw=2.4)
+    txt(ax, 10, -0.34, 'RTO target: 10 min', V['c1'], ha='center', va='top', fontsize=10)
+    txt(ax, 5, 0, '12 min', V['c3'], ha='center', va='center', fontsize=10.5)
     txt(ax, 13.2, 0, 'FAIL (reload alone > 10 min)' if k >= 2 else '?', V['bad'] if k >= 2 else C['neutral'], ha='left', va='center', fontsize=11)
     ax.set_xlim(0, 56)
     ax.set_ylim(-0.68, 1.68)
@@ -656,6 +654,6 @@ for k in (1, 2):
         ax.spines[sp_].set_visible(False)
     sp.save(fig, out / f'rpo_rto_step{k}.svg')
 
-fault_sigs()
+draw_fault_signatures()
 torchrun_lifecycle()
 print('figures written to', out)

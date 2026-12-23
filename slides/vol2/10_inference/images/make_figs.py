@@ -148,8 +148,8 @@ def ixplot(k):
                         for r in rows if r['interactivity_tok_s_user'] >= 50)
             user_rate, output = max(eligible, key=lambda point: (point[1], point[0]))
             ax.plot(user_rate, output, 'o', ms=9, mfc='none', mec=C[ck], mew=2, zorder=5)
-            ax.annotate(f'{output:,.0f}', (user_rate, output), xytext=(-11, 3),
-                        textcoords='offset points', ha='right', va='center',
+            ax.annotate(f'{output:,.0f}', (user_rate, output), xytext=(9, 7) if h == 'h100' else (3, 12),
+                        textcoords='offset points', ha='left' if h == 'h100' else 'center', va='center',
                         fontsize=11, fontweight='bold', color=C[ck],
                         bbox=dict(fc='white', ec='none', alpha=0.85, pad=1))
         lx = LABX[h]
@@ -219,13 +219,13 @@ gv = np.array([44.0, 109.0, 55.0, 16.0, 16.0, 84.0, 142.0, 84.0, 14.0, 152.0, 12
 def lengths():
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 2.4), gridspec_kw={'width_ratios': [1.5, 1]})
     a1.hist(gv, bins=np.arange(0, 1000.0 + 1, 25), color=C['memory'])
-    for v, lab, dy in ((129.0, 'median 129', 0.92), (211.1259424, 'mean 211', 0.7)):
+    for v in (129.0, 211.1259424):
         a1.axvline(v, color=C['text'], lw=1.2, ls='--')
-        a1.text(v + 15, a1.get_ylim()[1] * dy, lab, fontsize=10.5, fontweight='bold')
+    a1.text(240, a1.get_ylim()[1] * 0.97, 'median 129,\nmean 211', fontsize=10.5, fontweight='bold', va='top')
     a1.set_xlabel('Output tokens per chat request')
     a1.set_ylabel('Requests')
     a1.set_xlim(0, 1000.0)
-    bars = [('Ch. example\n(batch of 4)', 'cb_idle_pct', 0.375, 'neutral'), ('Chat trace\n(batch of 8)', 'chat_idle_pct', 0.5029291738, 'memory'), ('Code trace\n(batch of 8)', 'code_idle_pct', 0.6287342088, 'compute')]
+    bars = [('Next slide\n(batch of 4)', 'cb_idle_pct', 0.375, 'neutral'), ('Chat trace\n(batch of 8)', 'chat_idle_pct', 0.5029291738, 'memory'), ('Code trace\n(batch of 8)', 'code_idle_pct', 0.6287342088, 'compute')]
     for i, (lab, key, share, ck) in enumerate(bars):
         v = 100 * share
         a2.barh(2 - i, v, color=C[ck], height=0.6)
@@ -271,6 +271,27 @@ def cb(k):
     sp.save(fig, out / f'cb_step{k}.svg')
 for k in (1, 2, 3):
     cb(k)
+
+def reasoning():
+    # Napkin Math 10.4: 100 ms per token (assumed), 128 reasoning tokens, one-token answer
+    think, ans = 12.8, 0.1
+    fig, ax = plt.subplots(figsize=(5.8, 1.9))
+    ax.barh(1, ans, color=C['data'], height=0.5)
+    ax.text(ans + 0.2, 1, 'answer after 0.1 s', va='center', fontsize=12, fontweight='bold', color=C['data'])
+    ax.barh(0, think, color=C['memory'], height=0.5)
+    ax.barh(0, ans, left=think, color=C['data'], height=0.5)
+    ax.text(think / 2, 0, '128 reasoning tokens', ha='center', va='center', fontsize=12, fontweight='bold', color='white')
+    ax.text(think + ans + 0.2, 0, 'answer after\n12.9 s', va='center', fontsize=12, fontweight='bold', color=C['data'])
+    for y, lab in ((1, 'Direct'), (0, 'Reasoning')):
+        ax.text(-0.25, y, lab, ha='right', va='center', fontsize=12, fontweight='bold')
+    ax.set_xlim(0, 16.5)
+    ax.set_ylim(-0.5, 1.5)
+    ax.set_yticks([])
+    ax.set_xticks([0, 4, 8, 12])
+    ax.spines['left'].set_visible(False)
+    ax.set_xlabel('Seconds of decoding (assumed 100 ms per token)')
+    sp.save(fig, out / 'reasoning.svg')
+reasoning()
 FREE, LONG, N_LONG = (526.0, 42.9, int(12.0))
 
 def kv(k):
@@ -348,19 +369,19 @@ def precision():
     for i, (lab, key, ck) in enumerate(rows):
         v = {'70B FP16': 140.0, '70B INT4': 35.0, '175B INT4': 87.5}[lab]
         a1.barh(2 - i, v, color=C[ck], height=0.6)
-        a1.text(max(v + 3, gpu + 4), 2 - i, f"{ {'70B FP16': '140', '70B INT4': '35', '175B INT4': '87.5'}[lab]} GB", va='center', fontsize=11.5, fontweight='bold', color=C[ck])
+        a1.text(max(v + 3, gpu + 8), 2 - i, f"{ {'70B FP16': '140', '70B INT4': '35', '175B INT4': '87.5'}[lab]} GB", va='center', fontsize=11.5, fontweight='bold', color=C[ck])
         a1.text(-4, 2 - i, lab, ha='right', va='center', fontsize=11, fontweight='bold')
     a1.axvline(gpu, color=C['danger'], ls='--', lw=1.8)
-    a1.text(gpu + 2, 2.45, 'one 80 GB GPU', color=C['danger'], fontsize=10, fontweight='bold')
+    a1.text(gpu + 8, 2.45, 'one 80 GB GPU', color=C['danger'], fontsize=10, fontweight='bold')
     a1.set_xlim(0, 230)
     a1.set_ylim(-0.6, 2.8)
     a1.set_yticks([])
     a1.spines['left'].set_visible(False)
-    a1.set_xlabel('Weight bytes')
-    for i, (lab, key, ck) in enumerate((('FP16', 'prec_batch', 'neutral'), ('INT4 W,\nINT8 KV', 'prec_batch_low', 'data'))):
-        v = {'FP16': 372.0, 'INT4 W,\nINT8 KV': 901.0}[lab]
+    a1.set_xlabel('Weight size (GB)')
+    for i, (lab, key, ck) in enumerate((('FP16', 'prec_batch', 'neutral'), ('INT4 weights,\nINT8 cache', 'prec_batch_low', 'data'))):
+        v = {'FP16': 372.0, 'INT4 weights,\nINT8 cache': 901.0}[lab]
         a2.barh(1 - i, v, color=C[ck], height=0.6)
-        a2.text(v + 15, 1 - i, {'FP16': '372', 'INT4 W,\nINT8 KV': '901'}[lab], va='center', fontsize=12, fontweight='bold', color=C[ck])
+        a2.text(v + 15, 1 - i, {'FP16': '372', 'INT4 weights,\nINT8 cache': '901'}[lab], va='center', fontsize=12, fontweight='bold', color=C[ck])
         a2.text(-15, 1 - i, lab, ha='right', va='center', fontsize=11, fontweight='bold')
     a2.text(380, -0.75, '2.4×', fontsize=13, fontweight='bold', color=C['data'])
     a2.set_xlim(0, 1150)
@@ -425,7 +446,7 @@ def chunk(k):
             x += 1.4
         row(0.0, '512-token\nchunks', segs)
         ax.text(8.5, -0.35, 'each iteration: decode tokens + one chunk  (≥ 20 iterations)', ha='center', fontsize=10.5, color=C['text'], fontweight='bold')
-        ax.text(16.2, 0.3, 'gap ≤ one\niteration;\nfirst token\nlater', fontsize=10.5, va='center', color=C['compute'], fontweight='bold')
+        ax.text(16.2, 0.3, 'short gaps,\nbut a later\nfirst token', fontsize=10.5, va='center', color=C['compute'], fontweight='bold')
     ax.set_xlim(-2.6, 19.5)
     ax.set_ylim(-0.6, 2.6)
     hide(ax)
@@ -519,23 +540,18 @@ def budget(k):
             ax.barh(y, v, left=left, color=C[ck], height=0.6, alpha=a, ec='white', lw=0.6)
             left += v
         ax.text(-1, y, lab, ha='right', va='center', fontsize=11.5, fontweight='bold', alpha=a)
-        ax.text(left + 1, y, f"{ {'Baseline': '85.0', 'INT4 weights': '69.7', '+ fusion, replay': '49.6'}[lab]} ms", va='center', fontsize=12, fontweight='bold', alpha=a, color=C['danger'] if {'Baseline': 85.0, 'INT4 weights': 69.7, '+ fusion, replay': 49.6}[lab] > TARGET else C['data'])
+        ax.text(left + 2, y, f"{ {'Baseline': '85.0', 'INT4 weights': '69.7', '+ fusion, replay': '49.6'}[lab]} ms", va='center', fontsize=12, fontweight='bold', alpha=a, color=C['danger'] if {'Baseline': 85.0, 'INT4 weights': 69.7, '+ fusion, replay': 49.6}[lab] > TARGET else C['data'])
     for (pname, ck), xk in zip(PARTS, (0, 14, 28.5, 57, 79)):
         ax.text(xk, 2.62, pname, fontsize=10, color=C[ck], fontweight='bold')
     ax.axvline(TARGET, color=C['danger'], ls='--', lw=1.8)
-    ax.text(TARGET + 0.8, -2.3, '50 ms target', color=C['danger'], fontsize=10.5, fontweight='bold')
-    if k >= 4:
-        ax.barh(-1, 15.2, color=C['data'], height=0.6)
-        ax.text(52, -0.85, '15.2 ms per token on average,', va='center', fontsize=11, fontweight='bold', color=C['data'])
-        ax.text(52, -1.4, 'but blocks arrive 53.6 ms apart', va='center', fontsize=11, fontweight='bold', color=C['danger'])
-        ax.text(-1, -1, 'Speculate', ha='right', va='center', fontsize=11.5, fontweight='bold')
+    ax.text(TARGET + 1.5, -0.95, '50 ms target', color=C['danger'], fontsize=10.5, fontweight='bold')
     ax.set_xlim(0, 100)
-    ax.set_ylim(-2.6, 3.0)
+    ax.set_ylim(-1.2, 3.0)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('ms per batch-one decode step, 70B on 8× H100 (constructed)')
     sp.save(fig, out / f'budget_step{k}.svg')
-for k in (1, 2, 3, 4):
+for k in (1, 2, 3):
     budget(k)
 
 def spec(k):
@@ -547,24 +563,23 @@ def spec(k):
         ax.text(x + 0.46, 2.19, f'$t_{i + 1}$', ha='center', va='center', fontsize=12.0, fontweight='bold', color=C['compute'])
         if i < 4:
             ax.annotate('', xy=(xs[i + 1] - 0.02, 2.19), xytext=(x + 0.94, 2.19), arrowprops=dict(arrowstyle='->', color=C['compute'], lw=1.2))
-    ax.text(7.45, 2.19, 'K = 5 tokens\n4.0 ms total', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['compute'])
+    ax.text(7.45, 2.19, '5 tokens\nin 4.0 ms', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['compute'])
     if k >= 2:
         ax.text(0.0, 1.18, '2. Target\n(parallel)', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['memory'])
         ax.add_patch(FancyBboxPatch((1.55, 0.84), 5.52, 0.68, boxstyle='round,pad=0.03', fc=C['memory_l'], ec=C['memory'], lw=1.6))
         ax.text(4.31, 1.18, 'one 70B forward pass verifies\nall 5 tokens (one weight read)', ha='center', va='center', fontsize=11.0, fontweight='bold', color=C['memory'], linespacing=1.15)
         for x in xs:
             ax.annotate('', xy=(x + 0.46, 1.56), xytext=(x + 0.46, 1.88), arrowprops=dict(arrowstyle='->', color=C['neutral'], lw=1.1))
-        ax.text(7.45, 1.18, '49.6 ms\n(vs. 248 ms)', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['memory'])
+        ax.text(7.45, 1.18, '49.6 ms\nfor one pass', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['memory'])
     if k >= 3:
-        ax.text(0.0, 0.20, '3. Commit\n(exact)', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['data'])
-        states = [('acc', 'data', 'data_l'), ('acc', 'data', 'data_l'), ('acc', 'data', 'data_l'), ('fix $t_4^*$', 'danger', 'danger_l'), ('drop', 'neutral', 'neutral_l')]
+        ax.text(0.0, 0.20, '3. Keep\n(in order)', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['data'])
+        states = [('keep', 'data', 'data_l'), ('keep', 'data', 'data_l'), ('keep', 'data', 'data_l'), ('fix', 'danger', 'danger_l'), ('drop', 'neutral', 'neutral_l')]
         for x, (lab, ck, fck) in zip(xs, states):
             ax.add_patch(FancyBboxPatch((x, -0.07), 0.92, 0.54, boxstyle='round,pad=0.03', fc=C[fck], ec=C[ck], lw=1.4))
             ax.text(x + 0.46, 0.20, lab, ha='center', va='center', fontsize=10.5, fontweight='bold', color=C[ck])
-        ax.text(7.45, 0.20, 'E = 3.52 tok\n15.2 ms mean', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['data'])
-        ax.text(4.31, -0.45, 'exact target distribution; 3.26× faster mean TPOT, 53.6 ms burst TBT', ha='center', va='center', fontsize=10.5, fontweight='bold', color=C['danger'])
+        ax.text(7.45, 0.20, '3.52 tokens\non average', ha='left', va='center', fontsize=11.0, fontweight='bold', color=C['data'])
     ax.set_xlim(-0.08, 9.65)
-    ax.set_ylim(-0.68, 2.68)
+    ax.set_ylim(-0.2, 2.68)
     hide(ax)
     sp.save(fig, out / f'spec_step{k}.svg')
 for k in (1, 2, 3):
@@ -593,7 +608,7 @@ def fanout():
     leaves = 100
     N = np.logspace(0, 3, 200)
     q1 = 1 - 0.99
-    tiers = ((q1, 'leaf slow {}% (p{})', 'danger', (85, 4, 'right')), (q1 / 10, '{}% (p{})', 'compute', (118, 8, 'left')), (q1 / 100, '{}% (p{})', 'data', (118, -9, 'left')))
+    tiers = ((q1, 'shard slow {}% (p{})', 'danger', (85, 4, 'right')), (q1 / 10, '{}% (p{})', 'compute', (85, 8, 'right')), (q1 / 100, '{}% (p{})', 'data', (118, -9, 'left')))
     for q, lab, ck, (dx, dy, ha) in tiers:
         p = [1 - calc_all_up_availability(1 - q, n) for n in N]
         ax.plot(N, 100 * np.array(p), color=C[ck], lw=2.6)
@@ -608,7 +623,7 @@ def fanout():
     ax.set_xticklabels(['1', '10', '100', '1,000'])
     ax.minorticks_off()
     ax.set_ylim(-12, 105)
-    ax.set_xlabel('Leaves one request waits for (N)')
+    ax.set_xlabel('Shards one request waits for (N)')
     ax.set_ylabel('Requests slow (%)')
     sp.save(fig, out / 'fanout.svg')
 fanout()
@@ -649,7 +664,7 @@ def breaker(k):
         ax.text(x, 0.9, lab, ha='center', va='center', fontsize=12.5, fontweight='bold', color=C[ck])
         ax.text(x, 0.3, sub, ha='center', va='top', fontsize=10, color=C['text'])
     ax.annotate('', xy=(xs[1] - 0.95, 0.9), xytext=(xs[0] + 0.95, 0.9), arrowprops=dict(arrowstyle='->', lw=1.6))
-    ax.text((xs[0] + xs[1]) / 2, 1.05, 'errors or\nlatency high', ha='center', va='bottom', fontsize=9.5)
+    ax.text((xs[0] + xs[1]) / 2, 1.05, 'errors or\ntimeouts', ha='center', va='bottom', fontsize=9.5)
     if k >= 2:
         ax.annotate('', xy=(xs[2] - 0.95, 0.9), xytext=(xs[1] + 0.95, 0.9), arrowprops=dict(arrowstyle='->', lw=1.6))
         ax.text((xs[1] + xs[2]) / 2, 1.05, 'after an\ninterval', ha='center', va='bottom', fontsize=9.5)
@@ -709,25 +724,5 @@ def slo_vote():
         ax.spines['left'].set_visible(False)
         sp.save(fig, out / f'slo_vote_step{k}.svg')
 
-# P14 Estimate visual: Little's Law log bar (Vision 100 vs Chat 10,550 in flight)
-def littles_law_bars():
-    fig, ax = plt.subplots(figsize=(3.2, 0.95))
-    ax.barh(1, 100, color=C['memory'], height=0.58)
-    ax.barh(0, 10550, color=C['danger'], height=0.58)
-    ax.text(165, 1, '100', va='center', ha='left', fontsize=16.5, fontweight='bold', color=C['memory'])
-    ax.text(16500, 0, '10,550 (106×)', va='center', ha='left', fontsize=16.5, fontweight='bold', color=C['danger'])
-    ax.set_xscale('log')
-    ax.set_xlim(1, 3.5e6)
-    ax.set_ylim(-0.5, 1.5)
-    ax.set_yticks([0, 1])
-    ax.set_yticklabels(['Chat decode\n10.55 s', 'Vision\n0.10 s'], fontsize=15.5, fontweight='bold')
-    ax.set_xticks([10, 1000, 100000])
-    ax.set_xticklabels(['10', '10³', '10⁵'], fontsize=16.0)
-    ax.minorticks_off()
-    ax.spines['left'].set_visible(False)
-    ax.set_xlabel('in-flight requests (log)', fontsize=16.0)
-    sp.save(fig, out / 'littles_law_bars.svg')
-
 recall_slo_filter()
 slo_vote()
-littles_law_bars()

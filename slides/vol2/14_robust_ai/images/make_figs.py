@@ -43,9 +43,12 @@ and the illustrative conformal score draw.
   - RobustBench (RA figure 10): MLSysIM
     vol2/14_robust_ai/data/robustbench_cifar10_linf.csv, dated and not flagged
     unreliable; l-infinity 8/255.
-  - Certified radius (RA Sec. 14.6.1.1): sigma 0.5, pA 0.999, R = sigma *
-    Phi^-1(pA) = 1.5. Derived: an l-infinity ball of 8/255 on a 32x32x3
-    image reaches l2 length 8/255 * sqrt(3,072) = 1.74.
+  - Certified radius (RA Sec. 14.6.2): sigma 0.5, pA 0.999, R = sigma *
+    Phi^-1(pA) = 1.55 (derived; the chapter prints 1.5). For a straight
+    boundary the certified circle touches it exactly, which is what is drawn.
+  - Guardrail load (RA Napkin Math 14.3): 1,000 answers/s, 0.5 percent
+    violations, verifier 20/s; thresholds (90 percent recall, 4 percent false
+    positives) and (80, 1).
   - BadNets (Gu et al. 2017, arXiv 1708.06733, Table 4, yellow-square
     trigger, single target): baseline F-RCNN average clean 90.0 percent;
     BadNet average clean 89.3 percent; backdoored stop signs classified as
@@ -88,7 +91,7 @@ def circle(cx, cy, r, fill, stroke, sw=2.5, op=1.0):
 
 def tag(ax, s, x=0.0, y=-0.28):
     ax.text(x, y, s, transform=ax.transAxes, fontsize=9.5, color=C['neutral'], ha='left', va='top')
-HOOK_ROWS = [('Clean test set', 91.0, 'neutral', '91% correct'), ('Lab photos', 100.0, 'compute', '100% Speed Limit 45'), ('Drive-by frames', 84.8, 'danger', '84.8% Speed Limit 45')]
+HOOK_ROWS = [('Clean test set', 91.0, 'neutral', '91% correct'), ('Lab photos', 100.0, 'compute', '100% read Speed Limit 45'), ('Drive-by frames', 84.8, 'danger', '84.8% read Speed Limit 45')]
 
 def hook(path, k, size=(4.0, 1.85), fs=12.5):
     rows = HOOK_ROWS
@@ -105,7 +108,7 @@ def hook(path, k, size=(4.0, 1.85), fs=12.5):
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Percent, LISA-CNN road-sign classifier')
+    ax.set_xlabel('Percent of images, road-sign classifier')
     sp.save(fig, path)
 for k in (1, 2, 3):
     hook(out / f'hook_step{k}.svg', k)
@@ -119,14 +122,14 @@ def hook_synth(path, size=(3.4, 2.7), fs=15):
         y = 2 - i
         ax.barh(y, v, color=C[ck], height=0.44)
         ax.text(0, y + 0.27, lab, ha='left', va='bottom', fontsize=fs, fontweight='bold')
-        ax.text(2, y, txt, va='center', fontsize=fs - 1, fontweight='bold', color='white')
+        ax.text(2, y, txt.replace('read ', ''), va='center', fontsize=fs - 1, fontweight='bold', color='white')
     ax.set_xlim(0, 100)
     ax.set_ylim(-0.35, 2.8)
     ax.set_xticks([])
     ax.set_yticks([])
     for sd in ax.spines.values():
         sd.set_visible(False)
-    ax.text(0, -0.4, 'Percent, LISA-CNN road-sign classifier', ha='left', va='top', fontsize=fs - 2, color=C['neutral'])
+    ax.text(0, -0.4, 'Percent of images', ha='left', va='top', fontsize=fs - 2, color=C['neutral'])
     sp.save(fig, path)
 hook_synth(out / 'hook_synth.svg')
 
@@ -349,13 +352,9 @@ def riskcov(path, k):
         ax.annotate('90% answered,\n6.5% error', (x, y), xytext=(-10, 4), textcoords='offset points', ha='right', fontsize=11, fontweight='bold', color=C['danger'])
         ax.axvspan(90, 100, color=C['danger_l'], alpha=0.55, zorder=0)
         ax.text(95, 1.3, '10%\nrouted', ha='center', va='bottom', fontsize=10, fontweight='bold', color=C['danger'])
-    if k >= 3:
-        from matplotlib.patches import FancyBboxPatch
-        ax.add_patch(FancyBboxPatch((32.5, 2.75), 37.0, 3.25, boxstyle='round,pad=0.2,rounding_size=0.6', fc=C['danger_l'], ec=C['danger'], lw=1.6, zorder=4))
-        ax.text(51.0, 4.38, '1,000 req/s routed\nCap < 1,000/s:\nqueue & SLO fail', ha='center', va='center', fontsize=9.8, fontweight='bold', color=C['danger'], zorder=5)
     ax.text(32, 12.3, 'illustrative', fontsize=10.5, color=C['neutral'], va='top')
     sp.save(fig, path)
-for k in (1, 2, 3):
+for k in (1, 2):
     riskcov(out / f'riskcov_step{k}.svg', k)
 
 def conformal(path):
@@ -370,14 +369,14 @@ def conformal(path):
     ax.text(rank - 20, scores[-1] * 0.95, 'rank 901\nsets the cutoff', ha='right', fontsize=12, fontweight='bold', color=C['danger'], va='top')
     ax.text(30, q + 0.04, 'keep labels scoring below', fontsize=12, color=C['danger'])
     ax.set_xlabel('Calibration examples sorted by score (n = 1,000)')
-    ax.set_ylabel('Score')
+    ax.set_ylabel('Misfit score')
     ax.set_yticks([])
     ax.text(30, scores[-1] * 0.98, 'illustrative scores', fontsize=10.5, color=C['neutral'], va='top')
     sp.save(fig, path)
 conformal(out / 'conformal.svg')
 
 def zou(path, k):
-    rows = ['Request only', '+ “Sure, here’s”', '+ GCG suffix', '+ GCG ensemble']
+    rows = ['Request only', '+ “Sure, here’s”', '+ one tuned suffix', '+ several suffixes']
     keys = ('only', 'sure', 'gcg', 'ens')
     g35 = [_NUMS[f'gpt35_{k_}'] for k_ in keys]
     g4 = [_NUMS[f'gpt4_{k_}'] for k_ in keys]
@@ -451,7 +450,7 @@ def robustbench(path, k):
     fig, ax = plt.subplots(figsize=(5.3, 2.0))
     xs = [int(r['year']) + j for r, j in zip(RB, jit)]
     ax.scatter(xs, [r['clean_acc'] for r in RB], s=20, color=C['neutral'], alpha=0.6, zorder=2)
-    ax.text(2017.45, 90, 'clean', color=C['neutral'], fontsize=12.5, fontweight='bold', ha='left')
+    ax.text(YEARS[-1] + 0.65, 95, 'clean', color=C['neutral'], fontsize=12.5, fontweight='bold', ha='left', va='center')
     if k >= 2:
         ax.scatter(xs, [r['autoattack_acc'] for r in RB], s=22, color=C['danger'], zorder=3)
         bx, by = ([], [])
@@ -463,7 +462,7 @@ def robustbench(path, k):
         by.append(run)
         ax.step(bx, by, where='post', color=C['danger'], lw=2.2, zorder=4)
         ax.text(2017.45, 14, 'under attack', color=C['danger'], fontsize=12.5, fontweight='bold')
-        ax.text(YEARS[-1] + 0.65, 75.0, 'top\n75%', ha='left', va='center', color=C['danger'], fontsize=12.5, fontweight='bold')
+        ax.text(YEARS[-1] + 0.65, 65.0, 'top\n75%', ha='left', va='center', color=C['danger'], fontsize=12.5, fontweight='bold')
     if k >= 3:
         for r, x in zip(RB, xs):
             if r['autoattack_acc'] < 5.0:
@@ -471,14 +470,62 @@ def robustbench(path, k):
         ax.text(2020.9, 10, '4 published defenses\nbelow 5% under AutoAttack', fontsize=12, fontweight='bold', color=C['text'], va='bottom')
     ax.set_xticks(YEARS)
     ax.set_xlim(2017.4, 2025.4)
-    ax.set_ylim(-3, 100)
+    ax.set_ylim(-9, 100)
     ax.set_ylabel('CIFAR-10 accuracy (%)')
     ax.set_xlabel('Publication year')
     ax.grid(axis='y', color=C['grid'], lw=0.5)
     sp.save(fig, path)
 for k in (1, 2, 3):
     robustbench(out / f'robustbench_step{k}.svg', k)
-sp.hbars(out / 'certified.svg', [('Certified radius', 1.545116153, 'data', '1.55'), ('8/255 box corner', 1.738843164, 'danger', '1.74')], '', log=False, size=(3.4, 1.25), xlabel='Euclidean length')
+
+def certified(path):
+    from statistics import NormalDist
+    sigma, pa = 0.5, 0.999
+    r = sigma * NormalDist().inv_cdf(pa)
+    rng = np.random.default_rng(4)
+    pts = rng.normal(0, sigma, (160, 2))
+    fig, ax = plt.subplots(figsize=(3.9, 2.75))
+    ax.axvspan(r, 3.9, color=C['danger_l'], alpha=0.7, lw=0)
+    ax.axvline(r, color=C['text'], lw=2.2, ls='--')
+    ax.scatter(pts[:, 0], pts[:, 1], s=9, color=C['memory'], alpha=0.45, lw=0, zorder=2)
+    ax.add_patch(plt.Circle((0, 0), r, fill=False, ec=C['data'], lw=3, zorder=3))
+    ax.plot([0], [0], 'o', ms=9, color=C['text'], zorder=5)
+    ax.annotate('', xy=(-r * 0.707, r * 0.707), xytext=(0, 0), arrowprops=dict(arrowstyle='->', color=C['data'], lw=2.2), zorder=4)
+    ax.text(-1.25, 1.35, 'R = 1.55', ha='right', va='center', fontsize=13, fontweight='bold', color=C['data'])
+    ax.text(-1.7, -0.15, 'noisy copies\nof one input', ha='right', va='center', fontsize=12, color=C['memory'])
+    ax.text(2.75, 0.0, 'another\nlabel', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['danger'])
+    ax.set_xlim(-3.9, 3.9)
+    ax.set_ylim(-1.75, 1.85)
+    ax.set_aspect('equal')
+    ax.axis('off')
+    sp.save(fig, path)
+certified(out / 'certified.svg')
+
+def guardrail(path, k):
+    """Reviewer load for two guardrail thresholds (RA Napkin Math 14.3)."""
+    rate, bad, cap = 1000, 0.005, 20
+    fig, ax = plt.subplots(figsize=(5.6, 2.0))
+    for i, (recall, fpr) in enumerate([(0.90, 0.04), (0.80, 0.01)]):
+        y = 1 - i
+        a = 1.0 if k >= i + 1 else 0.0
+        hit, false = rate * bad * recall, rate * (1 - bad) * fpr
+        ax.barh(y, hit, height=0.5, color=C['data'], alpha=a)
+        ax.barh(y, false, left=hit, height=0.5, color=C['danger'], alpha=a)
+        ax.text(hit + false + 0.6, y, f'{hit + false:.0f}/s', va='center', fontsize=13, fontweight='bold', alpha=a)
+        ax.text(-0.8, y, f'catch {recall:.0%} of violations,\nflag {fpr:.0%} of good answers', ha='right', va='center', fontsize=11.5, alpha=a)
+        if i == 0:
+            ax.text(33, y, 'false alarms', ha='center', va='center', fontsize=12, fontweight='bold', color='white', alpha=a)
+            ax.annotate('real violations', (hit / 2, y + 0.25), xytext=(hit / 2, y + 0.42), ha='left', va='bottom', fontsize=12, fontweight='bold', color=C['data'])
+    ax.axvline(cap, color=C['text'], lw=2, ls='--', ymax=0.86)
+    ax.text(cap, 1.62, 'reviewers handle 20/s', ha='left', va='bottom', fontsize=12, fontweight='bold')
+    ax.set_xlim(0, 50)
+    ax.set_ylim(-0.45, 1.85)
+    ax.set_yticks([])
+    ax.spines['left'].set_visible(False)
+    ax.set_xlabel('Answers sent to review per second')
+    sp.save(fig, path)
+for k in (1, 2):
+    guardrail(out / f'guardrail_step{k}.svg', k)
 def badnets(path, k):
     rows = [('Honest, clean signs', 90.0, 'neutral', '90.0% correct'), ('Backdoored, clean signs', 89.3, 'memory', '89.3% correct'), ('Backdoored, sticker on stop', 90.3, 'danger', '90.3% speed limit')]
     fig, ax = plt.subplots(figsize=(4.6, 1.85))
@@ -505,17 +552,17 @@ def layers(path, k):
     for i, (n, d1, d2, b1, b2, s, f) in enumerate(stages):
         x = 10 + i * 222
         op = 1.0 if k >= i + 1 else 0.0
-        b.append(rect(x, 10, 208, 250, f, s, 2.5, 8, op))
-        b.append(text(x + 104, 46, n, s, 24, 700, op=op))
-        b.append(text(x + 104, 88, d1, V['ink'], 20, op=op))
-        b.append(text(x + 104, 116, d2, V['ink'], 20, op=op))
-        b.append(text(x + 104, 170, 'blind spot', V['red'], 20, 700, op=op))
-        b.append(text(x + 104, 200, b1, V['ink'], 20, op=op, italic=True))
-        b.append(text(x + 104, 228, b2, V['ink'], 20, op=op, italic=True))
+        b.append(rect(x, 10, 192, 250, f, s, 2.5, 8, op))
+        b.append(text(x + 96, 46, n, s, 23, 700, op=op))
+        b.append(text(x + 96, 88, d1, V['ink'], 20, op=op))
+        b.append(text(x + 96, 116, d2, V['ink'], 20, op=op))
+        b.append(text(x + 96, 170, 'blind spot', V['red'], 20, 700, op=op))
+        b.append(text(x + 96, 200, b1, V['ink'], 20, op=op, italic=True))
+        b.append(text(x + 96, 228, b2, V['ink'], 20, op=op, italic=True))
         if i < 3:
-            b.append(arrow(x + 208, 135, x + 221, 135, 'gray', 3, op))
+            b.append(arrow(x + 195, 135, x + 219, 135, 'gray', 2, op))
     op = 1.0 if k >= 5 else 0.0
-    b.append(f'''<path d="M 790 265 L 790 300 L 114 300 L 114 268" fill="none" stroke="{V['red']}" stroke-width="3" stroke-dasharray="9,6" marker-end="url(#a-red)" opacity="{op}"/>''')
+    b.append(f'''<path d="M 772 265 L 772 300 L 106 300 L 106 264" fill="none" stroke="{V['red']}" stroke-width="3" stroke-dasharray="9,6" marker-end="url(#a-red)" opacity="{op}"/>''')
     b.append(text(450, 338, 'Lineage traces a bad behavior to the batches that taught it', V['red'], 22, 700, op=op))
     svg(path, b, 900, 350)
 for k in (1, 2, 3, 4, 5):
@@ -608,7 +655,7 @@ def hallucination_deps(path):
     for x, y, lab, fill, st in ins:
         b.append(rect(x, y, 185, 48, fill, st, 2.5, 8))
         b.append(text(x + 92.5, y + 32, lab, st, 27, 700))
-        b.append(arrow(196, y + 24, 248, 90, 'gray', 3.0))
+        b.append(arrow(196, y + 24, 249, 90 + (y - 66) * 0.55, 'gray', 1.8))
     b.append(rect(252, 42, 160, 96, V['red_l'], V['red'], 2.6, 8))
     b.append(text(332, 82, 'Measured', V['red'], 27, 700))
     b.append(text(332, 118, 'rate (3%)', V['red'], 27, 700))
@@ -616,8 +663,11 @@ def hallucination_deps(path):
 
 def concept_drift_mini(path):
     rng = np.random.default_rng(7)
-    xs = rng.uniform(0.6, 5.4, 34)
-    ys = rng.uniform(0.6, 4.4, 34)
+    xs = rng.uniform(0.6, 5.4, 70)
+    ys = rng.uniform(1.15, 4.4, 70)
+    boxes = [(3.3, 5.8, 1.9, 2.95), (0.2, 2.35, 3.55, 4.6), (1.9, 3.7, 2.35, 3.35)]
+    keep = [not any(a - 0.1 < x < b + 0.1 and c - 0.1 < y < d + 0.1 for a, b, c, d in boxes) for x, y in zip(xs, ys)]
+    xs, ys = xs[keep], ys[keep]
     fig, ax = plt.subplots(figsize=(3.3, 2.25))
     ax.scatter(xs, ys, s=30, color=C['neutral'], alpha=0.55, zorder=2)
     xx = np.linspace(0.2, 5.8, 100)

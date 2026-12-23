@@ -92,16 +92,16 @@ def horovod(k, col=False):
     sp.save(fig, out / ('horovod_col.svg' if col else f'horovod_step{k}.svg'))
 
 def traffic(k):
-    rows = [('Data parallel', 'AllReduce', 'bandwidth'), ('Sharded (FSDP)', 'AllGather +\nReduceScatter', 'bandwidth, many calls'), ('Tensor parallel', 'AllReduce', 'critical path, in node'), ('Pipeline', 'Send / Recv', 'latency'), ('Expert (MoE)', 'AllToAll', 'skew, narrowest cut')]
+    rows = [('Data parallel', 'AllReduce', 'bandwidth'), ('Fully sharded (FSDP)', 'AllGather +\nReduceScatter', 'bandwidth, many calls'), ('Tensor parallel', 'AllReduce', 'critical path, in node'), ('Pipeline', 'Send / Recv', 'latency'), ('Mixture of experts', 'AllToAll', 'skew, narrowest cut')]
     fig, ax = blank((5.8, 2.1))
-    ax.set_xlim(0, 12.4)
+    ax.set_xlim(-2.0, 12.4)
     ax.set_ylim(-0.5, 5.6)
-    heads = [(0.0, 'Split'), (4.4, 'Primitive'), (8.7, 'Limited by')]
+    heads = [(-2.0, 'Split'), (4.4, 'Primitive'), (8.7, 'Limited by')]
     for j, (x, h) in enumerate(heads):
         label(ax, x, 5.15, h, C['neutral'], j == 0 or k > j, fontsize=12)
     for i, (sname, prim, bind) in enumerate(rows):
         y = 4.0 - i * 1.0
-        label(ax, 0.0, y, sname, C['c1'], True, fontsize=12, va='center')
+        label(ax, -2.0, y, sname, C['c1'], True, fontsize=12, va='center')
         a = 1.0 if k >= 2 else 0.0
         ax.annotate('', xy=(4.3, y), xytext=(3.75, y), arrowprops=dict(arrowstyle='-|>', color=C['c2'], lw=1.8, alpha=a))
         label(ax, 4.4, y, prim, C['c2_t'], k >= 2, fontsize=12, va='center', linespacing=0.95)
@@ -110,10 +110,10 @@ def traffic(k):
 RANK = ['#c7d7ee', '#fde3b0', '#cdeed7', '#e7d9fb']
 RANK_T = ['#1F407A', '#b45309', '#15803d', '#6d28d9']
 
-def cell(ax, x, y, fill, text='', tcolor=None, a=1.0, w=0.3, h=0.26):
+def cell(ax, x, y, fill, text='', tcolor=None, a=1.0, w=0.3, h=0.26, fs=10):
     ax.add_patch(Rectangle((x, y), w, h, facecolor=fill, edgecolor='#475569', lw=0.8, alpha=a))
     if text:
-        ax.text(x + w / 2, y + h / 2, text, ha='center', va='center', fontsize=10, fontweight='bold', color=tcolor or C['text'], alpha=a)
+        ax.text(x + w / 2, y + h / 2, text, ha='center', va='center', fontsize=fs, fontweight='bold', color=tcolor or C['text'], alpha=a)
 
 def contracts(k):
     names = ['AllReduce', 'AllGather', 'ReduceScatter', 'AllToAll']
@@ -144,7 +144,7 @@ def contracts(k):
                 elif name == 'ReduceScatter':
                     cell(ax, x, yb, RANK[r], a=a)
                     if c == r:
-                        cell(ax, x, ya, '#94a3b8', f'Σ{r}', 'white', a=a)
+                        cell(ax, x, ya, '#94a3b8', f'Σ{r}', 'white', a=a, fs=8)
                 else:
                     cell(ax, x, yb, RANK[r], f'{c}', RANK_T[r], a=a)
                     cell(ax, x, ya, RANK[c], f'{r}', RANK_T[c], a=a)
@@ -273,9 +273,9 @@ def hier(k):
     for g in range(gpus):
         y = 2.75 - g * 0.85 + 0.27
         ax.plot([1.1, 3 * 1.6 + 0.15], [y, y], color=C['c2'], lw=2.4, alpha=1.0 if k == 2 else 0.2 if k == 3 else 0.0, zorder=0)
-    texts = ['1  ReduceScatter, NVLink\n   each GPU keeps 1/G: 1.94 ms', '2  AllReduce of the shard,\n   InfiniBand, one ring per\n   GPU position: 4.40 ms', '3  AllGather, NVLink: 1.94 ms']
+    texts = ['1  ReduceScatter, NVLink\n   each GPU keeps one shard: 1.94 ms', '2  AllReduce of the shard,\n   InfiniBand, one ring per\n   GPU position: 4.40 ms', '3  AllGather, NVLink: 1.94 ms']
     for i, t in enumerate(texts):
-        label(ax, 6.55, 3.4 - i * 1.3, t, C['c2_t'] if k == i + 1 else C['neutral'], k >= i + 1, fontsize=11, va='top')
+        label(ax, 6.55, (3.5, 2.35, 0.75)[i], t, C['c2_t'] if k == i + 1 else C['neutral'], k >= i + 1, fontsize=11, va='top')
     sp.save(fig, out / f'hier_step{k}.svg')
 
 def a2a_matrix():
@@ -365,7 +365,7 @@ def runlevel(k):
         a = 1.0 if k >= 2 and i == 0 or (k >= 3 and i == 1) else 0.0
         ax.bar(i + w / 2, comp[i], w, color=C['ok'] if i == 0 else C['bad'], alpha=a)
         label(ax, i + w / 2, comp[i] + 900, f'{comp_t[i]} s', C['ok'] if i == 0 else C['bad'], a > 0, ha='center', fontsize=11)
-    label(ax, 0.0, 60500, 'INT8 + error feedback: 23% faster', C['ok'], k >= 2, ha='center', fontsize=12)
+    label(ax, 0.0, 60500, 'compressed: 23% faster', C['ok'], k >= 2, ha='center', fontsize=12)
     label(ax, 1.0, 60500, '2.5% slower', C['bad'], k >= 3, ha='center', fontsize=12)
     ax.set_xticks([0, 1])
     ax.set_xticklabels(groups, fontsize=11)
@@ -402,8 +402,8 @@ def overlap(k):
         ax.text(-20, y, nm, ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
         ax.text(end + 20, y - 0.2, f"{ {0: '1,344', 1: '879', 2: '487.6'}[j]} ms", va='center', fontsize=12, fontweight='bold', color=[C['bad'], C['c2_t'], C['ok']][j], alpha=a)
     ax.text(240, 2.6, 'backward, 15 ms per layer', ha='center', fontsize=11, color=C['c1'], fontweight='bold')
-    ax.text(1150, 0.42, 'reduction, 27 ms\nper layer', ha='center', va='center', fontsize=11, color=C['c2_t'], fontweight='bold')
-    label(ax, 1150, -0.18, '9 buckets × 0.85 ms\n= 7.6 ms/layer', C['ok'], k >= 3, ha='center', va='center', fontsize=10.2)
+    ax.text(910, 2.2, 'reduction, 27 ms per layer', ha='center', va='center', fontsize=11, color=C['c2_t'], fontweight='bold')
+    label(ax, 1090, -0.18, '9 buckets × 0.85 ms\n= 7.6 ms per layer', C['ok'], k >= 3, ha='center', va='center', fontsize=10.2)
     ax.set_xlim(0, 1550)
     ax.set_ylim(-0.6, 2.9)
     ax.set_yticks([])
@@ -418,8 +418,8 @@ def ring_allreduce_steps():
     # True sums: a=10, b=26, c=18, d=34
     states = {
         1: {
-            'phase': 'Init (0)',
-            'sent': '0 sent',
+            'phase': 'Start',
+            'sent': '0 sent per GPU',
             'cap': 'Each GPU splits its vector into 4 chunks (a to d); sum = [10, 26, 18, 34].',
             'cells': [
                 [('1', 'base'), ('5', 'base'), ('3', 'base'), ('7', 'base')],
@@ -430,9 +430,9 @@ def ring_allreduce_steps():
             'arrows': False,
         },
         2: {
-            'phase': 'RS 1-2',
-            'sent': '0.50 M',
-            'cap': 'RS 1-2: partial sums rotate clockwise and add local values (chunk a: 1 -> 3 -> 6).',
+            'phase': 'Steps 1-2',
+            'sent': '0.50M per GPU',
+            'cap': 'ReduceScatter: partial sums move clockwise and grow (chunk a: 1, then 3, then 6).',
             'cells': [
                 [('1', 'dim'), ('5', 'dim'), ('14', 'part'), ('17', 'part')],
                 [('3', 'part'), ('6', 'dim'), ('4', 'dim'), ('25', 'part')],
@@ -442,9 +442,9 @@ def ring_allreduce_steps():
             'arrows': 'amber',
         },
         3: {
-            'phase': 'RS 3',
-            'sent': '0.75 M',
-            'cap': 'After RS 3 (N-1 rounds): each GPU owns one finished green sum.',
+            'phase': 'Step 3',
+            'sent': '0.75M per GPU',
+            'cap': 'ReduceScatter ends: each GPU owns one finished sum (green).',
             'cells': [
                 [('1', 'dim'), ('26', 'done'), ('14', 'dim'), ('17', 'dim')],
                 [('3', 'dim'), ('6', 'dim'), ('18', 'done'), ('25', 'dim')],
@@ -454,9 +454,9 @@ def ring_allreduce_steps():
             'arrows': 'amber',
         },
         4: {
-            'phase': 'AG 1-3',
-            'sent': '1.50 M',
-            'cap': 'After AG 3 (6 rounds): every GPU holds [10, 26, 18, 34]; each sends 2(N-1)/N M.',
+            'phase': 'Steps 4-6',
+            'sent': '1.50M per GPU',
+            'cap': 'AllGather passes the finished sums around until every GPU holds all four.',
             'cells': [
                 [('10', 'done'), ('26', 'done'), ('18', 'done'), ('34', 'done')],
                 [('10', 'done'), ('26', 'done'), ('18', 'done'), ('34', 'done')],
@@ -491,7 +491,7 @@ def ring_allreduce_steps():
             items.append(f'<rect x="{nx - 42}" y="{ny - 21}" width="84" height="42" rx="7" fill="#EAF1F8" stroke="#1F407A" stroke-width="2.2"/>')
             items.append(f'<text x="{nx}" y="{ny + 7}" font-size="20" font-weight="bold" fill="#14294E" text-anchor="middle">{lab}</text>')
         items.append(f'<text x="{cx}" y="{cy - 4}" font-size="20" font-weight="bold" fill="{acol if st["arrows"] else "#475569"}" text-anchor="middle">{st["phase"]}</text>')
-        items.append(f'<text x="{cx}" y="{cy + 22}" font-size="19" font-weight="bold" fill="#475569" text-anchor="middle">{st["sent"]}/GPU</text>')
+        items.append(f'<text x="{cx}" y="{cy + 22}" font-size="17" font-weight="bold" fill="#475569" text-anchor="middle">{st["sent"]}</text>')
         # Right 4x4 chunk matrix
         gx0, gy0 = 430, 56
         cw, ch, gap = 112, 48, 8
@@ -519,7 +519,7 @@ def ring_allreduce_steps():
         (out / f'ring_allreduce_step{k}.svg').write_text(svg)
 
 def errfb_steps():
-    """3-step residual sawtooth for Example 5.2 (error feedback)."""
+    """3-step residual sawtooth for the Sec. 5.9.3 trace (error feedback)."""
     steps = np.array([1, 2, 3, 4, 5])
     res = np.array([0.4, -0.3, -0.1, 0.3, -0.4])
     sent = np.array([0.0, 1.0, 0.0, 0.0, 1.0])
@@ -559,6 +559,7 @@ def errfb_steps():
 def recall_ab_strip():
     """Compact visual anchor for F6 Recall: alpha-beta message model & DGX H100 tiers."""
     fig, ax = blank((5.8, 1.15))
+    fig.subplots_adjust(0, 0, 1, 1)
     ax.set_xlim(0, 10)
     ax.set_ylim(0, 2.2)
     # Left box: alpha + n/beta breakdown
@@ -570,23 +571,24 @@ def recall_ab_strip():
     ax.text(2.96, 0.81, 'n / β  (transfer)', ha='center', va='center', fontsize=12.5, fontweight='bold', color='white')
     # Right box: NVLink vs NDR bandwidth bars
     ax.add_patch(FancyBboxPatch((5.0, 0.2), 4.9, 1.75, boxstyle='round,pad=0.02,rounding_size=0.12', fc=C['frame_l'], ec=C['frame'], lw=1.4))
-    ax.text(7.45, 1.62, 'DGX H100 per-GPU β (1 dir.)', ha='center', va='center', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(7.45, 1.62, 'β per GPU, one direction', ha='center', va='center', fontsize=13, fontweight='bold', color=C['text'])
     ax.add_patch(Rectangle((5.25, 0.96), 3.1, 0.38, fc=C['c2'], ec='none'))
-    ax.text(5.35, 1.15, 'NVLink (node)', ha='left', va='center', fontsize=12, fontweight='bold', color='white')
+    ax.text(5.35, 1.15, 'NVLink, in node', ha='left', va='center', fontsize=12, fontweight='bold', color='white')
     ax.text(8.42, 1.15, '450 GB/s', ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['c2_t'])
     ax.add_patch(Rectangle((5.25, 0.42), 0.35, 0.38, fc=C['c1'], ec='none'))
-    ax.text(5.72, 0.61, 'IB NDR (fabric): 50 GB/s', ha='left', va='center', fontsize=12, fontweight='bold', color=C['c1'])
+    ax.text(5.72, 0.61, 'InfiniBand, across: 50 GB/s', ha='left', va='center', fontsize=12, fontweight='bold', color=C['c1'])
     sp.save(fig, out / 'recall_ab_strip.svg')
 
 def rs_ag_strip():
     """Compact schematic for F10: AllReduce = ReduceScatter + AllGather."""
-    fig, ax = blank((4.7, 0.98))
+    fig, ax = blank((5.8, 1.0))
+    fig.subplots_adjust(0, 0, 1, 1)
     ax.set_xlim(0, 11.4)
     ax.set_ylim(0, 1.85)
     boxes = [
         (0.1, 2.7, 'Full tensors\non N ranks', C['c1_l'], C['c1']),
-        (4.15, 3.0, 'ReduceScatter\nkeep 1/N sum', C['c2_l'], C['c2_t']),
-        (8.45, 2.85, 'AllGather\nall hold sum', C['ok_l'], C['ok']),
+        (4.15, 3.0, 'ReduceScatter\nkeep 1/N of sum', C['c2_l'], C['c2_t']),
+        (8.45, 2.85, 'AllGather\nall hold the sum', C['ok_l'], C['ok']),
     ]
     for x, w, txt, fc, ec in boxes:
         ax.add_patch(FancyBboxPatch((x, 0.18), w, 1.48, boxstyle='round,pad=0.02,rounding_size=0.12', fc=fc, ec=ec, lw=1.8))
@@ -596,6 +598,27 @@ def rs_ag_strip():
     ax.annotate('', xy=(8.35, 0.92), xytext=(7.25, 0.92), arrowprops=dict(arrowstyle='-|>', color=C['ok'], lw=2.4))
     ax.text(7.80, 1.32, '≈ M', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['ok'])
     sp.save(fig, out / 'rs_ag_strip.svg')
+
+def rails():
+    """Aligned ranks use eight NICs; misplaced ranks share one (Sec. 5.7.4)."""
+    fig, ax = blank((5.8, 2.65))
+    fig.subplots_adjust(0, 0, 1, 1)
+    ax.set_xlim(0, 11.6)
+    ax.set_ylim(0.0, 5.3)
+    panels = [(0.2, 'Aligned ranks', 'ok', 'ok_l', lambda g: g, '8 rings on 8 NICs'),
+              (6.4, 'Misplaced ranks', 'bad', 'bad_l', lambda g: 0, '8 rings on 1 NIC: 1/8 the bandwidth')]
+    for x0, head, ck, cl, to, cap in panels:
+        ax.text(x0 + 2.5, 5.05, head, ha='center', va='center', fontsize=13, fontweight='bold', color=C[ck])
+        for g in range(8):
+            y = 4.4 - g * 0.5
+            used = g in {to(i) for i in range(8)}
+            ax.add_patch(Rectangle((x0, y - 0.2), 1.45, 0.4, fc=C['c1_l'], ec=C['c1'], lw=1.2))
+            ax.text(x0 + 0.72, y, f'GPU {g}', ha='center', va='center', fontsize=11, fontweight='bold', color=C['c1'])
+            ax.add_patch(Rectangle((x0 + 3.55, y - 0.2), 1.45, 0.4, fc=C[cl] if used else C['frame_l'], ec=C[ck] if used else C['frame'], lw=1.2))
+            ax.text(x0 + 4.27, y, f'NIC {g}', ha='center', va='center', fontsize=11, fontweight='bold', color=C[ck] if used else C['frame'])
+            ax.annotate('', xy=(x0 + 3.5, 4.4 - to(g) * 0.5), xytext=(x0 + 1.5, y), arrowprops=dict(arrowstyle='-|>', color=C[ck], lw=1.8, shrinkA=0, shrinkB=0))
+        ax.text(x0 + 2.5, 0.25, cap, ha='center', va='center', fontsize=12, fontweight='bold', color=C[ck])
+    sp.save(fig, out / 'rails.svg')
 
 def horovod_trace_steps():
     trace = load_series('slides/vol2/05_collective_communication/images/data/horovod_timeline_trace.csv').entries
@@ -633,7 +656,7 @@ def horovod_trace_steps():
         y = 4 - row
         for name, a, b in fast if row < 2 else slow:
             ax.barh(y, b - a, left=a, height=0.68, color=color[name], edgecolor='white', lw=0.6)
-        ax.text(-5, y, f'T{row}', ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(-8, 2, 'Five gradient\ntensors', ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
     ax.text(78, -1.25, 'negotiate: 131 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c3'])
     ax.text(208, -1.25, 'wait: ~175 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['neutral'])
     ax.text(342, -1.25, 'NCCL: 19 ms (6%)', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c2_t'])
@@ -669,4 +692,5 @@ if __name__ == '__main__':
     onebit()
     recall_ab_strip()
     rs_ag_strip()
+    rails()
     print('figures written to', out)

@@ -98,9 +98,9 @@
     \begin{column}{0.53\textwidth}
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{mlsysaccent}\footnotesize
         \textbf{Reference replica}\\[0.04cm]
-        70B model, grouped-query attention (GQA: 8 shared KV heads)\\
-        8$\times$ H100, 80 GB binary (85.9 GB) HBM each\\
-        FP16 weights: 141.2 GB (70.6B $\times$ 2 B; $\approx$ 17.6 GB/GPU)
+        70B model with grouped-query attention (GQA)\\
+        8$\times$ H100, each sold as 80 GB (85.9 decimal GB)\\
+        FP16 weights: 141.2 GB, split across the 8 GPUs
       \end{mlsyscard}
       \vspace{0.08cm}
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{datastroke}\footnotesize
@@ -230,7 +230,7 @@
   \end{columns}
   \vspace{0.08cm}
   \uncover<3->{\centering\footnotesize SLO goodput counts completions per second meeting the endpoint's targets for a fixed mix.\par}
-  \mlsyscredit{Serving at Scale, \S10.3.1 and its self-check.}
+  \mlsyscredit{Serving at Scale, \S10.3.1 (SLO goodput). Rates are illustrative, chosen for this vote.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Suppose both configurations return acceptable answers and the streaming endpoint sets targets for TTFT and TPOT. On the same request mix and targets, configuration X completes 1,200 req/s with 70\% on time, whereas configuration Y completes 1,000 req/s with 95\% on time. Before reading on, choose A, B, or C for higher capacity.
@@ -258,7 +258,7 @@
 }
 \end{frame}
 
-\begin{frame}{B200 output falls 30-fold as the minimum user rate rises}
+\begin{frame}{Faster streams cut the output of a B200 GPU 30-fold}
   \begin{columns}[c]
     \begin{column}{0.73\textwidth}
       \centering
@@ -297,7 +297,7 @@
 \mlsysdivider{How long should a request wait to share a step?}{Serving at Scale, \S10.6}
 \section{Batching}
 
-\begin{frame}{Throughput saturates past a knee near $t_0 / t_{\text{req}}$}
+\begin{frame}{Past the knee, a larger batch adds little throughput}
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
       \small Batch service time\\[0.05cm]
@@ -339,16 +339,15 @@
 
 \begin{frame}{Estimate: how many requests are in flight?}
   \mlsysactivity{Estimate}{2.5 min}
-  \vspace*{-0.22cm}
-  \begin{columns}[T]
+  \begin{columns}[c]
     \begin{column}{0.44\textwidth}
-      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}\footnotesize
-        \textbf{Little's law:} in flight $=$ rate $\times$ mean time\\
-        1,000 req/s;\enspace Vision: 100 ms mean\\
-        Replica: batch 8 in 80 ms;\enspace 80\% util.\\
-        Chat: \textbf{211 output tok};\enspace 50 ms TPOT
-      \end{mlsyscard}\par\vspace{0.05cm}
-      \centering\uncover<3->{\safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{littles_law_bars.pdf}}
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        \textbf{Given: 1,000 requests per second}\\[0.05cm]
+        Vision: 100 ms in the system\\
+        Chat: 211 output tokens, 50 ms each\\
+        Vision replica: batches of 8 in 80 ms, kept at most 80\% busy
+      \end{mlsyscard}\par\vspace{0.25cm}
+      {\small\textbf{Little's law}\\ in flight $=$ rate $\times$ mean time}
     \end{column}
     \begin{column}{0.53\textwidth}
       \footnotesize
@@ -358,14 +357,12 @@
         \toprule
         & \textbf{Vision} & \uncover<3->{\textbf{Chat (decode)}} \\
         \midrule
-        Arrival rate & 1,000/s & \uncover<3->{1,000/s} \\
-        Mean service time & 0.10 s & \uncover<3->{\textbf{10.55 s} ($211\!\times\!50$ ms)} \\
-        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,550} (derived)} \\
+        Mean time & 0.10 s & \uncover<3->{10.55 s} \\
+        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,550}} \\
         \bottomrule
-      \end{tabular}\\[0.10cm]
-      Vision: $8 / 0.08 = 100$ req/s $\Rightarrow \lceil 1{,}000 / 80 \rceil = \mathbf{13}$ replicas.\\[0.08cm]}
-      \uncover<3->{Chat: \textbf{211 mean output tokens}, \textbf{decoding only} (excludes prefill, queueing).\\
-      \textcolor{midgray}{Each holds its KV cache for those 10.55 s.}}
+      \end{tabular}\\[0.35cm]
+      Vision: $8 / 0.08 = 100$ req/s per replica,\\ so $\lceil 1{,}000 / 80 \rceil = \mathbf{13}$ replicas.\\[0.25cm]}
+      \uncover<3->{Each chat holds its KV cache for all 10.55 s.}
     \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, Theorem 10.1. Chat line derived: Azure trace 2023 mean answer, 50 ms TPOT target of \S10.15.1 (illustrative).}
@@ -377,13 +374,13 @@
 
   \notecue{Watch for}{Little's law relates means only and says nothing about 99th-percentile (p99) tail latency.}
 
-  \notecue{Teach}{Give pairs two minutes before revealing the table and bars.}
+  \notecue{Teach}{Give pairs two minutes before revealing the table.}
 
   \notecue{Next}{Next, Azure answer lengths quantify how much slot time fixed batches waste.}
 }
 \end{frame}
 
-\begin{frame}{Fixed batches of eight idle half the slots on real chat}
+\begin{frame}{Fixed batches of eight leave half their slot time idle}
   \begin{columns}[c]
     \begin{column}{0.72\textwidth}
       \centering
@@ -407,10 +404,10 @@
 }
 \end{frame}
 
-\begin{frame}{Iteration-level batching refills a slot when a request ends}
+\begin{frame}{Continuous batching refills a slot when a request ends}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{cb_step}{3}\\[0.08cm]
-  {\small Measured: vLLM, 2 to 4$\times$ the throughput of FasterTransformer and Orca at similar latency.}
+  {\small Also called iteration-level batching. vLLM measured 2 to 4$\times$ the throughput of earlier engines.}
   \mlsyscredit{Serving at Scale, Napkin Math 10.3 and \S10.6.5; Yu et al., OSDI 2022 (Orca); Kwon et al., SOSP 2023 (vLLM). Explore: Continuous Batching Comparison (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
@@ -451,15 +448,14 @@
 }
 \end{frame}
 
-\begin{frame}{Reasoning tokens multiply latency and KV residency}
+\begin{frame}{128 reasoning tokens turn a 0.1 s answer into a 12.9 s wait}
   \centering
-  {\Huge\bfseries\textcolor{mlsysaccent}{128$\times$}}\\[0.25cm]
-  {\normalsize 100 ms for 1 token \quad$\rightarrow$\quad 12.8 s for 128 reasoning tokens}\\[0.35cm]
-  {\small A per-request compute budget caps tokens, samples, or search steps\\ in both time and capacity.}
+  \safeimg[width=0.95\textwidth,height=4.0cm,keepaspectratio]{reasoning.pdf}\\[0.3cm]
+  {\small A per-request budget caps how many tokens, samples, or search steps one request may use.}
   \mlsyscredit{Serving at Scale, \S10.6.9 and Napkin Math 10.4 (100 ms per token, a round figure).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Whereas continuous batching absorbs natural output-length variation, test-time compute chooses to spend extra tokens per request to improve answer quality, multiplying both latency and memory residency. At the chapter's round figure of 100 ms per token, generating 128 serial reasoning tokens stretches a one-token response to 12.8 s, a 128$\times$ increase. Faster hardware scales both times down together, leaving that ratio unchanged while KV state stays occupied throughout. Sampling 8 candidates in parallel trades lower added latency for higher compute and KV footprint. Every reasoning deployment therefore needs an explicit per-request compute budget in both time and capacity, backed by measured quality gains.
+  Whereas continuous batching absorbs natural output-length variation, test-time compute chooses to spend extra tokens per request to improve answer quality, multiplying both latency and memory residency. At the chapter's round figure of 100 ms per token, generating 128 serial reasoning tokens adds 12.8 s, so a one-token response that took 0.1 s arrives after 12.9 s. The added reasoning takes 128$\times$ as long as the direct answer. Faster hardware scales both times down together, leaving that ratio unchanged while KV state stays occupied throughout. Sampling 8 candidates in parallel trades lower added latency for higher compute and KV footprint. Every reasoning deployment therefore needs an explicit per-request compute budget in both time and capacity, backed by measured quality gains.
 
   \notecue{Teach}{For a 50-minute class, skip this slide and note that reasoning tokens multiply both latency and KV occupancy before moving to Section 3.}
 
@@ -479,9 +475,9 @@
 \mlsysdivider{How many requests can one replica hold?}{Serving at Scale, \S10.7 and \S10.9}
 \section{KV Memory}
 
-\begin{frame}{A cached token costs bytes in every layer}
+\begin{frame}{Every token a request holds takes 0.33 MB of KV cache}
   \centering
-  {\normalsize $m_{\text{token}} = 2 \times \underbrace{80}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} = 327{,}680\ \text{B} \approx 0.33\ \text{MB}$}\\[0.6cm]
+  {\normalsize $m_{\text{token}} = \underbrace{2}_{\text{key, value}} \times \underbrace{80}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} = 327{,}680\ \text{B} \approx 0.33\ \text{MB}$}\\[0.6cm]
   \begin{columns}[T]
   \begin{column}{0.41\textwidth}
   \raggedright\footnotesize\ttfamily
@@ -493,14 +489,13 @@
   \end{column}
   \begin{column}{0.57\textwidth}
   \centering
-  {\small Max batch $= \dfrac{\text{HBM} - \text{weights} - \text{reserve}}{\text{context} \times m_{\text{token}}}$}\\[0.05cm]
   \uncover<2->{\footnotesize
   \begin{tabular}{@{}P{3.8cm}P{4.2cm}@{}}\toprule
-    \textbf{Lever} & \textbf{Factor it changes} \\\midrule
+    \textbf{Lever} & \textbf{What it reduces} \\\midrule
     Grouped-query attention & KV heads (64 $\rightarrow$ 8 cuts 8$\times$) \\
     KV quantization & bytes per element \\
-    Shorter admitted context & context \\
-    Paging & waste only \\\bottomrule
+    Shorter admitted context & tokens per request \\
+    Paging & unused reservations only \\\bottomrule
   \end{tabular}}
   \end{column}
   \end{columns}
@@ -564,11 +559,10 @@
 }
 \end{frame}
 
-\begin{frame}{Precision shrinks weights once and KV per request}
+\begin{frame}{Low precision shrinks the weights once and every KV cache}
   \centering
-  \safeimg[width=0.95\textwidth,height=5.0cm,keepaspectratio]{precision.pdf}\\[0.1cm]
-  {\small Decode-bound: low-bit weights. Prefill-bound: 8-bit weights and activations (W8A8) or FP8.}
-  \mlsyscredit{Serving at Scale, \S10.9, Napkin Math 10.7 (decimal 80 GB per GPU, runtime reserves omitted), table 11.}
+  \safeimg[width=0.95\textwidth,height=5.0cm,keepaspectratio]{precision.pdf}
+  \mlsyscredit{Serving at Scale, \S10.9, Napkin Math 10.7 (decimal 80 GB per GPU, runtime reserves omitted).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
   Paging recovers waste without changing bytes per token, whereas lower precision shrinks stored bytes. Napkin Math 10.7 uses 80 decimal GB per GPU with zero reserve (not Slide 21's 85.9 GB and 20 GB reserve). Using round 70B weights, 4-bit storage cuts 140 GB to 35 GB (one card), while 175B still needs 87.5 GB at 4 bits. For 4,096-token requests, 4-bit integer (INT4) weights plus an 8-bit integer (INT8) KV cache lift max batch from roughly 372 at FP16 to 901 (2.4$\times$). Shrinking weights once expands free KV from 500 GB to 605 GB (1.21$\times$), whereas halving per-request KV bytes doubles admitted sequences. Match format to phase, using low-bit weights for bandwidth-bound decode and 8-bit W8A8 or FP8 for compute-bound prefill.
@@ -645,7 +639,7 @@
 }
 \end{frame}
 
-\begin{frame}{A whole prefill lands in every active stream's token gap}
+\begin{frame}{A long prompt stalls every stream that is already decoding}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.4cm,keepaspectratio]{chunk_step}{2}\\[0.1cm]
   {\small 10,000-token prompt in 512-token chunks: at least $\lceil 10{,}000 / 512 \rceil = 20$ iterations.}
@@ -660,15 +654,14 @@
 }
 \end{frame}
 
-\begin{frame}{Split pools pay a KV handoff and win at slower streams}
+\begin{frame}{Separate prefill and decode pools pay off for slower streams}
   \begin{columns}[c]
     \begin{column}{0.31\textwidth}
       \small
-      Handoff of the prefill's cache:\\[0.03cm]
-      $T = \alpha + M_{\text{KV}} / \beta$\\[0.12cm]
-      Median chat, 377 MB:\\ 0.8 ms NVLink, 7.5 ms IB\\[0.1cm]
+      {\bfseries Time to move the cache}\\[0.1cm]
+      Median chat, 377 MB:\\ 0.8 ms over NVLink,\\ 7.5 ms over InfiniBand\\[0.1cm]
       128K request, 42.9 GB:\\ 95 ms over NVLink\\[0.14cm]
-      \centering\safeimg[width=0.88\textwidth,height=1.5cm,keepaspectratio]{qsfp-optical-module.jpg}\\[0.02cm]
+      \centering\safeimg[width=0.88\textwidth,height=1.25cm,keepaspectratio]{qsfp-optical-module.jpg}\\[0.02cm]
       {\scriptsize\textcolor{midgray}{Optical link: 50 GB/s per direction (NVLink 450 GB/s).}\par}
     \end{column}
     \begin{column}{0.67\textwidth}
@@ -735,9 +728,9 @@
 \begin{frame}{Predict: does the replica meet a 50 ms TPOT?}
   \mlsysactivity{Predict}{3 min}
   \centering
-  \mlsyssteps[width=0.97\textwidth,height=5.0cm,keepaspectratio]{budget_step}{4}\\[0.05cm]
+  \mlsyssteps[width=0.97\textwidth,height=5.0cm,keepaspectratio]{budget_step}{3}\\[0.05cm]
   {\small Step one: INT4 weights cut GEMM (matrix-multiply, 34 ms) by 45\%. Does the step reach 50 ms?}
-  \mlsyscredit{Serving at Scale, \S10.15.1 and table 26 (constructed budget); speculation: equation 6, $K = 5$, acceptance 0.78.}
+  \mlsyscredit{Serving at Scale, \S10.15.1 and table 26 (constructed budget).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Combining memory, sharding, and kernel costs, test a batch-one decode step on the reference replica against an illustrative 50 ms TPOT target. The constructed baseline takes 85 ms (34 ms in GEMMs, 51 ms elsewhere), or 16$\times$ above the 5.2 ms weight-streaming floor. Predict whether cutting GEMM time 45\% with INT4 weights reaches 50 ms.
@@ -753,8 +746,8 @@
 \begin{frame}{Speculative decoding trades idle compute for shorter mean TPOT}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{spec_step}{3}\\[0.08cm]
-  {\footnotesize $E = 3.52$ tokens/round ($K = 5$, $p = 0.78$): $53.6 / 3.52 = 15.2$ ms mean TPOT, $53.6$ ms burst TBT.}
-  \mlsyscredit{Serving at Scale, \S10.15.1 and equation 6 (constructed budget). Explore: Speculative Decoding (mlsysbook.ai).}
+  \uncover<3->{\small The mean falls to $53.6 / 3.52 = 15.2$ ms per token, but tokens arrive in bursts 53.6 ms apart.}
+  \mlsyscredit{Serving at Scale, \S10.15.1 and equation 6 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   How does speculative decoding cut mean TPOT without altering output quality? It bypasses the low-batch weight-bandwidth ceiling in three stages. First, a lightweight draft model generates $K = 5$ candidate tokens serially in 4.0 ms. Second, the 70B target model verifies all 5 positions in one 49.6 ms parallel pass, reading weights once instead of five times (248 ms serially) using decode's spare arithmetic. Third, rejection sampling accepts the matching prefix (here, 3 tokens), draws one exact bonus token at the first mismatch from the target distribution, and discards remaining drafts, leaving output quality unchanged. At acceptance probability $p = 0.78$, each 53.6 ms round yields $E = 3.52$ tokens, giving 15.2 ms mean TPOT (3.26$\times$ faster) alongside a 53.6 ms burst TBT. Together, phase handling, sharding, fused kernels, and speculation bound one replica's token cadence.
@@ -801,7 +794,7 @@
 }
 \end{frame}
 
-\begin{frame}{Diagnose: how often is a 100-leaf request slow?}
+\begin{frame}{Diagnose: how often is a 100-shard request slow?}
   \mlsysactivity{Diagnose}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.34\textwidth}
@@ -810,8 +803,7 @@
       \end{mlsyscard}
       \vspace{0.1cm}
       \uncover<2->{\small $1 - 0.99^{100} = \mathbf{63\%}$\\[0.05cm]
-      Leaves at p99.99: 1\%\\[0.1cm]
-      {\footnotesize Archetype B: $10^{7}$ QPS $\times 10^{-4}$ = 1,000 slow/s}}
+      With shards at p99.99: 1\%}
     \end{column}
     \begin{column}{0.64\textwidth}
       \centering
@@ -819,7 +811,7 @@
       \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{fanout.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, \S10.11.1 and Lighthouse 10.2 (independence assumed).}
+  \mlsyscredit{Serving at Scale, \S10.11.1 (independence assumed).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Balancing replicas is not enough when one request fans out across many shards, echoing Lecture 4's storage fan-out tail. A ranking request queries $N = 100$ independent shards and waits for all, with each meeting p99 ($q = 1\%$ slow). Calculate how often the parent request is slow.
@@ -855,11 +847,10 @@
 }
 \end{frame}
 
-\begin{frame}{A slow replica spreads overload through retries}
+\begin{frame}{A circuit breaker stops one slow replica from overloading others}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=4.1cm,keepaspectratio]{breaker_step}{2}\\[0.15cm]
-  {\small Backpressure (503) turns routing into admission control when every replica is degraded.\\
-  Deadlines travel with each request; canceled work leaves the batch.}
+  {\small When every replica is degraded, the fleet rejects some requests at the edge (HTTP 503).}
   \mlsyscredit{Serving at Scale, \S10.11.10 (illustrative 50 ms to 500 ms slowdown); Nygard 2007.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
@@ -871,7 +862,7 @@
 }
 \end{frame}
 
-\begin{frame}[fragile]{Quotas in tokens confine one tenant's burst}
+\begin{frame}[fragile]{Per-tenant quotas keep one burst from slowing the others}
   \begin{columns}[c]
     \begin{column}{0.45\textwidth}
 \begin{semiverbatim}\footnotesize
@@ -887,8 +878,7 @@ class TenantQuota:
     \begin{column}{0.53\textwidth}
       \centering
       {\small One tenant bursts to 5$\times$ its 100 QPS.}\\[0.15cm]
-      \safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{quota.pdf}\\[0.1cm]
-      {\footnotesize Shared 60 GB KV pool (3 tenants, 20 GB each): one at 45 GB cuts the others from 40 GB (200 seqs) to 15 GB (75 seqs).}
+      \safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{quota.pdf}
     \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, \S10.12, listing 1, Example 10.9 (scenario values).}

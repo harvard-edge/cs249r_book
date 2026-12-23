@@ -42,18 +42,18 @@ derived value says so.
   - False alerts: derived from Napkin Math 14.5's 150 series (3 variants x 50
     metrics), each tested once a day. ICU alarms: Drew et al., PLOS ONE 2014
     (12,671 annotated arrhythmia alarms, 88.8 percent false).
-  - PSI decomposition: chapter table 13; bands Sec. 14.5.2; severity
-    deadlines chapter table 19 (illustrative policy).
+  - PSI example: illustrative age shares, PSI computed; bands Sec. 14.6.2;
+    severity deadlines chapter table 18 (illustrative policy).
   - Retraining criterion: chapter listing 5 and equation 10.
   - Retraining cadences: Hazelwood et al., HPCA 2018, Table II. Freshness:
     He et al. 2014, Fig. 2 is shown as the paper's own image (he_fig2.png),
     so no redraw is generated here.
-  - Sawtooth and T*: equations 8 to 12, Napkin Math 14.6, table 17. Cost per
+  - Sawtooth and T*: equations 8 to 12, Napkin Math 14.6, table 16. Cost per
     day at 1, 3, 7, 30 days derived from the same expression.
-  - Scheduled against triggered retraining: chapter figure 9 redrawn from
+  - Scheduled against triggered retraining: chapter figure 10 redrawn from
     equation 8 with the fitted decay rate; days to the floor and the delayed resets
     derived (calcs.py).
-  - Slices: chapter table 20.
+  - Slices: chapter table 19.
   - Repair sequence: chapter Sec. 14.7.1 (session-duration defect).
   - Debugging checklist: chapter Sec. 14.7.1. ML Test Score: chapter
     Sec. 14.8.1 (Breck et al. 2017); the 6, 7, 5, 1 audit is the chapter's.
@@ -115,10 +115,10 @@ def mx(m):
     return 60 + m * (800 / 12)
 
 def unity_base(p, bars=True, bar_opacity=1.0, head=True):
-    p.append(text(60, 38, 'Audience Pinpointer, 2022', 28, C['text'], 'bold', 'start'))
+    p.append(text(60, 38, 'Unity ad targeting, 2022', 28, C['text'], 'bold', 'start'))
     p.append(rect(mx(1), 200, mx(3) - mx(1), AX_Y - 200, C['danger_l'], C['danger'], 2, 4))
-    p.append(text((mx(1) + mx(3)) / 2, 250, 'Operate', 27, C['danger'], 'bold'))
-    p.append(text((mx(1) + mx(3)) / 2, 282, 'slowed', 27, C['danger'], 'bold'))
+    p.append(text((mx(1) + mx(3)) / 2, 250, 'Reported', 25, C['danger'], 'bold'))
+    p.append(text((mx(1) + mx(3)) / 2, 282, 'slowdown', 25, C['danger'], 'bold'))
     p.append(line(60, AX_Y, 860, AX_Y, '#888888', 3, None))
     for i, mo in enumerate(MONTHS):
         p.append(line(mx(i), AX_Y, mx(i), AX_Y + 8, '#888888', 2, None))
@@ -176,7 +176,7 @@ for k in (1, 2):
             dx = 160 if i == 0 else 0
             p.append(text(cx + dx, cy + 12 if i == 0 else cy + dy + 6, 'today', 30, C['compute'], 'bold', 'start' if i == 0 else 'middle'))
     save_svg(p, f'loopring_step{k}.svg')
-layers = [('Infrastructure telemetry', 'up, fast, saturated', 'per request: seconds', 'memory'), ('Input checks', 'schema, nulls, ranges', 'per batch: before inference', 'data'), ('Drift statistics', 'inputs or predictions moved', 'after hundreds of samples, no labels', 'compute'), ('Outcomes', 'accuracy fell', 'after the label delay', 'danger')]
+layers = [('Infrastructure telemetry', 'uptime, latency, load', 'within seconds, on every request', 'memory'), ('Input checks', 'schema, nulls, ranges', 'on each batch, before inference', 'data'), ('Drift statistics', 'inputs or predictions moved', 'after hundreds of samples, no labels', 'compute'), ('Outcomes', 'accuracy fell', 'after the label delay', 'danger')]
 
 def iceberg(p, ox, oy, s):
 
@@ -230,45 +230,21 @@ for k in (1, 2):
     axis_clean(ax)
     sp.save(fig, out / f'breck_bars_step{k}.svg')
 
-# 2-step Observability budget & cardinality figure (Napkin Math 14.5, exact MLSysIM numbers)
+# 2-step monthly monitoring bill (Napkin Math 14.5); step 2 adds what multiplies series
 for k in (1, 2):
     p = svg_open(900, 420)
-    # Top band (Step 1+): Trace sampling at 1M req/s
-    p.append(text(18, 30, '1. Trace sampling at 1M req/s (1 KB/req): sampling cuts volume', 21.5, C['text'], 'bold', 'start'))
-    p.append(rect(18, 46, 540, 134, '#FAFAFA', '#CCCCCC', 1.8, 8))
-    p.append(text(34, 84, 'All traces', 21.5, C['text'], 'bold', 'start'))
-    p.append(rect(182, 60, 260, 34, C['danger'], C['danger'], 0, 4))
-    p.append(text(454, 84, '1.0 GB/s', 21.5, C['danger'], 'bold', 'start'))
-    p.append(text(34, 140, '1-in-60 traces', 21.5, C['text'], 'bold', 'start'))
-    p.append(rect(182, 116, 12, 34, C['data'], C['data'], 0, 3))
-    p.append(text(206, 140, '16.7 MB/s  (60× reduction)', 21.5, C['data'], 'bold', 'start'))
-    # Right policy box
-    p.append(rect(576, 46, 306, 134, C['data_l'], C['data'], 2.2, 8))
-    p.append(text(729, 78, 'Outcome-based sampling', 21.5, C['data'], 'bold'))
-    p.append(text(729, 114, 'Keep 100% of errors', 21.5, C['text'], 'bold'))
-    p.append(text(729, 148, 'Keep 1% of successes', 21.5, C['text']))
+    p.append(text(20, 36, 'One model, 150 metric series, one sample every 15 s: about $261 a month', 25, C['text'], 'bold', 'start'))
+    items = [('Dashboard queries', 253.44, '$253.44 (97%)', 'compute'), ('Metric ingestion', 7.78, '$7.78 (3%)', 'memory'), ('Storage', 0.21, '$0.21 (0.1%)', 'neutral')]
+    for idx, (lab, v, val_s, ck) in enumerate(items):
+        yy = 72 + idx * 62
+        bw = max(3, v / 253.44 * 400)
+        p.append(text(250, yy + 31, lab, 25, C['text'], anchor='end'))
+        p.append(rect(268, yy, bw, 44, C[ck], C[ck], 0, 3))
+        p.append(text(268 + bw + 12, yy + 31, val_s, 25, C[ck], 'bold', 'start'))
     if k >= 2:
-        # Bottom band (Step 2): Single-node monthly monitoring budget ($261.42/mo) + cardinality trap
-        p.append(text(18, 214, '2. Monthly budget for 1 ML node (3 variants × 50 metrics = 150 series, 15 s): ~$261/mo', 21.5, C['text'], 'bold', 'start'))
-        p.append(rect(18, 230, 540, 174, '#FAFAFA', '#CCCCCC', 1.8, 8))
-        # Bars proportional to $253.44, $7.78, $0.21 (scale max 260 -> 148 px)
-        items = [
-            ('Queries (12,672/mo)', 253.44, 148, '$253.44 (97%)', C['compute']),
-            ('Ingest (25.9M pts)', 7.78, 12, '$7.78 (3%)', C['memory']),
-            ('Storage (0.21 GB)', 0.21, 5, '$0.21 (0.1%)', C['neutral']),
-        ]
-        for idx, (lab, _, bw, val_s, col) in enumerate(items):
-            yy = 248 + idx * 50
-            p.append(text(30, yy + 25, lab, 20.5, C['text'], 'bold', 'start'))
-            p.append(rect(236, yy + 4, bw, 30, col, col, 0, 4))
-            p.append(text(236 + bw + 8, yy + 25, val_s, 20.5, col, 'bold', 'start'))
-        # Right cardinality warning card
-        p.append(rect(576, 230, 306, 174, C['danger_l'], C['danger'], 2.2, 8))
-        p.append(text(729, 264, 'Cardinality explosion', 22, C['danger'], 'bold'))
-        p.append(text(729, 298, 'user_id / request_id', 20.5, C['text'], 'bold'))
-        p.append(text(729, 326, 'multiply series linearly', 20.5, C['text']))
-        p.append(text(729, 356, '(hashing does not cut it).', 20.5, C['neutral']))
-        p.append(text(729, 386, 'Fix: bucket + tiered TTL', 20.5, C['danger'], 'bold'))
+        p.append(rect(20, 290, 860, 112, C['danger_l'], C['danger'], 2.5, 10))
+        p.append(text(450, 336, 'A user_id label creates one series per user', 26, C['danger'], 'bold'))
+        p.append(text(450, 376, 'Group users into a fixed set of buckets instead', 25, C['text']))
     save_svg(p, f'obs_budget_step{k}.svg')
 
 def logtable(p, x, y, title, cols, row, col):
@@ -459,7 +435,7 @@ for k in (1, 2):
         ax.text(n_ / 1.3 if below else n_ * 1.35, v * (0.5 if below else 1.25), s_ + lab, fontsize=12, color=C['memory'], fontweight='bold', ha='right' if below else 'left')
     a = 1.0 if k == 2 else 0.0
     ax.axhline(0.1, color=C['danger'], lw=2.5, ls='--', alpha=a)
-    ax.text(2200.0, 0.125, 'promotion threshold in listing 2: 0.1', fontsize=11, color=C['danger'], fontweight='bold', alpha=a)
+    ax.text(2200.0, 0.125, 'release review threshold: 0.1', fontsize=11, color=C['danger'], fontweight='bold', alpha=a)
     ax.annotate('', xy=(1000000.0, 0.0021), xytext=(1000000.0, 0.092), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.8), alpha=a)
     ax.text(1400000.0, 0.02, '52 times\nsmaller', fontsize=11, color=C['danger'], fontweight='bold', alpha=a, va='center')
     ax.set_xscale('log')
@@ -472,7 +448,7 @@ for k in (1, 2):
     ax.set_yticks([0.001, 0.01, 0.1])
     ax.set_yticklabels(['0.001', '0.01', '0.1'])
     ax.set_xlabel('Samples per side', fontsize=11)
-    ax.set_ylabel('K-S critical value', fontsize=11)
+    ax.set_ylabel('Smallest K-S gap flagged', fontsize=11)
     ax.grid(color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / f'ks_step{k}.svg')
@@ -520,7 +496,7 @@ sp.save(fig, out / 'psi_bars.svg')
 for k in (1, 2):
     p = svg_open(580, 440)
     p.append(text(14, 28, 'PSI escalation policy (bands)', 26, C['neutral'], 'bold', 'start'))
-    bands = [('≥ 0.25', 'notify owning team', 'danger', 'danger_l'), ('0.10 to 0.25', 'investigate pipeline & cohort', 'compute', 'compute_l'), ('< 0.10', 'log; watch outcomes', 'data', 'data_l')]
+    bands = [('≥ 0.25', 'page the owning team', 'danger', 'danger_l'), ('0.10 to 0.25', 'investigate pipeline & cohort', 'compute', 'compute_l'), ('< 0.10', 'log; watch outcomes', 'data', 'data_l')]
     for i, (rng, act, ck, fk) in enumerate(bands):
         y = 44 + i * 98
         sw = 4.2 if (k == 2 and i == 2) else 2.8
@@ -530,9 +506,9 @@ for k in (1, 2):
     if k == 2:
         p.append(rect(322, 250, 232, 66, 'white', C['data'], 2.6, 6))
         p.append(text(438, 278, 'age PSI = 0.029', 24, C['data'], 'bold'))
-        p.append(text(438, 307, '→ log (C)', 24, C['text'], 'bold'))
+        p.append(text(438, 307, '→ log and watch', 24, C['text'], 'bold'))
         p.append(line(14, 346, 566, 346, '#CCCCCC', 1.8, None))
-        p.append(text(14, 375, 'Paging needs impact (severity):', 23.5, C['network'], 'bold', 'start'))
+        p.append(text(14, 375, 'Impact sets the response deadline:', 23.5, C['network'], 'bold', 'start'))
         sev = [('P0', '15m'), ('P1', '1h'), ('P2', '4h'), ('P3', '24h')]
         for i, (lv, t_) in enumerate(sev):
             sx = 14 + i * 141
@@ -565,7 +541,7 @@ for k in (1, 2, 3):
             p.append(text(x + 110, 446, nm, 26, C[ck], 'bold'))
     save_svg(p, f'gate_step{k}.svg')
 fig, ax = plt.subplots(figsize=(2.7, 2.3))
-rungs = [('Hourly', 'Search'), ('Sub-daily', 'Sigma'), ('Daily', 'News Feed'), ('Weekly', 'Translation,\nSpeech'), ('Multi-monthly', 'Lumos')]
+rungs = [('Hourly', 'Search'), ('Sub-daily', 'Sigma\n(anti-abuse)'), ('Daily', 'News Feed'), ('Weekly', 'Translation,\nSpeech'), ('Multi-monthly', 'Lumos\n(images)')]
 for i, (cad, svc) in enumerate(rungs):
     y = len(rungs) - 1 - i
     ax.plot([0], [y], 'o', ms=10, color=C['memory'])
@@ -720,9 +696,10 @@ for k in (1, 2, 3):
         for i, (a_, b_) in enumerate((('Roll back weights only', 'transform still broken'), ('Retrain now', 'learns from the defect'))):
             x = 60 + i * 420
             p.append(rect(x, 320, 360, 100, '#F7F7F7', '#999999', 2.5, 10, '8 6'))
-            p.append(text(x + 180, 362, a_, 25, C['neutral'], 'bold'))
-            p.append(text(x + 180, 398, b_, 23, C['danger'], 'bold'))
-            p.append(line(x + 20, 330, x + 340, 410, C['danger'], 3, None))
+            p.append(text(x + 202, 362, a_, 25, C['neutral'], 'bold'))
+            p.append(text(x + 202, 398, b_, 23, C['danger'], 'bold'))
+            p.append(line(x + 18, 340, x + 42, 364, C['danger'], 5, None))
+            p.append(line(x + 42, 340, x + 18, 364, C['danger'], 5, None))
         p.append(text(450, 304, 'Not repairs', 24, C['neutral'], 'bold'))
     save_svg(p, f'repair_step{k}.svg')
 p = svg_open(900, 110)
@@ -736,7 +713,7 @@ for i, ph in enumerate(phases):
         p.append(line(x + 139, 52, x + 151, 52, '#555555', 2.5, None))
 save_svg(p, 'checklist.svg')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(3.0, 1.45))
+    fig, ax = plt.subplots(figsize=(3.6, 2.4))
     short = {'Infrastructure': 'Infra.', 'Monitoring': 'Monitor.'}
     cats = [('Data', 6.0), ('Model', 7.0), ('Infra.', 5.0), ('Monitor.', 1.0)]
     for i, (nm, v) in enumerate(cats):
@@ -746,7 +723,7 @@ for k in (1, 2):
         ax.text(i, v + 0.2, f'{v:.0f}' if not hi else '', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck])
     a = 1.0 if k == 2 else 0.0
     ax.axhline(1.0, color=C['danger'], lw=2, ls='--', alpha=a)
-    ax.text(3.45, 2.1, 'score = 1', fontsize=11, color=C['danger'], fontweight='bold', ha='right', alpha=a)
+    ax.text(3.0, 1.25, 'score\n= 1', fontsize=13, color=C['danger'], fontweight='bold', ha='center', va='bottom', alpha=a)
     ax.set_xticks(range(4))
     ax.set_xticklabels([c_[0] for c_ in cats], fontsize=12)
     ax.set_xlim(-0.5, 3.5)

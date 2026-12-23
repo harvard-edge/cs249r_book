@@ -93,8 +93,8 @@ def roles(step, name='roles', size=(5.9, 2.5), fs=13, legend=True):
             w = r[key]
             hide = step == 1 and key == 'model_out'
             ax.barh(i, w, left=left, color='white' if hide else color, height=0.7, edgecolor=C['neutral'] if hide else 'white', hatch='//' if hide else None, linewidth=1.0)
-            if w >= 9:
-                ax.text(left + w / 2, i, '?' if hide else f'{w:.0f}%', ha='center', va='center', fontsize=fs, color=C['danger'] if hide else tc, fontweight='bold')
+            if w >= (9 if legend else 12):
+                ax.text(left + w / 2, i, '?' if hide else f'{w:.0f}%', ha='center', va='center', fontsize=fs if legend or w >= 14 else fs - 2, color=C['danger'] if hide else tc, fontweight='bold')
             left += w
         ax.text(-1.5, i, f"{SHORT_LABEL[r['model']]}, {SHORT_SCAF[r['scaffold']]}", ha='right', va='center', fontsize=fs - 1, color=C['text'])
     ax.set_xlim(0, 100)
@@ -246,6 +246,30 @@ def occupancy():
     sp.hbars(out / 'occupancy.svg', [('padded', 100 * 0.19140625, 'neutral', '19.1%'), ('packed', 100 * 0.765625, 'data', '76.6%')], '%', log=False, xlabel='Occupied share of positions (%)', size=(3.3, 1.7))
 occupancy()
 
+def packrows():
+    """Napkin Math 16.2: eight padded rows beside the two packed buffers."""
+    lens = [32768, 8192, 4096, 2048, 1024, 1024, 512, 512]
+    cap = max(lens)
+    fig, axes = plt.subplots(1, 2, figsize=(6.2, 2.4))
+    padded, packed = [[n] for n in lens], [lens[:1], lens[1:]]
+    for ax, rows, title in zip(axes, (padded, packed), ('Padded: 8 rows', 'Packed: 2 buffers')):
+        share = 100 * sum(lens) / (cap * len(rows))
+        for i, row in enumerate(rows):
+            left = 0
+            ax.barh(i, cap, color=C['neutral_l'], height=0.8)
+            for n in row:
+                ax.barh(i, n, left=left, color=C['data'], height=0.8, edgecolor='white', linewidth=0.8)
+                left += n
+        ax.set_ylim(len(lens) - 0.4, -0.6)
+        ax.set_xlim(0, cap)
+        ax.set_yticks([])
+        ax.set_xticks([])
+        for sd in ax.spines.values():
+            sd.set_visible(False)
+        ax.set_title(f'{title}\n{share:.1f}% filled', fontsize=14, fontweight='bold', color=C['text'])
+    sp.save(fig, out / 'packrows.svg')
+packrows()
+
 def blockmask(step):
     s = Svg(640, 396)
     n, s1 = (8, 5)
@@ -289,7 +313,7 @@ for k in (1, 2, 3):
     blockmask(k)
 
 def offcorpus():
-    s = Svg(540, 360)
+    s = Svg(540, 316)
     s.rect(14, 40, 512, 96, '#f5f3ff', VIO, rx=8, sw=2, dash=True)
     s.text(24, 30, 'states in the corpus', 19, VIO, anchor='start')
     xs = [60, 170, 280, 470]
@@ -307,7 +331,6 @@ def offcorpus():
         if i:
             s.arrow([(x - 70, 200 + (i - 1) * 22 + 6), (x - 30, 200 + i * 22)], RED, dash=True)
     s.text(270, 300, 'version conflict: no recorded correction', 19, RED, bold=True)
-    s.text(270, 336, 'teacher forcing never visits these states', 18, INK)
     s.save('offcorpus.svg')
 offcorpus()
 
@@ -339,7 +362,7 @@ for k in (1, 2):
 
 def dagger(step):
     s = Svg(900, 360)
-    names = [('Run πk', ('+ reference',), 'tool'), ('Visited', ('states',), 'gray'), ('Labeler', ('proposes',), 'think'), ('Sandbox', ('verifier',), 'tool'), ('Aggregate', ('old + new',), 'store'), ('Retrain', ('πk+1',), 'think')]
+    names = [('Run π<tspan dx="2" baseline-shift="sub" font-size="14">k</tspan>', ('+ reference',), 'tool'), ('Visited', ('states',), 'gray'), ('Labeler', ('proposes',), 'think'), ('Sandbox', ('verifier',), 'tool'), ('Aggregate', ('old + new',), 'store'), ('Retrain', ('π<tspan dx="2" baseline-shift="sub" font-size="14">k+1</tspan>',), 'think')]
     w, gap = (128, 18)
     for i, (a, subs, role) in enumerate(names):
         x = 12 + i * (w + gap)
@@ -359,7 +382,7 @@ def dagger(step):
         s.rect(x, 316, 160, 34, SKY if m else 'white', SKY if m else '#cbd5e1', sw=2, show=sh)
         s.text(x + 80, 340, f'mask {m}', 18, 'white' if m else GRY, bold=True, show=sh)
     s.arrow([(12 + (w + gap) + w / 2, 268), (12 + (w + gap) + w / 2, 152)], GRY, show=sh)
-    s.box(560, 262, 330, 88, 'Learner-state bound', ('min{H, uHε}',), 'ok', tsize=19, ssize=19, show=step >= 3)
+    s.box(560, 262, 330, 88, 'Check every round', ('on fresh rollouts',), 'ok', tsize=19, ssize=19, show=step >= 3)
     s.save(f'dagger_step{step}.svg')
 for k in (1, 2, 3):
     dagger(k)
@@ -420,11 +443,11 @@ def loramem():
     ax.bar(1, adapter, bottom=frozen, color=C['compute'], width=0.52, edgecolor=C['compute'], lw=1.2)
     ax.text(0, full + 3.5, '128 GB', ha='center', fontsize=15.5, fontweight='bold', color=C['compute'])
     ax.text(1, total + 3.5, '16.13 GB\n(12.6%)', ha='center', va='bottom', fontsize=14.5, fontweight='bold', color=C['text'])
-    ax.text(0.32, 92, 'trainable state\n128 GB (16 B/param)', fontsize=13.5, color=C['compute'], fontweight='bold', va='center')
-    ax.annotate('trainable state:\n0.13 GB (16 B/param)', xy=(1.26, frozen + 0.5), xytext=(1.42, 56),
+    ax.text(0.32, 92, 'all trained:\n16 bytes each', fontsize=13.5, color=C['compute'], fontweight='bold', va='center')
+    ax.annotate('adapters: 0.13 GB', xy=(1.27, frozen + 0.8), xytext=(1.45, 46),
                 fontsize=13, color=C['compute'], fontweight='bold', va='center',
                 arrowprops=dict(arrowstyle='->', color=C['compute'], lw=1.6, connectionstyle='arc3,rad=-0.12'))
-    ax.text(1.34, frozen / 2 + 2.2, 'frozen base:\n16.0 GB (2 B/param)', fontsize=13, color=C['neutral'], va='center', fontweight='bold')
+    ax.text(1.36, 6, 'frozen base: 16 GB', fontsize=13, color=C['neutral'], va='center', fontweight='bold')
     ax.set_xticks([0, 1])
     ax.set_xticklabels(['full\nfine-tuning', 'LoRA run\n(0.10% trained)'], fontsize=14, fontweight='bold')
     ax.set_xlim(-0.48, 2.52)

@@ -183,7 +183,7 @@ for k in (1, 2, 3):
     a3 = 1.0 if k >= 3 else 0.0
     ec = V['c3'] if k >= 2 else V['frame']
     ax.add_patch(FancyBboxPatch((2.55, 0.3), 7.3, 3.85, boxstyle='round,pad=0,rounding_size=0.1', facecolor=V['c3_l'], edgecolor=V['c3'], lw=1.6, ls='--', alpha=a2))
-    ax.text(9.75, 0.42, 'impact set: re-test before release', ha='right', va='bottom', fontsize=11.5, color=V['c3'], fontweight='bold', alpha=a2)
+    ax.text(9.55, 0.45, 'impact set: re-test before release', ha='right', va='bottom', fontsize=11, color=V['c3'], fontweight='bold', alpha=a2)
     box(ax, 0.05, 2.0, 2.05, 1.05, 'Embedding\nE v3.2', V['c3_l'], V['c3'], fs=11)
     box(ax, 2.65, 2.15, 1.75, 0.75, 'Retrieval', V['c1_l'], V['c1'], fs=11)
     for j, yy in enumerate((3.15, 2.15, 1.15)):
@@ -195,8 +195,8 @@ for k in (1, 2, 3):
     for x, h in ((1.07, 'hop 0'), (3.52, 'hop 1'), (5.82, 'hop 2'), (8.45, 'hop 3')):
         ax.text(x, 4.3, h, ha='center', fontsize=11, color=C['neutral'])
     box(ax, 0.05, 0.3, 2.05, 0.8, 'Fraud model', V['frame_l'], V['frame'], fs=10.5, tc=C['neutral'])
-    ax.plot([1.07, 1.07], [1.15, 1.95], color=V['bad'], lw=1.6, ls=':', alpha=a3)
-    ax.text(1.12, 1.55, 'no edge?', fontsize=10.5, color=V['bad'], fontweight='bold', va='center', alpha=a3)
+    ax.plot([0.35, 0.35], [1.15, 1.95], color=V['bad'], lw=1.6, ls=':', alpha=a3)
+    ax.text(0.5, 1.55, 'unrecorded', fontsize=10.5, color=V['bad'], fontweight='bold', va='center', alpha=a3)
     sp.save(fig, out / f'registry_step{k}.svg')
 fig, ax = plt.subplots(figsize=(5.9, 2.9))
 ax.set_xlim(0, 10)
@@ -227,14 +227,14 @@ for k in (1, 2, 3):
     for h in click_hours:
         early = h < 12
         ax.plot([h], [1], 'o', ms=12, color=V['c1'] if early else C['neutral_l'], mec=V['c1'] if early else C['neutral'], mew=1.5, zorder=5)
-    ax.axvline(12, color=C['danger'], lw=2.2)
+    ax.plot([12, 12], [-0.18, 1.72], color=C['danger'], lw=2.2)
     ax.text(12, 1.95, 'prediction at noon', ha='center', fontsize=12, color=C['danger'], fontweight='bold', zorder=10, bbox=dict(facecolor='white', edgecolor='none', pad=1))
     a2 = 1.0 if k >= 2 else 0.0
     a3 = 1.0 if k >= 3 else 0.0
     ax.annotate('', xy=(0, 0.45), xytext=(12, 0.45), arrowprops=dict(arrowstyle='<->', color=V['c1'], lw=2, alpha=a2))
-    ax.text(6, 0.14, 'point-in-time join: 4 clicks (valid)', ha='center', fontsize=11.5, color=V['c1'], fontweight='bold', alpha=a2, bbox=dict(facecolor='white', edgecolor='none', pad=1, alpha=a2), zorder=10)
+    ax.text(6, 0.1, 'point-in-time: 4 clicks', ha='center', fontsize=11.5, color=V['c1'], fontweight='bold', alpha=a2, bbox=dict(facecolor='white', edgecolor='none', pad=1, alpha=a2), zorder=10)
     ax.annotate('', xy=(0, -0.35), xytext=(24, -0.35), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=2, alpha=a3))
-    ax.text(12, -0.66, 'naive join to midnight table: 10 clicks (2.5× future leakage)', ha='center', fontsize=11.5, color=C['danger'], fontweight='bold', alpha=a3, bbox=dict(facecolor='white', edgecolor='none', pad=1, alpha=a3), zorder=10)
+    ax.text(12, -0.66, 'naive join: 10 clicks, 6 from the future (2.5×)', ha='center', fontsize=11.5, color=C['danger'], fontweight='bold', alpha=a3, bbox=dict(facecolor='white', edgecolor='none', pad=1, alpha=a3), zorder=10)
     if k == 1:
         ax.text(18, 0.45, 'total_clicks_today = ???', ha='center', fontsize=12.5, fontweight='bold', color=C['danger'])
     ax.set_xlim(-0.5, 24.5)
@@ -288,37 +288,37 @@ for k in (1, 2):
     ax.set_ylim(0, 118)
     ax.set_yticks([0, 50, 100])
     ax.tick_params(axis='y', labelsize=13)
-    ax.set_ylabel('Users exposed until rollback (%)', fontsize=13)
+    ax.set_ylabel('Requests exposed until rollback (%)', fontsize=12.5)
     sp.save(fig, out / f'exposure_step{k}.svg')
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(7.6, 3.05))
     ax.set_xlim(0, 12.6)
     ax.set_ylim(0, 4.9)
     hide_axis(ax)
-    box(ax, 0.08, 3.45, 2.05, 1.15, '1. Shadow\n(0% users)', V['c1_l'], V['c1'], fs=10.8)
-    box(ax, 2.55, 4.05, 2.35, 0.62, 'Prod v1 (100%)', V['ok_l'], V['ok'], fs=10.2)
-    box(ax, 2.55, 3.25, 2.35, 0.62, 'Cand v2 (copy)', V['c3_l'], V['c3'], fs=10.2)
+    box(ax, 0.08, 3.45, 2.05, 1.15, '1. Shadow\n(no users)', V['c1_l'], V['c1'], fs=10.8)
+    box(ax, 2.55, 4.05, 2.35, 0.62, 'v1 serves all', V['ok_l'], V['ok'], fs=10.2)
+    box(ax, 2.55, 3.25, 2.35, 0.62, 'v2 gets a copy', V['c3_l'], V['c3'], fs=10.2)
     arrow(ax, (2.15, 4.20), (2.53, 4.35), V['ok'])
     ax.annotate('', xy=(2.53, 3.56), xytext=(2.15, 3.85), arrowprops=dict(arrowstyle='-|>', ls='--', color=V['c3'], lw=1.6))
     box(ax, 5.35, 4.05, 2.40, 0.62, 'Users served', V['frame_l'], V['frame'], fs=10.2, tc=C['text'])
     box(ax, 5.35, 3.15, 3.40, 0.78, 'Compare outputs\nand latency', V['c3_l'], V['c3'], fs=10.0)
     arrow(ax, (4.92, 4.36), (5.33, 4.36), V['ok'])
     arrow(ax, (4.92, 3.56), (5.33, 3.56), V['c3'])
-    ax.text(9.05, 3.92, 'extra compute,\n0 user harm', ha='left', va='center', fontsize=10.8, fontweight='bold', color=V['c1'])
+    ax.text(9.05, 3.92, 'extra compute,\nno user sees v2', ha='left', va='center', fontsize=10.8, fontweight='bold', color=V['c1'])
     if k >= 2:
-        box(ax, 0.08, 1.65, 2.05, 1.15, '2. Canary\n(5% users)', V['c2_l'], V['c2'], fs=10.8)
-        box(ax, 2.55, 2.25, 2.35, 0.60, 'Prod v1 (95%)', V['ok_l'], V['ok'], fs=10.2)
-        box(ax, 2.55, 1.47, 2.35, 0.60, 'Cand v2 (5%)', V['c2_l'], V['c2'], fs=10.2)
+        box(ax, 0.08, 1.65, 2.05, 1.15, '2. Canary\n(5% traffic)', V['c2_l'], V['c2'], fs=10.8)
+        box(ax, 2.55, 2.25, 2.35, 0.60, 'v1 serves 95%', V['ok_l'], V['ok'], fs=10.2)
+        box(ax, 2.55, 1.47, 2.35, 0.60, 'v2 serves 5%', V['c2_l'], V['c2'], fs=10.2)
         arrow(ax, (2.15, 2.42), (2.53, 2.55), V['ok'])
         arrow(ax, (2.15, 2.02), (2.53, 1.77), V['c2'])
-        box(ax, 5.35, 1.47, 3.40, 1.38, 'Live outcomes +\nguardrails (20× less)', V['c2_l'], V['c2'], fs=10.2)
+        box(ax, 5.35, 1.47, 3.40, 1.38, 'Live outcomes\nand guardrails', V['c2_l'], V['c2'], fs=10.2)
         arrow(ax, (4.92, 2.55), (5.33, 2.45), V['ok'])
         arrow(ax, (4.92, 1.77), (5.33, 1.87), V['c2'])
-        ax.text(9.05, 2.16, 'real feedback,\nbounded blast', ha='left', va='center', fontsize=10.8, fontweight='bold', color=V['c2'])
+        ax.text(9.05, 2.16, 'real user response,\nlimited exposure', ha='left', va='center', fontsize=10.8, fontweight='bold', color=V['c2'])
     if k >= 3:
-        box(ax, 0.08, 0.15, 3.05, 0.96, '3. Evidence Check\n(fixed thresholds)', V['c3_l'], V['c3'], fs=10.5)
-        box(ax, 3.60, 0.15, 4.35, 0.96, 'Promote: 1% $\\rightarrow$ 5%\n$\\rightarrow$ 25% $\\rightarrow$ 100%', V['ok_l'], V['ok'], fs=10.5)
-        box(ax, 8.45, 0.15, 4.05, 0.96, 'Breach: instant rollback\nto validated v1', V['bad_l'], V['bad'], fs=10.5)
+        box(ax, 0.08, 0.15, 3.05, 0.96, '3. Evidence check\n(fixed thresholds)', V['c3_l'], V['c3'], fs=10.5)
+        box(ax, 3.60, 0.15, 4.35, 0.96, 'Promote: 1% $\\rightarrow$ 5% $\\rightarrow$ 25%\n$\\rightarrow$ 50% $\\rightarrow$ 100%', V['ok_l'], V['ok'], fs=10.5)
+        box(ax, 8.45, 0.15, 4.05, 0.96, 'Breach: roll back\nto validated v1', V['bad_l'], V['bad'], fs=10.5)
         arrow(ax, (3.15, 0.63), (3.58, 0.63), V['ok'])
         arrow(ax, (7.97, 0.63), (8.43, 0.63), V['bad'])
     sp.save(fig, out / f'shadow_step{k}.svg')
@@ -328,13 +328,13 @@ for k in (1, 2):
     t0 = 0.0
     for share, dur in stages:
         ax.add_patch(Rectangle((t0, 0), dur, share, facecolor=C['memory_l'], edgecolor=C['memory'], lw=1.5))
-        ax.text(t0 + dur / 2, share + 3, f'{share:.0f}%', ha='center', fontsize=14, fontweight='bold', color=C['memory'])
+        ax.text(t0 + dur / 2, share + 3, f'{share:.0f}%', ha='center', fontsize=12 if dur < 1 else 14, fontweight='bold', color=C['memory'])
         t0 += dur
     ax.add_patch(Rectangle((t0, 0), 0.6, 100, facecolor=C['data_l'], edgecolor=C['data'], lw=1.5))
     ax.text(t0 + 0.3, 103, '100%', ha='center', fontsize=14, fontweight='bold', color=C['data'])
     a = 1.0 if k >= 2 else 0.0
     ax.annotate('', xy=(0, 30), xytext=(1.0, 30), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.6, alpha=a))
-    ax.text(0.05, 36, '1 h: 10,000 samples\nat 1% of 1 M/h', fontsize=13, color=C['danger'], fontweight='bold', alpha=a)
+    ax.text(0.05, 36, '1 h to collect\n10,000 samples', fontsize=13, color=C['danger'], fontweight='bold', alpha=a)
     ax.text(t0 + 0.75, 55, 'about 4 h\nin all', fontsize=14, color=C['text'], fontweight='bold', alpha=a)
     ax.set_xlim(0, 6.0)
     ax.set_ylim(0, 115)
@@ -406,15 +406,15 @@ for k in (1, 2, 3):
         if k == 3 and i == 0:
             fc, ec = (V['ok_l'], V['ok'])
         ax.add_patch(Polygon([(cx - w0 / 2, y0), (cx + w0 / 2, y0), (cx + w1 / 2 + 0.01, y1), (cx - w1 / 2 - 0.01, y1)], closed=True, facecolor=fc, edgecolor=ec, lw=1.8 if (k == 2 and i == 1) or (k == 3 and i == 0) else 1.5))
-        ax.text(cx, (y0 + y1) / 2, lab, ha='center', va='center', fontsize=12.5, fontweight='bold', color=ec)
+        ax.text(cx, (y0 + y1) / 2, lab, ha='center', va='center', fontsize=11 if i == 3 else 12.5, fontweight='bold', color=ec)
         ax.text(7.15, (y0 + y1) / 2, own, ha='left', va='center', fontsize=12.0, fontweight='bold', color=ec)
     ax.text(7.15, 4.30, 'first owner paged', ha='left', fontsize=11.5, color=C['neutral'])
     ax.annotate('', xy=(6.85, 3.8), xytext=(6.85, 0.2), arrowprops=dict(arrowstyle='<->', color=C['neutral'], lw=1.4))
     if k >= 2:
-        box(ax, 10.25, 2.25, 4.10, 0.90, '60 / 100 models fire\nat once (alert storm)', V['bad_l'], V['bad'], fs=11.2)
+        box(ax, 10.7, 2.25, 3.65, 1.0, '60 of 100 models\nalert at once', V['bad_l'], V['bad'], fs=11.2)
     if k >= 3:
-        box(ax, 10.25, 0.55, 4.10, 0.96, 'correlate $\\rightarrow$ 1 shared\npipeline incident', V['ok_l'], V['ok'], fs=11.2)
-        arrow(ax, (12.30, 2.22), (12.30, 1.54), V['ok'], lw=2.0)
+        box(ax, 10.7, 0.55, 3.65, 1.0, 'one shared\npipeline incident', V['ok_l'], V['ok'], fs=11.2)
+        arrow(ax, (12.52, 2.22), (12.52, 1.58), V['ok'], lw=2.0)
     sp.save(fig, out / f'pyramid_step{k}.svg')
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.9, 2.6))
@@ -424,12 +424,12 @@ for k in (1, 2):
         bad = v > 1
         ax.text(-0.03, y, f'{lab}\n({own} owner)', ha='right', va='center', fontsize=11.5, fontweight='bold')
         if bad and k == 1:
-            ax.text(0.18, y, '??? (not checked by HTTP 200)', va='center', ha='left', fontsize=11.5, fontweight='bold', color=C['danger'])
+            ax.text(0.18, y, '??? (not checked)', va='center', ha='left', fontsize=11.5, fontweight='bold', color=C['danger'])
             continue
         ax.barh(y, v, color=C['danger'] if bad else C['memory_l'], edgecolor=C['danger'] if bad else C['memory'], height=0.6, lw=1.5)
-        ax.text(v - 0.03 if bad else v + 0.03, y, f'{v:.2f}', va='center', fontsize=12.5, fontweight='bold', ha='right' if bad else 'left', color='white' if bad else C['memory'], bbox=None if bad else dict(facecolor='white', edgecolor='none', pad=0.5), zorder=5)
+        ax.text(v - 0.03, y, f'{v:.2f}', va='center', fontsize=12.5, fontweight='bold', ha='right', color='white' if bad else C['memory'], zorder=5)
     ax.axvline(1.0, color=C['text'], lw=2)
-    ax.text(1.02, 3.55, 'budget spent: B = 1', ha='left', fontsize=11.5, fontweight='bold')
+    ax.text(1.02, 3.55, 'budget fully spent', ha='left', fontsize=11.5, fontweight='bold')
     if k >= 2:
         ax.axvline(0.7, color=C['neutral'], lw=1.5, ls='--')
         ax.text(0.7 - 0.02, 3.55, 'mean 0.70', ha='right', fontsize=11.5, color=C['neutral'], fontweight='bold')
@@ -438,7 +438,7 @@ for k in (1, 2):
     ax.set_ylim(-0.5, 3.8)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Budget consumed B = observed / allowed violations (illustrative)')
+    ax.set_xlabel('Budget consumed = observed / allowed violations (illustrative)')
     sp.save(fig, out / f'slo_vector_step{k}.svg')
 fig, ax = plt.subplots(figsize=(5.4, 3.0))
 ax.add_patch(Rectangle((15.83333333, 0.6), 21.33333333 - 15.83333333, 0.8, facecolor=C['danger_l'], edgecolor=C['danger'], lw=1.5))
@@ -521,24 +521,24 @@ sp.save(fig, out / 'tco.svg')
 
 # P28 Diagnose: 4-step progressive attribution flowchart
 for k in (1, 2, 3, 4):
-    fig, ax = plt.subplots(figsize=(4.4, 2.85))
+    fig, ax = plt.subplots(figsize=(5.2, 3.3))
     ax.set_xlim(0, 10)
     ax.set_ylim(0, 9.0)
     ax.axis('off')
     steps = [
-        (7.15, '1. Feature freshness', 'user_features 3 h stale (SLO 1 h)', C['danger_l'], C['danger']),
-        (4.85, '2. Feature pipeline', 'Kafka consumer lag 10M (norm 10K)', C['compute_l'], C['compute']),
-        (2.55, '3. Hypothesis', 'Broker disk 95% full on 1 partition', C['network_l'], C['network']),
-        (0.25, '4. Verify & recover', 'Free disk $\\rightarrow$ lag & freshness recover', C['data_l'], C['data']),
+        (6.95, '1. Feature freshness', 'User features are 3 h stale (SLO: 1 h)', C['danger_l'], C['danger']),
+        (4.7, '2. Feature pipeline', '10M unread events in Kafka (normal: 10K)', C['compute_l'], C['compute']),
+        (2.45, '3. Hypothesis', 'One Kafka server has a 95% full disk', C['network_l'], C['network']),
+        (0.2, '4. Verify and recover', 'Free the disk; backlog and staleness clear', C['data_l'], C['data']),
     ]
     for idx, (y, head, sub, fc, ec) in enumerate(steps):
         al = 1.0 if idx < k else 0.0
-        ax.add_patch(FancyBboxPatch((0.2, y), 9.6, 1.56, boxstyle='round,pad=0.04,rounding_size=0.22', fc=fc, ec=ec, lw=2.0, alpha=al))
-        ax.text(0.55, y + 1.08, head, ha='left', va='center', fontsize=13.5, fontweight='bold', color=ec, alpha=al)
-        ax.text(0.55, y + 0.45, sub, ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=al)
+        ax.add_patch(FancyBboxPatch((0.2, y), 9.6, 1.75, boxstyle='round,pad=0.04,rounding_size=0.22', fc=fc, ec=ec, lw=2.0, alpha=al))
+        ax.text(0.55, y + 1.28, head, ha='left', va='center', fontsize=13.5, fontweight='bold', color=ec, alpha=al)
+        ax.text(0.55, y + 0.47, sub, ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=al)
         if idx < 3:
             al_a = 1.0 if (idx + 1) < k else 0.0
-            ax.annotate('', xy=(5.0, y - 0.65), xytext=(5.0, y - 0.08), arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=2.0, mutation_scale=12, alpha=al_a))
+            ax.annotate('', xy=(5.0, y - 0.47), xytext=(5.0, y - 0.02), arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=2.0, mutation_scale=12, alpha=al_a))
     sp.save(fig, out / f'diagnose_step{k}.svg')
 
 print('done')

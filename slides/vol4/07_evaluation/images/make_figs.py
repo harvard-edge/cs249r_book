@@ -185,10 +185,10 @@ def inversion(step):
     a = 1.0 if step >= 2 else 0.0
     ax.axvspan(0.7, lb, color=C['neutral_l'], alpha=0.6 * a, lw=0)
     ax.plot([lb], [alpha], 'o', ms=10, color=C['danger'], alpha=a)
-    ax.text(0.705, 0.25, 'below the exact cutoff', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
+    ax.text(0.705, 0.25, 'ruled out by 20 clean runs', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
     q = 0.875
     ax.plot([q], [q ** n], 'o', ms=10, color=C['compute'], alpha=a)
-    ax.annotate(f'fails 1 run in {8}: clean record in 6.9% of campaigns', (q, q ** n), xytext=(0.882, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
+    ax.annotate(f'fails 1 run in {8}: still clean\nin 6.9% of campaigns', (q, q ** n), xytext=(0.885, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
     ax.set_yscale('log')
     ax.set_xlim(0.7, 1.0)
     ax.set_ylim(0.0005, 1.5)
@@ -270,7 +270,7 @@ def record(step):
         yy = y + 50 + i * 57
         hot = step >= 2 and i >= 5
         b.append(rect(x + 10, yy, cw - 20, 52, HAZARD_L if hot else GRAY_L, HAZARD if hot else '#CBD5E1', 1.5, rx=5))
-        b.append(text(x + 20, yy + 23, f.replace('_', ' '), 22, TEXT, anchor='start', weight='bold'))
+        b.append(text(x + 20, yy + 23, f.replace('_', ' ').replace('odd', 'ODD'), 22, TEXT, anchor='start', weight='bold'))
         b.append(text(x + 20, yy + 46, v, 21, '#334155', anchor='start'))
     a = 1.0 if step >= 2 else 0.0
     mx, mw = (602, 340)

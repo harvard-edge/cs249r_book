@@ -10,7 +10,7 @@ Typed here, because MLSysIM does not yet hold them (the chapter types them
 too): the latency ladder's DRAM 100 ns, remote SSD 2 ms, and object store
 20 ms against a 1 ms line (the chapter's Sec. 4.10 margin figure); the tier
 bandwidth ranges for the in-memory cache (20 to 50 GB/s), the object store's
-high end (500 MB/s per connection), and archive (10 to 50 MB/s) from table 8;
+high end (500 MB/s per connection), and archive (10 to 50 MB/s) from table 7;
 and the straggler batch times, seven workers at 12 ms and one at 180 ms
 (Sec. 4.10.5). Axis limits and label positions are layout.
 
@@ -114,13 +114,13 @@ def price_trend():
         ax.text(1.0, -0.2, 'Data: Our World in Data (McCallum price records)', transform=ax.transAxes, ha='right', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'price_trend_step{k}.svg')
 price_trend()
-bars_lines(out / 'latency_ladder.svg', [('DRAM', 100.0 * 1e-06, 'memory', '100 ns'), ('Local NVMe', 0.1, 'memory', '100 µs', 'in'), ('Remote SSD', 2, 'danger', '2 ms'), ('Object store', (20, 150), 'danger', '20–150 ms')], lines=[(1, '1 ms', 'danger', 1.07)], xlim=(3e-05, 18000.0), size=(1.75, 1.45), xlabel='Access latency (log)', fs=12, tick_fs=12, xticks=[(0.0001, '100 ns'), (100, '100 ms')])
+bars_lines(out / 'latency_ladder.svg', [('DRAM', 100.0 * 1e-06, 'memory', '100 ns'), ('Local NVMe', 0.1, 'memory', '100 µs', 'in'), ('Remote SSD', 2, 'danger', '2 ms'), ('Object store', (20, 150), 'danger', '20–150 ms')], lines=[(1, '1 ms budget', 'danger', 1.07)], xlim=(3e-05, 18000.0), size=(1.75, 1.45), xlabel='Access latency (log)', fs=12, tick_fs=12, xticks=[(0.0001, '100 ns'), (100, '100 ms')])
 bars_lines(out / 'tier_bandwidth.svg', [('Memory cache', (20000, 50000), 'memory', '20–50 GB/s'), ('Local NVMe', (5000.0, 7000.0), 'memory', '5–7 GB/s'), ('Object store', (100, 500), 'danger', f'{0.1:.1f}–0.5 GB/s'), ('Archive', (10, 50), 'danger', '10–50 MB/s')], xlim=(5, 3000000.0), size=(1.55, 1.45), xlabel='Bandwidth (MB/s, log)', fs=12, tick_fs=12, xticks=[(10, '10'), (10000.0, '10,000')])
-bars_lines(out / 'appetite.svg', [('Arithmetic ceiling', 12682, 'compute', '12,682 img/s'), ('Sustained (chapter)', 3200.0, 'compute', '3,200 img/s  (25%)'), ('Measured (NVIDIA)', 2470.0, 'neutral', '2,470 img/s  (19%)')], log_x=False, xlim=(0, 19000), size=(5.6, 1.75), xlabel='Images per second')
+bars_lines(out / 'appetite.svg', [('Arithmetic ceiling', 12682, 'compute', '12,682 img/s'), ('Sustained (assumed)', 3200.0, 'compute', '3,200 img/s  (25%)'), ('Measured (NVIDIA)', 2470.0, 'neutral', '2,470 img/s  (19%)')], log_x=False, xlim=(0, 19000), size=(5.6, 1.75), xlabel='Images per second')
 steps('decoded_bytes', [('JPEG, 150 KB', 480.0, 'compute', '480 MB/s  (48% lost)'), ('Decoded FP32, 602 KB', 1926.7584, 'danger', '1.9 GB/s  (87% lost)')], lines=[(250, 'Supply: 250 MB/s', 'neutral', 1.07)], log_x=False, xlim=(0, 3000), size=(6.4, 1.3), fs=15, tick_fs=14, xlabel='Storage bandwidth needed at 3,200 img/s (MB/s)')
-supply_rows = [('Needed at 3,200 img/s', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', 5000.0, 'memory', '5–7 GB/s', 'in'), ('Needed at the ceiling', 1902.3, 'danger', '1.9 GB/s'), ('Needed, eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
+supply_rows = [('Needed: one A100, today', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', 5000.0, 'memory', '5–7 GB/s', 'in'), ('Needed: one A100, peak', 1902.3, 'danger', '1.9 GB/s'), ('Needed: eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
 for k in (1, 2, 3):
-    bars_lines(out / f'storage_supply_step{k}.svg', supply_rows, step=4 + k, lines=[(15414.0672, 'decoded:\n15.4 GB/s', 'danger', 1.06, k == 3)], xlim=(30, 100000.0), size=(5.8, 3.0), xlabel='Sequential read bandwidth (MB/s, log scale)', xticks=[(100, '100'), (1000, '1,000'), (10000, '10,000')])
+    bars_lines(out / f'storage_supply_step{k}.svg', supply_rows, step=4 + k, lines=[(15414.0672, 'eight A100s,\ndecoded: 15.4 GB/s', 'danger', 1.06, k == 3)], xlim=(30, 100000.0), size=(5.8, 3.0), xlabel='Sequential read bandwidth (MB/s, log scale)', xticks=[(100, '100'), (1000, '1,000'), (10000, '10,000')])
 
 def choke(step):
     per_worker = 375

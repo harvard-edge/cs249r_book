@@ -4,7 +4,7 @@
 Every number comes from calcs.py (imported as K), which reads MLSysIM:
 the token-serving Scenarios.* and the cited results in Literature (MLPerf
 Inference v5.0 Llama 2 70B; Splitwise; DistServe; PagedAttention; the API
-price series behind the chapter's figure 9). Labels print the formatted
+price series behind the chapter's figure 11). Labels print the formatted
 strings calcs.py records (deckvals.val), so a figure and its slide show the
 same digits. Values computed here are labeled "derived" on the figure or its
 slide. Illustrative geometry (the fragmentation strip, the paging example,
@@ -94,7 +94,7 @@ for k in (1, 2, 3, 4):
     ax.set_xlabel('Milliseconds, one chat request (Llama 2 70B, median, no batching)')
     sp.save(fig, out / f'ttft_step{k}.svg')
 PHASE_PRE = [('GPT-2 XL,\n512 tokens', 3.882709808, '3.9'), ('Llama 3 8B,\n1,000 tokens', 41.2692, '41.3')]
-PHASE_DEC = [('GPT-2 XL', 0.8955223881, 'memory', '0.9 ms'), ('Llama 3 8B,\nINT4', 1.2476, 'memory', '1.2 floor, 1.25'), ('GPT-2 XL,\neager', 8.64, 'neutral', '8.6 ms')]
+PHASE_DEC = [('GPT-2 XL', 0.8955223881, 'memory', '0.9 ms'), ('Llama 3 8B,\nINT4', 1.2476, 'memory', '1.25 ms'), ('GPT-2 XL,\neager', 8.64, 'neutral', '8.6 ms')]
 FS = 9
 for k in (1, 2, 3, 4):
     fig = plt.figure(figsize=cm(10.4, 5.0))
@@ -107,7 +107,7 @@ for k in (1, 2, 3, 4):
         ax.text(v + 1.5 if v < 30 else v - 1.5, y, f'{vtxt} ms', va='center', ha='left' if v < 30 else 'right', fontsize=FS, fontweight='bold', color=C['compute'] if v < 30 else 'white')
         ax.text(-2, y, lab, ha='right', va='center', fontsize=FS - 0.5, fontweight='bold')
     ax.set_xlim(0, 50)
-    ax.set_title('Prefill: FLOP ÷ (40% of peak)', fontsize=FS, loc='left', fontweight='bold', color=C['compute'])
+    ax.set_title('Prefill: FLOP ÷ FLOP/s', fontsize=FS, loc='left', fontweight='bold', color=C['compute'])
     ax.set_xlabel('ms (sets TTFT)', fontsize=FS - 0.5, labelpad=1)
     a2 = 1.0 if k >= 2 else 0.0
     for i, (lab, v, ck, txt) in enumerate(PHASE_DEC):
@@ -117,7 +117,7 @@ for k in (1, 2, 3, 4):
         bx.text(v + 0.3 if v < 5 else v - 0.3, y, txt, va='center', ha='left' if v < 5 else 'right', fontsize=FS - 0.5, fontweight='bold', color=C[ck] if v < 5 else 'white', alpha=a)
         bx.text(-0.4, y, lab, ha='right', va='center', fontsize=FS - 0.5, fontweight='bold', alpha=a)
     bx.set_xlim(0, 10)
-    bx.set_title('Decode: GB ÷ 3.35 TB/s', fontsize=FS, loc='right', fontweight='bold', color=C['memory'], alpha=a2)
+    bx.set_title('Decode: GB ÷ GB/s', fontsize=FS, loc='left', fontweight='bold', color=C['memory'], alpha=a2)
     bx.set_xlabel('ms (sets TPOT)', fontsize=FS - 0.5, alpha=a2, labelpad=1)
     if k < 2:
         bx.spines['bottom'].set_alpha(0.0)
@@ -196,7 +196,7 @@ for k in (1, 2, 3):
         x, y = (b / {'batch 1': 0.9894247164, '8': 1.646741015, '32': 3.900396896, '64': 6.905271403, '128': 12.91502042, '203': 19.95769504, '': 25.59183475}[lab] * 1000, {'batch 1': 0.9894247164, '8': 1.646741015, '32': 3.900396896, '64': 6.905271403, '128': 12.91502042, '203': 19.95769504, '': 25.59183475}[lab])
         derived = b > 32
         ax.plot([x], [y], 'o', ms=6, color=C['neutral'] if derived else C['memory'], mec='white', zorder=5)
-        ax.annotate(lab, (x, y), xytext=(-7, 3), textcoords='offset points', ha='right', fontsize=9, fontweight='bold', color=C['neutral'] if derived else C['memory'])
+        ax.annotate(lab, (x, y), xytext=(-4, 6) if b == 1 else (-7, 3), textcoords='offset points', ha='left' if b == 1 else 'right', fontsize=9, fontweight='bold', color=C['neutral'] if derived else C['memory'])
     if k >= 2:
         ax.axhline(20, color=C['danger'], lw=2, ls='--')
         ax.text(200, 21, f'TPOT target 20 ms: at most batch {203}', fontsize=9, color=C['danger'], fontweight='bold')
@@ -358,18 +358,15 @@ for k in (2, 3):
         ax.plot(ctx, kv, color=C[ck], lw=2.5)
         if b > 4:
             xe = 102000000000.0 / (b * 327680)
-            lx, ly = (xe * 0.96, 102)
+            lx, ly = (94e9 / (b * 327680) - 700, 116) if b == 32 else (22900, 116)
         else:
             lx = 32200
             ly = (b * lx * 327680 / 1000000000.0 + 2) if b == 1 else (b * lx * 327680 / 1000000000.0 - 17.0)
-        ax.text(lx, ly, f'batch {b}', ha='right', fontsize=8.5, color=C[ck], fontweight='bold')
+        full = {32: '\nfull at 4.8K', 16: '\nfull at 9.7K' if k >= 3 else ''}.get(b, '')
+        ax.text(lx, ly, f"{b} chat{'s' if b > 1 else ''}{full}", ha='left' if b == 16 else 'right', va='top' if b > 4 else 'baseline', fontsize=8.5, color=C[ck], fontweight='bold')
     ax.plot([x32], [B70], 'o', ms=7, color=C['network'], mec='white', mew=1.5, zorder=5)
-    ax.annotate('32 chats full near\n4,800 tokens', (x32, B70), xytext=(17500, 76), fontsize=8.5, color=C['network'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['network']))
     if k >= 3:
         ax.plot([x16], [B70], 'o', ms=7, color=C['compute'], mec='white', mew=1.5, zorder=6)
-        ax.annotate('16 chats: 9.7K\n(evict 16: 2× ctx)', (x16, B70), xytext=(11000, 29), fontsize=8.3, color=C['compute'], fontweight='bold',
-                    bbox=dict(facecolor='white', edgecolor='none', pad=1.2, alpha=0.88),
-                    arrowprops=dict(arrowstyle='->', color=C['compute'], lw=1.4))
     ax.set_xlim(0, 32768)
     ax.set_ylim(0, 120)
     ax.set_xticks([0, 8192, 16384, 24576, 32768])
@@ -440,7 +437,7 @@ for k in (1, 2, 3, 4):
             t = lb * 4 + j
             ax.add_patch(Rectangle((0.05 + j * CW, y), CW, CH, facecolor='white', edgecolor=C['neutral'], lw=1, alpha=a))
             if t < na:
-                ax.text(0.05 + j * CW + CW / 2, y + CH / 2, A_TOK[t], ha='center', va='center', fontsize=8, color=C['danger'] if t == new_tok else C['text'], fontweight='bold' if t == new_tok else 'normal')
+                ax.text(0.05 + j * CW + CW / 2, y + CH / 2, A_TOK[t], ha='center', va='center', fontsize=7 if len(A_TOK[t]) > 6 else 8, color=C['danger'] if t == new_tok else C['text'], fontweight='bold' if t == new_tok else 'normal')
     ax.text(2.6, 3.55, 'Block table', fontsize=10.5, fontweight='bold')
     for lb in range(3):
         y = 3.0 - lb * 0.5
@@ -469,7 +466,7 @@ for k in (1, 2, 3, 4):
                     ec = C['memory'] if owner[0] == 'A' else C['data']
             ax.add_patch(Rectangle((4.45 + j * CW, y), CW, 0.28, facecolor=fc, edgecolor=ec, lw=0.8))
             if word:
-                ax.text(4.45 + j * CW + CW / 2, y + 0.14, word, ha='center', va='center', fontsize=8)
+                ax.text(4.45 + j * CW + CW / 2, y + 0.14, word, ha='center', va='center', fontsize=7 if len(word) > 6 else 8)
     captions = {1: '7-token prompt: 2 blocks, 1 slot free', 2: "Step 1: 'fathers' fills the free slot", 3: 'Step 2: a new block, anywhere free', 4: 'Request B shares the same pool'}
     ax.text(0.05, 1.3, captions[k], fontsize=10.5, fontweight='bold')
     ax.text(0.05, 0.9, 'Request B: logical 0 → 5, 1 → 2', fontsize=10.5, color=C['data'], fontweight='bold', alpha=1.0 if k >= 4 else 0.0)
@@ -481,26 +478,26 @@ for k in (1, 2, 3, 4):
 COPIES = 26.2144
 ONE = 0.262144
 for k in (1, 2):
-    fig = plt.figure(figsize=cm(7.6, 3.4))
+    fig = plt.figure(figsize=cm(14.2, 3.4))
     ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     for j in range(5):
         ax.add_patch(Rectangle((0.15 + j * 0.62, 2.15), 0.55, 0.55, facecolor=C['network_l'], edgecolor=C['network'], lw=1.2))
     ax.text(0.15, 2.95, 'system prompt: 2,000 tokens, 262 MB, stored once', ha='left', fontsize=8.5, color=C['network'], fontweight='bold')
     for i in range(3):
-        x = 0.15 + i * 1.05
-        ax.add_patch(Rectangle((x, 0.55), 0.9, 0.55, facecolor=C['memory_l'], edgecolor=C['memory'], lw=1.2))
-        ax.text(x + 0.45, 0.825, f'chat {i + 1}' if i < 2 else 'chat N', ha='center', va='center', fontsize=8.5)
+        x = 0.15 + i * 1.1
+        ax.add_patch(Rectangle((x, 0.55), 1.0, 0.55, facecolor=C['memory_l'], edgecolor=C['memory'], lw=1.2))
+        ax.text(x + 0.5, 0.825, f'chat {i + 1}' if i < 2 else 'chat N', ha='center', va='center', fontsize=8)
         ax.add_patch(FancyArrowPatch((x + 0.45, 1.12), (1.65 + (x - 1.2) * 0.4, 2.12), arrowstyle='-|>', mutation_scale=9, color=C['network'], lw=1.2))
     ax.text(0.15, 0.12, 'each block table points at the shared blocks', ha='left', fontsize=8, color=C['neutral'])
     a = 1.0 if k >= 2 else 0.0
     bars = [('100 copies', COPIES, 'danger', '26.2 GB'), ('Shared', ONE, 'data', '0.26 GB')]
     for i, (lab, v, ck, txt) in enumerate(bars):
         y = 1.55 - i * 0.65
-        ax.add_patch(Rectangle((4.75, y), v / COPIES * 1.4, 0.45, color=C[ck], alpha=a))
-        ax.text(4.68, y + 0.22, lab, ha='right', va='center', fontsize=8.5, fontweight='bold', alpha=a)
-        ax.text(4.75 + v / COPIES * 1.4 + 0.07, y + 0.22, txt, va='center', fontsize=8.5, fontweight='bold', color=C[ck], alpha=a)
-    ax.text(7.45, 0.55, '100 conversations\n(derived)', ha='right', fontsize=8, color=C['neutral'], alpha=a)
-    ax.set_xlim(0, 7.6)
+        ax.add_patch(Rectangle((9.6, y), v / COPIES * 3.0, 0.45, color=C[ck], alpha=a))
+        ax.text(9.5, y + 0.22, lab, ha='right', va='center', fontsize=8.5, fontweight='bold', alpha=a)
+        ax.text(9.6 + v / COPIES * 3.0 + 0.12, y + 0.22, txt, va='center', fontsize=8.5, fontweight='bold', color=C[ck], alpha=a)
+    ax.text(9.6, 2.35, 'Cache for 100 conversations (derived)', ha='center', fontsize=8.5, color=C['neutral'], alpha=a)
+    ax.set_xlim(0, 14.2)
     ax.set_ylim(0, 3.4)
     hide_axis(ax)
     save_slot(fig, out / f'share_step{k}.svg')
@@ -555,7 +552,8 @@ for k in (1, 2):
     sp.save(fig, out / f'split_link_step{k}.svg')
 from datetime import date
 rows = ({'model': 'Legacy GPT-3.5', 'date': '2022-11-30', 'usd_per_mtok_input': 20.0, 'source_key': 'openai2023chatgptwhisper', 'check': 'matches Epoch AI lowest-price series (GPT-3.5, 2022-11-30, $20); the cited post prices gpt-3.5-turbo at one tenth of existing GPT-3.5 models'}, {'model': 'GPT-3.5 Turbo', 'date': '2023-03-01', 'usd_per_mtok_input': 2.0, 'source_key': 'openai2023chatgptwhisper', 'check': 'matches Epoch AI lowest-price series ($2); openai.com refuses automated fetches'}, {'model': 'GPT-4 (Original)', 'date': '2023-03-14', 'usd_per_mtok_input': 30.0, 'source_key': 'openai2023gpt4web', 'check': '8K-context prompt price; checked 2026-10-13 against OpenAI API pricing (developers.openai.com/api/docs/pricing): gpt-4-0613 $30.00 input'}, {'model': 'Claude 3 Opus', 'date': '2024-03-04', 'usd_per_mtok_input': 15.0, 'source_key': 'anthropic2024claude3family', 'check': 'fetched 2026-10-13: $15 input per million tokens, post dated 2024-03-04'}, {'model': 'Claude 3 Haiku', 'date': '2024-03-04', 'usd_per_mtok_input': 0.25, 'source_key': 'anthropic2024claude3family', 'check': 'fetched 2026-10-13: $0.25 input per million tokens, post dated 2024-03-04'}, {'model': 'GPT-4o', 'date': '2024-05-13', 'usd_per_mtok_input': 5.0, 'source_key': 'openaiCommunity2024gpt4oApi', 'check': 'fetched 2026-10-13: $5 per million input tokens, post dated 2024-05-13'}, {'model': 'GPT-4o-mini', 'date': '2024-07-18', 'usd_per_mtok_input': 0.15, 'source_key': 'openai2024gpt4oMini', 'check': 'checked 2026-10-13 against OpenAI API pricing (developers.openai.com/api/docs/pricing): gpt-4o-mini $0.15 input'}, {'model': 'Gemini 1.5 Flash', 'date': '2024-08-12', 'usd_per_mtok_input': 0.075, 'source_key': 'google2024gemini15flashPricing', 'check': 'fetched 2026-10-13: $0.075 input for prompts up to 128K, effective 2024-08-12'}, {'model': 'DeepSeek-V3', 'date': '2025-02-08', 'usd_per_mtok_input': 0.27, 'source_key': 'deepseek2024v3', 'check': 'fetched 2026-10-13: $0.27 per million input tokens (cache miss) from Feb 8 2025, post dated 2024-12-26'})
-OFFSET = {'Legacy GPT-3.5': (4, -11, 'left'), 'GPT-3.5 Turbo': (5, -10, 'left'), 'GPT-4 (Original)': (5, 2, 'left'), 'Claude 3 Opus': (5, 3, 'left'), 'Claude 3 Haiku': (-5, -2, 'right'), 'GPT-4o': (5, 2, 'left'), 'GPT-4o-mini': (5, -3, 'left'), 'Gemini 1.5 Flash': (-5, 3, 'right'), 'DeepSeek-V3': (-5, 5, 'right')}
+FLOOR = 4 / (10 * 3600 * 1256 / 1e6)  # $4/hour over 45.2M tokens/hour (13.11.3)
+OFFSET = {'Legacy GPT-3.5': (4, -11, 'left'), 'GPT-3.5 Turbo': (5, -10, 'left'), 'GPT-4 (Original)': (5, 2, 'left'), 'Claude 3 Opus': (5, 3, 'left'), 'Claude 3 Haiku': (-5, -2, 'right'), 'GPT-4o': (5, 2, 'left'), 'GPT-4o-mini': (5, -3, 'left'), 'Gemini 1.5 Flash': (0, -11, 'center'), 'DeepSeek-V3': (-5, 5, 'right')}
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=cm(8.7, 5.1))
     fig.subplots_adjust(left=0.15, right=0.98, top=0.97, bottom=0.12)
@@ -567,8 +565,8 @@ for k in (1, 2):
         dx, dy, ha = OFFSET[r['model']]
         ax.annotate(r['model'], (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, fontsize=7.5, color=C['text'])
     if k >= 2:
-        ax.axhline(0.06634819533, color=C['data'], lw=2.2)
-        ax.text(2022.75, 0.06634819533 * 0.86, '\\$0.066: Llama 3 8B\ncase-study bound (derived)', ha='left', va='top', fontsize=8, color=C['data'], fontweight='bold')
+        ax.axhline(FLOOR, color=C['data'], lw=2.2)
+        ax.text(2022.75, FLOOR * 0.86, '\\$0.088: Llama 3 8B\ncase-study bound (derived)', ha='left', va='top', fontsize=8, color=C['data'], fontweight='bold')
     ax.set_yscale('log')
     ax.set_ylim(0.02, 80)
     ax.set_xlim(2022.7, 2025.4)
@@ -579,5 +577,8 @@ for k in (1, 2):
     ax.tick_params(labelsize=8, pad=1)
     ax.set_ylabel('\\$ per M input tokens', fontsize=8.5, labelpad=1)
     save_slot(fig, out / f'api_price_step{k}.svg')
-sp.hbars(out / 'joules_token.svg', [('Batch 1, 1 kW', 0.9894247164, 'danger', '0.99 J per token'), ('Batch 1, 600 W', 0.5936548299, 'neutral', '0.59 J per token'), ('Batch 32, 1 kW', 0.121887403, 'data', '0.12 J per token')], '', log=False, value_fmt='{:.2f}', size=sp.SHORT, xlabel="GPT-2 XL decode, joules per token (derived; gray: the chapter's low-use power)")
+# Node power: measured H100 decode power plus 300 W host (Napkin Math 13.5); token rates from 13.10.2.
+J1 = (485 + 300) / (1000 / 0.9894247164)
+J32 = (517 + 300) / (32 * 1000 / 3.900396896)
+sp.hbars(out / 'joules_token.svg', [('Batch 1', J1, 'danger', f'{J1:.2f} J per token'), ('Batch 32', J32, 'data', f'{J32:.2f} J per token')], '', log=False, value_fmt='{:.2f}', size=sp.SHORT, xlabel='GPT-2 XL decode, joules per token (derived)')
 print('figures written')

@@ -69,7 +69,7 @@ def cruise_timeline():
             ax.plot([x], [5.0], 'o', color=P['slate'], ms=8)
             ax.text(x, 5.75, d, ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=P['slate'])
             ax.text(x, 4.3, t, ha='center', va='top', fontsize=11, color=P['text'], linespacing=1.05)
-        ax.text(0.2, 0.9, '2024', fontsize=12.5, fontweight='bold', color=P['amber_d'], va='center', alpha=a(s2))
+        ax.text(0.2, 0.9, '2024 penalties', fontsize=12.5, fontweight='bold', color=P['amber_d'], va='center', alpha=a(s2))
         pens = [('CPUC  $112,500', 7.0), (f'NHTSA  ${1500000.0:,.0f}', 14.6), ('DOJ fine  $500,000', 22.2)]
         for t, x in pens:
             box(ax, x, 0.05, 7.3, 1.7, t, P['amber_l'], P['amber'], fs=11.5, shown=s2)
@@ -161,7 +161,7 @@ def queue():
 
 def ladder():
     road = ['Testing with a\nsafety driver', 'Driverless\ntesting', 'Deployment to\nthe public']
-    floor = ['Commissioning\nwith a spotter', 'Unattended in a\nzone people avoid', 'Open floor\namong workers']
+    floor = ['Commissioning\nwith a spotter', 'Unattended, in a\nclosed zone', 'Open floor\namong workers']
     for step in (1, 2):
         fig, ax = canvas(6.0, 2.7, (0, 60), (0, 28))
         s2 = step >= 2
@@ -234,8 +234,8 @@ def fines():
 
 def detect_data():
     fig = plt.figure(figsize=(6.0, 2.8))
-    ax1 = fig.add_axes([0.2, 0.2, 0.3, 0.68])
-    ax2 = fig.add_axes([0.69, 0.2, 0.3, 0.68])
+    ax1 = fig.add_axes([0.2, 0.2, 0.26, 0.68])
+    ax2 = fig.add_axes([0.72, 0.2, 0.27, 0.68])
     li = {'YOLOX': (12.64, 42.47), 'RetinaNet': (14.36, 44.33), 'Faster RCNN': (5.24, 26.06), 'Cascade RCNN': (5.12, 26.57), 'ALFNet': (36.62, 53.47), 'CSP': (37.74, 50.42), 'MGAN': (33.58, 46.53), 'PRNet': (44.69, 61.25)}
     names = list(li)
     for i, k in enumerate(names):
@@ -268,7 +268,7 @@ def detect_data():
     ax2.set_xlabel('AP75 (%)', fontsize=11)
     ax2.tick_params(axis='x', labelsize=10.5)
     ax2.text(46.2, 8.15, 'darker', color=P['red'], fontsize=11, fontweight='bold')
-    ax2.text(62, 8.15, 'lighter skin', color=P['slate'], fontsize=11, fontweight='bold')
+    ax2.text(75, 8.15, 'lighter skin', ha='right', color=P['slate'], fontsize=11, fontweight='bold')
     ax2.set_ylim(-0.6, 8.9)
     ax2.set_title('Wilson et al. 2019, Table 4', fontsize=11.5, loc='left', x=-0.62, pad=14)
     save(fig, 'detect_data')
@@ -319,7 +319,7 @@ def shortfall():
                 ax.plot([x_person], [row[4]], 'o', color=col, ms=10, alpha=a(sh), zorder=5)
                 g = rows.index(row)
                 ax.annotate(f"seen in {_VALS[f'g{g}_pct']}%: {_VALS[f'g{g}_vi']} m/s, {_VALS[f'g{g}_e']} J", xy=(x_person, row[4]), xytext=(0.52, 0.44 if k == 1 else 0.68), ha='right', va='center', fontsize=14, color=col, fontweight='bold', alpha=a(sh), arrowprops=dict(arrowstyle='-', color=col, lw=1.0, alpha=a(sh)))
-        ax.text(0.03, 0.06, 'seen in 95%:\nstops short', fontsize=14, color=P['slate'], fontweight='bold')
+        ax.text(0.03, 0.06, 'seen in 95%:\nstops in time', fontsize=14, color=P['slate'], fontweight='bold')
         ax.axvline(x_person, color=P['text'], lw=1.4, ls='--')
         ax.text(x_person - 0.02, 1.45, 'person', ha='right', fontsize=14)
         ax.set_xlim(0, x_person * 1.04)
@@ -339,10 +339,10 @@ def li_conv():
         dr, vi, ei = ({'YOLOX': 108.3333333, 'RetinaNet': 108.3333333, 'Faster RCNN': 65.0, 'Cascade RCNN': 65.0, 'ALFNet': 108.3333333, 'CSP': 65.0, 'MGAN': 65.0, 'PRNet': 130.0}[k], {'YOLOX': 0.6582805886, 'RetinaNet': 0.6582805886, 'Faster RCNN': 0.5099019514, 'Cascade RCNN': 0.5099019514, 'ALFNet': 0.6582805886, 'CSP': 0.5099019514, 'MGAN': 0.5099019514, 'PRNet': 0.7211102551}[k], {'YOLOX': 79.73333333, 'RetinaNet': 79.73333333, 'Faster RCNN': 47.84, 'Cascade RCNN': 47.84, 'ALFNet': 79.73333333, 'CSP': 47.84, 'MGAN': 47.84, 'PRNet': 95.68}[k])
         is_worked = (k == 'YOLOX')
         ax.barh(y, dr, color=P['red_d'] if is_worked else P['red'], alpha=1.0 if is_worked else 0.78, height=0.64)
-        ax.text(dr + 3, y, f'+{row.extra_frames} fr: {vi:.2f} m/s, {ei:.0f} J', va='center', fontsize=11.5, fontweight='bold' if is_worked else 'normal', color=P['red_d'])
+        ax.text(dr + 3, y, f'+{row.extra_frames} frames: {vi:.2f} m/s, {ei:.0f} J', va='center', fontsize=11.5, fontweight='bold' if is_worked else 'normal', color=P['red_d'])
     ax.set_yticks(range(len(names)))
     ax.set_yticklabels(names[::-1], fontsize=11.5)
-    ax.set_xlim(0, 290)
+    ax.set_xlim(0, 330)
     ax.tick_params(axis='x', labelsize=11.5)
     ax.set_xlabel('Modeled clearance lost (mm) at 1.3 m/s', fontsize=12)
     save(fig, 'li_conv')
@@ -400,7 +400,7 @@ def retention():
             for s0 in starts:
                 ax.barh(0, window_s / 3600 * 6, left=s0 / 3600, color=P['green'], height=0.56)
         if step >= 3:
-            ax.text(day_h / 2, -0.62, '1.0% kept (96x cut); auto-purged on expiry', ha='center', va='center', fontsize=13.5, color='#047857', fontweight='bold', bbox=dict(boxstyle='round,pad=0.25', fc='#DCFCE7', ec=P['green'], lw=1.3))
+            ax.text(day_h / 2, -0.62, '1% of the footage is kept', ha='center', va='center', fontsize=13.5, color='#047857', fontweight='bold', bbox=dict(boxstyle='round,pad=0.25', fc='#DCFCE7', ec=P['green'], lw=1.3))
         ax.text(-0.4, 1, 'Continuous', ha='right', va='center', fontsize=15, fontweight='bold')
         ax.text(-0.4, 0, 'Triggered', ha='right', va='center', fontsize=15, fontweight='bold')
         ax.set_xlim(0, day_h)

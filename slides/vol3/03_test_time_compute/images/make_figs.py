@@ -87,8 +87,8 @@ def hook():
     rows = [('Explain in 1,024 tokens', 21580.41791, 'compute', '21.58 s'), ('Run the targeted test', 40, 'data', '40 ms')]
     sp.hbars_steps(str(out / 'hook'), rows, 'ms', log=True, size=(5.8, 1.7), xlabel='Time (ms, log scale)')
     rows_col = [
-        ('Explain 1,024 tok', 21580.41791, 'compute', '21.58 s'),
-        ('NM 3.1 test budget', 40, 'neutral', '40 ms'),
+        ('Explanation', 21580.41791, 'compute', '21.58 s'),
+        ('Planned test', 40, 'neutral', '40 ms'),
         ('Measured probe', 32.8, 'data', '32.8 ms'),
     ]
     with plain_log_ticks(every=2):
@@ -129,10 +129,10 @@ def axes():
             ax.text(x0 + 24.75, 27.3, 'sandbox', ha='center', fontsize=14, color=V3['tool'][2])
             box(ax, x0 + 19, 16.5, 11.5, 6.5, 'Check', 'tool', fs=15)
             arrow(ax, x0 + 16, 24, x0 + 19, 21)
-            box(ax, x0 + 14, 1, 17.5, 7, 'Observation', 'tool', fs=14, bold=True)
+            box(ax, x0 + 15, 1, 16.5, 7, 'Observation', 'tool', fs=13, bold=True)
             arrow(ax, x0 + 22.75, 16.5, x0 + 22.75, 8.2)
-            box(ax, x0, 1, 11, 7, 'Revised', 'think', fs=15)
-            arrow(ax, x0 + 14, 4.5, x0 + 11, 4.5)
+            box(ax, x0, 1, 12, 7, 'Revised', 'think', fs=13)
+            arrow(ax, x0 + 15, 4.5, x0 + 12, 4.5)
             arrow(ax, x0 + 5.5, 22, x0 + 5.5, 8.2, ls='--')
         sp.save(fig, out / f'axes_step{k}.svg')
 
@@ -306,7 +306,7 @@ def topo():
             kinds = {'a': 'gen', 'b': 'gen', 'c': 'open', 'd': 'gen', 'e': 'open', 'f': 'open', 'g': 'keep'}
             for n_, (x, y) in pts.items():
                 node(ax, x, y, kinds[n_])
-            ax.text(x0 + 22.5, 13.8, 'new leaf\nscored', ha='center', va='top', fontsize=14, color=V3['mem'][2], fontweight='bold')
+            ax.text(x0 + 25, 13.8, 'new leaf\nscored', ha='center', va='top', fontsize=13, color=V3['mem'][2], fontweight='bold')
             ax.text(x0 + 16, 0.2, 'bold path: visits updated', ha='center', fontsize=15, color=V3['think'][2])
         sp.save(fig, out / f'topo_step{k}.svg')
 
@@ -316,16 +316,16 @@ def prune():
 
 def plan():
     for k in (1, 2, 3):
-        fig, ax = canvas(9.0, 3.5)
+        fig, ax = canvas(9.0, 3.5, xmax=102)
         inputs = [('Source excerpt', 31), ('Failure log', 23), ('Waiter-return test', 13), ('API declaration', 2.5)]
         for name, y in inputs:
             role = 'tool' if 'test' in name else 'neutral'
             a = 0.0 if 'test' in name and k == 1 else 1.0
-            box(ax, 0.5, y, 23, 6.5, name, role, fs=14, alpha=a)
+            box(ax, 0.5, y, 23, 6.5, name, role, fs=13, alpha=a)
         dx = {1: 'Diagnosis:\ntimeout too short', 2: 'Diagnosis:\ntimeout too short', 3: "Diagnosis':\nmissed notify"}[k]
         drole = {1: 'think', 2: 'bad', 3: 'think'}[k]
         prole = 'think' if k != 2 else 'bad'
-        box(ax, 27.5, 23.5, 23.5, 10, dx, drole, fs=15)
+        box(ax, 27.5, 23.5, 23.5, 10, dx, drole, fs=13)
         box(ax, 54, 23.5, 21, 10, "Patch':\nnotify on return" if k == 3 else 'Patch:\nraise timeout', prole, fs=14, dashed=k == 2)
         box(ax, 78, 23.5, 21.5, 10, "Check':\nordering test" if k == 3 else 'Check\nselection', prole, fs=15, dashed=k == 2)
         box(ax, 27.5, 2.5, 23.5, 6.5, 'API notes', 'mem', fs=15)
@@ -339,7 +339,7 @@ def plan():
             arrow(ax, 23.5, 16, 29, 23.5, color=V3['bad'][1] if k == 2 else '#64748b', ls='--' if k == 2 else '-')
         if k == 2:
             ax.text(27.5, 14.5, 'contradicts', fontsize=15, color=V3['bad'][2], fontweight='bold')
-            ax.text(77, 17, 'Desc(diagnosis): needs review', fontsize=15, color=V3['bad'][2], fontweight='bold', ha='center')
+            ax.text(77, 17, 'needs review: 3 artifacts', fontsize=15, color=V3['bad'][2], fontweight='bold', ha='center')
             ax.text(54, 5.75, 'support kept', fontsize=15, color=V3['mem'][2], fontweight='bold', va='center')
         if k == 3:
             ax.add_patch(FancyBboxPatch((26.5, 22), 74, 13, boxstyle='round,pad=0,rounding_size=1.5', fc='none', ec=V3['think'][1], lw=1.5, ls='--'))
@@ -371,7 +371,7 @@ def diamond(ax, x, y, w, h, text, role='neutral', alpha=1.0):
     ax.text(x + w / 2, y + h / 2, text, ha='center', va='center', fontsize=15, color=txt, alpha=alpha, zorder=3)
 
 def stop():
-    steps = [('1. Ceiling\nreached?', 'Stop admitting;\nkeep a pass,\nelse escalate', 'bad'), ('2. Criteria\nmet?', 'Stop search:\nto the acceptance\ndecision', 'mem'), ('3. Gain per\ndollar too low?', 'Stop early;\nreport incomplete\nor escalate', 'tool')]
+    steps = [('1. Ceiling\nreached?', 'Stop admitting;\nkeep a pass,\nelse escalate', 'bad'), ('2. Criteria\nmet?', 'Stop search:\nto the acceptance\ndecision', 'mem'), ('3. Gain per\ndollar low?', 'Stop early;\nreport incomplete\nor escalate', 'tool')]
     for k in (1, 2, 3):
         fig, ax = canvas(9.0, 3.4)
         box(ax, 0.3, 19, 14.5, 12, 'Before\nadmitting\nwork', 'neutral', fs=15)
@@ -403,8 +403,8 @@ def policy():
             ax.annotate(f"{lab}\n{d['pass_'] * 100:.0f}% pass, {t:.1f} s", (d['per_acc'], d['pass_'] * 100), xytext=(12, -4) if key != 'B' else (-12, -4), textcoords='offset points', ha='left' if key != 'B' else 'right', va='center', fontsize=11, fontweight='bold', color=col)
         ax.set_xlim(0.03, 0.2)
         ax.set_ylim(20, 110)
-        ax.set_xlabel('Model bill per accepted repair ($)')
-        ax.set_ylabel('Repairs accepted (%)')
+        ax.set_xlabel('Model bill per passing repair ($)')
+        ax.set_ylabel('Tasks that pass (%)')
         ax.grid(color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
         sp.save(fig, out / f'policy_step{k}.svg')

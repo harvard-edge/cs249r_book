@@ -14,7 +14,7 @@ value is sourced:
     (L7, Frameworks Sec. 7.1); 7B model 14 GB in FP16 against a phone's 8 GB
     (L10, Model Compression Sec. 10.1); 16 bytes per parameter, PaLM about
     8.6 TB, about 100 H100s (L8, derived there); batch 1 $3.92 against
-    batch 8 $0.52 per million requests, 7.5x (L13, Example 13.1); Zillow
+    batch 8 $0.52 per million requests, 7.5x (L13, Example 13.3); Zillow
     $304 million write-down (L14, Zillow Q3 2021 letter); 17.7 against 46.5
     percent (L15, Obermeyer et al. 2019); Tay suspended after 16 hours (L4,
     War Story 4.1); GPT-2 saw each WebText token about 17 times (L9).
@@ -33,19 +33,18 @@ value is sourced:
     4 heuristics).
   - Amdahl: 90 percent host preprocessing, 10x faster inference, 1.1x
     (chapter Sec. 16.7).
-  - Tails: illustrative TTFT mean 50 ms, p99 2,000 ms (chapter Sec. 16.4,
-    scenario assumptions). Measured: Dean and Barroso, "The Tail at Scale,"
+  - Tails, measured: Dean and Barroso, "The Tail at Scale,"
     CACM 56(2), 2013, Table 1, read from the paper: one random leaf 1 ms
     (50th percentile), 10 ms (99th); all leaf requests 40 ms (50th),
     140 ms (99th).
-  - MTBF: MTTF 5.7 years (about 50,000 hours) / 1,024 GPUs = 48.8 hours
-    (chapter Sec. 16.5). 16,384 GPUs: 3.05 hours (same model, derived).
+  - MTBF: MTTF 5.7 years (about 50,000 hours, assumed) / 1,024 GPUs = 48.8
+    hours (derived here). 16,384 GPUs: 3.05 hours (same model, derived).
     Llama 3 405B: up to 16K H100 GPUs, 419 unexpected interruptions in a
     54-day snapshot (Llama Team, "The Llama 3 Herd of Models," 2024,
     arXiv 2407.21783, Sec. 3.3.4, read); 54 x 24 / 419 = 3.1 hours (derived).
   - Composed request: retrieval 50 ms, tools 110 and 70 ms in parallel,
-    generation 180 ms, verifier 30 ms; critical path 370 ms (chapter
-    self-check 16.5, question 1).
+    generation 180 ms, verifier 30 ms; critical path 370 ms
+    (illustrative stage times).
   - Voice request: KWS 200 KB INT8 in 1 MB flash, 20 MFLOP, milliwatts;
     front end 600 MFLOP, 3.5 MB INT8, 5 W; DLRM 100 GB of embeddings
     against 80 GB; GPT-2 3 GB per token, 0.9 ms floor, 295x the compute
@@ -218,12 +217,12 @@ for k in (1, 2, 3):
     ax.axvline(P8 / BW, color=C['danger'], lw=1, ls=':', alpha=on3)
     ax.text(P8 / BW * 1.08, 1.4, 'INT8 ridge 591', color=C['danger'], fontsize=10, alpha=on3)
     ax.text(28000, P8 * 1.1, 'INT8 peak 1,979', color=C['danger'], fontsize=10, ha='right', va='bottom', fontweight='bold', alpha=on3)
-    ax.text(28000, P16 / 1.1, 'FP16 peak 989', color=C['compute'], fontsize=10, ha='right', va='top', fontweight='bold')
+    ax.text(28000, P16 / 1.45, 'FP16 peak 989', color=C['compute'], fontsize=10, ha='right', va='top', fontweight='bold')
     ax.plot([1.0], [BW], 'o', ms=11, color=C['memory'], mec='white', mew=1.5, zorder=5)
-    ax.annotate('GPT-2 XL decode,\nbatch 1: 1', (1.0, BW), xytext=(-16, 52), textcoords='offset points', ha='left', va='bottom', fontsize=11, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.2), fontweight='bold', color=C['memory'])
+    ax.annotate('GPT-2 XL decode,\n1 FLOP/byte', (1.0, BW), xytext=(-16, 52), textcoords='offset points', ha='left', va='bottom', fontsize=11, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.2), fontweight='bold', color=C['memory'])
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot([PREFILL_I], [P16], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5, alpha=a2)
-    ax.annotate('Same model,\nbatched prefill: 1,047', (PREFILL_I, P16), xytext=(6, -36), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
+    ax.annotate('Same model,\nbatched prefill: 1,047', (PREFILL_I, P16), xytext=(6, -44), textcoords='offset points', ha='left', va='top', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
     ax.plot([RESNET_INT8_I], [BW * RESNET_INT8_I], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=6, alpha=on3)
     ax.annotate('ResNet-50 conv, INT8\nweights: 569, below 591', (RESNET_INT8_I, BW * RESNET_INT8_I), xytext=(-30, 14), textcoords='offset points', ha='right', va='bottom', fontsize=11, fontweight='bold', color=C['danger'], alpha=on3)
     ax.set_xscale('log')
@@ -263,8 +262,8 @@ def cycle(stem, steps=1, kinds_from=None, lit=None, trace=None):
                 g.text(x + 410, ly, kind, 22, C['neutral'], 'normal', 'end', first=kinds_from, italic=True, opacity=op)
     for x1, y1, x2, y2 in ((428, 40, 470, 40), (684, 144, 684, 186), (472, 380, 430, 380), (216, 186, 216, 144)):
         g.line(x1, y1, x2, y2, ARROW, sw=8)
-    ellipse(g, 450, 165, 92, 42, 'white', C['neutral'], dash='4 3')
-    g.text(450, 165, 'Conservation\nof complexity', 21, C['text'], 'bold')
+    ellipse(g, 450, 152, 92, 35, 'white', C['neutral'], dash='4 3')
+    g.text(450, 152, 'Conservation\nof complexity', 21, C['text'], 'bold')
     g.write(stem, steps)
 cycle('cycle', steps=2, kinds_from=2)
 for p in range(4):
@@ -292,8 +291,7 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Share of the original request time (%)', fontsize=10)
     sp.save(fig, out / f'amdahl_step{k}.svg')
-sp.hbars(str(out / 'tail_illus.svg'), [('Mean TTFT', 50.0, 'neutral', '50 ms'), ('p99 TTFT', 2000.0, 'danger', '2,000 ms (40×)')], 'ms', log=False, xlabel='Time to first token (ms)', size=(3.4, 1.6))
-sp.hbars(str(out / 'tail_measured.svg'), [('One leaf, median', 1.0, 'memory', '1 ms'), ('One leaf, p99', 10.0, 'memory', '10 ms'), ('All leaves, median', 40.0, 'danger', '40 ms'), ('All leaves, p99', 140.0, 'danger', '140 ms (14×)')], 'ms', log=False, xlabel='Latency (ms)', size=(3.4, 2.1))
+sp.hbars(str(out / 'tail_measured.svg'), [('One server, median', 1.0, 'memory', '1 ms'), ('One server, p99', 10.0, 'memory', '10 ms'), ('Whole request, median', 40.0, 'danger', '40 ms'), ('Whole request, p99', 140.0, 'danger', '140 ms (14×)')], 'ms', log=False, xlabel='Latency (ms)', size=(4.6, 2.3))
 bars(out / 'mtbf.svg', [('One GPU (MTTF)', 50000.0, 'neutral', '50,000 h (5.7 years)'), ('A three-week run', 504.0, 'memory', '504 h'), ('1,024 GPUs (MTBF)', 48.8, 'danger', f'48.8 h ({2.034505208:.0f} days)')], size=(2.4, 1.05), log=True, xlim=(10, 3000000.0), ticks=[(10, '10'), (1000, '1,000'), (100000, '100,000')], xlabel='Hours (log scale)', fs=10)
 bars(out / 'llama_mtbf.svg', [('Model, 16,384 GPUs', 3.05, 'neutral', '3.05 h'), ('Llama 3, measured', 3.1, 'danger', '3.1 h')], size=(1.5, 0.62), xlim=(0, 4.5), ticks=[(0, '0'), (1, '1'), (2, '2'), (3, '3'), (4, '4')], xlabel='Hours between interruptions', fs=10)
 bars(out / 'power_tiers.svg', [('Cloud', 3.0 * 1000000.0, 'neutral', '3 MW'), ('Edge', 140.0, 'neutral', '140 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 1.0 * 0.001, 'neutral', '1 mW')], size=(1.85, 1.45), log=True, xlim=(0.0001, 1000000000.0), ticks=[(0.001, '1 mW'), (1, '1 W'), (1000000.0, '1 MW')], xlabel='Power (log scale)', fs=10)
@@ -338,7 +336,7 @@ for r in range(4):
         for c in range(4):
             g.line(50 + c * 108, 68 + r * 100, 50 + c * 108, 110 + r * 100, C['network'], sw=2.5, arrow=False, first=2)
 g.text(214, 440, 'A fleet: nodes on a network', 27, C['network'], 'bold', first=2)
-rows = [('Bandwidth', 'HBM in the node', '+ network bisection'), ('A failure', 'an exception', 'routine: fault tolerance'), ('Progress', 'a step', 'coordination')]
+rows = [('Bandwidth', 'HBM sets the limit', 'the network also sets a limit'), ('A failure', 'a rare event', 'a routine event to plan for'), ('Progress', 'one machine, step by step', 'all nodes stay in step')]
 for i, (head_, one, many) in enumerate(rows):
     y = 40 + i * 150
     g.text(475, y, head_, 29, CRIMSON, 'bold', 'start')

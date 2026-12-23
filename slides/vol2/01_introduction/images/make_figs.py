@@ -2,10 +2,10 @@
 """Data plots and diagrams for Volume II, Lecture 1 (Introduction).
 
 Every value is from the rendered chapter (Volume II, Introduction) unless noted:
-  - Hook and Napkin Math 1.1 (Sec. 1.5.5): 175B parameters, FP16 ring
-    AllReduce about 700 GB per endpoint per step; 1.2 s of local compute
-    (a chosen scenario input); 200 Gb/s InfiniBand (25 GB/s): about 28 s,
-    compute-time fraction 4.1 percent; 100 Gb/s Ethernet: 56 s, 2.1 percent.
+  - Hook, scale-out bars, and synthesis (Sec. 1.5.5, Example 1.1): the 175B
+    reference job on 1,024 and 8,192 H100s, read from the MLSysIM scenarios
+    the chapter uses. Modeled step 8.93 s and 1.79 s; compute 7.25 and
+    0.906 s; exposed exchanges 1.09 and 0.28 s; pipeline bubble 0.60 s at both.
   - Growth decomposition (Sec. 1.1, figure 1b): fitted here from MLSysIM's
     copy of Epoch AI's notable-model records (132 standalone runs, 2012
     through September 2026, that report count and duration): compute 4.0x
@@ -23,10 +23,9 @@ Every value is from the rendered chapter (Volume II, Introduction) unless noted:
     direction per accelerator, about 9x.
   - Ring traffic (Sec. 1.2.3 figure): FP32 gradient 700 GB; ring traffic
     about 2 times (FP32), about 1 times the FP32 size in FP16.
-  - Communication intensity (Sec. 1.2.4): worker at 8.6e15 FLOPs and 700 GB,
-    8.1e-5 B/FLOP; A100 with one 200 Gb/s link: 25e9 / 312e12 = 8.0e-5;
-    workloads Alpha (10 MB, 1e14 FLOPs) and Beta (1 GB, 1e13 FLOPs) from the
-    Sec. 1.2 self-check.
+  - Communication intensity (Sec. 1.2.4): the same job per GPU, 10.3 GB and
+    3.2e15 FLOPs on 1,024 GPUs (3.2e-6 B/FLOP), 10.9 GB and 4.0e14 FLOPs on
+    8,192 (2.7e-5 B/FLOP); H100 with one 400 Gb/s port: 50e9 / 989e12 = 5.1e-5.
   - Llama 3 405B, Dubey et al. 2024, Table 4: 8,192 GPUs at 430 TFLOP/s per
     GPU (43 percent BF16 MFU) and 16,384 GPUs at 400 (41 percent), 16M tokens
     per batch in both.
@@ -56,28 +55,55 @@ C3, C3L, C3T = ('#7c3aed', '#f3e8ff', '#6d28d9')
 RED, REDL = ('#dc2626', '#fee2e2')
 GRAY = '#64748b'
 
-def hook(path, k, size=(3.4, 1.3), fs=11, stack=False):
-    """stack=True puts the compute label on its own line above the step label."""
-    fig, ax = plt.subplots(figsize=size)
-    comp, comm, step = (1.2, 28.0, 29.2)
-    ax.barh(0, comp, color=C1, height=0.55)
-    ax.text(0, 1.0 if stack else 0.5, 'compute 1.2 s', ha='left', fontsize=fs, fontweight='bold', color=C1T)
-    if k >= 2:
-        ax.barh(0, comm, left=comp, color=C2, height=0.55)
-        ax.text(comp + comm / 2, 0, 'AllReduce 28 s', va='center', ha='center', fontsize=fs, fontweight='bold', color='white')
-        ax.text(step, 0.5, 'step 29.2 s', ha='right', fontsize=fs, fontweight='bold', color=C2T)
-    else:
-        ax.text(step, 0.5, 'step = ?', ha='right', fontsize=fs, fontweight='bold', color=C2T)
-    ax.set_xlim(0, 30)
-    ax.set_ylim(-0.45, 1.45 if stack else 0.95)
+from mlsysim import Scenarios
+
+def _step(scn):
+    """(compute, exposed exchanges, pipeline bubble, step) in modeled seconds."""
+    r = scn.result
+    comp, bub, step = (q.to('s').magnitude for q in (r.node_profile.latency, r.pipeline_bubble_latency, r.step_latency_total))
+    return comp, step - comp - bub, bub, step
+S1K, S8K = _step(Scenarios.DenseLLMPretrainingStep), _step(Scenarios.DenseLLMPretrainingStep8K)
+assert [round(v, 2) for v in S1K] == [7.25, 1.09, 0.60, 8.93], 'slide text quotes Example 1.1'
+assert [round(v, 2) for v in S8K] == [0.91, 0.28, 0.60, 1.79], 'slide text quotes Example 1.1'
+
+def hook(path, k):
+    fig, ax = plt.subplots(figsize=(3.6, 1.55))
+    for y, lab, (comp, exch, bub, step) in [(1, '1,024 GPUs', S1K), (0, '8,192 GPUs', S8K)]:
+        ax.text(-0.15, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
+        if y == 0 and k == 1:
+            ax.text(0.15, y, '?', va='center', fontsize=17, fontweight='bold', color=C2T)
+            continue
+        ax.barh(y, comp, color=C1, height=0.5)
+        ax.barh(y, step - comp, left=comp, color=C2, height=0.5)
+        ax.text(step + 0.15, y, f'{step:.1f} s', va='center', fontsize=12, fontweight='bold', color=C['text'])
+    ax.text(S1K[0] / 2, 1, 'compute', ha='center', va='center', fontsize=12, fontweight='bold', color='white')
+    ax.text(S1K[3], 1.36, 'exchange and idle', ha='right', va='bottom', fontsize=11, fontweight='bold', color=C2T)
+    ax.set_xlim(0, 10.6)
+    ax.set_ylim(-0.45, 1.75)
     ax.set_yticks([])
+    ax.set_xticks([0, 2, 4, 6, 8])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('seconds per step (no overlap)', fontsize=fs - 1)
-    ax.tick_params(labelsize=fs - 1)
+    ax.set_xlabel('seconds per step (modeled)', fontsize=11)
+    ax.tick_params(labelsize=11)
     sp.save(fig, path)
 hook(out / 'hook_step1.svg', 1)
 hook(out / 'hook_step2.svg', 2)
-hook(out / 'hook_synth.svg', 2, size=(3.1, 1.8), fs=15, stack=True)
+
+def hook_synth(path):
+    """The 8,192-GPU step alone, for the closing retrieval slide."""
+    comp, exch, bub, step = S8K
+    fig, ax = plt.subplots(figsize=(3.1, 1.45))
+    ax.barh(0, comp, color=C1, height=0.6)
+    ax.barh(0, exch, left=comp, color=C2, height=0.6)
+    ax.barh(0, bub, left=comp + exch, color=C3, height=0.6)
+    ax.text(comp / 2, 0.42, 'compute', ha='center', va='bottom', fontsize=15, fontweight='bold', color=C1T)
+    ax.text(comp + exch / 2, -0.42, 'exchange', ha='center', va='top', fontsize=15, fontweight='bold', color=C2T)
+    ax.text(comp + exch + bub / 2, 0.42, 'idle', ha='center', va='bottom', fontsize=15, fontweight='bold', color=C3T)
+    ax.set_xlim(0, step)
+    ax.set_ylim(-0.95, 0.95)
+    ax.axis('off')
+    sp.save(fig, path)
+hook_synth(out / 'hook_synth.svg')
 # Same fit as the chapter's TrainingComputeGrowth cell: standalone runs
 # (standalone_hw_valid == 1) carrying compute, count, and hours, 2012 through
 # the end of the Epoch snapshot; log-linear OLS slope per factor.
@@ -284,27 +310,35 @@ ax.set_xlabel('GB sent per worker per step', fontsize=10)
 ax.tick_params(labelsize=10)
 sp.save(fig, out / 'ring_bars.svg')
 
-def napkin(path, k):
-    fig, ax = plt.subplots(figsize=(3.3, 1.25))
-    comp = 1.2
-    data = [('InfiniBand', 28.0, '29.2'), ('Ethernet', 56.0, '57.2')]
-    for i, (lab, comm, step) in enumerate(data):
-        y = 1 - i
+def scaleout(path, k):
+    """Each modeled step drawn at full width, so the parts read as shares."""
+    fig, ax = plt.subplots(figsize=(3.9, 1.9))
+    for i, (lab, (comp, exch, bub, step)) in enumerate([('1,024 GPUs: 8.9 s step', S1K), ('8,192 GPUs: 1.8 s step', S8K)]):
+        y = 1.35 * (1 - i)
         a = 1.0 if i < k else 0.0
-        ax.barh(y, comp, color=C1, height=0.55, alpha=a)
-        ax.barh(y, comm, left=comp, color=C2, height=0.55, alpha=a)
-        ax.text(-1, y, lab, ha='right', va='center', fontsize=11, fontweight='bold')
-        ax.text(comp + comm + 1, y, f'{step} s', va='center', fontsize=11, fontweight='bold', color=C2T, alpha=a)
-    ax.set_xlim(0, 72)
-    ax.set_ylim(-0.6, 1.6)
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
-    ax.set_xlabel('seconds per step', fontsize=10)
-    ax.tick_params(labelsize=10)
+        ax.text(0, y + 0.36, lab, va='bottom', fontsize=12, fontweight='bold', color=C['text'], alpha=a)
+        left = 0
+        for v, col in [(comp, C1), (exch, C2), (bub, C3)]:
+            share = 100 * v / step
+            ax.barh(y, share, left=left, color=col, height=0.6, alpha=a)
+            if share < 10:   # too narrow for its number: print it beside the bar
+                ax.text(101.5, y, f'{share:.0f}%', va='center', fontsize=11, fontweight='bold', color=C3T, alpha=a)
+            else:
+                ax.text(left + share / 2, y, f'{share:.0f}%', ha='center', va='center', fontsize=11, fontweight='bold', color='white', alpha=a)
+            left += share
+    for x, lab, col in [(0, 'compute', C1T), (45, 'exchange', C2T), (84, 'idle', C3T)]:
+        ax.text(x, -0.45, lab, va='top', fontsize=12, fontweight='bold', color=col)
+    ax.set_xlim(0, 110)
+    ax.set_ylim(-0.95, 2.1)
+    ax.axis('off')
     sp.save(fig, path)
-napkin(out / 'napkin_step1.svg', 1)
-napkin(out / 'napkin_step2.svg', 2)
-BAL, OURS = (8.012820513e-05, 8.138020833e-05)
+scaleout(out / 'scaleout_step1.svg', 1)
+scaleout(out / 'scaleout_step2.svg', 2)
+BAL = 50e9 / 989e12
+_flops = lambda seqs: 6 * 175e9 * seqs * 2048 / 64          # per GPU, 64 GPUs per replica
+_ring = lambda m: 2 * (m - 1) / m * 175e9 * 2 / 64          # 16-bit ring bytes per GPU, m replicas
+CI1K, CI8K = _ring(16) / _flops(96), _ring(128) / _flops(12)
+assert (round(100 * CI1K / BAL), round(100 * CI8K / BAL)) == (6, 53), 'slide text quotes Sec. 1.2.4'
 
 def ci(path, k):
     fig, ax = plt.subplots(figsize=(3.9, 2.0))
@@ -312,20 +346,16 @@ def ci(path, k):
     y = np.maximum(1.0, x / BAL)
     ax.plot(x, y, color=C['text'], lw=3)
     ax.axvline(BAL, color=RED, lw=1.6, ls='--')
-    ax.text(BAL / 1.4, 165, 'fabric balance\n8.0×10$^{-5}$ B/FLOP\n(A100, 200 Gb/s)', color=RED, fontsize=10, fontweight='bold', va='top', ha='right')
-    ax.text(1.5e-06, 0.45, 'compute sets the step', color=C1, fontsize=10.5, fontweight='bold', ha='center', va='center')
+    ax.text(BAL / 1.4, 165, 'fabric balance\n5.1×10$^{-5}$ B/FLOP\n(H100, 400 Gb/s)', color=RED, fontsize=10, fontweight='bold', va='top', ha='right')
+    ax.text(6e-07, 0.45, 'compute sets the step', color=C1, fontsize=10.5, fontweight='bold', ha='center', va='center')
     ax.text(0.0014, 1.8, 'network\nsets the\nstep', color=C2T, fontsize=10.5, fontweight='bold', ha='left')
     if k >= 2:
-        ax.plot([OURS], [max(1, OURS / BAL)], 'o', ms=11, color=C2, mec='white', mew=1.5, zorder=5)
-        ax.annotate('175B worker\n8.1×10$^{-5}$', (OURS, 1.05), xytext=(-22, 26), textcoords='offset points', fontsize=10, fontweight='bold', color=C2T, ha='right', va='bottom', arrowprops=dict(arrowstyle='-', color=C2T, lw=1.1))
+        ax.plot([CI1K], [1], 'o', ms=11, color=C2, mec='white', mew=1.5, zorder=5)
+        ax.text(CI1K / 1.6, 1.5, '1,024 GPUs\n3.2×10$^{-6}$', fontsize=10, fontweight='bold', color=C2T, ha='right', va='bottom')
     if k >= 3:
-        for lab, v, off, ha, va in [
-            ('Alpha 10$^{-7}$', 1e-07, (0, 12), 'center', 'bottom'),
-            ('Beta 10$^{-4}$', 0.0001, (10, -8), 'left', 'center'),
-        ]:
-            yy = max(1, v / BAL)
-            ax.plot([v], [yy], 's', ms=10, color=C3, mec='white', mew=1.5, zorder=5)
-            ax.annotate(lab, (v, yy), xytext=off, textcoords='offset points', fontsize=10, fontweight='bold', color=C3T, ha=ha, va=va)
+        ax.plot([CI8K], [1], 's', ms=10, color=C3, mec='white', mew=1.5, zorder=5)
+        ax.plot([CI8K, CI8K], [1.3, 4.6], color=C3T, lw=1.1)
+        ax.text(CI8K * 1.25, 5, '8,192 GPUs\n2.7×10$^{-5}$', fontsize=10, fontweight='bold', color=C3T, ha='right', va='bottom')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_ylim(0.26, 200)
@@ -374,7 +404,7 @@ for k in (1, 2, 3):
 
 def fl_bar(ax, x0, x1, y, fc, ec, text, tc):
     rbox(ax, x0, y - 0.4, x1 - x0, 0.8, fc, ec, lw=1.6, r=0.05)
-    ax.text((x0 + x1) / 2, y + 0.03, text, ha='center', va='center', fontsize=12.5, color=tc, fontweight='bold')
+    ax.text((x0 + x1) / 2, y - 0.09, text, ha='center', va='center', fontsize=12.5, color=tc, fontweight='bold')
 
 def fleetlaw(path, k):
     fig, ax = plt.subplots(figsize=(5.9, 2.2))
@@ -460,8 +490,8 @@ def _recall_c3_mttf():
         ax.text(x + 1.575, 3.62, tag, ha='center', va='center', fontsize=15, fontweight='bold', color=tc)
         ax.text(x + 1.575, 2.95, name, ha='center', va='center', fontsize=13.5, fontweight='bold', color=tc)
     rbox(ax, 0.1, 0.15, 9.75, 1.95, REDL, RED, lw=1.8, r=0.16)
-    ax.text(4.975, 1.48, '50,000 h ÷ 16,384 GPUs = 3.05 h', ha='center', va='center', fontsize=13.0, fontweight='bold', color='#b91c1c')
-    ax.text(4.975, 0.68, '~7.9 interruptions/day (independent)', ha='center', va='center', fontsize=12.5, color='#334155')
+    ax.text(4.975, 1.48, '1 GPU: a failure every 50,000 h', ha='center', va='center', fontsize=13.0, fontweight='bold', color='#b91c1c')
+    ax.text(4.975, 0.68, '16,384 GPUs: every 3.05 h', ha='center', va='center', fontsize=13.0, fontweight='bold', color='#b91c1c')
     sp.save(fig, out / 'recall_c3_mttf.svg')
 
 # Visual anchor for F15 CAP partition vote
@@ -477,20 +507,20 @@ def _cap_partition():
     ax.plot([1.3, 1.3], [2.35, 1.75], color=C1, lw=2.2)
     ax.plot([3.65, 3.65], [0.55, 5.1], color=RED, lw=2.6, ls='--')
     ax.text(3.65, 5.35, 'partition', ha='center', va='center', fontsize=12.5, fontweight='bold', color=RED)
-    rbox(ax, 5.2, 2.35, 2.4, 0.95, REDL, RED, lw=2.2, ls='--', r=0.12)
-    ax.text(6.4, 2.82, 'W3 silent', ha='center', va='center', fontsize=13, fontweight='bold', color='#b91c1c')
-    ax.plot([2.25, 5.15], [2.82, 2.82], color=GRAY, lw=1.8, ls=':')
+    rbox(ax, 4.85, 2.35, 2.9, 0.95, REDL, RED, lw=2.2, ls='--', r=0.12)
+    ax.text(6.3, 2.82, 'W3 silent', ha='center', va='center', fontsize=13, fontweight='bold', color='#b91c1c')
+    ax.plot([2.25, 4.8], [2.82, 2.82], color=GRAY, lw=1.8, ls=':')
     rbox(ax, 4.45, 3.9, 3.5, 0.9, C3L, C3, lw=1.6, r=0.12)
-    ax.text(6.2, 4.35, 'A: wait (consistent)', ha='center', va='center', fontsize=11.5, fontweight='bold', color=C3T)
+    ax.text(6.2, 4.35, 'A: halt', ha='center', va='center', fontsize=11, fontweight='bold', color=C3T)
     rbox(ax, 4.45, 0.75, 3.5, 0.9, C2L, C2, lw=1.6, r=0.12)
-    ax.text(6.2, 1.2, 'B: proceed (available)', ha='center', va='center', fontsize=11.5, fontweight='bold', color=C2T)
+    ax.text(6.2, 1.2, 'B: continue', ha='center', va='center', fontsize=11, fontweight='bold', color=C2T)
     sp.save(fig, out / 'cap_partition.svg')
 
 # Visual anchor for F24 PyTorch step timeline strip
 def _pytorch_step_strip():
     fig, ax = plt.subplots(figsize=(3.1, 1.15))
     ax.set_xlim(0, 10)
-    ax.set_ylim(0, 2.65)
+    ax.set_ylim(-0.45, 2.65)
     ax.axis('off')
     segs = [
         (0.1, 3.4, C1L, C1, C1T, 'C1', 'fwd+bwd'),
@@ -500,8 +530,8 @@ def _pytorch_step_strip():
     for x, w, fc, ec, tc, top, bot in segs:
         rbox(ax, x, 0.52, w, 1.8, fc, ec, lw=2.0, r=0.14)
         ax.text(x + w / 2, 1.75, top, ha='center', va='center', fontsize=15, fontweight='bold', color=tc)
-        ax.text(x + w / 2, 1.0, bot, ha='center', va='center', fontsize=13.5, fontweight='bold', color=tc)
-    ax.text(5.0, 0.14, 'one sync step (no overlap)', ha='center', va='center', fontsize=13, color=GRAY, fontweight='bold')
+        ax.text(x + w / 2, 1.0, bot, ha='center', va='center', fontsize=10, fontweight='bold', color=tc)
+    ax.text(5.0, -0.05, 'one sync step (no overlap)', ha='center', va='center', fontsize=12, color=GRAY, fontweight='bold')
     sp.save(fig, out / 'pytorch_step_strip.svg')
 
 # Visual anchor for F27 Diagnose step profile bar
@@ -519,7 +549,7 @@ def _diagnose_profile():
     ax.set_xlim(0, 2.2)
     ax.set_ylim(-0.95, 1.0)
     ax.set_yticks([])
-    ax.set_xticks([0, 0.8, 1.8, 2.0])
+    ax.set_xticks([0, 1, 2])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('seconds per step', fontsize=13)
     ax.tick_params(labelsize=12.5)

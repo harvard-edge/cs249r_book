@@ -132,8 +132,8 @@ def zones():
         ax.text(10.0, 5.35, 'Observation 2,048', fontsize=10, color=R['tool_t'], ha='right', va='center')
         ax.plot([9.7, 9.7], [4.95, 5.15], color=R['tool'], lw=1.2)
         pref = W * 14336 / total
-        ax.annotate('', (0, 3.6), (pref, 3.6), arrowprops=dict(arrowstyle='<->', color=R['ink'], lw=1.3))
-        ax.text(pref + 0.15, 3.6, 'shared invariant prefix: 14,336 tokens (43.8%)', fontsize=11, color=R['ink'], va='center')
+        ax.annotate('', (0, 3.45), (pref, 3.45), arrowprops=dict(arrowstyle='<->', color=R['ink'], lw=1.3))
+        ax.text(pref + 0.15, 3.45, 'shared invariant prefix: 14,336 tokens (43.8%)', fontsize=11, color=R['ink'], va='center')
         a2 = 1.0 if k == 2 else 0.0
         ax.text(0, 2.65, 'Every token keeps a key (K) and a value (V) at every layer:', fontsize=12, color=R['ink'], alpha=a2, va='center')
         for j, lab in enumerate(('K', 'V')):
@@ -155,7 +155,7 @@ def fit_curve():
     for x, (dx, dy, ha) in zip([8192, 32768, 131072], offsets):
         y = {4: 195, 6: 48, 14: 12}[dy]
         ax.plot(x, y, 'o', color=C['memory'], ms=9, mec='white', mew=1.5, zorder=3)
-        lab = {4: '195', 6: '48', 14: '12'}[dy] + ('  (r18)' if x == 32768 else '')
+        lab = {4: '195', 6: '48', 14: '12'}[dy] + ('  (repair)' if x == 32768 else '')
         ax.annotate(lab, (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, fontsize=14, fontweight='bold', color=C['danger'] if x == 32768 else C['text'])
     ax.set_xscale('log', base=2)
     ax.set_yscale('log')
@@ -175,10 +175,10 @@ def designs():
     hb('designs', rows, 'KV cache per token, 16-bit (KB, log scale)', (5.4, 2.0), (30, 40000))
 
 def kwon():
-    fig, ax = plt.subplots(figsize=(5.5, 2.05))
+    fig, ax = plt.subplots(figsize=(5.2, 2.05))
     cols = [C['data'], C['compute'], C['danger'], C['neutral_l']]
-    names = ['Token states', 'Reservation', 'Internal frag.', 'External frag. and other']
-    rows = [('Orca (Max)', 20.4, 13.3, 57.3, 8.9), ('Orca (Pow2)', 26.8, 17.9, 13.6, 41.6), ('Orca (Oracle)', 38.2, 25.2, 0.0, 36.6), ('vLLM', 96.3, None, None, None)]
+    names = ['Token state', 'Held for later', 'Never used', 'Gaps and other']
+    rows = [('Reserve the maximum', 20.4, 13.3, 57.3, 8.9), ('Reserve a power of 2', 26.8, 17.9, 13.6, 41.6), ('Reserve the exact length', 38.2, 25.2, 0.0, 36.6), ('Paged blocks (vLLM)', 96.3, None, None, None)]
     for i, (lab, *vals) in enumerate(rows):
         if vals[1] is None:
             vals = [vals[0], 0, 0, 3.7]
@@ -194,7 +194,7 @@ def kwon():
     x = 0
     for j, n in enumerate(names):
         ax.text(x, 3.62, n, fontsize=11, color=cols[j] if j < 3 else C['neutral'], fontweight='bold', va='center')
-        x += [27, 25, 27, 0][j]
+        x += [25, 29, 24, 0][j]
     ax.set_xlim(0, 100)
     ax.set_ylim(-0.5, 3.9)
     ax.set_yticks([])
@@ -204,15 +204,15 @@ def kwon():
 
 def frag():
     for k in (1, 2):
-        fig, ax = canvas(5.6, 2.2, (0, 32), (0, 8.2))
-        ax.text(0, 7.6, 'Internal: a full-cap reservation, mostly unpopulated', fontsize=12, fontweight='bold', color=R['ink'], va='center')
+        fig, ax = canvas(5.6, 2.2, (0, 32), (-0.25, 8.2))
+        ax.text(0, 7.6, 'Internal: a request reserves the maximum, fills 6.25%', fontsize=12, fontweight='bold', color=R['ink'], va='center')
         box(ax, 0, 5.4, 32, 1.5, edge=R['mem'], fill='white', round_=False, lw=1.6)
         box(ax, 0, 5.4, 32 * 2048 / 32768, 1.5, edge=R['mem'], fill=R['mem'], round_=False)
         ax.text(1.0, 4.85, '2,048 used', fontsize=11, color=R['mem_t'], ha='left', va='center')
         ax.text(17, 6.15, '30,720 reserved slots no other request can use', fontsize=11, ha='center', va='center', color=R['ink'])
-        ax.text(32, 4.85, 'cap 32,768 (6.25% populated)', fontsize=11, ha='right', va='center', color=R['ink'])
+        ax.text(32, 4.85, 'maximum: 32,768', fontsize=11, ha='right', va='center', color=R['ink'])
         a = 1.0 if k == 2 else 0.0
-        ax.text(0, 3.6, 'External: 768 slots free, but no gap holds 512 contiguous', fontsize=12, fontweight='bold', color=R['ink'], va='center', alpha=a)
+        ax.text(0, 3.6, 'External: 768 slots are free, but no gap holds 512', fontsize=12, fontweight='bold', color=R['ink'], va='center', alpha=a)
         segs = [('live', 5), ('free', 5), ('live', 4), ('free', 5), ('live', 4), ('free', 5), ('live', 4)]
         x = 0
         for kind, w in segs:
@@ -221,8 +221,8 @@ def frag():
             else:
                 box(ax, x, 1.4, w, 1.5, '256 free', edge=R['mem'], fill='white', round_=False, fs=11, alpha=a, ls='--')
             x += w
-        box(ax, 20, 0.0, 12, 1.0, 'new request: 512 slots', edge=R['bad'], fill=R['bad_l'], fs=11, tc=R['bad_t'], bold=True, round_=False, alpha=a)
-        ax.text(19.3, 0.5, 'fails', fontsize=12, fontweight='bold', color=R['bad_t'], ha='right', va='center', alpha=a)
+        box(ax, 18.4, -0.15, 13.6, 1.15, 'new request: 512 slots', edge=R['bad'], fill=R['bad_l'], fs=11, tc=R['bad_t'], bold=True, round_=False, alpha=a)
+        ax.text(17.7, 0.42, 'fails', fontsize=12, fontweight='bold', color=R['bad_t'], ha='right', va='center', alpha=a)
         save(fig, f'frag_step{k}')
 
 def blocktable():
@@ -335,7 +335,7 @@ def radix():
 
 def hit():
     fig, ax = plt.subplots(figsize=(2.9, 1.3))
-    rows = [('Prefix rebuild', 168.6174117, C['compute'], '169 ms'), ('Suffix weight floor', 5.268656716, C['memory'], '5 ms')]
+    rows = [('Recompute\n4,096 tokens', 168.6174117, C['compute'], '169 ms'), ('Process 32\nnew tokens', 5.268656716, C['memory'], 'at least 5 ms')]
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v, color=col, height=0.55)
@@ -365,33 +365,31 @@ def chunked():
     gm, ti, n = (167.7097308, 21.57420515, 8)
     pre = 162.441074
     dec = 5.268656716
-    for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.6, 2.25))
+    for k in (1, 2):
+        fig, ax = plt.subplots(figsize=(5.6, 2.1))
         ax.barh(1, pre, left=0, height=0.44, color=C['compute'])
         ax.text(pre / 2, 1, 'prefill 4,096 tokens', ha='center', va='center', color='white', fontsize=11, fontweight='bold')
         ax.barh(1, dec, left=pre, height=0.44, color=C['memory'])
         for x in (0, pre + dec):
             ax.plot([x, x], [1.26, 1.40], color=C['text'], lw=2)
         ax.annotate('', (0, 1.50), (pre + dec, 1.50), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.5))
-        ax.text((pre + dec) / 2, 1.60, 'decodes wait 168 ms', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['danger'])
-        ax.text(-3, 1, 'One unit', ha='right', va='center', fontsize=12, fontweight='bold')
+        ax.text((pre + dec) / 2, 1.60, 'other streams wait 168 ms for their next token', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['danger'])
+        ax.text(-3, 1, 'In one piece', ha='right', va='center', fontsize=12, fontweight='bold')
         a2 = 1.0 if k >= 2 else 0.0
         for i in range(n):
             ax.barh(0, ti - 0.6, left=i * ti, height=0.44, color=C['compute'], alpha=a2)
             ax.plot([i * ti, i * ti], [0.26, 0.40], color=C['text'], lw=2, alpha=a2)
         ax.plot([n * ti, n * ti], [0.26, 0.40], color=C['text'], lw=2, alpha=a2)
         ax.text(ti / 2, 0, '1', ha='center', va='center', color='white', fontsize=10, fontweight='bold', alpha=a2)
-        ax.annotate('', (0, -0.35), (ti, -0.35), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.3, alpha=a2))
-        ax.text(ti + 3, -0.35, 'gap 22 ms (512-token chunk + 32 decodes)', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a2)
+        ax.annotate('', (0, -0.42), (ti, -0.42), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.3, alpha=a2))
+        ax.text(ti + 3, -0.42, 'wait 22 ms: one 512-token chunk plus 32 decodes', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a2)
         ax.text(n * ti + 3, 0, 'done 173 ms', va='center', fontsize=11, alpha=a2)
-        ax.text(-3, 0, '8 chunks', ha='right', va='center', fontsize=12, fontweight='bold', alpha=a2)
-        if k >= 3:
-            ax.text(118, -0.78, '8× smaller decode gap for +11 ms prefill  |  Sarathi-Serve: 2.6× to 5.6× capacity', ha='center', va='center', fontsize=10.5, fontweight='bold', color=C['data'], bbox=dict(boxstyle='round,pad=0.3', fc=C['data_l'], ec=C['data'], lw=1.2))
+        ax.text(-3, 0, 'In 8 chunks', ha='right', va='center', fontsize=12, fontweight='bold', alpha=a2)
         ax.set_xlim(0, 236)
-        ax.set_ylim(-1.05, 1.90)
+        ax.set_ylim(-0.75, 1.90)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xlabel('Time (ms); ticks mark output tokens for 32 ongoing decodes')
+        ax.set_xlabel('Time (ms); black ticks: output tokens of the 32 other streams')
         save(fig, f'chunk_step{k}')
 
 def tool_waits():
@@ -424,18 +422,16 @@ def regimes():
     fig, ax = plt.subplots(figsize=(3.75, 2.05))
     ctx = np.logspace(np.log2(2048), np.log2(131072), 100, base=2)
     rt = 2 * ctx * (Q_(327680, 'B') / Q_(512.0, 'GB / s')).to('s').magnitude
-    host = 60.0
+    # No fixed wait marks the point where host memory fills, so the slide
+    # states park-or-drop in words beside the plot, as the chapter does.
     ax.fill_betweenx(ctx, 0.001, rt, color=R['mem_l'])
-    ax.fill_betweenx(ctx, rt, host, color=R['sto_l'])
-    ax.fill_betweenx(ctx, host, 3600, color=R['dim'])
+    ax.fill_betweenx(ctx, rt, 3600, color=R['sto_l'])
     ax.plot(rt, ctx, color=C['memory'], lw=2.2)
-    ax.axvline(host, color=C['neutral'], ls='--', lw=1.6)
     ax.text(0.0016, 60000.0, 'keep', fontsize=13, fontweight='bold', color=R['mem_t'])
-    ax.text(0.15, 2600.0, 'move to host', fontsize=12, fontweight='bold', color=R['sto_t'])
-    ax.text(80, 50000.0, 'park\nor\ndrop', fontsize=11, fontweight='bold', color=C['neutral'])
+    ax.text(0.09, 3000.0, 'move to host memory', fontsize=12, fontweight='bold', color=R['sto_t'])
     r18 = (45, 32768)
     ax.plot(*r18, 'o', ms=10, color=C['danger'], mec='white', mew=1.5, zorder=4)
-    ax.annotate('r18: 45 s test', r18, xytext=(-12, -16), textcoords='offset points', ha='right', fontsize=12, fontweight='bold', color=C['danger'])
+    ax.annotate('repair agent:\n45 s test', r18, xytext=(-10, -14), textcoords='offset points', ha='right', fontsize=12, fontweight='bold', color=C['danger'])
     ax.set_xscale('log')
     ax.set_yscale('log', base=2)
     ax.set_xlim(0.001, 3600)
@@ -514,7 +510,7 @@ def residency():
 def rates():
     for k in (1, 2):
         fig, ax = plt.subplots(figsize=(3.6, 1.95))
-        groups = [('41 slots, unshared', 0.82, 8.2, '0.82', '8.2'), ('138 slots, workspace shared', 2.76, 27.6, '2.76', '27.6')]
+        groups = [('41 slots, unshared', 0.82, 8.2, '0.82', '8.2'), ('138 slots, prefix shared', 2.76, 27.6, '2.76', '27.6')]
         for g, (lab, keep, rel, tk, tr) in enumerate(groups):
             show = g == 0 or k == 2
             y0 = 2.6 - g * 2.0
@@ -537,23 +533,13 @@ def gain():
     ax.plot(xs * 100, 1 / (1 - xs), color=C['data'], lw=2.6)
     ax.text(83.5, 7.7, '1/(1\u2212f)', ha='right', va='center', fontsize=10, fontweight='bold', color=C['data'])
     pts = [
-        (0.7058823529, 3.365853659, 'repair, shared\nworkspace: 3.4×', (3, 2.80), 'headroom'),
-        (0.1875, 1.25, 'repair: 1.25×', (38, 0.55), 'raw'),
-        (0.75, 4.0, 'support: 4.0×', (22, 5.75), 'raw'),
+        (0.7058823529, 3.365853659, 'forked repair\nworkers: 3.4×', (18, 4.6)),
     ]
-    seen = set()
-    for f, g, lab, xy, basis in pts:
-        if basis == 'headroom':
-            lbl = 'out + 10% headroom (floored)' if basis not in seen else None
-            ax.plot(f * 100, g, 'o', ms=8, color=C['memory'], mec='white', mew=1.5, zorder=4, label=lbl)
-        else:
-            lbl = 'raw pool (floored)' if basis not in seen else None
-            ax.plot(f * 100, g, 's', ms=6.5, mfc='white', mec=C['memory'], mew=1.8, zorder=3, label=lbl)
-        seen.add(basis)
+    for f, g, lab, xy in pts:
+        ax.plot(f * 100, g, 'o', ms=9, color=C['memory'], mec='white', mew=1.5, zorder=4)
         ax.annotate(lab, (f * 100, g), xytext=xy, textcoords='data', fontsize=11, fontweight='bold', color=C['text'], arrowprops=dict(arrowstyle='-', color=C['neutral'], lw=0.8))
-    ax.legend(loc='upper left', frameon=False, fontsize=9.5, markerscale=0.85, handlelength=1.0, handletextpad=0.4, labelspacing=0.25, borderaxespad=0.3, borderpad=0.15)
-    ax.set_xlabel('Shared fraction of each request (%)')
-    ax.set_ylabel('Resident-fit gain')
+    ax.set_xlabel('Shared fraction f of each request (%)')
+    ax.set_ylabel('Times as many fit')
     ax.set_xlim(0, 92)
     ax.set_ylim(0, 10.5)
     ax.set_yticks([0, 5, 10])

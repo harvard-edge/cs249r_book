@@ -17,7 +17,7 @@ input listed here. "Ch." is the rendered chapter (Volume II, Chapter 16).
     (Buolamwini and Gebru 2018, Table 4; Raji and Buolamwini 2019, Table 1).
   - Monitoring scenario: Ch. 16.5.5 (calcs.py).
   - Overheads: Ch. table 5 (scenario ranges, not measurements).
-  - SHAP subsets: Ch. 16.7.2; 1 us per subset from the Ch. 16.7 self-check.
+  - SHAP subsets: Ch. 16.7.2 (2^n model evaluations).
   - DP-SGD accuracy: Abadi et al., CCS 2016, Sec. 5.2 (MNIST) and Fig. 6
     (CIFAR-10), delta = 1e-5.
   - Unlearning: Ch. Napkin Math 16.6 (calcs.py).
@@ -214,13 +214,13 @@ def loan_metrics():
     keys = ['approval', 'tpr', 'fpr', 'ppv']
     a = [0.7, 0.8888888889, 0.5454545455, 0.5714285714]
     bb = [0.4, 0.6, 0.2, 0.75]
-    fig, ax = plt.subplots(figsize=(4.2, 2.7))
+    fig, ax = plt.subplots(figsize=(4.8, 2.9))
     x = np.arange(4)
     ax.bar(x - 0.2, a, 0.38, color=ETH)
     ax.bar(x + 0.2, bb, 0.38, color=AMBER)
     for i in range(4):
-        ax.text(x[i] - 0.2, a[i] + 0.03, f'{a[i]:.2f}', ha='center', fontsize=12.5, color=ETH, fontweight='bold')
-        ax.text(x[i] + 0.2, bb[i] + 0.03, f'{bb[i]:.2f}', ha='center', fontsize=12.5, color=AMBER, fontweight='bold')
+        ax.text(x[i] - 0.02, a[i] + 0.03, f'{a[i]:.2f}', ha='right', fontsize=12.5, color=ETH, fontweight='bold')
+        ax.text(x[i] + 0.03, bb[i] + 0.03, f'{bb[i]:.2f}', ha='left', fontsize=12.5, color=AMBER, fontweight='bold')
     ax.set_xticks(x)
     ax.set_xticklabels(names, fontsize=13)
     ax.set_ylim(0, 1.25)
@@ -345,7 +345,7 @@ def gender_dumbbell():
             if k == 2:
                 ax.plot([bb], [y], 'o', ms=11, color=ETH, zorder=3)
                 if a:
-                    ax.text(bb, y - 0.45, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', ha='center', va='center')
+                    ax.text(bb + 1.3, y + 0.36, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', ha='left', va='center')
                 else:
                     ax.text(bb + 1.4, y, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', va='center')
             ax.text(-1.5, y, co, ha='right', va='center', fontsize=13.5, fontweight='bold')
@@ -423,23 +423,18 @@ def overhead():
         ax.set_ylim(-0.6, 5.7)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xticks([10, 100, 1000, 10000, 100000])
-        ax.set_xticklabels(['+10%', '+100%', '+1,000%', '+10⁴%', '+10⁵%'])
-        ax.text(300000.0, 5.3, 'training path', color=AMBER, fontsize=13, fontweight='bold', ha='right')
-        ax.text(300000.0, 1.3, 'serving path', color=ETH, fontsize=13, fontweight='bold', ha='right', alpha=1.0 if k >= 2 else 0.0)
+        ax.set_xticks([10, 1000, 100000])
+        ax.set_xticklabels(['+10%', '+1,000%', '+100,000%'])
+        ax.text(300000.0, 5.3, 'training path', color=AMBER, fontsize=13, bbox=dict(facecolor='white', edgecolor='none', pad=1.5), fontweight='bold', ha='right')
+        ax.text(300000.0, 1.3, 'serving path', color=ETH, fontsize=13, bbox=dict(facecolor='white', edgecolor='none', pad=1.5), fontweight='bold', ha='right', alpha=1.0 if k >= 2 else 0.0)
         ax.set_xlabel('Extra work over the unprotected path (log)')
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
         sp.save(fig, out(f'overhead_step{k}.svg'))
 
 def shap_ladder():
-    rows = []
-    for f, ck in zip([3, 10, 20], ('data', 'compute', 'danger')):
-        ms = {3: 0.008, 10: 1.024, 20: 1048.576}[f]
-        sub = {3: 8, 10: 1024, 20: 1048576}[f]
-        lab = f'{ms:.3f} ms' if ms < 0.1 else f'{ms:.2f} ms' if ms < 1000 else f'{ms / 1000:.2f} s'
-        rows.append((f'{f} features: {sub:,.0f}', ms, ck, lab))
-    sp.hbars(out('shap.svg'), rows, 'ms', log=True, size=(5.0, 1.8), xlabel='Exact SHAP time at 1 µs per subset (ms, log)', vlines=[(100.0, '100 ms budget', 'danger')])
+    rows = [(f'{f} features', 2 ** f, ck, f'{2 ** f:,}') for f, ck in zip([3, 10, 20], ('data', 'compute', 'danger'))]
+    sp.hbars(out('shap.svg'), rows, 'runs', log=True, size=(5.0, 1.8), xlabel='Model runs to explain one decision (log)')
 
 def dp_accuracy():
     fig, ax = plt.subplots(figsize=(4.4, 2.6))
@@ -545,12 +540,12 @@ def loop():
         b += text(450, 195, 'retrain on', 22, GRAY, italic=True)
         b += text(450, 222, 'its own outcomes', 22, GRAY, italic=True)
         if k == 2:
-            for x, y in ((196, 84), (702, 86), (702, 316)):
+            for x, y in ((196, 84), (702, 86), (702, 311)):
                 b += f'<circle cx="{x}" cy="{y}" r="12" fill="{GREEN}"/>\n'
             b += box(10, 10, 250, 46, GREEN_L, GREEN, ['Preprocess: reweight'], size=22, bold_first=False)
             b += box(615, 10, 280, 46, GREEN_L, GREEN, ['In-process: constraints'], size=22, bold_first=False)
-            b += box(615, 340, 280, 46, GREEN_L, GREEN, ['Post-process: thresholds'], size=22, bold_first=False)
-        write(f'loop_step{k}.svg', b, 900, 395)
+            b += box(615, 364, 280, 46, GREEN_L, GREEN, ['Post-process: thresholds'], size=22, bold_first=False)
+        write(f'loop_step{k}.svg', b, 900, 415)
     frame(1)
     frame(2)
 

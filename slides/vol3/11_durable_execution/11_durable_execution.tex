@@ -258,13 +258,13 @@
     \end{column}
     \begin{column}{0.35\textwidth}
       \centering
-      \begin{tikzpicture}[>=Stealth, font=\scriptsize]
+      \uncover<2->{\begin{tikzpicture}[>=Stealth, font=\scriptsize]
         \node[draw=mlsysaccent,fill=mlsysaccent!10,rounded corners=3pt,minimum width=4.2cm,minimum height=0.55cm,align=center] (l) {\textbf{Event log + payloads}};
         \node[draw=GreenLine,fill=GreenLine!10,rounded corners=3pt,minimum width=4.2cm,minimum height=0.55cm,align=center,below=0.22cm of l] (r) {\textbf{Fold} $\rightarrow$ control record};
         \node[draw=midgray,dashed,fill=midgray!6,rounded corners=3pt,minimum width=4.2cm,minimum height=0.5cm,align=center,below=0.22cm of r] (c) {Context window (lossy view)};
         \draw[->,thick,mlsysaccent] (l) -- (r);
         \draw[->,dashed,midgray] (r) -- (c);
-      \end{tikzpicture}\\[0.22cm]
+      \end{tikzpicture}}\\[0.22cm]
       \raggedright
       \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small Only C. A log can rebuild every past context window; no context window can rebuild the log.\end{mlsyscard}}
     \end{column}
@@ -293,7 +293,7 @@
 \mlsysdivider{When must the intent reach storage, and which storage counts?}{Durable Execution, \S11.3}
 \section{Intent}
 
-\begin{frame}{Intent before dispatch makes every escaped effect visible}
+\begin{frame}{Saving the intent first leaves no sent call unrecorded}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.5cm,keepaspectratio]{intent_step}{3}
   \mlsyscredit{After Durable Execution, \S11.3.2, eq.~1 and fig.~2 (Explore: Durable Intent Zones on mlsysbook.ai).}
@@ -307,12 +307,12 @@
   }
 \end{frame}
 
-\begin{frame}{Predict: the new worker finds test\_r18 in doubt}
+\begin{frame}{Predict: what happens when the in-doubt test is retried?}
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{crashrun_step}{2}\\[0.05cm]
-  \only<1|handout:0>{\small The engine retries the test. One executor is keyed by operation id. What runs?}%
-  \only<2-|handout:1>{\small Only the keyed executor settles the retry. The operation id came from the logged intent.}
+  \only<1|handout:0>{\small The engine retries the test. The keyed executor looks up the operation id first. What runs?}%
+  \only<2-|handout:1>{\small Only the keyed executor avoids a second job. The operation id came from the logged intent.}
   \mlsyscredit{Measured 2026-10-19 (images/data/summary\_RepairNaive.json and summary\_RepairKeyed.json): the same Temporal run, two executors.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
@@ -375,8 +375,8 @@
       \footnotesize
       \begin{tabular}{@{}P{2.05cm}P{2.75cm}@{}}\toprule
         \textbf{Survives} & \textbf{Acknowledgment} \\\midrule
-        process crash & \texttt{write()} returns \\[0.05cm]
-        power loss & flush the drive honors \\[0.05cm]
+        process crash & \texttt{write()} \\[0.05cm]
+        power loss & \texttt{F\_FULLFSYNC} \\[0.05cm]
         volume loss & two replicas off the volume \\\bottomrule
       \end{tabular}
     \end{column}
@@ -414,9 +414,8 @@
 \begin{frame}{Group commit shares one flush; each intent still waits for all of it}
   \centering
   \safeimg[width=0.88\textwidth,height=4.4cm,keepaspectratio]{groupcommit.pdf}\\[0.05cm]
-  {\small Measured: one F\_FULLFSYNC for $k$ queued intents. Chapter: 2 ms timer, 4 ms flush, 16 intents.}\\[0.05cm]
-  {\small 0.25 ms of storage work each; the first waits 6 ms, the last 4 ms.}
-  \mlsyscredit{Measured 2026-10-19 (images/data/ack\_latency.json). Durable Execution, \S11.3.4, equation 2 (illustrative inputs). DeWitt et al., SIGMOD 1984.}
+  {\small Measured on one laptop SSD: one \texttt{F\_FULLFSYNC} per batch of queued intents}
+  \mlsyscredit{Measured 2026-10-19 (images/data/ack\_latency.json). Durable Execution, \S11.3.4, equation 2. DeWitt et al., SIGMOD 1984.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Requiring an authoritative flush on every dispatch raises a throughput problem when many trajectories queue at one durable store. In 1984, DeWitt and colleagues introduced group commit for main-memory databases, where fast transactions made physical log flushes the bottleneck, coalescing queued records into one shared flush. On the laptop SSD, one F\_FULLFSYNC carrying 1 to 64 intents stays near 3.0 to 3.6 ms, cutting storage work per intent from 3.1 ms to 0.057 ms, yet each intent still waits for the whole flush. Under equation 2, wait equals queue time plus the shared flush. In the chapter's illustrative example (2 ms timer, 4 ms quorum flush, 16 intents), storage work is 0.25 ms per intent, while the first arrival waits 6 ms and the last waits 4 ms.
@@ -504,20 +503,21 @@
     \begin{column}{0.43\textwidth}
       \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}
         \footnotesize\textbf{Given (illustrative)}\\[0.02cm]
-        100 turns; crashes at 37, 83 ($\lambda{=}0.02$/turn)\\
-        0.5 s pause; 1 s restore, 0.1 s/logged turn\\
-        Strides: 10, 25, or 50 turns
+        100 turns; crashes after turns 37 and 83\\
+        Each checkpoint: 0.5 s pause\\
+        Each crash: 1 s + 0.1 s per rebuilt turn\\
+        Checkpoint every 10, 25, or 50 turns?
       \end{mlsyscard}\par\vspace{0.04cm}
       \footnotesize
       \uncover<2->{Stride 25: $4{\times}0.5 + 2{\times}1 + 20{\times}0.1 = \mathbf{\textcolor{mlsysaccent}{6\text{ s}}}$\\
       Totals (10 / 25 / 50): \textbf{8 s}, \textbf{\textcolor{mlsysaccent}{6 s}}, \textbf{10 s}\\[0.03cm]
-      $k^* = \sqrt{2\delta/(\lambda r)} \approx \mathbf{22}$ turns ($\delta$ pause, $r$/turn)}
+      Equation 5 puts the optimum near \textbf{22} turns.}
     \end{column}
     \begin{column}{0.54\textwidth}
       \centering\uncover<2->{\safeimg[width=\textwidth,height=4.55cm,keepaspectratio]{cadence.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Durable Execution, NM 11.1, equations 5 and 6 and theorem 11.1 (Young 1974). Derived.}
+  \mlsyscredit{Durable Execution, Napkin Math 11.1, equations 5 and 6 and theorem 11.1 (Young 1974). Derived.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Choosing a stride applies Young's 1974 tradeoff balancing snapshot pauses against lost work in batch jobs (equations 5 and 6, theorem 11.1, illustrative). On a 100-turn trace crashing at turns 37 and 83 ($\lambda = 0.02$/turn), with a 0.5 s pause, 1 s restore, and 0.1 s per logged turn, compute totals for strides 10, 25, and 50.
@@ -556,7 +556,7 @@
   }
 \end{frame}
 
-\begin{frame}{Resume proves, owns, restores, reconciles, then admits}
+\begin{frame}{A replacement worker resumes in five ordered steps}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.6cm,keepaspectratio]{resume_step}{3}\\[0.05cm]
   \uncover<3->{\small Resume protocol time $=$ ownership $+$ read $+$ fold $+$ restore $+$ reconcile $+$ prefill}
@@ -586,11 +586,10 @@
   }
 \end{frame}
 
-\begin{frame}{The next call after a resume prefilled 10,202 tokens in 8.7 s}
+\begin{frame}{Resuming on a cold server took 8.7 s to the first token}
   \centering
   \safeimg[width=0.88\textwidth,height=3.3cm,keepaspectratio]{prefill.pdf}\\[0.15cm]
-  {\small Same context; the warm server kept its cached prefix. Median of 3 runs, 7B model.}\\[0.05cm]
-  {\small Chapter: 32,768 tokens need about 2.3 s at an accelerator's 8-bit peak.}
+  {\small Same context; the warm server kept its cached prefix. Median of 3 runs, 7B model.}
   \mlsyscredit{Measured 2026-10-19 (images/data/resume\_prefill.py): qwen2.5 7B Q4\_K\_M on Ollama, Apple M5 Max; cold run includes 0.78 s model load. Durable Execution, \S11.5.4 and \S11.9.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -647,7 +646,7 @@
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.0cm,keepaspectratio]{replay_step}{2}\\[0.1cm]
   \uncover<2->{\footnotesize\textbf{Time travel:} past state.\enspace \textbf{Regression:} new harness, old inputs.\enspace \textbf{Branch:} one change, new run.}
-  \mlsyscredit{After Durable Execution, \S11.6, figure 3 and table 5 (redrawn).}
+  \mlsyscredit{After Durable Execution, \S11.6, figure 4 and table 5 (redrawn).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Because live reruns cannot regenerate replies reliably, record-and-replay substitutes logged inputs at every nondeterministic boundary. Where live execution appends each model call, tool result, clock read, and ID to the log, replay replaces the live model with a stub (a stand-in returning recorded replies), disconnects tools, and feeds those recorded inputs in order. Any unmatched command halts replay rather than issuing a live call. One recording serves three distinct modes. Time travel folds state at any past boundary, such as the exact prompt bytes at turn 18. Harness regression tests revised harness code against recorded inputs. Counterfactual branching forks from a checkpoint with one controlled change inside a sandbox with production effects off and no inherited approvals.
@@ -731,7 +730,7 @@
   \mlsysactivity{Retrieval}{2 min}
   \begin{columns}[c]
     \begin{column}{0.30\textwidth}
-      \begin{mlsyscard}{errorstroke}\small\textbf{The hook:} 30 restarts from the prompt chose 8 different first steps; 5 ran the test again.\end{mlsyscard}
+      \begin{mlsyscard}{errorstroke}\small\textbf{At the start:} 30 restarts from the prompt chose 8 different first steps; 5 ran the test again.\end{mlsyscard}
     \end{column}
     \begin{column}{0.67\textwidth}
       \only<1|handout:0>{\normalsize List, in order, what the replacement worker does before it runs anything.}%
@@ -742,7 +741,7 @@
         3 & Restore ws\_r18 and fold the suffix; no model call \\[0.03cm]
         4 & Probe test\_r18 by its id: job\_tests\_1 found \\[0.03cm]
         5 & Admit the next step under current limits \\\bottomrule
-      \end{tabular}\\[0.15cm]}
+      \end{tabular}\\[0.3cm]}
       \uncover<3->{\footnotesize\textbf{\textcolor{mlsysaccent}{The intent was logged before dispatch, so the test was known, and its identity let one job settle the retry.}}}
     \end{column}
   \end{columns}

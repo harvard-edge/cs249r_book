@@ -2,7 +2,7 @@
 """Figures for Lecture 6 (Volume III), Long-Term Memory.
 
 Every number drawn here comes from calcs.py, which reads MLSysIM: the
-Scenarios.* the chapter also reads (Napkin Math 6.1 to 6.4, Checkpoint 6.4),
+Scenarios.* the chapter also reads (Napkin Math 6.1 to 6.4, Checkpoint 6.5),
 Literature (Jimenez et al. 2024, SWE-bench; Yang et al. 2024, SWE-agent; Zou
 et al. 2025, PoisonedRAG), and this deck's own measurement (scan_bench.py,
 scan_bench.csv). Plotted geometry uses the scenario values and results;
@@ -108,7 +108,7 @@ def contract_fig(path, k):
         s.text(746, 40, 'Envelope reports', size=23, role='memory', bold=True, anchor='middle')
         s.lines(615, 80, ['status: complete,', '  partial, unavailable', 'searched: repair, r18', 'each item: path, lines,', '  revision, hash, role', 'score: method named'], size=21, gap=43)
         s.rect(8, 335, 884, 54, 'fault', sw=2)
-        s.text(450, 370, 'Zero hits prove absence only for a complete scan of the declared scope.', size=22, role='fault', bold=True, anchor='middle')
+        s.text(450, 370, 'Zero hits prove absence only after a complete, exact search of the scope.', size=22, role='fault', bold=True, anchor='middle')
     s.save(path)
 for k in range(1, 4):
     contract_fig(out / f'contract_step{k}.svg', k)
@@ -147,10 +147,11 @@ for ax, key, ck, lab in ((a1, 'swb_rec', 'memory', 'BM25 recall of edited files 
     ax.plot(SWEB_CONTEXT, ys, '-o', color=C[ck], lw=2.5, ms=8)
     for i, (x, y) in enumerate(zip(SWEB_CONTEXT, ys), start=1):
         below = key == 'swb_rec' and i == 1
-        ax.annotate(_VALS[f'{key}{i}'], (x, y), xytext=(18, -12) if below else (0, 9), textcoords='offset points', ha='center', fontsize=12, fontweight='bold', color=C[ck])
+        right = key == 'swb_res' and i == len(SWEB_CONTEXT)
+        ax.annotate(_VALS[f'{key}{i}'], (x, y), xytext=(18, -12) if below else (24, 2) if right else (0, 9), textcoords='offset points', ha='center', fontsize=12, fontweight='bold', color=C[ck])
     ax.set_xticks(SWEB_CONTEXT)
     ax.set_xticklabels([f'{c:.0f}K' for c in SWEB_CONTEXT])
-    ax.set_xlim(5, 58)
+    ax.set_xlim(5, 62)
     ax.set_ylim(min(ys) - (max(ys) - min(ys)) * 0.3, max(ys) + (max(ys) - min(ys)) * 0.35)
     ax.set_title(lab, fontsize=12, fontweight='bold', color=C[ck])
     ax.set_xlabel('Retrieved context, tokens')
@@ -193,8 +194,8 @@ def scan_floor(path, k):
         t_filtered = 0.3072
         ax.plot([10000], [t_filtered], 'o', ms=11, color=C['data'], mec='white')
         ax.annotate('10,000: 0.31 ms', (10000, t_filtered), xytext=(10, -14), textcoords='offset points', fontsize=11.5, fontweight='bold', color=C['data'])
-        ax.axvline(325520.8333, color=C['neutral'], lw=1.2, ls=':')
-        ax.text(325520.8333 * 1.25, 0.02, 'ceiling about 326,000', fontsize=11, color=C['text'], fontweight='bold')
+        ax.plot([325520.8333] * 2, [0.01, budget_ms], color=C['neutral'], lw=1.2, ls=':')
+        ax.text(325520.8333 * 1.25, 0.02, 'at most about 325,000', fontsize=11, color=C['text'], fontweight='bold')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(1000.0, 100000000.0)
@@ -248,18 +249,20 @@ def prefilter_fig(path, k):
         s.arrow(94, 218, 158, 247, role='memory', sw=3.5)
         s.parts.append('<line x1="208" y1="249" x2="288" y2="222" stroke="#dc2626" stroke-width="3" stroke-dasharray="5,4"/>')
         s.parts.append('<line x1="208" y1="262" x2="288" y2="272" stroke="#dc2626" stroke-width="3" stroke-dasharray="5,4"/>')
-    nodes = [(72, 208, 'e', 'memory'), (182, 158, '', 'dim'), (182, 258, 'v', 'memory'), (312, 152, '', 'dim'), (312, 214, '', 'dim'), (312, 276, '', 'dim'), (434, 168, 'm1', 'memory'), (434, 248, 'm2', 'memory')]
+    nodes = [(72, 208, 'e', 'memory'), (182, 158, '', 'dim'), (182, 258, '', 'memory'), (312, 152, '', 'dim'), (312, 214, '', 'dim'), (312, 276, '', 'dim'), (434, 168, 'm1', 'memory'), (434, 248, 'm2', 'memory')]
     for nx, ny, lab, role in nodes:
         f, st, tc = ROLE[role]
         s.parts.append(f'<circle cx="{nx}" cy="{ny}" r="20" fill="{f}" stroke="{st}" stroke-width="2.6"/>')
         if lab:
             s.text(nx, ny + 7, lab, size=20, color=tc, bold=True, anchor='middle')
-        elif k >= 2:
+        elif k >= 2 and role == 'dim':
             s.parts.append(f'<line x1="{nx - 8}" y1="{ny - 8}" x2="{nx + 8}" y2="{ny + 8}" stroke="#dc2626" stroke-width="3.2"/>')
             s.parts.append(f'<line x1="{nx - 8}" y1="{ny + 8}" x2="{nx + 8}" y2="{ny - 8}" stroke="#dc2626" stroke-width="3.2"/>')
     qf, qs, qt = ROLE['compute']
     s.parts.append(f'<circle cx="504" cy="208" r="20" fill="{qf}" stroke="{qs}" stroke-width="3"/>')
     s.text(504, 215, 'q', size=21, color=qt, bold=True, anchor='middle')
+    s.text(504, 254, 'query', size=20, color=qt, bold=True, anchor='middle')
+    s.text(72, 254, 'entry', size=20, role='memory', bold=True, anchor='middle')
     if k == 1:
         s.text(26, 350, 'green = in scope   gray = other tenant or revision', size=20, color='#475569')
     else:
@@ -267,7 +270,7 @@ def prefilter_fig(path, k):
         s.text(182, 304, 'stranded', size=20, role='fault', bold=True, anchor='middle')
         s.text(434, 304, 'missed', size=20, role='fault', bold=True, anchor='middle')
         s.rect(22, 322, 516, 40, 'fault', sw=1.8, rx=6)
-        s.text(280, 349, 'Masked neighbors strand walk; no absence proof', size=20, role='fault', bold=True, anchor='middle')
+        s.text(280, 349, 'The walk stops early and misses m1 and m2', size=20, role='fault', bold=True, anchor='middle')
     if k >= 3:
         s.rect(562, 88, 328, 284, 'memory', sw=2.5)
         s.text(726, 118, 'Three escapes', size=22, role='memory', bold=True, anchor='middle')
@@ -307,7 +310,7 @@ for k in (1, 2):
 
 def write_fig(path, k):
     s = Svg(900, 395)
-    rows = [('1  Commit the raw', 'observation', 'memory', ['tool output, revision, task id: durable before', 'any summary or embedding runs']), ('2  Admission check', '', 'storage', ['permission and consent, record kind and scope,', 'evidence; a fidelity check for prose']), ('3  Identity, then', 'update', 'tools', ['same scope: supersede if its base version is', 'unchanged; other scope: keep both; unclear: flag']), ('4  Only then', 'deduplicate', 'compute', ['similarity may merge storage only when the', 'new record changes no state and no scope'])]
+    rows = [('1  Commit the raw', 'observation', 'memory', ['tool output, revision, task id: durable before', 'any summary or embedding runs']), ('2  Admission check', '', 'storage', ['permission and consent, record kind and scope,', 'evidence; a fidelity check for prose']), ('3  Identity, then', 'update', 'tools', ['same scope: replace the old version;', 'other scope: keep both; unclear: ask the user']), ('4  Only then', 'deduplicate', 'compute', ['similarity may merge storage only when the', 'new record changes no state and no scope'])]
     shown = {1: 1, 2: 2, 3: 4}[k]
     for i, (h1, h2, role, det) in enumerate(rows[:shown]):
         y = 6 + i * 82
@@ -318,11 +321,11 @@ def write_fig(path, k):
         s.rect(288, y, 602, 68, 'struct')
         s.lines(302, y + 29, det, size=21, gap=26)
         if i > 0:
-            s.arrow(142, y - 1, 142, y - 13)
+            s.arrow(142, y - 14, 142, y - 1)
     if k >= 3:
         s.rect(10, 334, 880, 57, 'fault', sw=2)
-        s.text(450, 358, '10:00 to 11:00, same calendar: supersede. Similarity-first', size=21, role='fault', bold=True, anchor='middle')
-        s.text(450, 383, 'deduplication drops it (5 of 6 words shared).', size=21, role='fault', bold=True, anchor='middle')
+        s.text(450, 358, '“No meetings before 10:00” becomes “before 11:00”: replace it.', size=21, role='fault', bold=True, anchor='middle')
+        s.text(450, 383, 'Checking similarity first would drop the change as a duplicate.', size=21, role='fault', bold=True, anchor='middle')
     s.save(path)
 for k in (1, 2, 3):
     write_fig(out / f'write_step{k}.svg', k)
@@ -347,20 +350,26 @@ sp.hbars(out / 'poisonedrag.svg', [('NQ\n2.7M texts', 97.0, 'danger', '97%'), ('
 
 def cascade_fig(path, k):
     s = Svg(900, 395)
-    chain = [('Observation: reproducer passed at r18 (c18)', 'memory'), ('Lesson: timeouts always come from a missed notify', 'tools'), ('Episode summary repeats the lesson', 'compute'), ('Weekly report cites the summary', 'compute'), ('Cross-project heuristic', 'compute')]
-    for i, (label, role) in enumerate(chain):
-        y = 6 + i * 78
-        r = 'fault' if k >= 2 and i >= 1 else role
-        s.rect(10, y, 570, 60, r, sw=2.5)
-        s.text(24, y + 38, label, size=22, role=r, bold=i == 1)
-        if i > 0:
-            s.arrow(120, y - 1, 120, y - 17, role='fault' if k >= 2 and i >= 2 else 'struct')
-    s.text(598, 102, 'unsupported generalization', size=20, role='tools', bold=True)
-    s.text(598, 190, 'retrieved 30 times:', size=20, color='#475569')
-    s.text(598, 215, 'no new evidence', size=20, color='#475569')
-    if k >= 2:
-        s.rect(595, 245, 297, 140, 'fault', sw=2)
-        s.lines(610, 278, ['Invalidate the lesson:', 'every record derived', 'from it is marked', 'suspect or retracted'], size=21, role='fault', gap=27, bold=True)
+    done = k >= 2
+    boxes = [
+        (10, 4, 'Guess at r17', 'the pool lock leaks on timeout', 'withdrawn: disproved at r18', 'tools', 'fault'),
+        (470, 4, 'Observation at r18', 'the waiter test passes', 'still stands', 'memory', 'memory'),
+        (10, 134, 'Episode summary', 'repeats the guess', 'retracted', 'tools', 'fault'),
+        (10, 264, 'Lesson: reset the lock first', 'rests on the summary alone', 'retracted', 'tools', 'fault'),
+        (470, 264, 'Lesson: check the notification', 'rests on the summary and the test', 'derive again from the r18 test', 'tools', 'tools')]
+    for x, y, head, detail, status, r1, r2 in boxes:
+        r = r2 if done else r1
+        s.rect(x, y, 420, 96, r, sw=2.5)
+        s.text(x + 16, y + 30, head, size=22, role=r, bold=True)
+        s.text(x + 16, y + 57, detail, size=21, color='#334155')
+        if done:
+            s.text(x + 16, y + 84, status, size=21, role=r, bold=True)
+    r = 'fault' if done else 'struct'
+    s.arrow(220, 263, 220, 232, role=r)
+    s.arrow(220, 133, 220, 102, role=r)
+    s.arrow(500, 263, 433, 190, role=r, dash=done)
+    s.arrow(680, 263, 680, 102, role='memory' if done else 'struct')
+    s.text(450, 388, 'Each arrow points to the evidence a record rests on.', size=20, color='#475569', anchor='middle')
     s.save(path)
 for k in (1, 2):
     cascade_fig(out / f'cascade_step{k}.svg', k)
@@ -374,9 +383,9 @@ def generations_fig(path, k):
         s.parts.append(f'<line x1="{x}" y1="204" x2="{x}" y2="218" stroke="#475569" stroke-width="2"/>')
         s.text(x, 238, g, size=20, bold=True, color='#0f172a', anchor='middle')
     s.parts.append('<line x1="295" y1="16" x2="295" y2="206" stroke="#64748b" stroke-width="2" stroke-dasharray="5,4"/>')
-    s.text(286, 194, 'q@r17: 2', size=19, color='#475569', bold=True, anchor='end')
-    s.parts.append('<line x1="445" y1="16" x2="445" y2="206" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="6,4"/>')
-    s.text(454, 194, 'q@r18: 1', size=19, role='memory', bold=True)
+    s.text(286, 194, 'r17 query: 2 valid', size=19, color='#475569', bold=True, anchor='end')
+    s.parts.append('<line x1="465" y1="16" x2="465" y2="206" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="6,4"/>')
+    s.text(474, 194, 'r18 query: 1 valid', size=19, role='memory', bold=True)
     bars = [
         ('summary [r16, r18)', gx[0], gx[2], 48, 'struct', '#64748b', 205),
         ('pool.py r17 [r17, r18)', gx[1], gx[2], 108, 'tools', '#b45309', 238),
@@ -389,12 +398,12 @@ def generations_fig(path, k):
         s.text(tx, y - 12, lab, size=20, color=col, bold=True)
     if k >= 2:
         s.rect(14, 254, 612, 70, 'compute', sw=2)
-        s.text(28, 282, '2. Commit r18: exclude r17 in under 1 µs', size=20, role='compute', bold=True)
-        s.text(28, 310, 'Mid-rebuild queries read pool.py directly or say partial.', size=19, color='#0f172a')
+        s.text(28, 282, 'When r18 commits, r17 entries are excluded', size=20, role='compute', bold=True)
+        s.text(28, 310, 'Until the rebuild ends, read pool.py or report partial.', size=19, color='#0f172a')
     if k >= 3:
         s.rect(14, 336, 612, 70, 'fault', sw=2.5)
-        s.text(28, 364, '3. Stale r17 worker attempts late publish', size=20, role='fault', bold=True)
-        s.text(28, 392, 'Rejected: publish only if gen == current (r18).', size=19, color='#0f172a')
+        s.text(28, 364, 'A late worker tries to publish r17 entries', size=20, role='fault', bold=True)
+        s.text(28, 392, 'Rejected, because the source is now at r18.', size=19, color='#0f172a')
     s.save(path)
 for k in (1, 2, 3):
     generations_fig(out / f'generations_step{k}.svg', k)
@@ -412,7 +421,7 @@ def _time_ticks_save(fig, path):
         ax.xaxis.set_minor_formatter(NullFormatter())
     _save(fig, path)
 sp.save = _time_ticks_save
-sp.hbars(out / 'exclusion.svg', [('Exclude 8 entries', 4e-07, 'data', '0.4 µs'), ('Check 50 candidates', 1.5e-06, 'data', '1.5 µs'), ('Re-index, local', 0.088, 'danger', '88 ms'), ('Re-index, remote batch', 0.21, 'danger', '210 ms'), ('Re-index, remote per file', 1.26, 'danger', '1.26 s')], '', log=True, size=(5.8, 2.7), xlabel='Added work per edit (log; stipulated costs)')
+sp.hbars(out / 'exclusion.svg', [('Exclude 8 entries', 4e-07, 'data', '0.4 µs'), ('Check 50 candidates', 1.5e-06, 'data', '1.5 µs'), ('Re-index, local', 0.088, 'danger', '88 ms'), ('Re-index, remote batch', 0.21, 'danger', '210 ms'), ('Re-index, remote per file', 1.26, 'danger', '1.26 s')], '', log=True, size=(5.8, 2.7), xlabel='Added local work (log scale; stipulated costs)')
 sp.save = _save
 sp.hbars_steps(str(out / 'ceff'), [('Policy A', 2.0, 'neutral', '2.00'), ('Policy B', 1.833333333, 'data', '1.83')], '', log=False, size=(4.6, 1.7), xlabel="Cost per accepted task (units of A's attempt cost)")
 print('figures written to', out)

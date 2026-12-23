@@ -35,7 +35,7 @@ def waymo_miles(step):
     fig, ax = plt.subplots(figsize=(5.8, 2.6))
     ax.plot(xs, ys, 'o-', color=sp.C['data'], lw=2.5, ms=6, zorder=3)
     ax.text(xs[0], ys[0] + 22, '22.2 million\nJune 2024', color=sp.C['data'], fontsize=12, fontweight='bold', ha='left', va='bottom')
-    ax.text(xs[-1] - 0.06, ys[-1], '271.3 million\nJune 2026', color=sp.C['data'], fontsize=12, fontweight='bold', ha='right', va='center')
+    ax.text(xs[-1] - 0.24, ys[-1], '271.3 million\nJune 2026', color=sp.C['data'], fontsize=12, fontweight='bold', ha='right', va='center')
     if step >= 2:
         d = dict(rows)
         x0, x1 = (_year('2025-06'), _year('2026-06'))

@@ -21,14 +21,14 @@ each figure. Derived and illustrative values say so here and on the slide.
     floor = median time for sizes up to 64 KB (17.0 us); bandwidth = algbw at
     16 GB (274 GB/s); knee 4.7 MB; worst ratio 1.74 at 8 MB (8 to 128 MB).
   - Bisection: 512 links x 50 GB/s = 25.6 TB/s; 4:1 gives 6.4 TB/s (Def. 3.4).
-  - Fat-tree: radix-4, three tiers, 16 hosts, 4 equal-cost paths (figure 9).
+  - Fat-tree: radix-4, three tiers, 16 hosts, 4 equal-cost paths (figure 8).
   - Oversubscription: 5,115 GB crossing; 0.200 s against 0.799 s; throughput
     1 / (0.70 + 0.30 x 4) = 0.53 (Napkin Math 3.2; 30 percent is a scenario
     input).
-  - Rails: 8 rails of 128 GPUs on 128 nodes (Sec. 3.5.3, figure 10).
+  - Rails: 8 rails of 128 GPUs on 128 nodes (Sec. 3.5.3, figure 9).
   - Torus against fat-tree at 4,096 endpoints: 512 against 2,048 cut links,
     25.6 against 102.4 TB/s, 24 hops against 5 switch traversals (Sec. 3.5.4).
-  - PFC spreading and the deadlock cycle: Sec. 3.6.1 and 3.6.2, figures 12.
+  - PFC spreading and the deadlock cycle: Sec. 3.6.1 and 3.6.2, figure 11.
   - Incast: 256 senders x 50 GB/s = 12.8 TB/s into one 50 GB/s egress
     (Def. 3.10); 32 MB fills in 2.5 us, drains in 640 us (derived).
   - Silent waste: 1,024 GPUs x 720 h = 737,280 GPU-hours; 2 and 3 percent
@@ -221,7 +221,7 @@ def rdma_path(k):
     b.append(line(290, 220, 290, 260, V['ink'], 2.5, 'ink'))
     b.append(text(305, 116, 'copy 1', 17, V['bad_t'], 'start', 'bold'))
     b.append(text(305, 240, 'copy 2', 17, V['bad_t'], 'start', 'bold'))
-    b.append(text(290, 360, '2×n host memory bounce', 18, V['bad_t'], weight='bold'))
+    b.append(text(290, 360, 'two copies in host memory', 18, V['bad_t'], weight='bold'))
     a2 = 1.0 if k >= 2 else 0.0
     r2 = []
     r2.append(text(690, 20, 'RDMA verbs + GPUDirect' if k >= 3 else 'RDMA verbs (kernel bypass)', 20, V['ink'], weight='bold'))
@@ -240,7 +240,7 @@ def rdma_path(k):
     r3.append(box(480, 262, 180, 54, V['ok_l'], V['ok'], 2.5))
     r3.append(text(570, 289, 'GPU memory', 19, V['ok_t'], weight='bold'))
     r3.append(line(662, 289, 698, 289, V['ok'], 4.0, 'ok'))
-    r3.append(text(690, 360, 'GPUDirect P2P: 0×n host bounce', 18, V['ok_t'], weight='bold'))
+    r3.append(text(690, 360, 'no copy in host memory', 18, V['ok_t'], weight='bold'))
     b.append(f'<g opacity="{a3}">' + ''.join(r3) + '</g>')
     write(f'rdma_path_step{k}.svg', 900, 385, ''.join(b))
 for k in (1, 2, 3):
@@ -318,8 +318,7 @@ ax.plot(grid, [17.04002917, 17.04003135, 17.04003368, 17.04003619, 17.04003889, 
 ax.scatter(xs, ts, s=40, color=V['bad'], zorder=3)
 ax.text(30, 2.8, 'floor ≈ 17 μs', color=V['comp'], fontsize=15, fontweight='bold')
 ax.text(10, 48000.0, 'model: floor + n/274 GB/s', color=V['comp'], fontsize=12.5, fontweight='bold', ha='left')
-ax.text(np.sqrt(mid_lo * mid_hi), 1.03, '8–128 MB gap', transform=ax.get_xaxis_transform(), color=V['bad_t'], fontsize=13, fontweight='bold', ha='center', va='bottom', clip_on=False)
-ax.text(16, 280, 'mid-range gap:\nup to 1.7× model', color=V['bad_t'], fontsize=14, fontweight='bold', ha='left')
+ax.text(16, 280, '8 to 128 MB:\nup to 1.7× model', color=V['bad_t'], fontsize=14, fontweight='bold', ha='left')
 ax.text(10, 10000.0, 'red: measured', color=V['bad'], fontsize=15, fontweight='bold')
 ax.set_xscale('log', base=2)
 ax.set_yscale('log')
@@ -351,7 +350,7 @@ def bisection(k):
     if k == 1:
         b.append(text(450, 362, '1:1 · 512 links × 50 GB/s = 25.6 TB/s each way', 24, V['comm_t'], weight='bold'))
     else:
-        b.append(text(450, 362, '4:1 spine · 25.6 ÷ 4 = 6.4 TB/s each way', 24, V['bad_t'], weight='bold'))
+        b.append(text(450, 362, '4:1 oversubscribed · 25.6 ÷ 4 = 6.4 TB/s each way', 23, V['bad_t'], weight='bold'))
     write(f'bisection_step{k}.svg', 900, 385, ''.join(b))
 for k in (1, 2):
     bisection(k)
@@ -434,7 +433,7 @@ def rails(k):
     sw_y, node_y = (70, 230)
     if k >= 3:
         b.append(box(180, 2, 540, 36, V['coord_l'], V['coord'], 2, 4, dash='6 4'))
-        b.append(text(450, 20, 'a spine bridges rails for cross-rank traffic', 17, V['coord_t'], weight='bold'))
+        b.append(text(450, 20, 'a spine connects different rails', 17, V['coord_t'], weight='bold'))
         for x in rail_x:
             b.append(line(x, sw_y - 18, x if x in (360, 540) else x + 90 if x < 450 else x - 90, 38, V['coord'], 2, dash='5 4'))
     for n, nx in enumerate(node_x):
@@ -554,9 +553,9 @@ for k in (1, 2, 3):
         b.append(text(535, 488, 'dashed: PAUSE to previous switch', 18, V['bad_t'], 'end'))
     else:
         b.append(text(280, 214, 'watchdog', 21, V['ok_t'], weight='bold'))
-        b.append(text(280, 246, 'drops 1 pkt', 21, V['ok_t'], weight='bold'))
-        b.append(text(535, 462, '1 slot frees in sw 1; ring drains', 18, V['ok_t'], 'end', 'bold'))
-        b.append(text(535, 488, 'RDMA must resend dropped pkt', 18, V['bad_t'], 'end'))
+        b.append(text(280, 246, 'drops packets', 21, V['ok_t'], weight='bold'))
+        b.append(text(535, 462, 'switch 1 has space; the loop drains', 18, V['ok_t'], 'end', 'bold'))
+        b.append(text(535, 488, 'RDMA resends the dropped packets', 18, V['bad_t'], 'end'))
     write(f'deadlock_step{k}.svg', 560, 500, ''.join(b))
 b = []
 b.append(box(5, 120, 160, 74, V['comp_l'], V['comp'], 2.5, 6))
@@ -581,7 +580,7 @@ ax.barh([1, 0], [12800.0, 50.0], color=[V['bad'], V['comm']], height=0.55)
 ax.text(12800.0 * 1.15, 1, '12.8 TB/s', va='center', fontsize=15, fontweight='bold', color=V['bad_t'])
 ax.text(50.0 * 1.15, 0, '50 GB/s', va='center', fontsize=15, fontweight='bold', color=V['comm_t'])
 ax.text(-0.02, 1, '256 senders', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
-ax.text(-0.02, 0, 'one egress', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
+ax.text(-0.02, 0, 'one port', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
 ax.set_xscale('log')
 ax.set_xlim(10, 200000.0)
 ax.set_yticks([])
@@ -652,7 +651,7 @@ ax.set_xticks([0, 100, 200, 300, 400])
 ax.set_xlabel('Gb/s')
 ax.spines['left'].set_visible(False)
 sp.save(fig, out / 'sriov_slices.svg')
-levels = [('L5', 'Cluster design', '4 units of 256 GPUs = the 1,024-GPU job', 2), ('L4', 'Fabric behavior', "PAUSE loop froze Microsoft's lossless class", 2), ('L3', 'Switch, topology', '25.6 TB/s cut at 1:1; 4:1 gives 0.53', 1), ('L2', 'Transport', 'α 1.5 μs, β 50 GB/s, crossover 75 KB', 1), ('L1', 'Wire and link', 'PAM4 + FEC; copper to 3 m, then optics', 1)]
+levels = [('L5', 'Cluster design', '4 units of 256 GPUs = the 1,024-GPU job', 2), ('L4', 'Fabric behavior', "PAUSE loop froze Microsoft's lossless class", 2), ('L3', 'Switch, topology', '4:1 spine cuts 25.6 TB/s to 6.4 TB/s', 1), ('L2', 'Transport', 'α 1.5 μs, β 50 GB/s, crossover 75 KB', 1), ('L1', 'Wire and link', 'PAM4 + FEC; copper to 3 m, then optics', 1)]
 for k in (1, 2):
     b = []
     for i, (tag, name, note, first) in enumerate(levels):

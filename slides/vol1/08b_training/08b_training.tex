@@ -128,7 +128,7 @@
   {\normalsize Write the four kinds of state a step holds, the bytes per parameter\\of mixed-precision Adam, and which term grows with batch size.}\\[0.4cm]
   \uncover<2->{%
     \safeimg[width=0.85\textwidth,height=2.2cm,keepaspectratio]{static_bytes.pdf}\\[0.1cm]
-    {\normalsize Batch 32, mixed precision: 24 static $+$ 86 activations $+$ 201 scores $=$ \textbf{311 GB}}}
+    {\normalsize 24 GB fixed $+$ 287 GB of activations that grow with the batch $=$ \textbf{311 GB}}}
   \mlsyscredit{Model Training, \S8.3.2 and Napkin Math 8.3.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -184,10 +184,10 @@
       {\footnotesize\textcolor{midgray}{Google TPU v3 board: TPUs pioneered BF16 for deep learning training.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Training, Fig.\ 10 (NVIDIA datasheets, dense rates). Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
+  \mlsyscredit{Model Training, Fig.\ 9 (NVIDIA datasheets, dense rates). Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Leaving FP32 does more than halve activation bytes, because hardware puts nearly all its throughput into narrow matrix units. In Figure 10 (log scale, dense peak rates), NVIDIA's 2017 Volta V100, the first Tensor Core GPU, reached 15.7 TFLOP/s in FP32 against 125 TFLOP/s in 16-bit. From V100 to NVIDIA's 2024 B200, dense peak FP32 grew 4.8 times while 16-bit throughput grew 18 times, alongside Google's TPU v3 (right), which kept the BF16 format TPU v2 introduced. The H100 reaches 989 TFLOP/s dense FP16/BF16 versus 67 TFLOP/s in FP32, a 15-fold gap leaving 14 of 15 FLOPs idle. TensorFloat-32 (TF32) reaches 494.5 TFLOP/s; 8-bit FP8 and 4-bit FP4 follow in Lecture 10b.
+    Leaving FP32 does more than halve activation bytes, because hardware puts nearly all its throughput into narrow matrix units. In Figure 9 (log scale, dense peak rates), NVIDIA's 2017 Volta V100, the first Tensor Core GPU, reached 15.7 TFLOP/s in FP32 against 125 TFLOP/s in 16-bit. From V100 to NVIDIA's 2024 B200, dense peak FP32 grew 4.8 times while 16-bit throughput grew 18 times, alongside Google's TPU v3 (right), which kept the BF16 format TPU v2 introduced. The H100 reaches 989 TFLOP/s dense FP16/BF16 versus 67 TFLOP/s in FP32, a 15-fold gap leaving 14 of 15 FLOPs idle. TensorFloat-32 (TF32) reaches 494.5 TFLOP/s; 8-bit FP8 and 4-bit FP4 follow in Lecture 10b.
 
     \notecue{Check}{Why do hardware architects favor narrow formats? Smaller multipliers pack denser in silicon and move fewer bytes per operand.}
 
@@ -202,7 +202,7 @@
 \begin{frame}{FP16 gives up range; BF16 gives up precision}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.2cm,keepaspectratio]{fp_formats_step}{4}
-  \mlsyscredit{Model Training, \S8.6.3 and table 9. FP32 and BF16 range ends from the IEEE 754 and bfloat16 formats.}
+  \mlsyscredit{Model Training, \S8.6.3 and table 6. FP32 and BF16 range ends from the IEEE 754 and bfloat16 formats.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Cutting a floating-point number from 32 bits to 16 forces a choice between exponent range and mantissa precision. Under the IEEE 754 floating-point standard, FP32 uses 1 sign bit, 8 exponent bits for range, and 23 mantissa bits for roughly 7 decimal digits. FP16 keeps 5 exponent bits and 10 mantissa bits (about 3 digits), narrowing its normal range to $6.1 \times 10^{-5}$ through 65,504, with reduced-precision subnormals to about $6 \times 10^{-8}$ often flushed to zero. BF16 keeps FP32's 8 exponent bits and cuts the mantissa to 7 bits, preserving full range at 2 to 3 digits. Because deep backpropagation often produces small gradients (Lecture 5), a $10^{-6}$ gradient stays normal in FP32 and BF16 yet falls below FP16's normal floor.
@@ -213,19 +213,19 @@
   }
 \end{frame}
 
-\begin{frame}{A small update vanishes into a 16-bit weight}
+\begin{frame}{What happens when a tiny update meets a 16-bit weight?}
   \mlsysactivity{Predict}{2 min}
   \centering
   {\normalsize A weight of 0.5 is stored in FP16. The optimizer adds 0.0001.\\What is stored now? After 10,000 such updates?}\\[0.3cm]
   \uncover<2->{%
     \only<-2|handout:0>{\safeimg[width=0.92\textwidth,height=4.0cm,keepaspectratio]{swamp_step1.pdf}}%
     \only<3-|handout:1>{\safeimg[width=0.92\textwidth,height=4.0cm,keepaspectratio]{swamp_step2.pdf}}}
-  \mlsyscredit{Derived from the IEEE 754 FP16 format; checked with numpy float16. Rule of 2,048: Model Training, \S8.6.3; Micikevicius et al. 2018.}
+  \mlsyscredit{Derived from the IEEE 754 FP16 format; checked with numpy float16. Rounding rule: Model Training, \S8.6.3; Micikevicius et al. 2018.}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
     Narrow mantissas create a second failure even when numbers stay inside normal range. Suppose an FP16 weight of 0.5 receives an update of 0.0001 once, then 10,000 times. Predict both stored values before reading on.
 
-    \notecue{Check}{FP16 stores 0.5 both times. A tempting answer is 0.5001 and 1.5, which assumes exact decimal arithmetic. Near 0.5, FP16's grid spacing is $2^{-11} \approx 4.9 \times 10^{-4}$, so 0.5001 lies closer to 0.5 than to 0.50049 and rounds back to 0.5. After 10,000 steps, FP32 reaches 1.5 while FP16 stays at 0.5. Updates over 2,048 times smaller than a weight vanish in this rounding loss, called swamping (Micikevicius et al., 2018), which requires an FP32 master copy.}
+    \notecue{Check}{FP16 stores 0.5 both times. A tempting answer is 0.5001 and 1.5, which assumes exact decimal arithmetic. Near 0.5, FP16's grid spacing is $2^{-11} \approx 4.9 \times 10^{-4}$, so 0.5001 lies closer to 0.5 than to 0.50049 and rounds back to 0.5. After 10,000 steps, FP32 reaches 1.5 while FP16 stays at 0.5. An update smaller than half the gap to the next FP16 value vanishes in this rounding loss, called swamping (Micikevicius et al., 2018), which requires an FP32 master copy.}
 
     \notecue{Watch for}{BF16 does not prevent swamping; its spacing near 0.5 is $2^{-8} \approx 3.9 \times 10^{-3}$, coarser still. Swamping is sum rounding, not underflow.}
 
@@ -237,7 +237,7 @@
 
 \begin{frame}{Loss scaling moves small gradients into FP16's range}
   \centering
-  \mlsyssteps[width=0.94\textwidth,height=4.45cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
+  \mlsyssteps[width=0.94\textwidth,height=4.2cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
   {\normalsize\uncover<2->{Scaling the loss by $S$ adds $\log_2 S$ to every gradient's exponent.}}\\[0.05cm]
   {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} overflow past 65,504 $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
   \mlsyscredit{Data: Micikevicius et al., ICLR 2018, Figure 3 (SSD activation gradients, FP32 training; bins read from the figure, redrawn) and \S3.2 ($\times 8$). Rule: Model Training, \S8.6.3.}
@@ -297,7 +297,7 @@
   }
 \end{frame}
 
-\begin{frame}{16-bit arithmetic: 518 days to 35, and 598 GB to 311}
+\begin{frame}{16-bit arithmetic cuts 518 days to 35 and 598 GB to 311 GB}
   \begin{columns}[c]
     \begin{column}{0.46\textwidth}
       \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{precision_days_col.pdf}
@@ -496,48 +496,28 @@
   }
 \end{frame}
 
-\begin{frame}{You already call it, because one PyTorch function picks the kernel}
-  \centering\vspace{-0.15cm}
-  {\small\ttfamily out = F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)}\\[0.04cm]
-  {\footnotesize\textcolor{midgray}{GPT-2 XL attention, one sequence: 25 heads, 1,024 tokens, head width 64, FP32, CPU.}}\\[0.18cm]
-  \begin{columns}[c]
-    \begin{column}{0.58\textwidth}
-      {\scriptsize\ttfamily
-      \begin{tabular}{@{}lrr@{}}
-        \multicolumn{3}{@{}l}{\normalfont\bfseries\color{GreenLine}== default dispatch (fused)} \\
-        operator & self MB & total ms \\
-        \_sdpa\_flash\_attention\_for\_cpu & -3.6 & \textcolor{GreenLine}{\textbf{13.16}} \\
-        aten::empty\_strided & \textcolor{GreenLine}{\textbf{6.6}} & 0.17 \\[0.12cm]
-        \multicolumn{3}{@{}l}{\normalfont\bfseries\color{RedLine}== forced math backend} \\
-        \_sdpa\_attention\_math & -124.3 & \textcolor{RedLine}{\textbf{45.23}} \\
-        aten::bmm & \textcolor{RedLine}{\textbf{111.4}} & 21.13 \\
-        aten::\_safe\_softmax & -26.2 & 19.02 \\
-      \end{tabular}}
-    \end{column}
-    \begin{column}{0.39\textwidth}
-      \centering
-      \begin{tikzpicture}[font=\scriptsize]
-        \node[anchor=west, font=\scriptsize\bfseries, text=darktext] at (0, 2.35) {Runtime (ms)};
-        \fill[GreenL, draw=GreenLine] (0, 1.78) rectangle (1.16, 2.16);
-        \node[anchor=west, text=GreenLine, font=\scriptsize\bfseries] at (1.26, 1.97) {Default: 13.2 ms};
-        \fill[RedL, draw=RedLine] (0, 1.32) rectangle (4.0, 1.70);
-        \node[anchor=east, text=RedLine, font=\scriptsize\bfseries] at (3.92, 1.51) {Math: 45.2 ms (3.4$\times$)};
-        \node[anchor=west, font=\scriptsize\bfseries, text=darktext] at (0, 0.88) {Peak allocation (MB)};
-        \fill[GreenL, draw=GreenLine] (0, 0.32) rectangle (0.24, 0.70);
-        \node[anchor=west, text=GreenLine, font=\scriptsize\bfseries] at (0.34, 0.51) {Default: 6.6 MB};
-        \fill[RedL, draw=RedLine] (0, -0.14) rectangle (4.0, 0.24);
-        \node[anchor=east, text=RedLine, font=\scriptsize\bfseries] at (3.92, 0.05) {Math: 111.4 MB};
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-  \vspace{0.15cm}
-  {\small\uncover<2->{Math path materializes a 104.9 MB score matrix and runs 3.4$\times$ slower; same output to $10^{-6}$.}}
+\begin{frame}{One PyTorch call picks the fused attention kernel for you}
+  \centering
+  {\normalsize\ttfamily F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)}\\[0.25cm]
+  \begin{tikzpicture}[font=\small]
+    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 3.55) {Runtime};
+    \fill[GreenL, draw=GreenLine] (0, 2.75) rectangle (2.33, 3.25);
+    \node[anchor=west, text=GreenLine, font=\small\bfseries] at (2.43, 3.0) {Default (fused): 13.2 ms};
+    \fill[RedL, draw=RedLine] (0, 2.1) rectangle (8.0, 2.6);
+    \node[anchor=west, text=RedLine, font=\small\bfseries] at (8.1, 2.35) {Unfused: 45.2 ms};
+    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 1.5) {Largest allocation};
+    \fill[GreenL, draw=GreenLine] (0, 0.7) rectangle (0.47, 1.2);
+    \node[anchor=west, text=GreenLine, font=\small\bfseries] at (0.57, 0.95) {Default (fused): 6.6 MB};
+    \fill[RedL, draw=RedLine] (0, 0.05) rectangle (8.0, 0.55);
+    \node[anchor=west, text=RedLine, font=\small\bfseries] at (8.1, 0.3) {Unfused: 111.4 MB};
+  \end{tikzpicture}\\[0.15cm]
+  {\normalsize\uncover<2->{The unfused path stores the whole score matrix; the outputs match to $10^{-6}$.}}
   \mlsyscredit{Our torch.profiler run, PyTorch 2.13, Apple M5 Max CPU (images/sdpa\_profile.py; rows from images/data/sdpa\_profile.txt). API: PyTorch docs, scaled\_dot\_product\_attention.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     In practice, you get that speedup from one PyTorch call, \texttt{F.scaled\_dot\_product\_attention}, rather than writing custom tiling kernels. This \texttt{torch.profiler} trace measures one GPT-2 XL sequence with 25 heads, 1,024 tokens, and head width 64 in FP32 (PyTorch 2.13, Apple M5 Max CPU, \texttt{images/sdpa\_profile.py}). Default dispatch picks the fused flash kernel, allocating only the 6.6 MB output in 13.16 ms. Forcing the unfused math backend materializes the 104.9 MB score matrix (111.4 MB allocated) and takes 45.23 ms, or 3.4 times slower, while matching numerically to $10^{-6}$. On FP16/BF16 GPUs, the same call invokes the FlashAttention CUDA kernel. Across Section 3, FlashAttention keeps two numbers per row instead of the score matrix, leaving only ordinary activations to handle next.
 
-    \notecue{Watch for}{Negative \texttt{self MB} means an operator freed an intermediate tensor. These CPU timings illustrate dispatch behavior rather than GPU throughput.}
+    \notecue{Watch for}{These CPU timings illustrate dispatch behavior rather than GPU throughput.}
 
     \notecue{Teach}{Skip in a 50-minute class and summarize Tiling by noting that FlashAttention keeps two numbers per row.}
 
@@ -571,14 +551,11 @@
   }
 \end{frame}
 
-\begin{frame}[t]{Accumulation adds micro-batch gradients, then updates once}
-  \vspace{-0.24cm}
+\begin{frame}{Accumulation adds micro-batch gradients, then updates once}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=2.66cm,keepaspectratio]{grad_accum_step}{3}\\[0.04cm]
-  {\footnotesize\textbf{$K$ equal-sized micro-batches, weights fixed}\enspace\textcolor{midgray}{(each $g_j$ = mean gradient over $b$ examples)}}\\[0.01cm]
-  {\small $\displaystyle \frac{1}{B}\sum_{i=1}^{B}\nabla \ell_i \;=\; \frac{1}{K}\sum_{j=1}^{K}\underbrace{\Bigl(\frac{1}{b}\sum_{i\in\text{micro-batch } j}\nabla \ell_i\Bigr)}_{g_j}, \qquad B = K\,b$}\\[0.01cm]
-  {\footnotesize\uncover<3->{\textbf{GPT-2 XL ($K{=}2 \times b{=}16$ seqs):} 24.0 GB static $+$ 42.8 GB activations $=$ \textbf{66.8 GB} (vs.\ 109.6 GB, $B{=}32$).\\[-0.08cm]
-  Same FLOPs per update; one optimizer step per two passes.}}
+  \mlsyssteps[width=0.92\textwidth,height=3.9cm,keepaspectratio]{grad_accum_step}{3}\\[0.25cm]
+  {\normalsize\uncover<3->{The average of equal micro-batch means is the mean over all 32 sequences.}}\\[0.12cm]
+  {\normalsize\uncover<3->{GPT-2 XL: 24.0 GB static $+$ 42.8 GB activations $=$ \textbf{66.8 GB}, down from 109.6 GB.}}
   \mlsyscredit{Model Training, \S8.6.5, Eq.\ 10, Napkin Math 8.10 (interactive Explore figure: Gradient Accumulation).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -611,7 +588,7 @@
       \uncover<2->{\textbf{Sum of four means} $=$ 4$\times$ the batch mean. Divide each loss by 4.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Adapted from Model Training, listing 8 and \S8.6.5 (practical considerations).}
+  \mlsyscredit{Adapted from Model Training, listing 7 and \S8.6.5 (practical considerations).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     Because accumulation relies on averaging micro-batch gradients, omitting the division inflates updates and can break training. This loop accumulates four micro-batches under SGD (\texttt{lr=0.1, momentum=0.9}) before stepping, yet training diverges as if the learning rate were too high. Before reading on, find the bug in the highlighted line and name the fix.
@@ -640,7 +617,7 @@
   }
 \end{frame}
 
-\begin{frame}{For GPT-2 XL, eight segment inputs replace 85.6 GB}
+\begin{frame}{Eight segments cut GPT-2 XL's activations to 11.5 GB}
   \centering
   \vspace*{0.2cm}
   \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{ckpt_segments_step}{2}\\[0.2cm]
@@ -654,11 +631,11 @@
   }
 \end{frame}
 
-\begin{frame}{Checkpoints every $\sqrt{L}$ layers minimize memory}
+\begin{frame}{For equal layers, a checkpoint every $\sqrt{L}$ layers is best}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{sqrt_ckpt_step}{2}\\[0.1cm]
   {\small\uncover<2->{Measured: a 1,000-layer ResNet, 48 GB $\rightarrow$ 7 GB for 30\% more time (Chen et al. 2016).}}
-  \mlsyscredit{Model Training, \S8.6.5.2 and table 13 (curve derived, equal layers); Chen et al. 2016, abstract.}
+  \mlsyscredit{Model Training, \S8.6.5.3 and table 9 (curve derived, equal layers); Chen et al. 2016, abstract.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Why divide 48 layers into 8 segments rather than fewer or more? For $L = 48$ equal layers and $k$ evenly spaced checkpoints, peak activation memory in layer-equivalents (one layer's activations) is $k$ stored boundaries plus $48/k$ rebuilt layers, or $k + 48/k$. Both $k = 1$ and $k = 48$ give 49 units, whereas $k = \sqrt{48} \approx 7$ and GPT-2 XL's $k = 8$ hit about 14, cutting activation memory 71 percent for one extra forward pass (+33 percent arithmetic). Chen et al. (2016), who analyzed this $\sqrt{L}$ schedule, cut a 1,000-layer ResNet from 48 GB to 7 GB for 30 percent more time.
@@ -673,11 +650,10 @@
   }
 \end{frame}
 
-\begin{frame}{Recomputing only the attention core costs 7\% against 39\%}
+\begin{frame}{Recomputing only attention adds 7\% to a layer's time, not 39\%}
   \centering
   \safeimg[width=0.95\textwidth,height=3.9cm,keepaspectratio]{selective_recompute.pdf}\\[0.2cm]
-  {\normalsize Bytes saved per layer: $sbh\,(34 + 5as/h)$.\enspace GPT-2 XL: $34 + 80$.}\\[0.1cm]
-  {\normalsize\uncover<2->{Dropping and recomputing the 80 (the scores) takes 287 $\rightarrow$ \textbf{85.6 GB}, 70.2\% less.}}
+  {\normalsize\uncover<2->{For GPT-2 XL, dropping only the scores takes activations from 287 to \textbf{85.6 GB}.}}
   \mlsyscredit{Korthikanti et al., Reducing Activation Recomputation in Large Transformer Models, MLSys 2023, arxiv.org/abs/2205.05198: Table 4 (one layer of a 22B GPT, A100) and Table 2. GPT-2 XL values derived.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
@@ -764,17 +740,16 @@
   }
 \end{frame}
 
-\begin{frame}{Beyond one GPU: DDP replicates state; ZeRO/FSDP shards it}
+\begin{frame}{On eight GPUs, sharding cuts Llama 3 8B from 128 to 16 GB each}
   \begin{columns}[c]
     \begin{column}{0.67\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.45cm,keepaspectratio]{zero_shard_step}{3}
     \end{column}
     \begin{column}{0.30\textwidth}
-      {\centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\par}\vspace{0.12cm}
+      {\centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\\[0.05cm]{\footnotesize\textcolor{midgray}{Eight-GPU server board (B200)}}\par}\vspace{0.15cm}
       \raggedright\footnotesize
-      \textbf{8$\times$ H100 NVLink} (450 GB/s/dir):\\[0.08cm]
-      GPT-2 XL Ring AllReduce: \textbf{12 ms} (2\% of 0.60 s step).\\[0.08cm]
-      \uncover<3->{\textcolor{mlsysaccent}{\textbf{ZeRO-3 / FSDP:}} 8$\times$ less state per GPU at \textbf{1.5$\times$} comm. volume.}
+      \textbf{Full copy:} GPT-2 XL averages its gradients in 12 ms, 2\% of a step.\\[0.15cm]
+      \uncover<3->{\textbf{Split everything:} 8$\times$ less state, 1.5$\times$ the bytes sent.}
     \end{column}
   \end{columns}
   \mlsyscredit{Model Training, \S8.7 (8$\times$ H100 NVLink; Rajbhandari et al.\ SC 2020). Photo: Pokiiri (CC BY-SA 4.0), Wikimedia Commons.}
@@ -827,7 +802,7 @@
   }
 \end{frame}
 
-\begin{frame}{Back to AlexNet, where one H100 now holds the step at a price}
+\begin{frame}{One H100 now holds the step that needed seven, at a price}
   \begin{columns}[c]
     \begin{column}{0.64\textwidth}
       \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{scoreboard_costs.pdf}
@@ -839,7 +814,7 @@
     \end{column}
   \end{columns}
   \vspace{0.25cm}
-  \centering{\small\uncover<3->{It fits; a profile now finds the limiting term, a one-core tokenizer (48\% busy).}}
+  \centering{\small\uncover<3->{Now a profile finds the limiting term, a one-core tokenizer that leaves the GPU 48\% busy.}}
   \mlsyscredit{Model Training, Napkin Math 8.10 and \S8.6.6. Photo: Fritzchens Fritz (CC0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%

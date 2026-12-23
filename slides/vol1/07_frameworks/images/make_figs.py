@@ -17,50 +17,45 @@ import slideplot as sp
 out = Path(__file__).parent
 C = sp.C
 plt = sp.plt
-ops = [('PyTorch ATen (eager)', 2658.0, 'neutral', '2,658'), ('TensorFlow (eager)', 1563.0, 'neutral', '1,563'), ('ONNX standard', 203.0, 'compute', '203'), ('Core ATen IR', 192.0, 'compute', '192'), ('JAX lax primitives', 135.0, 'compute', 'about 135'), ('XLA HLO', 123.0, 'compute', '123')]
+ops = [('PyTorch ATen (eager)', 2658.0, 'neutral', '2,658'), ('TensorFlow (eager)', 1563.0, 'neutral', '1,563'), ('ONNX standard', 203.0, 'compute', '203'), ('Core ATen IR', 192.0, 'compute', '192'), ('JAX lax primitives', 180.0, 'compute', 'about 180'), ('XLA HLO', 123.0, 'compute', '123')]
 for k, step in ((1, 2), (2, None)):
     sp.hbars(out / f'ops_surface_step{k}.svg', ops, '', log=False, step=step, xlabel='Operators defined (2025)')
 sp.hbars_steps(out / 'decode', [('Read 3 GB of weights (HBM)', 0.8955223881, 'memory', '0.9 ms'), ('Launch 576 kernels', 2.88, 'neutral', '2.9 ms'), ('Eager: dispatch + launch', 8.64, 'danger', '8.6 ms')], 'ms', log=False, xlabel='Time for one decoding step on an H100 (ms)')
 
 def dispatch_share(path, k):
     rows = [
-        ('Small op\n(1 μs kernel)', 15, 1, '16 μs'),
-        ('Large op\n(100 μs kernel)', 15, 100, '115 μs'),
-        ('5 fused ops\n(compiled)', 5, 4, '9 μs vs. 55 μs eager\n(10 μs/op Python only)'),
+        ('Small op\n(1 μs kernel)', 15, 1),
+        ('Large op\n(100 μs kernel)', 15, 100),
     ]
-    fig, ax = plt.subplots(figsize=(5.8, 2.55))
+    fig, ax = plt.subplots(figsize=(5.8, 2.1))
     n = len(rows)
-    for i, (label, disp, kern, note_txt) in enumerate(rows):
+    for i, (label, disp, kern) in enumerate(rows):
         y = n - 1 - i
         shown = i < k
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'] if shown else 'white')
-        if i == 2:
-            ax.text(101.5, y, note_txt, ha='left', va='center', fontsize=11, fontweight='bold', color=C['data'], alpha=1.0 if shown else 0.0)
         if not shown:
             continue
         d = 100.0 * disp / (disp + kern)
         k_pct = 100.0 - d
-        bar_col = C['data'] if i == 2 else C['compute']
+        bar_col = C['compute']
         ax.barh(y, d, color=C['neutral'], height=0.58)
         ax.barh(y, k_pct, left=d, color=bar_col, height=0.58)
-        d_lab = ('launch ' if i == 2 else 'dispatch ') + f'{d:.0f}%' if d > 30 else f'{d:.0f}%'
+        d_lab = f'dispatch {d:.0f}%' if d > 30 else f'{d:.0f}%'
         ax.text(d / 2, y, d_lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white')
         if k_pct > 28:
-            k_lab = ('fused ' if i == 2 else 'kernel ') + f'{k_pct:.0f}%'
+            k_lab = f'kernel {k_pct:.0f}%'
             ax.text(d + k_pct / 2, y, k_lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white')
         else:
             ax.text(101.5, y, f'kernel {k_pct:.0f}%', ha='left', va='center', fontsize=11.5, fontweight='bold', color=bar_col)
-    if k >= 3:
-        ax.axhline(0.5, color=C['grid'], lw=0.9, ls='--')
-    ax.set_xlim(0, 140)
+    ax.set_xlim(0, 125)
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_xticklabels(['0%', '25%', '50%', '75%', '100%'])
     ax.set_ylim(-0.6, n - 0.35)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Share of step time (single op: 15 μs host; 5-op: 5 μs launch + 4 μs fused vs. 10 μs/op Python)')
+    ax.set_xlabel('Share of the time for one operation')
     sp.save(fig, path)
-for k in (1, 2, 3):
+for k in (1, 2):
     dispatch_share(out / f'dispatch_share_step{k}.svg', k)
 
 def pt2_speedups(path, k):
@@ -95,7 +90,7 @@ def train_memory(path, k):
     w = 102.228128
     lo, hi = (8.408912512, 12.40891251)
     a_lo, a_hi = (64.0, 96.0)
-    rows = [('FP32 weights', w, w, 'memory', '102.2 MB'), ('Training, batch 64', lo * 1000.0, hi * 1000.0, 'compute', '8.4–12.4 GB in all'), ('Saved activations,\nbatch 512', a_lo * 1000.0, a_hi * 1000.0, 'danger', '64–96 GB')]
+    rows = [('ResNet-50 weights', w, w, 'memory', '102.2 MB'), ('Training, batch 64', lo * 1000.0, hi * 1000.0, 'compute', '8.4–12.4 GB in all'), ('Saved activations,\nbatch 512', a_lo * 1000.0, a_hi * 1000.0, 'danger', '64–96 GB')]
     fig, ax = plt.subplots(figsize=sp.SIZE)
     n = len(rows)
     for i, (label, lo, hi, ck, text) in enumerate(rows):
@@ -215,7 +210,7 @@ def tensor_layout():
                     x, y = 86 + c * 62, 50 + r * 50
                     s.append(_rect(x, y, 56, 44, C['data_l'], C['data'], 2.0))
                     s.append(_txt(x + 28, y + 22, str(vals_t[r][c]), 23, True, C['data']))
-            s.append(_txt(145, 218, '0 bytes copied!', 21, True, C['data']))
+            s.append(_txt(145, 218, 'nothing copied', 21, True, C['data']))
 
         # Right top: Row-major 1D memory
         s.append(_txt(320, 24, 'Row-major (PyTorch default): strides = [3, 1]', 21, True, C['memory'], 'start'))
@@ -248,7 +243,7 @@ def tensor_layout():
                 s.append(_txt(x + 42, y + 26, str(v), 24, True, tc))
                 s.append(_txt(x + 42, y + 68, f'[{idx}]', 20, False, C['neutral']))
         else:
-            s.append(_txt(320, 156, 't.T metadata view: shape (3, 2), strides = [1, 3]', 21, True, C['data'], 'start'))
+            s.append(_txt(320, 156, 't.T reads the same memory with strides = [1, 3]', 21, True, C['data'], 'start'))
             # Show strided read order of t.T across the SAME 1D storage (keeps step continuity >= 55 primitives!)
             t_order = [(1, '[0]'), (4, '[3]'), (2, '[1]'), (5, '[4]'), (3, '[2]'), (6, '[5]')]
             for idx, (v, addr) in enumerate(t_order):
@@ -262,7 +257,7 @@ def tensor_layout():
             1: (C['memory'], C['memory_l'], '1D storage is flat: shape and strides map (i, j) to memory.'),
             2: (C['compute'], C['compute_l'], 'offset = i*s0 + j*s1: (1,0)=4 at [3] row-major vs. [1] col-major.'),
             3: (C['danger'], C['danger_l'], 'Row 0: [0,1,2] coalesces; strided [0,2,4] wastes cache lines.'),
-            4: (C['data'], C['data_l'], 'Zero-copy .T swaps strides in O(1); .contiguous() copies bytes.'),
+            4: (C['data'], C['data_l'], 'A transpose swaps the strides; only .contiguous() copies the data.'),
         }
         bc, bf, btxt = banners[step]
         s.append(_rect(20, 290, 860, 62, bf, bc, 2.2, 8))
@@ -279,7 +274,7 @@ def allocator_blocks():
         # Pool frame: 12 units across x = 48..852 (each unit = 67 px)
         ux = 67
         ox, oy, bh = 48, 108, 84
-        s.append(_txt(450, 26, 'GPU caching allocator pool (12 units reserved from CUDA driver)', 22, True, C['text']))
+        s.append(_txt(450, 26, 'GPU memory the framework keeps for reuse (12 units)', 22, True, C['text']))
         # Unit index ticks
         for u in range(13):
             x = ox + u * ux
@@ -292,28 +287,28 @@ def allocator_blocks():
                       (4, 4, 'B (4, live)', C['memory_l'], C['memory']),
                       (8, 4, 'C (4, live)', C['memory_l'], C['memory'])]
             metrics = 'Allocated: 12  |  Cached free: 0  |  Reserved: 12'
-            note_col, note_bg, note = C['memory'], C['memory_l'], 'Step 1: live tensors A, B, and C fill all 12 pool units.'
+            note_col, note_bg, note = C['memory'], C['memory_l'], 'Tensors A, B, and C fill all 12 units.'
         elif step == 2:
             blocks = [(0, 4, 'A (4, live)', C['memory_l'], C['memory']),
                       (4, 2, 'D (2)', C['compute_l'], C['compute']),
-                      (6, 2, 'free 2', '#F3F4F6', '#666666'),
+                      (6, 2, 'free (2)', '#F3F4F6', '#666666'),
                       (8, 4, 'C (4, live)', C['memory_l'], C['memory'])]
             metrics = 'Allocated: 10  |  Cached free: 2  |  Reserved: 12'
-            note_col, note_bg, note = C['compute'], C['compute_l'], 'Step 2: B freed to cache; D(2) carved, leaving 2 free.'
+            note_col, note_bg, note = C['compute'], C['compute_l'], 'B is freed, and D takes 2 of its 4 units.'
         elif step == 3:
             blocks = [(0, 4, 'free (4)', C['data_l'], C['data']),
                       (4, 2, 'D (2)', C['compute_l'], C['compute']),
-                      (6, 2, 'free 2', C['data_l'], C['data']),
+                      (6, 2, 'free (2)', C['data_l'], C['data']),
                       (8, 4, 'C (4, live)', C['memory_l'], C['memory'])]
             metrics = 'Allocated: 6  |  Cached free: 6 (4+2)  |  Reserved: 12'
-            note_col, note_bg, note = C['data'], C['data_l'], 'Step 3: A freed; 6 units free in cache, split 4 + 2 by D.'
+            note_col, note_bg, note = C['data'], C['data_l'], 'A is freed, but D splits the 6 free units into 4 and 2.'
         else:
             blocks = [(0, 4, 'free (4)', C['data_l'], C['data']),
                       (4, 2, 'D (2)', C['compute_l'], C['compute']),
-                      (6, 2, 'free 2', C['data_l'], C['data']),
+                      (6, 2, 'free (2)', C['data_l'], C['data']),
                       (8, 4, 'C (4, live)', C['memory_l'], C['memory'])]
-            metrics = 'Request E (6 contiguous): max free = 4 < 6 → CUDA OOM'
-            note_col, note_bg, note = C['danger'], C['danger_l'], 'Step 4: E(6) fails with OOM despite 6 free units (fragmented).'
+            metrics = ''
+            note_col, note_bg, note = C['danger'], C['danger_l'], 'E fails with an out-of-memory error, although 6 units are free.'
 
         for start, width, lab, fc, ec in blocks:
             x, w = ox + start * ux + 2, width * ux - 4
@@ -324,7 +319,7 @@ def allocator_blocks():
         if step == 4:
             # Red incoming request bar hovering above slots 0..6
             s.append(_rect(ox + 2, 52, 6 * ux - 4, 42, C['danger_l'], C['danger'], 2.5, 6))
-            s.append(_txt(ox + 3 * ux, 73, 'Request E (6 units): blocked by D(2)', 20, True, C['danger']))
+            s.append(_txt(ox + 3 * ux, 73, 'E needs 6 adjacent units', 20, True, C['danger']))
 
         # Metrics bar
         mcol = C['danger'] if step == 4 else C['text']

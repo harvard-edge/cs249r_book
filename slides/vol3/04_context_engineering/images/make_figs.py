@@ -17,8 +17,7 @@ label offsets are layout. "CE" is the rendered chapter. Sources:
     vol3/04_context_engineering/data/fiction_livebench_by_length.csv.
   - slides/vol3/04_context_engineering/images/data/lost_in_the_middle_gpt35_turbo_20docs.csv and ContextUse (Liu et al. 2024; Shi et
     al. 2023; the RULER bar), RulerEffectiveLength (Hsieh et al. 2024, Table 3),
-    SummarizationFaithfulness (Maynez et al. 2020), PrefixCaching (Zheng et
-    al. 2024, SGLang).
+    SummarizationFaithfulness (Maynez et al. 2020).
   - Real artifacts, text copied exactly: vLLM v0.6.0
     vllm/core/block/prefix_caching_block.py lines 834 to 855; inotify(7),
     Linux man-pages 6.19 (2026-02-14); and output of real runs recorded in
@@ -212,6 +211,22 @@ def partition():
             s.line(774, 170, 796, 170, V['sto_s'], sw=2.5, arrow='av')
         s.save(f'partition_step{k}.svg')
 
+def manifest():
+    """Canvas 900 x 330. The repair's next request, after the chapter's table 1."""
+    s = Svg(900, 330)
+    s.text(170, 26, 'In the history', size=21, anchor='middle', weight='bold')
+    s.text(640, 26, 'In the next call', size=21, anchor='middle', weight='bold')
+    rows = [('The rules set by the user', 'Every rule, word for word', 'keep the public API; do not deploy'), ('Whole source and test files', 'The notification code at r17', 'excerpts of src/pool.py and its test'), ('The full test log', 'One result, with its conditions', 'r17: connection free, waiter still blocked'), ('Pages about a timeout', 'The status of each hypothesis', 'timeout lost support; missed wake-up open')]
+    for i, (old, new, sub) in enumerate(rows):
+        y = 42 + i * 72
+        s.rect(10, y, 320, 62, V['str_f'], V['str_s'], sw=2, rx=6)
+        s.text(170, y + 38, old, size=19, anchor='middle', fill='#475569')
+        s.line(338, y + 31, 382, y + 31, V['gray'], sw=2.5, arrow='ag')
+        s.rect(390, y, 500, 62, V['ctx_f'], V['ctx_s'], sw=2.5, rx=6)
+        s.text(408, y + 26, new, size=19, weight='bold', fill=V['ctx_t'])
+        s.text(408, y + 50, sub, size=18)
+    s.save('manifest.svg')
+
 def bill():
     t = np.arange(1, 30 + 1)
     fig, ax = plt.subplots(figsize=(5.8, 2.2))
@@ -295,7 +310,7 @@ def liu():
         dx = 1.4 if i == 1 else 0
         ax.text(xx + dx, yy - 4.5 if below else yy + 2.2, f'{yy:.1f}', ha='center', fontsize=11, color=C['memory'], fontweight='bold')
     ax.axhline(56.1, color=C['danger'], ls='--', lw=1.8)
-    ax.text(0.4, 46.5, 'Dashed: no documents at all, 56.1%', ha='left', fontsize=11, color=C['danger'], fontweight='bold')
+    ax.text(12, 72, 'Dashed: no documents at all, 56.1%', ha='center', fontsize=11, color=C['danger'], fontweight='bold')
     ax.set_xticks(pos)
     ax.set_xlim(0, max(pos) + 1)
     ax.set_ylim(44, 82)
@@ -363,9 +378,6 @@ def zones():
 def layout_bars():
     sp.hbars(out / 'layout_bars.svg', [('Volatile field first', 4.23, 'danger', '$4.23'), ('Root, trunk, leaf', 1.3059, 'data', '$1.31')], '', log=False, size=(3.4, 1.3), xlabel='Input bill, 30 calls, $')
 
-def sglang_bars():
-    sp.hbars(out / 'sglang_hits.svg', [('LLaVA-Next-34B', 52.4, 'data', '52.4%'), ('Vicuna-33B', 74.1, 'data', '74.1%')], '', log=False, size=(3.4, 1.2), xlabel='Cache hit rate, one month (%)')
-
 def scope():
     """Canvas 900 x 330."""
     s = Svg(900, 330)
@@ -393,16 +405,19 @@ def scope():
     s.save('scope.svg')
 
 def maynez():
-    rows = [('PTGen', 75.3, 'danger', '75.3%'), ('TConvS2S', 78.5, 'danger', '78.5%'), ('TranS2S', 79.3, 'danger', '79.3%'), ('BertS2S', 73.1, 'danger', '73.1%'), ('Gold reference', 76.9, 'neutral', '76.9%')]
+    rows = [('PTGen', 75.3, 'danger', '75.3%'), ('TConvS2S', 78.5, 'danger', '78.5%'), ('TranS2S', 79.3, 'danger', '79.3%'), ('BertS2S', 73.1, 'danger', '73.1%'), ('Human-written', 76.9, 'neutral', '76.9%')]
     sp.hbars(out / 'maynez.svg', rows, '', log=False, size=(5.4, 2.2), xlabel='Summaries with unsupported content (%, 500 per system)')
 
 def sawtooth():
     target, alt, trigger = (47.0, 81.0, 92.0)
     turns = 30
-    for k in (1, 2):
+    # step 1 asks (first ramp only), step 2 answers, step 3 adds the narrow gap
+    for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.2))
         xs1, ys1 = ([0], [target])
         for i, v in enumerate([51000, 55000, 59000, 63000, 67000, 71000, 75000, 79000, 83000, 87000, 91000, 95000, 51000, 55000, 59000, 63000, 67000, 71000, 75000, 79000, 83000, 87000, 91000, 95000, 51000, 55000, 59000, 63000, 67000, 71000], start=1):
+            if k == 1 and i > 5:
+                break
             xs1.append(i)
             ys1.append(v / 1000)
             if v >= 92000:
@@ -416,8 +431,11 @@ def sawtooth():
         ax.text(turns + 0.4, 120.0, 'input limit 120K', va='center', fontsize=10.5, color=C['danger'])
         ax.text(turns + 0.4, trigger, 'trigger 92K', va='center', fontsize=10.5, color=C['neutral'])
         ax.text(turns + 0.4, target, 'target 47K', va='center', fontsize=10.5, color=C['neutral'])
-        ax.text(7, 106, 'every 12 turns: 2 passes in 30', fontsize=11.5, color=C['memory'], fontweight='bold', ha='center')
-        if k == 2:
+        if k == 1:
+            ax.text(7, 69, 'When does it compact?', fontsize=13, color=C['danger'], fontweight='bold', va='center')
+        else:
+            ax.text(0.4, 106, 'every 12 turns: 2 passes', fontsize=11.5, color=C['memory'], fontweight='bold', ha='left')
+        if k == 3:
             xs2, yy2 = ([0], [alt])
             for i, v in enumerate([85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000, 85000, 89000, 93000], start=1):
                 xs2.append(i)
@@ -428,7 +446,7 @@ def sawtooth():
             ax.plot(xs2, yy2, color=C['compute'], lw=2)
             ax.axhline(alt, color=C['compute'], ls=':', lw=1.5)
             ax.text(turns + 0.4, alt - 3, 'target 81K', va='center', fontsize=10.5, color=C['compute'])
-            ax.text(22, 106, 'every 3 turns: 10 passes', fontsize=11.5, color=C['compute'], fontweight='bold', ha='center')
+            ax.text(22.5, 106, 'every 3 turns: 10 passes', fontsize=11.5, color=C['compute'], fontweight='bold', ha='center')
         ax.set_xlim(0, turns)
         ax.set_ylim(30, 128)
         ax.set_xlabel('Turn')
@@ -522,11 +540,12 @@ def artifacts():
     ga = (HERE / 'artifacts' / 'git_apply_r18.txt').read_text().splitlines()
     terminal('art_gitapply.svg', ga, size=18, title='git apply --check -v stale_from_r17.patch   at r18 (real run)', marks={len(ga) - 1: '#dc2626', len(ga) - 2: '#dc2626'})
     terminal('art_inotify.svg', ['Inotify reports only events that a user-space program triggers', 'through the filesystem API.  As a result, it does not catch remote', 'events that occur on network filesystems.', '...', 'robust applications should allow for the fact that bugs in the', 'monitoring logic or races of the kind described below may leave', 'the cache inconsistent with the filesystem state.  It is probably', 'wise to do some consistency checking, and rebuild the cache when', 'inconsistencies are detected.'], size=18, title='man 7 inotify   (Linux man-pages 6.19, 2026-02-14)', marks={6: '#d97706'})
-    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():             # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                    # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                   # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], size=18, title='Listing 2 (CE §4.6.2), condensed: every compared value comes from the host', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
+    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():             # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                    # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                   # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], size=18, title='Listing 2, condensed: every compared value comes from the host', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
 if __name__ == '__main__':
     hook()
     recall_fig()
     partition()
+    manifest()
     bill()
     fiction()
     ruler()
@@ -534,7 +553,6 @@ if __name__ == '__main__':
     dilution()
     zones()
     layout_bars()
-    sglang_bars()
     scope()
     maynez()
     sawtooth()

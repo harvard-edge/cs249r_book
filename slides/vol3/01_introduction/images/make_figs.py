@@ -8,14 +8,14 @@ Volume III agentic-stack palette (rules/volumes/vol3/palette.md); data plots
 use the shared slideplot helper. The slides Makefile converts SVG to PDF.
 
 Redrawn from the chapter (slide variants, larger type, split into steps):
-  loop        Introduction, figure 1 (a person or a runtime closes the loop)
-  stochastic  Introduction, figure 2 (the stochastic computer map)
-  hsa         Introduction, figure 3 (the H·S·A exposure space)
+  loop        Introduction, figure 2 (a person or a runtime closes the loop)
+  stochastic  Introduction, figure 3 (the stochastic computer map)
+  hsa         Introduction, figure 4 (the H·S·A exposure space)
   faults      Introduction, section 1.5.1 margin figure (three fault models)
-  sixphase    Introduction, figure 5 (the six-phase turn)
+  sixphase    Introduction, figure 7 (the six-phase turn)
 New: cleanup (Example 1.1), traj (trajectory strip with a real run),
 authority (side-effect classes), ladder (closure evidence levels), workflow
-(section 1.6.1), and the data plots calls, cmds, claimed, metr, horizon,
+(section 1.6.1), closure (section 1.5.2, bounds below and evidence above), and the data plots calls, cmds, claimed, metr, horizon,
 costbars, realcost.
 
 Run from this folder: python3 make_figs.py
@@ -241,7 +241,6 @@ def authority():
         s.text(26, y + 37, lab, 23, 'bold', role[2])
         s.text(270, y + 37, ex, 20, color=INK)
     s.text(450, 312, 'Same delete: A₁ in a sandbox clone, A₃ on the only copy of the edits', 21, 'bold', FAULT[2], 'middle')
-    s.text(450, 346, 'The level follows the consequence in this environment.', 19, color=GRAY, anchor='middle', italic=True)
     s.save('authority')
 
 def hsa():
@@ -282,10 +281,10 @@ def hsa():
                 tx, ty = (px - 14 * st, py + 12 * st)
                 s.add(f'<line x1="{tx}" y1="{ty}" x2="{px}" y2="{py}" stroke="{col}" stroke-width="2"/>')
                 s.add(f'<circle cx="{px}" cy="{py}" r="9" fill="{col}"/>')
-                right = name in ('Support agent', 'Remediation agent')
-                dy = -14 if name == 'Research agent' else 0
-                s.text(px + (14 if right else -24), py - 4 + dy, name, 23, 'bold', col, 'start' if right else 'end')
-                s.text(px + (14 if right else -24), py + 20 + dy, coord, 20, color=GRAY, anchor='start' if right else 'end')
+                right = name != 'Research agent'
+                dy = 0 if right else -6
+                s.text(px + (14 if right else -36), py - 4 + dy, name, 23, 'bold', col, 'start' if right else 'end')
+                s.text(px + (14 if right else -36), py + 20 + dy, coord, 20, color=GRAY, anchor='start' if right else 'end')
         s.save(f'hsa_step{k}')
 
 def claimed():
@@ -334,6 +333,31 @@ def ladder():
         s.text(880, 16, 'stronger by default', 19, color=GRAY, anchor='end', italic=True)
         s.save(f'ladder_step{k}')
 
+def closure():
+    """Where the two halves of invariant closure sit (CH sections 1.2, 1.5.2).
+    Step 1: the bound below the model; step 2 adds the evidence above it."""
+    for k in (1, 2):
+        s = Svg(900, 400)
+        s.box(60, 166, 360, 68, MODEL)
+        s.text(240, 208, 'Model: only proposes', 25, 'bold', INK, 'middle')
+        s.line(240, 234, 240, 262, MODEL[1], sw=3)
+        s.box(20, 264, 560, 68, RUNTIME)
+        s.text(40, 306, 'Bound', 25, 'bold', RUNTIME[2])
+        s.text(140, 306, 'container, path check: may it run?', 23, color=INK)
+        s.line(240, 332, 240, 356, RUNTIME[1], sw=3)
+        s.box(20, 358, 860, 40, TOOLS)
+        s.text(450, 386, 'Environment: files, tools, services', 23, 'bold', INK, 'middle')
+        if k == 2:
+            s.line(740, 358, 740, 142, GRAY, sw=3)
+            s.text(726, 206, 'finished result', 23, color=GRAY, anchor='end')
+            s.box(20, 72, 860, 68, RUNTIME)
+            s.text(40, 114, 'Evidence', 25, 'bold', RUNTIME[2])
+            s.text(170, 114, 'sealed tests, human review: does it meet the contract?', 23, color=INK)
+            s.line(740, 72, 740, 46, OK[1], sw=3)
+            s.box(600, 2, 280, 42, OK)
+            s.text(740, 31, 'Accepted task', 25, 'bold', OK[2], 'middle')
+        s.save(f'closure_step{k}')
+
 def metr():
     import matplotlib.dates as mdates
     import numpy as np
@@ -357,7 +381,7 @@ def metr():
     ax.set_yticklabels(list(ticks))
     ax.minorticks_off()
     ax.set_ylim(1 / 90, 6000)
-    ax.set_ylabel('Task length done\nhalf the time')
+    ax.set_ylabel('Expert time of task\n(50% success)')
     first = rows[0]
     last = [r for r in rows if r['is_sota']][-1]
     ax.annotate('3 s', (date(first), first['p50_min']), xytext=(8, -2), textcoords='offset points', fontsize=12, fontweight='bold', color=C['memory'])
@@ -372,13 +396,13 @@ def horizon_curve():
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.45))
         ax.plot(H, 0.99 ** H, color=C['danger'], lw=3)
-        ax.text(1.3, 0.2, '99% per step,\nno checks', color=C['danger'], fontsize=12, fontweight='bold')
+        ax.text(1.3, 0.2, '1% error per step,\nno checks', color=C['danger'], fontsize=12, fontweight='bold')
         for hh, key, dx, dy in ((10, 'p_short_pct', -48, -24), (100, 'p_long_pct', 6, 6)):
             ax.plot([hh], [{'p_short_pct': 0.904382075, 'p_long_pct': 0.3660323413}[key]], 'o', color=C['danger'], ms=8, zorder=5)
             ax.annotate(f"{ {'p_short_pct': '90.4', 'p_long_pct': '36.6'}[key]}%", (hh, {'p_short_pct': 0.904382075, 'p_long_pct': 0.3660323413}[key]), xytext=(dx, dy), textcoords='offset points', fontsize=13, fontweight='bold', color=C['danger'])
         if k >= 2:
             ax.plot(H, (1 - 0.00105305031) ** H, color=C['data'], lw=3)
-            ax.text(1.3, 0.52, '0.11% per step: 90% at 100 turns', ha='left', fontsize=12, fontweight='bold', color=C['data'])
+            ax.text(1.3, 0.47, '0.11% error per step:\n90% at 100 turns', ha='left', fontsize=12, fontweight='bold', color=C['data'])
         if k >= 3:
             hx = 200
             ax.plot([hx], [0.1339796749], 'o', color=C['danger'], ms=8, zorder=5)
@@ -474,7 +498,7 @@ def sixphase():
             s.text(145, 383, 'evidence meets contract', 19, color=INK, anchor='middle')
             s.box(290, 330, 280, 62, FAULT)
             s.text(430, 357, 'Stop without acceptance', 20, 'bold', FAULT[2], 'middle')
-            s.text(430, 383, 'unresolved or escalated', 19, color=INK, anchor='middle')
+            s.text(430, 383, 'failed, unresolved, escalated', 19, color=INK, anchor='middle')
             s.line(110, 286, 110, 328, OK[1])
             s.line(220, 286, 330, 328, FAULT[1])
             s.box(600, 330, 290, 62, NEUTRAL, dash='6 5')
@@ -493,6 +517,7 @@ if __name__ == '__main__':
     claimed()
     faults()
     ladder()
+    closure()
     metr()
     horizon_curve()
     cost_bars()

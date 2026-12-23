@@ -22,7 +22,7 @@ plt = sp.plt
 C = sp.C
 out = Path(__file__).parent
 
-def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log=False, xmin=None, label_size=12):
+def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log=False, xmin=None, label_size=12, xticks=None):
     """Horizontal bars with per-step visibility.
 
     rows: (label, value, color_key, value_text, first_step). Every artist is
@@ -48,6 +48,8 @@ def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log
             ax.set_xlim(xmin, xmax)
         else:
             ax.set_xlim(0, xmax)
+            if xticks is not None:
+                ax.set_xticks(xticks)
         ax.set_ylim(-0.6, n - 0.4)
         ax.spines['left'].set_visible(False)
         ax.grid(axis='x', color=C['grid'], linewidth=0.6)
@@ -145,11 +147,11 @@ for k in (1, 2, 3):
     for v, ck, txt, first in parts:
         a = 1.0 if k >= first else 0.0
         ax.barh(0, v, left=left, height=0.7, color=C[ck], edgecolor='white', alpha=a)
-        ax.text(left + v / 2, 0, txt, ha='center', va='center', fontsize=12, fontweight='bold', color='white', alpha=a)
+        ax.text(left + v / 2, 0, txt, ha='center', va='center', fontsize=10.5, fontweight='bold', color='white', alpha=a)
         left += v
     ax.text(24.69 / 2, 0.5, 'What most papers report (48.9%)', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['compute'])
     ax.text(51.2, 0, '= 50.5 t', va='center', fontsize=13, fontweight='bold', color=C['text'], alpha=1.0 if k >= 3 else 0.0)
-    ax.set_xlim(0, 62)
+    ax.set_xlim(0, 60)
     ax.set_ylim(-0.5, 0.95)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
@@ -208,14 +210,14 @@ for k in (1, 2):
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     _emb = 10.35231444
-    rows = [('Grid 0.4 kg/kWh', 160.0, _emb, 'embodied 6%'), ('Grid 0.057 kg/kWh', 22.8, _emb, 'embodied 31%')]
+    rows = [('Grid 0.4 kg/kWh', 160.0, _emb, 'embodied (6%)'), ('Grid 0.057 kg/kWh', 22.8, _emb, 'embodied (31%)')]
     for i, (lab, op, emb, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, op, height=0.6, color=C['neutral_l'], edgecolor='white')
         a = 1.0 if k >= 2 else 0.0
         ax.barh(y, emb, left=op, height=0.6, color=C['network'], edgecolor='white', alpha=a)
         ax.text(-0.01, y, lab, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
-        ax.text(op + emb + 3, y, f'{op:.0f} + 10.4 g   {txt}' if k >= 2 else f'{op:.0f} g', va='center', fontsize=12, fontweight='bold', color=C['network'] if k >= 2 else C['text'])
+        ax.text(op + emb + 3, y, f'{op:.0f} g + 10.4 g {txt}' if k >= 2 else f'{op:.0f} g', va='center', fontsize=12, fontweight='bold', color=C['network'] if k >= 2 else C['text'])
     ax.set_xlim(0, 260)
     ax.set_ylim(-0.6, 1.6)
     ax.set_yticks([])
@@ -226,13 +228,13 @@ for k in (1, 2):
 def _sup(digits):
     """Digits as Unicode superscripts, for an exponent in a label."""
     return digits.translate(str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹'))
-bar_steps('explain', [('Decisions', 1000000.0, 'memory', '1 million', 1), ('Reasons, 1,000-sample attributor', 475000000.0, 'compute', '475 million, 475×', 2), (f"Reasons, exact (2{_sup('20')} per denial)", 498073600000.0, 'danger', f"5 × 10{_sup('11')}", 3)], 3, (5.8, 1.7), 1000000000000000.0, 'Model evaluations per day (log scale)', log=True, xmin=100000.0)
+bar_steps('explain', [('Decisions', 1000000.0, 'memory', '1 million', 1), ('Reasons, 1,000 samples each', 475000000.0, 'compute', '475 million, 475×', 2), (f"Reasons, exact (2{_sup('20')} per denial)", 498073600000.0, 'danger', f"5 × 10{_sup('11')}", 3)], 3, (5.8, 1.7), 1000000000000000.0, 'Model evaluations per day (log scale)', log=True, xmin=100000.0)
 review_min_s = 120
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.35))
     xs = [10 ** (i / 50) for i in range(0, 201)]
     ax.plot(xs, [3600 / x for x in xs], color=C['text'], lw=1.8)
-    ax.axhspan(0.1, review_min_s, color=C['danger'], alpha=0.1, lw=0)
+    ax.axhspan(0.01, review_min_s, color=C['danger'], alpha=0.1, lw=0)
     ax.axhline(review_min_s, color=C['danger'], lw=1.5, ls='--')
     ax.text(9000, review_min_s / 1.4, 'Minimum for a\nsubstantive review\n(illustrative)', fontsize=11, color=C['danger'], fontweight='bold', va='top', ha='right')
     ax.text(1.15, 2.0, 'Rubber-stamp zone', fontsize=12, color=C['danger'], fontweight='bold', va='center')
@@ -240,11 +242,11 @@ for k in (1, 2):
     ax.text(14, 520, 'Credit service: 6 min each,\n1,000 per 100 reviewer-hours', fontsize=11, color=C['memory'], fontweight='bold', va='bottom')
     a = 1.0 if k >= 2 else 0.0
     ax.plot([3000.0], [3600 / 3000.0], 'o', color=C['danger'], ms=8, alpha=a)
-    ax.text(2400, 0.42, 'Cigna: 1.2 s each,\n300,000 per 100 h ', fontsize=11, color=C['danger'], fontweight='bold', ha='right', va='center', alpha=a)
+    ax.text(2400, 0.2, 'Cigna claim denials: 1.2 s each,\n300,000 per 100 h', fontsize=11, color=C['danger'], fontweight='bold', ha='right', va='center', alpha=a)
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(1, 10000)
-    ax.set_ylim(0.15, 20000)
+    ax.set_ylim(0.03, 20000)
     ax.set_yticks([1, 60, 3600])
     ax.set_yticklabels(['1 s', '1 min', '1 h'])
     ax.set_xlabel('Cases per reviewer-hour (log scale)')
@@ -255,7 +257,7 @@ for k in (1, 2):
 bar_steps('sisa', [('Purchase', 4.63, 'data', '4.63×', 1), ('SVHN', 2.45, 'data', '2.45×', 1), ('ImageNet', 1.36, 'compute', '1.36× (harder task)', 2)], 2, (4.4, 1.75), 6.8, 'Unlearning speedup over retraining')
 fig, ax = plt.subplots(figsize=(3.4, 1.75))
 ax.barh(0.9, 204.8, height=0.45, color=C['memory'])
-ax.text(36, 1.17, 'KWS: 204.8 MB', fontsize=13, fontweight='bold', color=C['memory'], va='bottom')
+ax.text(36, 1.17, 'KWS: 204.8 MB', fontsize=11, fontweight='bold', color=C['memory'], va='bottom')
 ax.barh(0, 1536000.0, height=0.5, color=C['danger'])
 ax.text(40, 0, 'GPT-2: 1.5 TB', fontsize=13, fontweight='bold', color='white', va='center')
 ax.axvline(80.0 * 10 ** 3, color=C['neutral'], lw=1.6, ls='--')
@@ -269,7 +271,7 @@ ax.set_axisbelow(True)
 ax.tick_params(axis='x', labelsize=12)
 ax.set_xlabel('Batch of 256, MB (log)', fontsize=12)
 sp.save(fig, out / 'dpsgd_step1.svg')
-bar_steps('dp_accuracy', [('CIFAR-10, no privacy', 95.0, 'neutral', 'above 95%', 1), ('CIFAR-10, ε = 8, from scratch', 81.4, 'danger', '81.4%: over 13 points lower', 1), ('ImageNet, ε = 8, public pre-training', 86.7, 'data', '86.7%', 2), ('Same model, no privacy', 88.5, 'neutral', '88.5%: 1.8 points higher', 2), ('Best non-private model', 91.0, 'neutral', '91.0%: 4.3 points higher', 2)], 2, (5.4, 2.2), 150, 'Top-1 accuracy (%)', label_size=11)
+bar_steps('dp_accuracy', [('CIFAR-10, no privacy', 95.0, 'neutral', 'above 95%', 1), ('CIFAR-10, ε = 8, from scratch', 81.4, 'danger', '81.4%: over 13 points lower', 1), ('ImageNet, ε = 8, pre-trained', 86.7, 'data', '86.7%', 2), ('Same model, no privacy', 88.5, 'neutral', '88.5%: 1.8 points higher', 2)], 2, (5.4, 2.0), 150, 'Top-1 accuracy (%)', label_size=11, xticks=range(0, 101, 20))
 bar_steps('kws_bytes', [('One hour of raw audio', 115.2, 'danger', '115.2 MB', 1), ('One model update', 0.8, 'data', '0.8 MB, 144× smaller', 1)], 1, (5.8, 1.1), 5000, 'Bytes leaving the home (MB, log scale)', log=True, xmin=0.1)
 bar_steps('audit', [('Credit: 25 months, 256 B each', 194.8, 'memory', '195 GB', 1), ('DLRM: 1 year, 256 B each', 18688.0, 'memory', '18.7 TB', 2), ('DLRM: 1 year, full input', 975572.0, 'danger', '976 TB, 52×', 2)], 2, (5.8, 1.8), 300000000.0, 'Audit log size (GB, log scale)', log=True, xmin=10, note='256 B per record is an assumption; DLRM input as in MLPerf DLRM (constructed)')
 FONT = 'font-family="Helvetica, Arial, sans-serif"'
@@ -354,17 +356,17 @@ for i, (lab, ck) in enumerate(steps_):
 g.write('erasure_flow', 1)
 g = Svg(900, 330)
 g.rect(10, 40, 200, 150, C['memory_l'], C['memory'])
-g.text(110, 66, 'Per-example\ngradients', 22, C['text'], 'bold')
+g.text(110, 78, 'Per-example\ngradients', 22, C['text'], 'bold')
 for j, ln in enumerate((40, 120, 70, 150)):
-    yy = 115 + j * 18
+    yy = 122 + j * 17
     g.line(30, yy, 30 + ln, yy, C['memory'], sw=3)
 g.rect(235, 40, 200, 150, C['compute_l'], C['compute'], first=2)
-g.text(335, 66, 'Clip each\nto norm C', 22, C['text'], 'bold', first=2)
+g.text(335, 78, 'Clip each\nto norm C', 22, C['text'], 'bold', first=2)
 for j, ln in enumerate((40, 80, 70, 80)):
-    yy = 115 + j * 18
+    yy = 122 + j * 17
     g.line(255, yy, 255 + ln, yy, C['compute'], sw=3, first=2)
-g.add(2, f'''<line x1="{255 + 82}" y1="100" x2="{255 + 82}" y2="180" stroke="{C['danger']}" stroke-width="2" stroke-dasharray="5 4"/>''')
-g.text(372, 182, 'C', 24, C['danger'], 'bold', first=2)
+g.add(2, f'''<line x1="{255 + 82}" y1="112" x2="{255 + 82}" y2="182" stroke="{C['danger']}" stroke-width="2" stroke-dasharray="5 4"/>''')
+g.text(362, 160, 'C', 24, C['danger'], 'bold', first=2)
 g.line(212, 115, 231, 115, C['neutral'], first=2)
 g.rect(460, 40, 200, 150, C['network_l'], C['network'], first=3)
 g.text(560, 85, 'Sum, then add\nGaussian noise', 22, C['text'], 'bold', first=3)
@@ -376,7 +378,7 @@ g.line(662, 115, 681, 115, C['neutral'], first=3)
 g.rect(300, 235, 585, 75, '#F4F4F4', C['danger'], first=4, sw=2.5)
 g.text(592, 272, 'Accountant: each step spends budget ε', 23, C['danger'], 'bold', first=4)
 g.line(785, 192, 785, 231, C['danger'], first=4)
-g.text(12, 262, 'Direct method keeps\none per example', 21, C['neutral'], anchor='start', first=1)
+g.text(12, 262, 'Storing one gradient\nper example costs\nmemory', 21, C['neutral'], anchor='start', first=1)
 g.write('dpsgd_mech', 4)
 g = Svg(900, 190)
 g.rect(5, 10, 170, 110, C['neutral_l'], C['neutral'])

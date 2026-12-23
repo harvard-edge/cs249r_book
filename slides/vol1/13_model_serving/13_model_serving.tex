@@ -70,10 +70,10 @@
   \mlsyssteps[width=0.85\textwidth,height=3.1cm,keepaspectratio]{hook_cost_step}{2}\\[0.12cm]
   {\large\choice{A}{10\% more}\qquad\choice{B}{2$\times$}\qquad\answer{C}{7.5$\times$}\qquad\choice{D}{25$\times$}}\\[0.12cm]
   \uncover<2->{\normalsize\textbf{\textcolor{mlsysaccent}{7.5$\times$ the cost for 0.2 ms.}}}
-  \mlsyscredit{Model Serving, Example 13.1: the book's modeled ResNet-50 profile on one H100 at \$4 per hour (283 and 2,129 requests/s).}
+  \mlsyscredit{Model Serving, Example 13.3 and table 7: the book's modeled ResNet-50 profile on one H100 at \$4 per hour (283 and 2,129 requests/s).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Serving one image at a time avoids batch wait at a steep hardware price. In the chapter's ResNet-50 profile on one H100 at \$4/hour (Example 13.1, modeled rather than measured), batch 1 takes 3.5 ms (283 requests/s) at \$3.92 per million requests. Batch 8 takes 3.8 ms, about 0.23 ms longer ($8/2{,}129$ versus $1/283$ s, though rounded labels suggest 0.3). Predict how much more batch 1 costs per million requests.
+    Serving one image at a time avoids batch wait at a steep hardware price. In the chapter's ResNet-50 profile on one H100 at \$4/hour (Example 13.3, modeled rather than measured), batch 1 takes 3.53 ms (283 requests/s) at \$3.92 per million requests. Batch 8 takes 3.76 ms, 0.23 ms longer. Predict how much more batch 1 costs per million requests.
 
     \notecue{Check}{The answer is C (7.5x). Batch 8 reaches 2,129 requests/s at \$0.52 per million, so batch 1 costs 7.5 times more ($3.92 / 0.52$) for 0.2 ms. Eight images share one weight read and 174 GPU kernel launches (Lecture 7). Answer A tempts by tracking the 6 percent latency rise (0.23 ms) rather than the 7.5x throughput jump. The closing synthesis scales this single-GPU cost gap to a full production fleet.}
 
@@ -117,12 +117,12 @@
     & \textbf{Training} & \leavevmode\uncover<2->{\textbf{\textcolor{mlsysaccent}{Serving}}} \\
     \midrule
     \textbf{Objective} & Samples per second over the run & \leavevmode\uncover<2->{Each request's p99 under its deadline} \\
-    \textbf{Batch} & Large: hundreds or thousands of samples & \leavevmode\uncover<2->{As small as the deadline needs: 283/s at batch 1} \\
+    \textbf{Batch} & Large: hundreds or thousands of samples & \leavevmode\uncover<2->{As small as the deadline requires, often just a few requests} \\
     \textbf{Utilization} & As close to 100\% busy as possible & \leavevmode\uncover<2->{At most 67.5\% busy for a 50 ms p99} \\
     \textbf{Failure} & The run finishes late & \leavevmode\uncover<2->{A user waits past the deadline} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Model Serving, \S13.1 and \S13.5; ResNet-50 on one H100 (table 8, modeled). The 67.5\% bound is this lecture's fleet estimate.}
+  \mlsyscredit{Model Serving, \S13.1 and \S13.5. The 67.5\% bound is for ResNet-50 on one H100 (modeled) and is derived in Section 2 of this lecture.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     That Server-versus-Offline split explains why live serving reverses every priority of training. Training (Lecture 8, analogous to MLPerf Offline) maximizes whole-run throughput with large batches of hundreds or thousands of samples and keeps utilization near 100 percent; if one step runs slow, the job finishes slightly later. Live serving (analogous to MLPerf Server) inverts every axis. The objective becomes keeping each request's p99 tail latency (Lecture 12) under its deadline. Deadlines force smaller batches, down to 283/s at batch 1 for modeled ResNet-50 on one H100, and queues cap safe utilization at 67.5 percent for a 50 ms p99 target (derived in Section 2), because failure now means live users wait past their deadline. Running a serving GPU near 100 percent busy is the worst training habit to carry over.
@@ -134,7 +134,7 @@
 \begin{frame}{Precomputed answers take over 300 times less GPU time}
   \centering
   \safeimg[width=0.92\textwidth,height=3.6cm,keepaspectratio]{static_dynamic.pdf}\\[0.3cm]
-  {\small Static: photos labeled overnight. Dynamic: moderation within 100 ms.}
+  {\small Overnight labeling can use large batches, a compiled engine, and INT8.\\ A live moderation service must answer each photo within 100 ms.}
   \mlsyscredit{Model Serving, \S13.2.1: batch 1 at 3.5 ms (modeled); 89,500 images/s for a compiled INT8 engine at large batch (MLPerf, as cited).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
@@ -148,8 +148,8 @@
 
 \begin{frame}{When must every request finish, and what does that cost?}
   \thumbline{thumb_timeline.pdf}{Split one request's time across its stages, and predict what a faster model buys.}\\[0.25cm]
-  \thumbline{thumb_knee.pdf}{Size a fleet from a tail-latency target with Little's law and the queueing knee.}\\[0.25cm]
-  \thumbline{thumb_window.pdf}{Choose a batch window, and plan for replicas that take seconds to start.}\\[0.25cm]
+  \thumbline{thumb_knee.pdf}{Size a fleet from a tail-latency target, using a simple model of the queue.}\\[0.25cm]
+  \thumbline{thumb_window.pdf}{Choose how long to wait for a batch, and plan for new copies of the model (replicas) that take seconds to start.}\\[0.25cm]
   \thumbline{thumb_cost.pdf}{Price a request in accelerators and dollars, and say when cheaper hardware wins.}\par\vspace{0.3cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
@@ -235,9 +235,9 @@
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=2.80cm,keepaspectratio]{budget_step}{2}\\[0.06cm]
-  \uncover<2->{\small Book model: 8.6 $\rightarrow$ 5.5 ms, only \textbf{\textcolor{mlsysaccent}{1.6$\times$}} faster.}\\[0.08cm]
+  \uncover<2->{\small Modeled request: 8.6 $\rightarrow$ 5.5 ms, only \textbf{\textcolor{mlsysaccent}{1.6$\times$}} faster.}\\[0.08cm]
   \uncover<3->{\safeimg[width=0.92\textwidth,height=2.15cm,keepaspectratio]{aitax_bar.pdf}}
-  \mlsyscredit{Model Serving, table 3 and Systems Perspective 13.2. Measured bar: Richins et al., ``AI Tax,'' arXiv 2007.10571, Fig.~6 (exact printed means, 351.2 ms total; AI 59\%, brokers 36\%).}
+  \mlsyscredit{Model Serving, table 3 and Systems Perspective 13.1. Measured bar: Richins et al., ``AI Tax,'' arXiv 2007.10571, Fig.~6 (exact printed means, 351.2 ms total; AI 59\%, brokers 36\%).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     If pipelining leaves single-request latency at 8.6 ms, Amdahl's law (Lectures 1 and 11) limits what a faster model buys. Suppose the 3.5 ms model speeds up 10x to 0.35 ms while other stages stay fixed. Predict the new total before reading on.
@@ -349,12 +349,12 @@
       \uncover<5->{\small\textcolor{midgray}{$5{,}000/283.4 = 17.6 \rightarrow 18$ GPUs plans for 100\% busy.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, Napkin Math 13.3: batch 1, M/M/1 model; a load test must confirm the plan. 3.528 ms is the chapter's modeled service time, printed there as 3.5 ms.}
+  \mlsyscredit{Model Serving, Napkin Math 13.3: batch 1, M/M/1 model; a load test must confirm the plan. The chapter rounds the service time to 3.53 ms.}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    That p99 formula turns a tail deadline into an H100 fleet count. For 5,000 QPS under a 50 ms p99 bound (Napkin Math 13.3), use modeled $S = 3.528$ ms (printed as 3.5 ms; exact 3.5 shifts $\rho$ to 0.678). Estimate the GPU count before reading on.
+    That p99 formula turns a tail deadline into an H100 fleet count. For 5,000 QPS under a 50 ms p99 bound (Napkin Math 13.3), use modeled $S = 3.528$ ms (the chapter prints 3.53 ms). Estimate the GPU count before reading on.
 
-    \notecue{Check}{The answer is 36 GPUs (27 before headroom). Setting $4.6\times 3.528/(1 - \rho) = 50$ caps $\rho \le 0.6754$ (68 percent in the chapter). At 67.54 percent, 5,000 QPS needs $5{,}000 / 0.6754 = 7{,}403$ QPS. Dividing by 283.4 QPS per H100 gives 26.1 (27 GPUs), plus 30 percent spike headroom for $\lceil 27\times 1.3\rceil = 36$. If one fails, 35 GPUs run at 50.4 percent, under 67.5 percent. A tempting answer is $5{,}000 / 283.4 = 18$ GPUs, planning for 100 percent utilization where queues grow without bound.}
+    \notecue{Check}{The answer is 36 GPUs (27 before headroom). Setting $4.6\times 3.528/(1 - \rho) = 50$ caps $\rho \le 0.6754$ (67.5 percent in the chapter). At 67.54 percent, 5,000 QPS needs $5{,}000 / 0.6754 = 7{,}403$ QPS. Dividing by 283.4 QPS per H100 gives 26.1 (27 GPUs), plus 30 percent spike headroom for $\lceil 27\times 1.3\rceil = 36$. If one fails, 35 GPUs run at 50.4 percent, under 67.5 percent. A tempting answer is $5{,}000 / 283.4 = 18$ GPUs, planning for 100 percent utilization where queues grow without bound.}
 
     \notecue{Watch for}{The 50 ms covers queue plus GPU only. Network and preprocessing use separate slices, and the closing synthesis re-runs this fleet with batching.}
 
@@ -371,7 +371,7 @@
     \end{column}
     \begin{column}{0.28\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.08cm]
-      {\footnotesize Datacenter server racks: two 8$\times$ H100 hosts running MLPerf Server}
+      {\footnotesize Racks in a data center, where servers like systems A and B are installed.}
     \end{column}
   \end{columns}
   \vspace{0.15cm}
@@ -387,20 +387,20 @@
   }
 \end{frame}
 
-\begin{frame}{Check: a 2$\times$ faster model at 80 percent load gives?}
+\begin{frame}{Check: how much does a 2$\times$ faster model cut latency?}
   \mlsysactivity{Vote}{2 min}
   \begin{columns}[c]
     \begin{column}{0.52\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.85cm,keepaspectratio]{vote_fast_step}{2}
     \end{column}
     \begin{column}{0.46\textwidth}
-      {\small Service time 3.5 $\rightarrow$ 1.8 ms; traffic unchanged. Mean time in system improves by:}\\[0.18cm]
+      {\small The server is 80\% busy. Service time drops from 3.5 to 1.8 ms at the same traffic. Mean time in system improves by:}\\[0.18cm]
       \large
       \choice{A}{under 2$\times$}\\[0.10cm]
       \choice{B}{exactly 2$\times$}\\[0.10cm]
       \answer{C}{about 6$\times$}\\[0.10cm]
       \choice{D}{not at all}\\[0.15cm]
-      \uncover<2->{\small $\rho = 0.80 \times (1.8/3.53) = 0.41$: 17.6 $\rightarrow$ 3.0 ms; the queue drains too.}
+      \uncover<2->{\small 17.6 $\rightarrow$ 3.0 ms: the queue shrinks too.}
     \end{column}
   \end{columns}
   \mlsyscredit{Model Serving, \S13.12, first fallacy (M/M/1 model).}
@@ -418,12 +418,12 @@
   }
 \end{frame}
 
-\begin{frame}{Predict: what share of 100-way requests is on time?}
+\begin{frame}{Predict: how often do all 100 servers answer on time?}
   \mlsysactivity{Predict}{1 min}
   \begin{columns}[c]
     \begin{column}{0.56\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.3cm,keepaspectratio]{fanout_step}{2}\\[0.1cm]
-      \uncover<2->{\footnotesize\textbf{Measured at Google:} one leaf server's p99 10 ms; waiting for all leaves, p99 140 ms (14$\times$).}
+      \uncover<2->{\footnotesize\textbf{Google's p99:} 10 ms for one server, 140 ms for all.}
     \end{column}
     \begin{column}{0.42\textwidth}
       {\small One request asks 100 servers; each is on time 99\% of the time.}\\[0.3cm]
@@ -433,7 +433,7 @@
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.5.4 and \S13.5.5 (independent servers assumed); Dean and Barroso, ``The Tail at Scale,'' CACM 2013, Table 1.}
+  \mlsyscredit{Model Serving, \S13.5.4 (independent servers assumed); Dean and Barroso, ``The Tail at Scale,'' CACM 2013, Table 1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Headroom protects one replica, yet search shards and ensembles rely on fan-out (Lecture 12), waiting for all replies at once. If each replica finishes on time 99 percent of the time, 10 servers succeed $0.99^{10} = 90.4$ percent of the time. Predict the share for 100 servers before reading on.
@@ -487,8 +487,7 @@ Request concurrency: 1
       \small
       \uncover<2->{\textcolor{BlueLine}{\textbf{Client:}} 708 \textmu s per request\\[0.2cm]}
       \uncover<3->{\textcolor{OrangeLine}{\textbf{Server:}} 382 \textmu s; the model runs 257 (36\% of 708). 326 \textmu s are outside the server.\\[0.2cm]}
-      \uncover<4->{\textcolor{RedLine}{\textbf{Executions = inferences:}} with one request outstanding, every request ran as a batch of one.\\[0.18cm]
-      {\footnotesize\textcolor{midgray}{Serialization (JSON vs.\ Protobuf) and OS jitter live inside that 326 \textmu s outside-server slice.}}}
+      \uncover<4->{\textcolor{RedLine}{\textbf{Executions = inferences:}} with one request outstanding, every request ran as a batch of one.}
     \end{column}
   \end{columns}
   \mlsyscredit{Triton perf\_analyzer docs, quick\_start.md, github.com/triton-inference-server/perf\_analyzer (main @ 93ba37f). Lines quoted exactly; long lines wrapped.}
@@ -502,12 +501,11 @@ Request concurrency: 1
 
 \begin{frame}{At batch 1, 99 percent of each pass is fixed cost}
   \centering
-  \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{fixed_cost_step}{2}\\[0.15cm]
-  \uncover<2->{\small Energy per image (modeled): 39.2 mJ at batch 1, 24.9 at 8, 23.4 at 32.}
-  \mlsyscredit{Model Serving, Napkin Math 13.4, tables 8 and 9 (modeled reference profile).}
+  \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{fixed_cost_step}{2}
+  \mlsyscredit{Model Serving, Napkin Math 13.4, table 7 (modeled reference profile).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Serving requests alone is expensive because nearly all of the modeled 3.53 ms H100 ResNet-50 pass is fixed, image-independent cost (Napkin Math 13.4, Tables 8 and 9). At batch 1, it pays 174 kernel launches at 15 $\mu$s of host time each (roughly 2.6 ms), each kernel's minimum GPU run time (its per-kernel device floor), and reading 102 MB of weights, while per-image compute is only 0.033 ms. Sharing those costs cuts time per image to 0.47 ms at batch 8 and 0.14 ms at batch 32, nearing 0.033 ms. Throughput jumps 25x (283 to 7,040 img/s) while latency rises from 3.53 to 4.55 ms. Modeled energy drops from 39.2 to 23.4 mJ per image as data movement falls from 52 to 19 percent, echoing Lecture 11's low batch-1 roofline.
+    Serving requests alone is expensive because nearly all of the modeled 3.53 ms H100 ResNet-50 pass is fixed, image-independent cost (Napkin Math 13.4, Tables 7 and 8). At batch 1, it pays 174 kernel launches at 15 $\mu$s of host time each (roughly 2.6 ms), each kernel's minimum GPU run time (its per-kernel device floor), and reading 102 MB of weights, while per-image compute is only 0.033 ms. Sharing those costs cuts time per image to 0.47 ms at batch 8 and 0.14 ms at batch 32, nearing 0.033 ms. Throughput jumps 25x (283 to 7,040 img/s) while latency rises from 3.53 to 4.55 ms. Modeled energy drops from 39.2 to 23.4 mJ per image as data movement falls from 52 to 19 percent, echoing Lecture 11's low batch-1 roofline.
 
     \notecue{Watch for}{Do not confuse fixed-cost share with queueing utilization. Running batch 1 back to back is 100 percent busy in queueing terms even while 99 percent of each pass is fixed overhead.}
 
@@ -518,10 +516,10 @@ Request concurrency: 1
 \begin{frame}{At batch 1, removing dispatch gains more than lowering precision}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{runtime_step}{2}
-  \mlsyscredit{Model Serving, Example 13.6, table 14 (the reference profile, modeled, one term changed per row).}
+  \mlsyscredit{Model Serving, Example 13.5, table 12 (the reference profile, modeled, one term changed per row).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    When tight deadlines forbid waiting for a batch, cutting batch-1 latency means shrinking host dispatch and kernel count directly (Example 13.6, modeled on one H100). Eager PyTorch takes 3.53 ms. TorchScript, PyTorch's serialized graph executor, removes Python per-op dispatch to reach 1.79 ms. ONNX Runtime (Lecture 7) fuses convolution, batch normalization, and ReLU layers, cutting 174 kernels to 56 (0.61 ms). TensorRT, NVIDIA's ahead-of-time inference compiler, specializes fused kernels for one GPU architecture and replays one captured graph (Lecture 7's CUDA Graphs), reaching 0.38 ms in FP32 (9.3x faster without changing precision). Lowering precision trims FP16 to 0.33 ms and INT8 to 0.30 ms (1.3x beyond FP32). Because ResNet-50's weights are small on an H100, per-kernel floors dominate batch 1, so precision pays off at large compute-bound batches, unlike Lecture 10b's bandwidth-bound LLMs.
+    When tight deadlines forbid waiting for a batch, cutting batch-1 latency means shrinking host dispatch and kernel count directly (Example 13.5, modeled on one H100). Eager PyTorch takes 3.53 ms. TorchScript, PyTorch's serialized graph executor, removes Python per-op dispatch to reach 1.79 ms. ONNX Runtime (Lecture 7) fuses convolution, batch normalization, and ReLU layers, cutting 174 kernels to 56 (0.61 ms). TensorRT, NVIDIA's ahead-of-time inference compiler, specializes fused kernels for one GPU architecture and replays one captured graph (Lecture 7's CUDA Graphs), reaching 0.38 ms in FP32 (9.3x faster without changing precision). Lowering precision trims FP16 to 0.33 ms and INT8 to 0.30 ms (1.3x beyond FP32). Because ResNet-50's weights are small on an H100, per-kernel floors dominate batch 1, so precision pays off at large compute-bound batches, unlike Lecture 10b's bandwidth-bound LLMs.
 
     \notecue{Watch for}{INT8 needs calibration data and ties deployment to vendor-specific engine versions.}
 
@@ -531,13 +529,13 @@ Request concurrency: 1
   }
 \end{frame}
 
-\begin{frame}{Predict: what L4 throughput gain does batch 8 buy?}
+\begin{frame}{Predict: how much more throughput does batch 8 give?}
   \mlsysactivity{Predict}{1 min}
   \vspace{-0.18cm}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.05cm,keepaspectratio]{batch_curve_step}{2}\\[0.04cm]
-  \only<1|handout:0>{\small\strut L4: batch 1 is 0.414 ms; batch 8 is 0.770 ms.}%
-  \only<2-|handout:1>{\small\strut L4: batch 1 is 0.414 ms; batch 8 is 0.770 ms.\enspace\textbf{\textcolor{mlsysaccent}{1.9$\times$ latency, 4.3$\times$ throughput.}}}
+  \only<1|handout:0>{\small\strut NVIDIA L4 GPU: 0.414 ms at batch 1, 0.770 ms at batch 8.}%
+  \only<2-|handout:1>{\small\strut NVIDIA L4 GPU: 0.414 ms at batch 1, 0.770 ms at batch 8.\enspace\textbf{\textcolor{mlsysaccent}{1.9$\times$ latency, 4.3$\times$ throughput.}}}
   \mlsyscredit{Left: Model Serving, \S13.6.4 (modeled). Right: MLPerf Inference v5.0, edge, 3$\times$ L4 (5.0-0047); rates per GPU derived from p90 and p99 latencies and Offline/3.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
@@ -557,7 +555,7 @@ Request concurrency: 1
   \centering
   \mlsyssteps[width=0.98\textwidth,height=5.0cm,keepaspectratio]{window_step}{3}\\[0.05cm]
   {\small Mean wait = window / 2. A 20 ms window spends 10 ms of a 50 ms budget.}
-  \mlsyscredit{Model Serving, \S13.6.4, equations 8, 9, and 12; window arrivals illustrative, counts Poisson.}
+  \mlsyscredit{Model Serving, \S13.6.4, equations 7 and 8; window arrivals illustrative, counts Poisson.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Those curves count GPU execution time alone, omitting the wait for a batch to form. Under Poisson arrivals in a 10 ms batch-formation window, the first arrival waits nearly 10 ms and the last waits zero, so mean wait equals window/2. A 20 ms window thus spends 10 ms waiting, or 20 percent of a 50 ms budget. Batch counts in a 10 ms window also fluctuate with rate. At 50 QPS, the mean count is 0.5, leaving 61 percent of windows empty, making batching marginal. At 200 QPS, counts swing widely around 2, whereas at 1,000 QPS they cluster near 10. At 500 QPS, a random window averages 5 arrivals, so an arriving request (itself plus 5 others on average) sees a mean batch of 6 and a p99 batch of 12. Pairing a timeout with a maximum batch size forms a dual-trigger policy that dispatches when either limit fires.
@@ -660,7 +658,7 @@ Request concurrency: 1
       \uncover<2->{\small Fill wait: 15 $\rightarrow$ 31 ms.\\Capacity at 16 is already 8$\times$ the load.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.12, fallacy on larger serving batches; \S13.6.2, equation 6.}
+  \mlsyscredit{Model Serving, \S13.12, fallacy on larger serving batches; \S13.6.2, equation 5.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Higher saturated throughput can tempt teams to raise the batch cap whenever memory allows, a common serving fallacy (\S13.12). Offered traffic is 500 QPS, and batches wait until full. At cap 16, the server sustains 3,980 img/s in 4.0 ms. Raising the cap to 32 lifts saturated throughput to 7,040 img/s in 4.5 ms. Choose whether to raise the cap before reading on.
@@ -690,7 +688,7 @@ Request concurrency: 1
     \begin{column}{0.64\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.5cm,keepaspectratio]{cold_start_step}{2}\\[0.1cm]
       \uncover<2->{\small ResNet-50: about 1.5 s precompiled, 35 s first deploy.}\\[0.05cm]
-      \uncover<4->{\small A 5 GB checkpoint: 15 s with pickle, 1.5 s memory-mapped.}
+      \uncover<4->{\small Example 5 GB file: 15 s with pickle, 1.5 s with safetensors.}
     \end{column}
     \begin{column}{0.34\textwidth}
       \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small
@@ -701,10 +699,10 @@ Request concurrency: 1
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Left: Model Serving, Example 13.9, table 17 (representative); Example 13.10. Right: Fu et al., ``ServerlessLLM,'' OSDI 2024, \S2.3 (download at 5 GB/s).}
+  \mlsyscredit{Left: Model Serving, Example 13.8, table 15 (illustrative); Example 13.9 (assumed load times). Right: Fu et al., ``ServerlessLLM,'' OSDI 2024, \S2.3 (download at 5 GB/s).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Before serving, a new replica loads weights (0.5 s from SSD, 3 to 5 s from S3, Lecture 4b), builds a CUDA context (0.3 to 0.5 s), and spends 0.6 s on runtime setup and warm-up passes for lazy initialization (deferred setup), totaling about 1.5 s precompiled in a warm container (an already running software environment). First deploy adds 15 to 30 s to build a TensorRT engine, reaching about 35 s cold. ServerlessLLM (Fu et al., OSDI 2024), a study of serverless LLM loading, measured PyTorch loads of 34 s for OPT-30B on 4 GPUs and 84 s for Llama 2 70B on 8 GPUs, with a 130 GB download taking 26 s or more at 5 GB/s before loading starts. Format matters too (Example 13.10). A 5 GB checkpoint takes 15 s in Python pickle (CPU object parsing) versus 1.5 s in safetensors, memory-mapped into virtual address space, bypassing CPU parsing.
+    Before serving, a new replica loads weights (0.5 s from SSD, 3 to 5 s from S3, Lecture 4b), builds a CUDA context (0.3 to 0.5 s), and spends 0.6 s on runtime setup and warm-up passes for lazy initialization (deferred setup), totaling about 1.5 s precompiled in a warm container (an already running software environment). First deploy adds 15 to 30 s to build a TensorRT engine, reaching about 35 s cold. ServerlessLLM (Fu et al., OSDI 2024), a study of serverless LLM loading, measured PyTorch loads of 34 s for OPT-30B on 4 GPUs and 84 s for Llama 2 70B on 8 GPUs, with a 130 GB download taking 26 s or more at 5 GB/s before loading starts. Format matters too (Example 13.9, assumed times). A 5 GB checkpoint takes 15 s in Python pickle (CPU object parsing) versus 1.5 s in safetensors, memory-mapped into virtual address space, bypassing CPU parsing.
 
     \notecue{Watch for}{Cold starts strike during spikes, rollouts, and crash recovery, when capacity is scarce, not only on the first request.}
 
@@ -714,7 +712,7 @@ Request concurrency: 1
 
 \begin{frame}[t]{A real startup log: compiling takes most of the cold start}
   \vspace{-0.20cm}
-  {\footnotesize\textbf{coldstart\_log.txt}, ResNet-50 on a laptop CPU (4 threads, 102 MB weights)\hfill\textbf{\textcolor{mlsysaccent}{Which interval shrank?}}}\par\vspace{0.06cm}
+  {\footnotesize\textbf{coldstart\_log.txt}, ResNet-50 on a laptop CPU (4 threads, 102 MB weights)\hfill\textbf{\textcolor{mlsysaccent}{Which interval shrank?}}}\par\vspace{-0.25cm}
   \begin{columns}[T]
     \begin{column}{0.485\textwidth}
       \begin{mlsyscard}{RedLine}
@@ -751,7 +749,7 @@ Request concurrency: 1
   {\footnotesize
   \uncover<2->{\textcolor{BlueLine}{\textbf{Weights:}} 102 MB from OS page cache in 2--21 ms.\quad}%
   \uncover<3->{\textcolor{RedLine}{\textbf{Compile:}} 10.7 of 12.4 s (86\%) cold.}\par\vspace{0.04cm}
-  \uncover<4->{\textcolor{GreenLine}{\textbf{Cached:}} compile drops to 1.0 s; replica is ready at \textbf{2.7 s} (\textbf{4.6$\times$} sooner) with the precompiled engine.}}
+  \uncover<4->{\textcolor{GreenLine}{\textbf{Cached:}} compiling takes 1.0 s, and the replica is ready at \textbf{2.7 s}, \textbf{4.6$\times$} sooner.}}
   \mlsyscredit{Run for this course: images/coldstart\_log.py, PyTorch 2.13.0 on an Apple arm64 CPU, 4 threads, random weights. Key lines quoted from images/coldstart\_log.txt.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
@@ -790,39 +788,41 @@ Request concurrency: 1
 
 \begin{frame}{Discuss: what do you change first at 10$\times$ traffic?}
   \mlsysactivity{Discuss}{2 min}
-  \begin{columns}[T]
-    \begin{column}{0.46\textwidth}
-      \vspace{0pt}\begin{mlsyscard}[top=0.22em, bottom=0.22em]{errorstroke}
-        \small 1,000 $\rightarrow$ 10,000 requests/s (fleet sized for 1,000).\\
-        New replica: 35 s cold, or 1.5 s precompiled.
-      \end{mlsyscard}\par\vspace{0.16cm}
-      {\small Two minutes in pairs: first-minute action, and what you report.}\\[0.18cm]
-      \begin{tikzpicture}[font=\scriptsize, >=Stealth]
-        \node[draw=RedLine, fill=RedL, rounded corners=2pt, minimum width=1.85cm, minimum height=0.62cm, align=center] (t1) at (0,0) {\textbf{ms}\\503 / degrade};
-        \node[draw=OrangeLine, fill=OrangeL, rounded corners=2pt, minimum width=1.85cm, minimum height=0.62cm, align=center] (t2) at (2.25,0) {\textbf{1.5 s}\\Warm pool};
-        \node[draw=BlueLine, fill=BlueL, rounded corners=2pt, minimum width=1.85cm, minimum height=0.62cm, align=center] (t3) at (4.5,0) {\textbf{35 s+}\\Cold replica};
-        \draw[->, midgray, line width=0.9pt] (t1) -- (t2);
-        \draw[->, midgray, line width=0.9pt] (t2) -- (t3);
-      \end{tikzpicture}
-    \end{column}
-    \begin{column}{0.51\textwidth}
-      \vspace{0pt}\small
-      \uncover<2->{\textbf{\textcolor{mlsysaccent}{Reject}} excess early (HTTP 503) rather than queue late work.\\[0.14cm]
-      \textbf{\textcolor{mlsysaccent}{Degrade}} to a warm smaller model or shorter output.\\[0.14cm]
-      \textbf{\textcolor{mlsysaccent}{Keep warm}} precompiled replicas; pre-scale known peaks.\\[0.14cm]
-      Report rejection rate and fallback quality beside latency.}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Model Serving, Example 13.3, \S13.5.4, \S13.11.1.}
+  \centering
+  \safeimg[width=0.80\textwidth,height=3.0cm,keepaspectratio]{spike.pdf}\\[0.4cm]
+  {\normalsize A new replica takes 1.5 s to start if precompiled, and 35 s if not.}\\[0.4cm]
+  {\normalsize\textbf{What do you do in the first minute, and what do you report?}}
+  \mlsyscredit{Model Serving, Example 13.2 (scenario) and table 15 (illustrative startup times).}
   \note{%
-    \mlsysnotemeta{2.5 min}{Core}%
-    In the chapter's Black Friday surge (Example 13.3), traffic jumps from 1,000 to 10,000 QPS on a fleet sized for 1,000. Utilization pins at 100 percent, queues grow to 10 s, and clients time out while cold replicas take 35 s to start. Before reading on, decide what to change in the first minute and what to report.
+    \mlsysnotemeta{1.5 min}{Core}%
+    In the chapter's Black Friday surge (Example 13.2), traffic jumps from 1,000 to 10,000 QPS on a fleet sized for 1,000. Utilization pins at 100 percent, queues grow to 10 s, and clients time out while cold replicas take 35 s to start. Before reading on, decide what to change in the first minute and what to report.
 
-    \notecue{Check}{Four levers span distinct timescales. In milliseconds, admission control (load shedding) returns HTTP 503 (Service Unavailable) rather than queueing doomed work, while graceful degradation serves a warm smaller model or shorter output. In about 1.5 s, warm precompiled pools absorb load; ahead of known peaks, predictive pre-scaling adds replicas early. Report rejection rate and fallback quality beside latency. Closing Section 4, waiting for reactive autoscaling (adding replicas automatically) lags sudden spikes while cold starts run, so startup latency belongs in capacity plans.}
+    \notecue{Teach}{Give pairs the two minutes to choose first-minute actions and metrics, then collect answers before advancing.}
+
+    \notecue{Next}{Next, sort those actions by how quickly each one helps.}
+  }
+\end{frame}
+
+\begin{frame}{A new replica arrives too late for a sudden spike}
+  \centering
+  \begin{tikzpicture}[font=\small, >=Stealth,
+      act/.style={rounded corners=2pt, text width=3.75cm, minimum height=2.3cm, align=center, inner sep=4pt}]
+    \node[act, draw=GreenLine, fill=GreenL] (a) at (0,0) {Reject some requests\\ Use a smaller model\\ Send to warm spares};
+    \node[act, draw=OrangeLine, fill=OrangeL] (b) at (4.9,0) {Start a replica with a precompiled engine};
+    \node[act, draw=RedLine, fill=RedL] (c) at (9.8,0) {Start a replica and compile its engine};
+    \node[text=GreenLine, font=\normalsize\bfseries, above=0.15cm of a] {At once};
+    \node[text=OrangeLine, font=\normalsize\bfseries, above=0.15cm of b] {After 1.5 s};
+    \node[text=RedLine, font=\normalsize\bfseries, above=0.15cm of c] {After 35 s};
+    \draw[->, midgray, line width=1.2pt] (-2.0,-1.6) -- (11.8,-1.6);
+    \node[text=midgray, font=\footnotesize, anchor=north] at (4.9,-1.7) {time until it helps (not to scale)};
+  \end{tikzpicture}\\[0.35cm]
+  {\normalsize Report the rejection rate and the fallback quality beside latency.}
+  \mlsyscredit{Model Serving, \S13.5.4, \S13.9.1, and table 15 (illustrative startup times).}
+  \note{%
+    \mlsysnotemeta{1 min}{Core}%
+    The first-minute actions sort by how quickly each one helps. At once, admission control (load shedding) returns HTTP 503 (Service Unavailable) rather than queueing doomed work, graceful degradation serves a warm smaller model or shorter output, and a warm pool of spare replicas takes traffic if one was kept ready. A precompiled replica in a warm container helps after about 1.5 s, and a cold one after about 35 s. Ahead of known peaks, predictive pre-scaling adds replicas early. Report rejection rate and fallback quality beside latency. Closing Section 4, waiting for reactive autoscaling (adding replicas automatically) lags sudden spikes while cold starts run, so startup latency belongs in capacity plans.
 
     \notecue{Watch for}{Load shedding can make latency dashboards look falsely green by dropping slow requests. Always display rejection rate beside latency.}
-
-    \notecue{Teach}{Give pairs two minutes to choose first-minute actions and metrics before revealing the four levers.}
 
     \notecue{Next}{Next, price ResNet-50 across CPU, NVIDIA T4, and H100 instances to see where cheaper hardware wins.}
   }
@@ -839,12 +839,12 @@ Request concurrency: 1
   {\small Cost per million images when fully busy? Below what load do T4s win?}\\[0.08cm]
   \uncover<2->{\only<-2|handout:0>{\safeimg[width=0.92\textwidth,height=4.35cm,keepaspectratio]{cost_hw_step1.pdf}}%
   \only<3-|handout:1>{\safeimg[width=0.92\textwidth,height=4.35cm,keepaspectratio]{cost_hw_step2.pdf}}}
-  \mlsyscredit{Model Serving, Example 13.13, table 18 (illustrative cloud prices; H100 at the batch-32 rate). Curves derived: T4 count rounded up to the load.}
+  \mlsyscredit{Model Serving, Example 13.12, table 16 (illustrative cloud prices; H100 at the batch-32 rate). Curves derived: T4 count rounded up to the load.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Sections 1 to 4 assumed H100s, leaving the driving question's cost half and when cheaper hardware wins. Compare Example 13.13's illustrative cloud prices for CPU (\$0.17/h, 50/s), NVIDIA T4 (Lecture 11, \$0.53/h, 400/s), and batch-32 H100 (\$4/h, 7,040/s). Estimate saturated cost per million images and where T4s beat one H100.
+    Sections 1 to 4 assumed H100s, leaving the driving question's cost half and when cheaper hardware wins. Compare Example 13.12's illustrative cloud prices for CPU (\$0.17/h, 50/s), NVIDIA T4 (Lecture 11, \$0.53/h, 400/s), and batch-32 H100 (\$4/h, 7,040/s). Estimate saturated cost per million images and where T4s beat one H100.
 
-    \notecue{Check}{Dividing hourly rate by hourly images, as in \$0.17 / $(50 \times 3{,}600) \times 10^6 =$ \$0.94, gives \$0.94/M on CPU, \$0.37/M on T4, and \$0.16/M on H100. Below about 3,000 img/s sustained load, T4s win because one H100 bills \$4/h even partly idle, whereas 7 T4s cost \$3.71/h for 2,800 img/s and an 8th, needed above 2,800 img/s, raises the bill to \$4.24/h. Picking H100 everywhere ignores idle billing. Above 3,000 img/s, H100 wins, and 35 s cold starts also favor keeping fewer large machines warm.}
+    \notecue{Check}{Dividing hourly rate by hourly images, as in \$0.17 / $(50 \times 3{,}600) \times 10^6 =$ \$0.94, gives \$0.94/M on CPU, \$0.37/M on T4, and \$0.16/M on H100. Up to 2,800 img/s of sustained load, T4s win because one H100 bills \$4/h even partly idle, whereas 7 T4s cost \$3.71/h for 2,800 img/s and an 8th, needed above 2,800 img/s, raises the bill to \$4.24/h. Picking H100 everywhere ignores idle billing. Above 2,800 img/s, one H100 wins, and 35 s cold starts also favor keeping fewer large machines warm.}
 
     \notecue{Watch for}{Cost per inference counts only SLO-compliant requests, and cloud prices shift across regions and contracts.}
 
@@ -854,21 +854,24 @@ Request concurrency: 1
   }
 \end{frame}
 
-\begin{frame}{The same service needs 36 H100s or 3}
+\begin{frame}{Batching takes the same service from 36 H100s to 3}
   \mlsysactivity{Retrieval}{2 min}
   \begin{columns}[c]
-    \begin{column}{0.48\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.5cm,keepaspectratio]{synth_hook.pdf}\\[0.15cm]
-      \uncover<2->{\safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{synth_gpus.pdf}}
+    \begin{column}{0.42\textwidth}
+      {\normalsize Which three quantities set how many accelerators a service needs?}\\[0.4cm]
+      \uncover<2->{\normalsize
+        \textbf{\textcolor{mlsysaccent}{1}}\enspace Service time per request\\[0.2cm]
+        \textbf{\textcolor{mlsysaccent}{2}}\enspace Highest safe utilization\\[0.2cm]
+        \textbf{\textcolor{mlsysaccent}{3}}\enspace Peak rate, plus headroom}
     \end{column}
-    \begin{column}{0.48\textwidth}
-      \only<1-2|handout:0>{\begin{minipage}[c]{0.38\linewidth}\mlsysphoto[width=\linewidth]{nvidia-h100-pcie-four.jpg}\end{minipage}\hfill
-      \begin{minipage}[c]{0.58\linewidth}\raggedright\only<1|handout:0>{\small Write the three quantities that set how many accelerators this service needs.}\only<2|handout:0>{\small Service time per request; the highest utilization the tail allows; peak rate plus headroom.}\end{minipage}}%
-      \only<3-|handout:1>{\centering\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{synth_cost.pdf}\\[0.15cm]
-      {\footnotesize Service time, the utilization the tail allows, peak rate plus headroom.}}
+    \begin{column}{0.55\textwidth}
+      \centering
+      \only<1-2|handout:0>{\mlsysphoto[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{synth_gpus.pdf}\\[0.2cm]
+      {\normalsize \$8.00 or \$0.67 per million requests}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, Example 13.1, Napkin Math 13.3, \S13.11.2 (a plan, to be load-tested). Cost: derived, \$4 per H100-hour at 5,000 requests/s. Photo: four H100 PCIe cards, Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{Model Serving, Napkin Math 13.3, \S13.11.2 (a plan, to be load-tested). Cost: derived, \$4 per H100-hour at 5,000 requests/s. Photo: four H100 PCIe cards, Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Returning to the opening puzzle closes the driving question at fleet scale; four H100 cards fill only one-ninth of the batch-1 fleet. Before reading on, write from memory the three quantities that determine how many accelerators this service needs.
@@ -877,7 +880,7 @@ Request concurrency: 1
 
     \notecue{Watch for}{The 3-GPU batched plan still requires load verification because batch formation alters the waiting distribution.}
 
-    \notecue{Teach}{Give 90 seconds of closed-note retrieval for the three quantities before revealing the GPU and dollar bars.}
+    \notecue{Teach}{Give 90 seconds of closed-note retrieval for the three quantities before revealing the list, then the GPU bars and the two costs.}
 
     \notecue{Next}{Next, consolidate the five core takeaways from Part 1.}
   }
@@ -904,7 +907,7 @@ Request concurrency: 1
   \begin{itemize}\setlength{\itemsep}{0.35cm}
     \item A provider could offer a slower, cheaper tier that waits to batch. Who should decide how much latency a request is worth?
     \item When a spike exceeds capacity, should a service reject what it cannot finish in time, serve a smaller model, or serve late? Who decides?
-    \item Below 3,000 images/s, T4s beat one H100 per image. As traffic grows, when should a team switch, given a 35 s first deploy?
+    \item Up to 2,800 images/s, T4s cost less than one H100. As traffic grows, when should a team switch, given a 35 s first deploy?
   \end{itemize}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
@@ -919,7 +922,7 @@ Request concurrency: 1
 \begin{frame}{Read and explore}
   \small
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Read:} Model Serving, \S13.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.
+    \item \textbf{Read:} Model Serving, \S13.1, \S13.2.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.
     \item \textbf{Explore:} \emph{Serving Pipeline Timing} (\S13.4) on mlsysbook.ai/vol1/.
     \item Harchol-Balter, \emph{Performance Modeling and Design of Computer Systems: Queueing Theory in Action}, 2013.
     \item Crankshaw et al., ``Clipper: A Low-Latency Online Prediction Serving System,'' NSDI 2017.
@@ -928,7 +931,7 @@ Request concurrency: 1
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    To consolidate Part 1, review the assigned sections of Chapter 13 (\S13.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12), work Checkpoints 13.2 and 13.3, Napkin Math 13.2 to 13.4, and Example 13.4 by hand, and experiment with the interactive Serving Pipeline Timing explorer alongside any assigned serving lab. Four primary sources back the lecture. Harchol-Balter (2013) is the standard textbook on Little's law, M/M/1 queues, and tail behavior. Crankshaw et al.'s Clipper paper (2017), met in Lecture 12 for serialization overhead, develops adaptive batching against a latency objective. Dean and Barroso (2013) analyze fan-out tail amplification and hedging, and Richins et al.'s AI Tax study measures non-model pipeline overhead.
+    To consolidate Part 1, review the assigned sections of Chapter 13 (\S13.1, \S13.2.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12), work Checkpoints 13.2 and 13.3, Napkin Math 13.2 to 13.4, and Example 13.4 by hand, and experiment with the interactive Serving Pipeline Timing explorer alongside any assigned serving lab. Four primary sources back the lecture. Harchol-Balter (2013) is the standard textbook on Little's law, M/M/1 queues, and tail behavior. Crankshaw et al.'s Clipper paper (2017), met in Lecture 12 for serialization overhead, develops adaptive batching against a latency objective. Dean and Barroso (2013) analyze fan-out tail amplification and hedging, and Richins et al.'s AI Tax study measures non-model pipeline overhead.
 
     \notecue{Next}{Next, bridge from fixed-size image serving to autoregressive token streams in Lecture 13b.}
   }

@@ -42,16 +42,16 @@ def llama3_split(path, step):
         ax.barh(y, 100, height=0.6, color='white', edgecolor=C['grid'], lw=1)
         if v is not None:
             ax.barh(y, v, height=0.6, color=col)
-            ax.text(v + 1.5, y, note, va='center', fontsize=13, fontweight='bold', color=col)
+            ax.text(102 if v > 80 else v + 1.5, y, note, va='center', fontsize=13, fontweight='bold', color=col)
     shown = step >= 2
     left = 0
-    for w, col, lab, tcol in [(10.0, COL['R_l'], '10%', COL['R']), (53.0, COL['P_l'], 'program 53%', COL['P']), (37.0, COL['U'], 'progress 37%', 'white')]:
+    for w, col, lab, tcol in [(10.0, COL['R_l'], '10%', COL['R']), (53.0, COL['P_l'], 'slow steps 53%', COL['P']), (37.0, COL['U'], 'progress 37%', 'white')]:
         ax.barh(0, w, left=left, height=0.6, color=col, edgecolor='white', lw=1.5, alpha=1.0 if shown else 0.0)
         text(ax, left + w / 2, 0, lab, tcol, shown, ha='center', va='center', fontsize=12, fontweight='bold', linespacing=0.9)
         left += w
-    text(ax, 10.0 / 2, -0.48, 'runtime', COL['R'], shown, ha='center', va='center', fontsize=11.5, fontweight='bold')
+    text(ax, 0, -0.55, 'interruptions', COL['R'], shown, ha='left', va='center', fontsize=11.5, fontweight='bold')
     ax.set_xlim(0, 100)
-    ax.set_ylim(-0.65, 2.4)
+    ax.set_ylim(-0.8, 2.4)
     ax.axis('off')
     sp.save(fig, path)
 for k in (1, 2):
@@ -105,38 +105,39 @@ def mlperf(path, step):
         ax.plot(xs, ys, '-o', color=col, lw=2.6, ms=7, alpha=a)
         if key in ('resnet50', 'bert-99'):
             if key == 'resnet50':
-                text(ax, 0.05, 0.9, 'ResNet-50, BERT 1.00×', col, shown, va='top', fontsize=12, fontweight='bold')
+                text(ax, 0.05, 0.88, 'ResNet-50, BERT 1.00×', col, shown, va='top', fontsize=12, fontweight='bold')
         elif key == 'stable-diffusion-xl':
             text(ax, xs[-1] - 0.08, ys[-1] + 0.12, f'{name} {ys[-1]:.2f}×', col, shown, ha='right', va='bottom', fontsize=12.5, fontweight='bold')
         else:
             text(ax, xs[-1] + 0.08, ys[-1], f'{name} {ys[-1]:.2f}×', col, shown, va='center', fontsize=12.5, fontweight='bold')
     ax.set_xticks(range(4), round_lab, fontsize=11)
     ax.set_xlim(-0.2, 4.1)
-    ax.set_ylim(0.8, 3.0)
-    ax.set_ylabel('× first round')
+    ax.set_ylim(0.5, 3.0)
+    ax.set_yticks([1.0, 1.5, 2.0, 2.5, 3.0])
+    ax.set_ylabel('Throughput\n(× first round)')
     ax.grid(axis='y', color=C['grid'], lw=0.6)
     sp.save(fig, path)
 for k in (1, 2):
     mlperf(out / f'mlperf_gains_step{k}.svg', k)
 
 def ladder(path, step):
-    fig, ax = plt.subplots(figsize=(5.6, 2.7))
+    fig, ax = plt.subplots(figsize=(6.0, 2.7))
     rungs = [('S', 'Scheduler records', 'every job; free', 'settles S', 'cannot see\ninside a gang'), ('R', 'Job timeline', 'every job; bytes per step', 'settles R', 'cannot say why\nsteps are slow'), ('P', 'Step traces', 'few ranks; GB per trace', 'settles P and\nthe term', 'misses\nrestarts')]
     for i, (k, name, cover, settles, blind) in enumerate(rungs):
         y = 2 - i
         shown = i < step
         a = 1.0 if shown else 0.0
-        ax.add_patch(plt.Rectangle((0, y - 0.42), 13.3, 0.84, fc='white', ec=COL[k], lw=1.6, alpha=a))
-        text(ax, 0.38, y, k, 'white', shown, ha='center', va='center', fontsize=14, fontweight='bold', bbox=dict(boxstyle='circle,pad=0.25', fc=COL[k], ec='none', alpha=a))
-        text(ax, 0.85, y + 0.14, name, COL[k], shown, ha='left', va='center', fontsize=13, fontweight='bold')
-        text(ax, 0.85, y - 0.19, cover, C['neutral'], shown, ha='left', va='center', fontsize=11)
-        text(ax, 6.3, y, settles, C['data'], shown, ha='left', va='center', fontsize=12, fontweight='bold', linespacing=1.0)
-        text(ax, 10.0, y, blind, C['danger'], shown, ha='left', va='center', fontsize=11, linespacing=1.0)
-        if 0 < i:
-            ax.annotate('', xy=(0.38, y + 0.43), xytext=(0.38, y + 0.58), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=1.5), alpha=a)
-    for x, h in [(0.85, 'Record, read top first'), (6.3, 'Establishes'), (10.0, 'Blind spot')]:
+        ax.add_patch(plt.Rectangle((0, y - 0.42), 14.3, 0.84, fc='white', ec=COL[k], lw=1.6, alpha=a))
+        text(ax, 0.62, y, k, 'white', shown, ha='center', va='center', fontsize=14, fontweight='bold', bbox=dict(boxstyle='circle,pad=0.25', fc=COL[k], ec='none', alpha=a))
+        text(ax, 1.3, y + 0.14, name, COL[k], shown, ha='left', va='center', fontsize=13, fontweight='bold')
+        text(ax, 1.3, y - 0.19, cover, C['neutral'], shown, ha='left', va='center', fontsize=11)
+        text(ax, 6.8, y, settles, C['data'], shown, ha='left', va='center', fontsize=12, fontweight='bold', linespacing=1.0)
+        text(ax, 10.4, y, blind, C['danger'], shown, ha='left', va='center', fontsize=11, linespacing=1.0)
+        if 0 < i and shown:
+            ax.annotate('', xy=(0.62, y + 0.43), xytext=(0.62, y + 0.58), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=1.5), alpha=a)
+    for x, h in [(1.3, 'Record, read top first'), (6.8, 'Establishes'), (10.4, 'Blind spot')]:
         ax.text(x, 2.6, h, fontsize=11, color=C['neutral'], fontweight='bold', va='center')
-    ax.set_xlim(-0.05, 13.4)
+    ax.set_xlim(-0.05, 14.4)
     ax.set_ylim(-0.45, 2.8)
     ax.axis('off')
     sp.save(fig, path)
@@ -145,7 +146,7 @@ for k in (1, 2, 3):
 sp.hbars(out / 'trace_volume.svg', [('1 GPU, 5 s', 500.0 / 10 ** 3, 'memory', '500 MB'), ('1,024 GPUs, 5 s', 512.0, 'danger', '512 GB')], 'GB', log=True, size=(5.6, 1.15), xlabel='Nsight Systems trace volume (GB, log)')
 
 def pool(path, step):
-    fig, ax = plt.subplots(figsize=(4.4, 1.75))
+    fig, ax = plt.subplots(figsize=(4.4, 2.0))
     segs = [(0.6, C['data'], 'executing\n0.60', 'white'), (0.05, COL['R'], '', 'white'), (0.15, COL['S_l'], '0.15', COL['S']), (0.2, C['neutral_l'], 'free\n0.20', C['text'])]
     left = 0
     for w, col, lab, tc in segs:
@@ -153,7 +154,7 @@ def pool(path, step):
         if lab:
             ax.text(left + w / 2, 0, lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color=tc, linespacing=0.95)
         left += w
-    ax.annotate('input wait 0.05\n(complete allocation)', xy=(0.6 + 0.05 / 2, 0.28), xytext=(0.38, 0.72), fontsize=10.5, color=COL['R'], fontweight='bold', ha='center', va='bottom', arrowprops=dict(arrowstyle='-', color=COL['R'], lw=1.2))
+    ax.annotate('input wait 0.05\n(complete allocation)', xy=(0.6 + 0.05 / 2, 0.28), xytext=(0.38, 0.86), fontsize=10.5, color=COL['R'], fontweight='bold', ha='center', va='bottom', arrowprops=dict(arrowstyle='-', color=COL['R'], lw=1.2))
     ax.text(0.8, 0.62, 'partial gangs', ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=COL['S'])
     a_s = 0.8
     ax.plot([0, 0, a_s, a_s], [0.36, 0.42, 0.42, 0.36], color=C['text'], lw=1.3)
@@ -163,9 +164,8 @@ def pool(path, step):
     s_v = 0.65
     ax.plot([0, 0, s_v, s_v], [-0.36, -0.42, -0.42, -0.36], color=COL['S'], lw=2, alpha=a)
     text(ax, 0.0, -0.5, 'S = 0.65, complete allocations', COL['S'], shown, ha='left', va='top', fontsize=12, fontweight='bold')
-    text(ax, 1.0, -0.5, 'ceiling 0.80', C['neutral'], shown, ha='right', va='top', fontsize=11, fontweight='bold')
     ax.set_xlim(0, 1)
-    ax.set_ylim(-0.85, 1.05)
+    ax.set_ylim(-0.85, 1.3)
     ax.axis('off')
     sp.save(fig, path)
 for k in (1, 2):
@@ -202,8 +202,9 @@ for k_rt in (1, 2):
     cross = math.log2(12928 / sizes[0])
     ax.axvline(cross, color=C['danger'], lw=1.4, ls=':', alpha=a2)
     if k_rt >= 2:
-        ax.annotate('checkpoints + recovery\npass input waits', xy=(cross, 17.5), xytext=(3.0, 19.6), ha='center', va='top', arrowprops=dict(arrowstyle='-|>', color=C['danger'], lw=1.2), fontsize=10.5, color=C['danger'], fontweight='bold', linespacing=0.95)
-    ax.text(-0.4, 23.8, 'brown: checkpoints, recovery\ntan: input waits; violet: preemption', ha='left', va='top', fontsize=10.5, color=C['neutral'], linespacing=1.0)
+        ax.annotate('checkpoints + recovery\npass input waits', xy=(cross, 19.8), xytext=(3.0, 21.5), ha='center', va='top', arrowprops=dict(arrowstyle='-|>', color=C['danger'], lw=1.2), fontsize=10.5, color=C['danger'], fontweight='bold', linespacing=0.95)
+    ax.legend(handles=[plt.Rectangle((0, 0), 1, 1, fc=c, ec='none', label=l) for c, l in [('#D9C3A5', 'input waits'), (COL['S_l'], 'preemption'), ('#A0715A', 'checkpoints'), (COL['R'], 'recovery')]],
+              loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False, fontsize=10.5, handlelength=1.0, handletextpad=0.4, columnspacing=1.2)
     ax.set_xticks(list(range(8)) + [8.0], ['128', '256', '512', '1K', '2K', '4K', '8K', '16K', '16K\nmeasured' if k_rt >= 2 else ''], fontsize=10.5)
     ax.set_xlim(-0.5, 8.4)
     ax.set_ylim(0, 24)
@@ -241,16 +242,16 @@ roof = np.minimum(PEAK, xs * BW)
 ridge = PEAK / BW
 ax.plot(xs[xs <= ridge], roof[xs <= ridge], color=C['memory'], lw=3)
 ax.plot(xs[xs >= ridge], roof[xs >= ridge], color=C['compute'], lw=3)
-ax.axvline(ridge, color=C['neutral'], lw=1, ls='--')
+ax.plot([ridge, ridge], [0.1, PEAK], color=C['neutral'], lw=1, ls='--')
 ax.text(ridge * 1.1, 2.0, 'ridge\n295 FLOP/byte', color=C['neutral'], fontsize=11, va='bottom', linespacing=0.95)
 ax.text(3800, PEAK * 1.35, '989 TFLOP/s (FP16)', color=C['compute'], fontsize=11.5, fontweight='bold', ha='right')
-ax.text(40, 12, '3.35 TB/s', color=C['memory'], fontsize=11.5, fontweight='bold', rotation=31, ha='center')
+ax.text(60, 7, '3.35 TB/s', color=C['memory'], fontsize=11.5, fontweight='bold', rotation=31, ha='center')
 DEC_AI, DEC_RATE = (1.0, 3.35)
 ax.plot([DEC_AI], [DEC_RATE], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=5)
 ax.annotate('batch-1 decode: 1 FLOP/byte,\n3.35 TFLOP/s = 0.34% of peak', (DEC_AI, DEC_RATE), xytext=(0.12, 160), fontsize=11.5, fontweight='bold', color=C['danger'], arrowprops=dict(arrowstyle='-', color=C['danger'], lw=1.1), linespacing=0.95)
 LN_AI, LN_RATE = (1.8, 5.0)
 ax.plot([LN_AI], [LN_RATE], 's', ms=9, color=C['memory'], mec='white', mew=1.5, zorder=5)
-ax.annotate('LayerNorm, measured:\n1.8 FLOP/byte at 2.8 TB/s', (LN_AI, LN_RATE), xytext=(9, 0.25), fontsize=11, color=C['memory'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.1), linespacing=0.95)
+ax.annotate('LayerNorm example:\n1.8 FLOP/byte,\n2.8 TB/s', (LN_AI, LN_RATE), xytext=(4.5, 0.16), fontsize=11, color=C['memory'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.1), linespacing=0.95)
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_xlim(0.1, 4000)
@@ -298,7 +299,7 @@ def waterfall(path, step, compare=False):
         a = 1.0 if shown else 0.0
         col = C['data'] if i == 3 else C['neutral_l']
         ax.bar(i + xoff, v, 0.5, color=col, edgecolor=C['neutral'], lw=1, alpha=a)
-        text(ax, i + xoff, v / 2 if i < 3 else v / 2, f'{v}%', 'white' if i == 3 else C['text'], shown, ha='center', va='center', fontsize=11.5 if compare else 13, fontweight='bold')
+        text(ax, i + xoff, v / 2 if i < 3 else v / 2, f'{v}%', 'white' if i == 3 else C['text'], shown, ha='center', va='center', fontsize=10 if compare else 13, fontweight='bold')
         if losses[i]:
             lab, lc = losses[i]
             ax.bar(i + xoff, levels[i - 1] - v, 0.5, bottom=v, color='white', edgecolor=lc, lw=1.6, ls='--', alpha=a)
@@ -347,7 +348,7 @@ for k_iso in (1, 2):
     for c in (0.3, 0.35, 0.5, 0.55):
         ax.plot(P, c / P, color=C['grid'], lw=1.0)
     ax.plot(P, base / P, color=C['text'], lw=2.4)
-    ax.text(0.745, 0.9, 'bold curve:\nR × P = 0.43', fontsize=12, ha='right', va='center', color=C['text'], fontweight='bold', linespacing=0.95)
+    ax.text(0.60, 0.61, 'bold curve: same output,\nR × P = 0.43', fontsize=11.5, ha='right', va='center', color=C['text'], fontweight='bold', linespacing=0.95)
     ax.plot([P0], [R0], 'o', ms=11, color=C['danger'], zorder=5)
     ax.text(P0 - 0.012, R0 - 0.02, 'running job', ha='right', va='top', fontsize=11.5, fontweight='bold', color=C['danger'])
     ax.axhline(1.0, color=C['neutral'], lw=1, ls=':')
@@ -400,27 +401,33 @@ def kernel_fusion_flash():
                     nx = fboxes[idx + 1][0]
                     items.append(f'<line x1="{bx + bw}" y1="78" x2="{nx - 4}" y2="78" stroke="#15803d" stroke-width="3" marker-end="url(#arrOk)"/>')
             items.append('<text x="705" y="134" font-size="19" font-weight="bold" fill="#15803d" text-anchor="middle">I1, I2 stay in registers / SRAM (1 load, 1 store)</text>')
-        # Panel 3 (Step 3): FlashAttention SRAM tiling (enlarged + inline glossary)
+        # Panels 3 and 4: attention scores in HBM, then one score tile at a time in SRAM
+        def grid(x, y, n, cell, fill, stroke, only=None, fg=None):
+            for r in range(n):
+                for c in range(n):
+                    f = fill if only is None or (r, c) in only else 'white'
+                    items.append(f'<rect x="{x + c * cell}" y="{y + r * cell}" width="{cell}" height="{cell}" fill="{f}" stroke="{stroke}" stroke-width="1.2"/>')
+        def box(x, w_, lab):
+            items.append(f'<rect x="{x}" y="244" width="{w_}" height="52" rx="6" fill="#EAF1F8" stroke="#1F407A" stroke-width="2"/>')
+            items.append(f'<text x="{x + w_ / 2}" y="277" font-size="19" font-weight="bold" fill="#14294E" text-anchor="middle">{lab}</text>')
+        def arrow(x1, x2, col, mk):
+            items.append(f'<line x1="{x1}" y1="270" x2="{x2}" y2="270" stroke="{col}" stroke-width="2.8" marker-end="url(#{mk})"/>')
         if k >= 3:
-            items.append('<rect x="14" y="166" width="614" height="206" rx="8" fill="#f8fafc" stroke="#1F407A" stroke-width="2"/>')
-            items.append('<text x="26" y="195" font-size="21" font-weight="bold" fill="#1F407A">3. FlashAttention: stream K/V blocks into SRAM</text>')
-            items.append('<rect x="26" y="210" width="242" height="82" rx="6" fill="#EAF1F8" stroke="#1F407A" stroke-width="1.8"/>')
-            items.append('<text x="147" y="240" font-size="20" font-weight="bold" fill="#14294E" text-anchor="middle">Block 1: s=1, v=2</text>')
-            items.append('<text x="147" y="272" font-size="20" fill="#334155" text-anchor="middle">m=1, l=1.00, a=2.00</text>')
-            items.append('<line x1="268" y1="251" x2="304" y2="251" stroke="#d97706" stroke-width="3.2" marker-end="url(#arrA)"/>')
-            items.append('<rect x="310" y="210" width="306" height="82" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>')
-            items.append('<text x="463" y="240" font-size="20" font-weight="bold" fill="#b45309" text-anchor="middle">Block 2: s=3, v=6 (α=0.135)</text>')
-            items.append('<text x="463" y="272" font-size="20" fill="#78350f" text-anchor="middle">m=3, l=1.135, a=6.271</text>')
-            items.append('<text x="321" y="324" font-size="19.5" font-weight="bold" fill="#1e293b" text-anchor="middle">Online softmax rescales prior (l, a) by α = exp(1 - 3) = 0.135</text>')
-            items.append('<text x="321" y="354" font-size="18.5" fill="#475569" text-anchor="middle">State: s score, v value, m running max, l softmax sum, a numerator</text>')
-        # Panel 4 (Step 4): Final output without N x N HBM matrix
+            items.append('<rect x="14" y="166" width="442" height="206" rx="8" fill="#f8fafc" stroke="#dc2626" stroke-width="2"/>')
+            items.append('<text x="26" y="193" font-size="20" font-weight="bold" fill="#b91c1c">3. Attention: all N × N scores in HBM</text>')
+            box(28, 104, 'Q, K, V'); arrow(132, 162, '#64748b', 'arrG')
+            items.append('<rect x="168" y="206" width="128" height="128" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2" stroke-dasharray="5,3"/>')
+            grid(182, 220, 5, 20, '#fca5a5', '#b91c1c')
+            arrow(296, 332, '#64748b', 'arrG'); box(338, 104, 'Output')
+            items.append('<text x="235" y="360" font-size="19" fill="#475569" text-anchor="middle">Doubling N makes the table 4 times larger</text>')
         if k >= 4:
-            items.append('<rect x="642" y="166" width="284" height="206" rx="8" fill="#f8fafc" stroke="#16a34a" stroke-width="2"/>')
-            items.append('<text x="656" y="195" font-size="21" font-weight="bold" fill="#15803d">4. Final exact output</text>')
-            items.append('<rect x="656" y="214" width="256" height="88" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>')
-            items.append('<text x="784" y="248" font-size="21" font-weight="bold" fill="#15803d" text-anchor="middle">O = a / l = 5.523</text>')
-            items.append('<text x="784" y="280" font-size="19" fill="#166534" text-anchor="middle">Single write back to HBM</text>')
-            items.append('<text x="784" y="340" font-size="19.5" font-weight="bold" fill="#b91c1c" text-anchor="middle">No N x N matrix in HBM</text>')
+            items.append('<rect x="484" y="166" width="442" height="206" rx="8" fill="#f8fafc" stroke="#16a34a" stroke-width="2"/>')
+            items.append('<text x="496" y="193" font-size="20" font-weight="bold" fill="#15803d">4. FlashAttention: one tile at a time</text>')
+            box(498, 104, 'Q, K, V'); arrow(602, 632, '#15803d', 'arrOk')
+            items.append('<rect x="638" y="206" width="128" height="128" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2.2"/>')
+            grid(652, 220, 5, 20, '#16a34a', '#86b89a', only={(1, 2)})
+            arrow(766, 802, '#15803d', 'arrOk'); box(808, 104, 'Output')
+            items.append('<text x="705" y="360" font-size="19" font-weight="bold" fill="#15803d" text-anchor="middle">Score tiles stay in on-chip SRAM</text>')
         svg = (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="Helvetica, Arial, sans-serif">\n'
             '<defs>'
@@ -440,7 +447,7 @@ ax.plot([p[0] for p in pts], [p[1] for p in pts], color=C['neutral'], lw=1.4, ls
 for (x, y, lab), col, off in zip(pts, [C['memory'], C['compute']], [(0.0, -0.007), (0.02, 0.006)]):
     ax.plot([x], [y], 'o', ms=13, color=col, zorder=5)
     ax.text(x + off[0], y + off[1], lab, ha='right' if off[0] <= 0 else 'left', va='top' if off[1] < 0 else 'bottom', fontsize=12, fontweight='bold', color=col)
-ax.text(0.56, 1.006, 'neither point dominates:\none is faster, one is cheaper', ha='center', va='center', fontsize=11, color=C['neutral'], linespacing=0.95)
+ax.text(0.92, 1.041, 'one is faster,\none is cheaper', ha='center', va='center', fontsize=11, color=C['neutral'], linespacing=0.95)
 ax.set_xlim(0.4, 1.1)
 ax.set_ylim(0.975, 1.075)
 ax.set_xlabel('Time to result (relative to 8,192 GPUs)')
@@ -448,25 +455,16 @@ ax.set_ylabel('GPU-hours per\nunit of work')
 ax.set_yticks([1.0, 1.025, 1.05], ['1.00', '1.025', '1.05'])
 sp.save(fig, out / 'frontier_llama3.svg')
 
-# P37: Shared compile elapsed payback visual (log bar: 12 s vs 26 min; aggregate 32 GPU-h moved to separate cost callout)
-fig, ax = plt.subplots(figsize=(3.3, 0.92))
-_cp = [
-    ('128 shared', 12.23, C['data'], '12 s'),
-    ('1 replica', 1566.0, C['compute'], '26 min'),
-]
-for i, (lab, sec, col, txt) in enumerate(_cp):
-    y = 1 - i
-    ax.barh(y, sec, color=col, height=0.58)
-    ax.text(sec * 1.45, y, txt, va='center', ha='left', fontsize=16.5, fontweight='bold', color=col)
-ax.set_xscale('log')
-ax.set_xlim(1, 5e4)
-ax.set_ylim(-0.55, 1.55)
-ax.set_yticks([0, 1])
-ax.set_yticklabels(['1 replica', '128 shared'], fontsize=16.0, fontweight='bold')
-ax.set_xticks([10, 600, 3600])
-ax.set_xticklabels(['10 s', '10 m', '1 h'], fontsize=15.5)
-ax.minorticks_off()
+# Compile payback on a linear scale: 26 min for one replica, 12 s when 128 share one build (Napkin Math 9.6)
+fig, ax = plt.subplots(figsize=(5.6, 1.45))
+for y, (lab, sec, col, txt) in enumerate([('128 replicas,\none shared build', 12.23, C['data'], '12 s'), ('One replica', 1566.0, C['compute'], '26 min')]):
+    ax.barh(y, sec / 60, color=col, height=0.55)
+    ax.text(sec / 60 + 0.4, y, txt, va='center', ha='left', fontsize=14, fontweight='bold', color=col)
+    ax.text(-0.4, y, lab, va='center', ha='right', fontsize=13, fontweight='bold', linespacing=0.95)
+ax.set_xlim(0, 30)
+ax.set_ylim(-0.5, 1.5)
+ax.set_yticks([])
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('Elapsed payback (log)', fontsize=15.5)
+ax.set_xlabel('Decoding time until the build is repaid (minutes)')
 sp.save(fig, out / 'compile_payback.svg')
 print('figures written to', out)

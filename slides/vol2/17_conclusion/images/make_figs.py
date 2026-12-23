@@ -65,6 +65,11 @@ class Svg:
             svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" height="{self.h}"><defs>{defs}</defs><rect width="100%" height="100%" fill="white"/>' + ''.join(body) + '</svg>'
             name = f'{stem}_step{k}.svg' if steps > 1 else f'{stem}.svg'
             (out / name).write_text(svg)
+def sub(base, s):
+    """A symbol with a real subscript, for Svg.text (T_comm drawn as T with comm below)."""
+    return f'{base}<tspan font-size="13" dy="5">{s}</tspan><tspan dy="-5">\u200a</tspan>'
+
+
 rows = [('Governance & Sustainability', "Same energy: Poland grid 41× Quebec's carbon", 'L15'), ('Assurance', 'DP noise: $200 error on a mean of 1,000 salaries', 'L13'), ('Operations', '864 false alarms a day from 1,000 monitors', 'L12'), ('Runtime & Serving', '12 requests of 128K tokens fill one 8-GPU node', 'L10'), ('Reliability & Control', 'Checkpoint every 13.8 min at 10,000 GPUs', 'L7'), ('Distributed Execution', '175B, pure data parallel, 1,024 GPUs: 15% efficient', 'L6'), ('Fabric & Storage', '2,450 GB checkpoint: 0.34 s to local NVMe', 'L4'), ('Facility & Accelerators', '10 GB: HBM 3.0 ms, NVLink 22.2, InfiniBand 200', 'L2')]
 g = Svg(900, 372)
 for i, (name, number, lec) in enumerate(rows):
@@ -75,7 +80,7 @@ for i, (name, number, lec) in enumerate(rows):
     g.text(884, y + 21, lec, 19, ETH, 'bold', 'end')
 g.write('stack_numbers', 1)
 g = Svg(900, 380)
-bands = [(4, 96, 'Governance', [('5  Responsibility constrains design', 'spends compute; approval checks add coordination'), ('6  Sustainability is a first-order cost', "a step's energy = average power × T_step")], GREEN, 3), (106, 60, 'Serving', [('4  Serving is bounded by its contract', 'the same terms, counted per request')], VIOLET, 2), (172, 126, 'Distribution', [('2  Communication can dominate', 'T_comm(N) and T_sync(N) need not shrink'), ('3  Failure is routine', 'recovery adds to T_sync(N); rollback adds work')], AMBER, 1), (304, 72, 'Infrastructure', [('1  Infrastructure determines capability', 'sets the rates behind T_compute / N and T_comm(N)')], ETH, 1)]
+bands = [(4, 114, 'Governance', [('5  Responsibility constrains design', 'spends compute; approval checks add coordination'), ('6  Sustainability is a first-order cost', "a step's energy = average power × " + sub('T', 'step'))], GREEN, 3), (124, 62, 'Serving', [('4  Serving is bounded by its contract', 'the same terms, counted per request')], VIOLET, 2), (192, 114, 'Distribution', [('2  Communication can dominate', sub('T', 'comm') + '(N) and ' + sub('T', 'sync') + '(N) need not shrink'), ('3  Failure is routine', 'recovery adds to ' + sub('T', 'sync') + '(N); rollback adds work')], AMBER, 1), (312, 64, 'Infrastructure', [('1  Infrastructure determines capability', 'sets the rates behind ' + sub('T', 'compute') + '/N and ' + sub('T', 'comm') + '(N)')], ETH, 1)]
 for y, h, band, prin, color, step in bands:
     g.rect(64, y, 832, h, '#ffffff', color, sw=2.5, first=step, rx=6)
     g.text(78, y + h / 2, band, 19, color, 'bold', 'start', first=step)
@@ -147,7 +152,7 @@ for k in (1, 2):
         n, v = ({'right': 1024.0, 'left': 2048.0}[ha], 100 * ov_n)
         ax.plot([n], [v], 'o', ms=9, color=C['network'], mec='white', mew=1.5, zorder=5, alpha=a)
         ax.annotate(f"{ {'right': '1,024', 'left': '2,048'}[ha]} GPUs: { {'right': '1.7', 'left': '2.4'}[ha]}%", (n, v), xytext=off, textcoords='offset points', ha=ha, fontsize=12, color=C['network'], fontweight='bold', alpha=a)
-    ax.text(4200, 4.6, '×1.41 per doubling\n(grows as √N)', fontsize=12, color=C['text'], ha='center', alpha=1.0 if k >= 2 else 0.0)
+    ax.text(3800, 5.3, '×1.41 per doubling\n(grows as √N)', fontsize=12, color=C['text'], ha='center', alpha=1.0 if k >= 2 else 0.0)
     ax.set_xscale('log')
     ax.set_xlim(128, 16384)
     ax.set_ylim(0, 7.5)
@@ -193,20 +198,20 @@ ax.set_xticks(xs)
 ax.set_xticklabels([f'{x:.0f}×' for x in xs])
 ax.minorticks_off()
 ax.set_ylim(0.85, 1.02)
-ax.set_xlabel('Training compute (accelerator-hours), multiple of today')
+ax.set_xlabel('Training compute, multiple of today')
 ax.set_ylabel('Loss (today = 1)')
 ax.grid(color=C['grid'], lw=0.6)
 sp.save(fig, out / 'loss_doublings.svg')
 g = Svg(900, 285)
 steps = [('1 Symptom', 'run falls\nbehind\nschedule', SLATE, SLATE_L, 1), ('2 Metric', 'MFU per\nstep has\ndropped', SLATE, SLATE_L, 1), ('3 C³ term', 'per-rank\ntraces: more\nexposed\ntransfer', AMBER, AMBER_L, 2), ('4 Row', 'Distributed\nExecution', AMBER, AMBER_L, 2), ('5 Cost\nmoved', 'compression\nmoves risk\nto quality', RED, RED_L, 3), ('6 Evidence', 'convergence\nand eval\nrecord', GREEN, GREEN_L, 3)]
 for i, (head, body, stroke, fill, step) in enumerate(steps):
-    x = 4 + i * 150
-    g.rect(x, 4, 140, 58, stroke, stroke, first=step, sw=1, rx=6)
-    g.text(x + 70, 33, head, 19, '#ffffff', 'bold', first=step)
-    g.rect(x, 70, 140, 150, fill, stroke, first=step, sw=2, rx=6)
-    g.text(x + 70, 145, body, 20, TEXT, 'normal', first=step)
+    x = 4 + i * 152
+    g.rect(x, 4, 128, 58, stroke, stroke, first=step, sw=1, rx=6)
+    g.text(x + 64, 33, head, 19, '#ffffff', 'bold', first=step)
+    g.rect(x, 70, 128, 150, fill, stroke, first=step, sw=2, rx=6)
+    g.text(x + 64, 145, body, 20, TEXT, 'normal', first=step)
     if i < 5:
-        g.line(x + 141, 33, x + 149, 33, SLATE, sw=2.5, first=steps[i + 1][4])
+        g.line(x + 130, 33, x + 151, 33, SLATE, sw=2.5, first=steps[i + 1][4])
 g.text(450, 262, 'Barrier wait alone cannot tell slow transfer from late arrival.', 21, AMBER, 'bold', first=2)
 g.write('diagnose', 3)
 g = Svg(520, 420)

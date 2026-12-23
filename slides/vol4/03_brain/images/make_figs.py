@@ -75,7 +75,8 @@ def mlperf_fig(k):
         col = C['memory'] if v <= 50.0 else C['compute'] if v <= 500.0 else C['neutral']
         shown = k >= 2
         ax.barh(i, v, color=col, height=0.62, alpha=1.0 if shown else 0.0)
-        ax.text(v * 1.18, i, ms_label(v), va='center', fontsize=FS, color=col, zorder=6, fontweight='bold', alpha=1.0 if shown else 0.0, bbox=dict(fc='white', ec='none', pad=0.4, alpha=1.0 if shown else 0.0))
+        # Values sit in one column at the right, clear of both period lines
+        ax.text(280000.0, i, ms_label(v), va='center', ha='right', fontsize=FS, color=col, zorder=6, fontweight='bold', alpha=1.0 if shown else 0.0)
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels([f'{r[0]} ({r[1]})' for r in rows], fontsize=FS)
     ax.invert_yaxis()
@@ -182,7 +183,7 @@ def eval_fig(k, size=(14.2, 2.7), name='eval'):
             ax.barh(i, pref, color=C['compute'], height=0.6, alpha=a)
             ax.barh(i, dec, left=pref, color=C['memory'], height=0.6, alpha=a)
             ax.text(pref / 2, i, 'prefill 189', ha='center', va='center', color='white', fontsize=FS, fontweight='bold', alpha=a)
-            ax.text(pref + dec / 2, i, f'decode {dec_txt}', ha='center', va='center', color='white', fontsize=FS, fontweight='bold', alpha=a)
+            ax.text(pref + min(dec / 2, 150), i, f'decode {dec_txt}', ha='center', va='center', color='white', fontsize=FS, fontweight='bold', alpha=a)
             ax.text(tot + 12, i, tot_txt, va='center', fontsize=FS, fontweight='bold', color=tcol, alpha=a)
     ax.axvline(500.0, color=C['danger'], ls='--', lw=1.5)
     ax.text(500.0 + 8, 1.55, '500 ms period (2 Hz)', color=C['danger'], fontsize=SFS, fontweight='bold', va='center')
@@ -295,12 +296,12 @@ def twospeed_fig():
     ax.set_xlim(0, 6.8)
     ax.set_ylim(0, 5.0)
     hide(ax)
-    box(ax, 0.1, 3.75, 3.6, 1.0, 'Intent model, 7B INT4\n2 Hz, 336 ms', NAVY, '#EFF6FF')
-    box(ax, 0.1, 2.15, 3.6, 1.0, 'Chunk policy, 80M\n20 Hz, 40 ms', NAVY, '#EFF6FF')
-    box(ax, 0.1, 0.25, 3.6, 1.15, '16 setpoints,\n25 ms apart', PROP, '#F8FAFC', ls='--')
-    arrow(ax, (1.9, 3.75), (1.9, 3.15), NAVY)
+    box(ax, 0.1, 3.95, 3.6, 0.9, 'Intent model, 7B INT4\n2 Hz, 336 ms', NAVY, '#EFF6FF')
+    box(ax, 0.1, 2.05, 3.6, 0.9, 'Chunk policy, 80M\n20 Hz, 40 ms', NAVY, '#EFF6FF')
+    box(ax, 0.1, 0.25, 3.6, 0.95, '16 setpoints,\n25 ms apart', PROP, '#F8FAFC', ls='--')
+    arrow(ax, (1.9, 3.95), (1.9, 2.95), NAVY)
     ax.text(2.05, 3.45, 'target +\ncapture time', fontsize=SFS, color=NAVY, va='center')
-    arrow(ax, (1.9, 2.15), (1.9, 1.4), PROP, ls='--')
+    arrow(ax, (1.9, 2.05), (1.9, 1.2), PROP, ls='--')
     ax.plot([4.25, 4.25], [0.1, 4.9], color='#475569', ls=(0, (4, 3)), lw=1.3)
     ax.text(4.35, 4.75, 'proposal\nboundary', fontsize=SFS, color='#475569', va='top')
     box(ax, 4.55, 1.85, 2.15, 1.3, 'Permission\npath\n1 kHz', GREEN, '#F0FDF4')
@@ -354,7 +355,8 @@ def strip_fig(k):
         col = GREEN if j == 0 else '#A7F3D0'
         ax.add_patch(Rectangle((cap, lanes['in force'] - 0.28), T, 0.56, fc=col, ec='white', lw=1))
         if cap + T <= 400.0:
-            ax.text(cap + T / 2, lanes['in force'], f'{j}', ha='center', va='center', fontsize=SFS, color='white' if j == 0 else SLATE, fontweight='bold')
+            # chunk 3's number sits left of the evidence-horizon line
+            ax.text(cap + (T / 2 if j != 3 else 14), lanes['in force'], f'{j}', ha='center', va='center', fontsize=SFS, color='white' if j == 0 else SLATE, fontweight='bold')
     for s in np.arange(0, 400.0 + 1, 25.0):
         ax.plot([s, s], [lanes['setpoints'] - 0.18, lanes['setpoints'] + 0.18], color=PROP, lw=1.3)
     y = lanes['chunk 0']
@@ -393,14 +395,14 @@ def blend_fig():
     ax.add_patch(Circle((3.8, 1.45), 0.42, fc=C['danger_l'], ec=RED, lw=1.6))
     s_ = np.linspace(0, 1, 60)
     x = 0.3 + 7.0 * s_
-    left = 1.45 + 0.95 * np.sin(np.pi * s_)
-    right = 1.45 - 0.95 * np.sin(np.pi * s_)
+    left = 1.45 + 0.85 * np.sin(np.pi * s_)
+    right = 1.45 - 0.85 * np.sin(np.pi * s_)
     ax.plot(x, left, color=NAVY, lw=2)
     ax.plot(x, right, color=PROP, lw=2)
     ax.plot(x, (left + right) / 2, color=RED, lw=2.2, ls='--')
     ax.text(3.8, 2.55, 'older chunk: left', ha='center', va='center', fontsize=SFS, color=NAVY, fontweight='bold')
     ax.text(3.8, 0.33, 'newer chunk: right', ha='center', va='center', fontsize=SFS, color=PROP, fontweight='bold')
-    ax.text(5.6, 1.55, 'average', ha='left', va='bottom', fontsize=SFS, color=RED, fontweight='bold')
+    ax.text(1.5, 1.52, 'average', ha='left', va='bottom', fontsize=SFS, color=RED, fontweight='bold')
     ax.text(3.8, 0.95, 'obstacle', ha='center', va='top', fontsize=SFS, color=RED, fontweight='bold')
     save_slot(fig, out / 'blend.svg')
 blend_fig()
@@ -490,4 +492,47 @@ def synth_fig():
         ax.text(t, 0.05, f'{t} ms', ha='center', va='top', fontsize=TFS, color=SLATE)
     save_slot(fig, out / 'synthesis.svg')
 synth_fig()
+
+def patches_fig():
+    """One 224-pixel view of a mug cut into 16 x 16 patches; one patch outlined."""
+    from PIL import Image
+    im = Image.open(out / 'mug.jpg').convert('RGB')
+    s = min(im.size)
+    im = im.crop((im.size[0] - s, 0, im.size[0], s)).resize((448, 448))
+    fig, ax = plt.subplots(figsize=cm(3.1, 3.1))
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
+    ax.imshow(im, extent=(0, 16, 16, 0))
+    for g in range(17):
+        ax.plot([g, g], [0, 16], color=NAVY, lw=0.4, alpha=0.4)
+        ax.plot([0, 16], [g, g], color=NAVY, lw=0.4, alpha=0.4)
+    ax.add_patch(Rectangle((13, 6), 1, 1, fc='none', ec=RED, lw=2, zorder=5))
+    ax.set_xlim(-0.1, 16.1)
+    ax.set_ylim(16.1, -0.1)
+    hide(ax)
+    save_slot(fig, out / 'patches.svg')
+patches_fig()
+
+def orin_fig(k):
+    """The Orin's shared memory: step 1 outlines on-chip memory, step 2 the DRAM and its bus."""
+    fig, ax = plt.subplots(figsize=cm(10.8, 4.2))
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
+    ax.set_xlim(0, 10.8)
+    ax.set_ylim(0, 4.2)
+    hide(ax)
+    box(ax, 0.1, 0.15, 5.9, 3.9, '', SLATE, '#F8FAFC')
+    ax.text(0.3, 3.75, 'Orin chip', fontsize=FS, color=SLATE, fontweight='bold', va='center')
+    box(ax, 0.35, 1.75, 2.5, 1.65, 'GPU\n43 TFLOP/s\n(FP16)', C['compute'], C['compute_l'])
+    box(ax, 3.25, 1.75, 2.5, 1.65, 'On-chip SRAM\ntoo small for\nthe weights', C['memory'], C['memory_l'])
+    box(ax, 0.35, 0.4, 2.5, 0.9, 'CPU', SLATE, 'white')
+    ax.plot([2.85, 3.25], [2.57, 2.57], color=C['memory'], lw=2)
+    hot = k >= 2
+    ax.plot([2.85, 8.3], [0.85, 0.85], color=C['memory'], lw=5 if hot else 2, zorder=1, solid_capstyle='butt')
+    ax.plot([4.5, 4.5], [1.75, 0.85], color=C['memory'], lw=5 if hot else 2, zorder=1, solid_capstyle='butt')
+    ax.text(7.15, 1.1, '204 GB/s', fontsize=FS, color=C['memory'], fontweight='bold', ha='center', va='bottom')
+    box(ax, 8.3, 0.15, 2.4, 3.9, 'DRAM\n(LPDDR5)\n\n14 GB of\nFP16 weights', C['memory'], C['memory_l'])
+    x, y, w, h = (3.25, 1.75, 2.5, 1.65) if k == 1 else (8.3, 0.15, 2.4, 3.9)
+    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle='round,pad=0.0,rounding_size=0.12', ec=RED, fc='none', lw=3, zorder=6))
+    save_slot(fig, out / f'orin_memory_step{k}.svg')
+for k in (1, 2):
+    orin_fig(k)
 print('figures written')

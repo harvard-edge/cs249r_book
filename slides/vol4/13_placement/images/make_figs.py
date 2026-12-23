@@ -139,7 +139,7 @@ def board():
     for k in (1, 2, 3, 4):
         fig, ax = canvas(5.9, 3.4, (-0.05, 12.05), (0, 6.8))
         box(ax, 0.1, 1.15, 7.3, 5.55, '', 'white', P['slate'], rad=0.12, lw=2)
-        ax.text(0.3, 6.38, 'Application SoC: one die, one package', fontsize=13, fontweight='bold', color=P['slate'])
+        ax.text(0.3, 6.17, 'Application SoC: one die, one package', fontsize=13, fontweight='bold', color=P['slate'])
         box(ax, 0.3, 4.75, 1.65, 1.15, 'app\ncores', P['navy_l'], P['navy'], fs=12)
         box(ax, 2.1, 4.75, 1.65, 1.15, 'neural\naccel.', P['navy_l'], P['navy'], fs=12)
         badge(ax, 1.8, 5.72, 'a', True, P['navy'])
@@ -147,16 +147,16 @@ def board():
         badge(ax, 5.2, 5.72, 'b', k >= 2, P['green'])
         box(ax, 5.55, 3.1, 1.7, 2.8, '', P['green_l'], P['green'], dashed=True, shown=k >= 3)
         ax.text(6.4, 5.45, 'safety\nisland', ha='center', va='center', fontsize=12, fontweight='bold', color=P['green_d'], alpha=a(k >= 3))
-        ax.text(6.4, 4.35, 'own crystal\nown rail\nSRAM', ha='center', va='center', fontsize=11, color=P['green_d'], alpha=a(k >= 3), linespacing=1.3)
+        ax.text(6.4, 4.35, 'own clock\nown rail\nSRAM', ha='center', va='center', fontsize=11, color=P['green_d'], alpha=a(k >= 3), linespacing=1.3)
         ax.text(6.2, 3.35, 'firewall', ha='center', va='center', fontsize=11, color=P['slate'], alpha=a(k >= 3), style='italic')
         badge(ax, 7.0, 3.1, 'c', k >= 3, P['green'])
         shared = [(0.3, 3.85, 2.55, 'last-level cache'), (2.95, 3.85, 2.4, 'DRAM ctrl'), (0.3, 3.0, 2.55, 'clock governor'), (2.95, 3.0, 2.4, 'core rail'), (0.3, 2.15, 5.05, 'reset and boot chain'), (0.3, 1.3, 7.0, 'fabric, die temperature, package heat path')]
         for x, y0, w, lab in shared:
             box(ax, x, y0, w, 0.7, lab, P['red_l'], P['red'], fs=11, bold=False, lw=1.3)
-        box(ax, 2.5, 0.35, 2.4, 0.6, 'LPDDR5 DRAM', P['red_l'], P['red'], fs=11, bold=False, lw=1.3)
+        box(ax, 2.2, 0.35, 2.8, 0.6, 'LPDDR5 DRAM', P['red_l'], P['red'], fs=11, bold=False, lw=1.3)
         box(ax, 8.15, 2.35, 3.70, 4.35, '', P['green_l'], P['green'], rad=0.12, lw=2, shown=k >= 4)
-        ax.text(8.3, 6.33, 'Safety MCU', fontsize=13, fontweight='bold', color=P['green_d'], alpha=a(k >= 4))
-        badge(ax, 11.50, 6.38, 'd', k >= 4, P['green'])
+        ax.text(8.35, 6.17, 'Safety MCU', fontsize=13, fontweight='bold', color=P['green_d'], alpha=a(k >= 4))
+        badge(ax, 11.43, 6.29, 'd', k >= 4, P['green'])
         for i, lab in enumerate(['lockstep cores', 'private memory', 'own clock', 'reset supervisor']):
             box(ax, 8.35, 5.3 - i * 0.72, 3.30, 0.58, lab, 'white', P['green'], fs=11, bold=False, shown=k >= 4, lw=1.2)
         arrow(ax, 7.4, 1.65, 8.15, 2.55, P['slate'], shown=k >= 4)
@@ -213,17 +213,40 @@ def backlog():
                 if end <= x_line < end + 30:
                     x_lab = x_line + 14
             ax.text(x_lab, yy, f'{end:.0f}', va='center', fontsize=11, color=P['text'], alpha=a(show))
-        for x, lab, c, ha, yo in ((40.0, '40', P['petrol'], 'center', 0.0), (250.0, 'WCET 250', P['slate'], 'center', 0.0), (400.0, 'deadline 400', P['red'], 'left', 0.0), (1000.0, 'next tick', P['slate'], 'right', 0.0)):
+        for x, lab, c, ha, yo in ((40.0, 'sense 40', P['petrol'], 'center', 0.0), (250.0, 'WCET 250', P['slate'], 'center', 0.0), (400.0, 'deadline 400', P['red'], 'left', 0.0), (1000.0, 'next tick', P['slate'], 'right', 0.0)):
             ax.vlines(x, -0.6, len(rows) - 0.52, color=c, lw=1.6, ls='--')
             ax.text(x + (10 if ha == 'left' else -10 if ha == 'right' else 0), len(rows) - 0.38 + yo, lab, ha=ha, va='bottom', fontsize=11, color=c, fontweight='bold')
         ax.axvspan(310.0, 400.0, ymin=0.0, ymax=(len(rows) - 0.52 - (-0.6)) / (len(rows) + 0.15 - (-0.6)), color=P['gray_l'], lw=0, zorder=0)
+        ax.text(418, len(rows) - 1, "shaded: 90 µs kept for the\ncore's other tasks", va='center', fontsize=11, color=P['gray'])
         ax.set_xlim(0, 1010)
         ax.set_ylim(-0.6, len(rows) + 0.15)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xlabel('Time within one tick (µs); hatched: wait; teal: sense; green: eval', fontsize=11)
+        ax.set_xlabel('Time within one tick (µs); hatched: wait; teal: sense; green: check', fontsize=11)
         fig.subplots_adjust(left=0.24, right=0.98, bottom=0.2, top=0.95)
         save(fig, f'backlog_step{k}')
+
+def missregs():
+    """Partitioned cache space above one shared, full row of miss registers (chapter 13.3.2; schematic)."""
+    for k in (1, 2):
+        fig, ax = canvas(5.8, 2.75, (0, 11.6), (0, 5.5))
+        box(ax, 0.2, 4.6, 4.2, 0.75, 'Proposer', P['navy_l'], P['navy'], fs=13)
+        box(ax, 4.7, 4.6, 2.9, 0.75, 'Safety tick', P['green_l'], P['green'], fs=13)
+        box(ax, 0.2, 3.1, 4.2, 0.85, "proposer's cache share", P['navy_l'], P['navy'], fs=12, bold=False)
+        box(ax, 4.7, 3.1, 2.9, 0.85, "tick's share", P['green_l'], P['green'], fs=12, bold=False)
+        arrow(ax, 2.3, 4.6, 2.3, 3.97, P['navy'])
+        arrow(ax, 6.15, 4.6, 6.15, 3.97, P['green'])
+        ax.text(7.95, 3.52, 'Cache space is split', va='center', fontsize=12.5, color=P['green_d'], fontweight='bold')
+        box(ax, 0.2, 1.35, 7.4, 0.95, '', P['red_l'], P['red'], shown=k >= 2)
+        for i in range(6):
+            box(ax, 0.35 + i * 1.2, 1.5, 1.1, 0.65, 'busy', P['navy_l'], P['navy'], fs=11, bold=False, lw=1.3, shown=k >= 2)
+        arrow(ax, 2.3, 3.1, 2.3, 2.32, P['navy'], shown=k >= 2)
+        arrow(ax, 6.15, 3.1, 6.15, 2.32, P['red'], shown=k >= 2, ls='--')
+        ax.text(7.95, 2.72, "The tick's miss waits", va='center', fontsize=12.5, color=P['red_d'], fontweight='bold', alpha=a(k >= 2))
+        ax.text(7.95, 1.82, 'Miss registers\nare still shared', va='center', fontsize=12.5, color=P['red_d'], fontweight='bold', alpha=a(k >= 2))
+        box(ax, 0.2, 0.1, 7.4, 0.6, 'DRAM', P['slate_l'], P['slate'], fs=12)
+        arrow(ax, 3.9, 1.35, 3.9, 0.72, P['slate'], shown=k >= 2)
+        save(fig, f'missregs_step{k}')
 
 def measured():
     kinds = ['network', 'network', 'network', 'danger', 'danger']
@@ -343,7 +366,7 @@ def boardlink():
         ax.add_patch(Rectangle((x, -0.25), 100.775 - x, 0.5, fill=False, ls=':', ec=P['green'], lw=2, alpha=a(k >= 2)))
         ax.text((x + 100.775) / 2, 0, 'reserve\n37.5 ms', ha='center', va='center', fontsize=11, color=P['green_d'], fontweight='bold', alpha=a(k >= 2))
         ax.axvline(100.775, color=P['red'], lw=2.2, alpha=a(k >= 2))
-        ax.text(100.775, 0.62, 'ceiling 100.8', ha='center', fontsize=12, color=P['red_d'], fontweight='bold', alpha=a(k >= 2))
+        ax.text(100.775 - 1.5, 0.62, 'ceiling 100.8', ha='right', fontsize=12, color=P['red_d'], fontweight='bold', alpha=a(k >= 2))
         ax.set_xlim(0, 112)
         ax.set_ylim(-0.7, 0.9)
         ax.set_yticks([])
@@ -408,6 +431,7 @@ if __name__ == '__main__':
     board()
     socmem()
     backlog()
+    missregs()
     measured()
     stallshare()
     hangover()

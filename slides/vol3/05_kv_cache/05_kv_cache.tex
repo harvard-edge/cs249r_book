@@ -69,19 +69,19 @@
   \notecue{Next}{Predict how much throughput that node recovers when it releases idle KV state during a 45-second test.}}
 \mlsystitle{KV Cache Management}{Retained attention state, and how long it stays resident, sets how many agent turns a serving node can sustain.}{cover_virtual_memory_blueprint.png}
 
-\begin{frame}{Predict: what does releasing idle state buy?}
+\begin{frame}{Predict: what do we gain by freeing idle memory?}
   \mlsysactivity{Predict}{2 min}
   \begin{columns}[T]
     \begin{column}{0.44\textwidth}
       \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.1cm]
       \begin{mlsyscard}{mlsysaccent}\small
-        One 8-accelerator node holds \textbf{41} repair contexts.\\
-        Each turn: generate \textbf{5 s}, then wait \textbf{45 s} for its test.
+        One 8-GPU node has memory for \textbf{41} repair agents.\\
+        Each turn: generate for \textbf{5~s}, then wait \textbf{45~s} for a test.
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.54\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=3.6cm,keepaspectratio]{hook_step}{2}\\[0.05cm]
-      {\small Released, how many times the turn rate?}\\[0.1cm]
+      {\small If released, the turn rate is how many times higher?}\\[0.1cm]
       {\normalsize\choice{A}{same}\quad\choice{B}{2$\times$}\quad\answerat{2}{C}{10$\times$}\quad\choice{D}{45$\times$}}
     \end{column}
   \end{columns}
@@ -162,7 +162,8 @@
 
 \begin{frame}{Every context token becomes keys and values at all 80 layers}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=6.1cm,keepaspectratio]{zones_step}{2}
+  {\small The repair agent's request while it tests code revision r18: 32,768 tokens.}\\[0.1cm]
+  \mlsyssteps[width=0.95\textwidth,height=5.5cm,keepaspectratio]{zones_step}{2}
   \mlsyscredit{KV Cache Management, \S5.2 and its context figure (zone sizes); 10.7 GB computed.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
@@ -241,7 +242,7 @@
   \notecue{Next}{See on log-log axes why retained length sets capacity as strongly as model choice.}}
 \end{frame}
 
-\begin{frame}{Resident fit falls as one over retained context length}
+\begin{frame}{Four times the context means a quarter as many agents fit}
   \begin{columns}[c]
     \begin{column}{0.60\textwidth}
       \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{fit_curve.pdf}
@@ -263,9 +264,11 @@
 
 \begin{frame}{Attention design, fixed in pretraining, sets bytes per token}
   \centering
-  \safeimg[width=0.92\textwidth,height=5.1cm,keepaspectratio]{designs.pdf}\\[0.05cm]
-  {\small GPT-3 keeps 67$\times$ the per-token state of DeepSeek-V3; Llama 70B keeps 4.7$\times$.}
-  \mlsyscredit{MLSysIM model registry, 16-bit KV (the chapter's attention-design figure). MHA: multi-head; GQA: grouped-query; MLA: multi-head latent attention.}
+  \safeimg[width=0.92\textwidth,height=4.5cm,keepaspectratio]{designs.pdf}\\[0.05cm]
+  {\footnotesize \textbf{MHA} (multi-head): every head stores its own keys and values.
+  \textbf{GQA} (grouped-query): groups of heads share them.
+  \textbf{MLA} (multi-head latent): one compressed vector per token.\par}
+  \mlsyscredit{MLSysIM model registry, 16-bit KV (the chapter's attention-design figure).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
   If retained length moves a deployment along that capacity line, attention architecture shifts the line up or down by fixing the bytes-per-token rate during pretraining. Across six published 16-bit geometries, GPT-3 uses full multi-head attention (MHA) with 96 KV heads and requires 4,719 KB/token, whereas Llama and Mixtral use grouped-query attention (GQA) to share KV heads. DeepSeek-V3, larger in parameter count than both GPT-3 and Llama 70B, uses multi-head latent attention (MLA) to compress each token's keys and values into a low-rank latent vector totaling 70.3 KB/token and reconstructs per-head tensors during attention, cutting state 67$\times$ below GPT-3 and 4.7$\times$ below Llama 70B (9.2 GB instead of 42.9 GB at 131,072 tokens). Section 1 thus fixes an idealized ceiling that no allocator can change by dropping heads; reaching that ceiling requires solving allocation waste.
@@ -288,9 +291,9 @@
 
 \begin{frame}{Before paging, at most 38\% of KV memory held token state}
   \centering
-  \safeimg[width=0.95\textwidth,height=5.1cm,keepaspectratio]{kwon_fig2.pdf}\\[0.05cm]
-  {\small Chapter scenario: a request ending at 2,048 tokens under a 32,768 cap fills \textbf{6.25\%} of its slot.}
-  \mlsyscredit{Measured: Kwon et al., ``PagedAttention,'' SOSP 2023, Figure 2 (OPT-13B serving, \S6.2 experiment), redrawn. Scenario: KV Cache Management, \S5.3.1.}
+  \safeimg[width=0.95\textwidth,height=4.8cm,keepaspectratio]{kwon_fig2.pdf}\\[0.05cm]
+  {\small A request that reserves 32,768 tokens and ends at 2,048 fills \textbf{6.25\%} of its space.}
+  \mlsyscredit{Measured: Kwon et al., ``PagedAttention,'' SOSP 2023, Figure 2 (OPT-13B; Orca Max, Pow2, and Oracle; vLLM), redrawn. Scenario: KV Cache Management, \S5.3.1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Because a serving engine does not know a request's final length at admission, early allocators reserved one contiguous buffer per sequence. In the SOSP 2023 paper introducing PagedAttention, Kwon et al. profiled Orca, an earlier continuous-batching serving engine using contiguous KV buffers, on the OPT-13B language model under three policies, reserving the model's maximum length (Max), the next power of two (Pow2), or even the exact final length known in advance (Oracle). Actual token state occupied only 20.4\% under Max, 26.8\% under Pow2, and 38.2\% under Oracle, losing the rest to reserved future slots, internal slack, and unusable external gaps. By contrast, vLLM, the open-source serving engine recalled from Lecture 4, reached 96.3\% utilization with paged blocks. In Chapter 5's scenario, requests capped at 32,768 tokens that finish at 2,048 tokens fill 6.25\% of their slots while still capping admission at 48.
@@ -300,7 +303,7 @@
   \notecue{Next}{Separate internal fragmentation from external contiguity gaps.}}
 \end{frame}
 
-\begin{frame}{Reservation strands slots inside; contiguity strands gaps outside}
+\begin{frame}{Memory is lost inside reservations and in the gaps between them}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.6cm,keepaspectratio]{frag_step}{2}
   \mlsyscredit{KV Cache Management, \S5.3.2 and table 2 (illustrative extents); Randell, CACM 1969.}
@@ -463,7 +466,7 @@ def evict(self, num_tokens: int,
   \notecue{Next}{Compare how much prefill time a prefix cache hit saves in hardware arithmetic and in production chat traffic.}}
 \end{frame}
 
-\begin{frame}{A hit avoids a 169 ms prefix rebuild}
+\begin{frame}{A cache hit saves 169 ms by not recomputing 4,096 tokens}
   \begin{columns}[T]
     \begin{column}{0.49\textwidth}
       \centering\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{hit_time.pdf}\\[0.05cm]
@@ -486,27 +489,28 @@ def evict(self, num_tokens: int,
   \notecue{Next}{Decide whether a prefix cache hit proves that the cached evidence is still current.}}
 \end{frame}
 
-\begin{frame}{Vote: does a hit prove the evidence current?}
+\begin{frame}{Vote: does a cache hit prove the evidence is current?}
   \mlsysactivity{Vote}{2.5 min}
   \centering
-  \begin{tikzpicture}[>=Stealth, scale=0.95, transform shape]
-    \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, inner xsep=8pt, inner ysep=3pt, font=\scriptsize\bfseries, text=GreenLine] (c) at (0,0) {Cache: tokens + weights match $\Rightarrow$ Reusable};
-    \node[draw=RedLine, fill=RedL, rounded corners=3pt, inner xsep=8pt, inner ysep=3pt, font=\scriptsize\bfseries, text=RedLine] (h) at (7.4,0) {Harness: repo moved r17 $\to$ r18 $\Rightarrow$ Stale};
-    \draw[dashed, thick, midgray] (3.65,-0.32) -- (3.65,0.32);
+  \begin{tikzpicture}[>=Stealth]
+    \tikzset{st/.style={rounded corners=3pt, line width=1pt, minimum height=1.05cm, align=center, font=\footnotesize}}
+    \node[st, draw=GreenLine, fill=GreenL, minimum width=3.0cm] (n) at (0,0) {\textbf{Next request}\\same first tokens};
+    \node[st, draw=GreenLine, fill=GreenL, minimum width=4.4cm] (c) at (5.4,0) {\textbf{Cached prefix}\\``at r17 the test fails''};
+    \node[st, draw=midgray, fill=white, minimum width=3.7cm] (r) at (11.4,0) {\textbf{Repository now}\\at revision r18};
+    \draw[->, line width=1.2pt, GreenLine] (n) -- node[above, font=\footnotesize\bfseries] {hit} (c);
   \end{tikzpicture}\\[0.22cm]
   \raggedright
-  {\small The r18 turn hits a cached 24,576-token prefix whose workspace text still reports the r17 test failure.}\\[0.2cm]
   \normalsize
-  \choice{A}{The hit proves r17 evidence still holds.}\\[0.14cm]
-  \answerat{2}{B}{The hit proves tokens and model config match.}\\[0.14cm]
-  \choice{C}{The cache invalidates the entry once r18 exists.}\\[0.25cm]
-  \uncover<2->{\begin{mlsyscard}[top=0.22em,bottom=0.22em]{mlsysaccent}\footnotesize\textbf{Reusable} $=$ compatible (tokens, weights, positions) $+$ resident $+$ same tenant. \textbf{Applicable} means current; only the harness enforces it by rewriting the prompt.\end{mlsyscard}}
+  \choice{A}{The hit proves that the r17 test result still holds.}\\[0.14cm]
+  \answerat{2}{B}{The hit proves only that the tokens and the model match.}\\[0.14cm]
+  \choice{C}{The cache would have dropped the entry once r18 existed.}\\[0.25cm]
+  \uncover<2->{\begin{mlsyscard}[top=0.22em,bottom=0.22em]{mlsysaccent}\footnotesize\textbf{Reusable} $=$ compatible (tokens, weights, positions) $+$ resident $+$ same tenant. \textbf{Applicable} means still current, and only the harness ensures that, by rewriting the prompt.\end{mlsyscard}}
   \mlsyscredit{KV Cache Management, \S5.5.1, definition 5.3, and \S5.9 (third fallacy).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Large prefill savings make high hit rates tempting, yet a hit carries a trap. Suppose the r18 turn hits a cached 24,576-token prefix (spanning a wider shared workspace than the earlier invariant prefix) whose workspace text still reports the r17 failure. Decide what that hit proves among choices A, B, and C.
+  Large prefill savings make high hit rates tempting, yet a hit carries a trap. Suppose the r18 turn hits a cached 24,576-token prefix (longer than the earlier invariant prefix because it includes turn history) whose workspace text still reports the r17 failure. Decide what that hit proves among choices A, B, and C.
 
-  \notecue{Check}{The answer is B. A hit proves only that tokens, weights, low-rank adaptation (LoRA) adapters (Lecture 16), positions, and attention masks (which tokens each token sees) match within one tenant. The cache inspects tokens, never the repository, returning exact KV tensors for stale text. Choice A mistakes a match for truth, while tempting choice C expects the engine to track revisions; only the harness enforces applicability by rewriting invalid prompts (Lecture 4), accepting a miss for current evidence.}
+  \notecue{Check}{The answer is B. A hit proves only that tokens, weights, low-rank adaptation (LoRA) adapters (Lecture 16), positions, and attention masks (which tokens each token sees) match within one tenant. The cache inspects tokens, never the repository, returning exact KV tensors for stale text. Choice A mistakes a match for truth, while tempting choice C expects the engine to track revisions; only the harness keeps evidence current by rewriting invalid prompts (Lecture 4), accepting a miss for current evidence.}
 
   \notecue{Watch for}{Never keep an obsolete observation to protect hit rate. Lecture 6 binds claims to sources of record, such as the live repository.}
 
@@ -515,10 +519,10 @@ def evict(self, num_tokens: int,
   \notecue{Next}{When uncached prefixes must be prefilled, see how chunked prefill protects ongoing decodes from long stalls.}}
 \end{frame}
 
-\begin{frame}{Chunked prefill bounds the gap that other streams see}
+\begin{frame}{Splitting a long prompt keeps the other streams moving}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{chunk_step}{3}\\[0.08cm]
-  \uncover<2->{\small Gap per token: 168 $\rightarrow$ 22 ms (+11 ms on 162 ms weight-only prefill $\rightarrow$ 173 ms).}
+  \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{chunk_step}{2}\\[0.08cm]
+  \uncover<2->{\small Chunked prefill: the longest wait falls about 8$\times$, and the new prompt finishes 11 ms later.}
   \mlsyscredit{KV Cache Management, \S5.6.2 (Explore: Chunked Prefill on mlsysbook.ai); Agrawal et al., Sarathi-Serve, OSDI 2024. Derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
@@ -581,23 +585,28 @@ def evict(self, num_tokens: int,
   \notecue{Next}{Predict whether reloading 10.74 GB over host PCIe links beats recomputing prefill on 8 H100s.}}
 \end{frame}
 
-\begin{frame}{Predict: reload over host links, or recompute?}
+\begin{frame}{Predict: is it faster to reload the state or recompute it?}
   \mlsysactivity{Predict}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.42\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{dgx-h100-system-topology.png}\\[0.05cm]
-      \begin{mlsyscard}{mlsysaccent}\footnotesize
-        State: 10.74 GB (32,768 tokens)\\
-        8 host links $\times$ 64 GB/s $=$ 512 GB/s\\
-        Prefill: 3,560 trillion ops/s
-      \end{mlsyscard}
+      \centering
+      \begin{tikzpicture}[>=Stealth]
+        \tikzset{st/.style={rounded corners=3pt, line width=1pt, minimum height=1.05cm, align=center, font=\footnotesize}}
+        \node[st, draw=VioletLine, fill=VioletL, minimum width=2.75cm] (h) at (-1.6,0) {\textbf{Host memory}\\10.74 GB of state};
+        \node[st, draw=GreenLine, fill=GreenL, minimum width=2.75cm] (t) at (1.6,0) {\textbf{Token log}\\32,768 tokens};
+        \node[st, draw=BlueLine, fill=BlueL, minimum width=5.95cm] (g) at (0,-3.2) {\textbf{GPU memory}\\8 GPUs};
+        \draw[->, line width=1.6pt, BlueLine] (h.south) -- (h.south|-g.north);
+        \draw[->, line width=1.6pt, OrangeLine] (t.south) -- (t.south|-g.north);
+        \node[fill=white, align=center, font=\footnotesize, inner sep=2pt] at (-1.6,-1.6) {\textbf{\textcolor{BlueLine}{Reload}}\\8 links $\times$ 64 GB/s\\$=$ 512 GB/s};
+        \node[fill=white, align=center, font=\footnotesize, inner sep=2pt] at (1.6,-1.6) {\textbf{\textcolor{OrangeLine}{Recompute}}\\3,560 trillion\\operations/s};
+      \end{tikzpicture}
     \end{column}
     \begin{column}{0.56\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=3.5cm,keepaspectratio]{reload_step}{2}\\[0.1cm]
       \uncover<2->{\small Reload wins by \textbf{\textcolor{mlsysaccent}{62$\times$}}; at a quarter of link bandwidth, still 15$\times$.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Topology: NVIDIA, DGX H100/H200 User Guide. KV Cache Management, \S5.7.3 and equation 4 (weight work only); derived.}
+  \mlsyscredit{KV Cache Management, \S5.7.3 and equation 4 (weight work only); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   Choosing Move over Drop turns on whether transferring state beats recomputing it. On a DGX H100, each GPU uses its own 64 GB/s PCIe link, giving $8 \times 64 = 512\text{ GB/s}$ aggregate bandwidth. Estimate both resume times for 10.74 GB (32,768 tokens) at 3,560 TFLOP/s and predict which wins.
@@ -617,15 +626,15 @@ def evict(self, num_tokens: int,
       \centering\safeimg[width=\textwidth,height=5.9cm,keepaspectratio]{regimes.pdf}
     \end{column}
     \begin{column}{0.26\textwidth}
-      \raggedright\small Round trip $= 2 \times$ state $/$ link:\\[0.1cm]
-      {\large\bfseries 42 ms} for r18.\\[0.3cm]
-      {\footnotesize\textcolor{midgray}{Pitfall: always moving paused state out.}}
+      \raggedright\small Line: time to move the state out and back.\\[0.1cm]
+      {\large\bfseries 42 ms} for the repair agent.\\[0.35cm]
+      {\footnotesize\textbf{Host memory full?} Park the state on flash, or drop it and recompute.}
     \end{column}
   \end{columns}
-  \mlsyscredit{KV Cache Management, \S5.7.3 and its regime figure (redrawn); host-pressure boundary illustrative. Round trip computed.}
+  \mlsyscredit{KV Cache Management, \S5.7.3 and its regime figure (redrawn). Round trip computed.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Plotting wait time against context length separates three pause regimes, bounded first by the linear round-trip transfer duration ($2 \times \text{state}/\text{bandwidth}$, 42 ms for r18) and then by host-memory capacity. For pauses shorter than that round trip, the tool finishes before state can move out and back, so keeping blocks in HBM wins. Beyond the round trip, offloading to host dynamic random-access memory (DRAM) frees HBM across nearly the entire wait, placing the 45 s r18 test in the move regime. At long waits, near a minute depending on host RAM and arrival rate, parked contexts fill host memory and force solid-state drive (SSD) parking or dropping, as during a 10-minute human approval.
+  Plotting wait time against context length separates two pause regimes at the linear round-trip transfer duration ($2 \times \text{state}/\text{bandwidth}$, 42 ms for r18). For pauses shorter than that round trip, the tool finishes before state can move out and back, so keeping blocks in HBM wins. Beyond the round trip, offloading to host dynamic random-access memory (DRAM) frees HBM across nearly the entire wait, placing the 45 s r18 test in the move regime. No fixed wait marks where host memory runs out, because that depends on host capacity and on how fast paused trajectories arrive. Once it is full, as when many agents wait on human approval, the choice becomes parking on a solid-state drive (SSD) or dropping.
 
   \notecue{Watch for}{Avoid offloading on every pause. Moving blocks when HBM already has free slots buys zero capacity and adds a needless 21 ms resume tax, so offload only under pressure.}
 
@@ -664,11 +673,11 @@ def evict(self, num_tokens: int,
   \notecue{Next}{Examine why lossy KV token eviction breaks agent tasks even when perplexity looks fine.}}
 \end{frame}
 
-\begin{frame}{Evicting tokens by past attention can break the computation}
+\begin{frame}{Dropping cached tokens to save memory can break the agent}
   \begin{columns}[c]
     \begin{column}{0.52\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{stream.pdf}\\[0.05cm]
-      {\footnotesize Sliding window vs.\ window plus the first 4 tokens}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{stream.pdf}\\[0.05cm]
+      {\footnotesize Perplexity (lower is better) when the cache keeps only recent tokens, or recent tokens plus the first 4}
     \end{column}
     \begin{column}{0.46\textwidth}
       \small Agent traces hide tokens that matter later:\\[0.15cm]
@@ -723,49 +732,52 @@ def evict(self, num_tokens: int,
     \end{column}
     \begin{column}{0.34\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=1.75cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.1cm]
-      \small $41 / 50$ s $= 0.82$\\ $41 / 5$ s $= 8.2$\\[0.12cm]
-      \uncover<2->{{\scriptsize\textcolor{midgray}{Fallacy: resident-fit count is a throughput guarantee.}\par}\vspace{0.06cm}
-      {\scriptsize\textcolor{midgray}{Measured (Mooncake, FAST 2025): DRAM/SSD KV pooling handled +75\% Kimi requests.}\par}}
+      \small $41 / 50$ s $= 0.82$\\ $41 / 5$ s $= 8.2$\\[0.2cm]
+      \uncover<2->{\footnotesize A full pool can still be mostly idle.\\ Next: how we get 41 and 138.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons. KV Cache Management, NM 5.3--5.4 (derived); Qin et al., FAST 2025.}
+  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons. KV Cache Management, Napkin Math 5.3 and 5.4 (derived).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Applying $\lambda = L / W$ to the 41 unshared slots (derived next after output reserves, block rounding, and 10\% headroom) reproduces the opening hook. Keeping state across the 45 s test sustains $41 / 50 = 0.82\text{ turns/s}$, whereas releasing it sustains $41 / 5 = 8.2\text{ turns/s}$. Sharing a common workspace prefix expands capacity to 138 slots (also derived next) and lifts those memory-bounded rates to 2.76 kept and 27.6 released, showing that sharing and releasing multiply. At data center scale, Qin et al.'s Mooncake architecture (FAST 2025), pooling host memory (DRAM) and solid-state drives (SSDs) across cluster nodes into a shared KV cache, handled 75\% more Kimi requests. Kimi is Moonshot AI's production long-context language-model service.
+  Applying $\lambda = L / W$ to the 41 unshared slots (derived next after output reserves, block rounding, and 10\% headroom) reproduces the opening hook. Keeping state across the 45 s test sustains $41 / 50 = 0.82\text{ turns/s}$, whereas releasing it sustains $41 / 5 = 8.2\text{ turns/s}$. Sharing a common prefix expands capacity to 138 slots (also derived next) and lifts those memory-bounded rates to 2.76 kept and 27.6 released, showing that sharing and releasing multiply. At data center scale, Qin et al.'s Mooncake architecture (FAST 2025), pooling host memory (DRAM) and solid-state drives (SSDs) across cluster nodes into a shared KV cache, handled 75\% more Kimi requests. Kimi is Moonshot AI's production long-context language-model service.
 
   \notecue{Watch for}{High memory occupancy is not high throughput. A full HBM pool packed with waiting contexts looks busy while sustaining 0.82 turns/s, inflating the effective cost per accepted task, $C_{\text{eff}}$ (Lecture 1). Both 8.2 and 27.6 remain memory bounds only.}
 
   \notecue{Next}{Derive the exact 41 unshared slots and 138 shared slots from Napkin Math 5.3.}}
 \end{frame}
 
-\begin{frame}{Sharing the workspace prefix fits 3.4 times as many requests}
+\begin{frame}{Storing the shared prefix once fits 3.4 times as many requests}
   \begin{columns}[c]
     \begin{column}{0.47\textwidth}
       \footnotesize
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{mlsysaccent}\footnotesize
-        32,768 in $+$ 2,048 out; 16-token blocks (5.243~MB)\\
-        Common prefix 24,576; headroom 10\%
-      \end{mlsyscard}\par\vspace{0.12cm}
-      \wstep{2}{Usable: $(525.99\text{ GB}\times0.90)/5.243\text{ MB} = \mathbf{90{,}292}$ blocks}
-      \wstep{2}{Unshared: $(32{,}768{+}2{,}048)/16 = 2{,}176$ $\rightarrow \mathbf{41}$}
-      \wstep{3}{Shared: $(90{,}292 - 1{,}536) / 640 \rightarrow \mathbf{138}$ (prefix 1,536)}
-      \uncover<3->{Shared fraction $24{,}576/34{,}816 = 70.6\%$: \textbf{\textcolor{mlsysaccent}{3.4$\times$}}}
+        Repair workers forked from one trajectory: the first 24,576 of 34,816 tokens match.
+      \end{mlsyscard}\par\vspace{0.2cm}
+      \renewcommand{\arraystretch}{1.12}
+      \begin{tabular}{@{}lrr@{}}\toprule
+        \textbf{16-token blocks} & \textbf{Copied} & \textbf{Shared}\\\midrule
+        In the pool & \uncover<2->{90,292} & \uncover<3->{90,292}\\
+        Stored once & \uncover<2->{0} & \uncover<3->{1,536}\\
+        For each request & \uncover<2->{2,176} & \uncover<3->{640}\\\midrule
+        Requests that fit & \uncover<2->{\textbf{41}} & \uncover<3->{\textbf{\textcolor{mlsysaccent}{138}}}\\\bottomrule
+      \end{tabular}\\[0.2cm]
+      \uncover<3->{Shared fraction $f = 24{,}576/34{,}816 = 70.6\%$}
     \end{column}
     \begin{column}{0.51\textwidth}
       \centering\uncover<4->{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{gain_curve.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{KV Cache Management, Napkin Math 5.3, equation 6, and Lighthouse 5.1 (exact byte basis); derived.}
+  \mlsyscredit{KV Cache Management, Napkin Math 5.3 and equation 6 (32,768 input and 2,048 output tokens; 10\% of the pool held back); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Napkin Math 5.3 derives both slot counts for a fleet sharing a 24,576-token prefix of instructions, schemas, and repository workspace (wider than the earlier single-turn invariant prefix) inside 32,768 input and 2,048 output tokens, with 16-token blocks (5.243 MB) and 10\% headroom. The usable pool holds $(525.99\text{ GB} \times 0.90) / 5.243\text{ MB} = 90{,}292$ blocks. Unshared requests need $(32{,}768 + 2{,}048)/16 = 2{,}176$ blocks, yielding $\lfloor 90{,}292/2{,}176 \rfloor = 41$ slots (down from 48 raw). Storing the prefix once takes 1,536 blocks plus 640 private blocks per worker, fitting $\lfloor (90{,}292 - 1{,}536)/640 \rfloor = 138$ slots, a 3.4$\times$ gain. Large-pool gain approaches $1/(1-f)$, yielding 3.4$\times$ at $f = 24{,}576/34{,}816 = 70.6\%$; on the next slide's raw 526 GB pool with 32,768-token contexts (no output reserve or headroom), sharing only 6,144 system-and-tools tokens ($f = 18.8\%$) yields a discrete 1.25$\times$ slot gain, slightly above $1/(1-f)$ from floor rounding.
+  Napkin Math 5.3 derives both slot counts for a fleet sharing a 24,576-token prefix of instructions, schemas, workspace, and the turn history recorded before the fork (longer than the earlier invariant prefix) inside 32,768 input and 2,048 output tokens, with 16-token blocks (5.243 MB) and 10\% headroom. The usable pool holds $(525.99\text{ GB} \times 0.90) / 5.243\text{ MB} = 90{,}292$ blocks. Unshared requests need $(32{,}768 + 2{,}048)/16 = 2{,}176$ blocks, yielding $\lfloor 90{,}292/2{,}176 \rfloor = 41$ slots (down from 48 raw). Storing the prefix once takes 1,536 blocks plus 640 private blocks per worker, fitting $\lfloor (90{,}292 - 1{,}536)/640 \rfloor = 138$ slots, a 3.4$\times$ gain. Large-pool gain approaches $1/(1-f)$, yielding 3.4$\times$ at $f = 24{,}576/34{,}816 = 70.6\%$; on the next slide's raw 526 GB pool with 32,768-token contexts (no output reserve or headroom), sharing only 6,144 system-and-tools tokens ($f = 18.8\%$) yields a discrete 1.25$\times$ slot gain, slightly above $1/(1-f)$ from floor rounding.
 
   \notecue{Watch for}{Lecture 4's change-rate ordering maximizes $f$, yet altering a single early token collapses sharing from 138 back to 41.}
 
   \notecue{Next}{Compare pause policies across two contrasting lighthouses, Repair and Support.}}
 \end{frame}
 
-\begin{frame}{Estimate: how should a support agent wait?}
+\begin{frame}{Estimate: can a support agent drop its paused state?}
   \mlsysactivity{Estimate}{2.5 min}
   \begin{columns}[T]
     \begin{column}{0.56\textwidth}
@@ -780,22 +792,20 @@ def evict(self, num_tokens: int,
         Reload; recompute & 21 ms; 1.3 s & 5 ms; 0.32 s\\
         Resume waits on & a test & a customer\\\bottomrule
       \end{tabular}\\[0.08cm]
-      {\scriptsize\textcolor{midgray}{Raw 526~GB pool, 6,144-token shared system+tools prefix (no output reserve or headroom).}\par}
+      {\footnotesize Shared: system prompt and tool schemas (6,144 tokens).\par}
     \end{column}
     \begin{column}{0.42\textwidth}
-      \raggedright\small Support agent: what is its residency tax, and may it drop paused state?\\[0.22cm]
+      \raggedright\small What is the support agent's residency tax? May it drop its state during the wait?\\[0.3cm]
       \uncover<2->{%
-      {\footnotesize\textbf{Support residency tax}} {\scriptsize(total slot time / gen.):}\\[0.08cm]
-      {\normalsize$\dfrac{T_{\text{wait}} + T_{\text{gen}}}{T_{\text{gen}}} = \dfrac{20 + 2}{2} = \mathbf{\textcolor{mlsysaccent}{11\times}}$}\\[0.22cm]
-      {\small\textbf{Drop paused state?}}\\[0.06cm]
-      {\footnotesize\textbf{Support:} keep or move (0.32~s recompute lands in front of a customer).\\[0.10cm]
-      \textbf{Repair:} may drop (1.3~s is $+2.6\%$ of a 50~s turn behind a test).}}
+      Tax: $1 + 20/2 = \mathbf{\textcolor{mlsysaccent}{11\times}}$\\[0.25cm]
+      \textbf{Support:} keep or move. A customer would wait 0.32~s.\\[0.15cm]
+      \textbf{Repair:} may drop. 1.3~s adds 2.6\% to a 50~s turn.}
     \end{column}
   \end{columns}
-  \mlsyscredit{KV Cache Management, Lighthouse 5.1 and table 5 (support values are scenario inputs); derived.}
+  \mlsyscredit{KV Cache Management, Lighthouse 5.1 and table 5 (full 526 GB pool, no output reserve or headroom; support values are scenario inputs); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Sharing gain and pause policy shift with workload shape. Lighthouse 5.1 contrasts Repair (32K tokens, 5 s generation, 45 s wait) with Lecture 1's Support agent (8K tokens, 2 s generation, 20 s wait), both sharing a 6,144-token system-and-tools prefix on the raw 526 GB pool. Sharing boosts Support 4$\times$ ($f = 75\%$, 195 $\to$ 780), versus 1.25$\times$ for unshared-workspace Repair (48 $\to$ 60). Compute Support's residency tax and decide whether it may drop paused state.
+  Sharing gain and pause policy shift with workload shape. Lighthouse 5.1 contrasts Repair (32K tokens, 5 s generation, 45 s wait) with Lecture 1's Support agent (8K tokens, 2 s generation, 20 s wait), both sharing a 6,144-token system-and-tools prefix on the raw 526 GB pool. Sharing boosts Support 4$\times$ ($f = 75\%$, 195 $\to$ 780), versus 1.25$\times$ for Repair (48 $\to$ 60). Compute Support's residency tax and decide whether it may drop paused state.
 
   \notecue{Check}{Support's residency tax is $(20 + 2)/2 = 11\times$, near Repair's $10\times$, so both gain from releasing idle HBM. A tempting answer drops state for both, ignoring user TTFT. Because a live customer feels a 0.32 s recompute immediately, Support favors Keep or Move (5 ms reload). Repair resumes behind a 45 s test where a 1.3 s recompute adds 2.6\%, making Drop safe under host pressure.}
 
@@ -819,8 +829,8 @@ def evict(self, num_tokens: int,
     \node[below=3pt,text=midgray,font=\footnotesize\bfseries] at (18,-0.4) {free};
     \draw[tr] (18,0.45) to[out=160,in=20] node[above,inner sep=1pt]{allocate} (8.4,0.45);
     \draw[tr] (7.6,0.45) to[out=160,in=20] node[above,inner sep=1pt]{filled} (4,0.45);
-    \draw[tr] (3,-1.3) to[out=-12,in=-168] node[below,inner sep=1pt]{request done} (12.5,-1.3);
-    \draw[tr] (14,-1.3) to[out=-12,in=-168] node[below,inner sep=1pt]{evict} (17.6,-1.3);
+    \draw[tr] (3,-1.55) to[out=-12,in=-168] node[below,inner sep=1pt]{request done} (12.5,-1.55);
+    \draw[tr] (14,-1.55) to[out=-12,in=-168] node[below,inner sep=1pt]{evict} (17.6,-1.55);
   \end{tikzpicture}\\[0.05cm]
   \footnotesize
   \begin{tabular}{@{}P{3.4cm}P{8.6cm}@{}}\toprule
@@ -857,8 +867,8 @@ def evict(self, num_tokens: int,
         \textbf{Policy} & \textbf{Slots} & \textbf{Turns/s} \\\midrule
         Keep through the test & 41 & 0.82\\
         Release for the test & 41 & 8.2\\
-        Share workspace, keep & 138 & 2.76\\
-        Share workspace, release & 138 & \textbf{\textcolor{mlsysaccent}{27.6}}\\\bottomrule
+        Share the prefix, keep & 138 & 2.76\\
+        Share the prefix, release & 138 & \textbf{\textcolor{mlsysaccent}{27.6}}\\\bottomrule
       \end{tabular}\\[0.2cm]
       \small Retained tokens set bytes; sharing sets slots; residence sets the rate.}
     \end{column}
@@ -868,7 +878,7 @@ def evict(self, num_tokens: int,
   \mlsysnotemeta{3 min}{Core}%
   We can now answer the driving question behind the opening DGX H100 hook. Before reading on, recall the three levers governing this node's turns per second, what each changes, and which side of the boundary owns it.
 
-  \notecue{Check}{The three levers are retained tokens (bytes per slot), prompt layout (shared slots), and pause policy (residence time). Each 32,768-token context takes 10.7 GB, so 41 unshared slots held across a 45 s test sustain 0.82 turns/s. Releasing paused state lifts that 10$\times$ to 8.2 turns/s, while workspace prefix sharing expands capacity to 138 slots (2.76 kept). Combining both reaches 27.6 turns/s, 34$\times$ the baseline. Treating every lever as an engine knob misses the boundary. The harness controls retained tokens and layout; the engine owns block allocation and pause policy, coordinated by wait-duration hints.}
+  \notecue{Check}{The three levers are retained tokens (bytes per slot), prompt layout (shared slots), and pause policy (residence time). Each 32,768-token context takes 10.7 GB, so 41 unshared slots held across a 45 s test sustain 0.82 turns/s. Releasing paused state lifts that 10$\times$ to 8.2 turns/s, while prefix sharing expands capacity to 138 slots (2.76 kept). Combining both reaches 27.6 turns/s, 34$\times$ the baseline. Treating every lever as an engine knob misses the boundary. The harness controls retained tokens and layout; the engine owns block allocation and pause policy, coordinated by wait-duration hints.}
 
   \notecue{Watch for}{Every rate in the table remains a memory-capacity bound. Verify prefill compute and PCIe bandwidth before committing to an SLO.}
 
@@ -878,7 +888,7 @@ def evict(self, num_tokens: int,
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumbline{thumb_zones_step2.pdf}{Each retained token costs a fixed number of bytes set by the model; the pool after weights over that cost sets the fit.}\\[0.06cm]
+  \thumbline{thumb_zones_step2.pdf}{Each retained token costs a fixed number of bytes set by the model, so longer contexts leave room for fewer agents.}\\[0.06cm]
   \thumbline{thumb_blocktable_step3.pdf}{Fixed blocks through a block table recover reservation waste; forks share blocks until one writes.}\\[0.06cm]
   \thumbline{thumb_radix_step3.pdf}{A radix cache reuses compatible, resident, permitted prefixes; the harness alone keeps evidence current.}\\[0.06cm]
   \thumbline{thumb_regimes.pdf}{Paused state is kept, moved, or dropped by the engine; reload beats recompute while links are free.}\\[0.06cm]

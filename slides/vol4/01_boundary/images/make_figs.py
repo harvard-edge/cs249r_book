@@ -82,7 +82,7 @@ def save_plot(fig, name):
     plt.close(fig)
 
 def chain():
-    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('PWM register\nwrite', GREEN, 'green', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
+    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('register\nwrite', GREEN, 'green', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
     W, bw, y0, bh = (404, 60, 40, 40)
     gap = (W - 6 * bw) / 5
     for step in (1, 2, 3):
@@ -133,7 +133,7 @@ def delay_bar(name, scanner=False):
     fig.subplots_adjust(left=0.01, right=0.99, top=0.7, bottom=0.3)
     age, backbone, lease = (51.6, 22.0, 60.0)
     tick, bus, onset = (1.0, 1.0, 20.0)
-    segs = [(backbone, ORANGE, 'backbone\n22'), (29.6, LGRAY, 'rest of age 29.6'), (lease, SLATE, 'chunk lease 60'), (tick + bus, GREEN, ''), (onset, '#8C8C8C', 'brake\nonset 20')]
+    segs = [(backbone, ORANGE, 'perception\nmodel 22'), (29.6, LGRAY, 'camera and\nhandoff 29.6'), (lease, SLATE, 'chunk lease 60'), (tick + bus, GREEN, ''), (onset, '#8C8C8C', 'brake\nonset 20')]
     x = 0
     for i, (w, col, lab) in enumerate(segs):
         gone = scanner and i in (0, 2)
@@ -143,9 +143,9 @@ def delay_bar(name, scanner=False):
             ax.text(x + w / 2, 0, lab, ha='center', va='center', color=tc, fontsize=9, fontweight='bold', linespacing=0.95, bbox=dict(fc='white', ec='none', pad=1.0) if gone else None)
         x += w
     xt = age + lease + (tick + bus) / 2
-    ax.annotate('tick 1 + bus 1', xy=(xt, -0.32), xytext=(xt, -0.62), ha='center', va='top', fontsize=9, color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0), annotation_clip=False)
+    ax.annotate('check 1 + bus 1', xy=(xt, -0.32), xytext=(xt, -0.62), ha='center', va='top', fontsize=9, color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0), annotation_clip=False)
     if scanner:
-        ax.text(0, 0.42, 'with a scanner stop, backbone and lease leave: 82 ms, 123 mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
+        ax.text(0, 0.42, 'a scanner stop skips the hatched stages: 82 ms, or 123 mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
     else:
         ax.text(0, 0.42, 'pre-brake delay 133.6 ms = 200.4 mm of travel at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=INK, fontweight='bold')
     ax.set_xlim(0, 136)
@@ -185,12 +185,12 @@ def crossover():
         save_plot(fig, f'crossover_step{step}')
 
 def tempe_bars():
-    rows = [('traveled during the 1 s suppression', 'tempe_supp_m', RED), ("full stop at the road's 0.92 g", 'tempe_brake_road_m', SLATE), ('full stop at ADS cap, 7.0 m/s² (0.71 g)', 'tempe_brake_cap_m', GRAY)]
+    rows = [('traveled during the 1 s pause', 'tempe_supp_m', RED), ("full stop at the road's 0.92 g", 'tempe_brake_road_m', SLATE), ("full stop at the software's 0.71 g limit", 'tempe_brake_cap_m', GRAY)]
     fig, ax = plt.subplots(figsize=(5.6, 1.55))
     fig.subplots_adjust(left=0.47, right=0.90, top=0.97, bottom=0.27)
     for i, (lab, key, col) in enumerate(rows):
         y = len(rows) - 1 - i
-        val = {'traveled during the 1 s suppression': 18.7, "full stop at the road's 0.92 g": 20.7, 'full stop at ADS cap, 7.0 m/s² (0.71 g)': 26.6}[lab]
+        val = {'traveled during the 1 s pause': 18.7, "full stop at the road's 0.92 g": 20.7, "full stop at the software's 0.71 g limit": 26.6}[lab]
         ax.barh(y, val, color=col, height=0.62)
         ax.text(-0.6, y, lab, ha='right', va='center', fontsize=9.2, color=INK, fontweight='bold')
         ax.text(val + 0.4, y, f'{val:.1f} m', ha='left', va='center', fontsize=9.5, color=col, fontweight='bold')
@@ -235,9 +235,9 @@ def venn():
         s.text(186, 62, 'physical\nfeedback', size=9.5, color=SLATE, weight='bold')
         s.text(128, 176, 'delegated\nauthority', size=9.5, color=GREEN, weight='bold')
         if step >= 2:
-            s.text(128, 50, 'advisory', size=9.5, color=INK)
-            s.text(90, 120, 'digital\nautonomy', size=9.5, color=INK)
-            s.text(166, 120, 'classical\ncontrol', size=9.5, color=INK)
+            s.text(128, 66, 'advisory', size=9.5, color=INK)
+            s.text(94, 125, 'digital\nautonomy', size=9.5, color=INK)
+            s.text(162, 125, 'classical\ncontrol', size=9.5, color=INK)
         if step >= 3:
             s.rect(104, 82, 48, 24, fill='white', stroke=RED, sw=1.4)
             s.text(128, 92, 'physical', size=9, color=RED, weight='bold')
@@ -268,6 +268,7 @@ def tempe_track():
                 ax.barh(0, b - a, left=a, height=0.62, color=col, edgecolor='white')
                 if lab:
                     ax.text((a + b) / 2, 0, lab, ha='center', va='center', fontsize=9.5, color=tc, fontweight='bold', linespacing=0.95)
+            ax.text(-1.35, 0.34, "partly in the SUV's lane", ha='center', va='bottom', fontsize=9.5, color=INK)
             ax.annotate('', xy=(-1.2, -0.42), xytext=(-0.2, -0.42), arrowprops=dict(arrowstyle='<->', color=RED, lw=1.3), annotation_clip=False)
             ax.text(-1.25, -0.42, 'suppression, 1 s', ha='right', va='center', fontsize=9.5, color=RED, fontweight='bold')
         ax.set_yticks([0, 1], ['predicted\npath', 'class'] if step >= 2 else ['', 'class'])
@@ -305,6 +306,7 @@ def convergence():
 def main():
     chain()
     recovery()
+    delay_bar('delay_bar')
     delay_bar('delay_bar_scanner', scanner=True)
     crossover()
     tempe_bars()

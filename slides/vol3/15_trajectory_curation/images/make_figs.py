@@ -64,7 +64,7 @@ def hook():
     scale = (x1 - x0) / 3000
     parts = [('schema field missing', 2100, '2,100', AMBER, AMBER_L), ('sandbox timeout', 600, '600', PURPLE, PURPLE_L), ('residual', 300, '300', RED, RED_L)]
     for step in (1, 2, 3):
-        b = text(450, 40, '3,000 failed trajectories a month (illustrative, NM 15.1)', 22, INK, weight='bold')
+        b = text(450, 40, '3,000 failed trajectories a month (hypothetical)', 22, INK, weight='bold')
         if step == 1:
             b += box(x0, 70, x1 - x0, 80, '#e2e8f0', LINE, rx=6)
             b += text(450, 120, '?   what fixes them   ?', 24, GRAY, weight='bold')
@@ -110,8 +110,8 @@ def artifacts():
     W, H = (640, 380)
     rows = [('Imitation material', 'mistake as context;', 'only the fix as target', GREEN, GREEN_L), ('Preference comparison', 'same start, tools, state;', 'a recorded reason', AMBER, AMBER_L), ('Rollout fixture', 'resettable environment', 'and a grader', PURPLE, PURPLE_L)]
     for step in (1, 2, 3):
-        b = card(6, 140, 190, 96, 'One recorded run', 'trace_r19_01', GRAY_L, LINE, ts=20, ss=18)
-        b += text(101, 264, 'outcome: accepted', 18, GRAY)
+        b = card(6, 140, 190, 96, 'One recorded run', 'of a repair task', GRAY_L, LINE, ts=20, ss=18)
+        b += text(101, 264, 'accepted or failed', 18, GRAY)
         for i, (t, l1, l2, s, f) in enumerate(rows):
             y = 6 + i * 126
             o = 1 if i < step else 0
@@ -156,7 +156,7 @@ def corpus_runs():
     sp.save(fig, HERE / 'corpus_runs.svg')
     fig, ax = plt.subplots(figsize=(5.8, 2.3))
     gs = STATS['group_split']
-    rows = [('random split of runs', 100 * STATS['straddle']['measured'], '89.9', RED, 'issues on both sides'), ('split by issue', 0.0, f'{0.0:.1f}', GREEN, 'issues on both sides'), ('same split, by repo', 100 * gs['test_repo_shared'] / gs['test_tasks'], '77.4', AMBER, 'test issues whose repo is in training')]
+    rows = [('random split of runs', 100 * STATS['straddle']['measured'], '89.9', RED, 'of issues on both sides'), ('split by issue', 0.0, f'{0.0:.1f}', GREEN, 'of issues on both sides'), ('repository overlap', 100 * gs['test_repo_shared'] / gs['test_tasks'], '77.4', AMBER, 'of test issues, after the issue split')]
     for i, (lab, v, shown, c, what) in enumerate(rows):
         y = 2 - i
         ax.barh(y, max(v, 0.4), color=c, height=0.62)
@@ -200,7 +200,6 @@ def lsh():
     ax.set_yticks([0, 0.5, 1])
     ax.set_yticklabels(['0', '50%', '100%'])
     ax.tick_params(labelsize=12)
-    ax.text(0.02, 0.9, '32 bands of 4 rows', fontsize=13, color=PURPLE)
     ax.grid(color=sp.C['grid'], lw=0.6)
     sp.save(fig, HERE / 'lsh.svg')
 
@@ -263,7 +262,7 @@ def denominators():
     ill = [100 * 0.25, 100 * 0.4496840058, 100 * 0.390625]
     rc = STATS['recovery']
     mea = [100 * rc['recovery'] / (rc['recovery'] + rc['direct']), 100 * rc['recovery_chars'] / (rc['recovery_chars'] + rc['direct_chars']), 100 * rc['recovery_ai'] / (rc['recovery_ai'] + rc['direct_ai'])]
-    for name, vals, labs, color, title in (('denom_nm', ill, ['records', 'stored tokens', 'selected targets'], PURPLE, 'NM 15.3 (illustrative)'), ('denom_corpus', mea, ['resolved runs', 'characters', 'model-written chars'], BLUE, 'Corpus: runs with a refused edit')):
+    for name, vals, labs, color, title in (('denom_nm', ill, ['records', 'stored tokens', 'selected targets'], PURPLE, 'Hypothetical corpus'), ('denom_corpus', mea, ['resolved runs', 'characters', 'model-written characters'], BLUE, 'Public corpus: has a refused edit')):
         fig, ax = plt.subplots(figsize=(3.6, 2.5))
         for i, (v, lab) in enumerate(zip(vals, labs)):
             y = (2 - i) * 1.5
@@ -285,8 +284,8 @@ def plateau():
     fig, ax = plt.subplots(figsize=(4.4, 2.7))
     ax.plot(ps, [0.0, 0.03930695642, 0.07725530557, 0.1138854985, 0.1492369774, 0.1833481963, 0.2162566406, 0.2479988465, 0.278610421, 0.3081260603, 0.3365795687, 0.3640038772, 0.3904310615, 0.4158923597, 0.4404181903, 0.4640381693, 0.4867811269, 0.5086751248, 0.5297474724, 0.550024743, 0.56953279, 0.5882967622, 0.6063411194, 0.623689648, 0.6403654752, 0.6563910842, 0.6717883285, 0.6865784459, 0.7007820729, 0.7144192579, 0.727509475, 0.740071637, 0.7521241089, 0.7636847199, 0.7747707768, 0.7853990756, 0.7955859141, 0.8053471038, 0.8146979811, 0.8236534194, 0.83222784, 0.8404352231, 0.848289119, 0.8558026584, 0.8629885629, 0.8698591557, 0.8764263708, 0.8827017639, 0.8886965213, 0.8944214695, 0.899887085, 0.9051035028, 0.910080526, 0.9148276338, 0.9193539908, 0.9236684551, 0.9277795864, 0.9316956545, 0.9354246469, 0.9389742766, 0.94235199, 0.9455649737, 0.9486201626, 0.9515242461, 0.954283676, 0.9569046728, 0.9593932322, 0.9617551323, 0.9639959394, 0.9661210143, 0.9681355187, 0.9700444211, 0.9718525023, 0.9735643616, 0.975184422, 0.9767169356, 0.9781659894, 0.97953551, 0.9808292687, 0.9820508868, 0.98320384, 0.9842914635, 0.9853169562, 0.9862833856, 0.9871936918, 0.9880506919, 0.9888570843, 0.9896154524, 0.9903282688, 0.9909978993, 0.9916266062, 0.9922165522, 0.9927698039, 0.9932883352, 0.993774031, 0.9942286897, 0.9946540271, 0.9950516794, 0.9954232055, 0.995770091, 0.99609375, 0.9963955285, 0.9966767069, 0.9969385025, 0.997182072, 0.9974085139, 0.9976188713, 0.9978141336, 0.9979952388, 0.9981630761, 0.9983184875, 0.99846227, 0.9985951776, 0.9987179232, 0.99883118, 0.9989355839, 0.9990317348, 0.9991201983, 0.9992015075, 0.999276164, 0.99934464, 0.9994073794, 0.9994647991, 0.9995172905, 0.9995652208, 0.9996089339, 0.9996487521, 0.9996849765, 0.999717889, 0.9997477525, 0.9997748125, 0.9997992975, 0.9998214206, 0.9998413798, 0.9998593591, 0.9998755294, 0.9998900488, 0.9999030641, 0.9999147109, 0.9999251143, 0.99993439, 0.9999426444, 0.9999499754, 0.999956473, 0.9999622198, 0.9999672914, 0.999971757, 0.9999756798, 0.9999791173, 0.9999821219, 0.9999847412, 0.9999870184, 0.9999889925, 0.9999906987, 0.9999921689, 0.9999934316, 0.9999945124, 0.9999954343, 0.9999962177, 0.9999968809, 0.99999744, 0.9999979094, 0.9999983016, 0.9999986279, 0.999998898, 0.9999991204, 0.9999993024, 0.9999994506, 0.9999995705, 0.9999996668, 0.9999997437, 0.9999998046, 0.9999998524, 0.9999998897, 0.9999999184, 0.9999999404, 0.999999957, 0.9999999694, 0.9999999786, 0.9999999852, 0.99999999, 0.9999999934, 0.9999999957, 0.9999999973, 0.9999999983, 0.999999999, 0.9999999994, 0.9999999997, 0.9999999998, 0.9999999999, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], color=BLUE, lw=2)
     ax.plot(ps, [0.0, 0.03930695642, 0.07725530557, 0.1138854985, 0.1492369774, 0.1833481963, 0.2162566406, 0.2479988465, 0.278610421, 0.3081260603, 0.3365795687, 0.3640038771, 0.3904310613, 0.4158923594, 0.4404181898, 0.4640381683, 0.4867811252, 0.5086751221, 0.5297474681, 0.5500247364, 0.56953278, 0.5882967474, 0.606341098, 0.6236896174, 0.6403654322, 0.6563910246, 0.6717882469, 0.6865783356, 0.7007819253, 0.7144190625, 0.7275092187, 0.7400713039, 0.7521236794, 0.7636841706, 0.7747700792, 0.7853981959, 0.7955848121, 0.8053457317, 0.8146962828, 0.8236513288, 0.83222528, 0.840432104, 0.8482853367, 0.8557980927, 0.8629830753, 0.8698525873, 0.8764185397, 0.8826924627, 0.8886855137, 0.8944084879, 0.8998718262, 0.9050856247, 0.9100596433, 0.9148033136, 0.9193257479, 0.9236357465, 0.9277418062, 0.9316521275, 0.9353746222, 0.938916921, 0.94228638, 0.9454900881, 0.9485348735, 0.9514273103, 0.9541737249, 0.9567802021, 0.9592525914, 0.9615965122, 0.96381736, 0.9659203118, 0.9679103312, 0.9697921736, 0.9715703913, 0.9732493382, 0.974833174, 0.9763258696, 0.9777312102, 0.9790528005, 0.9802940678, 0.9814582661, 0.98254848, 0.9835676275, 0.9845184637, 0.985403584, 0.9862254266, 0.9869862758, 0.9876882643, 0.9883333755, 0.9889234465, 0.9894601693, 0.9899450937, 0.9903796282, 0.9907650426, 0.9911024688, 0.9913929023, 0.9916372036, 0.9918360991, 0.9919901819, 0.9920999125, 0.9921656195, 0.9921875, 0.9921656195, 0.9920999125, 0.9919901819, 0.9918360991, 0.9916372036, 0.9913929023, 0.9911024688, 0.9907650426, 0.9903796282, 0.9899450937, 0.9894601693, 0.9889234465, 0.9883333755, 0.9876882643, 0.9869862758, 0.9862254266, 0.985403584, 0.9845184637, 0.9835676275, 0.98254848, 0.9814582661, 0.9802940678, 0.9790528005, 0.9777312102, 0.9763258696, 0.974833174, 0.9732493382, 0.9715703913, 0.9697921736, 0.9679103312, 0.9659203118, 0.96381736, 0.9615965122, 0.9592525914, 0.9567802021, 0.9541737249, 0.9514273103, 0.9485348735, 0.9454900881, 0.94228638, 0.938916921, 0.9353746222, 0.9316521275, 0.9277418062, 0.9236357465, 0.9193257479, 0.9148033136, 0.9100596433, 0.9050856247, 0.8998718262, 0.8944084879, 0.8886855137, 0.8826924627, 0.8764185397, 0.8698525873, 0.8629830753, 0.8557980927, 0.8482853367, 0.840432104, 0.83222528, 0.8236513288, 0.8146962828, 0.8053457317, 0.7955848121, 0.7853981959, 0.7747700792, 0.7636841706, 0.7521236794, 0.7400713039, 0.7275092187, 0.7144190625, 0.7007819253, 0.6865783356, 0.6717882469, 0.6563910246, 0.6403654322, 0.6236896174, 0.606341098, 0.5882967474, 0.56953278, 0.5500247364, 0.5297474681, 0.5086751221, 0.4867811252, 0.4640381683, 0.4404181898, 0.4158923594, 0.3904310613, 0.3640038771, 0.3365795687, 0.3081260603, 0.278610421, 0.2479988465, 0.2162566406, 0.1833481963, 0.1492369774, 0.1138854985, 0.07725530557, 0.03930695642, 0.0], color=PURPLE, lw=3.5)
-    ax.text(0.3, 1.03, 'a success', fontsize=13, color=BLUE)
-    ax.text(0.33, 0.62, 'mixed group', fontsize=13, color=PURPLE, fontweight='bold')
+    ax.text(0.3, 1.03, 'at least one pass', fontsize=13, color=BLUE)
+    ax.text(0.33, 0.62, 'pass and fail', fontsize=13, color=PURPLE, fontweight='bold')
     p_lo, _, p_hi = [0.05, 0.5, 0.95]
     for p in (p_lo, p_hi):
         ax.plot([p], [{0.05: 0.3365795687, 0.95: 0.3365795687}[p]], 'o', color=RED, ms=8, zorder=5)
@@ -302,7 +301,7 @@ def plateau():
     mix = STATS['outcome_mix']
     n = sum(mix.values())
     fig, ax = plt.subplots(figsize=(3.3, 2.7))
-    rows = [('all runs fail', mix['all_fail'], RED), ('mixed', mix['mixed'], PURPLE), ('all runs pass', mix['all_pass'], GREEN)]
+    rows = [('all runs fail', mix['all_fail'], RED), ('some pass, some fail', mix['mixed'], PURPLE), ('all runs pass', mix['all_pass'], GREEN)]
     for i, (lab, v, c) in enumerate(rows):
         y = (2 - i) * 1.5
         ax.barh(y, 100 * v / n, color=c, height=0.55)
@@ -337,7 +336,7 @@ def staging():
             ax.text(222, wm + 2.2, '+4.4 GB in 30 s', fontsize=12, color=AMBER)
         ax.set_xlim(0, 310)
         ax.set_ylim(0, 37)
-        ax.set_xlabel('Seconds after the fixture breaks (illustrative, NM 15.4)', fontsize=12)
+        ax.set_xlabel('Seconds after the fixture breaks (hypothetical)', fontsize=12)
         ax.set_ylabel('Reserved staging (GB)', fontsize=12)
         ax.tick_params(labelsize=12)
         ax.grid(color=sp.C['grid'], lw=0.6)
@@ -400,14 +399,14 @@ def dispositions():
 def synthesis():
     """Drawn 900 x 200 for a full-width strip about 13 cm wide."""
     W, H = (900, 200)
-    steps = [('3,000', 'failures', RED_L, RED), ('2,700', 'fixed below', GREEN_L, GREEN), ('300', 'residual', BLUE_L, BLUE), ('split', 'group fixed', PURPLE_L, PURPLE), ('R U P O T', 'all pass', PURPLE_L, PURPLE), ('e3 e4 e6', 'targets', BLUE_L, BLUE), ('redacted', 're-admitted', PURPLE_L, PURPLE)]
+    steps = [('3,000', 'failures', RED_L, RED), ('2,700', 'fixed below', GREEN_L, GREEN), ('300', 'residual', BLUE_L, BLUE), ('split', 'group fixed', PURPLE_L, PURPLE), ('5 checks', 'all pass', PURPLE_L, PURPLE), ('e3 e4 e6', 'targets', BLUE_L, BLUE), ('redacted', 're-admitted', PURPLE_L, PURPLE)]
     b = ''
     for i, (t, s, f, st) in enumerate(steps):
         x = 4 + i * 128
         b += card(x, 40, 120, 100, t, s, f, st, ts=23, ss=20)
         if i < len(steps) - 1:
             b += arrow(x + 120, 90, x + 128, 90)
-    b += text(450, 26, 'what reaches the weights, and with what evidence', 24, INK, weight='bold')
+    b += text(450, 26, 'from 3,000 failures to a published corpus', 24, INK, weight='bold')
     b += text(450, 180, 'published as repair_demonstrations_v1 with its manifest', 23, PURPLE, weight='bold')
     svg('synthesis.svg', W, H, b)
 
@@ -434,7 +433,7 @@ def recipe_bars():
     ax.barh(0.25, d * sc, color=GRAY, height=0.4)
     ax.barh(-0.3, r * sc, color=RED, height=0.4)
     ax.text(d * sc + tot * 0.01, 0.25, 'direct: 27,105 chars', va='center', fontsize=12)
-    ax.text(r * sc + tot * 0.01, -0.3, 'recovery: 1.75× longer', va='center', fontsize=12, color=RED, fontweight='bold')
+    ax.text(r * sc + tot * 0.01, -0.3, 'recovery: 1.75× as long', va='center', fontsize=12, color=RED, fontweight='bold')
     ax.text(-tot * 0.02, -0.02, 'mean length', ha='right', va='center', fontsize=12.5)
     ax.set_xlim(0, tot * 1.02)
     ax.set_ylim(-0.6, 1.65)

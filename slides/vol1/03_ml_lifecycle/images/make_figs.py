@@ -32,7 +32,7 @@ def svg_open(w=900, h=500):
 
 def text(x, y, s, size=20, color=None, weight='normal', anchor='middle', opacity=1.0):
     color = color or C['text']
-    s = s.replace('&', '&amp;')
+    s = s.replace('&', '&amp;').replace('<', '&lt;')
     return f'<text x="{x}" y="{y}" font-family="{FONT}" font-size="{size}" font-weight="{weight}" fill="{color}" text-anchor="{anchor}" opacity="{opacity}">{s}</text>'
 
 def line(x1, y1, x2, y2, color='#555555', w=3, marker='n', dash=None, opacity=1.0):
@@ -181,12 +181,12 @@ def directions(step):
     save_svg(p, f'directions_step{step}.svg')
 directions(1)
 directions(2)
-EVENTS = [('day_request', 'Request:', 'one sentence', 'good'), ('day_val_a', '92%', 'sensitivity', 'good'), ('day_val_b', '94%', 'after tuning', 'good'), ('day_handoff', 'Handed to', 'deployment', 'warn'), ('day_found', 'Model', 'needs 4 GB', 'bad'), ('day_check', 'Reserved:', '500 MB', 'bad'), ('day_discard', 'Five months', 'discarded', 'bad')]
+EVENTS = [('day_request', 'Request:', 'one sentence', 'good'), ('day_val_a', '92%', 'sensitivity', 'good'), ('day_val_b', '94%', 'after tuning', 'good'), ('day_handoff', 'Handed to', 'deployment', 'warn'), ('day_found', 'Needs 4 GB,', 'not 500 MB', 'bad'), ('day_discard', 'What must', 'be redone?', 'bad')]
 
 def timeline(step):
-    show = {1: 3, 2: 6, 3: 7}[step]
+    show = {1: 3, 2: 5, 3: 6}[step]
     p = svg_open(900, 215)
-    xs = [70, 196, 322, 448, 574, 700, 826]
+    xs = [75, 223, 371, 519, 667, 815]
     p.append(line(10, 85, 890, 85, '#999999', 5, None))
     for i, ((day, a, b, kind), x) in enumerate(zip(EVENTS, xs)):
         if i >= show:
@@ -202,7 +202,26 @@ def timeline(step):
 for s in (1, 2, 3):
     timeline(s)
 _mb = {'mobilenet_v2': 14.019488, 'resnet50': 102.228128, 'vgg16': 553.430176}
-sp.hbars(out / 'memory_fit.svg', [('Model on day 151', 4000.0, 'danger', '4 GB: 8× the reservation'), ('Reserved for the model', 500, 'neutral', 'about 500 MB'), ('VGG-16 weights', _mb['vgg16'], 'neutral', '553 MB'), ('ResNet-50 weights', _mb['resnet50'], 'compute', '102 MB'), ('MobileNetV2 weights', _mb['mobilenet_v2'], 'compute', '14 MB')], 'MB', size=(5.8, 2.15), xlabel='Memory (MB, log scale; weights in FP32)')
+
+def memory_fit():
+    rows = [('Model on day 151', 4000.0, 'danger', '4 GB: 8× the reservation'), ('VGG-16 weights', _mb['vgg16'], 'danger', '553 MB'), ('ResNet-50 weights', _mb['resnet50'], 'compute', '102 MB'), ('MobileNetV2 weights', _mb['mobilenet_v2'], 'compute', '14 MB')]
+    fig, ax = sp.plt.subplots(figsize=(5.3, 2.4))
+    for i, (name, v, ck, lab) in enumerate(rows):
+        y = len(rows) - 1 - i
+        ax.barh(y, v, color=C[ck], height=0.62)
+        ax.text(-0.01, y, name, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+        ax.text(v * 1.12, y, lab, va='center', fontsize=13, fontweight='bold', color=C[ck])
+    ax.axvline(500, color=C['text'], lw=1.5, ls='--')
+    ax.text(500, len(rows) - 0.35, 'reserved: about 500 MB', ha='center', va='bottom', fontsize=12, fontweight='bold', color=C['text'])
+    ax.set_xscale('log')
+    ax.set_xlim(5, 10000)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    ax.set_yticks([])
+    ax.set_xticks([10, 100, 1000, 10000], ['10', '100', '1,000', '10,000'])
+    ax.set_xlabel('Memory (MB, log scale; weights at 4 bytes each)')
+    ax.spines['left'].set_visible(False)
+    sp.save(fig, out / 'memory_fit.svg')
+memory_fit()
 
 def time_sinks(step):
     rows = []
@@ -317,39 +336,29 @@ def roc_real(step):
         cx, cy = roc_px(*CLINIC_POINT, k)
         r = 34
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=red, outline='white', width=8)
-    im.thumbnail((1400, 1400))
+    # Clear the leftover inset connector lines and tick stubs outside the axes,
+    # then name both axes, which the cropped inset leaves unlabeled.
+    from PIL import ImageFont
+    xl, yt = roc_px(100, 100, k)
+    xr, _ = roc_px(70, 100, k)
+    d.rectangle([xr + 8, 0, im.width, roc_px(100, 70.6, k)[1]], fill='white')
+    d.rectangle([xl - 6, 0, im.width, yt - 4], fill='white')
+    for lo, hi, gap in ((71.1, 74.2, 22), (74.2, 75.8, 42 * k), (75.8, 79.2, 22)):
+        _, ya = roc_px(100, hi, k)
+        _, yb = roc_px(100, lo, k)
+        d.rectangle([0, ya, xl - gap, yb], fill='white')
+    font = ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc', 86)
+    top, bot = 110, 120
+    full = Image.new('RGB', (im.width, im.height + top + bot), 'white')
+    full.paste(im, (0, top))
+    d2 = ImageDraw.Draw(full)
+    d2.text((0, 10), 'Sick patients flagged: sensitivity (%)', font=font, fill='#333333')
+    d2.text((xr, im.height + top + 14), 'Healthy patients flagged: 100 − specificity (%)', font=font, fill='#333333', anchor='ra')
+    im = full
+    im.thumbnail((1500, 1500))
     im.save(out / f'roc_real_step{step}.png')
 for s in (1, 2, 3):
     roc_real(s)
-CLOUD_K = 136.25
-EDGE_RUN_K = 34.125
-CAPEX_K = 250.0
-
-def cost(step):
-    import numpy as np
-    t = np.linspace(0, 5, 100)
-    cloud = CLOUD_K * t
-    edge = CAPEX_K + EDGE_RUN_K * t
-    fig, ax = sp.plt.subplots(figsize=(5.8, 2.6))
-    ax.plot(t, cloud, color=C['neutral'], lw=3.5)
-    ax.text(5.05, cloud[-1], 'Cloud\n\\$136k per year', va='center', fontsize=12, fontweight='bold', color=C['neutral'])
-    if step >= 2:
-        ax.plot(t, edge, color=C['memory'], lw=3.5)
-        ax.text(5.05, edge[-1] - 20, 'Edge\n\\$250k + \\$34k per year', va='center', fontsize=12, fontweight='bold', color=C['memory'])
-    if step >= 3:
-        tc = 2.447980416
-        ax.plot([tc], [CLOUD_K * tc], 'o', ms=11, color=C['text'], mec='white', mew=1.5, zorder=5)
-        ax.axvline(tc, color=C['text'], lw=1, ls=':')
-        ax.text(tc + 0.08, 30, 'pays back at 2.4 years', fontsize=12, fontweight='bold', color=C['text'])
-    ax.set_xlim(0, 5)
-    ax.set_ylim(0, 720)
-    ax.set_xlabel('Years after deployment')
-    ax.set_ylabel('Cumulative cost (\\$k)')
-    ax.grid(axis='y', color=C['grid'], linewidth=0.6)
-    ax.set_axisbelow(True)
-    sp.save(fig, out / f'cost_step{step}.svg')
-for s in (1, 2, 3):
-    cost(s)
 _cm = {'Minute': 1, 'Day': 1440, 'Week': 10080, 'Month': 43800.0, 'Quarter': 131400.0}
 _cad_rows = [
     ('Minute', _cm['Minute'], 'danger', 'camera misconfigured'),
@@ -422,24 +431,24 @@ def release_check(step):
     p = svg_open(980, 430)
     p.append('<rect x="8" y="8" width="694" height="414" rx="12" fill="#FAFAFA" stroke="#999999" stroke-width="2"/>')
     p.append(text(28, 50, 'Release manifest, one model version', 25, C['text'], 'bold', 'start'))
-    p.append(text(450, 92, 'Floor', 21, C['neutral'], 'bold', 'start'))
+    p.append(text(430, 92, 'Target', 21, C['neutral'], 'bold', 'start'))
     p.append(text(572, 92, 'Result', 21, C['neutral'], 'bold', 'start'))
     p.append('<line x1="22" y1="104" x2="688" y2="104" stroke="#BBBBBB" stroke-width="2"/>')
-    rows = [(1, 'Sensitivity, all clinic photos', '90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '90%', '76% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'measure', C['neutral']), (3, 'Latency on clinic device', 'in visit', 'measure', C['neutral']), (3, 'Confidence matches accuracy', 'per use', 'measure', C['neutral'])]
+    rows = [(1, 'Sensitivity, all clinic photos', '90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
     for i, (k, name, floor, res, col) in enumerate(rows):
         if step < k:
             continue
         y = 146 + i * 54
         p.append(text(28, y, name, 24, C['text'], 'normal', 'start'))
-        p.append(text(450, y, floor, 24, C['text'], 'normal', 'start'))
+        p.append(text(430, y, floor, 24, C['text'], 'normal', 'start'))
         p.append(text(572, y, res, 24, col, 'bold', 'start'))
     if step >= 3:
-        p.append(text(28, 405, 'Also recorded: checkpoint hash, preprocessing, slices', 20, C['neutral'], 'normal', 'start'))
+        p.append(text(28, 405, 'Also recorded: model version, preprocessing, camera results', 20, C['neutral'], 'normal', 'start'))
     if step >= 2:
         y = 200
         p.append(line(706, y - 8, 736, y - 8, C['danger'], 4, 'r'))
         p.append(f'''<rect x="742" y="{y - 92}" width="232" height="214" rx="12" fill="{C['danger_l']}" stroke="{C['danger']}" stroke-width="3"/>''')
-        for j, (s_, wgt) in enumerate((('Check halts.', 'bold'), ('Back to stage 2:', 'bold'), ('collect cataract', 'normal'), ('images, retrain', 'normal'), ('with lens-opacity', 'normal'), ('augmentation', 'normal'))):
+        for j, (s_, wgt) in enumerate((('Release held.', 'bold'), ('Back to stage 2:', 'bold'), ('collect cataract', 'normal'), ('images, retrain', 'normal'), ('with lens-opacity', 'normal'), ('augmentation', 'normal'))):
             p.append(text(858, y - 58 + j * 32, s_, 21, C['danger'] if wgt == 'bold' else C['text'], wgt))
     save_svg(p, f'gate_step{step}.svg')
 for s in (1, 2, 3):

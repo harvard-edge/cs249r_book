@@ -53,7 +53,7 @@ def svg_text(x, y, s, size=20, weight='400', fill=C['text'], anchor='middle'):
     return f'<text x="{x}" y="{y}" {FONT} font-size="{size}" font-weight="{weight}" fill="{fill}" text-anchor="{anchor}" dominant-baseline="central">{html.escape(str(s), quote=False)}</text>'
 
 def units_svg(step):
-    lanes = [('Vector unit', 'ReLU, residual add', C['memory'], C['memory_l'], 'ResNet-50: after every conv'), ('Matrix unit', 'convolution, projections', C['compute'], C['compute_l'], 'Both: most of the arithmetic'), ('Special-function unit', 'softmax exp, GELU, rsqrt', C['network'], C['network_l'], 'GPT-2 XL: every step')]
+    lanes = [('Vector unit', 'ReLU, residual add', C['memory'], C['memory_l'], 'ResNet-50: after every conv'), ('Matrix unit', 'convolution, projections', C['compute'], C['compute_l'], 'ResNet-50 and GPT-2 XL: most of the arithmetic'), ('Special-function unit', 'exponentials (softmax), GELU, 1/√x', C['network'], C['network_l'], 'GPT-2 XL: every step')]
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="720" height="440" viewBox="0 0 720 440">', '<rect width="720" height="440" fill="white"/>']
     for i, (name, ops, stroke, fill, tag) in enumerate(lanes):
         y = 8 + i * 145
@@ -150,14 +150,15 @@ for k in (1, 2, 3):
         ax.text(ridge / 1.08 if left else ridge * 1.08, 1.25, f'ridge\n{ridge_text}', color=C[color_key], fontsize=10, fontweight='bold', ha='right' if left else 'left', va='bottom', alpha=alpha)
     sp.save(fig, out / f'roof_h100_step{k}.svg')
 PEAK16 = 989.0
-layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -4), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (8, -4), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (4, -16), 'left'), ('GPT-2 XL QKV prefill', 1046.7, 'compute', (0, 14), 'center')]
+layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -7), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (9, -2), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (6, 14), 'right'), ('GPT-2 XL QKV prefill', 1046.7, 'compute', (0, -16), 'center')]
 reveal = [2, 3, 4, 5]
 for k, shown in enumerate(reveal, start=1):
     fig, ax = roof_axes()
+    ax.set_ylim(1, 16000)
     slope(ax, PEAK16)
     ax.plot([PEAK16 / BW, XLIM[1]], [PEAK16, PEAK16], color=C['compute'], lw=3)
     ax.plot([PEAK16 / BW] * 2, [YLIM[0], 2.2], color=C['neutral'], lw=1.2, ls=':')
-    ax.text(PEAK16 / BW / 1.1, 1.3, 'ridge 295', color=C['neutral'], fontsize=10, ha='right')
+    ax.text(PEAK16 / BW * 1.1, 1.3, 'ridge 295', color=C['neutral'], fontsize=10, ha='left')
     ax.text(0.02, 0.95, 'FP16 ceiling: 989 TFLOP/s', transform=ax.transAxes, color=C['compute'], fontsize=11, fontweight='bold', ha='left', va='top')
     for i, (label, x, color_key, offset, align) in enumerate(layers):
         alpha = 1.0 if i < shown else 0.0
@@ -172,7 +173,7 @@ for k in (1, 2, 3):
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(0.7, 5000)
-    ax.set_ylim(0.5, 1500)
+    ax.set_ylim(0.3, 1500)
     ax.minorticks_off()
     ax.set_xticks([1, 8, 32, 128, 512, 2048])
     ax.set_xticklabels(['1', '8', '32', '128', '512', '2,048'])
@@ -184,7 +185,7 @@ for k in (1, 2, 3):
     ax.text(0.8, 295.2 * 1.25, 'H100 FP16 ridge: 295', color=C['compute'], fontsize=11, fontweight='bold')
     if k >= 2:
         ax.plot(batches, [0.9990243902, 1.041623019, 1.086036135, 1.132340859, 1.180617572, 1.230950059, 1.283425645, 1.338135346, 1.395174024, 1.454640545, 1.516637949, 1.581273624, 1.648659482, 1.718912156, 1.79215319, 1.868509242, 1.948112302, 2.031099908, 2.117615378, 2.207808045, 2.301833511, 2.399853901, 2.502038131, 2.608562189, 2.719609426, 2.835370853, 2.956045456, 3.081840521, 3.212971974, 3.349664726, 3.492153044, 3.64068092, 3.795502474, 3.95688235, 4.125096146, 4.300430848, 4.483185285, 4.6736706, 4.872210735, 5.07914294, 5.294818294, 5.519602247, 5.753875181, 5.998032992, 6.252487687, 6.517668008, 6.794020069, 7.082008025, 7.382114751, 7.694842552, 8.020713887, 8.360272127, 8.714082324, 9.082732011, 9.466832022, 9.867017337, 10.28394795, 10.71830976, 11.17081549, 11.64220561, 12.13324933, 12.64474554, 13.17752387, 13.73244567, 14.31040508, 14.9123301, 15.53918368, 16.1919648, 16.87170963, 17.57949265, 18.31642779, 19.08366958, 19.88241435, 20.71390139, 21.5794141, 22.48028119, 23.41787784, 24.39362686, 25.40899982, 26.4655182, 27.56475447, 28.70833319, 29.89793201, 31.13528268, 32.42217197, 33.7604426, 35.15199397, 36.59878295, 38.1028245, 39.66619222, 41.29101877, 42.97949617, 44.73387597, 46.5564693, 48.44964663, 50.41583754, 52.4575301, 54.57727015, 56.77766032, 59.06135878, 61.43107772, 63.88958153, 66.4396847, 69.08424935, 71.82618241, 74.66843241, 77.61398592, 80.66586349, 83.8271152, 87.10081574, 90.49005898, 93.99795204, 97.62760885, 101.3821432, 105.264661, 109.2782525, 113.4259833, 117.7108852, 122.1359463, 126.7041005, 131.4182165, 136.2810859, 141.2954116, 146.4637944, 151.78872, 157.2725455, 162.9174845, 168.7255933, 174.6987553, 180.8386661, 187.1468179, 193.6244839, 200.2727026, 207.0922623, 214.0836855, 221.2472135, 228.5827919, 236.0900558, 243.7683164, 251.6165475, 259.633374, 267.8170601, 276.1654996, 284.6762073, 293.3463116, 302.1725488, 311.1512592, 320.2783847, 329.5494686, 338.9596573, 348.503704, 358.1759744, 367.9704552, 377.880764, 387.9001623, 398.0215695, 408.2375806, 418.5404847, 428.9222864, 439.3747284, 449.8893167, 460.4573468, 471.0699318, 481.7180317, 492.3924836, 503.0840332, 513.7833664, 524.4811424, 535.1680253, 545.8347176, 556.4719919, 567.0707228, 577.6219179, 588.1167481, 598.546576, 608.9029835, 619.1777981, 629.3631166, 639.451328, 649.4351333, 659.3075642, 669.0619993, 678.6921781, 688.1922125, 697.5565966, 706.7802141, 715.8583435, 724.7866607, 733.5612406, 742.1785558, 750.635474, 758.9292529, 767.0575347, 775.0183376, 782.8100472, 790.431406, 797.8815016, 805.1597548, 812.2659057, 819.2], color=C['memory'], lw=3)
-    pts = [(1, '≈ 1', (12, -12)), (32, '≈ 31', (8, -10)), (512, '341', (-10, 10))]
+    pts = [(1, '≈ 1', (9, -8)), (32, '≈ 31', (8, -10)), (512, '341', (-10, 10))]
     for j, (b, text, offset) in enumerate(pts):
         alpha = 1.0 if k >= 2 and j < 2 or k == 3 else 0.0
         ax.plot([b], [{0: 0.9990243902, 1: 31.03030303, 2: 341.3333333}[j]], 'o', ms=10, color=C['memory'], mec='white', mew=1.5, zorder=5, alpha=alpha)
@@ -196,7 +197,7 @@ for k in (1, 2, 3):
     ax.set_xlabel('Batch size (log scale)')
     ax.set_ylabel('FLOP/byte (log)')
     sp.save(fig, out / f'batch_step{k}.svg')
-int8_bars = [('Stage-3 3×3 conv', [(563.0, '563', 'fp16'), (1126.0, '1,126', 'int8'), (569.0, '569: INT8, activations FP16', 'wide')]), ('Stage-2 3×3 conv', [(287.0, '287', 'fp16'), (574.0, '574', 'int8')]), ('Stage-2 1×1 expansion', [(51.0, '51', 'fp16'), (102.0, '102', 'int8')])]
+int8_bars = [('Stage-3 3×3 conv', [(563.0, '563: FP16', 'fp16'), (1126.0, '1,126: all INT8', 'int8'), (569.0, '569: INT8, activations FP16', 'wide')]), ('Stage-2 3×3 conv', [(287.0, '287', 'fp16'), (574.0, '574', 'int8')]), ('Stage-2 1×1 expansion', [(51.0, '51', 'fp16'), (102.0, '102', 'int8')])]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.2, 2.5))
     y = 0.0
@@ -292,7 +293,7 @@ fig, ax = plt.subplots(figsize=(3.4, 2.5))
 xs = [x for x, _ in starts] + [1048576]
 ys = [y for _, y in starts] + [cnc['hbm']]
 ax.step(xs, ys, where='post', color=C['memory'], lw=2.5)
-labels = [((16, cnc['l1']), 'L1: 22.4 ns', (0, 7), 'center'), ((2048, cnc['l2']), 'L2: 159.7 ns', (0, 7), 'center'), ((40960, cnc['l2far']), 'far L2: 294 ns', (-6, 0), 'right'), ((65536, cnc['hbm']), 'HBM: 377.9 ns', (-6, 0), 'right')]
+labels = [((16, cnc['l1']), 'L1: 22.4 ns', (0, 7), 'center'), ((2048, cnc['l2']), 'L2: 159.7 ns', (0, 7), 'center'), ((40960, cnc['l2far']), 'L2, far half: 294 ns', (-6, 0), 'right'), ((65536, cnc['hbm']), 'HBM: 377.9 ns', (-6, 0), 'right')]
 for (x, y), text, off, ha in labels:
     ax.annotate(text, (x, y), xytext=off, textcoords='offset points', ha=ha, va='bottom' if off[1] else 'center', fontsize=11, fontweight='bold', color=C['text'])
 ax.set_xscale('log', base=2)
@@ -318,8 +319,8 @@ for k in (1, 2):
         ax.annotate(f"{name}: { {'V100': '139', 'A100': '153', 'H100': '295', 'B200': '281'}[name]}", (year, ridge), xytext=(0, dy), textcoords='offset points', ha='center', fontsize=11, fontweight='bold', color=C['danger'])
     alpha = 1.0 if k == 2 else 0.0
     ax.axhline(200.0, color=C['memory'], lw=2, ls='--', alpha=alpha)
-    ax.text(2016.5, 208.0, '200 FLOP/byte\nkernel', color=C['memory'], fontsize=10.5, fontweight='bold', ha='left', va='bottom', linespacing=1.05, alpha=alpha)
-    ax.set_xlim(2016.3, 2024.8)
+    ax.text(2016.0, 208.0, '200 FLOP/byte\nkernel', color=C['memory'], fontsize=10.5, fontweight='bold', ha='left', va='bottom', linespacing=1.05, alpha=alpha)
+    ax.set_xlim(2015.8, 2024.8)
     ax.set_ylim(0, 360)
     ax.set_xticks([2017, 2020, 2022, 2024])
     ax.set_yticks([0, 100, 200, 300])
@@ -356,7 +357,7 @@ def sparse24_hw_svg(step):
 
     # Step 1: 8-element 2:4 weight vector (two groups of 4) + input vector x (always shown)
     parts.append(svg_text(18, 26, 'Weights w (two 2:4 groups)', 20, '700', C['compute'], 'start'))
-    parts.append(svg_text(520, 26, 'Dense: 8 MACs = 73', 19, '700', C['neutral'], 'end'))
+    parts.append(svg_text(520, 26, 'Dense: 8 MACs, sum 73', 19, '700', C['neutral'], 'end'))
     # Group boxes
     parts.append(sbox(18, 44, 244, 54, '#FFF8F0', C['compute'], 1.8, 6, '5,3'))
     parts.append(sbox(276, 44, 244, 54, '#FFF8F0', C['compute'], 1.8, 6, '5,3'))
@@ -387,10 +388,10 @@ def sparse24_hw_svg(step):
 
         # Hardware 4:2 MUX box
         parts.append(sarr(528, 153, 562, 153, C['memory'], 2.8))
-        parts.append(sbox(568, 130, 312, 46, C['memory_l'], C['memory'], 2.4, 6))
-        parts.append(svg_text(724, 153, '4:2 MUX selects x = [1, 4, 6, 7]', 19.5, '700', C['memory']))
+        parts.append(sbox(568, 136, 312, 40, C['memory_l'], C['memory'], 2.4, 6))
+        parts.append(svg_text(724, 156, 'MUX picks x = [1, 4, 6, 7]', 20, '700', C['memory']))
         # Arrow from tags to MUX
-        parts.append(sarr(724, 118, 724, 129, C['compute'], 2.0))
+        parts.append(sarr(724, 117, 724, 135, C['compute'], 2.0))
 
     # Step 3: 4 Sparse MACs + sum = 73 + bottom takeaway banner
     if step >= 3:

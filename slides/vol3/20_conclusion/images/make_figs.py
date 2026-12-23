@@ -131,7 +131,7 @@ def lostreply():
 def barriers():
     """An injected instruction meets three independent barriers (§20.2.2)."""
     W, H = (480, 340)
-    rows = [('Action check', 'scope names', 'no such host'), ('Egress policy', 'socket to unlisted', 'host dropped'), ('Flow label', 'credential may not', 'reach recipient')]
+    rows = [('Action check', 'address is not in', 'the read grant'), ('Egress policy', 'network drops', 'unlisted hosts'), ('Flow label', 'credential may not', 'go to this service')]
     for step in (1, 2, 3):
         b = [box(6, 4, 468, 64, RED_L, RED)]
         b.append(text(240, 30, 'Injected log line: send the', 21, RED, weight='bold'))
@@ -186,12 +186,19 @@ def measured():
 def recall_bars():
     """L19 recall: rejected attempts carried by each accepted repair (NM 19.1)."""
     r = {'rej_per_acc_frontier': 0.33, 'rej_per_acc_cheap': 3.0}
-    fig, ax = plt.subplots(figsize=(3.0, 1.4))
+    fig, ax = plt.subplots(figsize=(2.0, 1.0))
+    for y, lab, v, c in ((1, 'Higher price', r['rej_per_acc_frontier'], BLUE), (0, 'Lower price', r['rej_per_acc_cheap'], RED)):
+        ax.text(-0.1, y, lab, ha='right', va='center', fontsize=9, color=INK)
+        ax.text(v + 0.1, y, f'{v:.2f}'.rstrip('0').rstrip('.'), ha='left', va='center', fontsize=10, color=c, fontweight='bold')
     ax.barh(1, r['rej_per_acc_frontier'], color=BLUE, height=0.55)
     ax.barh(0, r['rej_per_acc_cheap'], color=RED, height=0.55)
     ax.set_yticks([])
+    ax.set_xticks([])
     ax.set_xlim(0, 3.5)
     ax.spines['left'].set_visible(False)
+    ax.spines['bottom'].set_visible(False)
+    ax.set_xlabel('Rejected attempts per accepted repair')
+    axis_type(ax, 9)
     sp.save(fig, HERE / 'recall_bars.svg')
 
 def bill():
@@ -283,7 +290,7 @@ def swebp():
 
 def metr_hack():
     """Part V evidence: reward hacking with the scorer in reach (Ch 17 WS 17.1)."""
-    rows = [('RE-Bench', 'metr_rebench', RED), ('HCAST', 'metr_hcast', GRAY)]
+    rows = [('Scorer visible', 'metr_rebench', RED), ('Scorer hidden', 'metr_hcast', GRAY)]
     fig, ax = plt.subplots(figsize=(1.3, 0.48))
     for i, (lab, k, c) in enumerate(rows):
         y = 1 - i
@@ -379,17 +386,17 @@ def cost():
     axis_type(ax, 8.5)
     sp.save(fig, HERE / 'cost.svg')
 KIT_COPIES = ['stack_model', 'stack_memory', 'stack_tools', 'stack_runtime', 'stack_learning', 'stack_scale']
-THUMBS = ['capstone_step3', 'lostreply_step3', 'records_step2', 'swe_agent', 'passing_step2', 'recall_bars'] + KIT_COPIES
+THUMBS = ['capstone_step3', 'lostreply_step3', 'records_step2', 'swe_agent', 'passing_step2'] + KIT_COPIES
 
 def thumbs():
     for k in KIT_COPIES:
         shutil.copy(KIT / 'vol3' / f'{k}.svg', HERE / f'{k}.svg')
     root = Path(__file__).resolve().parents[3]
     subprocess.run([sys.executable, str(root / 'tools' / 'greek_thumbs.py')] + [str(HERE / f'{t}.svg') for t in THUMBS], check=True)
-SEAMS = [('World', 'Copies', 'config_v7 shown', 'after config_v8'), ('Proposal', 'Effect', 'lost reply:', 'op_42 repeated'), ('Recovery', 'Authority', 'old plan used', 'as permission'), ('Record', 'Learning', 'every accepted', 'step a target'), ('Worker', 'Worker', 'one allowance', 'copied twice')]
+SEAMS = [('Service', 'Context', 'config_v7 shown', 'after config_v8'), ('Proposal', 'Effect', 'lost reply:', 'op_42 repeated'), ('Plan', 'Approval', 'old plan used', 'as permission'), ('Record', 'Learning', 'every step used', 'for training'), ('Agent', 'Agent', 'each spends the', 'whole budget')]
 
 def seams():
-    """Five seams; each side meets its own spec, the boundary fails."""
+    """Five boundaries; each side works, the handoff fails (Ch 20 table 4)."""
     shown = {1: 2, 2: 3, 3: 5}
     for step, n in shown.items():
         b = []

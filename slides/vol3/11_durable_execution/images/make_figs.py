@@ -138,14 +138,14 @@ def lost():
         items = [('test_r18 dispatched, no result', 'tool'), ('$0.50 reserved for the test', 'sys'), ('grants and control_epoch', 'sys'), ('approval pending for r19', 'sys')]
         for i, (lab, role) in enumerate(items):
             s.rect(40, 76 + i * 56, 480, 46, role, rx=6, sw=1.5, opacity=1.0 if k == 1 else 0.35)
-            s.text(56, 107 + i * 56, lab, 23, INK, anchor='start', opacity=1.0 if k == 1 else 0.35)
+            s.text(56, 107 + i * 56, lab, 23, INK if k == 1 else GRAY, anchor='start')
         s.rect(580, 20, 300, 300, 'model', rx=12, sw=2)
         s.text(600, 56, 'Context window', 24, ROLE['model'][2], anchor='start', weight='bold')
         for i, lab in enumerate(('prompt', 'turns 1 to 17,', 'compacted', 'last observation')):
             s.text(600, 108 + i * 40, lab, 23, INK, anchor='start')
         s.text(600, 290, 'no operations, no budget', 21, GRAY, anchor='start')
         if k >= 2:
-            s.cross(280, 190, 70, RED, sw=10)
+            s.cross(468, 188, 42, RED, sw=9)
             s.text(280, 370, 'a crash erases all of it', 25, ROLE['fault'][2], weight='bold')
             s.text(730, 370, 'a transcript, not a record', 23, ROLE['model'][2], weight='bold')
             s.rect(20, 400, 860, 56, 'sys', rx=10, sw=2.5)
@@ -179,21 +179,21 @@ def fold():
             s.text(455, 196, 'no model call, no tool call', 22, GRAY)
             s.arrow(455, 284, 455, 210, 'violet', sw=3.5)
             s.text(470, 258, 'fold, in log order', 22, VIOLET, anchor='start')
-            s.box(20, 50, 240, 100, 'memory', 'R0', 'task, grants, limits', fs=26, sfs=22)
+            s.box(20, 50, 240, 100, 'memory', 'Initial record R0', 'task, grants, limits', fs=24, sfs=22)
             s.arrow(262, 100, 328, 100, 'gray')
         if k >= 3:
-            s.rect(650, 30, 240, 200, 'memory', rx=10, sw=2)
-            s.text(770, 62, 'Rebuilt record', 24, ROLE['memory'][2], weight='bold')
-            s.text(770, 104, 'admission held', 22, INK)
-            s.text(770, 140, '$0.50 still reserved', 22, INK)
-            s.rect(664, 162, 212, 50, 'fault', dash=True, rx=6)
-            s.text(770, 195, 'test_r18 unresolved', 22, ROLE['fault'][2], weight='bold')
-            s.arrow(582, 100, 648, 100, 'gray')
+            s.rect(640, 30, 256, 200, 'memory', rx=10, sw=2)
+            s.text(768, 62, 'Rebuilt record', 24, ROLE['memory'][2], weight='bold')
+            s.text(768, 104, 'admission held', 22, INK)
+            s.text(768, 140, '$0.50 still reserved', 22, INK)
+            s.rect(649, 162, 238, 50, 'fault', dash=True, rx=6)
+            s.text(768, 195, 'test_r18 unresolved', 22, ROLE['fault'][2], weight='bold')
+            s.arrow(582, 100, 638, 100, 'gray')
         s.save(f'fold_step{k}')
 
 def intent():
     """Durable intent before dispatch, and what each crash position proves."""
-    chain = [('propose', 'model reply', 'sys'), ('admit', 'grant, reserve', 'sys'), ('intent ack', 'durable', 'sys'), ('dispatch', 'request leaves', 'tool'), ('evidence', 'result logged', 'sys')]
+    chain = [('propose', 'model reply', 'sys'), ('admit', 'grant, reserve', 'sys'), ('save intent', 'acknowledged', 'sys'), ('dispatch', 'request leaves', 'tool'), ('evidence', 'result logged', 'sys')]
     for k in (1, 2, 3):
         s = Svg(900, 460)
         w, gap, y = (158, 22, 66)
@@ -324,10 +324,10 @@ def groupcommit():
     ax.minorticks_off()
     ax.set_ylim(0.03, 9)
     ax.tick_params(labelsize=12)
-    ax.text(ks[-1], flush[-1] * 1.35, 'every record waits the flush', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
-    ax.text(ks[0], 0.075, 'storage work per record:\n3.1 ms to 0.057 ms', ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['memory'])
-    ax.set_xlabel('Records per flush (batch size)')
-    ax.set_ylabel('ms')
+    ax.text(ks[-1], flush[-1] * 1.35, 'each intent waits for the whole flush', ha='right', fontsize=12.5, fontweight='bold', color=C['danger'])
+    ax.text(ks[0], 0.075, 'storage work per intent:\n3.1 ms to 0.057 ms', ha='left', va='center', fontsize=12.5, fontweight='bold', color=C['memory'])
+    ax.set_xlabel('Intents per flush (batch size)')
+    ax.set_ylabel('Time (ms)')
     ax.grid(axis='y', color=C['grid'], lw=0.6)
     sp.save(fig, OUT / 'groupcommit.svg')
 
@@ -353,9 +353,10 @@ def ckpt():
             s.text(455, 146, 'manifest', 23, INK, weight='bold')
             for i, lab in enumerate(('position c', 'hashes', 'reducer v3')):
                 s.text(455, 190 + i * 36, lab, 22, GRAY)
-            s.num(612, 210, 1)
-            s.text(640, 202, 'bytes durable first,', 22, INK, anchor='start')
-            s.text(640, 232, 'then publish manifest', 22, INK, anchor='start')
+            s.num(612, 180, 1)
+            s.text(640, 188, 'save the bytes', 22, INK, anchor='start')
+            s.num(612, 236, 2)
+            s.text(640, 244, 'publish the manifest', 22, INK, anchor='start')
         if k >= 3:
             s.rect(40, 360, 820, 80, 'fault', rx=8)
             s.cross(80, 400, 16)

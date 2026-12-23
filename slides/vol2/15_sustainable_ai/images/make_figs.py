@@ -51,7 +51,7 @@ def hook_fig(path, size=(5.4, 3.6), fs=15, annotate=False):
     cols = [C['memory'] if y < 2022 else C['danger'] for y in years]
     ax.bar(years, vals, color=cols, width=0.72)
     for y, v in CSO:
-        if y in (2015, 2019, 2022, 2023):
+        if y in (2015, 2019, 2023):
             ax.text(y, v + 0.5, f'{v:.0f}%', ha='center', va='bottom', fontsize=fs, fontweight='bold', color=C['danger'] if y >= 2022 else C['memory'])
     ax.text(2014.6, 22.5, '2022: grid statement', fontsize=fs - 1, fontweight='bold', color=C['danger'], va='center', alpha=1.0 if annotate else 0.0)
     ax.set_xticks([2015, 2017, 2019, 2021, 2023])
@@ -69,7 +69,7 @@ def power_energy(k, size=(5.6, 3.4), fs=16):
     fig = plt.figure(figsize=size)
     ax = fig.add_axes([0.06, 0.16, 0.3, 0.66])
     bx = fig.add_axes([0.5, 0.16, 0.47, 0.66])
-    segs = [('GPUs at\n700 W', P_ACC, C['compute']), ('host,\nfabric', P_IT - P_ACC, C['memory']), ('PUE', P_FAC - P_IT, C['neutral'])]
+    segs = [('GPUs at\n700 W', P_ACC, C['compute']), ('host,\nfabric', P_IT - P_ACC, C['memory']), ('overhead', P_FAC - P_IT, C['neutral'])]
     bottom = 0
     for lab, v, col in segs:
         ax.bar(0, v, bottom=bottom, color=col, width=0.6)
@@ -113,9 +113,9 @@ def rack_fig(k, size=(5.8, 2.3), fs=14):
     ax.text(26.6, 0.5, 'host, switches, conversion: 8.4 kW', ha='center', va='bottom', fontsize=fs - 1, color=C['memory'], fontweight='bold', alpha=a2)
     a3 = 1.0 if k >= 3 else 0.0
     ax.barh(0, 2.7, left=30.8, color=C['neutral_l'], edgecolor=C['neutral'], hatch='//', height=0.7, lw=1, alpha=a3)
-    ax.text(34.0, 0, '+ PUE 2.7 kW\n= 33.5 kW (1.50 ×)', ha='left', va='center', fontsize=fs - 1, fontweight='bold', color=C['text'], alpha=a3)
-    ax.annotate('', xy=(0, -0.55), xytext=(30.8, -0.55), arrowprops=dict(arrowstyle='|-|', color=C['memory'], lw=1.5, alpha=a2))
-    ax.text(15.4, -0.85, 'IT load 30.8 kW = 1.38 × the GPUs', ha='center', va='top', fontsize=fs, color=C['memory'], fontweight='bold', alpha=a2)
+    ax.text(34.0, 0, '+ facility 2.7 kW\n= 33.5 kW (1.50×)', ha='left', va='center', fontsize=fs - 1, fontweight='bold', color=C['text'], alpha=a3)
+    ax.annotate('', xy=(0, -0.55), xytext=(30.8, -0.55), arrowprops=dict(arrowstyle='|-|,widthA=0.35,widthB=0.35', color=C['memory'], lw=1.5, alpha=a2))
+    ax.text(15.4, -0.85, 'IT load 30.8 kW = 1.38× the GPUs', ha='center', va='top', fontsize=fs, color=C['memory'], fontweight='bold', alpha=a2)
     ax.set_xlim(0, 47)
     ax.set_ylim(-1.55, 1.05)
     hide_axis(ax)
@@ -168,7 +168,7 @@ def prompt_fig(size=(5.8, 2.3), fs=12):
     keys = ('accel', 'host', 'idle', 'ovh')
     narrow = [_NUMS[f'prompt_{k}_x_wh'] for k in keys]
     full = [_NUMS[f'prompt_{k}_wh'] for k in keys]
-    rows = [('Accelerators only', narrow, [True, False, False, False], 'prompt_narrow_wh'), ('Full stack', full, [True, True, True, True], 'prompt_full_wh')]
+    rows = [('Accelerators only,\nmost efficient sites', narrow, [True, False, False, False], 'prompt_narrow_wh'), ('Full stack', full, [True, True, True, True], 'prompt_full_wh')]
     for i, (lab, vals, counted, total) in enumerate(rows):
         y = 1 - i
         left = 0
@@ -371,7 +371,7 @@ def eu_week(k, size=(5.8, 2.5), fs=13.5):
         ax.add_patch(Rectangle((hrs[lo], 13.4), span, 3.6, fc=C['data'], ec=C['data'], lw=1.4, zorder=3))
         ax.text(hrs[lo] + 11.5, 15.2, 'resume', ha='center', va='center', fontsize=fs - 2.5, fontweight='bold', color='white', zorder=4)
         ax.annotate('', xy=(hrs[lo] - 1.5, 15.2), xytext=(hrs[hi] + span + 1.5, 15.2), arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=1.8), zorder=4)
-        ax.text((hrs[hi] + span + hrs[lo]) / 2, 16.5, 'ckpt', ha='center', va='bottom', fontsize=fs - 2.5, fontweight='bold', color=C['text'], zorder=4)
+        ax.text((hrs[hi] + span + hrs[lo]) / 2, 16.5, 'checkpoint', ha='center', va='bottom', fontsize=fs - 2.5, fontweight='bold', color=C['text'], zorder=4)
         ax.axvline(132, color=C['text'], ls='--', lw=1.4, zorder=2)
         ax.text(134, 15.2, 'deadline', ha='left', va='center', fontsize=fs - 2.5, fontweight='bold', color=C['text'], zorder=4)
     days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -446,15 +446,18 @@ def recall_pgd8(size=(3.6, 1.25), fs=12.5):
     hide_axis(ax)
     sp.save(fig, out / 'recall_pgd8.svg')
 
+# White backing so a label stays readable over hatching
+TAG = dict(facecolor='white', edgecolor='none', pad=2.0)
+
 def power_cap(k, size=(4.4, 2.5), fs=12.5):
     fig, ax = plt.subplots(figsize=size)
     ax.add_patch(Rectangle((0, 0), 3.0, 120, fc=C['danger_l'], ec=C['danger'], lw=2.0, hatch='//', zorder=2))
-    ax.text(1.5, 100, '120 MW × 3 d\n(exceeds cap)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=4)
+    ax.text(1.5, 100, '120 MW × 3 d\n(exceeds cap)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=4, bbox=TAG)
     if k >= 2:
         ax.add_patch(Rectangle((0, 0), 4.5, 80, fc=C['data_l'], ec=C['data'], lw=2.4, alpha=0.88, zorder=3))
-        ax.text(2.25, 40, '80 MW × 4.5 d\n= same 8.64 GWh\n(67% concurrency)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['data'], zorder=5)
+        ax.text(2.25, 40, '80 MW × 4.5 d\n= same 8.64 GWh\n(67% concurrency)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['data'], zorder=5, bbox=TAG)
     else:
-        ax.text(1.5, 40, '8.64 GWh total', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['text'], zorder=4)
+        ax.text(1.5, 40, '8.64 GWh total', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['text'], zorder=4, bbox=TAG)
     ax.axhline(80, color=C['danger'], ls='--', lw=2.2, zorder=6)
     ax.text(4.92, 84, '80 MW ceiling', ha='right', va='bottom', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=6)
     ax.set_xlim(0, 5.0)

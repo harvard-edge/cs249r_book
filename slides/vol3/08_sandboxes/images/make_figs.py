@@ -66,22 +66,22 @@ def boundaries_steps():
         g.text(108, 60, 'guest', TB, AME, 'bold')
         g.text(108, 128, 'run_shell', T, C['danger'], 'bold', mono=True)
         g.text(108, 228, 'submit_report', 21, C['data'], 'bold', mono=True)
-        for (l1, l2), gx in ((('tool', 'admit'), 260), (('file', 'policy'), 450), (('egress', 'policy'), 640)):
+        for (l1, l2), gx in ((('tool', 'admit'), 252), (('file', 'policy'), 422), (('egress', 'policy'), 592)):
             g.rect(gx, 20, 120, 260, fill=AME_L, stroke=AME, sw=2)
             g.text(gx + 60, 165, l1, T, AME, 'bold')
             g.text(gx + 60, 192, l2, T, AME, 'bold')
-        g.rect(778, 160, 116, 110, fill='white', stroke=C['data'])
-        g.text(836, 208, 'approved', 22, C['data'], 'bold')
-        g.text(836, 236, 'service', 22, C['data'], 'bold')
-        g.line(208, 120, 256, 120, C['danger'], arrow='ar')
+        g.rect(768, 170, 124, 110, fill='white', stroke=C['data'])
+        g.text(830, 218, 'approved', 22, C['data'], 'bold')
+        g.text(830, 246, 'service', 22, C['data'], 'bold')
+        g.line(208, 120, 248, 120, C['danger'], arrow='ar')
         if step >= 2:
-            g.line(380, 120, 446, 120, C['danger'], arrow='ar')
-            g.text(510, 108, '✗', 46, C['danger'], 'bold')
-            g.text(510, 70, 'blocked', T, C['danger'], 'bold')
+            g.line(372, 120, 418, 120, C['danger'], arrow='ar')
+            g.text(482, 108, '✗', 46, C['danger'], 'bold')
+            g.text(482, 70, 'blocked', T, C['danger'], 'bold')
         if step >= 3:
-            for x1, x2 in ((208, 256), (380, 446), (570, 636)):
+            for x1, x2 in ((208, 248), (372, 418), (542, 588)):
                 g.line(x1, 225, x2, 225, C['data'], arrow='ag')
-            g.line(760, 225, 774, 225, C['data'], arrow='ag')
+            g.line(712, 225, 764, 225, C['data'], arrow='ag')
         g.save(f'boundaries_step{step}')
 
 def reach_steps():
@@ -125,11 +125,11 @@ def overlay_steps():
     for step in (1, 2, 3):
         g = SVG(900, 340)
         g.rect(24, 14, 412, 180, fill='#FAF5FF', stroke=AME, sw=2.5)
-        g.text(230, 46, 'Task A upper (private rw)', TB, AME, 'bold')
+        g.text(230, 46, "Task A's private layer", TB, AME, 'bold')
         g.rect(464, 14, 412, 180, fill='#EFF6FF', stroke=C['memory'], sw=2.5)
-        g.text(670, 46, 'Task B upper (private rw)', TB, C['memory'], 'bold')
+        g.text(670, 46, "Task B's private layer", TB, C['memory'], 'bold')
         g.rect(24, 228, 852, 98, fill='#F1F5F9', stroke=C['neutral'], sw=2.5)
-        g.text(450, 258, 'Shared read-only lower (2.4 GB base image)', T, INK, 'bold')
+        g.text(450, 258, 'Shared read-only base (2.4 GB)', T, INK, 'bold')
         g.rect(120, 272, 260, 42, fill='white', stroke=C['neutral'], sw=2, rx=6)
         g.text(250, 300, 'pool.py (v1)', 22, INK, 'bold', mono=True)
         g.rect(520, 272, 260, 42, fill='white', stroke=C['neutral'], sw=2, rx=6)
@@ -142,19 +142,18 @@ def overlay_steps():
             g.line(230, 194, 230, 224, AME, sw=3, arrow='aa')
             g.line(670, 194, 670, 224, C['memory'], sw=3, arrow='ag')
         if step >= 2:
-            g.rect(44, 66, 372, 46, fill=AME_L, stroke=AME, sw=2, rx=6)
-            g.text(230, 96, 'pool.py (v2, copied up)', 21, AME, 'bold', mono=True)
-            g.line(200, 270, 200, 196, AME, sw=3, arrow='aa')
-            g.text(670, 106, 'still reads lower directly', 22, C['memory'])
+            g.rect(44, 60, 372, 42, fill=AME_L, stroke=AME, sw=2, rx=6)
+            g.text(230, 88, 'pool.py (v2, copied up)', 21, AME, 'bold', mono=True)
+            g.line(140, 270, 140, 198, AME, sw=3, arrow='aa')
+            g.text(670, 106, 'still reads the base', 22, C['memory'])
             g.text(670, 144, 'sees: pool.py (v1), data.csv', 21, INK, 'bold')
             g.line(670, 194, 670, 224, C['memory'], sw=3, arrow='ag')
         if step == 2:
             g.text(230, 152, 'sees: pool.py (v2), data.csv', 21, AME, 'bold')
         if step >= 3:
-            g.rect(44, 122, 372, 46, fill='#FEE2E2', stroke=C['danger'], sw=2, rx=6)
-            g.text(230, 152, 'whiteout: data.csv hidden', 21, C['danger'], 'bold')
-            g.text(230, 186, 'Task A view: pool.py (v2) only', 19, C['danger'], 'bold')
-            g.text(670, 184, 'lower & Task B untouched', 20, C['data'], 'bold')
+            g.rect(44, 108, 372, 42, fill='#FEE2E2', stroke=C['danger'], sw=2, rx=6)
+            g.text(230, 136, 'whiteout: data.csv hidden', 21, C['danger'], 'bold')
+            g.text(230, 178, 'sees: pool.py (v2)', 21, AME, 'bold')
         g.save(f'overlay_step{step}')
 
 def attenuate_steps():
@@ -201,12 +200,12 @@ def revoke_steps():
         g.save(f'revoke_step{step}')
 
 def envelopes_steps():
-    cols = [(('Container', ''), ('host kernel,', 'after a filter'), C['memory'], 290), (('User-space', 'kernel'), ('emulated in', 'user space'), C['network'], 240), (('MicroVM', ''), ('guest kernel,', 'natively'), C['compute'], 240), (('Bytecode', ''), ('no syscall;', 'host imports'), C['data'], None)]
+    cols = [(('Container', ''), 'runc', ('host kernel,', 'after a filter'), C['memory'], 290), (('User-space', 'kernel'), 'gVisor', ('emulated in', 'user space'), C['network'], 240), (('MicroVM', ''), 'Firecracker', ('guest kernel,', 'natively'), C['compute'], 240), (('Bytecode', ''), 'WebAssembly', ('no syscall;', 'host imports'), C['data'], None)]
     for step in range(1, 5):
         g = SVG(900, 320)
         g.line(10, 292, 890, 292, INK, 3)
         g.text(888, 316, 'host kernel', T, C['neutral'], 'bold', 'end')
-        for i, ((n1, n2), (w1, w2), col, depth) in enumerate(cols):
+        for i, ((n1, n2), ex, (w1, w2), col, depth) in enumerate(cols):
             x = 12 + i * 222
             on = i < step
             c = col if on else GRAY
@@ -215,34 +214,37 @@ def envelopes_steps():
             g.text(x + 105, 46, n1, TB, c, 'bold')
             if n2:
                 g.text(x + 105, 76, n2, TB, c, 'bold')
-            g.text(x + 105, 136, w1, T, t)
-            g.text(x + 105, 166, w2, T, t)
+            g.text(x + 105, 104, ex, 21, C['neutral'] if on else GRAY)
+            g.text(x + 105, 152, w1, T, t)
+            g.text(x + 105, 182, w2, T, t)
             if on and depth:
                 g.line(x + 105, 208, x + 105, depth - 4, c, arrow='ak')
         g.save(f'envelopes_step{step}')
 
 def egress_steps():
+    # The packet filter sits on the only path out; it admits traffic to the
+    # mediator and drops everything else (chapter fig. on two enforcement points).
     for step in (1, 2, 3):
         g = SVG(900, 330)
-        g.rect(8, 20, 170, 250, fill='#F7F5FA', stroke=AME)
-        g.text(93, 60, 'guest', TB, AME, 'bold')
-        g.rect(280, 20, 240, 104, fill=AME_L, stroke=AME, sw=2)
-        g.text(400, 62, 'packet filter', TB, AME, 'bold')
-        g.text(400, 96, 'IP and port', T)
-        g.rect(280, 166, 240, 104, fill=AME_L, stroke=AME, sw=2)
-        g.text(400, 208, 'mediator', TB, AME, 'bold')
-        g.text(400, 242, 'operation, data', T)
-        g.rect(720, 100, 172, 100, fill='white', stroke=C['data'])
-        g.text(806, 142, 'approved', T, C['data'], 'bold')
-        g.text(806, 172, 'registry', T, C['data'], 'bold')
-        g.line(178, 72, 276, 72, C['danger'], arrow='ar')
-        g.text(610, 56, 'raw socket', T, C['danger'], 'bold')
-        g.text(610, 86, 'dropped', T, C['danger'], 'bold')
+        g.rect(8, 20, 150, 250, fill='#F7F5FA', stroke=AME)
+        g.text(83, 60, 'guest', TB, AME, 'bold')
+        g.rect(236, 20, 176, 250, fill=AME_L, stroke=AME, sw=2)
+        g.text(324, 132, 'packet filter', TB, AME, 'bold')
+        g.text(324, 164, 'IP and port', T)
+        g.rect(490, 160, 176, 110, fill=AME_L, stroke=AME, sw=2)
+        g.text(578, 207, 'mediator', TB, AME, 'bold')
+        g.text(578, 241, 'operation', T)
+        g.rect(744, 160, 148, 110, fill='white', stroke=C['data'])
+        g.text(818, 207, 'approved', T, C['data'], 'bold')
+        g.text(818, 237, 'registry', T, C['data'], 'bold')
+        g.line(158, 72, 232, 72, C['danger'], arrow='ar')
+        g.text(434, 80, 'raw socket: dropped', T, C['danger'], 'bold', 'start')
         if step >= 2:
-            g.line(178, 218, 276, 218, C['data'], arrow='ag')
-            g.line(520, 218, 716, 170, C['data'], arrow='ag')
+            g.line(158, 215, 232, 215, C['data'], arrow='ag')
+            g.line(412, 215, 486, 215, C['data'], arrow='ag')
+            g.line(666, 215, 740, 215, C['data'], arrow='ag')
         if step >= 3:
-            g.text(450, 316, 'DNS lookups also leak, so resolve an exact allowlist', T, C['danger'], 'bold')
+            g.text(450, 316, 'A DNS lookup can also carry data out: resolve only listed names', T, C['danger'], 'bold')
         g.save(f'egress_step{step}')
 
 def reset_steps():
@@ -289,8 +291,8 @@ def cbars(path, rows, xlabel, log=False, height=2.6, xmax=None):
 
 def syscall_plots():
     sup = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
-    cbars(out / 'tax.svg', [('Container', 0.15, 'memory', '0.15 s'), ('MicroVM', 0.1, 'compute', '0.10 s'), ('User-space', 3.6, 'network', '3.6 s')], 'Added s per 10⁶ calls', height=3.0, xmax=5.0)
-    cbars(out / 'gvisor.svg', [('native', 0.22, 'neutral', '0.22'), ('runc', 0.29, 'memory', '0.29'), ('Sentry', 0.63, 'network', '0.63'), ('via host', 5.96, 'network', '5.96'), ('via gofer', 45.5, 'danger', '45.5')], 'µs per call (log)', log=True, height=3.0)
+    cbars(out / 'tax.svg', [('Container', 0.15, 'memory', '0.15 s'), ('MicroVM', 0.1, 'compute', '0.10 s'), ('User-space', 3.6, 'network', '3.6 s')], 'Seconds added per million calls', height=3.0, xmax=5.0)
+    cbars(out / 'gvisor.svg', [('native', 0.22, 'neutral', '0.22'), ('container', 0.29, 'memory', '0.29'), ('gVisor', 0.63, 'network', '0.63'), ('+ host call', 5.96, 'network', '5.96'), ('+ file proxy', 45.5, 'danger', '45.5')], 'µs per call (log)', log=True, height=3.0)
 
 def setup_plot():
     setup = 15.0
@@ -336,7 +338,7 @@ def pool_plots():
         ax.text(26, 0.03, 'fails past 22 ms', color=C['neutral'], fontsize=16)
         ax.set_yscale('log')
         ax.set_xlabel('Restore time (ms)')
-        ax.set_ylabel(f'Miss, {reserve} standby')
+        ax.set_ylabel(f'Miss chance, {reserve} standby')
         ax.set_xlim(0, 80)
         ax.set_ylim(1e-06, 1)
         ax.grid(color=C['grid'], lw=0.6)

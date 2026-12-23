@@ -111,7 +111,7 @@ def compound():
         fig, ax = plt.subplots(figsize=(5.8, 2.5))
         a2 = 1.0 if k >= 2 else 0.0
         ax.axvspan(lo, hi, color=C['network_l'], alpha=0.8 * a2, lw=0)
-        ax.text((lo + hi) / 2, 8, 'median model calls,\nfive public repair agents:\n23 to 64', ha='center', va='bottom', fontsize=10.5, color=C['network'], fontweight='bold', alpha=a2)
+        ax.text((lo + hi) / 2, 8, 'median run:\n23 to 64\nmodel calls', ha='center', va='bottom', fontsize=10.5, color=C['network'], fontweight='bold', alpha=a2)
         ax.plot(hs, curve, color=C['memory'], lw=2.6)
         p30 = 100 * 0.7397003734
         ax.plot([h_run], [p30], 'o', ms=10, color=C['danger'], mec='white', mew=1.5, zorder=5)
@@ -203,8 +203,8 @@ def turn():
             s.text(886, 150 + dy, 'result settles its charge;', 20, ROLE['memory'][2], anchor='end')
             s.text(886, 174 + dy, 'the turn stays paused', 20, ROLE['memory'][2], anchor='end')
             s.num(800, 290 + dy, 5)
-            s.text(886, 320 + dy, 'resume:', 20, ROLE['sys'][2], anchor='end')
-            s.text(886, 344 + dy, 'recheck all', 20, ROLE['sys'][2], anchor='end')
+            s.text(822, 298 + dy, 'resume', 20, ROLE['sys'][2], anchor='start')
+            s.text(894, 330 + dy, 'recheck all', 20, ROLE['sys'][2], anchor='end')
         s.save(f'turn_step{k}')
 
 def record_fields():
@@ -268,13 +268,14 @@ def late():
     """A late result: settlement always, observation only on a current epoch."""
     for k in (1, 2, 3):
         s = Svg(900, 440)
-        s.text(10, 30, 'Test of r18', 22, INK, anchor='start', weight='bold')
+        s.text(10, 30, 'Test of candidate patch r18', 22, INK, anchor='start', weight='bold')
         s.line(150, 80, 890, 80, '#cbd5e1', 3)
         s.rect(170, 66, 560, 28, 'tool', rx=4)
         s.text(178, 124, 'sent under epoch 7', 20, ROLE['tool'][2], anchor='start')
         s.line(400, 50, 400, 160, RED, 2.5, dash=True)
         s.text(410, 150, 'deadline: outcome unknown', 20, ROLE['fault'][2], anchor='start')
         s.text(410, 174, 'epoch becomes 8', 20, ROLE['fault'][2], anchor='start')
+        s.text(20, 396, 'The epoch goes up when the harness stops waiting.', 20, GRAY, anchor='start')
         s.add(f'<circle cx="730" cy="80" r="11" fill="{GREEN}"/>')
         s.text(886, 52, 'passed, arrives late', 20, ROLE['memory'][2], anchor='end')
         if k >= 2:
@@ -285,8 +286,8 @@ def late():
             s.arrow(0, 0, 0, 0, 'red', path='M730,196 L800,196 L800,330')
             s.box(560, 332, 330, 82, 'fault', 'Current turn', 'epoch 7 is not 8: not staged', fs=22, sfs=20)
             s.cross(860, 350, 9)
-            s.text(20, 360, 'Every authentic result settles.', 21, INK, anchor='start', weight='bold')
-            s.text(20, 390, 'Only a current one enters the turn.', 21, INK, anchor='start', weight='bold')
+            s.text(20, 336, 'Every authentic result settles.', 21, INK, anchor='start', weight='bold')
+            s.text(20, 364, 'Only a current one enters the turn.', 21, INK, anchor='start', weight='bold')
         s.save(f'late_step{k}')
 
 def pause_plot():
@@ -379,7 +380,7 @@ def runaway():
     FLOOR = 24
     for k in (1, 2, 3):
         s = Svg(900, 450)
-        cx, cy, r = (210, 190, 120)
+        cx, cy, r = (200, 190, 110)
         s.add(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{RED}" stroke-width="3" stroke-dasharray="10 6"/>')
         nodes = [('propose variant', cx, cy - r), ('test fails', cx + r, cy), ('error appended', cx, cy + r), ('retry', cx - r, cy)]
         for lab, x, y in nodes:
@@ -398,9 +399,9 @@ def runaway():
                 s.rect(560, y + 4, 300, 28, 'white', rx=4, sw=1.5)
                 s.rect(560, y + 4, 300 * used[key], 28, 'sys', rx=4, fill='#c4b5fd', sw=0)
                 s.text(560 + 300 * used[key] + 8, y + 26, f'{100 * used[key]:.0f}%', 20, ROLE['sys'][2], anchor='start')
-            s.text(436, 296, 'illustrative (NM 10.3, with reuse)', 20, GRAY, anchor='start')
-            s.arrow(0, 0, 0, 0, 'violet', path='M420,276 L303,276')
-            s.cross(352, 276, 10)
+            s.text(436, 296, 'illustrative numbers', 20, GRAY, anchor='start')
+            s.arrow(0, 0, 0, 0, 'violet', path='M420,250 L296,250')
+            s.cross(356, 250, 10)
         if k >= 3:
             for i, (lab, sub) in enumerate((('Steer', 'show the remaining allowance'), ('Restrict', 'narrow grants'), ('Finalize', 'checks, report, cleanup'))):
                 x = 420 + i * 164
@@ -499,10 +500,11 @@ def ceiling():
     ax.plot(bad, np.arange(1, len(bad) + 1) / len(bad), color=C['danger'], lw=2.2, ls='--')
     ax.axvline(pick['cap'], color=C['neutral'], lw=1.4)
     ax.text(pick['cap'] + 3, 0.08, f"ceiling\n{pick['cap']:.0f} calls", fontsize=10.5, color=C['neutral'])
-    ax.text(2, 0.97, f"accepted ({pick['accepted']})", fontsize=11, color=C['memory'], fontweight='bold', va='center')
+    ax.text(56, 1.09, f"accepted ({pick['accepted']})", fontsize=11, color=C['memory'], fontweight='bold', va='center')
     ax.text(70, 0.52, f"failed ({pick['runs'] - pick['accepted']})", fontsize=11, color=C['danger'], fontweight='bold')
     ax.set_xlim(0, 145)
-    ax.set_ylim(0, 1.02)
+    ax.set_ylim(0, 1.16)
+    ax.set_yticks([0, 0.2, 0.4, 0.6, 0.8, 1.0])
     ax.set_xlabel('Model calls per run')
     ax.set_ylabel('Fraction of runs')
     sp.save(fig, OUT / 'ceiling_cdf.svg')

@@ -148,7 +148,7 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
     m = xs <= RIDGE
     ax.plot(xs[m], xs[m] * BW, color=C['memory'], lw=3.5)
     ax.plot(xs[~m], [PEAK] * (~m).sum(), color=C['compute'], lw=3.5)
-    ax.text(1500, PEAK * 0.72, '312 TFLOP/s', color=C['compute'], fontsize=12, fontweight='bold', ha='center', va='top')
+    ax.text(RIDGE * 1.35, PEAK * 0.62, '312\nTFLOP/s', color=C['compute'], fontsize=12, fontweight='bold', ha='left', va='top')
     ax.axvline(RIDGE, color=C['neutral'], lw=1.2, ls='--')
     ax.text(RIDGE * 1.15, 0.22, 'Ridge\n153', color=C['neutral'], fontsize=12, va='bottom')
     if peak2:
@@ -162,8 +162,8 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
         ax.plot([x], [y], 'o', ms=11, color=C[ck], mec='white', mew=1.5, zorder=5)
         ax.annotate(label, (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, va=va, fontsize=12, fontweight='bold', color=C[ck])
     if arrow:
-        ax.annotate('', xy=(256, PEAK), xytext=(1.3, 1.3 * BW), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=2))
-        ax.text(4, 6, 'batch B', color=C['neutral'], fontsize=12, fontweight='bold', ha='left', va='top')
+        ax.annotate('', xy=(110, 110 * BW * 0.45), xytext=(2.2, 2.2 * BW * 0.45), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=2))
+        ax.text(14, 9, 'more\nusers', color=C['neutral'], fontsize=12, fontweight='bold', ha='left', va='top')
     if qmark:
         ax.text(1.0, 6, '???', color=C['danger'], fontsize=18, fontweight='bold', ha='center')
     ax.set_xscale('log')

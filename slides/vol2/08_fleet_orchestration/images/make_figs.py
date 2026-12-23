@@ -7,10 +7,10 @@ rendered chapter, Fleet Orchestration. Values derived from a trace are labeled
 "derived" on the figure or its slide; schematic layouts are labeled
 "illustrative", and their layout coordinates stay here.
 
-  - Hook pools (FO Example 8.2, table 8): A100-80 GB 400, A100-40 GB 424,
-    V100-32 GB 200 GPUs; 60 percent utilization, more than 50 jobs pending.
-    Synthesis (table 9): A100-80 GB 72 to 94 percent active; A100-40 GB 64 to
-    88 percent allocated; V100 0 to 71 percent allocated; cluster 60 to 84.
+  - Hook pools (FO Example 8.4, table 8): A100-80 GB 400, A100-40 GB 424,
+    V100-32 GB 200 GPUs; 45.80 percent of GPU-hours active, 50 jobs pending.
+    Synthesis (table 9), allocated share: A100-80 GB 95 to 89 percent; A100-40
+    GB 64 to 88; V100 0 to 71. Cluster-wide active share: 45.80 to 79.97.
   - Recall (Fault Tolerance, Napkin Math 7.3): detect 60 s, restart 3 min,
     load 24.5 s, warm up 2 min, about 6.4 min.
   - Kalos trace (Hu et al., NSDI 2024; AcmeTrace, CC BY 4.0), read from
@@ -37,7 +37,7 @@ rendered chapter, Fleet Orchestration. Values derived from a trace are labeled
     vol2/06_distributed_training/data/mlperf_training_llm_scaling.csv): minutes by GPU count.
   - Preemption (FO section 8.8.1): 15 min lost, 3 min relaunch, 24.5 s
     reload, 2 min warmup = 20.4 min; 12 per day = 4.1 h.
-  - Spot (FO Systems Perspective 8.4): on-demand $344,064 over 336 h; spot
+  - Spot (FO Systems Perspective 8.3): on-demand $344,064 over 336 h; spot
     $161,567 over 450.8 h.
   - Sharing (FO Napkin Math 8.4): 26 GB per 7B model on an 80 GB budget;
     180 against 130 GPUs.
@@ -97,7 +97,7 @@ def hook_pools():
 
 def hook_answer(path, k):
     """Table 9 as bars, before (gray) and after (green); k=1 before only."""
-    rows = [('A100-80 GB\n(active)', 72.0, 94.0), ('A100-40 GB\n(allocated)', 64.0, 88.0), ('V100-32 GB\n(allocated)', 0.0, 71.0), ('Cluster', 60.0, 84.0)]
+    rows = [('A100-80 GB\n(allocated)', 95.0, 89.0), ('A100-40 GB\n(allocated)', 64.0, 88.0), ('V100-32 GB\n(allocated)', 0.0, 71.0), ('All GPUs\n(active)', 45.80, 79.97)]
     fig, ax = plt.subplots(figsize=(4.3, 2.8))
     for i, (lab, b, a) in enumerate(rows):
         y = len(rows) - 1 - i
@@ -105,14 +105,14 @@ def hook_answer(path, k):
         ax.text(b + 1.2, y + 0.19, f'{b:.0f}%', va='center', fontsize=12, color=C['neutral'], fontweight='bold')
         ax.barh(y - 0.19, a if k >= 2 else 0, height=0.36, color=C['data'])
         ax.text(a + 1.2, y - 0.19, f'{a:.0f}%', va='center', fontsize=12, color=C['data'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
-        ax.text(-1.5, y, lab, ha='right', va='center', fontsize=12, fontweight='bold' if lab == 'Cluster' else 'normal', color=C['text'])
+        ax.text(-1.5, y, lab, ha='right', va='center', fontsize=12, fontweight='bold' if lab.startswith('All') else 'normal', color=C['text'])
     ax.text(0, 3.75, 'before', ha='left', fontsize=12, color=C['neutral'], fontweight='bold')
     ax.text(22, 3.75, 'after new policies', ha='left', fontsize=12, color=C['data'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
     ax.set_xlim(0, 105)
     ax.set_ylim(-0.55, 4.05)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Utilization of the pool (percent)')
+    ax.set_xlabel('Share of GPU-hours (percent)')
     sp.save(fig, path)
 
 def recall_budget():
@@ -241,9 +241,9 @@ def gang(k):
     b.text(5, 8.95, 'Gang: all or nothing', ha='center', fontsize=13, fontweight='bold', color=V['ink'], alpha=1.0 if k >= 3 else 0.0)
     if k >= 3:
         b.add_patch(Rectangle((0.3, 0.05), 4.6, 7.9, fc=V['c1_l'], ec=V['c1'], lw=1.8))
-        b.text(2.6, 4.0, 'J1\nall 8', ha='center', va='center', fontsize=13, fontweight='bold', color=V['c1'])
+        b.text(2.6, 4.0, 'J1 first\nall 8', ha='center', va='center', fontsize=13, fontweight='bold', color=V['c1'])
         b.add_patch(Rectangle((5.1, 0.05), 4.6, 7.9, fc=V['c1_l'], ec=V['c1'], lw=1.8))
-        b.text(7.4, 4.0, 'J2\nall 8', ha='center', va='center', fontsize=13, fontweight='bold', color=V['c1'])
+        b.text(7.4, 4.0, 'J2 next\nall 8', ha='center', va='center', fontsize=13, fontweight='bold', color=V['c1'])
         b.text(5, -1.0, 'J2 holds 0 while it waits', ha='center', va='center', fontsize=12, color=V['c1'], fontweight='bold')
     sp.save(fig, out / f'gang_step{k}.svg')
 
@@ -257,12 +257,12 @@ def backfill(k):
     ax.axvline(3.0, color=V['c3'], lw=2)
     ax.text(3.03, 1050, 'reservation start', fontsize=11, color=V['c3'], va='bottom')
     ax.add_patch(Rectangle((0, 0), 3.0, held, fc='#fafafa', ec=C['neutral'], lw=1, ls=':'))
-    ax.text(1.5, held - 55, '900 free: the backfill window', ha='center', va='center', fontsize=11, color=C['neutral'])
+    ax.text(1.5, 805, '900 free: the backfill window', ha='center', va='center', fontsize=11, color=C['neutral'])
     ax.add_patch(Rectangle((0.1, 60), 2.0, 280, fc=V['ok_l'], ec=V['ok'], lw=1.8))
     ax.text(1.1, 200, '128 GPUs, 2 h:\nadmitted', ha='center', va='center', fontsize=11, color=V['ok'], fontweight='bold')
     if k >= 2:
         ax.add_patch(Rectangle((0.1, 430), 4.2, 280, fc=V['bad_l'], ec=V['bad'], lw=1.8, ls='--'))
-        ax.text(1.5, 570, '128 GPUs, 4 h: held,\nit would delay the gang', ha='center', va='center', fontsize=11, color=V['bad'], fontweight='bold')
+        ax.text(1.5, 570, '128 GPUs, 4 h: waits,\nit would delay the gang', ha='center', va='center', fontsize=11, color=V['bad'], fontweight='bold')
     ax.set_xlim(0, 6)
     ax.set_ylim(0, 1150)
     ax.set_xticks([0, 1, 2, 3, 4, 5, 6])
@@ -328,13 +328,14 @@ def mg1(k, cs_kalos, path=None, sat=False):
     curves = [(1, C['memory'], '$C_s$ = 1'), (3.0, C['compute'], '$C_s$ = 3'), (cs_kalos, C['danger'], 'Kalos, $C_s \\geq 5.0$\n(derived)')]
     shown = curves[:1] if sat else curves[:k]
     for cs, col, lab in shown:
+        ge = '$\\geq$' if cs > 3 else ''
         f = (1 + cs * cs) / 2
         ax.plot(rho, load * f, color=col, lw=2.6)
         if not sat:
             v = load0 * f
             ax.plot([rho0], [v], 'o', ms=8, color=col, mec='white', zorder=5)
             two = '\n' in lab
-            ax.text(0.955, 0.95 / 0.05 * f, f' {lab}: {v:.0f}$\\times$', ha='left', va='bottom' if two else 'center', fontsize=13, color=col, fontweight='bold')
+            ax.text(0.99 if two else 0.955, 0.95 / 0.05 * f, f' {lab}: {ge}{v:.0f}$\\times$', ha='left', va='bottom' if two else 'center', fontsize=13, color=col, fontweight='bold')
     if sat:
         ax.plot([0.98], [49.0], 'o', ms=9, color=C['danger'], mec='white', zorder=5)
         ax.text(0.965, 49.0, '98%: 49$\\times$ ', ha='right', va='center', fontsize=12, color=C['danger'], fontweight='bold')
@@ -488,7 +489,7 @@ def cascade():
     ax.text(0.98, 0.58, 'k', fontsize=13, color=V['c3'], fontweight='bold', va='center', ha='right')
     ax.text(0.5, -0.04, 'k$^2$', fontsize=13, color=V['c1'], fontweight='bold', ha='center', va='top')
     ax.plot([0.0, 1.0], [0.4, 0.4], color=V['bad'], lw=1.5, ls='--')
-    ax.text(0.5, 0.4, 'requeue cap', fontsize=10.5, color=V['bad'], ha='center', va='center', bbox=dict(fc='white', ec='none', pad=1.5), zorder=5)
+    ax.text(0.5, 0.4, 'requeue only', fontsize=10.5, color=V['bad'], ha='center', va='center', bbox=dict(fc='white', ec='none', pad=1.5), zorder=5)
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(-0.17, 1.0)
     ax.set_aspect('equal')
@@ -569,7 +570,7 @@ def quota():
     ax.barh(0, owns_b, color=C['compute'], height=0.55)
     ax.text(owns_b / 2, 0, 'owns 300', ha='center', va='center', fontsize=12, color='white', fontweight='bold')
     ax.barh(0, lent, left=owns_b, color=C['compute_l'], height=0.55, edgecolor=C['compute'], lw=1.2, hatch='//')
-    ax.text(owns_b + lent / 2, 0, 'borrows 200', ha='center', va='center', fontsize=12, color=C['compute'], fontweight='bold', bbox=dict(fc='white', ec='none', pad=1.0))
+    ax.text(owns_b + lent / 2, 0, '200 lent', ha='center', va='center', fontsize=12, color=C['compute'], fontweight='bold', bbox=dict(fc='white', ec='none', pad=1.0))
     ax.text(-8, 0, 'B: owns 300', ha='right', va='center', fontsize=12, fontweight='bold')
     ax.annotate('', (mid, 0.33), (mid, 0.7), arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=1.4))
     ax.annotate('reclaimed when\nA needs them', (mid, 0.5), xytext=(mid + 115, 0.5), va='center', fontsize=11, color=C['text'], ha='left', arrowprops=dict(arrowstyle='-', color='white', lw=0))
@@ -598,6 +599,26 @@ def tiers(k):
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('GPU-equivalents, time-averaged')
     sp.save(fig, out / f'tiers_step{k}.svg')
+def podgroup():
+    """PodGroup 64-pod gang visual (2-step)."""
+    for k in (1, 2):
+        fig, ax = plt.subplots(figsize=(4.6, 1.15))
+        ax.barh(1, 60, color=V['bad_l'], edgecolor=V['bad'], height=0.54, lw=1.6, hatch='//')
+        ax.barh(1, 4, left=60, color='white', edgecolor=V['bad'], height=0.54, lw=1.6, ls='--')
+        ax.text(30, 1, '60 pods hold GPUs, 0 steps' if k >= 2 else 'room for 60 pods', ha='center', va='center', fontsize=12.5, fontweight='bold', color=V['bad'], bbox=dict(fc='white', ec='none', pad=1.2))
+        ax.text(65.5, 1, '4 wait' if k >= 2 else '4 short', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['bad'])
+        a2 = 1.0 if k >= 2 else 0.0
+        ax.barh(0, 64, color=V['ok_l'], edgecolor=V['ok'], height=0.54, lw=1.6, ls='--', alpha=a2)
+        ax.text(32, 0, '0 held until all 64 fit', ha='center', va='center', fontsize=12.5, fontweight='bold', color=V['ok'], alpha=a2)
+        ax.set_xlim(0, 84)
+        ax.set_ylim(-0.48, 1.48)
+        ax.set_yticks([0, 1])
+        ax.set_yticklabels(['PodGroup' if k >= 2 else '', 'Default'], fontsize=13, fontweight='bold')
+        ax.set_xticks([])
+        for sp_ in ('top', 'right', 'bottom'):
+            ax.spines[sp_].set_visible(False)
+        sp.save(fig, out / f'podgroup_step{k}.svg')
+
 if __name__ == '__main__':
     hook_pools()
     for k in (1, 2):
@@ -623,22 +644,5 @@ if __name__ == '__main__':
     share()
     diurnal()
     quota()
-    # F11: PodGroup 64-pod gang visual (2-step)
-    for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(4.6, 1.15))
-        ax.barh(1, 60, color=V['bad_l'], edgecolor=V['bad'], height=0.54, lw=1.6, hatch='//')
-        ax.barh(1, 4, left=60, color='white', edgecolor=V['bad'], height=0.54, lw=1.6, ls='--')
-        ax.text(30, 1, '60 GPUs held idle (0 steps)' if k >= 2 else '60 cluster slots free', ha='center', va='center', fontsize=12.5, fontweight='bold', color=V['bad'], bbox=dict(fc='white', ec='none', pad=1.2))
-        ax.text(65.5, 1, '+4 pend.' if k >= 2 else '4 short', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['bad'])
-        a2 = 1.0 if k >= 2 else 0.0
-        ax.barh(0, 64, color=V['ok_l'], edgecolor=V['ok'], height=0.54, lw=1.6, ls='--', alpha=a2)
-        ax.text(32, 0, '0 held until all 64 fit (atomic)', ha='center', va='center', fontsize=12.5, fontweight='bold', color=V['ok'], alpha=a2)
-        ax.set_xlim(0, 84)
-        ax.set_ylim(-0.48, 1.48)
-        ax.set_yticks([0, 1])
-        ax.set_yticklabels(['PodGroup' if k >= 2 else '', 'Default'], fontsize=13, fontweight='bold')
-        ax.set_xticks([])
-        for sp_ in ('top', 'right', 'bottom'):
-            ax.spines[sp_].set_visible(False)
-        sp.save(fig, out / f'podgroup_step{k}.svg')
+    podgroup()
     print('figures written')

@@ -124,26 +124,22 @@ def _bloom_reserve_grid():
     svg.append('</svg>')
     (out / 'bloom_reserve_grid.svg').write_text('\n'.join(svg) + '\n')
 
-# Coordination barrier visual for F24 col 3 (matches photo aspect beside H100 & switch)
+# Coordination picture for the C3 slide: healthy nodes wait until a spare replaces a failed one
 def _coord_barrier():
     svg = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220" font-family="{FONT}">',
         '<rect width="360" height="220" fill="#f8fafc" stroke="#7c3aed" stroke-width="2.5" rx="10"/>',
-        '<rect x="12" y="12" width="336" height="44" rx="6" fill="#1e293b"/>',
-        '<text x="180" y="41" font-family="Courier, monospace" font-size="21" font-weight="700" fill="#e2e8f0" text-anchor="middle"># testing faulty nodes</text>',
-        # 4 worker lanes hitting a barrier, one red/replaced
-        '<rect x="14" y="68" width="184" height="28" rx="4" fill="#EAF1F8" stroke="#1F407A" stroke-width="1.8"/>',
-        '<text x="106" y="88" font-size="20" font-weight="700" fill="#14294E" text-anchor="middle">node 0: ready</text>',
-        '<rect x="14" y="102" width="184" height="28" rx="4" fill="#EAF1F8" stroke="#1F407A" stroke-width="1.8"/>',
-        '<text x="106" y="122" font-size="20" font-weight="700" fill="#14294E" text-anchor="middle">node 1: ready</text>',
-        '<rect x="14" y="136" width="184" height="28" rx="4" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>',
-        '<text x="106" y="156" font-size="20" font-weight="700" fill="#b91c1c" text-anchor="middle">node 2: fault</text>',
-        '<rect x="14" y="170" width="184" height="28" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.8"/>',
-        '<text x="106" y="190" font-size="20" font-weight="700" fill="#15803d" text-anchor="middle">spare: swap in</text>',
-        '<line x1="212" y1="64" x2="212" y2="202" stroke="#7c3aed" stroke-width="3.5" stroke-dasharray="6 4"/>',
-        '<rect x="224" y="96" width="124" height="68" rx="8" fill="#f3e8ff" stroke="#7c3aed" stroke-width="2.2"/>',
-        '<text x="286" y="125" font-size="22" font-weight="700" fill="#6d28d9" text-anchor="middle">barrier</text>',
-        '<text x="286" y="151" font-size="20" font-weight="700" fill="#6d28d9" text-anchor="middle">resume all</text>',
+    ]
+    rows = [('Node 1: ready', '#EAF1F8', '#1F407A', '#14294E'), ('Node 2: ready', '#EAF1F8', '#1F407A', '#14294E'),
+            ('Node 3: failed', '#fee2e2', '#dc2626', '#b91c1c'), ('Spare: joins', '#dcfce7', '#16a34a', '#15803d')]
+    for i, (label, fill, edge, ink) in enumerate(rows):
+        y = 16 + 48 * i
+        svg.append(f'<rect x="16" y="{y}" width="190" height="42" rx="5" fill="{fill}" stroke="{edge}" stroke-width="2"/>')
+        svg.append(f'<text x="111" y="{y + 29}" font-size="24" font-weight="700" fill="{ink}" text-anchor="middle">{label}</text>')
+    svg += [
+        '<line x1="222" y1="16" x2="222" y2="202" stroke="#7c3aed" stroke-width="3.5" stroke-dasharray="6 4"/>',
+        '<text x="289" y="102" font-size="26" font-weight="700" fill="#6d28d9" text-anchor="middle">All wait,</text>',
+        '<text x="289" y="134" font-size="26" font-weight="700" fill="#6d28d9" text-anchor="middle">then go</text>',
         '</svg>',
     ]
     (out / 'coord_barrier.svg').write_text('\n'.join(svg) + '\n')

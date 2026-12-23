@@ -4,29 +4,29 @@
 Every derived value is computed in calcs.py (imported here as cx) from the
 inputs listed below; nothing derived is typed by hand. Inputs come from the
 rendered chapter (Neural Computation) unless noted:
-  - One digit by three methods (Sec. 5.2, illustrative implementations):
+  - One digit by three methods (Sec. 5.1 and 5.8, illustrative implementations):
     about 100 comparisons (rules), about 8,000 operations (HOG + linear SVM),
     109,184 MACs (the 784-128-64-10 network); 1,100x the rule baseline.
   - Activation slopes: sigmoid's derivative peaks at 0.25; ReLU's is 1 on
-    its positive branch (Sec. 5.3.2). 0.25**20 = 9.1e-13 (footnote 1).
-  - Transistor tax (Sec. 5.3.2): ReLU about 50 transistor equivalents,
+    its positive branch (Sec. 5.2.2). 0.25**20 = 9.1e-13 (footnote 1).
+  - Transistor tax (Sec. 5.2.2): ReLU about 50 transistor equivalents,
     exponential datapath for sigmoid or tanh about 2,500; a stylized
     teaching ratio, labeled illustrative on the slide.
-  - Forward pass at batch 32 (Table 7, Napkin Math 5.1): layer MatMuls
+  - Forward pass at batch 32 (Table 4, Napkin Math 5.1): layer MatMuls
     6,422,528 + 524,288 + 40,960 FLOPs; bias and activation 8,192 + 4,096 +
     about 640 operations.
   - Training step FLOPs at batch 32: forward 6,987,776; weight gradients
     the same; input gradients for layers 2 and 3 only, 2 x 32 x (128 x 64 +
     64 x 10) = 565,248; total about 14.5 MFLOP, 2.08x the forward work
-    (Sec. 5.4.5 and Napkin Math 5.3).
-  - One epoch on two machines (Napkin Math 5.3): work 46 ms (CPU) against
+    (Sec. 5.3.5).
+  - One epoch on two machines (modeled estimate, no longer in the chapter): work 46 ms (CPU) against
     0.7 ms (accelerator); fixed per-operation overhead 225 ms against
     337.5 ms; totals about 271 ms and 338 ms.
-  - Training against inference memory at batch 32, FP32 (Table 9):
+  - Training against inference memory at batch 32, FP32 (Table 6):
     parameters 437.5 KB, saved activations 126 KB (training) or 117 KB
     (inference, rolling pair), gradients 437.5 KB, Adam state 875.1 KB;
     about 1.9 MB against about 554 KB, 3.4x.
-  - Number formats (footnote 20 and Sec. 5.4.5): smallest normal 1.18e-38
+  - Number formats (footnote 18 and Sec. 5.3.5): smallest normal 1.18e-38
     (FP32) and 6.10e-5 (FP16); FP16 maximum 65,504; BF16 keeps FP32's
     exponent range. FP32 maximum 3.4e38 and the signed 16-bit integer
     maximum 32,767 are the format definitions (IEEE 754; two's complement).
@@ -124,7 +124,7 @@ def epoch_plot(path, step):
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Time for one epoch of MNIST at batch 32 (ms); estimate, Napkin Math 5.3')
+    ax.set_xlabel('Time for one epoch of MNIST at batch 32 (ms); modeled estimate')
     ax.grid(axis='x', color=sp.C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, path)
@@ -218,7 +218,7 @@ def param_growth():
         xx = np.linspace(lo, hi, 50)
         ax.plot(xx, 10 ** (sl * xx + ic), '--', color=K['text'], lw=1.6, zorder=4)
     yr = lambda x, sl, ic: 10 ** (sl * x + ic)
-    ax.text(1972, yr(1972, 0.08366932442, -162.1122855) * 150, '43-month doubling', fontsize=11, fontweight='bold', ha='center', color=K['text'], zorder=6)
+    ax.text(1972, yr(1972, 0.08366932442, -162.1122855) * 2500, '43-month doubling', fontsize=11, fontweight='bold', ha='center', color=K['text'], zorder=6)
     ax.annotate('10-month doubling', (2014, yr(2014, 0.344835656, -687.8321121)), xytext=(1978, 300000000000.0), fontsize=11, fontweight='bold', ha='center', va='center', color=K['text'], zorder=6, arrowprops=dict(arrowstyle='-', color=K['text'], lw=1))
     offs = {'Perceptron Mark I': (4, -16, 'left'), 'LeNet-5': (-6, 6, 'right'), 'AlexNet': (-6, 6, 'right'), 'GPT-3 175B (davinci)': (-30, 2, 'right'), 'PaLM (540B)': (-8, 4, 'right')}
     for n, (dx, dy, ha) in offs.items():
@@ -228,7 +228,7 @@ def param_growth():
                 break
     mn = 109386
     ax.axhline(mn, color=K['compute'], lw=1.4, ls=':', zorder=1)
-    ax.text(2027, mn, ' running\n network', fontsize=10.5, color=K['compute'], fontweight='bold', va='center', ha='left')
+    ax.text(2027, mn, ' today\'s\n network', fontsize=10.5, color=K['compute'], fontweight='bold', va='center', ha='left')
     for i, (k, col) in enumerate(list(dom.items()) + [('Other', '#999999')]):
         ax.text(0.02, 0.95 - i * 0.1, k, transform=ax.transAxes, fontsize=11, fontweight='bold', color=col, va='top')
     ax.set_yscale('log')
@@ -340,13 +340,13 @@ def gd_steps():
                             arrowprops=dict(arrowstyle='-|>,head_width=0.22,head_length=0.35', color=col, lw=1.8), zorder=3)
             ax.scatter(xs[:-1], ys[:-1], s=32, color='white', edgecolors=col, lw=1.6, zorder=4)
             ax.scatter([xs[-1]], [ys[-1]], s=65, color=col, zorder=5)
-            ax.text(w_min, -0.35, 'min (w=2)', ha='center', va='top', fontsize=9.2, color=K['neutral'])
+            ax.text(w_min, -0.75, 'minimum', ha='center', va='top', fontsize=10.5, color=K['neutral'], zorder=2, bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
             ax.text(0.50, 0.96, f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.3f}' if ys[-1] < 0.01 else f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.2f}',
                     transform=ax.transAxes, ha='center', va='top', fontsize=10.5, fontweight='bold', color=col,
                     bbox=dict(facecolor='white', alpha=0.95, edgecolor=col, lw=0.9, pad=2.5))
             ax.set_title(title, fontsize=11.5, fontweight='bold', color=col)
             ax.set_xlim(-1.8, 5.8)
-            ax.set_ylim(-1.6, 14.4)
+            ax.set_ylim(-2.6, 14.4)
             ax.set_yticks([0, 2.5, 5.0, 7.5, 10.0])
             ax.set_xlabel('Weight w')
             ax.grid(axis='y', color=K['grid'], lw=0.5)
@@ -361,7 +361,7 @@ def step_memory_sawtooth():
     layer_params = [dims[k] * dims[k + 1] + dims[k + 1] for k in range(3)]
     param_kb = sum(layer_params) * 4 / 1000.0
     adam_kb = 2 * param_kb
-    events = ['load', 'F1', 'F2', 'F3', 'B3', 'B2', 'B1', 'upd']
+    events = ['load', 'F1', 'F2', 'F3', 'B3', 'B2', 'B1', 'end']
 
     def history(batch):
         live = [0]
@@ -424,17 +424,17 @@ def step_memory_sawtooth():
             ax.grid(axis='y', color=K['grid'], lw=0.5)
             ax.set_axisbelow(True)
         axes[0].set_ylabel('Live memory (shared scale)')
-        # Inline vector legend across top of panel 0 with generous spacing
-        for x0, nm, col in ((0.01, 'Weights', K['memory']), (0.29, 'Adam', K['network']), (0.52, 'Grads', K['danger']), (0.77, 'Acts', K['data'])):
-            axes[0].add_patch(plt.Rectangle((x0, 0.895), 0.032, 0.045, transform=axes[0].transAxes, facecolor=col, edgecolor='none', clip_on=False))
-            axes[0].text(x0 + 0.042, 0.918, nm, transform=axes[0].transAxes, fontsize=9.5, fontweight='bold', color=col, va='center')
+        # Legend in one row above both panels, every term spelled out
+        for x0, nm, col in ((0.0, 'Weights', K['memory']), (0.42, 'Adam state', K['network']), (0.95, 'Gradients', K['danger']), (1.43, 'Saved activations', K['data'])):
+            axes[0].add_patch(plt.Rectangle((x0, 1.225), 0.04, 0.06, transform=axes[0].transAxes, facecolor=col, edgecolor='none', clip_on=False))
+            axes[0].text(x0 + 0.055, 1.255, nm, transform=axes[0].transAxes, fontsize=11, fontweight='bold', color=col, va='center')
         fig.subplots_adjust(wspace=0.08)
         sp.save(fig, out / f'step_memory_sawtooth_step{step}.svg')
 
 def model_bytes():
     by = lambda q: q.to('byte').magnitude
     models = [('MNIST', by(Q_(437544, 'B'))), ('ResNet-50', by(Q_(102228128.0, 'B'))), ('GPT-2', by(Q_(6000000000.0, 'B')))]
-    tiers = [('MCU SRAM', by(Q_(520, 'KiB'))), ('H100 L2', by(Q_(50, 'MiB'))), ('H100 HBM', by(Q_(80, 'GiB')))]
+    tiers = [('microcontroller', by(Q_(520, 'KiB'))), ('H100 cache', by(Q_(50, 'MiB'))), ('H100 memory', by(Q_(80, 'GiB')))]
     y = np.arange(len(models))
     wts = np.array([b for _, b in models])
     fig, ax = plt.subplots(figsize=(3.8, 1.45))
@@ -447,8 +447,8 @@ def model_bytes():
     ax.invert_yaxis()
     for (nm, cap), ha in zip(tiers, ('right', 'left', 'left')):
         ax.axvline(cap, color=K['danger'], lw=1.5, ls='--')
-        ax.text(cap, 1.03, nm, transform=ax.get_xaxis_transform(), fontsize=13, color=K['danger'], ha=ha, va='bottom', fontweight='bold')
-    for j, (txt, fc, ec) in enumerate((('weights', K['memory_l'], K['memory']), ('training state (×4)', K['compute_l'], K['compute']))):
+        ax.text(cap, 1.03, nm, transform=ax.get_xaxis_transform(), fontsize=11.5, color=K['danger'], ha=ha, va='bottom', fontweight='bold')
+    for j, (txt, fc, ec) in enumerate((('weights', K['memory_l'], K['memory']), ('training state (4×)', K['compute_l'], K['compute']))):
         x0 = 0.0 + j * 0.38
         ax.add_patch(plt.Rectangle((x0, 1.27), 0.05, 0.1, transform=ax.transAxes, facecolor=fc, edgecolor=ec, clip_on=False))
         ax.text(x0 + 0.07, 1.32, txt, transform=ax.transAxes, fontsize=13, va='center', color=K['text'])

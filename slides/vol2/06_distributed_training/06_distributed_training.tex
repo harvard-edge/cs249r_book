@@ -6,8 +6,9 @@
 % waiting, or idle time, and a good plan sends that overhead to the least
 % constrained resource.
 % Running case: the volume's 175B reference model (2,800 GB of training state)
-% on 1,024 H100s in 128 nodes of 8: 15% efficiency under pure data
-% parallelism, 83% with TP 8, 87% with TP 8 x PP 4 (+ ZeRO-1 to fit).
+% on 1,024 H100s in 128 nodes of 8: 15% efficiency under a flat pure-data-
+% parallel ring; in the Section 6.6 step model, 76% with TP 8, 80% with
+% TP 8 x PP 4 (+ ZeRO-1 to fit), 81% with TP 8 x PP 8 (fits unsharded).
 % Hook: the one-hour ImageNet run (Goyal et al. 2017; War Story 6.1).
 %
 % Build: make deck V=2 D=06_distributed_training (figures: images/make_figs.py)
@@ -60,7 +61,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture applies the collective communication costs from Lecture 5 to build complete distributed training plans across data, sharded, pipeline, and tensor parallelism. Every parallelism strategy converts memory pressure into communication, barrier waiting, or idle bubbles. A good plan sends that overhead to the least constrained resource. Across the lecture, the 175B-parameter reference job on 1,024 H100 GPUs rises from 15\% scaling efficiency to 87\%.
+  This lecture applies the collective communication costs from Lecture 5 to build complete distributed training plans across data, sharded, pipeline, and tensor parallelism. Every parallelism strategy converts memory pressure into communication, barrier waiting, or idle bubbles. A good plan sends that overhead to the least constrained resource. Across the lecture, the 175B-parameter reference job on 1,024 H100 GPUs moves from a pure data-parallel plan that cannot fit to one that fits at a modeled 81\% scaling efficiency.
 
   \notecue{Teach}{Read the subtitle thesis aloud. Full notes run 70.5 minutes; cutting 8.5 minutes of Optional slides (SSP table, FSDP lifetime, DDP/FSDP code, Megatron scaling, extra axes, recomputation, and PPO/DPO) leaves a 62-minute Core lecture adaptable to a 50-minute session.}
 
@@ -246,7 +247,7 @@
   }
 \end{frame}
 
-\begin{frame}{Scaling efficiency is the Fleet Law's overhead over compute}
+\begin{frame}{Scaling efficiency falls as overhead grows against compute}
   \centering
   {\normalsize Fleet Law, per step on $N$ devices:}\\[0.2cm]
   {\Large $\Tstep(N) = \dfrac{\Tcomp}{N} + \Tcomm(N) + \Tsync(N) - \Tover$}\\[0.3cm]
@@ -293,7 +294,7 @@
   {\normalsize GPT-2, 1.8 s of compute per step on each GPU. \textbf{Estimate each efficiency.}}\\[0.1cm]
   {\small One node, 8 GPUs: 5.25 GB at 450 GB/s.\quad Four nodes, 32 GPUs: 4.5 GB at 1.25 GB/s (10 GbE).}\\[0.2cm]
   \uncover<2->{\safeimg[width=0.92\textwidth,height=3.2cm,keepaspectratio]{gpt2_step2.pdf}}\\[0.05cm]
-  {\small\uncover<3->{One node with 4-step accumulation reaches batch 512: 3.1 h $\times$ 1 node $=$ \textbf{\$100}, vs.\ 2.35 h $\times$ 4 nodes $=$ \textbf{\$301}.}}
+  {\small\uncover<3->{Same global batch of 512: one node costs \textbf{\$100}, four nodes cost \textbf{\$301}.}}
   \mlsyscredit{Distributed Training, Napkin Math 6.1, 6.2, 6.3 (scenario inputs; \$32 per node-hour).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -316,10 +317,10 @@
     \end{column}
     \begin{column}{0.25\textwidth}
       \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{cscs-alps-hall.jpg}\\[0.05cm]
-      {\scriptsize\textcolor{midgray}{10,000+ GPU scale (CSCS Alps hall shown)}}
+      {\scriptsize\textcolor{midgray}{The Alps supercomputer}}
     \end{column}
   \end{columns}
-  \mlsyscredit{MLCommons, MLPerf Training v3.1--v5.0 via MLSysIM; Distributed Training, \S6.4.2, fig.\ 9. Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
+  \mlsyscredit{MLCommons, MLPerf Training v3.1--v5.0 via MLSysIM; Distributed Training, \S6.4.2, fig.\ 10. Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     Measured fleets confirm the scaling shortfall those models predict. MLPerf Training (v3.1 through v5.0, MLCommons via MLSysIM), the training counterpart to Lecture 4's MLPerf Storage benchmark, times multi-scale submissions from the same system to a fixed quality target beside ideal scaling lines. On NVIDIA's Eos H100 cluster, GPT-3 training dropped from about 58 minutes on 512 H100s to 3.9 minutes on 10,752 H100s, a $21\times$ GPU increase yielding $14.9\times$ speedup (71\% relative scaling efficiency). Across all five series, the largest runs keep 71\% to 84\%, never 100\%. Even with every systems technique in this lecture, communication, barriers, and large-batch sample growth keep real fleets below linear scaling.
@@ -342,7 +343,7 @@
 \mlsysdivider{Who waits at the barrier, and how large can the batch grow?}{Distributed Training, \S6.3.1 (synchronization models), \S6.4.3 to \S6.4.6}
 \section{Batches}
 
-\begin{frame}{One slow GPU in a hundred delays almost every step at 1,000}
+\begin{frame}{At 1,000 GPUs, almost every step waits for a slow one}
   \begin{columns}[c]
     \begin{column}{0.55\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{straggler.pdf}
@@ -394,7 +395,7 @@
       {\Large $N \approx \Bcrit / b$}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Distributed Training, \S6.4.6, Definition 6.6, figure 10; gradient-noise model of McCandlish et al. 2018.}
+  \mlsyscredit{Distributed Training, \S6.4.6, Definition 6.6, figure 11; gradient-noise model of McCandlish et al. 2018.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Even when synchronous barriers under BSP are fast, adding replicas grows the global batch until extra samples stop cutting optimizer steps. To locate that statistical ceiling, McCandlish et al. (2018) modeled the critical batch $\Bcrit \approx \operatorname{tr}(\Sigma) / \lVert \nabla\mathcal{L} \rVert^2$, comparing per-sample gradient variance (noise) against squared true gradient magnitude (signal). Below $\Bcrit$ ($B < \Bcrit$), doubling batch size nearly halves optimizer steps with few extra samples. At $B = \Bcrit$, both steps and total samples sit at twice their minimum; past $\Bcrit$, step count flattens while total samples climb quickly. This ceiling bounds useful data-parallel width at $N \approx \Bcrit / b$ for local batch $b$. Pushing $N$ further forces smaller $b$, exposing more communication, or requires large-batch optimizers that adapt step sizes per layer.
@@ -546,8 +547,8 @@
 \begin{frame}{Full sharding gathers every layer's weights twice per step}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.9cm,keepaspectratio]{fsdp_life_step}{4}\\[0.06cm]
-  {\small\uncover<4->{Capacity costs bandwidth ($\approx 3\Psi$ vs.\ $2\Psi$ in DDP); prefetch the next layer while this one computes.}}
-  \mlsyscredit{Distributed Training, \S6.3.3 (Definition 6.3, figure 7; interactive Explore figure: FSDP Parameter Lifetime). $\Psi$: parameter bytes.}
+  {\small\uncover<4->{Three model-sized transfers per step, against two without sharding.}}
+  \mlsyscredit{Distributed Training, \S6.3.3 (Definition 6.3, figure 8; interactive Explore figure: FSDP Parameter Lifetime).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Why does ZeRO-3 pay $1.5\times$ DDP communication? At rest, each GPU stores only $1/N$ of a layer's parameters and optimizer state. Before the forward pass, an AllGather assembles full layer weights, which are discarded right after forward compute while activations stay in memory. Before the backward pass, a second AllGather rebuilds those weights to compute gradients, activations are freed, and a ReduceScatter returns $1/N$ of the gradients to each rank. Across $L$ layers, that costs $3L$ collectives and $\approx 3\Psi$ bytes per GPU ($1.5\times$ DDP), hidden only by prefetching the next layer during compute.
@@ -567,7 +568,7 @@
       \begin{mlsyscard}{mlsysaccent}
         \small
         \textbf{175B} (2,800 GB state) on \textbf{64} H100s (80 GB).\\[0.08cm]
-        Full activation ckpt, 2,048-tok seq.\\[0.1cm]
+        One 2,048-token sequence, activations recomputed.\\[0.1cm]
         \textbf{Fits? Fast?}
       \end{mlsyscard}
     \end{column}
@@ -578,13 +579,13 @@
     \end{column}
   \end{columns}
   \vspace{0.08cm}\centering
-  {\small\uncover<2->{\textbf{Fits:} $43.75 + 4.8 = 48.6$ GB $< 80$. \textbf{Slow:} $\approx 1.1$ TB regather/step ($\sim 10\times$ compute), and no layer is split.}}
-  \mlsyscredit{Distributed Training, Napkin Math 6.7 and \S6.5 (regather traffic on the 1,024-GPU reference cluster).}
+  {\small\uncover<2->{\textbf{Fits:} $43.75 + 4.8 = 48.6$ GB $< 80$. \textbf{Slow:} the network takes about 3$\times$ the compute.}}
+  \mlsyscredit{Distributed Training, Napkin Math 6.7 and \S6.5 (flat transfer on one 50 GB/s port; compute from the \S6.6 reference step).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Sharding fit the smaller model, so the real test is whether pure ZeRO-3 can train the 175B model (2,800 GB state) on 64 H100s (80 GB each) with a 2,048-token sequence and full activation checkpointing, discarding intermediate forward activations and recomputing them in backward (Napkin Math 6.7). Before reading on, decide whether it fits and runs fast.
 
-    \notecue{Check}{The verdict is ``fits, but slow.'' Persistent state shrinks to $2{,}800 / 64 = 43.75$ GB, plus 4.8 GB of activations gives 48.6 GB $< 80$ GB. However, gathering all layer weights twice plus ReduceScatter moves three times the weight payload, about $1.1$ TB per GPU per step, taking roughly 10$\times$ the 2.1 s FP8 local compute of the 1,024-GPU reference step on one NDR port (as the bottom bar contrasts), without splitting any layer's activations or compute. A tempting answer is ``does not fit,'' because 2,800 GB looks large, yet bandwidth rather than HBM capacity is the limit.}
+    \notecue{Check}{The verdict is ``fits, but slow.'' Persistent state shrinks to $2{,}800 / 64 = 43.75$ GB, plus 4.8 GB of activations gives 48.6 GB $< 80$ GB. However, gathering all layer weights twice plus ReduceScatter moves about three times the weight payload, 1.03 TB per GPU per step. On one NDR port that takes 20.7 s, about 3$\times$ the 7.25 s of compute per GPU in the Placement section's reference step (as the bottom bar contrasts), without splitting any layer's activations or compute. A tempting answer is ``does not fit,'' because 2,800 GB looks large, yet bandwidth rather than HBM capacity is the limit.}
 
     \notecue{Teach}{Take two separate votes before revealing the verdict, first fits versus does not fit, then fast versus slow.}
 
@@ -639,7 +640,7 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}{Microbatches keep pipeline stages busy except at fill and drain}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.5cm,keepaspectratio]{pipe_step}{3}
-  \mlsyscredit{Distributed Training, \S6.5.1--\S6.5.2, figures 12--13 (interactive Explore figure: Pipeline Parallelism). F: forward; B: backward; red: idle.}
+  \mlsyscredit{Distributed Training, \S6.5.1--\S6.5.2, figures 13--14 (interactive Explore figure: Pipeline Parallelism). F: forward; B: backward; red: idle.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Recall from Lectures 2 and 5 that pipeline parallelism assigns consecutive layer blocks to stages and sends only boundary activations point-to-point across nodes. Sending one whole batch across four stages leaves 6 of 8 time slots idle while stages wait. In 2019, Google's GPipe schedule introduced synchronous microbatch pipelining, splitting one global update into $m = 4$ smaller slices called microbatches so stages run concurrently. By slot 4 every stage is busy, cutting idle time on GPU 0 to 6 of 14 slots (43\%). However, because GPipe finishes all $m$ forward passes before starting any backward pass, stage 0 must keep activations for all $m$ microbatches live at once.
@@ -650,7 +651,7 @@ model = FSDP(model, sharding_strategy=
   }
 \end{frame}
 
-\begin{frame}{1F1B caps live activations at $p$ stages instead of $m$ microbatches}
+\begin{frame}{Alternating forward and backward passes saves memory}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.2cm,keepaspectratio]{pipe_1f1b_step}{3}
   \mlsyscredit{Distributed Training, \S6.5.2 (interactive Explore figure: 1F1B Pipeline Schedule); Narayanan et al. 2019.}
@@ -716,7 +717,7 @@ model = FSDP(model, sharding_strategy=
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.9cm,keepaspectratio]{tp_step}{3}\\[0.15cm]
   {\normalsize\uncover<3->{Two AllReduces per transformer block, inside every layer of every microbatch.}}
-  \mlsyscredit{Distributed Training, \S6.5.3 and figure 15; Shoeybi et al. 2019 (Megatron-LM).}
+  \mlsyscredit{Distributed Training, \S6.5.3 and figure 16; Shoeybi et al. 2019 (Megatron-LM).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     Pipeline stages keep every layer whole on one GPU, so when a single layer is too large or slow, tensor parallelism (previewed in Lecture 2) cuts inside its matrix multiplications. NVIDIA's Megatron-LM (the 512-GPU run from Lecture 0; Shoeybi et al., 2019) minimizes collectives by pairing column and row splits. Splitting the first linear layer by columns lets each GPU multiply the full input $X$ by its weight columns to produce a local intermediate slice $Y$ with zero communication. Splitting the second matrix by rows lets each GPU multiply $Y$ by matching weight rows into a partial output, and one AllReduce sums those partial outputs. Pairing attention (query, key, and value, or QKV, plus output projection) with the multilayer perceptron (MLP) needs two AllReduces per transformer block in forward and two in backward.
@@ -768,16 +769,15 @@ model = FSDP(model, sharding_strategy=
 
 \begin{frame}{Long contexts, experts, and embeddings add more split axes}
   \centering
-  \mlsyssteps[width=0.98\textwidth,height=4.8cm,keepaspectratio]{axes_extra_step}{3}\\[0.08cm]
-  {\small FP8 shrinks a collective only when the bytes on the wire are FP8.}
-  \mlsyscredit{Distributed Training, \S6.4.8, \S6.5.4--\S6.5.6 (interactive Explore figures: Ulysses Sequence Transpose; MoE All-to-All Routing).}
+  \mlsyssteps[width=0.98\textwidth,height=4.8cm,keepaspectratio]{axes_extra_step}{3}
+  \mlsyscredit{Distributed Training, \S6.5.4--\S6.5.6 (interactive Explore figures: Ulysses Sequence Transpose; MoE All-to-All Routing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Dense 3D parallelism (data, pipeline, and tensor) leaves three extra walls, answered by Lecture 5's AllToAll collective or ring exchanges. For long contexts, DeepSpeed Ulysses uses AllToAll to transpose activations of sequence length $S$, context-parallel degree $c$, and $h$ attention heads from token-sharded $[S/c, h]$ into head-sharded $[S, h/c]$ slices for local full-sequence attention, whereas Ring Attention keeps query chunks local and passes key-value (KV) tiles point-to-point around a ring, overlapping above 1,100 tokens/chunk on NVLink or 9,900 on NDR. In Mixture-of-Experts (MoE) models (Lectures 2 and 5), AllToAll routes tokens to expert GPUs and back, where hot experts (E2) overflow their fixed token buffer. In Deep Learning Recommendation Models (DLRM, Lecture 1's Archetype B), 10 TB+ embedding tables shard rows by hashing item IDs, where popular IDs skew receive ports. Across all axes, FP8 math cuts network time only when collectives send FP8 bytes.
 
     \notecue{Teach}{For a 50-minute class, skip this slide and mention that context, expert, and embedding splits add extra communication axes, then move to combining DP, PP, and TP.}
 
-    \notecue{Next}{Section 6 combines these axes on the 1,024-GPU cluster and lifts the 175B run from 15\% to 87\%.}
+    \notecue{Next}{Section 6 combines these axes on the 1,024-GPU cluster until the 175B run fits at 81\% efficiency.}
   }
 \end{frame}
 
@@ -793,11 +793,11 @@ model = FSDP(model, sharding_strategy=
 \mlsysdivider{How do the cuts combine, and where does each one run?}{Distributed Training, \S6.6 to \S6.8}
 \section{Placement}
 
-\begin{frame}{A parallelism plan is a joint placement of DP, PP, and TP}
+\begin{frame}{A parallelism plan gives each split a link that can carry it}
   \centering
   \safeimg[width=0.96\textwidth,height=4.0cm,keepaspectratio]{grid3d.pdf}\\[0.04cm]
   {\footnotesize\texttt{-{}-tensor-model-parallel-size 8 -{}-pipeline-model-parallel-size 4}}\\[0.06cm]
-  {\small Tests: divides the model; fits memory; batch below $\Bcrit$; every axis on a tier that fits.}
+  {\small A joint placement must divide the model, fit memory, and keep the batch below $\Bcrit$.}
   \mlsyscredit{Distributed Training, \S6.2, \S6.6 (configuration C), Definition 6.12. Flags: Megatron-LM arguments.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -805,18 +805,18 @@ model = FSDP(model, sharding_strategy=
 
     \notecue{Watch for}{DP, PP, and TP are coupled factors multiplying to $N$, not independent sliders. Raising one forces another down and moves overhead elsewhere.}
 
-    \notecue{Next}{The next slide shows the 175B scoreboard rising from 15\% to 87\% scaling efficiency.}
+    \notecue{Next}{The next slide scores four plans for the 175B job on efficiency and memory.}
   }
 \end{frame}
 
-\begin{frame}{Matching axes to tiers lifts the 175B job from 15\% to 87\%}
+\begin{frame}{Tensor and pipeline splits make the 175B job fit at 81\%}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.5cm,keepaspectratio]{hybrid_step}{3}\\[0.08cm]
-  {\small\uncover<3->{C pays an 8.6\% bubble (3/35); ZeRO-1 over 32 replicas cuts state to $10.9 + 10.9 + 2.1 = 23.9$ GB.}}
-  \mlsyscredit{Distributed Training, \S6.6 (1,024 H100s in 128 nodes of 8; 16 B per parameter; same overlap model as Napkin Math 6.5).}
+  \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{hybrid_step}{4}\\[0.1cm]
+  {\small\uncover<4->{D has a larger bubble than C but a smaller gradient transfer, so it finishes first.}}
+  \mlsyscredit{Distributed Training, \S6.6 (modeled step on 1,024 H100s in 128 nodes of 8: 1,536 sequences, 7.25 s of compute per GPU; 16 B per parameter).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Applying those tier rules step by step lifts the 175B job from 15\% to 87\% on 1,024 H100s (128 nodes of 8, under Napkin Math 6.5's partial-overlap schedule, which hides at most three-quarters of each DP AllReduce). Configuration A uses pure DP 1,024, a counterfactual at 2,800 GB/GPU and 15\% efficiency from 14 s AllReduces. Configuration B puts TP 8 inside nodes with DP 128, cutting cross-node DP gradients $8\times$ (350 to 43.75 GB) and transfer time from 14 s to 1.75 s while keeping TP on NVLink. Leaving the final quarter of that DP transfer exposed lands near 83\% (54.5\% without overlap), though 350 GB/GPU still exceeds 80 GB. Configuration C adds PP 4 (TP 8 $\times$ PP 4 $\times$ DP 32), shrinking DP shards to 10.9 GB (0.44 s). That smaller exposed tail plus an 8.6\% bubble ($3/35$ at $m=32$) reaches about 87\%, and ZeRO-1 across 32 replicas cuts state from 87.5 GB to 23.9 GB (10.9 GB weights, 10.9 GB gradients, and 2.1 GB sharded optimizer state).
+    Applying those tier rules plan by plan shows what makes the 175B job fit and what each axis adds to the step. The chapter prices every plan on one reference step of 1,536 sequences, in which each of the 1,024 H100s computes for 7.25 s at 45\% of peak (\S6.6). Configuration A, pure DP 1,024, needs 2,800 GB per GPU, so no efficiency is quoted. The earlier 15\% priced the same placement as a flat ring behind a shorter 2.1 s FP8 compute window, so it is not comparable with these percentages. Configuration B puts TP 8 inside each node, which adds about 0.93 s of NVLink exchanges for a 9.52 s step (76\%), yet still needs 350 GB per GPU. Configuration C adds PP 4 for a 9.02 s step (80\%) with a 5.9\% bubble ($3/51$ at $m=48$). Its 87.5 GB still overflows, and ZeRO-1 across 32 replicas cuts that to about 24 GB. Configuration D deepens the pipeline to PP 8 and fits unsharded at 43.8 GB. Its bubble grows to 6.8\% ($7/103$ at $m=96$), but its gradient exchange halves from 0.42 s to 0.21 s, so the step falls to 8.93 s (81\%).
 
     \notecue{Next}{The next slide checks these placement rules against Meta's published Llama 3 405B configurations.}
   }
@@ -860,22 +860,22 @@ model = FSDP(model, sharding_strategy=
     \begin{column}{0.32\textwidth}
       \begin{mlsyscard}{BlueLine}
         \textbf{Run A}\\[0.05cm]
-        TP 8 spans two nodes. Step time tripled; NDR links saturated.\\[0.15cm]
-        \uncover<2->{\textbf{TP off its tier.} 3.5 ms exchange against 1.9 ms compute. Keep TP in one node.}
+        An 8-way tensor split spans two nodes. InfiniBand is saturated.\\[0.15cm]
+        \uncover<2->{\textbf{Slow link.} 3.5 ms exchange, 1.9 ms compute. Use one node.}
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.32\textwidth}
       \begin{mlsyscard}{OrangeLine}
         \textbf{Run B}\\[0.05cm]
-        PP 8, $m = 8$. MFU 35\%; links mostly idle.\\[0.15cm]
-        \uncover<2->{\textbf{Bubble.} 7/15 $\approx$ 47\% idle. Raise $m$ (1F1B), within $\Bcrit$.}
+        8 pipeline stages, 8 microbatches. Links mostly idle.\\[0.15cm]
+        \uncover<2->{\textbf{Bubble.} 7/15 $\approx$ 47\% idle. Use more microbatches.}
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.32\textwidth}
       \begin{mlsyscard}{RedLine}
         \textbf{Run C}\\[0.05cm]
-        Pure DP across 128 nodes; AllReduce is most of each step.\\[0.15cm]
-        \uncover<2->{\textbf{Scaling wall.} Add TP and PP to shrink the DP shard.}
+        Pure data parallelism on 128 nodes. AllReduce fills most of each step.\\[0.15cm]
+        \uncover<2->{\textbf{Scaling wall.} Split the model to shrink each gradient.}
       \end{mlsyscard}
     \end{column}
   \end{columns}
@@ -884,7 +884,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{2 min}{Core}%
     Violating these placement rules leaves distinct profiler symptoms. Before reading on, diagnose the limiting axis and fix for Runs A, B, and C.
 
-    \notecue{Check}{Run A spans TP 8 across two nodes, forcing exchanges onto 50 GB/s NDR (3.5 ms communication against 1.9 ms compute) and tripling step time; keep TP inside one node. Run B sets PP 8 with $m=8$, leaving $(8-1)/(8+8-1) = 47\%$ idle while links stay idle; raise $m$ under 1F1B within $\Bcrit$. Run C hits the pure-DP scaling wall across 128 nodes; add TP and PP to shrink DP shards. A tempting mistake is confusing Runs A and B, yet link use separates them, with saturated NDR pointing to off-tier TP and idle links with low MFU pointing to a bubble.}
+    \notecue{Check}{Run A spans TP 8 across two nodes, forcing exchanges onto 50 GB/s NDR (3.5 ms communication against 1.9 ms compute); keep TP inside one node. Run B sets PP 8 with $m=8$, leaving $(8-1)/(8+8-1) = 47\%$ idle while links stay idle; raise $m$ under 1F1B within $\Bcrit$. Run C hits the pure-DP scaling wall across 128 nodes; add TP and PP to shrink DP shards. A tempting mistake is confusing Runs A and B, yet link use separates them, with saturated NDR pointing to off-tier TP and idle links with low MFU pointing to a bubble.}
 
     \notecue{Watch for}{Always check a stage timeline before diagnosing a bubble, since uneven work across stages (stage imbalance) and data stalls also show low MFU with idle links (\S6.8).}
 
@@ -921,7 +921,7 @@ model = FSDP(model, sharding_strategy=
   }
 \end{frame}
 
-\begin{frame}{PPO alignment holds four models in 1,494 GB; DPO needs 1,260}
+\begin{frame}{Alignment with PPO holds four models in memory; DPO holds two}
   \centering
   \footnotesize
   \begin{tabular}{@{}lll@{}}
@@ -935,11 +935,11 @@ model = FSDP(model, sharding_strategy=
     \bottomrule
   \end{tabular}\\[0.08cm]
   \mlsyssteps[width=0.88\textwidth,height=2.2cm,keepaspectratio]{rlhf_state_step}{2}\\[0.05cm]
-  {\small\uncover<2->{PPO alternates rollout (KV cache) and updates; DPO drops reward, value, and rollout.}}
-  \mlsyscredit{Distributed Training, \S6.7, table 7, Napkin Math 6.9 (TP 8, PP 4, DP 8 on 256 H100s: 35 GB of policy state per GPU).}
+  {\small\uncover<2->{DPO also skips online generation. GRPO holds the same two models but still generates.}}
+  \mlsyscredit{Distributed Training, \S6.7, tables 7 and 8, Napkin Math 6.9 (TP 8, PP 4, DP 8 on 256 H100s: 35 GB of policy state per GPU).}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Pretraining places one model on the fleet, whereas post-training alignment, tuning a pretrained model to match human preferences, multiplies memory demand under reinforcement learning from human feedback (RLHF) because Proximal Policy Optimization (PPO) keeps four models resident (Napkin Math 6.9). A trainable 70B policy takes 1,120 GB at 16 B/param (35 GB/GPU under TP 8 $\times$ PP 4), beside a frozen 70B reference (140 GB in FP16), a 13B reward model (26 GB), and a trainable 13B value model (208 GB). Together they take 1,494 GB before rollouts (generating candidate responses), whose key-value (KV) cache (stored past attention keys and values; developed in Lecture 10) adds 85.9 GB for 256 rollouts of 1,024 tokens. Direct Preference Optimization (DPO) drops the reward model, value model, and online rollouts to reach 1,260 GB (15.7\% less), giving up live feedback on the model's own new generations.
+    Pretraining places one model on the fleet, whereas post-training alignment, tuning a pretrained model to match human preferences, multiplies memory demand under reinforcement learning from human feedback (RLHF) because Proximal Policy Optimization (PPO) keeps four models resident (Napkin Math 6.9). A trainable 70B policy takes 1,120 GB at 16 B/param (35 GB/GPU under TP 8 $\times$ PP 4), beside a frozen 70B reference (140 GB in FP16), a 13B reward model (26 GB), and a trainable 13B value model (208 GB). Together they take 1,494 GB before rollouts (generating candidate responses), whose key-value (KV) cache (stored past attention keys and values; developed in Lecture 10) adds 85.9 GB for 256 rollouts of 1,024 tokens. Direct Preference Optimization (DPO) drops the reward model, value model, and online rollouts to reach 1,260 GB (15.7\% less), giving up live feedback on the model's own new generations. Group Relative Policy Optimization (GRPO) with a verifier program keeps online generation while holding the same two models as DPO.
 
     \notecue{Teach}{For a 50-minute class, skip this slide and note that multi-model alignment multiplies static state, then open the Wrap-Up.}
 
@@ -970,7 +970,7 @@ model = FSDP(model, sharding_strategy=
     Enough engineering makes speedup linear. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Overhead $\times N$ grows.} \\
     Gradient accumulation is free. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A 14 GB buffer for 7B; fewer, larger updates.} \\
     A learning rate tuned on 8 GPUs works on 256. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} The batch grew; revalidate with warmup.} \\
-    50\% node MFU at 83\% scaling gives about 41\% fleet MFU. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Do not apply the 83\% twice.} \\
+    45\% node MFU at 81\% scaling gives about 37\% fleet MFU. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Do not apply the 81\% twice.} \\
     \bottomrule
   \end{tabular}
   \mlsyscredit{Distributed Training, \S6.10 (fallacies and pitfalls).}
@@ -978,7 +978,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{2.5 min}{Core}%
     Treating one Fleet Law term as the whole budget breeds recurring mistakes (\S6.10, three fallacies and one true rule). Before reading on, judge each claim true or false.
 
-    \notecue{Check}{Claim 1 is false because $\etascale = 1/(1 + N \cdot \text{overhead}/\Tcomp)$ falls as $N$ grows, and top MLPerf runs keep 71\% to 84\%. Claim 2 is false because gradient accumulation holds a 14 GB FP16 buffer for a 7B model and enlarges the effective batch. Claim 3 is false because adding GPUs grows the global batch, requiring learning-rate scaling with warmup, as Goyal et al.'s no-warmup drop showed. Claim 4 is true, since 50\% node MFU $\times$ 83\% scaling gives about 41\% fleet MFU. A tempting mistake is marking claim 4 false, or multiplying an already fleet-wide MFU (41\%) by 83\% a second time (yielding about 34\%) and overbuying GPUs.}
+    \notecue{Check}{Claim 1 is false because $\etascale = 1/(1 + N \cdot \text{overhead}/\Tcomp)$ falls as $N$ grows, and top MLPerf runs keep 71\% to 84\%. Claim 2 is false because gradient accumulation holds a 14 GB FP16 buffer for a 7B model and enlarges the effective batch. Claim 3 is false because adding GPUs grows the global batch, requiring learning-rate scaling with warmup, as Goyal et al.'s no-warmup drop showed. Claim 4 is true, since 45\% node MFU $\times$ 81\% scaling gives about 37\% fleet MFU. A tempting mistake is marking claim 4 false, or multiplying an already fleet-wide MFU (37\%) by 81\% a second time (yielding about 30\%) and overbuying GPUs.}
 
     \notecue{Teach}{Have students mark true or false on all four claims before revealing the verdicts. If many mark claim 4 false, contrast the denominators of single-node and fleet-wide MFU.}
 
@@ -995,8 +995,8 @@ model = FSDP(model, sharding_strategy=
     \textbf{Wall} & \textbf{Fix} & \textbf{Where the cost went} \\
     \midrule
     Batch 8,192 (ResNet-50) & LR $\times$32 with 5-epoch warmup & error rises past 8k \\
-    2,800 GB of state (175B) & ZeRO, then TP and PP & 1.5$\times$ bytes; a fast link; a bubble \\
-    15\% efficiency, pure DP & TP 8 in node, PP 4, DP 32 & 8.6\% bubble; 87\% \\
+    2,800 GB of state (175B) & ZeRO-3 shards all of it & 1.5$\times$ the bytes sent \\
+    350 GB AllReduce (175B) & TP 8 in a node, PP 8, DP 16 & NVLink traffic; a 6.8\% bubble \\
     \bottomrule
   \end{tabular}\\[0.3cm]
   \begin{columns}[c]
@@ -1010,7 +1010,7 @@ model = FSDP(model, sharding_strategy=
   \mlsyscredit{Goyal et al. 2017; Distributed Training, \S6.4.5, \S6.5, \S6.6, \S6.11. Photo: Pokiiri (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Returning to Section 1's opening hook and driving question shows why adding accelerators can slow training and how one 175B job splits across a multi-rack cluster. Scaling ResNet-50 to batch 8,192 hit the statistical wall, requiring a $32\times$ learning rate with 5-epoch warmup and still losing accuracy past 8k. Fitting 2,800 GB of 175B state hit the memory wall, which ZeRO, TP, and PP answered by converting capacity pressure into $1.5\times$ bytes, NVLink bandwidth, and pipeline bubbles. Lifting 15\% pure-DP efficiency past the scaling wall with TP 8 inside nodes, PP 4 across nodes, and DP 32 reached 87\% by accepting an 8.6\% bubble, confirming that a good plan routes overhead onto the least constrained tier.
+    Returning to Section 1's opening hook and driving question shows why adding accelerators can slow training and how one 175B job splits across a multi-rack cluster. Scaling ResNet-50 to batch 8,192 hit the statistical wall, requiring a $32\times$ learning rate with 5-epoch warmup and still losing accuracy past 8k. Fitting 2,800 GB of 175B state hit the memory wall, which ZeRO-3 answers by sending $1.5\times$ the bytes. The 350 GB AllReduce hit the scaling wall, and TP 8 inside nodes, PP 8 across nodes, and DP 16 answer it (and fit the state unsharded) at a modeled 81\% by accepting NVLink exchanges and a 6.8\% bubble, confirming that a good plan routes overhead onto the least constrained tier.
 
     \notecue{Next}{The next slide collects Lecture 6's five takeaways.}
   }

@@ -33,7 +33,7 @@ m = lambda q, u: q.to(u).magnitude
 def tag(ax, text, x=0.0, y=-0.3):
     """A small gray provenance tag under the axes (modeled, derived ...)."""
     ax.text(x, y, text, transform=ax.transAxes, fontsize=10.5, color=C['neutral'], ha='left', va='top')
-sp.hbars_steps(out / 'hook_cost', [(f'Batch {1}  (3.5 ms)', 3.92, 'danger', '\\$3.92'), (f'Batch {8}  (3.8 ms)', 0.52, 'compute', '\\$0.52')], '', log=False, xlabel='Cost per million requests (dollars; modeled, \\$4 per GPU-hour)', size=sp.SHORT)
+sp.hbars_steps(out / 'hook_cost', [(f'Batch {1}  (3.53 ms)', 3.92, 'danger', '\\$3.92'), (f'Batch {8}  (3.76 ms)', 0.52, 'compute', '\\$0.52')], '', log=False, xlabel='Cost per million requests (dollars; modeled, \\$4 per GPU-hour)', size=sp.SHORT)
 sp.hbars(out / 'recall_l12.svg', [('One at a time', 3550.0 / 1000, 'neutral', 'about 3,550/s'), ('All at once', 44411.0 / 1000, 'compute', '44,411/s')], '', log=False, xlabel='ResNet-50, thousand images per second, one RTX 4090', size=(5.0, 1.5))
 ST = {'JPEG decode': 3.0, 'resize': 1.0, 'normalize': 0.5, 'copy to GPU': 0.5, 'forward pass': 3.528119406, 'top-5': 0.1}
 PRE, COPY, FWD, POST = (4.5, ST['copy to GPU'], ST['forward pass'], ST['top-5'])
@@ -199,7 +199,7 @@ for k in (1, 2, 3, 4, 5):
     ax.set_ylim(0, 100)
     ax.set_xlabel('Utilization (percent of time the GPU is busy)')
     ax.set_ylabel('Time in system (ms)')
-    tag(ax, 'M/M/1 model, 3.5 ms service time (Model Serving, table 7)', y=-0.27)
+    tag(ax, 'M/M/1 model, 3.53 ms service time (Model Serving, table 6)', y=-0.27)
     sp.save(fig, out / f'knee_step{k}.svg')
 lam = np.linspace(0, 270, 400)
 for k in (1, 2):
@@ -248,7 +248,7 @@ for k in (1, 2):
     if k == 2:
         ax.plot(bb, [3.528119406, 1.780490441, 1.197947453, 0.9066759586, 0.7319130621, 0.6154044645, 0.5321840376, 0.4697687174, 0.4212234684, 0.3823872692, 0.3506121971, 0.3241329704, 0.3017274708, 0.2825227569, 0.2658786715, 0.2513150968, 0.2384648839, 0.2270424723, 0.2168224199, 0.2076243727, 0.1917368367, 0.1848292123, 0.1784972233, 0.1672944735, 0.1576921166, 0.1533876117, 0.145611732, 0.1387783832, 0.1327259885, 0.1273279068, 0.1202429245, 0.1160819031, 0.1105338747, 0.1056793498, 0.1013959454, 0.09758847493, 0.09312454399, 0.09016078656, 0.08663467515, 0.08351738826, 0.0800946915, 0.07767247534, 0.07497301756, 0.07213403724, 0.07004507123, 0.06781405553, 0.06583560765, 0.06379296234, 0.06198862565, 0.06016817881], color=C['neutral'], lw=3)
     pts = (1,) if k == 1 else (1, 8, 32)
-    offs = {1: (10, -4), 8: (10, 2), 32: (10, 2)}
+    offs = {1: (14, 2), 8: (10, 2), 32: (10, 2)}
     for b in pts:
         v = _NUMS[f'per_image_{b}']
         ax.plot([b], [v], 'o', ms=9, color=C['danger'] if b == 1 else C['text'], mec='white', mew=1.5, zorder=5)
@@ -264,7 +264,7 @@ for k in (1, 2):
     ax.minorticks_off()
     ax.set_xlabel('Batch size')
     ax.set_ylabel('ms per image')
-    tag(ax, 'Modeled: 3.50 ms fixed per pass + 0.033 ms per image (Model Serving, table 8)', y=-0.36)
+    tag(ax, 'Modeled: 3.50 ms fixed per pass + 0.033 ms per image (Model Serving, table 7)', y=-0.36)
     sp.save(fig, out / f'fixed_cost_step{k}.svg')
 bs = np.unique(np.round(np.logspace(0, np.log10(128), 60)).astype(int))
 for k in (1, 2):
@@ -313,6 +313,7 @@ for k in (1, 2, 3):
     for t in rng_arrivals:
         ax.plot([t, t], [-0.35, 0.35], color=C['text'], lw=2)
     ax.annotate('', (W, -0.95), xytext=(rng_arrivals[0], -0.95), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.5))
+    ax.text(W + 0.4, -0.95, 'first arrival\'s wait', ha='left', va='center', fontsize=11, color=C['danger'])
     if k == 3:
         ax.annotate('cap reached: dispatch early', (26.1, 0.4), xytext=(29.8, 1.15), fontsize=12, color=C['data'], ha='right', va='bottom', arrowprops=dict(arrowstyle='-', color=C['data']))
     ax.set_xlim(0, 30)
@@ -337,7 +338,7 @@ for k in (1, 2, 3):
         hx.set_xticks([0, 10, 20])
         hx.tick_params(axis='x', labelsize=11, colors=C['text'] if show else 'white')
         hx.spines['bottom'].set_alpha(1.0 if show else 0.0)
-        extra = ': 61% empty' if r is Q_(50, '1 / s') else ''
+        extra = ': 61% empty' if r.magnitude == 50 else ''
         hx.set_title(f"{ {50.0: '50', 200.0: '200', 1000.0: '1,000'}[r.magnitude]} QPS{extra}", fontsize=12, fontweight='bold', color=C['text'], alpha=1.0 if show else 0.0)
     fig.text(0.06, -0.05, 'Requests per 10 ms window (Poisson)', fontsize=11, color=C['neutral'] if show else 'white')
     sp.save(fig, out / f'window_step{k}.svg')
@@ -366,7 +367,7 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xticks([0.1, 1, 10, 100])
     ax.set_xticklabels(['0.1', '1', '10', '100'])
-    ax.set_xlabel('Seconds (log scale; representative, table 17)')
+    ax.set_xlabel('Seconds (log scale; illustrative, table 15)')
     sp.save(fig, out / f'cold_start_step{k}.svg')
 fig, ax = plt.subplots(figsize=(4.3, 2.2))
 DL = 50.0
@@ -448,7 +449,7 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xlim(0, 4.0)
     ax.set_ylim(-0.5, 5.5)
-    ax.set_xlabel('ResNet-50, batch 1, one H100 (ms; modeled, Example 13.6)')
+    ax.set_xlabel('ResNet-50, batch 1, one H100 (ms; modeled, Example 13.5)')
     sp.save(fig, out / f'runtime_step{k}.svg')
 ARR = [0, 2, 5, 9]
 TO, FREE, B4, RESP = (12, 18, 3.626703835, 4)
@@ -502,13 +503,13 @@ for k in (1, 2):
     h1 = H100_USD / (load * 3600) * 1000000.0
     bx.plot(load / 1000, h1, color=C['data'], lw=2.5, alpha=a)
     bx.plot(load / 1000, t4, color=C['neutral'], lw=2, alpha=a)
-    bx.axvline(2800.0 / 1000 + 0.1, color=C['danger'], lw=1.5, ls='--', alpha=a)
-    bx.text(3.1, 1.2, 'crossover\nnear 3,000/s', fontsize=12, color=C['danger'], fontweight='bold', alpha=a)
+    bx.axvline(2800.0 / 1000, color=C['danger'], lw=1.5, ls='--', alpha=a)
+    bx.text(3.1, 1.2, 'crossover\nat 2,800/s', fontsize=12, color=C['danger'], fontweight='bold', alpha=a)
     bx.text(3.15, 1.75, 'one H100', ha='left', fontsize=12, color=C['data'], fontweight='bold', alpha=a)
     bx.text(7.05, 0.55, 'T4s sized\nto load', ha='right', fontsize=12, color=C['neutral'], fontweight='bold', alpha=a)
     bx.set_ylim(0, 2.0)
     bx.set_xlim(0, 7.1)
-    bx.set_title('At a given load (derived)', fontsize=12, loc='left', fontweight='bold', alpha=a)
+    bx.set_title('\\$ per million at a given load', fontsize=12, loc='left', fontweight='bold', alpha=a)
     bx.set_xlabel('Load (thousand img/s)', fontsize=11, alpha=a)
     if k < 2:
         for sp_ in bx.spines.values():
@@ -529,9 +530,8 @@ ax.spines['left'].set_visible(False)
 ax.set_xticks([0, 20, 40])
 ax.set_xlabel('Thousand tokens/s,\nLlama 2 70B, 8× H100', fontsize=11)
 sp.save(fig, out / 'next_hook.svg')
-sp.hbars(out / 'synth_hook.svg', [(f'Batch {1}', 3.92, 'danger', '\\$3.92 per million'), (f'Batch {8}', 0.52, 'compute', '\\$0.52')], '', log=False, size=(3.4, 1.3), xlabel='Cost per million requests')
-sp.hbars(out / 'synth_gpus.svg', [('Batch 1', 36, 'danger', '36 H100s'), ('Batched', 3, 'data', '3 H100s')], '', log=False, size=(3.4, 1.5), xlabel='5,000 req/s, 50 ms p99 (plan)')
-sp.hbars(out / 'synth_cost.svg', [('Batch 1', 8.0, 'danger', '\\$8.00 per million'), ('Batched', 0.67, 'data', '\\$0.67')], '', log=False, size=(3.4, 1.5), xlabel='Fleet cost at 5,000 req/s (derived)')
+sp.hbars(out / 'synth_gpus.svg', [('Batch 1', 36, 'danger', '36 H100s'), ('Batched', 3, 'data', '3 H100s')], '', log=False, size=(4.2, 2.0), xlabel='GPUs for 5,000 requests/s, 50 ms p99 (plan)')
+sp.hbars(out / 'spike.svg', [('Fleet is sized for', 1000, 'neutral', '1,000/s'), ('Traffic is now', 10000, 'danger', '10,000/s')], '', log=False, size=(5.4, 1.6), xlabel='Requests per second')
 
 def thumb(name, draw, size=(1.0, 0.4)):
     fig, ax = plt.subplots(figsize=size)

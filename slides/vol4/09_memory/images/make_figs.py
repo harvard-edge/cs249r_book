@@ -13,7 +13,7 @@ Run from this folder: python3 make_figs.py   (then make deck V=4 D=09_memory)
 from types import SimpleNamespace
 import sys as _sys; from pathlib import Path as _Path; _sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "mlsysim"))
 from mlsysim.core.units import Q_
-_VALS = {'v_drive': '1.5', 'v_walk': '1.6', 'd_clear': '1.10', 'd_clear_fig': '1.1', 'side_clearance': '150', 'side_clearance_m': '0.15', 'delta_loc': '50', 'delta_loc_m': '0.05', 'delta_margin': '100', 'delta_margin_m': '0.10', 'aisle_m': '30', 'v_aisle': '1.3', 't_age': '51.6', 'd_age': '77.4', 't_frame': '16.7', 'sig_prior': '20', 'sig_prior_fig': '20.0', 'speed_sigma': '0.1', 't_sweep': '50', 'sig_odo': '5', 'sig_pred': '20.6', 'sig_lidar': '30', 'lidar_bias': '25', 'g_lidar': '0.32', 'sig_l': '17.0', 'sig_stereo': '3.8', 'g_stereo': '0.95', 'sig_s': '3.7', 'sig_stereo_x2': '7.6', 'g_stereo_x2': '0.83', 'sig_s_x2': '6.9', 'misdate': '39.9', 'shift': '38.0', 'nsig_words': 'ten', 'slots': '52', 'f_imu_khz': '1', 'nis': '6.25', 'gate95': '3.84', 'gate99': '6.63', 'gate95_pct': '95', 'gate99_pct': '99', 'p95': '0.63', 'p99': '0.39', 'n_runs': '50', 'band_lo': '0.65', 'band_hi': '1.43', 'nees_band_pct': '95', 't_coast': '1', 't_coast_words': 'one', 'gyro_bias': '1', 'acc_bias_mg': '20', 'gyro_noise_deg': '0.014', 'imu_lateral': '19.2', 'acc_bias_mm': '98.1', 'acc_noise_mm': '0.9', 'min_hits_words': 'three', 'held_words': 'two', 'min_hits': '3', 'max_age': '1', 'sort_wait': '33.3', 'sort_travel': '50.0', 'eps_sync': '0.2', 'd_sync': '0.3', 'epoch_gap': '2.5', 'd_gap': '4.25', 'v_arm': '1.7', 'lever': '0.15', 'omega': '0.30', 'v_drift': '12', 'e0_slot': '0.1', 'e0_slot_fig': '0.10', 'r_tol': '1', 'e_drift': '0.20', 'e_lever': '0.75', 'e_total': '1.05', 'over_pct': '5', 'e_same': '0.30', 'umb_side': '4', 'umb_path': '16', 'umb_uncal': '317', 'umb_cal': '21', 'umb_sigma': '25', 'umb_speed': '0.2', 'r_unc_pct': '2.0', 'r_cal_pct': '0.13', 'd_unc': '2.5', 't_unc': '1.9', 'e_aisle_unc': '594.4', 'aisle_over_bound': '11.9', 'cal_gain': '15.1', 'd_cal': '38.1', 'speed_ratio': '6.5', 'kitti_n': '127', 'kitti_best': '0.53', 'kitti_laser': '0.68', 'kitti_stereo': '1.23', 'kitti_d_best': '9.4', 'kitti_d_laser': '7.4', 'kitti_d_stereo': '4.0', 'hulls': '50', 'f_tick_khz': '1', 't_tick_ms': '1', 't_reflex': '100', 't_query': '2', 'sram_bw': '3.2', 'cell_b': '8', 'reads': '800', 'wcet': '250', 'wcet_pct': '40', 'spare_pct': '90', 'r_hull': '0.25', 'reach': '0.35', 'map_edge': '10', 'trilinear': '8', 'pitch2': '2', 'occ2': '22,449', 'oct2': '202,044', 'depth2': '9', 'quant2': '17', 'esdf2_kb': '2,860', 'pitch5': '5', 'occ5': '1,437', 'oct5': '11,494', 'depth5': '8', 'quant5': '43', 'esdf5_kb': '183', 'pitch10': '10', 'occ10': '180', 'oct10': '1,257', 'depth10': '7', 'quant10': '87', 'esdf10_kb': '23', 'esdf2_mb': '2.86', 'sram_mb': '1.05', 'slab': '2.86', 'slab_h': '2', 'esdf_nvblox': '1.9', 'esdf_fiesta': '13', 'esdf_voxblox': '58', 'ws_x': '10', 'ws_y': '10', 'ws_z': '3', 'ws_m3': '300', 'host_pitch': '1', 'dense_mant': '3', 'dense_exp': '8', 'dense_gb': '2.4', 'surface': '120', 'band_cm': '4', 'band_pct': '3.2', 'hashed_mb': '76.8', 'dense_over_hashed': '31', 'block_edge': '8', 't_ahead': '593.75', 't_ahead_whole': '594', 't_ahead_s': '0.6', 't_abreast': '0', 'depth_ahead_m': '0.95', 'depth_ahead_mm': '950', 'depth_abreast_m': '0', 'ms_per_mm': '0.625', 'd_age_eroded': '82.6', 't_left': '542.15', 'frames_left': '33', 'walk_intrusion': '1.41', 'timeout_ms': '100', 'timeout_refused_s': '0.49', 'a_dist': '50', 'a_half': '25', 'slot_slack': '0.9', 't_latch': '66', 't_lin': '75', 'e_at_lin': '1.14', 'lin_over_pct': '14.1', 'overrun': '9', 'r_tight': '0.30', 't_tight': '16.1', 'horizon_ratio': '4.1', 'tol_ratio': '3.3', 't_loss': '10', 'f_repub_khz': '1', 't_repub': '1', 'tau_max': '5', 'v_belt': '0.20', 'frozen_err': '20', 'frozen_window': '100', 'grasp_tol': '15', 'cw_e0': '15', 'cw_tol': '150', 't_cw': '84', 'cw_tol_tight': '100', 't_cw_tight': '53', 'mug_e0': '3', 'v_belt_mm_ms': '0.20', 'v_belt_mm_ms_short': '0.2', 't_use': '35', 'eps_sync_short': '0.2', 'age_upper': '35.2', 'e_use': '10.04', 'mug_margin': '4.96', 'mug_left': '24.8', 'mug_horizon': '60', 'mug_latest': '59.8', 'f_read': '5', 'f_sigma': '0.05', 'bias_rate': '0.2', 'bias_span': '15', 'bias_shift': '3', 'f_true': '2', 'grip_lost': '60', 'skew': '20', 'v_close': '3.1', 'd_skew': '62', 'sep_slack': '50', 'separation': '200'}
+_VALS = {'v_drive': '1.5', 'v_walk': '1.6', 'd_clear': '1.10', 'd_clear_fig': '1.1', 'side_clearance': '150', 'side_clearance_m': '0.15', 'delta_loc': '50', 'delta_loc_m': '0.05', 'delta_margin': '100', 'delta_margin_m': '0.10', 'aisle_m': '30', 'v_aisle': '1.3', 't_age': '51.6', 'd_age': '77.4', 't_frame': '16.7', 'sig_prior': '20', 'sig_prior_fig': '20.0', 'speed_sigma': '0.1', 't_sweep': '50', 'sig_odo': '5', 'sig_pred': '20.6', 'sig_lidar': '30', 'lidar_bias': '25', 'g_lidar': '0.32', 'sig_l': '17.0', 'sig_stereo': '3.8', 'g_stereo': '0.95', 'sig_s': '3.7', 'sig_stereo_x2': '7.6', 'g_stereo_x2': '0.83', 'sig_s_x2': '6.9', 'misdate': '39.9', 'shift': '38.0', 'nsig_words': 'ten', 'slots': '52', 'f_imu_khz': '1', 'nis': '6.25', 'gate95': '3.84', 'gate99': '6.63', 'gate95_pct': '95', 'gate99_pct': '99', 'p95': '0.63', 'p99': '0.39', 'n_runs': '50', 'band_lo': '0.65', 'band_hi': '1.43', 'nees_band_pct': '95', 't_coast': '1', 't_coast_words': 'one', 'gyro_bias': '1', 'acc_bias_mg': '20', 'gyro_noise_deg': '0.014', 'imu_lateral': '19.2', 'acc_bias_mm': '98.1', 'acc_noise_mm': '0.9', 'min_hits_words': 'three', 'held_words': 'two', 'min_hits': '3', 'max_age': '1', 'sort_wait': '33.3', 'sort_travel': '50.0', 'eps_sync': '0.2', 'd_sync': '0.3', 'epoch_gap': '2.5', 'd_gap': '4.25', 'v_arm': '1.7', 'lever': '0.15', 'omega': '0.30', 'v_drift': '12', 'e0_slot': '0.1', 'e0_slot_fig': '0.10', 'r_tol': '1', 'e_drift': '0.20', 'e_lever': '0.75', 'e_total': '1.05', 'over_pct': '5', 'e_same': '0.30', 'umb_side': '4', 'umb_path': '16', 'umb_uncal': '317', 'umb_cal': '21', 'umb_sigma': '25', 'umb_speed': '0.2', 'r_unc_pct': '2.0', 'r_cal_pct': '0.13', 'd_unc': '2.5', 't_unc': '1.9', 'e_aisle_unc': '594.4', 'aisle_over_bound': '11.9', 'cal_gain': '15.1', 'd_cal': '38.1', 'speed_ratio': '6.5', 'kitti_n': '127', 'kitti_best': '0.53', 'kitti_laser': '0.68', 'kitti_stereo': '1.23', 'kitti_d_best': '9.4', 'kitti_d_laser': '7.4', 'kitti_d_stereo': '4.0', 'hulls': '50', 'f_tick_khz': '1', 't_tick_ms': '1', 't_reflex': '100', 't_query': '2', 'sram_bw': '3.2', 'cell_b': '8', 'reads': '800', 'wcet': '250', 'wcet_pct': '40', 'spare_pct': '90', 'r_hull': '0.25', 'reach': '0.35', 'map_edge': '10', 'trilinear': '8', 'pitch2': '2', 'occ2': '22,449', 'oct2': '202,044', 'depth2': '9', 'quant2': '17', 'esdf2_kb': '2,860', 'pitch5': '5', 'occ5': '1,437', 'oct5': '11,494', 'depth5': '8', 'quant5': '43', 'esdf5_kb': '183', 'pitch10': '10', 'occ10': '180', 'oct10': '1,257', 'depth10': '7', 'quant10': '87', 'esdf10_kb': '23', 'esdf2_mb': '2.86', 'sram_mb': '1.05', 'slab': '2.86', 'slab_h': '2', 'esdf_nvblox': '1.9', 'esdf_fiesta': '13', 'esdf_voxblox': '58', 'ws_x': '10', 'ws_y': '10', 'ws_z': '3', 'ws_m3': '300', 'host_pitch': '1', 'dense_mant': '3', 'dense_exp': '8', 'dense_gb': '2.4', 'surface': '120', 'band_cm': '4', 'band_pct': '3.2', 'hashed_mb': '76.8', 'dense_over_hashed': '31', 'block_edge': '8', 't_ahead': '593.75', 't_ahead_whole': '594', 't_ahead_s': '0.6', 't_abreast': '0', 'depth_ahead_m': '0.95', 'depth_ahead_mm': '950', 'depth_abreast_m': '0', 'ms_per_mm': '0.625', 'd_age_eroded': '82.6', 't_left': '542.15', 'frames_left': '33', 'walk_intrusion': '1.41', 'timeout_ms': '100', 'timeout_refused_s': '0.49', 'a_dist': '50', 'a_half': '25', 'slot_slack': '0.9', 't_latch': '65.9', 't_lin': '75', 'e_at_lin': '1.14', 'lin_over_pct': '14.1', 'overrun': '9', 'r_tight': '0.30', 't_tight': '16.1', 'horizon_ratio': '4.1', 'tol_ratio': '3.3', 't_loss': '10', 'f_repub_khz': '1', 't_repub': '1', 'tau_max': '5', 'v_belt': '0.20', 'frozen_err': '20', 'frozen_window': '100', 'grasp_tol': '15', 'cw_e0': '15', 'cw_tol': '150', 't_cw': '84', 'cw_tol_tight': '100', 't_cw_tight': '53', 'mug_e0': '3', 'v_belt_mm_ms': '0.20', 'v_belt_mm_ms_short': '0.2', 't_use': '35', 'eps_sync_short': '0.2', 'age_upper': '35.2', 'e_use': '10.04', 'mug_margin': '4.96', 'mug_left': '24.8', 'mug_horizon': '60', 'mug_latest': '59.8', 'f_read': '5', 'f_sigma': '0.05', 'bias_rate': '0.2', 'bias_span': '15', 'bias_shift': '3', 'f_true': '2', 'grip_lost': '60', 'skew': '20', 'v_close': '3.1', 'd_skew': '62', 'sep_slack': '50', 'separation': '200'}
 import contextlib
 import io
 import sys
@@ -51,13 +51,13 @@ def kalman():
             a = 1.0 if vis else 0.0
             ax.plot([i, i], [mu - s, mu + s], color=C[ck], lw=9, alpha=a, solid_capstyle='butt')
             ax.plot([i - 0.22, i + 0.22], [mu, mu], color=C[ck], lw=2.5, alpha=a)
-            ax.text(i, mu + s + 3, f'±{s_lab}', ha='center', va='bottom', fontsize=15, color=C[ck], fontweight='bold', alpha=a)
+            ax.text(i, mu + max(s, meas.get(i, 0) if i == 2 else 0) + 3, f'±{s_lab}', ha='center', va='bottom', fontsize=15, color=C[ck], fontweight='bold', alpha=a)
             if i in meas:
                 ax.plot([i + 0.3, i + 0.3], [-meas[i], meas[i]], color=C['neutral_l'], lw=5, alpha=a, solid_capstyle='butt', zorder=0)
         ax.axhline(0, color=C['text'], lw=1, ls=':')
         ax.text(4.45, -2, 'true range', fontsize=13, color=C['text'], ha='right', va='top')
         if step == 4:
-            ax.annotate('38.0 mm off,\nsame ±3.7', (4, shift), xytext=(2.85, 52), fontsize=14, color=C['danger'], fontweight='bold', ha='center', arrowprops=dict(arrowstyle='->', color=C['danger']))
+            ax.annotate('38.0 mm off', (3.86, shift + 2), xytext=(2.95, 60), fontsize=14, color=C['danger'], fontweight='bold', ha='center', arrowprops=dict(arrowstyle='->', color=C['danger']))
         ax.set_xticks(range(5))
         ax.set_xticklabels([c[0] for c in cols], fontsize=14)
         for i, lab in enumerate(ax.get_xticklabels()):
@@ -193,7 +193,7 @@ def umbmark():
     for step in (1, 2):
         fig, ax = plt.subplots(figsize=(5.8, 2.5))
         ax.plot(x, 0.0198125 * x * 1000, color=C['danger'], lw=2.5)
-        ax.text(12.5, 225, 'uncalibrated: 2.0% of distance', color=C['danger'], fontsize=12, fontweight='bold', va='center')
+        ax.text(13.5, 222, 'uncalibrated:\n2.0%', color=C['danger'], fontsize=12, fontweight='bold', va='center')
         a = 1.0 if step == 2 else 0.0
         ax.plot(x, 0.0013125 * x * 1000, color=C['data'], lw=2.5, alpha=a)
         ax.text(44, 105, 'calibrated:\n0.13%', color=C['data'], fontsize=12, fontweight='bold', alpha=a)
@@ -222,18 +222,18 @@ def kitti():
         v = np.array([r['translation_err_pct'] for r in rows if (r['sensor_group'] if r['sensor_group'] in ('stereo', 'laser') else 'other') == key])
         ax.scatter(v, 2 - i + rng.uniform(-0.2, 0.2, len(v)), s=22, color=col, alpha=0.85, zorder=3)
     thr = 100 * dl / 30.0
-    ax.axvspan(thr, 40, color=C['danger_l'], alpha=0.6, lw=0, zorder=1)
+    ax.axvspan(thr, 130, color=C['danger_l'], alpha=0.6, lw=0, zorder=1)
     ax.axvline(thr, color=C['danger'], lw=1.5, ls='--')
-    ax.text(38, -0.72, 'red: bound spent within one 30 m aisle', fontsize=12, color=C['danger'], fontweight='bold', ha='right')
+    ax.text(120, -0.72, 'red: bound spent within one 30 m aisle', fontsize=12, color=C['danger'], fontweight='bold', ha='right')
     best = 0.53
-    ax.annotate('lowest 0.53%', (best, 2), xytext=(0.19, 2.45), fontsize=13, color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text']))
+    ax.annotate('lowest 0.53%', (best, 1.93), xytext=(0.18, 1.42), fontsize=13, color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text']))
     ax.set_xscale('log')
-    ax.set_xlim(0.1, 40)
+    ax.set_xlim(0.1, 130)
     ax.set_ylim(-0.9, 2.75)
     ax.set_yticks([2, 1, 0])
     ax.set_yticklabels([g[1] for g in groups], fontsize=12, fontweight='bold')
-    ax.set_xticks([0.1, 0.3, 1, 3, 10, 30])
-    ax.set_xticklabels(['0.1', '0.3', '1', '3', '10', '30'])
+    ax.set_xticks([0.1, 0.3, 1, 3, 10, 30, 100])
+    ax.set_xticklabels(['0.1', '0.3', '1', '3', '10', '30', '100'])
     ax.set_xlabel('Translation error (% of distance, log)')
     top = ax.secondary_xaxis('top', functions=(lambda e: 100 * dl / np.maximum(e, 1e-09), lambda d: 100 * dl / np.maximum(d, 1e-09)))
     top.set_xticks([30, 10, 3, 1, 0.3])
@@ -253,17 +253,17 @@ def reads():
         vals = {'occupancy': [22449.2975, 1436.75504, 179.59438], 'octree': [202043.6775, 11494.04032, 1257.16066], 'ESDF': [8, 8, 8]}[lab]
         ax.bar(xs, vals, width=w * 0.92, color=col)
         for xx, v, k in zip(xs, vals, keys):
-            ax.text(xx, v * 1.3, _VALS[k], ha='center', fontsize=11.0, color=col, fontweight='bold')
+            ax.text(xx + (w * 0.46 if key == 'occ' else 0), v * 1.3, _VALS[k], ha='right' if key == 'occ' else 'center', fontsize=11.0, color=col, fontweight='bold')
         ax.text(2.97, 2000000.0 / 6 ** j, lab, ha='right', va='top', fontsize=11.5, color=col, fontweight='bold')
     budget = 800.0
     ax.axhline(budget, color=C['danger'], ls='--', lw=1.5)
     ax.text(2.97, budget * 1.2, 'budget\n800 reads', color=C['danger'], fontsize=11, fontweight='bold', ha='right', va='bottom')
     ax.set_yscale('log')
     ax.set_ylim(2.5, 3000000.0)
-    ax.set_xlim(-0.5, 3.0)
+    ax.set_xlim(-0.65, 3.0)
     ax.set_xticks(range(3))
     ax.set_xticklabels([f"{_VALS[f'pitch{cm}']} cm voxels" for cm in pitches], fontsize=12)
-    ax.set_ylabel('Reads per hull query')
+    ax.set_ylabel('Reads per sphere query')
     sp.save(fig, out('reads.svg'))
 
 def nvblox():
@@ -398,7 +398,7 @@ def latch():
         ax.axhline(r_tol, color=C['text'], ls='--', lw=1.5)
         ax.text(2, r_tol + 0.03, 'slot tolerance 1 mm', fontsize=14, color=C['text'])
         ax.axvspan(65.94117082, 100, color=C['danger_l'], alpha=0.6, lw=0)
-        ax.text(65.94117082 - 1, 0.25, '66 ms', fontsize=16, color=C['danger'], fontweight='bold', ha='right')
+        ax.text(65.94117082 - 1, 0.25, '65.9 ms', fontsize=16, color=C['danger'], fontweight='bold', ha='right')
         ax.text(5, 0.55, 'bounded error,\nwith 50 mm/s²', fontsize=14, color=C['danger'])
         a = 1.0 if step == 2 else 0.0
         ax.plot(tt * 1000, lin, color=C['neutral'], lw=2.5, ls='--', alpha=a)
@@ -413,28 +413,29 @@ def latch():
         sp.save(fig, out(f'latch_step{step}.svg'))
 
 def horizons():
-    rows = [('Free space abreast', 0.0, 'danger', '0 ms'), ('Latch-slot finger', 65.94117082, 'compute', '66 ms'), ('Coworker by the arm', 84.375, 'network', '84 ms'), ('Free space ahead', 593.75, 'memory', '593.75 ms')]
+    rows = [('Free space abreast', 0.0, 'danger', '0 ms'), ('Latch-slot finger', 65.94117082, 'compute', '65.9 ms'), ('Coworker by the arm', 84.375, 'network', '84 ms'), ('Free space ahead', 593.75, 'memory', '593.75 ms')]
     sp.hbars(out('horizons.svg'), rows, 'ms', log=False, size=(5.8, 2.2), xlabel='Invalidation horizon: time from capture to expiry (ms)')
 
 def lifecycle():
     b = []
-    boxes = {'VALID': (20, 150, GREEN, '#F0FDF4', 'measured'), 'DEGRADED': (330, 150, AMBER, '#FFFBEB', 'predicted'), 'EXPIRED': (640, 150, RED, '#FEF2F2', 'no motion'), 'UNOBSERVABLE': (330, 320, SLATE, '#F1F5F9', 'rank-deficient')}
+    boxes = {'VALID': (20, 150, GREEN, '#F0FDF4', 'measured'), 'DEGRADED': (330, 150, AMBER, '#FFFBEB', 'predicted'), 'EXPIRED': (640, 150, RED, '#FEF2F2', 'no motion'), 'UNOBSERVABLE': (330, 320, SLATE, '#F1F5F9', 'cannot be measured')}
     w, h = (240, 95)
     for name, (x, y, col, fill, sub) in boxes.items():
+        x, w = (x - 20, 280) if name == 'UNOBSERVABLE' else (x, 240)
         b.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>')
         b.append(t(x + w / 2, y + 42, name, 28, col, weight='bold'))
         b.append(t(x + w / 2, y + 78, sub, 26, col))
     b.append(f'<line x1="262" y1="197" x2="326" y2="197" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
     b.append(f'<line x1="572" y1="197" x2="636" y2="197" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
-    b.append(t(604, 285, 'E = tolerance', 25, SLATE))
+    b.append(t(604, 285, 'error reaches tolerance', 25, SLATE))
     b.append(t(294, 285, 'occlusion', 25, SLATE))
     b.append(f'<path d="M 760 146 L 760 85 L 140 85 L 140 146" fill="none" stroke="{GREEN}" stroke-width="3" marker-end="url(#arr)"/>')
     b.append(f'<line x1="450" y1="85" x2="450" y2="146" stroke="{GREEN}" stroke-width="3"/>')
     b.append(t(450, 60, 'back to VALID only with fresh evidence', 28, GREEN, weight='bold'))
-    b.append(f'<path d="M 140 249 L 140 367 L 326 367" fill="none" stroke="{SLATE}" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr)"/>')
+    b.append(f'<path d="M 140 249 L 140 367 L 306 367" fill="none" stroke="{SLATE}" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr)"/>')
     b.append(t(20, 445, 'observability lost (any state)', 25, SLATE, 'start'))
-    b.append(t(590, 360, 'leave by restoring', 25, SLATE, 'start'))
-    b.append(t(590, 390, 'the constraint', 25, SLATE, 'start'))
+    b.append(t(606, 360, 'leave by restoring', 25, SLATE, 'start'))
+    b.append(t(606, 390, 'the constraint', 25, SLATE, 'start'))
     svg('lifecycle.svg', '\n'.join(b), w=900, h=460)
 
 def frozen():
@@ -449,7 +450,7 @@ def frozen():
         a1.plot(tt, tt, color=C['neutral'], lw=2.5)
         a1.plot(tt, np.minimum(tt, loss), color=C['memory'], lw=3)
         a1.axvline(loss, color=C['danger'], lw=1.5, ls='--')
-        a1.text(end * 0.97, end * 0.58, 'publication stamp', fontsize=14, color=C['neutral'], ha='right', va='top', fontweight='bold')
+        a1.text(end, end * 0.51, 'publication stamp', fontsize=14, color=C['neutral'], ha='right', va='top', fontweight='bold')
         a1.text(end, loss + end * 0.06, 'capture epoch carried', fontsize=14, color=C['memory'], ha='right', va='bottom', fontweight='bold')
         a1.text(loss + end * 0.02, end * 0.93, 'camera dies, 10 ms', fontsize=13, color=C['danger'], va='top')
         a1.set_ylim(0, end * 1.05)
@@ -470,6 +471,47 @@ def frozen():
         a2.tick_params(labelsize=12)
         fig.subplots_adjust(hspace=0.55)
         sp.save(fig, out(f'frozen_step{step}.svg'))
+
+def lever_geometry():
+    """The cached slot swings with the wrist while the real slot stays in the door."""
+    wx, wy, L = (62, 190, 265)
+    ang = np.radians(22)
+    cx, cy = (wx + L * np.cos(ang), wy - L * np.sin(ang))
+    door = wx + L
+    b = [f'<rect x="{door}" y="20" width="26" height="146" fill="#CBD5E1"/>', f'<rect x="{door}" y="214" width="26" height="66" fill="#CBD5E1"/>']
+    b.append(f'<line x1="{wx}" y1="{wy}" x2="{door}" y2="{wy}" stroke="#94A3B8" stroke-width="5" stroke-dasharray="10,8"/>')
+    b.append(f'<line x1="{wx}" y1="{wy}" x2="{cx:.1f}" y2="{cy:.1f}" stroke="{SLATE}" stroke-width="9" stroke-linecap="round"/>')
+    b.append(f'<circle cx="{wx}" cy="{wy}" r="24" fill="{SLATE}"/>')
+    b.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="11" fill="{RED}"/>')
+    b.append(t(wx, wy + 62, 'wrist', 30, SLATE, weight='bold'))
+    b.append(t(wx + 100, wy - 74, '0.15 m', 30, SLATE, weight='bold'))
+    b.append(t(door + 40, cy + 2, 'slot in code', 30, RED, 'start', 'bold'))
+    b.append(t(door + 40, wy + 11, 'real slot', 30, GREEN, 'start', 'bold'))
+    svg('lever_geometry.svg', '\n'.join(b), w=570, h=290)
+
+def mug_margin():
+    """Napkin Math 9.3: the mug belief's error bound at use, against tolerance and expiry."""
+    e0, v, tol, use = (3.0, 0.2, 15.0, 35.2)
+    expiry = (tol - e0) / v
+    tt = np.linspace(0, 75, 100)
+    fig, ax = plt.subplots(figsize=COL)
+    ax.axvspan(expiry, 75, color=C['danger_l'], alpha=0.6, lw=0)
+    ax.plot(tt, e0 + v * tt, color=C['compute'], lw=3)
+    ax.axhline(tol, color=C['text'], ls='--', lw=1.5)
+    ax.text(1, tol + 0.4, 'grasp tolerance 15 mm', fontsize=14, color=C['text'], va='bottom')
+    ax.plot([use, use], [0, e0 + v * use], color=C['data'], lw=1.5, ls=':')
+    ax.plot([use], [e0 + v * use], 'o', color=C['data'], ms=10, zorder=5)
+    ax.text(use - 2, e0 + v * use + 0.7, 'grasp: 10.04 mm', fontsize=14, color=C['data'], fontweight='bold', ha='right')
+    ax.annotate('', (expiry, 1.6), xytext=(use, 1.6), arrowprops=dict(arrowstyle='<->', color=C['data'], lw=2))
+    ax.text((use + expiry) / 2, 2.1, '24.8 ms left', fontsize=14, color=C['data'], fontweight='bold', ha='center', va='bottom')
+    ax.text(61.5, 6, 'expired', fontsize=14, color=C['danger'], fontweight='bold')
+    ax.set_xlim(0, 75)
+    ax.set_ylim(0, 19)
+    ax.set_xticks([0, 20, 40, 60])
+    ax.set_xlabel('Time since capture (ms)', fontsize=15)
+    ax.set_ylabel('Error bound (mm)', fontsize=15)
+    ax.tick_params(labelsize=14)
+    sp.save(fig, out('mug_margin.svg'))
 
 def force():
     f, sig, span = (5.0, 0.05, 15.0)
@@ -507,4 +549,6 @@ if __name__ == '__main__':
     horizons()
     lifecycle()
     frozen()
+    lever_geometry()
+    mug_margin()
     force()

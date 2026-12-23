@@ -81,7 +81,7 @@
       {\scriptsize\textcolor{midgray}{Microsoft Azure datacenter, Wenatchee, WA (illustrative).}}
     \end{column}
     \begin{column}{0.5\textwidth}
-      \small Microsoft, 2016: one dead server with an incomplete address entry froze lossless traffic on switches it never sent through.\\[0.35cm]
+      \small Microsoft, 2016: one server died and left an incomplete address entry. Traffic then froze across the switches of a network built never to drop a packet.\\[0.35cm]
       \small
       \choice{A}{Its NIC sent corrupt packets everywhere.}\\[0.15cm]
       \choice{B}{Switches paused one another in a loop.}\\[0.15cm]
@@ -132,11 +132,11 @@
       \begin{itemize}\setlength{\itemsep}{0.03cm}
         \item Judge a training fabric by collective time and tail latency.
         \item Predict when latency vs. bandwidth sets a transfer's time.
-        \item Price a topology by bisection bandwidth and match traffic.
+        \item Match a topology's bisection bandwidth to its traffic.
         \item Diagnose a frozen lossless fabric and a degraded link.
       \end{itemize}
       \vspace{0.02cm}
-      {\scriptsize\textcolor{midgray}{Running case: 175B model (FP16 grads), 1,024 H100s, one 400 Gb/s NDR port/GPU.}}
+      {\scriptsize\textcolor{midgray}{Running case: 175B model on 1,024 H100s, one 400 Gb/s InfiniBand port per GPU.}}
     \end{column}
     \begin{column}{0.31\textwidth}
       \centering\mlsyskitfig[width=\textwidth,height=3.4cm,keepaspectratio]{stack_fabric}
@@ -154,8 +154,8 @@
 \begin{frame}{Leaving the node, each GPU drops from 450 to 50 GB/s}
   \begin{columns}[c]
     \begin{column}{0.4\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{hgx-b200-board.jpg}\\[0.1cm]
-      {\footnotesize Eight GPUs on one NVLink board (HGX B200 shown). The reference node gives each GPU its own network card (NIC).}
+      \centering\safeimg[width=\textwidth,height=3.7cm,keepaspectratio]{hgx-b200-board.jpg}\\[0.1cm]
+      {\footnotesize Eight GPUs on one NVLink board (HGX B200). In our H100 node, each GPU has its own network card (NIC).}
     \end{column}
     \begin{column}{0.57\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{bw_generations.pdf}
@@ -192,11 +192,11 @@
 \begin{frame}{Synchronous training releases its flows together}
   \centering
   \mlsyssteps[width=0.9\textwidth,height=4.9cm,keepaspectratio]{inversion_step}{3}\\[0.05cm]
-  {\footnotesize\uncover<3->{ML traffic inversion. \textbf{BSP}: compute, exchange, wait at a barrier. \textbf{p99}: the time 99\% of transfers beat.}}
+  {\footnotesize\uncover<3->{\textbf{ML traffic inversion:} in bulk synchronous parallel (BSP) training, all wait for the slowest flow.}}
   \mlsyscredit{Network Fabrics, \S3.2 and table 1 (Valiant 1990). Flow timings illustrative.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Why does cross-node training behave so differently from ordinary cloud traffic? Synchronous training inverts traditional data-center assumptions (\S3.2). Conventional web fabrics carry many short, independent flows whose peaks average out through statistical multiplexing (sharing links across unsynchronized senders). By contrast, synchronous training workers finish backward computation together and release large, long-lived elephant flows at once. This lockstep follows the bulk synchronous parallel (BSP) execution model proposed by Valiant (1990) as a bridging model between parallel hardware and software, echoing Lecture 1's synchronous tight coupling. Because every worker waits at the step barrier for the slowest flow, tail completion time (p99 and worst case) sets step time, and oversubscription (provisioning less uplink capacity at a switch tier than the downlink capacity it serves) breaks down.
+    Why does cross-node training behave so differently from ordinary cloud traffic? Synchronous training inverts traditional data-center assumptions (\S3.2). Conventional web fabrics carry many short, independent flows whose peaks average out through statistical multiplexing (sharing links across unsynchronized senders). By contrast, synchronous training workers finish backward computation together and release large, long-lived elephant flows at once. This lockstep follows the bulk synchronous parallel (BSP) execution model proposed by Valiant (1990) as a bridging model between parallel hardware and software, echoing Lecture 1's synchronous tight coupling. Because every worker waits at the step barrier for the slowest flow, tail completion time (the slow end of the distribution, often reported as p99, the time 99\% of transfers beat) sets step time, and oversubscription (provisioning less uplink capacity at a switch tier than the downlink capacity it serves) breaks down.
 
     \notecue{Watch for}{Although engineers monitor p99 flow latency closely, a synchronous barrier waits for the very last rank rather than the 99th percentile.}
 
@@ -256,15 +256,15 @@
         Pluggable optics & over 30 m & highest \\
         \bottomrule
       \end{tabular}\\[0.3cm]
-      \small 10,000 GPUs: about 20,000 spine links, \$10M and 400 kW for the optics alone.
+      \small 10,000 GPUs need about 20,000 optical links between switches: \$10M, and 400 kW for the modules at one end.
     \end{column}
   \end{columns}
-  \mlsyscredit{Photos: Labsy, CC BY-SA 4.0; Jesseschulman, CC BY-SA 3.0; Wikimedia Commons. Network Fabrics, table 3 and Systems Perspective 3.2 (2 spine links per GPU, \$500 and 20 W per link, assumed).}
+  \mlsyscredit{Photos: Labsy, CC BY-SA 4.0; Jesseschulman, CC BY-SA 3.0; Wikimedia Commons. Network Fabrics, table 3 and Systems Perspective 3.1 (assumed: 2 spine links per GPU, \$500 per link, 20 W per module).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    At Level 1 (wire and link), high-speed lanes carry two bits per symbol with four-level signaling (PAM4), narrowing noise margin and requiring forward error correction (FEC). Past 1 to 3 m, copper attenuates PAM4 signals beyond what FEC can recover. Passive direct-attach copper (DAC) reaches 1 to 3 m inside one rack for roughly \$50, active optical cables span 3 to 30 m at roughly \$500, and pluggable optical transceivers (modules converting between electrical and optical signals) reach beyond 30 m at higher cost and power. Across 10,000 GPUs, about 20,000 upper-tier spine links (two per GPU, at an assumed \$500 and 20 W each) put optics alone at roughly \$10M and 400 kW, explaining why designers pack 70 to 100 kW per rack despite Lecture 2's cooling challenge.
+    At Level 1 (wire and link), high-speed lanes carry two bits per symbol with four-level signaling (PAM4), narrowing noise margin and requiring forward error correction (FEC). Past 1 to 3 m, copper attenuates PAM4 signals beyond what FEC can recover. Passive direct-attach copper (DAC) reaches 1 to 3 m inside one rack for roughly \$50, active optical cables span 3 to 30 m at roughly \$500, and pluggable optical transceivers (modules converting between electrical and optical signals) reach beyond 30 m at higher cost and power. Across 10,000 GPUs, about 20,000 upper-tier spine links (two per GPU, at an assumed \$500 per link) cost roughly \$10M, and one 20 W module per link adds 400 kW before counting the opposite ends, explaining why designers pack 70 to 100 kW per rack despite Lecture 2's cooling challenge.
 
-    \notecue{Watch for}{The photographs show older 10G and 40G parts for physical intuition; the pricing figures are assumptions from Systems Perspective 3.2.}
+    \notecue{Watch for}{The photographs show older 10G and 40G parts for physical intuition; the pricing figures are assumptions from Systems Perspective 3.1.}
 
     \notecue{Teach}{In a 50-minute class, skip this slide and open Section 2 directly with RDMA.}
 
@@ -272,9 +272,10 @@
   }
 \end{frame}
 
-\begin{frame}{RDMA takes the kernel and host copies off the data path}
+\begin{frame}{RDMA moves data without the kernel or host copies}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{rdma_path_step}{3}
+  \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{rdma_path_step}{3}\\[0.1cm]
+  {\small RDMA (remote direct memory access): the network card moves the data itself.}
   \mlsyscredit{Network Fabrics, \S3.4.1, figures 5 and 6, redrawn (interactive Explore figure: GPUDirect RDMA Data Path). Latencies: Definition 3.3.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -288,17 +289,10 @@
 
 \begin{frame}{InfiniBand prevents drops with credits; RoCE adds pauses}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=3.6cm,keepaspectratio]{ib_roce_step}{2}\\[0.15cm]
-  \begin{columns}[c]
-    \begin{column}{0.3\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.9cm,keepaspectratio]{infiniband-switch-cables.jpg}
-    \end{column}
-    \begin{column}{0.66\textwidth}
-      \small The reliable-delivery contract: completion with a bounded recovery tail.\\[0.1cm]
-      \uncover<2->{\footnotesize A drop on a Go-Back-N NIC at 50 GB/s resends about 250 KB.}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Photo: InfiniBand switch and cables, older generation (ChrisDag, CC BY 2.0, Wikimedia Commons). Network Fabrics, \S3.4.2, \S3.4.3, table 4.}
+  \mlsyssteps[width=0.95\textwidth,height=3.6cm,keepaspectratio]{ib_roce_step}{2}\\[0.2cm]
+  \uncover<2->{{\footnotesize RoCE: RDMA over Converged Ethernet.\enspace PFC: priority flow control.\enspace ECN: explicit congestion notification.}\\[0.3cm]
+  {\small Reliable-delivery contract: avoid losses or recover fast. One loss can resend 250 KB.}}
+  \mlsyscredit{Network Fabrics, \S3.4.2, \S3.4.3, table 4 (Go-Back-N recovery at 50 GB/s with a 5 \textmu s round trip).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Once RDMA moves transport onto the NIC, packet drops become costly. Traditional RDMA NICs use Go-Back-N recovery, where the receiver discards out-of-order arrivals and the sender resends from the lost packet onward. At 50 GB/s across a 5 \textmu s round-trip, one dropped packet forces roughly 250 KB of retransmission and stretches the collective tail. The two dominant fabrics suppress drops differently. InfiniBand builds credit-based link flow control into the link layer, where receivers advertise free buffer credits so senders transmit only when space exists. Because Ethernet was built to drop packets on overflow, RoCE adds Priority Flow Control (PFC) PAUSE frames and Explicit Congestion Notification (ECN) marks (queue-buildup signals telling senders to slow down) to keep queues lossless. Losslessness is a deployment choice for bounded tail recovery rather than a law of RDMA; newer PFC-free designs instead use selective endpoint retransmission, resending only the missing packets at the endpoints.
@@ -328,8 +322,8 @@
         \uncover<3->{350 MB shard & 7.0 ms & 28.0 ms & 4.0$\times$ } \\
         \bottomrule
       \end{tabular}\\[0.22cm]
-      \uncover<4->{{\footnotesize\textbf{RoCE at 400 Gb/s:}\enspace 4 KB = 5.08 \textmu s (still $\alpha$);\enspace 350 MB = 7.0 ms (matches NDR).}}\\[0.22cm]
-      \uncover<5->{\normalsize Crossover: $n^* = \alpha\beta = $ \textbf{75 KB} on NDR.}
+      \uncover<4->{{\small Raise RoCE to 400 Gb/s: 4 KB still takes 5.08 \textmu s,\\but 350 MB drops to 7.0 ms.}}\\[0.22cm]
+      \uncover<5->{\normalsize The two costs are equal at $n^* = \alpha\beta$,\\which is \textbf{75 KB} on NDR.}
     \end{column}
   \end{columns}
   \mlsyscredit{Network Fabrics, Napkin Math 3.1 and \S3.4.4 (modeled paths whose values vary by deployment; Hockney 1994).}
@@ -392,7 +386,7 @@
   }
 \end{frame}
 
-\begin{frame}[fragile]{Measured NCCL time fits the model at both ends only}
+\begin{frame}[fragile]{A measured AllReduce fits the model only at its two ends}
   \begin{columns}[c]
     \begin{column}{0.41\textwidth}
       {\footnotesize\textbf{all\_reduce\_perf} (excerpt)}\\[0.05cm]
@@ -406,16 +400,16 @@
  1073741824 4029.4 266.48 466.33
 \textcolor{mlsysaccent}{\textbf{17179869184  62648 274.23 479.90}}
 \end{semiverbatim}
-      {\footnotesize 8 H100s in one node, over NVLink.}
+      {\footnotesize NCCL is NVIDIA's collective library.\\Run: 8 H100s in one node, over NVLink.}
     \end{column}
     \begin{column}{0.57\textwidth}
       \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{nccl_measured.pdf}
     \end{column}
   \end{columns}
-  \mlsyscredit{NVIDIA exemplar-performance, nccl-tests all\_reduce\_perf sample output (out-of-place columns), via MLSysIM; Network Fabrics, figure 8. Model: floor = median time up to 64 KB; $\beta$ = algbw at 16 GB.}
+  \mlsyscredit{NVIDIA exemplar-performance, nccl-tests all\_reduce\_perf sample output (out-of-place columns), via MLSysIM; Collective Communication, figure 11. Model: floor = median time up to 64 KB; $\beta$ = algbw at 16 GB.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Does a real collective obey this clean two-parameter curve? Measured \texttt{all\_reduce\_perf} output from NCCL (NVIDIA's collective library from Lecture 0) on an 8-H100 NVLink node tests it directly. The six excerpted rows report \texttt{algbw} (bytes divided by time) and \texttt{busbw} (rescaled by the ring-AllReduce traffic factor $2(N-1)/N = 1.75$ for $N = 8$ GPUs, derived in Lecture 5, to compare against link rate). Fitting $\alpha$-$\beta$ to the extremes of all 32 points uses an approximately 17 \textmu s floor (median up to 64 KB) and 274 GB/s at 16 GB, placing the knee near 4.7 MB (5 MB in the chapter). The model matches both ends yet underpredicts time by up to $1.7\times$ between 8 and 128 MB, where gradient buckets sit, because multi-round startup, protocol switches, and pipelining ramp gradually.
+    Does a real collective obey this clean two-parameter curve? Measured \texttt{all\_reduce\_perf} output from NCCL (NVIDIA's collective library from Lecture 0) on an 8-H100 NVLink node tests it directly. The six excerpted rows report \texttt{algbw} (bytes divided by time) and \texttt{busbw} (rescaled by the ring-AllReduce traffic factor $2(N-1)/N = 1.75$ for $N = 8$ GPUs, derived in Lecture 5, to compare against link rate). Fitting $\alpha$-$\beta$ to the extremes of all 32 points uses an approximately 17 \textmu s floor (median up to 64 KB) and 274 GB/s at 16 GB, placing the knee near 4.7 MB (about 5 MB in Chapter 5, which develops this fit). The model matches both ends yet underpredicts time by up to $1.7\times$ between 8 and 128 MB, where gradient buckets sit, because multi-round startup, protocol switches, and pipelining ramp gradually.
 
     \notecue{Watch for}{This trace runs over intra-node NVLink rather than InfiniBand; it teaches the model's mid-size gap, while off-node NDR values differ.}
 
@@ -460,17 +454,10 @@
       {\scriptsize Radix $k$: ports per switch.}
     \end{column}
   \end{columns}
-  \vspace{0.05cm}\centering
-  \footnotesize
-  \begin{tabular}{@{}lrrr@{}}
-    \toprule
-    Switch, ports at 400 Gb/s ($k$) & 2 tiers: $k^2/2$ & 3 tiers: $k^3/4$ & 3-tier switches \\
-    \midrule
-    Quantum-2 class, $k = 64$ & 2,048 & 65,536 & 5,120 \\
-    102.4 Tb/s class, $k = 256$ (derived) & 32,768 & 4,194,304 & \\
-    \bottomrule
-  \end{tabular}
-  \mlsyscredit{Photo: older InfiniBand switch module (CC BY 2.5, Wikimedia Commons). Network Fabrics, fig. 9, Def. 3.6, \S3.5.2, \S3.10.1 (Al-Fares et al. 2008). $k = 256$ derived.}
+  \vspace{0.15cm}\centering
+  {\small This tree is \textbf{non-blocking}: with good routing, all GPUs can send at full rate at once.\\[0.12cm]
+  With 64-port switches: 2 tiers reach $k^2/2 = 2{,}048$ GPUs; 3 tiers reach $k^3/4 = 65{,}536$.}
+  \mlsyscredit{Photo: older InfiniBand switch module (CC BY 2.5, Wikimedia Commons). Network Fabrics, fig. 8, Def. 3.5 and 3.6, \S3.5.2 (Al-Fares et al. 2008).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     To deliver non-blocking bisection bandwidth from fixed-port switches, fat-trees (adapted for commodity data-center switches by Al-Fares et al., 2008) stack tiers until uplinks match downlinks. With 4-port switches, leaf switches attach GPUs, spine switches join leaves inside switching pods, and core switches link pods so every tier carries 16 links for 16 GPUs. Between pod 1 and pod 4, 4 equal-cost 5-switch paths exist, useful only when routing avoids ECMP collisions. With switch radix $k$ (ports per switch), two tiers support $k^2/2$ GPUs and three tiers support $k^3/4$. Using NVIDIA's 64-port 400 Gb/s Quantum-2 InfiniBand switches, two tiers cover 2,048 GPUs (fitting the 1,024-GPU cluster), while three tiers reach 65,536 GPUs with 5,120 switches ($5k^2/4$). A 256-port 102.4 Tb/s switch (derived) reaches 32,768 GPUs in two tiers, removing a whole tier of hops and optics.
@@ -486,19 +473,21 @@
   \begin{columns}[T]
     \begin{column}{0.45\textwidth}
       \begin{mlsyscard}{mlsysaccent}
-        \footnotesize\textbf{Given (scenario):} 1,024 GPUs (\$300M), 50 GB/s/GPU (cut 25.6 vs.\ 6.4 TB/s); 5 GB/GPU ring crossing every edge; 30\% of step communicates.
-      \end{mlsyscard}\par\vspace{0.06cm}
-      \footnotesize
-      \uncover<2->{Ring $2(N\!-\!1)/N = 1.998$; half ($512$) cross:\\
-      $5 \times 1.998 \times 512 = 5{,}115$ GB ($\div 25.6,\ 6.4$ TB/s)\\[0.06cm]}
-      \uncover<3->{Speed: $1/(0.70 + 0.30 \times 4) = $ \textbf{0.53} (47.4\% lost)\\[0.06cm]}
+        \footnotesize\textbf{Given (scenario)}\\[0.05cm]
+        1,024 GPUs, \$300M\\
+        30\% of each step communicates\\
+        Cut: 25.6 TB/s at 1:1, 6.4 TB/s at 4:1
+      \end{mlsyscard}\par\vspace{0.2cm}
+      \small
+      \uncover<3->{Step: $0.70 + 0.30 \times 4 = 1.90$\\[0.06cm]
+      Speed: $1/1.90 =$ \textbf{0.53}, so 47.4\% is lost\\[0.06cm]}
       \uncover<4->{Idle value: $47.4\% \times \$300\text{M} =$ \textbf{\$142.1M}}
     \end{column}
     \begin{column}{0.52\textwidth}
       \centering\uncover<2->{\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{oversub_bars.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Network Fabrics, Napkin Math 3.2 (30\% communication share is a scenario input; an equivalent-capacity cost with no equipment lost).}
+  \mlsyscredit{Network Fabrics, Napkin Math 3.2 (scenario: 5 GB per GPU, every ring edge crosses the cut; an equivalent-capacity cost, no equipment lost).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Because fat-tree switches are costly, teams often consider a 4:1 spine. Napkin Math 3.2 prices that choice on a \$300M, 1,024-GPU cluster (50 GB/s per GPU) in a separate scenario with a 5 GB/GPU payload, a 30\% communication share, and every ring edge crossing the cut. Before reading on, estimate the slowdown and idle dollars.
@@ -513,10 +502,11 @@
   }
 \end{frame}
 
-\begin{frame}{Rails give each GPU rank its own switch network}
+\begin{frame}{Rails give each GPU slot its own switch network}
   \centering
-  \mlsyssteps[width=0.9\textwidth,height=4.6cm,keepaspectratio]{rails_step}{3}
-  \mlsyscredit{Network Fabrics, figure 10, \S3.5.3, Napkin Math 3.3, and Lighthouse 3.1. Three nodes and four GPUs per node drawn.}
+  \mlsyssteps[width=0.9\textwidth,height=4.5cm,keepaspectratio]{rails_step}{3}\\[0.1cm]
+  {\small GPUs in the same slot hold the same part of the model, so their gradients stay on one rail.}
+  \mlsyscredit{Network Fabrics, figure 9, \S3.5.3, Napkin Math 3.3, and Lighthouse 3.1. Three nodes and four GPUs per node drawn.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     To avoid sending every gradient across a shared spine, rail-optimized topologies wire GPUs by local slot index rather than grouping whole nodes onto one rack switch. Inside each node, tensor parallelism stays on NVSwitch (met in Lecture 2). Across nodes, GPU 0 of every node connects to rail switch 0, GPU 1 to rail switch 1, and so on, forming 8 independent 128-GPU rails on the reference cluster. Because data-parallel replicas synchronize matching shards (GPU 0 to GPU 0), same-rank traffic stays on one rail. If a rail fits on one switch with 128+ ports, traversal drops from 3 switches to 1, cutting switch latency from 1.8 \textmu s to 0.6 \textmu s at 0.6 \textmu s per hop. Even with 64-port switches, rails isolate the eight rings. Cross-rank traffic such as Mixture-of-Experts (MoE) AllToAll token exchanges (met in Lecture 2; developed in Lectures 6 and 8) or misaligned pipelines crosses spine switches that bridge rails.
@@ -525,21 +515,21 @@
   }
 \end{frame}
 
-\begin{frame}{A torus suits neighbor rings and narrows AllToAll}
+\begin{frame}{A torus suits neighbor traffic but slows all-to-all traffic}
   \begin{columns}[c]
     \begin{column}{0.4\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.1cm]
-      {\footnotesize TPU v4 rewires $4{\times}4{\times}4$ cubes with optical circuit switches; each change takes 10 to 30 ms.}
+      {\footnotesize Google TPU v4. In a 3D torus, each chip links directly to six neighbors, with no switches.}
     \end{column}
     \begin{column}{0.57\textwidth}
       \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{torus_fattree.pdf}\\
-      {\footnotesize 4,096 endpoints: $16{\times}16{\times}16$ torus against a 3-tier fat-tree (derived).}
+      {\footnotesize 4,096 chips: $16{\times}16{\times}16$ torus vs.\ 3-tier fat-tree}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons. Network Fabrics, \S3.5.4 and \S3.5.5 (Jouppi et al. 2023).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Fat-trees and rails still buy thousands of switches. Beyond tapered dragonfly topologies (Kim et al., 2008), which group high-radix routers to cut long optical links, a 3D torus removes external switches altogether by wiring each chip directly to six neighbors. For 4,096 endpoints (derived), a $16 \times 16 \times 16$ torus offers 25.6 TB/s of bisection bandwidth and a 24-hop worst-case shortest path (diameter), compared with 102.4 TB/s and 5 hops for a three-tier fat-tree. That geometry suits neighbor rings while narrowing bisection-heavy MoE AllToAll traffic. Google's TPU v4 supercomputer (Jouppi et al., 2023; recall the TPU family from Lecture 2) eases that rigidity using micro-electromechanical systems (MEMS) optical circuit switches (steerable mirrors redirecting light directly) to rewire $4 \times 4 \times 4$ cubes in 10 to 30 ms per job.
+    Fat-trees and rails still buy thousands of switches. Beyond tapered dragonfly topologies (Kim et al., 2008), which group high-radix routers to cut long optical links, a 3D torus removes external switches altogether by wiring each chip directly to six neighbors. For 4,096 endpoints, a $16 \times 16 \times 16$ torus offers 25.6 TB/s of bisection bandwidth and a 24-hop worst-case shortest path (diameter), compared with 102.4 TB/s and 5 hops for a three-tier fat-tree. That geometry suits neighbor rings while narrowing bisection-heavy MoE AllToAll traffic. Google's TPU v4 supercomputer (Jouppi et al., 2023; recall the TPU family from Lecture 2) eases that rigidity using micro-electromechanical systems (MEMS) optical circuit switches (steerable mirrors redirecting light directly) to rewire $4 \times 4 \times 4$ cubes in 10 to 30 ms per job.
 
     \notecue{Teach}{In a 50-minute class, skip this slide, note that topology matches bisection and wiring to traffic, and move to Section 4.}
 
@@ -571,15 +561,15 @@
       {\small Incast: many senders transmit to one receiver port at once.}\\[0.1cm]
       \uncover<2->{\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{incast_bars.pdf}\\[0.05cm]
       {\small No. A 32 MB buffer fills in \textbf{2.5 \textmu s} and takes \textbf{640 \textmu s} to drain.}\\[0.1cm]}
-      \uncover<3->{\footnotesize Spread it in time (staggered buckets), space (staged reductions), and priority (traffic classes).}
+      \uncover<3->{\footnotesize Remedies: stagger transfers, combine in stages, prioritize gradients.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Parkis, CC BY-SA 3.0, Wikimedia Commons. Network Fabrics, Def. 3.10 and \S3.6.5 (worst case: 256 senders at 50 GB/s into one 400 Gb/s egress). Fill and drain times derived.}
+  \mlsyscredit{Photo: Parkis, CC BY-SA 3.0, Wikimedia Commons. Network Fabrics, Def. 3.10 and \S3.6.5 (worst case: 256 senders at 50 GB/s into one 400 Gb/s egress). }
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Incast occurs when many senders transmit at once to one receiver, such as checkpoint writes to storage (Lecture 4) or workers converging on one parent in a tree reduction (Lecture 5). Consider 256 senders at 50 GB/s targeting one 50 GB/s outgoing (egress) port with a 32 MB switch buffer. Decide whether a non-blocking fabric prevents overflow before reading on.
 
-    \notecue{Check}{No. Incast is an egress bottleneck, not a spine deficit; extra bisection never widens one receiver port. Even with idle spines, 256 senders push 12.8 TB/s into that 50 GB/s port (filling at about 12.75 TB/s), so the 32 MB buffer fills in 2.5 \textmu s and drains in 640 \textmu s (derived). Three mitigations stagger bursts in time (bucketed overlap), stage reductions in space (hierarchical trees), and separate traffic by priority. A tempting ``yes'' equates ``non-blocking'' with congestion-free under fan-in.}
+    \notecue{Check}{No. Incast is an egress bottleneck, not a spine deficit; extra bisection never widens one receiver port. Even with idle spines, 256 senders push 12.8 TB/s into that 50 GB/s port (filling at about 12.75 TB/s), so the 32 MB buffer fills in 2.5 \textmu s and drains in 640 \textmu s. Three mitigations stagger bursts in time (bucketed overlap), stage reductions in space (hierarchical trees), and separate traffic by priority. A tempting ``yes'' equates ``non-blocking'' with congestion-free under fan-in.}
 
     \notecue{Watch for}{Mitigations shrink incast without eliminating tail bursts; full lossless buffers still trigger pauses.}
 
@@ -613,15 +603,15 @@
       \uncover<2->{\begin{mlsyscard}{RedLine}
         \textbf{Microsoft, 2016: the answer is B}\\[0.1cm]
         Switches flooded the dead server's lossless packets to every port. PAUSE frames closed a loop of full buffers.\\[0.12cm]
-        \uncover<3->{\textbf{Recovery:} a watchdog drops one packet to free a slot and drain the ring.\\[0.08cm]
+        \uncover<3->{\textbf{Recovery:} a watchdog timer drops packets so the loop can drain.\\[0.08cm]
         \textbf{Fix:} keep broadcast out of lossless classes; drop when the address entry is incomplete.}
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Network Fabrics, Def.\ 3.9, fig.\ 12, War Story 3.1 (Guo et al., SIGCOMM 2016; interactive Explore figure: PFC Credit Deadlock).}
+  \mlsyscredit{Network Fabrics, Def.\ 3.9, fig.\ 11, War Story 3.1 (Guo et al., SIGCOMM 2016; interactive Explore figure).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    When that pause chain closes into a loop, it resolves the opening 2016 Microsoft puzzle (Guo et al., SIGCOMM 2016; War Story 3.1). Four switch queues fill to 16 of 16 slots each, all waiting to forward clockwise, and send counterclockwise PAUSE frames. That cyclic buffer dependency deadlock never drains even if hosts stop sending, confirming choice B from Slide 3. At Microsoft, a dead server's incomplete address entry triggered switch flooding of lossless packets to every port, closing a PAUSE loop. For recovery, a hardware PFC watchdog timer (such as 50 to 200 ms) drops one packet in switch 1, freeing a slot so the loop unwinds while RDMA retransmits. The permanent fix kept broadcast out of lossless classes and dropped packets on incomplete addresses.
+    When that pause chain closes into a loop, it resolves the opening 2016 Microsoft puzzle (Guo et al., SIGCOMM 2016; War Story 3.1). Four switch queues fill to 16 of 16 slots each, all waiting to forward clockwise, and send counterclockwise PAUSE frames. That cyclic buffer dependency deadlock never drains even if hosts stop sending, confirming choice B from Slide 3. At Microsoft, a dead server's incomplete address entry triggered switch flooding of lossless packets to every port, closing a PAUSE loop. For recovery, a hardware PFC watchdog timer (such as 50 to 200 ms) drops packets in switch 1, freeing space so the loop unwinds while RDMA retransmits. The permanent fix kept broadcast out of lossless classes and dropped packets on incomplete addresses.
 
     \notecue{Watch for}{InfiniBand is not automatically immune to credit loops; it prevents them with cycle-free routing and virtual lanes (separate buffer pools per link). Ultra Ethernet, the consortium-backed AI Ethernet specification, drops PFC for packet spraying (sending one flow's packets across multiple paths) and selective endpoint retransmission.}
 
@@ -691,7 +681,7 @@
 \begin{frame}{A 10\% bandwidth loss can waste 22,000 GPU-hours unseen}
   \centering
   \safeimg[width=0.88\textwidth,height=4.2cm,keepaspectratio]{silent_waste.pdf}\\[0.1cm]
-  {\small A link that trains at 200 instead of 400 Gb/s stays up at half bandwidth.}
+  {\small A link that connects at 200 instead of 400 Gb/s still reports itself as up.}
   \mlsyscredit{Network Fabrics, \S3.9 and \S3.9.1 (scenario: 10\% bandwidth loss slows each step 2 to 3\%; lines derived at \$2 per GPU-hour).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -728,15 +718,14 @@
         Step: 4.2 s $\rightarrow$ 4.8 s\\
         GPU utilization: 92\% $\rightarrow$ 85\%\\
         No errors in the job log
-      \end{mlsyscard}\par\vspace{0.15cm}
-      \centering\safeimg[width=0.7\textwidth,height=1.3cm,keepaspectratio]{qsfp-optical-module.jpg}
+      \end{mlsyscard}
     \end{column}
     \begin{column}{0.57\textwidth}
       \centering\uncover<2->{\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{diag_ladder.pdf}}\\[0.1cm]
-      {\footnotesize\uncover<3->{ib\_write\_bw: one pair at \textbf{24 GB/s}, expected 48. Check lanes, rate, and symbol errors.}}
+      {\small\uncover<3->{Step 3 finds one pair at \textbf{24 GB/s}, not 48.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: an optical module, the usual suspect (Jesseschulman, CC BY-SA 3.0, Wikimedia Commons). Network Fabrics, \S3.9.3 and Checkpoint 3.5.}
+  \mlsyscredit{Network Fabrics, \S3.9.3 and Checkpoint 3.5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Using those baselines on day 3 of the 1,024-GPU 175B job, step time rises from 4.2 s to 4.8 s (+14\%) and GPU utilization falls from 92\% to 85\% with zero errors in the job log. Pick the first check before reading on.
@@ -805,7 +794,7 @@
   }
 \end{frame}
 
-\begin{frame}{Microsoft's 2016 freeze lived at Level 4}
+\begin{frame}{A fabric has five levels; Microsoft's froze at Level 4}
   \begin{columns}[c]
     \begin{column}{0.22\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.5cm,keepaspectratio]{azure-datacenter-wenatchee-aerial.jpg}
@@ -815,11 +804,11 @@
     \end{column}
   \end{columns}
   \vspace{0.1cm}\centering
-  \uncover<2->{\small Every link was healthy; flow control decided when traffic completed.}
+  \uncover<2->{\small Flow control stopped the traffic, so faster links would not have helped.}
   \mlsyscredit{Photo: Tedder, CC BY 4.0, Commons (Azure Wenatchee; illustrative). Network Fabrics, fig.\ 3, \S3.12, War Story 3.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Together, the chapter's five-level fabric model answers today's driving question of what decides collective time and why a healthy-looking fabric can still stall a job. At Level 1 (wire), high-speed links pair four-level signaling (PAM4) with forward error correction (FEC), while copper covers 1 to 3 m and optics carry longer runs. At Level 2 (transport), $\alpha = 1.5$ \textmu s and $\beta = 50$ GB/s cross at 75 KB. At Level 3 (topology), non-blocking bisection reaches 25.6 TB/s versus 0.53 throughput under a worst-case 4:1 spine. Level 4 (load behavior) governs incast, PFC pauses, congestion control, and adaptive routing. Level 5 (cluster) combines four 256-GPU SuperPOD units into 1,024 GPUs. In Microsoft's 2016 outage, every wire and port was healthy, yet Level 4 flow control froze the fabric, confirming that tail collective completion defines performance. Keep three numbers in mind. They are the $9\times$ node cliff, the 75 KB crossover, and the $4\times$ cut penalty of a 4:1 spine.
+    Together, the chapter's five-level fabric model answers today's driving question of what decides collective time and why a healthy-looking fabric can still stall a job. At Level 1 (wire), high-speed links pair four-level signaling (PAM4) with forward error correction (FEC), while copper covers 1 to 3 m and optics carry longer runs. At Level 2 (transport), $\alpha = 1.5$ \textmu s and $\beta = 50$ GB/s cross at 75 KB. At Level 3 (topology), non-blocking bisection reaches 25.6 TB/s versus 0.53 throughput under a worst-case 4:1 spine. Level 4 (load behavior) governs incast, PFC pauses, congestion control, and adaptive routing. Level 5 (cluster) combines four 256-GPU SuperPOD units into 1,024 GPUs. In Microsoft's 2016 outage, one dead server led Level 4 flow control to freeze the lossless traffic, which faster links would not have prevented, confirming that tail collective completion defines performance. Keep three numbers in mind. They are the $9\times$ node cliff, the 75 KB crossover, and the $4\times$ cut penalty of a 4:1 spine.
 
     \notecue{Next}{The next slide distills Lecture 3's five takeaways.}
   }
@@ -863,7 +852,7 @@
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
     \item \textbf{Read:} Network Fabrics, \S3.2 to \S3.9 and \S3.11; redo Napkin Math 3.2 for a 2:1 spine.
-    \item \textbf{Explore:} \emph{GPUDirect RDMA Data Path} (\S3.4.1) and \emph{PFC Credit Deadlock} (\S3.6.2) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{GPUDirect RDMA Data Path} (\S3.4.1) and \emph{A PFC Deadlock} (\S3.6.2) on mlsysbook.ai/vol2/.
     \item Hockney, ``The Communication Challenge for MPP,'' \emph{Parallel Computing}, 1994.
     \item Al-Fares, Loukissas, and Vahdat, ``A Scalable, Commodity Data Center Network Architecture,'' SIGCOMM 2008.
     \item Guo et al., ``RDMA over Commodity Ethernet at Scale,'' SIGCOMM 2016.
@@ -872,7 +861,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 3 (\S3.2 to \S3.9 and \S3.11), redo Napkin Math 3.2 for a 2:1 spine to verify the 23.1\% throughput loss, and explore the online interactive figures \emph{GPUDirect RDMA Data Path} and \emph{PFC Credit Deadlock}. The five papers anchor the lecture's sections, pairing Hockney ($\alpha$-$\beta$), Al-Fares et al. (fat-trees), Guo et al. (RoCE and PFC deadlock), Gangidi et al. (Meta 400G RoCE), and Jouppi et al. (TPU v4 optical switching).
+    Read Chapter 3 (\S3.2 to \S3.9 and \S3.11), redo Napkin Math 3.2 for a 2:1 spine to verify the 23.1\% throughput loss, and explore the online interactive figures \emph{GPUDirect RDMA Data Path} and \emph{A PFC Deadlock}. The five papers anchor the lecture's sections, pairing Hockney ($\alpha$-$\beta$), Al-Fares et al. (fat-trees), Guo et al. (RoCE and PFC deadlock), Gangidi et al. (Meta 400G RoCE), and Jouppi et al. (TPU v4 optical switching).
 
     \notecue{Next}{The closing slide transitions from inter-GPU fabrics to Lecture 4's data and checkpoint storage.}
   }

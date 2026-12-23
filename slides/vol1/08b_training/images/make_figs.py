@@ -45,33 +45,33 @@ totals = [_NUMS[k] for k in TOTAL_KEYS]
 
 def scoreboard(path, k, costs=None, alt=False):
     """alt adds option B of the vote, segment checkpointing at 35.5 GB, as a
-    hollow bar beside the chosen option (Napkin Math 8.8)."""
+    fifth, dashed bar beside option A (Napkin Math 8.8)."""
     fig, ax = plt.subplots(figsize=(5.4, 2.5))
     for i, t in enumerate(totals):
         shown = i < k
         a = 1.0 if shown else 0.0
-        xpos = i - 0.17 if alt and i == 3 else i
-        width = 0.32 if alt and i == 3 else 0.58
-        ax.bar(xpos, STATIC, width, color=C['neutral'], alpha=a)
-        ax.bar(xpos, t - STATIC, width, bottom=STATIC, color=C['data'], alpha=a)
-        label(ax, xpos, max(t, CAP) + 18, f"{ {598.0: '598', 311.0: '311', 109.6: '109.6', 66.8: '66.8'}[t]} GB", C['data'] if t < CAP else C['danger'], shown, ha='center', fontsize=15 if not (alt and i == 3) else 14)
+        ax.bar(i, STATIC, 0.58, color=C['neutral'], alpha=a)
+        ax.bar(i, t - STATIC, 0.58, bottom=STATIC, color=C['data'], alpha=a)
+        label(ax, i, max(t, CAP) + 18, f"{ {598.0: '598', 311.0: '311', 109.6: '109.6', 66.8: '66.8'}[t]} GB", C['data'] if t < CAP else C['danger'], shown, ha='center', fontsize=13 if alt else 15)
         if costs:
-            label(ax, i, 395, costs[i], C['compute'], i > 0, ha='center', va='bottom', fontsize=11.5, linespacing=1.1)
+            label(ax, i, 420, costs[i], C['compute'], i > 0, ha='center', va='bottom', fontsize=11.5, linespacing=1.1)
+    right = 4.5 if alt else 3.5
     if alt:
-        ax.bar(3.19, 35.5, 0.32, color='white', edgecolor=C['compute'], lw=1.8, ls='--')
-        ax.text(3.19, 150, 'B:\n35.5', color=C['compute'], fontsize=14, fontweight='bold', ha='center', va='bottom', linespacing=1.0)
+        ax.bar(4, 35.5, 0.58, color='white', edgecolor=C['compute'], lw=1.8, ls='--')
+        label(ax, 4, CAP + 18, '35.5 GB', C['compute'], True, ha='center', fontsize=13)
     ax.axhline(CAP, color=C['memory'], lw=2, ls='--', zorder=0)
-    ax.text(3.55, CAP, 'H100\n85.9 GB\n(80 GiB)', color=C['memory'], fontsize=14, fontweight='bold', ha='left', va='center')
+    ax.text(right + 0.05, CAP, 'H100\n85.9 GB\n(80 GiB)', color=C['memory'], fontsize=14, fontweight='bold', ha='left', va='center')
     if costs:
-        ax.text(2.0, 540, 'What each step cost', color=C['compute'], fontsize=13, fontweight='bold', ha='center')
+        ax.text(2.0, 572, 'What each step cost', color=C['compute'], fontsize=13, fontweight='bold', ha='center')
     else:
-        if alt:
-            ax.text(3.45, 425, 'dashed: B, checkpoint', color=C['compute'], fontsize=14, fontweight='bold', ha='right')
-        ax.text(3.45, 575, 'gray: static 24 GB', color=C['neutral'], fontsize=14, fontweight='bold', ha='right')
-        ax.text(3.45, 500, 'green: activations', color=C['data'], fontsize=14, fontweight='bold', ha='right')
-    ax.set_xticks(range(4), names, fontsize=14)
+        ax.text(right - 0.05, 575, 'gray: static 24 GB', color=C['neutral'], fontsize=14, fontweight='bold', ha='right')
+        ax.text(right - 0.05, 500, 'green: activations', color=C['data'], fontsize=14, fontweight='bold', ha='right')
+    if alt:
+        ax.set_xticks(range(5), names[:3] + ['A: micro-\nbatches', 'B: check-\npoints'], fontsize=12)
+    else:
+        ax.set_xticks(range(4), names, fontsize=14)
     ax.tick_params(axis='y', labelsize=14)
-    ax.set_xlim(-0.5, 3.5)
+    ax.set_xlim(-0.5, right)
     ax.set_ylim(0, 660)
     ax.set_ylabel('GB per step', fontsize=14)
     sp.save(fig, path)
@@ -178,7 +178,7 @@ for k in (1, 2):
         axg.plot([xv, xv], [-0.18, 0.18], color=C['memory'], lw=2.5)
     axg.text(W0, -0.3, '0.5', ha='center', va='top', fontsize=12, fontweight='bold', color=C['text'])
     axg.text(W0 + spacing, -0.3, '0.50049', ha='center', va='top', fontsize=11, color=C['memory'])
-    axg.text(W0, -0.78, '0.5 + 0.0001 is stored as 0.5', ha='left', va='top', fontsize=11, color=C['danger'], fontweight='bold')
+    axg.text(W0, -0.78, '0.5 + 0.0001 is stored as 0.5', ha='center', va='top', fontsize=11, color=C['danger'], fontweight='bold')
     axg.annotate('', xy=(W0 + UPD, 0.42), xytext=(W0, 0.42), arrowprops=dict(arrowstyle='-|>', color=C['compute'], lw=2.2))
     axg.text(W0 + UPD / 2, 0.55, '+0.0001', ha='center', va='bottom', fontsize=12, fontweight='bold', color=C['compute'])
     axg.plot([W0 + UPD], [0], 'o', ms=8, mfc='white', mec=C['compute'], mew=2)
@@ -260,7 +260,7 @@ FFN = 419.4304
 SCORES = 4194.304
 NORM = 10
 parts = [(PROJ, 'memory'), (FFN, 'compute'), (SCORES, 'danger'), (NORM, 'neutral')]
-copies = [(2, f'P\n{2} B'), (1, f'mask\n{1} B'), (2, f'dropped P\n{2} B')]
+copies = [(2, f'softmax\n{2} B'), (1, f'mask\n{1} B'), (2, f'dropout\n{2} B')]
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.6))
     x = 0
@@ -268,9 +268,10 @@ for k in (1, 2):
         ax.barh(1.45, w, left=x, color=C[ck], height=0.5, edgecolor='white')
         x += w
     ax.text(x + 150, 1.45, f'{x:,.0f} MB', va='center', fontsize=13, fontweight='bold', color=C['text'])
-    for xt, t, ck in [(0, 'proj. 419', 'memory'), (2300, 'scores 4,194: 83%', 'danger')]:
+    for xt, t, ck in [(2300, 'scores 4,194: 83%', 'danger')]:
         ax.text(xt, 1.0, t, color=C[ck], fontsize=12, fontweight='bold', va='center')
-    ax.text(8100, 2.05, '× 48 layers: scores are 201 of 287 GB', color=C['danger'], fontsize=12, fontweight='bold', va='center', ha='right')
+    ax.text(0, 1.98, 'projections and feed-forward: 419 each', color=C['text'], fontsize=12, fontweight='bold', va='center')
+    ax.text(5250, 0.88, 'scores in all 48 layers:\n201 of 287 GB', color=C['danger'], fontsize=12, fontweight='bold', va='center', linespacing=1.05)
     shown = k == 2
     a = 1.0 if shown else 0.0
     x0 = PROJ + FFN
@@ -281,7 +282,7 @@ for k in (1, 2):
         x0 += w
     for xe in (PROJ + FFN, PROJ + FFN + SCORES):
         ax.plot([xe, xe], [1.2, 0.31], color=C['danger'], lw=1.2, ls=':', alpha=a)
-    label(ax, 5250, 0, 'FlashAttention\nstores none; it keeps\na max and a sum per row', C['memory'], shown, va='center', fontsize=12, linespacing=1.05)
+    label(ax, 5250, -0.12, 'FlashAttention\nstores none; it keeps\na max and a sum per row', C['memory'], shown, va='center', fontsize=12, linespacing=1.05)
     ax.set_xlim(0, 8200)
     ax.set_ylim(-1.3, 2.3)
     ax.set_yticks([])
@@ -457,7 +458,7 @@ for k in (1, 2):
     label(ax, 9, 3.8, '71% less memory, about 33% more arithmetic', C['data'], k == 2, va='center', fontsize=11.5)
     ax.set_xlim(0, 50)
     ax.set_ylim(0, 58)
-    ax.set_xlabel('Checkpoints k (curve derived from table 13)', fontsize=11)
+    ax.set_xlabel('Number of checkpoints k (curve derived from table 9)', fontsize=11)
     ax.set_ylabel('Layers of activations')
     ax.grid(color=C['grid'], lw=0.5)
     ax.set_axisbelow(True)
@@ -497,31 +498,31 @@ def mixed_precision_steps():
         s.append(_arr(576, 78, 644, 78, C['data']))
         s.append(_box(648, 24, 248, 108, C['data_l'], C['data'], 2.6))
         s.append(text(772, 56, '2. Forward (FP16)', C['data'], 22, 700, 'middle'))
-        s.append(text(772, 92, 'Tensor Cores; acts 2 B', C['text'], 20, 400, 'middle'))
+        s.append(text(772, 92, 'activations stored: 2 B', C['text'], 20, 400, 'middle'))
 
         # Step 2: Loss scale -> Backward -> Copy & Unscale
         if step >= 2:
             s.append(_arr(772, 136, 772, 174, C['compute']))
             s.append(_box(648, 178, 248, 96, C['compute_l'], C['compute'], 2.6))
             s.append(text(772, 208, '3. Scale Loss × S', C['compute'], 22, 700, 'middle'))
-            s.append(text(772, 242, 'shift small grads up', C['text'], 20, 400, 'middle'))
+            s.append(text(772, 242, 'lifts small gradients', C['text'], 20, 400, 'middle'))
 
             s.append(_arr(644, 226, 576, 226, C['compute']))
             s.append(_box(340, 178, 232, 96, C['compute_l'], C['compute'], 2.6))
             s.append(text(456, 208, '4. Backward (FP16)', C['compute'], 22, 700, 'middle'))
-            s.append(text(456, 242, 'scaled grads (2 B)', C['text'], 20, 400, 'middle'))
+            s.append(text(456, 242, 'scaled gradients (2 B)', C['text'], 20, 400, 'middle'))
 
             s.append(_arr(336, 226, 268, 226, C['compute']))
             s.append(_box(24, 178, 240, 96, C['network_l'], C['network'], 2.6))
-            s.append(text(144, 208, '5. Copy & Unscale ÷ S', C['network'], 21, 700, 'middle'))
-            s.append(text(144, 242, 'FP32 grads; skip if Inf', C['text'], 20, 400, 'middle'))
+            s.append(text(144, 208, '5. Divide by S', C['network'], 21, 700, 'middle'))
+            s.append(text(144, 242, 'FP32; skip on overflow', C['text'], 20, 400, 'middle'))
 
         # Step 3: Return arrow (Stage 6: Update FP32 Master) + summary banner
         if step >= 3:
             s.append(_arr(144, 174, 144, 136, C['memory'], 3.6))
             s.append(text(162, 155, '6. Update', C['memory'], 20, 700, 'start'))
             s.append(_box(24, 294, 872, 52, C['memory_l'], C['memory'], 2.2))
-            s.append(text(460, 320, 'Static state stays 16 B/param; BF16 drops stages 3 & 5 (keeps master).', C['memory'], 21, 700, 'middle'))
+            s.append(text(460, 320, 'BF16 needs no loss scaling (steps 3 and 5) but keeps the master weights.', C['memory'], 21, 700, 'middle'))
 
         (out / f'mixed_precision_step{step}.svg').write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">\n'
@@ -531,43 +532,27 @@ def mixed_precision_steps():
 mixed_precision_steps()
 
 def grad_accum_steps():
-    """3-step vector diagram matching vol1:fig-grad-accumulation (§8.6.5)."""
-    W, H = 900, 250
+    """3-step vector diagram after vol1:fig-grad-accumulation (§8.6.5), drawn
+    for the running case: two micro-batches of 16, then one update."""
+    W, H = 900, 300
     for step in (1, 2, 3):
         s = []
-        # Micro-batch 1 (always shown)
-        s.append(_box(18, 10, 212, 106, C['data_l'], C['data'], 2.4))
-        s.append(text(124, 37, 'Micro-batch 1 (b)', C['data'], 23, 700, 'middle'))
-        s.append(text(124, 67, 'fwd: alloc A1', C['text'], 23, 400, 'middle'))
-        s.append(text(124, 96, 'bwd: free A1, +g1', C['compute'], 23, 700, 'middle'))
-        s.append(_arr(124, 120, 124, 158, C['compute']))
-
-        # Persistent gradient accumulator bar
-        s.append(_box(18, 162, 658, 78, C['compute_l'], C['compute'], 2.6))
-        g_txt = 'Accumulated gradient buffer:  g = g1' if step == 1 else 'Accumulated gradient buffer:  g = g1 + g2 + g3'
-        s.append(text(347, 187, g_txt, C['compute'], 23.5, 700, 'middle'))
-        s.append(text(347, 220, 'Each g1..gK = mean gradient over b examples', C['text'], 23, 400, 'middle'))
-
-        # Step 2: Micro-batches 2 and 3 reuse the same activation slot
-        if step >= 2:
-            for idx, (x0, a_lbl, g_lbl) in enumerate([(241, 'A2', 'g2'), (464, 'A3', 'g3')], 2):
-                s.append(_box(x0, 10, 212, 106, C['data_l'], C['data'], 2.4))
-                s.append(text(x0 + 106, 37, f'Micro-batch {idx} (b)', C['data'], 23, 700, 'middle'))
-                s.append(text(x0 + 106, 67, f'reuses slot: {a_lbl}', C['text'], 23, 400, 'middle'))
-                s.append(text(x0 + 106, 96, f'bwd: free {a_lbl}, +{g_lbl}', C['compute'], 23, 700, 'middle'))
-                s.append(_arr(x0 + 106, 120, x0 + 106, 158, C['compute']))
-            s.append(_box(720, 10, 164, 106, C['data_l'], C['data'], 2.4))
-            s.append(text(802, 37, 'Peak live', C['data'], 23, 700, 'middle'))
-            s.append(text(802, 67, '1 micro-batch', C['text'], 23, 700, 'middle'))
-            s.append(text(802, 96, '(b, not K·b)', C['data'], 23, 400, 'middle'))
-
-        # Step 3: One optimizer step after K micro-batches
+        for idx, x0 in ((1, 18), (2, 343)):
+            if step < idx:
+                continue
+            s.append(_box(x0, 10, 305, 128, C['data_l'], C['data'], 2.4))
+            s.append(text(x0 + 152, 40, f'Micro-batch {idx}', C['data'], 25, 700, 'middle'))
+            s.append(text(x0 + 152, 76, '16 sequences', C['text'], 24, 400, 'middle'))
+            s.append(text(x0 + 152, 110, 'activations freed after', C['text'], 24, 400, 'middle'))
+            s.append(_arr(x0 + 152, 142, x0 + 152, 196, C['compute']))
+            s.append(text(x0 + 168, 168, f'mean gradient g{idx}', C['compute'], 22, 700, 'start'))
+        s.append(_box(18, 200, 630, 80, C['compute_l'], C['compute'], 2.6))
+        s.append(text(333, 240, 'Gradient buffer:  g1' + (' + g2' if step >= 2 else ''), C['compute'], 26, 700, 'middle'))
         if step >= 3:
-            s.append(_arr(680, 201, 716, 201, C['memory'], 3.5))
-            s.append(_box(720, 128, 164, 112, C['memory_l'], C['memory'], 2.8))
-            s.append(text(802, 155, '1 Update', C['memory'], 23.5, 700, 'middle'))
-            s.append(text(802, 187, 'g ÷ K', C['compute'], 23.5, 700, 'middle'))
-            s.append(text(802, 219, 'θ0 → θ1', C['text'], 23, 700, 'middle'))
+            s.append(_arr(652, 240, 700, 240, C['memory'], 3.5))
+            s.append(_box(704, 184, 180, 112, C['memory_l'], C['memory'], 2.8))
+            s.append(text(794, 220, 'One update', C['memory'], 25, 700, 'middle'))
+            s.append(text(794, 260, '(g1 + g2) ÷ 2', C['text'], 24, 400, 'middle'))
 
         (out / f'grad_accum_step{step}.svg').write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">\n'
@@ -642,10 +627,10 @@ def zero_shard_steps():
     # ZeRO-2:       16 W +  2 G + 12 opt = 30 GB
     # ZeRO-3/FSDP:   2 W +  2 G + 12 opt = 16 GB
     zrows = [
-        ('DDP (ZeRO-0)', [(16, 'W', 'memory'), (16, 'G', 'network'), (96, 'opt. state 96', 'compute')], '128 GB (no fit)', 1),
-        ('ZeRO-1', [(16, 'W', 'memory'), (16, 'G', 'network'), (12, '', 'compute')], '44 GB (opt/8)', 2),
-        ('ZeRO-2', [(16, 'W', 'memory'), (2, '', 'network'), (12, '', 'compute')], '30 GB (+grad/8)', 2),
-        ('ZeRO-3 / FSDP', [(2, '', 'memory'), (2, '', 'network'), (12, '', 'compute')], '16 GB (all/8, fits)', 3),
+        ('Full copy (DDP)', [(16, 'W', 'memory'), (16, 'G', 'network'), (96, 'optimizer 96', 'compute')], '128 GB', 1),
+        ('Split optimizer\n(ZeRO-1)', [(16, 'W', 'memory'), (16, 'G', 'network'), (12, '', 'compute')], '44 GB', 2),
+        ('+ gradients\n(ZeRO-2)', [(16, 'W', 'memory'), (2, '', 'network'), (12, '', 'compute')], '30 GB', 2),
+        ('+ weights\n(ZeRO-3, FSDP)', [(2, '', 'memory'), (2, '', 'network'), (12, '', 'compute')], '16 GB', 3),
     ]
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.4, 2.65))
@@ -659,7 +644,7 @@ def zero_shard_steps():
                 if txt and w >= 14:
                     label(ax, x + w / 2, y, txt, 'white', shown, ha='center', va='center', fontsize=10.5)
                 x += w
-            ax.text(-2, y, name, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'] if shown else 'white')
+            ax.text(-2, y, name, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'] if shown else 'white', linespacing=1.0)
             tcol = C['danger'] if x > CAP else C['data']
             bb = dict(facecolor='white', edgecolor='none', pad=1.2) if shown else None
             label(ax, x + 2.5, y, tot_txt, tcol, shown, va='center', fontsize=11.5, bbox=bb)

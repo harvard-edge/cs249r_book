@@ -141,7 +141,7 @@ def theft(path):
     save(fig, path)
 theft('theft_types.svg')
 fig, ax = plt.subplots(figsize=(5.8, 1.45))
-rows = [('ada', 2.0 * 1000000.0, 'compute', '< 2M queries: weight matrix'), ('babbage', 4.0 * 1000000.0, 'compute', '< 4M queries: weight matrix'), ('gpt-3.5-turbo', 40.0 * 1000000.0, 'neutral', '< 40M queries: hidden width')]
+rows = [('ada', 2.0 * 1000000.0, 'compute', '< 2M queries: width 1,024'), ('babbage', 4.0 * 1000000.0, 'compute', '< 4M queries: width 2,048'), ('gpt-3.5-turbo', 40.0 * 1000000.0, 'neutral', '< 40M: found, not published')]
 for i, (lab, v, ck, txt) in enumerate(rows):
     y = len(rows) - 1 - i
     ax.barh(y, v, color=C[ck], height=0.6)
@@ -272,19 +272,18 @@ def attest(path, step):
     fig, ax = canvas(W, H)
     box(ax, 0.04, 1.30, 1.38, 0.96, '1. Restarted node\nboots in TEE', V2['c1_l'], V2['c1'], fs=9.8)
     arrow(ax, (1.42, 1.78), (2.24, 1.78), V2['c1'], lw=2.0)
-    ax.text(1.83, 1.88, 'quote', ha='center', va='bottom', fontsize=11.5, color=V2['c1'], fontweight='bold')
-    ax.text(1.83, 1.66, 'FW+hash', ha='center', va='top', fontsize=10.5, color=V2['gray'])
+    ax.text(1.83, 1.88, 'signed\nevidence', ha='center', va='bottom', fontsize=11.5, color=V2['c1'], fontweight='bold')
     box(ax, 2.24, 1.30, 1.38, 0.96, '2. Verifier\npolicy check', V2['c3_l'], V2['c3'], fs=10.0)
     a2 = 1.0 if step >= 2 else 0.0
     arrow(ax, (3.62, 1.78), (4.36, 1.78), V2['ok'], lw=2.0, alpha=a2)
     ax.text(3.99, 1.88, 'match', ha='center', va='bottom', fontsize=11.5, color=V2['ok'], fontweight='bold', alpha=a2)
-    box(ax, 4.36, 1.30, 1.40, 0.96, '3. Key service\n(KMS)', V2['ok_l'], V2['ok'], fs=10.0, alpha=a2)
+    box(ax, 4.36, 1.30, 1.40, 0.96, '3. Key service', V2['ok_l'], V2['ok'], fs=10.0, alpha=a2)
     arrow(ax, (2.93, 1.30), (2.93, 0.88), V2['risk'], lw=2.0, alpha=a2)
     ax.text(3.03, 1.09, 'mismatch', ha='left', va='center', fontsize=11.0, color=V2['risk'], fontweight='bold', alpha=a2)
-    box(ax, 1.96, 0.08, 1.94, 0.80, 'Tampered node denied\nno key, out of ring', V2['risk_l'], V2['risk'], fs=10.0, alpha=a2)
+    box(ax, 1.96, 0.08, 1.94, 0.80, 'Tampered node denied\nno key, cannot rejoin', V2['risk_l'], V2['risk'], fs=10.0, alpha=a2)
     a3 = 1.0 if step >= 3 else 0.0
     arrow(ax, (5.06, 1.30), (5.06, 0.88), V2['ok'], lw=2.0, alpha=a3)
-    ax.text(4.95, 1.09, 'sealed key', ha='right', va='center', fontsize=11.0, color=V2['ok'], fontweight='bold', alpha=a3)
+    ax.text(4.95, 1.09, 'key', ha='right', va='center', fontsize=11.0, color=V2['ok'], fontweight='bold', alpha=a3)
     box(ax, 4.10, 0.08, 1.66, 0.80, 'Loads checkpoint\nadds to $T_{\\mathrm{sync}}$', V2['c2_l'], V2['c2'], fs=10.0, alpha=a3)
     save(fig, path)
 for k in (1, 2, 3):
@@ -333,11 +332,11 @@ def audit_roc(path, step):
     ax.plot(fpr, fpr, color=C['neutral'], ls='--', lw=1.4)
     ax.plot(fpr, ceil, color=C['text'], lw=2.6, alpha=a2)
     ax.plot(fpr, aud, color=C['memory'], lw=2.6)
-    ax.text(0.04, 1.0, 'DP ceiling, $\\epsilon$ = 1\n(upper bound)', fontsize=12, color=C['text'], fontweight='bold', va='top', ha='left', alpha=a2)
+    ax.text(0.04, 1.2, 'privacy guarantee, $\\epsilon$ = 1\n(upper bound)', fontsize=12, color=C['text'], fontweight='bold', va='top', ha='left', alpha=a2)
     ax.text(0.62, 0.55, 'audit\n(lower bound)', fontsize=12, color=C['memory'], fontweight='bold', va='top')
     ax.text(0.8, 0.7, 'chance', fontsize=10.5, color=C['neutral'], ha='left', va='top')
     ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1.02)
+    ax.set_ylim(0, 1.22)
     ax.set_xticks([0, 0.5, 1])
     ax.set_yticks([0, 0.5, 1])
     ax.set_xlabel('Nonmembers flagged (FPR)')

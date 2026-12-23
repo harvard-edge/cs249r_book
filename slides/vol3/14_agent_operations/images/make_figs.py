@@ -8,9 +8,9 @@ images/trace_run.py recorded. "OA" is the rendered chapter, Operating Agents. Th
 (tail-sampling-pipeline, canary-deployment-pipeline, SPRT corridor) are
 page-sized and fall below the legibility floor on a slide, so they are
 redrawn here at slide size:
-  - tail_pipe_step*: OA figure 1 (tail-sampling-pipeline.svg).
-  - stages_step*: OA figure 2 (vol3-canary-deployment-pipeline.svg).
-  - sprt_step*: OA figure 3 (vol3_eval_margin_sprt_corridor.svg), with
+  - tail_pipe_step*: OA figure 2 (tail-sampling-pipeline.svg).
+  - stages_step*: OA figure 3 (vol3-canary-deployment-pipeline.svg).
+  - sprt_step*: OA sequential monitoring (§14.5.3; vol3_eval_margin_sprt_corridor.svg), with
     illustrative walks added.
 Full-width diagrams are 900 px wide with type of 18 px or more; column
 figures are drawn at 5.4 x 3.6 in (or 540 px wide). Plots use slideplot.
@@ -202,13 +202,13 @@ gantt('cut_step2.svg', done, 12.6, ghost=[('run_tests', t_chk + cut, iv['tests']
 def records(k):
     s = Svg(900, 400)
     s.box(300, 14, 300, 64, 'One runtime event', ('model call, tool run, or check',), 'plain', tsize=20, ssize=18)
-    cards = [(30, 'Diagnostic trace', ('timing and debugging', 'may sample, cut, or drop'), 'think'), (330, 'Trajectory log', ('recovery rebuilds from it', 'never sampled'), 'store'), (630, 'Accounting record', ('every trial, verdict,', 'spend, and drop'), 'ok')]
+    cards = [(30, 'Diagnostic trace', ('timing and debugging', 'may sample, cut, or drop'), 'think'), (330, 'Trajectory log', ('every acknowledged step', 'never sampled'), 'store'), (630, 'Accounting record', ('every trial, verdict,', 'spend, and drop'), 'ok')]
     for i, (x, t, subs, role) in enumerate(cards):
         sh = k >= i + 1
         s.arrow([(450, 78), (x + 120, 160)], P[role][1], show=sh)
         s.box(x, 162, 240, 120, t, subs, role, show=sh, tsize=21, ssize=18)
     s.text(150, 318, 'Explains one trial', 18, P['think'][2], bold=True)
-    s.text(450, 318, 'Lecture 11', 18, P['store'][2], bold=True, show=k >= 2)
+    s.text(450, 318, 'Restores a crashed trial', 18, P['store'][2], bold=True, show=k >= 2)
     s.text(750, 318, 'Every rate comes from here', 18, P['ok'][2], bold=True, show=k >= 3)
     s.text(450, 375, "A span's status is not a task verdict.", 20, P['fault'][2], bold=True, show=k >= 3)
     s.save(f'records_step{k}.svg')
@@ -240,12 +240,14 @@ def head_miss(k):
         if idx == 2 and k < 2:
             continue
         ax.plot(ns, {'p = 1%': [99.0, 98.01, 97.0299, 96.059601, 95.09900499, 94.14801494, 93.20653479, 92.27446944, 91.35172475, 90.4382075, 89.53382543, 88.63848717, 87.7521023, 86.87458128, 86.00583546, 85.14577711, 84.29431934, 83.45137615, 82.61686238, 81.79069376, 80.97278682, 80.16305895, 79.36142836, 78.56781408, 77.78213594, 77.00431458, 76.23427143, 75.47192872, 74.71720943, 73.97003734, 73.23033697, 72.4980336, 71.77305326, 71.05532273, 70.3447695, 69.6413218, 68.94490859, 68.2554595, 67.57290491, 66.89717586, 66.2282041, 65.56592206, 64.91026284, 64.26116021, 63.61854861, 62.98236312, 62.35253949, 61.72901409, 61.11172395, 60.50060671, 59.89560065, 59.29664464, 58.70367819, 58.11664141, 57.535475, 56.96012025, 56.39051905, 55.82661385, 55.26834772, 54.71566424], 'p = 10%': [90.0, 81.0, 72.9, 65.61, 59.049, 53.1441, 47.82969, 43.046721, 38.7420489, 34.86784401, 31.38105961, 28.24295365, 25.41865828, 22.87679245, 20.58911321, 18.53020189, 16.6771817, 15.00946353, 13.50851718, 12.15766546, 10.94189891, 9.847709022, 8.86293812, 7.976644308, 7.178979877, 6.461081889, 5.8149737, 5.23347633, 4.710128697, 4.239115828, 3.815204245, 3.43368382, 3.090315438, 2.781283894, 2.503155505, 2.252839954, 2.027555959, 1.824800363, 1.642320327, 1.478088294, 1.330279465, 1.197251518, 1.077526366, 0.9697737298, 0.8727963568, 0.7855167211, 0.706965049, 0.6362685441, 0.5726416897, 0.5153775207, 0.4638397687, 0.4174557918, 0.3757102126, 0.3381391914, 0.3043252722, 0.273892745, 0.2465034705, 0.2218531234, 0.1996678111, 0.17970103], 'p = 5%': [95.0, 90.25, 85.7375, 81.450625, 77.37809375, 73.50918906, 69.83372961, 66.34204313, 63.02494097, 59.87369392, 56.88000923, 54.03600877, 51.33420833, 48.76749791, 46.32912302, 44.01266687, 41.81203352, 39.72143185, 37.73536025, 35.84859224, 34.05616263, 32.3533545, 30.73568677, 29.19890243, 27.73895731, 26.35200945, 25.03440897, 23.78268853, 22.5935541, 21.46387639, 20.39068257, 19.37114845, 18.40259102, 17.48246147, 16.6083384, 15.77792148, 14.9890254, 14.23957413, 13.52759543, 12.85121566, 12.20865487, 11.59822213, 11.01831102, 10.46739547, 9.944025699, 9.446824414, 8.974483193, 8.525759033, 8.099471082, 7.694497528, 7.309772651, 6.944284019, 6.597069818, 6.267216327, 5.953855511, 5.656162735, 5.373354598, 5.104686868, 4.849452525, 4.606979899]}[lab], color=C[ck], lw=3)
-    ax.text(42, 100 * 0.6556592206 + 4, 'p = 1%', color=C['danger'], fontsize=15, fontweight='bold', ha='center')
+    ax.text(42, 100 * 0.6556592206 + 8, 'p = 1%', color=C['danger'], fontsize=15, fontweight='bold', ha='center')
     ax.text(1.5, 16, 'p = 10%', color=C['memory'], fontsize=15, fontweight='bold', ha='left')
     if k >= 2:
         None
         ax.text(42, 100 * 0.1159822213 + 5, 'p = 5%', color=C['compute'], fontsize=15, fontweight='bold', ha='left')
-    for sc, key, ck, off in [(SimpleNamespace(miss=0.904382075, name='A failure mode seen ten times under a 1 percent head sample', occurrences=10, retention_probability=0.01), 'hs1_miss', 'danger', (8, 10)), (SimpleNamespace(miss=0.59049, name='A failure mode seen five times under a 10 percent head sample', occurrences=5, retention_probability=0.1), 'hs10_miss', 'memory', (-40, -22)), (SimpleNamespace(miss=0.3584859224, name='A failure mode seen twenty times under a 5 percent head sample', occurrences=20, retention_probability=0.05), 'hs5_miss', 'compute', (10, 6))]:
+    for sc, key, ck, off in [(SimpleNamespace(miss=0.904382075, name='A failure mode seen ten times under a 1 percent head sample', occurrences=10, retention_probability=0.01), 'hs1_miss', 'danger', (8, 10)), (SimpleNamespace(miss=0.59049, name='A failure mode seen five times under a 10 percent head sample', occurrences=5, retention_probability=0.1), 'hs10_miss', 'memory', (-24, -24)), (SimpleNamespace(miss=0.3584859224, name='A failure mode seen twenty times under a 5 percent head sample', occurrences=20, retention_probability=0.05), 'hs5_miss', 'compute', (10, 6))]:
+        if key == 'hs5_miss' and k < 2:
+            continue  # step 1 shows only the question mark
         n, v = ({'hs1_miss': 10, 'hs10_miss': 5, 'hs5_miss': 20}[key], 100 * {'hs1_miss': 0.904382075, 'hs10_miss': 0.59049, 'hs5_miss': 0.3584859224}[key])
         ax.plot([n], [v], 'o', ms=10, color=C[ck], mec='white', mew=1.5, zorder=5)
         ax.annotate(f"{ {'hs1_miss': '90', 'hs10_miss': '59', 'hs5_miss': '36'}[key]}%", (n, v), xytext=off, textcoords='offset points', fontsize=15, fontweight='bold', color=C[ck])
@@ -267,23 +269,20 @@ for k in (1, 2):
 def tail_pipe(k):
     s = Svg(900, 330)
     s.box(10, 150, 160, 80, 'Admitted', ('trials',), 'plain', tsize=21, ssize=20)
-    s.box(240, 10, 360, 80, 'Accounting record', ('every trial, verdict, drop',), 'ok', tsize=21, ssize=18)
+    s.box(240, 10, 300, 80, 'Accounting record', ('every trial, verdict, drop',), 'ok', tsize=21, ssize=18)
     s.arrow([(90, 150), (90, 50), (236, 50)], P['ok'][1])
     s.box(240, 140, 240, 100, 'Staging buffer', ('held until the', 'verdict window ends'), 'store', tsize=20, ssize=18)
     s.arrow([(170, 190), (236, 190)], GRY)
     sh2 = k >= 2
     sh3 = k >= 3
-    cls = [('Failed or violation: keep', 'fault'), ('Pending: keep, flag', 'tool'), ('Slow or costly: keep', 'think'), ('Ordinary: 2% control', 'gray')]
+    cls = [('Failed or violation: keep', 'fault'), ('Pending: keep, flag', 'tool'), ('Slow or costly: keep', 'think'), ('Ordinary: keep a 2% sample', 'gray')]
     for i, (t_, role) in enumerate(cls):
-        y = 104 + i * 56
-        use_role = 'fault' if (i == 3 and sh3) else role
-        label = 'Ordinary: evict first under load' if (i == 3 and sh3) else t_
-        s.box(604, y, 286, 46, label, (), use_role, show=sh2, tsize=18.5 if (i == 3 and sh3) else 19)
-        s.arrow([(480, 190), (558, 190), (558, y + 23), (600, y + 23)], P[use_role][1], show=sh2)
-    s.text(747, 94, 'evict bottom first under load' if sh3 else 'evict from the bottom first', 17.5, P['fault'][2] if sh3 else '#475569', bold=sh3, show=sh2, italic=not sh3)
-    s.arrow([(355, 240), (355, 290), (200, 290), (200, 94)], RED, dash=True, show=sh3)
-    s.text(368, 284, 'expired: record', 18, P['fault'][2], anchor='start', bold=True, show=sh3)
-    s.text(368, 308, 'flags missing body', 18, P['fault'][2], anchor='start', show=sh3)
+        y = 74 + i * 56
+        s.box(604, y, 286, 46, t_, (), role, show=sh2, tsize=19)
+        s.arrow([(480, 190), (558, 190), (558, y + 23), (600, y + 23)], P[role][1], show=sh2)
+    s.text(747, 318, 'under load, drop from the bottom', 17.5, P['fault'][2], bold=True, show=sh3)
+    s.arrow([(330, 140), (330, 92)], RED, dash=True, show=sh3)
+    s.text(344, 122, 'expired: flag as lost', 18, P['fault'][2], anchor='start', bold=True, show=sh3)
     s.save(f'tail_step{k}.svg')
 for k in (1, 2, 3):
     tail_pipe(k)
@@ -360,15 +359,15 @@ sp.save(fig, out / 'wilson.svg')
 
 def stages(k):
     s = Svg(560, 436)
-    st = [('Offline check', 'paired comparison', 'tool'), ('Shadow', 'copied inputs, no live effects', 'think'), ('Canary', 'fraction f of live tasks', 'tool'), ('Wider release', 'next stage, own question', 'ok')]
+    st = [('Offline: declared tasks', 'Is it no worse than baseline?', 'tool'), ('Shadow: copied inputs', 'Does its behavior change?', 'think'), ('Canary: a few live tasks', 'Does live acceptance drop?', 'tool'), ('Wider release', 'Does every criterion hold?', 'ok')]
     for i, (t_, sub, role) in enumerate(st):
         y = 6 + i * 108
         sh = k >= i + 1
         s.box(6, y, 360, 84, t_, (sub,), role, show=sh, tsize=24, ssize=20)
         if i < 3:
             s.arrow([(186, y + 84), (186, y + 106)], GRY, show=k >= i + 2)
-            s.arrow([(366, y + 42), (420, y + 42), (420, 190 if i < 2 else 262)], RED, show=sh, dash=True)
-    s.box(384, 192, 170, 68, 'Admission', ('hold',), 'fault', tsize=22, ssize=21)
+        s.arrow([(366, y + 42), (394, y + 42), (394, 210), (424, 210)], RED, show=sh, dash=True)
+    s.box(426, 168, 130, 84, 'Hold', ('no new work',), 'fault', tsize=24, ssize=20)
     s.save(f'stages_step{k}.svg')
 for k in range(1, 5):
     stages(k)
@@ -398,8 +397,8 @@ def sprt_fig(k):
     ax.axhline(s3['upper'], color=C['danger'], lw=3)
     ax.axhline(s3['lower'], color=C['data'], lw=3)
     ax.text(69, s3['upper'] + 0.25, 'hold: degraded (4.55)', ha='right', va='bottom', fontsize=14, fontweight='bold', color=C['danger'])
-    ax.text(69, s3['lower'] - 0.25, 'select p0 = 0.90 (-2.99)', ha='right', va='top', fontsize=14, fontweight='bold', color=C['data'])
-    ax.text(3, 0.5, 'keep sampling', fontsize=14, color=C['neutral'], fontweight='bold')
+    ax.text(69, s3['lower'] - 0.25, 'accept 0.90 (−2.99)', ha='right', va='top', fontsize=14, fontweight='bold', color=C['data'])
+    ax.text(68, 0.5, 'keep sampling', ha='right', fontsize=14, color=C['neutral'], fontweight='bold')
     if k >= 2:
         for p, ck, seed in ((0.75, 'danger', RED_SEED), (0.9, 'data', 3)):
             rng = random.Random(seed)
@@ -490,7 +489,7 @@ def paired(name, show_217=True, size=(5.4, 2.4)):
     if show_217:
         ax.plot([pi['gain'] - half, pi['gain'] + half], [0.25, 0.25], color=C['neutral'], lw=5, alpha=0.6)
         ax.plot([pi['gain']], [0.25], 'o', ms=11, color=C['neutral'], alpha=0.6)
-        ax.text(pi['gain'] + half + 0.3, 0.25, '217 pairs (planned)', va='center', fontsize=14, color=C['neutral'], fontweight='bold')
+        ax.text(pi['gain'] + half + 0.3, 0.25, '217 pairs, same gain', va='center', fontsize=14, color=C['neutral'], fontweight='bold')
     ax.set_xlim(-8, 21)
     ax.set_ylim(-0.2, 2.0)
     ax.set_yticks([])

@@ -8,11 +8,11 @@ the figure.
 
   - Dactyl hook and ablation: Andrychowicz et al. 2020, Tables 3, 4, 5 and
     section 6.3 (simulated hours), arXiv 1808.00177.
-  - Mode averaging, drift regions: chapter section 6.2.3, 6.2.4 (schematic).
+  - Mode averaging, drift regions: chapter section 6.2.2, 6.2.3 (schematic).
   - Decoder slack: chapter Napkin Math 6.1.
   - Discount weight: chapter section 6.2.1.
-  - Offline value overestimation: chapter section 6.2.7 (schematic).
-  - Coverage cells and declared ODD: chapter section 6.2.8, 6.8.
+  - Offline value overestimation: chapter section 6.2.6 (schematic).
+  - Coverage cells and declared ODD: chapter section 6.2.7, 6.8.
   - Reset wall: chapter Napkin Math 6.2, section 6.3.1, section 6.4.1.
   - Soft spring: chapter Napkin Math 6.3, equations 7 and 8.
   - Reality gap vector: chapter section 6.5 (illustrative linear drive).
@@ -138,7 +138,7 @@ def drift():
 
 def decoder(k):
     renew = 50.0
-    rows = [('ACT, 1 pass', 40.0, C['memory'], 1), ('Flow, 4 steps', 18.0, C['data'], 2), ('DDIM, 16 steps', 48.0, C['compute'], 2), ('DDIM + 5 ms jitter', 48.0 + 5.0, C['compute'], 3)]
+    rows = [('ACT, 1 pass', 40.0, C['memory'], 1), ('Flow, 4 steps', 18.0, C['data'], 2), ('Diffusion, 16 steps', 48.0, C['compute'], 2), ('Diffusion + 5 ms jitter', 48.0 + 5.0, C['compute'], 3)]
     fig, ax = plt.subplots(figsize=(5.8, 2.5))
     n = len(rows)
     for i, (lab, v, col, s) in enumerate(rows):
@@ -147,7 +147,10 @@ def decoder(k):
         ax.barh(y, min(v, renew), color=col, height=0.6, alpha=a(sh))
         if v > renew:
             ax.barh(y, v - renew, left=renew, color=VETO, height=0.6, alpha=a(sh))
-        ax.text((renew if 0 < renew - v < 4 else v) + 0.6, y, f'{v:g} ms', va='center', fontsize=12.5, zorder=6, bbox=dict(facecolor='white', edgecolor='none', pad=0.6), fontweight='bold', color=VETO if v > renew else col, alpha=a(sh))
+        if v < 25.0:  # inside the bar, clear of the setpoint line
+            ax.text(v - 0.8, y, f'{v:g} ms', va='center', ha='right', fontsize=12.5, zorder=6, fontweight='bold', color='white', alpha=a(sh))
+        else:
+            ax.text((renew if 0 < renew - v < 4 else v) + 1.0, y, f'{v:g} ms', va='center', fontsize=12.5, zorder=6, fontweight='bold', color=VETO if v > renew else col, alpha=a(sh))
         ax.text(-1, y, lab, ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=a(sh))
     for xv, lab, col in ((25.0, 'setpoint step 25 ms', VETO), (renew, 'renewal 50 ms', C['neutral'])):
         ax.axvline(xv, color=col, lw=2, ls='--', zorder=1)
@@ -170,12 +173,12 @@ def discount():
     ax.text(0.15, 0.2, 'γ = 0.99: weight 0.04', color=C['danger'], fontsize=12.5, fontweight='bold')
     ax.text(0.15, 0.8, 'γ = 0.9978: weight 0.50', color=C['memory'], fontsize=12.5, fontweight='bold')
     ax.axvspan(rollout - horizon, rollout, color=C['danger_l'], alpha=0.6, zorder=0)
-    ax.text(rollout - horizon / 2, 1.05, 'last 2.5 s\n(100 steps)', ha='center', fontsize=11, color=C['danger'], fontweight='bold', linespacing=1.0)
+    ax.text(rollout - horizon / 2, 1.05, 'within 2.5 s\n(100 steps)', ha='center', fontsize=11, color=C['danger'], fontweight='bold', linespacing=1.0)
     ax.set_xlim(0, rollout)
     ax.set_ylim(0, 1.25)
     ax.set_yticks([0, 0.5, 1.0])
     ax.set_xlabel('Time of the decision in an 8 s opening (s)')
-    ax.set_ylabel('Weight of the\ndoor-open reward', fontsize=11)
+    ax.set_ylabel('Weight of the\ndoor-open reward', fontsize=11, labelpad=14)
     ax.grid(color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / 'discount.svg')
@@ -262,7 +265,7 @@ def odd(k):
     sp.save(fig, out / f'odd_step{k}.svg')
 
 def reset_wall():
-    rows = [('Manual resets', 439.8, 'danger', '439.8 days'), ('Automated resets', 138.9, 'compute', '138.9 days'), ('Execution only', 92.6, 'neutral', '92.6 days'), ('14 rigs, manual', 31.4, 'network', '31.4 days'), ('HIL-SERL budget', 0.1041666667, 'data', '2.5 h, 750 trials'), ('Simulation', 0.0301408179, 'memory', '43.4 min')]
+    rows = [('Manual resets', 439.8, 'danger', '439.8 days'), ('Automated resets', 138.9, 'compute', '138.9 days'), ('Execution only', 92.6, 'neutral', '92.6 days'), ('14 rigs, manual', 31.4, 'network', '31.4 days'), ('RL seeded by demos', 0.1041666667, 'data', '2.5 h, 750 trials'), ('Simulation', 0.0301408179, 'memory', '43.4 min')]
     for k, n in ((1, 3), (2, 4), (3, 6)):
         fig, ax = plt.subplots(figsize=(5.8, 2.4))
         for i, (lab, v, ck, txt) in enumerate(rows):
@@ -300,7 +303,7 @@ def spring(k):
     ax.plot(kr, f, color=C['compute'], lw=3, alpha=a(k >= 3))
     ax.plot([153846.1538], [f_lim], 'o', ms=11, color=VETO, alpha=a(k >= 3))
     k_star = '1.54×10⁵'
-    ax.text(900000.0, 50, f'arm stiffer than\n{k_star} N/m\nexceeds the limit', color=VETO, fontsize=12, fontweight='bold', alpha=a(k >= 3), linespacing=1.0)
+    ax.text(900000.0, 22, f'arm stiffer than\n{k_star} N/m\nexceeds the limit', color=VETO, fontsize=12, fontweight='bold', alpha=a(k >= 3), linespacing=1.0)
     ax.set_xscale('log')
     ax.set_xlim(1000.0, 100000000.0)
     ax.set_xticks([1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0, 100000000.0], ['10³', '10⁴', '10⁵', '10⁶', '10⁷', '10⁸'], fontsize=12)
@@ -322,9 +325,9 @@ def gap_vector(k):
     t = np.linspace(0, 60, 300)
     f_target = 10.0
     ax.plot(t, np.clip(t * 0.5, 0, f_target), **sim_kw)
-    ax.plot(t, np.clip(t * 0.25, 0, f_target), **hw_kw)
-    ax.text(20.0 + 1, 2.6, '20 ms', color=C['neutral'], fontsize=12, fontweight='bold')
-    ax.text(40.0 + 1, 5.0, '40 ms', color=C['memory'], fontsize=12, fontweight='bold')
+    ax.plot(t, np.clip((t - 8.0) * 0.25, 0, f_target), **hw_kw)
+    ax.text(17.5, 6.6, '20 ms', color=C['neutral'], fontsize=12, fontweight='bold')
+    ax.text(42.0, 4.6, '48 ms', color=C['memory'], fontsize=12, fontweight='bold')
     ax.set_title('Dynamics: time to 10 N', fontsize=13)
     ax.set_xlabel('ms', fontsize=12, labelpad=0)
     ax = axs[0, 1]
@@ -366,7 +369,7 @@ def gap_vector(k):
             ax.tick_params(labelsize=12)
         for art in ax.lines + ax.texts + ax.patches + ax.collections:
             art.set_alpha(a(show[i]) * (art.get_alpha() if art.get_alpha() is not None else 1))
-    fig.text(0.01, 0.0, 'dashed: simulator    solid: hardware    illustrative values', fontsize=12, color=C['neutral'])
+    fig.text(0.01, 0.0, 'Dashed: simulator. Solid: hardware. Values are illustrative.', fontsize=12, color=C['neutral'])
     fig.tight_layout(h_pad=0.6, w_pad=1.0)
     sp.save(fig, out / f'gap_vector_step{k}.svg')
 
@@ -391,7 +394,7 @@ def denoise(k):
         pts_x = rng.normal(0, 0.55, 18)
         pts_y = rng.uniform(0.35, 2.35, 18)
         ax.scatter(pts_x, pts_y, s=22, color=C['neutral'], alpha=0.8, zorder=3)
-        ax.text(0, 2.98, 'Step 1: noisy action-chunk samples', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['text'])
+        ax.text(0, 2.98, 'Noisy action-chunk samples', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['text'])
     else:
         for sign, col, lw in ((-1, C['memory'], 2.8), (1, C['neutral'], 1.6)):
             xs = sign * 0.78 * np.sin(np.pi * (ys - 0.08) / 2.47)
@@ -401,12 +404,12 @@ def denoise(k):
         ax.text(-0.84, 1.22, 'committed\nmode', ha='right', va='center', fontsize=12.8, color=C['memory'], fontweight='bold', linespacing=0.95)
         ax.text(0.86, 1.22, 'alt\nmode', ha='left', va='center', fontsize=12.8, color=C['neutral'], linespacing=0.95)
         if k == 2:
-            ax.text(0, 2.98, 'Step 2: commits to one valid route', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['memory'])
+            ax.text(0, 2.98, 'Commits to one valid route', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['memory'])
         else:
             ax.axhline(1.94, color=C['danger'], lw=2.0, ls='--', zorder=6)
             ax.text(-2.22, 2.02, 'proposal\nboundary', ha='left', va='bottom', fontsize=12.6, color=C['danger'], fontweight='bold', linespacing=0.92)
             ax.text(1.42, 2.34, 'Permission:\ncheck limits', ha='center', va='center', fontsize=12.6, color=C['data'], fontweight='bold', linespacing=0.92, bbox=dict(boxstyle='round,pad=0.22', fc='#DCFCE7', ec=C['data'], lw=1.2), zorder=7)
-            ax.text(0, 2.98, 'Step 3: boundary still checks limits', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['data'])
+            ax.text(0, 2.98, 'Limits are still checked', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['data'])
     fig.subplots_adjust(left=0.01, right=0.99, top=0.97, bottom=0.02)
     sp.save(fig, out / f'denoise_step{k}.svg')
 
@@ -415,8 +418,8 @@ if __name__ == '__main__':
         dactyl_hook(k)
     ablation = {'All randomizations': [50.0, 41.0, 29.0, 27.0, 14.0, 12.0, 6.0, 4.0, 4.0, 1.0], 'No observation noise': [45.0, 35.0, 23.0, 11.0, 9.0, 8.0, 7.0, 6.0, 6.0, 1.0], 'No physics randomizations': [7.0, 7.0, 7.0, 3.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0], 'No unmodeled effects': [16.0, 7.0, 3.0, 3.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0], 'No randomizations': [6.0, 2.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}
     memory = {'LSTM policy': [50.0, 41.0, 29.0, 27.0, 14.0, 12.0, 6.0, 4.0, 4.0, 1.0], 'FF policy, LSTM value': [15.0, 7.0, 6.0, 5.0, 4.0, 3.0, 3.0, 2.0, 2.0, 0.0], 'FF policy, FF value': [15.0, 8.0, 6.0, 5.0, 3.0, 3.0, 2.0, 2.0, 2.0, 0.0]}
-    dotrows(out / 'dactyl_ablation.svg', ablation, {'All randomizations': 13.0, 'No observation noise': 8.5, 'No physics randomizations': 2.0, 'No unmodeled effects': 2.0, 'No randomizations': 0.0}, (4.0, 2.7), highlight=('All randomizations',), names={'All randomizations': 'All', 'No observation noise': 'No obs. noise', 'No physics randomizations': 'No physics', 'No unmodeled effects': 'No added effects', 'No randomizations': 'None'})
-    dotrows(out / 'dactyl_memory.svg', memory, {'LSTM policy': 13.0, 'FF policy, LSTM value': 3.5, 'FF policy, FF value': 3.0}, (2.9, 1.9), highlight=('LSTM policy',), names={'LSTM policy': 'LSTM', 'FF policy, LSTM value': 'FF, LSTM V', 'FF policy, FF value': 'FF, FF V'})
+    dotrows(out / 'dactyl_ablation.svg', ablation, {'All randomizations': 13.0, 'No observation noise': 8.5, 'No physics randomizations': 2.0, 'No unmodeled effects': 2.0, 'No randomizations': 0.0}, (4.0, 2.7), highlight=('All randomizations',), names={'All randomizations': 'All', 'No observation noise': 'No sensor noise', 'No physics randomizations': 'No physics', 'No unmodeled effects': 'No backlash, delay', 'No randomizations': 'None'})
+    dotrows(out / 'dactyl_memory.svg', memory, {'LSTM policy': 13.0, 'FF policy, LSTM value': 3.5, 'FF policy, FF value': 3.0}, (2.9, 1.9), highlight=('LSTM policy',), names={'LSTM policy': 'Memory (LSTM)', 'FF policy, LSTM value': 'No memory', 'FF policy, FF value': 'No memory in\nvalue net either'})
     for k in (1, 2, 3):
         mode_avg(k)
         denoise(k)

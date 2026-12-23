@@ -154,8 +154,8 @@ def degradation(path, step):
         ax.plot([0, winter], [r0, r1], 'o', color=C['danger'], ms=7, zorder=4)
         ax.text(0.025, 91.8, '95%', color=C['danger'], fontsize=11, fontweight='bold', va='top')
         ax.text(winter - 0.015, 83.5, '85%', color=C['danger'], fontsize=11, fontweight='bold', va='top', ha='right')
-        ax.text(1.01, r0 - base[1], "today's model", color=C['danger'], fontsize=11, fontweight='bold', va='center')
-    ax.text(1.01, 99 - base[1], 'better model, same data', color=C['compute'], fontsize=11, fontweight='bold', va='center', alpha=1 if step >= 2 else 0)
+        ax.text(1.01, r0 - base[1] - 1.2, "today's model", color=C['danger'], fontsize=11, fontweight='bold', va='center')
+    ax.text(1.01, 99 - base[1] + 1.0, 'better model, same data', color=C['compute'], fontsize=11, fontweight='bold', va='center', alpha=1 if step >= 2 else 0)
     ax.text(1.01, 90, 'winter images in training', color=C['data'], fontsize=11, fontweight='bold', va='center', alpha=1 if step >= 3 else 0)
     ax.axvline(winter, color=C['neutral'], lw=1, ls='--', zorder=0)
     ax.text(winter + 0.01, 100.5, 'winter', color=C['neutral'], fontsize=10, va='top')
@@ -225,8 +225,8 @@ fig, ax = sp.plt.subplots(figsize=HALF)
 ax.scatter([c[1] for c in COMP], [c[2] for c in COMP], s=60, color=C['danger'], edgecolors='white', zorder=3)
 for name, yr, fl in COMP:
     if name in ('AlexNet', 'GPT-3', 'GPT-4-class'):
-        off = {'AlexNet': (4, 8), 'GPT-3': (-6, 6), 'GPT-4-class': (-6, 6)}[name]
-        ax.annotate(name, (yr, fl), xytext=off, textcoords='offset points', ha='left' if name == 'AlexNet' else 'right', va='bottom', fontsize=11, fontweight='bold', color=C['text'])
+        off = {'AlexNet': (8, -3), 'GPT-3': (-6, 6), 'GPT-4-class': (-6, 6)}[name]
+        ax.annotate(name, (yr, fl), xytext=off, textcoords='offset points', ha='left' if name == 'AlexNet' else 'right', va='center' if name == 'AlexNet' else 'bottom', fontsize=11, fontweight='bold', color=C['text'])
 ax.set_yscale('log')
 ax.set_xlim(2011, 2026)
 ax.set_xticks([2012, 2016, 2020, 2024])

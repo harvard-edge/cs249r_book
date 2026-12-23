@@ -68,7 +68,7 @@
   \notecue{Next}{Revisit a 2025 production postmortem showing why identical prompts and unchanged weights still require runtime checks.}}
 \mlsystitle{The Foundation Model}{A model call is a token-bounded proposal across an untrusted boundary, so the runtime checks it, and output length and resent input set its time and price.}{cover_processor_blueprint.png}
 
-\begin{frame}{Same request, same weights: what would notice?}
+\begin{frame}{Which check would have noticed three serving bugs?}
   \mlsysactivity{Predict}{3 min}
   \centering
   \safeimg[width=0.96\textwidth,height=4.3cm,keepaspectratio]{hook_timeline.pdf}\\[0.05cm]
@@ -272,7 +272,7 @@
       \begin{mlsyscard}[top=0.14em,bottom=0.14em]{mlsysaccent}
         \footnotesize\textbf{Given (Checkpoint 2.1)}\\[0.03cm]
         Window: 8,192 \quad Prompt: 6,000\\
-        Image: 2,048 \quad Reserve: 1,024 $\rightarrow$ 512
+        Image: 2,048 \quad Reserve: 512
       \end{mlsyscard}\par\vspace{0.08cm}
       \footnotesize
       \uncover<2->{$6{,}000 + 2{,}048 + 512 = 8{,}560$}\\[0.08cm]
@@ -309,7 +309,7 @@
 \mlsysdivider{Why do repeated calls differ, and what replays exactly?}{The Foundation Model, \S2.4}
 \section{Generation}
 
-\begin{frame}{Temperature sharpens the guess the model already prefers}
+\begin{frame}{Lower temperature sharpens the guess the model already prefers}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.0cm,keepaspectratio]{probs_step}{3}\\[0.02cm]
   {\footnotesize Next token after \cd{"path": "}. Sampling shapes candidates; only a check decides correctness.}
@@ -350,32 +350,22 @@
   \notecue{Next}{Lecture 3 spends that tail diversity across parallel candidates. First, inspect how task-blind a real top-$p$ filter is in framework code.}}
 \end{frame}
 
-\begin{frame}{Top-p sampling is twelve lines that never see the task}
-  \begin{columns}[c]
-    \begin{column}{0.80\textwidth}
-      \begin{mlsyscard}{midgray}\ttfamily\codesize
-        def \_\_call\_\_(self, input\_ids, scores):\\
-        \ind sorted\_logits, sorted\_indices = torch.sort(\\
-        \ind\ind scores, descending=False)\\
-        \ind cumulative\_probs = sorted\_logits.softmax(\\
-        \ind\ind dim=-1).cumsum(dim=-1)\\
-        \ind sorted\_indices\_to\_remove = (\\
-        \ind\ind cumulative\_probs <= (1 - self.top\_p))\\
-        \ind sorted\_indices\_to\_remove[\\
-        \ind\ind ..., -self.min\_tokens\_to\_keep :] = 0\\
-        \ind indices\_to\_remove = sorted\_indices\_to\_remove\\
-        \ind\ind .scatter(1, sorted\_indices, sorted\_indices\_to\_remove)\\
-        \ind scores\_processed = scores.\textbf{\textcolor{RedLine}{masked\_fill}}(\\
-        \ind\ind indices\_to\_remove, self.filter\_value)\\
-        \ind return scores\_processed
-      \end{mlsyscard}
-    \end{column}
-    \begin{column}{0.18\textwidth}
-      \small Inputs: scores and a threshold.\\[0.3cm]
-      No file system, no grant, no test.
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Hugging Face transformers 5.20.1, src/transformers/generation/logits\_process.py, TopPLogitsWarper.\_\_call\_\_ (lines 543 to 555; type hints and two comments dropped, lines wrapped).}
+\begin{frame}{The top-p filter reads token scores, never the task}
+  \begin{mlsyscard}{midgray}\ttfamily\codesize
+    def \_\_call\_\_(self, input\_ids, scores):\\
+    \ind sorted\_logits, sorted\_indices = torch.sort(scores, descending=False)\\
+    \ind cumulative\_probs = sorted\_logits.softmax(dim=-1).cumsum(dim=-1)\\
+    \ind sorted\_indices\_to\_remove = cumulative\_probs <= (1 - self.top\_p)\\
+    \ind sorted\_indices\_to\_remove[..., -self.min\_tokens\_to\_keep :] = 0\\
+    \ind indices\_to\_remove = sorted\_indices\_to\_remove.scatter(\\
+    \ind\ind 1, sorted\_indices, sorted\_indices\_to\_remove)\\
+    \ind scores\_processed = scores.\textbf{\textcolor{RedLine}{masked\_fill}}(\\
+    \ind\ind indices\_to\_remove, self.filter\_value)\\
+    \ind return scores\_processed
+  \end{mlsyscard}\vspace{0.15cm}
+  \centering
+  {\small It reads token scores and a threshold. It never sees the file system, the permissions, or a test.}
+  \mlsyscredit{Hugging Face transformers 5.20.1, src/transformers/generation/logits\_process.py, TopPLogitsWarper.\_\_call\_\_ (lines 543 to 555; type hints and two comments dropped, two lines wrapped).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
   Why can sampling never verify task correctness? The actual twelve-line \texttt{TopPLogitsWarper.\_\_call\_\_} method from Hugging Face \texttt{transformers}, a widely used Python library for running language models, makes the reason concrete. It sorts logits ascending, computes cumulative softmax probabilities, masks the low-probability tail below $1 - p$ to $-\infty$ so those tokens receive zero probability, and returns the filtered scores. Its sole inputs are numeric logits and a scalar threshold, with zero visibility into filesystems, task grants, or tests, which enter only during runtime validation and tool observations afterward.
@@ -395,19 +385,21 @@
         Largest change & $3.9 \times 10^{-5}$ & 0.25 \\
         Top token & same & same \\\bottomrule
       \end{tabular}\\[0.18cm]
-      {\footnotesize Of 151,936 logits. bf16: a 16-bit float with 8 exponent bits.}
+      {\footnotesize Out of 151,936 logits, one per vocabulary token.}
     \end{column}
     \begin{column}{0.46\textwidth}
       \centering
-      \mlsysphoto[width=0.72\textwidth,height=1.9cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.04cm]
-      {\scriptsize\textcolor{midgray}{Shared accelerator batch changes reduction order.}\par}\vspace{0.16cm}
+      {\small Rounding depends on the order of addition:}\\[0.12cm]
+      {\small $(0.1+0.2)+0.3 = \mathbf{0.6000000000000001}$}\\[0.06cm]
+      {\small $0.1+(0.2+0.3) = \mathbf{0.6}$}\\[0.12cm]
+      {\small A different batch adds in a different order.}\par\vspace{0.3cm}
       \uncover<2->{\begin{mlsyscard}[top=0.25em,bottom=0.25em,fontupper=\footnotesize\raggedright]{mlsysaccent}
-        A near tie flips the argmax, and every later token follows the new prefix.\\[0.08cm]
+        If two tokens nearly tie, the top choice can flip, and every later token follows it.\\[0.08cm]
         \textbf{Log} model revision and serving settings; \textbf{replay} the recorded response.
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Measured: Qwen2.5-Coder-0.5B-Instruct, CPU, alone vs.\ left-padded batch of 2 (images/run\_model.py). Photo: Geekerwan, CC BY 3.0. \S2.4.3.}
+  \mlsyscredit{Measured: Qwen2.5-Coder-0.5B-Instruct, CPU, alone vs.\ left-padded batch of 2 (images/run\_model.py). Sums: 64-bit floats in Python. The Foundation Model, \S2.4.3.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   If randomness came only from sampling, setting temperature to zero would replay a call identically. Testing that claim on Qwen2.5-Coder-0.5B-Instruct runs the exact 176-token request alone, then left-padded with filler tokens inside a batch of two alongside a 471-token request. In 32-bit float, 150,078 of 151,936 logits shifted, or 98.8\%, by up to $3.9 \times 10^{-5}$. In bfloat16 (bf16), 140,555 logits shifted by up to 0.25, though the top token held in this run. Because floating-point addition is non-associative, changing batch shape alters the reduction order in which partial sums combine (\S2.4.3). Whenever two candidates nearly tie, that drift flips greedy argmax and diverges every subsequent token.
@@ -420,7 +412,7 @@
 \begin{frame}{A miscompiled top-k kernel dropped the largest logit}
   \begin{columns}[c]
     \begin{column}{0.61\textwidth}
-      \begin{mlsyscard}{midgray}\ttfamily\footnotesize
+      \begin{mlsyscard}{midgray}\ttfamily\codesize
         k = 256\\
         N = 12000\\
         for i in range(N):\\
@@ -502,12 +494,13 @@
     \begin{column}{0.58\textwidth}
       \footnotesize
       \begin{tabular}{@{}P{3.4cm}P{4.4cm}@{}}\toprule
-        \textbf{Status} & \textbf{Host action} \\\midrule
+        \textbf{Status} & \textbf{Runtime action} \\\midrule
         \textcolor{GreenLine}{\textbf{COMPLETED}} & admit to candidate checks only \\
         \textcolor{RedLine}{\textbf{TRUNCATED}} & withhold; record the limit \\
         REFUSED & apply the refusal policy \\
         TRANSPORT\_FAILURE & remote outcome unknown \\
-        REJECTED, CANCELED & stop locally; track the remote \\
+        REJECTED & withhold; request cancellation \\
+        CANCELED & stop locally; track the remote \\
         FAULTED & route to failure handling \\\bottomrule
       \end{tabular}
     \end{column}
@@ -534,11 +527,11 @@
   \notecue{Next}{When replies stream token by token, the runtime can quarantine malformed outputs early rather than waiting for thousands of tokens.}}
 \end{frame}
 
-\begin{frame}{Early rejection stops dispatch; savings need an honored cancel}
+\begin{frame}{The runtime can reject early; only the server can stop}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.7cm,keepaspectratio]{cancel_step}{3}\\[0.06cm]
-  {\footnotesize Local quarantine is guaranteed; stopping remote decode depends on the serving engine.}
-  \mlsyscredit{The Foundation Model, \S2.5.3 (Explore: Streaming Cancellation on mlsysbook.ai); 21.075 ms reference floor (derived).}
+  {\footnotesize The rejected reply never runs. Whether the server stops decoding depends on the service.}
+  \mlsyscredit{The Foundation Model, \S2.5.3 and figure 3 (interactive on mlsysbook.ai); time at the 21.075 ms per token reference floor.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Waiting for a 4,096-token reply before validating wastes accelerator time once an early token breaks the schema. Streaming delivers tokens as generation runs, letting the runtime validate prefixes incrementally and catch an unrecoverable schema breach at token 96. The host then marks status \cd{REJECTED}, distinct from policy \cd{CANCELED} or timeout \cd{TRANSPORT\_FAILURE}, quarantines the fragment locally, and sends a cancel signal. Local non-dispatch is guaranteed immediately, whereas sparing the remaining 4,000 steps, or 84.3 s at the 21.075 ms per-token decode floor derived in Section 5, depends on the remote serving engine honoring cancellation. Each unbatched decode step streams 70.6 GB of 8-bit weights across 3.35 TB/s of accelerator memory bandwidth, setting that reference lower bound.
@@ -550,14 +543,6 @@
 
 \begin{frame}{A real call cut at 24 tokens still looks like a tool call}
   \centering
-  \begin{tikzpicture}[scale=0.95, transform shape]
-    \fill[GreenL] (0,0) rectangle (8.4,0.42);
-    \draw[GreenLine, thick] (0,0) rectangle (8.4,0.42);
-    \node[font=\scriptsize\bfseries, text=GreenLine] at (3.2,0.21) {tok 1..24 (identical prefix)};
-    \node[font=\scriptsize\bfseries, text=GreenLine] at (7.0,0.21) {25..35 EOS};
-    \draw[RedLine, very thick, dashed] (5.75,-0.12) -- (5.75,0.54);
-    \node[font=\scriptsize\bfseries, text=RedLine, anchor=west] at (8.6,0.21) {Cut at 24 $\rightarrow$ TRUNCATED};
-  \end{tikzpicture}\\[0.14cm]
   \begin{columns}[T]
     \begin{column}{0.53\textwidth}
       {\small\textbf{max\_new\_tokens = 128}}\\[0.04cm]
@@ -600,20 +585,20 @@
 \begin{frame}{Which status, and which next action?}
   \mlsysactivity{Diagnose}{3 min}
   \footnotesize
-  \begin{tabular}{@{}P{4.8cm}P{3.6cm}P{4.9cm}@{}}\toprule
+  \begin{tabular}{@{}l@{\hspace{0.6cm}}l@{\hspace{0.6cm}}l@{}}\toprule
     \textbf{Symptom} & \textbf{Status} & \textbf{Next action} \\\midrule
-    1. 15 s deadline expires, no reply & \uncover<2->{TRANSPORT\_FAILURE} & \uncover<2->{mark unknown; check before resend} \\
+    1. 15 s deadline expires, no reply & \uncover<2->{TRANSPORT\_FAILURE} & \uncover<2->{outcome unknown; check, then resend} \\
     2. Stops at max\_output\_tokens & \uncover<2->{TRUNCATED} & \uncover<2->{raise allowance or shorten format} \\
     3. Safety refusal, no tool call & \uncover<2->{REFUSED} & \uncover<2->{apply refusal policy; no blind retry} \\
-    4. Valid JSON naming missing file & \uncover<2->{COMPLETED} & \uncover<2->{authorization fails; list directory} \\\bottomrule
-  \end{tabular}\\[0.12cm]
+    4. Valid JSON naming missing file & \uncover<2->{COMPLETED} & \uncover<2->{file lookup fails; list the directory} \\\bottomrule
+  \end{tabular}\\[0.3cm]
   \uncover<3->{\footnotesize Blind retries repeat the cause in rows 2 to 4; in row 1 the remote call may still be running.}
   \mlsyscredit{The Foundation Model, table 2 and \S2.10 (pitfall: collapsing every unsuccessful outcome into the same retry).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
   To practice routing on status rather than payload text, map these four symptoms to a normalized status from the seven-status table (Table 2) and a safe recovery action before reading on.
 
-  \notecue{Check}{Row 1 (15 s deadline expiry) is \cd{TRANSPORT\_FAILURE}, leaving the remote outcome unknown and requiring reconciliation before resending because the server may still bill or execute. Row 2 (hitting \cd{max\_output\_tokens}) is \cd{TRUNCATED}, fixed by raising the allowance or shortening the format. Row 3 (safety refusal) is \cd{REFUSED}, routed to refusal policy without blind retries. Row 4 (valid JSON naming a missing file) is \cd{COMPLETED}, because generation succeeded; authorization fails downstream and recovery gathers a fresh observation such as listing the directory. A tempting mistake on row 4 is blaming the model call, confusing generation status with task validity. Blind retries repeat the cause in rows 2 to 4.}
+  \notecue{Check}{Row 1 (15 s deadline expiry) is \cd{TRANSPORT\_FAILURE}, leaving the remote outcome unknown and requiring reconciliation before resending because the server may still bill or execute. Row 2 (hitting \cd{max\_output\_tokens}) is \cd{TRUNCATED}, fixed by raising the allowance or shortening the format. Row 3 (safety refusal) is \cd{REFUSED}, routed to refusal policy without blind retries. Row 4 (valid JSON naming a missing file) is \cd{COMPLETED}, because generation succeeded; the file lookup fails downstream and recovery gathers a fresh observation such as listing the directory. A tempting mistake on row 4 is blaming the model call, confusing generation status with task validity. Blind retries repeat the cause in rows 2 to 4.}
 
   \notecue{Teach}{Give learners time to diagnose all four rows before revealing the status column and the retry pitfall.}
 
@@ -665,10 +650,10 @@
   \begin{columns}[c]
     \begin{column}{0.38\textwidth}
       \begin{mlsyscard}[top=0.22em,bottom=0.22em]{mlsysaccent}
-        \footnotesize\textbf{Given (Sys.\ Persp.\ 2.1)}\\[0.04cm]
+        \footnotesize\textbf{Given}\\[0.04cm]
         Defective share: 18\% (valid: 82\%)\\
-        False-accept rate (\textbf{FA}): 0.65\\
-        Valid-accept rate: 0.85
+        Defective patches that pass: 65\%\\
+        Valid patches that pass: 85\%
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.59\textwidth}
@@ -678,9 +663,9 @@
   \end{columns}
   \vspace{0.15cm}
   \centering
-  \uncover<2->{\small $\Pr(\text{Def}\mid\text{PASS}) = \dfrac{0.65 \times 0.18}{0.65 \times 0.18 + 0.85 \times 0.82} = \mathbf{14.4\%}$}%
-  \uncover<3->{\qquad Halving FA ($0.65 \rightarrow 0.325$) $\Rightarrow \mathbf{7.7\%}$}\\[0.1cm]
-  \uncover<3->{\footnotesize Rerunning the same check buys nothing: its errors repeat on the same patches.}
+  \uncover<2->{\small $\Pr(\text{defective}\mid\text{pass}) = \dfrac{0.65 \times 0.18}{0.65 \times 0.18 + 0.85 \times 0.82} = \mathbf{14.4\%}$}%
+\\[0.3cm]
+  \uncover<3->{\footnotesize Halving the false accepts leaves 7.7\%. Rerunning the same check may repeat its errors.}
   \mlsyscredit{The Foundation Model, Systems Perspective 2.1 and equation 4 (assumed rates). Derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
@@ -744,11 +729,11 @@
   \notecue{Next}{See why client-observed time to first token exceeds server prefill time alone.}}
 \end{frame}
 
-\begin{frame}{Client time to first token exceeds server prefill}
+\begin{frame}{The first token takes longer to arrive than to compute}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.7cm,keepaspectratio]{first_token_step}{3}\\[0.06cm]
-  {\footnotesize Streamed latency adds client TTFT and $K - 1$ later intervals without double-counting token 1.}
-  \mlsyscredit{The Foundation Model, \S2.8.1 (Explore: First-Token Accounting on mlsysbook.ai); schematic timeline, distances not to scale.}
+  {\footnotesize Total latency of a $K$-token reply: client TTFT, then $K - 1$ token intervals.}
+  \mlsyscredit{The Foundation Model, \S2.8.1 and figure 5 (interactive on mlsysbook.ai); schematic timeline, distances not to scale.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Those hardware floors price only accelerator execution, whereas a caller waiting on a remote service also pays network transit and queueing. The timeline compares three views of a streamed request. First, server prefill alone processes the prompt and produces logits for token 1. Second, client time to first token (TTFT) spans the wider interval covering request upload, network transit, server queueing, prefill, first-token sampling, and first-token delivery. Third, only the remaining $K - 1$ tokens require later decode passes, so total streamed latency adds client TTFT and $K - 1$ intervals without double-counting token 1. Because gateways often buffer several tokens into one network chunk, client chunk arrivals do not reveal per-step server decode timing.
@@ -781,14 +766,15 @@
   \notecue{Next}{Scale from one call to a full trajectory by predicting how much resent input grows when turns double.}}
 \end{frame}
 
-\begin{frame}{Double the turns: how much more resend?}
+\begin{frame}{How does re-sent input grow when turns double?}
   \mlsysactivity{Predict}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.37\textwidth}
       \begin{mlsyscard}[top=0.2em,bottom=0.2em]{mlsysaccent}
-        \small\textbf{Given (NM 2.2)}\\[0.04cm]
-        First prompt $S_0$: 8,000\\
-        Append $\Delta$/turn: 1,500; out: 200\\
+        \small\textbf{Given}\\[0.04cm]
+        First prompt: $S_0$ = 8,000\\
+        Added per turn: $\Delta$ = 1,500\\
+        Turns: $H$\\
         $S_{\text{sent}} = H S_0 + \Delta H(H-1)/2$\\
         30 turns: \textbf{892,500} tokens
       \end{mlsyscard}
@@ -798,7 +784,7 @@
     \begin{column}{0.59\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.35cm,keepaspectratio]{resend60_step}{3}\\[0.02cm]
-      \uncover<3->{\footnotesize Resend is quadratic; fresh prefill is linear. At 30 turns: prefill 63.68 s (3.67 s reused); decode 126.45 s.}
+      \uncover<3->{\footnotesize Re-sent input grows quadratically. With prefix reuse, fresh prefill grows linearly.}
     \end{column}
   \end{columns}
   \mlsyscredit{The Foundation Model, Napkin Math 2.2 and equation 9 (scenario values); reference floors from equations 7 and 8. Derived.}
@@ -845,12 +831,12 @@
 \begin{frame}{Which records would have caught the bugs?}
   \mlsysactivity{Retrieval}{3 min}
   \centering
-  \safeimg[width=0.98\textwidth,height=3.65cm,keepaspectratio]{hook_timeline.pdf}\par\vspace{0.08cm}
+  \safeimg[width=0.98\textwidth,height=3.4cm,keepaspectratio]{hook_timeline.pdf}\par\vspace{0.08cm}
   \only<1|handout:0>{\normalsize For each runtime record, say what it would have shown:\\[0.08cm]{\footnotesize\textbf{Status envelope}\ \textperiodcentered\ \textbf{Schema check}\ \textperiodcentered\ \textbf{Serving log}\ \textperiodcentered\ \textbf{External tests}\ \textperiodcentered\ \textbf{Recorded reply}}}%
   \only<2->{\footnotesize
   \begin{tabular}{@{}P{2.7cm}P{2.4cm}P{2.6cm}P{2.5cm}P{2.5cm}@{}}\toprule
     \textbf{Status envelope} & \textbf{Schema check} & \textbf{Serving log} & \textbf{External tests} & \textbf{Recorded reply} \\\midrule
-    none (\cd{COMPLETED}) & none (parsed) & serving path & wrong tokens & exact replay \\\bottomrule
+    looks normal & looks normal & which path ran & wrong output & exact replay \\\bottomrule
   \end{tabular}}
   \mlsyscredit{Timeline: Anthropic 2025 postmortem. The Foundation Model, War Story 2.1 and \S2.4.3.}
   \note{%
@@ -901,7 +887,7 @@
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
     \item \textbf{Read:} The Foundation Model, \S2.2 to \S2.9; Checkpoints 2.1 to 2.4; Napkin Math 2.1 to 2.3 by hand; Exercises 1, 4, and 9.
-    \item \textbf{Explore:} interactive \emph{Streaming Cancellation} and \emph{First-Token Accounting} figures on mlsysbook.ai.
+    \item \textbf{Explore:} interactive \emph{Reject, Then Cancel} and \emph{First-Token Accounting} figures on mlsysbook.ai.
     \item Birrell and Nelson, ``Implementing Remote Procedure Calls,'' 1984: the unknown outcome.
     \item Holtzman et al., ``The Curious Case of Neural Text Degeneration,'' ICLR 2020: nucleus sampling.
     \item Willard and Louf, ``Efficient Guided Generation for LLMs,'' 2023: grammar masks as automata.

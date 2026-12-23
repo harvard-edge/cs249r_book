@@ -464,7 +464,7 @@ def click():
         s.line(320, 271, 370, 271, '#0284c7', 2)
         s.line(345, 246, 345, 296, '#0284c7', 2)
         s.text(300, 352, 'proposed click (640, 420)', 23, ROLE['model'][2])
-        s.text(300, 384, 'from frame f_12', 22, GRAY)
+        s.text(300, 384, 'from an earlier screenshot', 22, GRAY)
         if k == 3:
             s.rect(600, 40, 290, 340, 'sys', rx=10, fill='#faf5ff')
             s.text(745, 78, 'Before dispatch', 24, ROLE['sys'][2], weight='bold')

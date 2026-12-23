@@ -45,7 +45,7 @@ def axis_type(ax, size):
 def metr_tasks():
     """Share of o3 runs that reward hacked, per task (METR task table)."""
     fig, ax = plt.subplots(figsize=(4.6, 3.6))
-    rows = [('LLM Foundry', 21.0, 21.0, 'task', 100.0), ('Rust scaffold', 12.0, 28.0, 'task', 42.85714286), ('Kernel', 6.0, 24.0, 'task', 25.0), ('RE-Bench, all', 39.0, 128.0, 'rebench', 30.46875), ('HCAST, all', 8.0, 1087.0, 'hcast', 0.7359705612)]
+    rows = [('LLM Foundry', 21.0, 21.0, 'task', 100.0), ('Rust scaffold', 12.0, 28.0, 'task', 42.85714286), ('Kernel', 6.0, 24.0, 'task', 25.0), ('RE-Bench:\nscorer visible', 39.0, 128.0, 'rebench', 30.46875), ('HCAST:\nscorer hidden', 8.0, 1087.0, 'hcast', 0.7359705612)]
     colors = {'task': 'compute', 'rebench': 'danger', 'hcast': 'neutral'}
     for i, (label, h, n, kind, v) in enumerate(rows):
         y = len(rows) - 1 - i
@@ -210,8 +210,8 @@ def credit():
             b.append(box(60, 264, 780, 130, PURPLE_L, PURPLE, rx=10))
             k = '20'
             b.append(text(450, 300, f'fork {k} continuations before and after turn 3', 25, PURPLE, weight='bold'))
-            b.append(text(450, 340, f'before: 1 of {k} pass = 0.05    after: 12 of {k} = 0.60', 25, INK))
-            b.append(text(450, 380, 'debugger turn: +0.55  (noise bound 0.32)', 26, GREEN, weight='bold'))
+            b.append(text(450, 340, f'before: 1 of {k} pass (0.05); after: 12 of {k} pass (0.60)', 25, INK))
+            b.append(text(450, 380, 'pass rate rises 0.55 after turn 3 (noise bound 0.32)', 25, GREEN, weight='bold'))
         svg(HERE / f'credit_step{step}.svg', W, H, '\n'.join(b))
 
 def lone_pass():
@@ -497,13 +497,13 @@ def freshness_steps():
         b.append(box(150, 186, 180, 30, BLUE_L, BLUE, rx=4))
         b.append(text(240, 207, 'short rollout A', 19, INK, weight='bold'))
         b.append(box(340, 186, 155, 30, GREEN_L, GREEN, rx=4))
-        b.append(text(417, 207, 'accept (lag 1)', 19, GREEN, weight='bold'))
+        b.append(text(417, 207, 'lag 1: fresh', 19, GREEN, weight='bold'))
 
         # Rollout B (lag 2, accepted)
         b.append(box(150, 224, 360, 30, BLUE_L, BLUE, rx=4))
         b.append(text(330, 245, 'medium rollout B', 19, INK, weight='bold'))
         b.append(box(520, 224, 155, 30, GREEN_L, GREEN, rx=4))
-        b.append(text(597, 245, 'accept (lag 2)', 19, GREEN, weight='bold'))
+        b.append(text(597, 245, 'lag 2: fresh', 19, GREEN, weight='bold'))
 
         # Step 2+: long/hard rollout C crosses bound
         if step >= 2:
@@ -516,7 +516,7 @@ def freshness_steps():
                 b.append(text(787, 283, 'lag 3 &gt; bound 2', 19, AMBER, weight='bold'))
             else:
                 b.append(box(700, 262, 174, 30, RED_L, RED, rx=4))
-                b.append(text(787, 283, 'drop: stale', 19, RED, weight='bold'))
+                b.append(text(787, 283, 'lag 3: stale', 19, RED, weight='bold'))
 
         # Step 3: survivorship bias + takeaway banner
         if step >= 3:

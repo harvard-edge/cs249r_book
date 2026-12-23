@@ -11,7 +11,7 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     10,000 GPUs at a per-GPU MTTF of 50,000 h, about 5 h between GPU failures
     (Sec. 2.7.1, Sec. 2.11).
   - Two tests: 141.2 GB of 70B FP16 weights against one H100's 80 GB; decode
-    floors 69.2, 42.1, 17.7 ms (calcs.py) at 2.04, 3.35, 8 TB/s (Sec. 2.3.1).
+    floors 69.2, 42.1, 17.6 ms at 2.04, 3.35, 8 TB/s (Sec. 2.3.1).
   - Roofline: H100 FP16 989 TFLOP/s, 3.35 TB/s, ridge 295.2 FLOP/byte;
     decode 1 FLOP/byte (0.34 percent of peak), batch 64 (about 22 percent),
     training with 2,048 local tokens (Sec. 2.3.2, Example 2.2).
@@ -28,8 +28,8 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     total 375 GB; offloading optimizer and master leaves 112.5 GB (Example 2.4).
     The 25 GB of activations and workspace is derived as the remainder.
   - Staircase: 10 GB at 3,350, 450, 50 GB/s: 3.0, 22.2, 200 ms (Napkin 2.3).
-  - Tensor-parallel AllReduce: 192 per step, 150.3 ms over NVLink, 1,057 ms
-    over PCIe Gen5 at 64 GB/s, against an assumed 200 ms of compute (Sec.
+  - Tensor-parallel AllReduce: 384 per microbatch, 75.2 ms over NVLink, 528 ms
+    over PCIe Gen5 at 64 GB/s, against 604 ms of modeled compute (Sec.
     2.5.2, Example 2.3).
   - Rack power: 12 kW traditional, 33.5 kW four-node DGX H100 scenario,
     100 kW liquid class (Sec. 2.6.2 figure), GB200 NVL72 120 kW (Sec. 2.6.2).
@@ -38,13 +38,13 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
     Supercomputers; Pilz et al. 2025), as in the chapter's figure 13.
   - Cooling: 100 kW of air at 15 K needs 6.6 kg/s, 5.5 m^3/s (Sec. 2.6.2);
     water at 15 K: 100,000 / (4,180 x 15) = 1.6 kg/s, about 1.6 L/s (derived).
-  - Pod chain: 3.15e23 FLOPs on 8,192 H100s at 1,979 TFLOP/s FP8 and 45
-    percent local efficiency, 12.0 h; / 0.56 = 21.4; x 1.03 = 22.1; x 1.10 =
-    24.3; x 1.05 = 25.5 h (Napkin Math 2.4). At 100 percent of the FP8 peak,
-    5.4 h (derived).
+  - Pod chain: 3.15e23 FLOPs on 8,192 H100s at 989 TFLOP/s FP16 and 45
+    percent local efficiency, 24.0 h; / 0.51 = 47.1; x 1.03 = 48.5; x 1.10 =
+    53.3; x 1.05 = 56.0 h (Napkin Math 2.4). At 100 percent of the FP16 peak,
+    10.8 h (derived).
   - Delivered share of peak: batch-1 decode bound 0.34 percent (FP16, Example
-    2.2); assumed local efficiency 45 percent (FP8, Napkin Math 2.4); 8,192-GPU
-    scenario 5.4 / 25.5 = 21 percent (derived).
+    2.2); assumed local efficiency 45 percent (FP16, Napkin Math 2.4); 8,192-GPU
+    scenario 10.8 / 56.0 = 19 percent (derived).
 
 Run from this folder: python3 make_figs.py
 """
@@ -120,13 +120,14 @@ for k in (1, 2):
     a1.set_ylabel('GB')
     a1.set_title('Capacity: does it fit?', fontsize=14.5, fontweight='bold', color=C['text'])
     names = ['A100\n2.04 TB/s', 'H100\n3.35 TB/s', 'B200\n8 TB/s']
-    vals = [69.2, 42.1, 17.7]
+    vals = [69.2, 42.1, 17.6]
     shown = k >= 2
     a2.bar(range(3), vals, 0.6, color=C['memory'], alpha=1.0 if shown else 0.0)
     for i, v in enumerate(vals):
         label(a2, i, v + 3, f'{v:g} ms', C['memory'], shown, ha='center', fontsize=14.5)
     a2.set_xticks(range(3), names, fontsize=11.5)
     a2.set_ylim(0, 82)
+    a2.set_xlim(-0.65, 2.5)
     a2.set_ylabel('ms per token')
     a2.set_title('Bandwidth: how fast?', fontsize=14.5, fontweight='bold', color=C['text'], alpha=1.0 if shown else 0.0)
     for s in ('left', 'bottom'):
@@ -244,7 +245,7 @@ for k in (1, 2):
     a1.set_title('175B training state', fontsize=14.5, fontweight='bold', color=C['text'])
     shown = k >= 2
     al = 1.0 if shown else 0.0
-    gp = [('weights, grads', 87.5, C['memory']), ('master', 87.5, C['neutral']), ('Adam m, v', 175.0, C['compute']), ('act. + work.', 25.0, C['data'])]
+    gp = [('weights, grads', 87.5, C['memory']), ('master', 87.5, C['neutral']), ('Adam m, v', 175.0, C['compute']), ('activations', 25.0, C['data'])]
     bot = 0
     for lab, v, col in gp:
         a2.bar(0, v, 0.6, bottom=bot, color=col, edgecolor='white', alpha=al)
@@ -252,18 +253,18 @@ for k in (1, 2):
         bot += v
     a2.plot([-1.9, 0.32], [80.0, 80.0], color=C['danger'], lw=2, ls='--', alpha=al)
     label(a2, -1.85, 92, '80 GB\navailable', C['danger'], shown, fontsize=13, ha='left', va='bottom', linespacing=1.0)
-    label(a2, 0, 385, '375 GB/GPU', C['text'], shown, ha='center', fontsize=13.5)
+    label(a2, 0, 408, '375 GB', C['text'], shown, ha='center', fontsize=13.5)
     a2.set_xlim(-1.9, 1.5)
-    a2.set_ylim(0, 430)
+    a2.set_ylim(0, 470)
     a2.set_xticks([])
     a2.set_ylabel('GB per GPU', alpha=al)
-    a2.set_title('One GPU, TP-8, no ZeRO', fontsize=14.5, fontweight='bold', color=C['text'], alpha=al)
+    a2.set_title('One GPU of the eight', fontsize=14.5, fontweight='bold', color=C['text'], alpha=al)
     for s in ('left', 'bottom'):
         a2.spines[s].set_alpha(al)
     a2.tick_params(colors=C['text'] if shown else 'white')
     sp.save(fig, out / f'node_state_step{k}.svg')
 sp.hbars_steps(str(out / 'staircase'), [('HBM, 3,350 GB/s', 3.0, 'memory', '3.0 ms'), ('NVLink, 450 GB/s', 22.2, 'compute', '22.2 ms'), ('InfiniBand, 50 GB/s', 200.0, 'network', '200 ms')], 'ms', log=True, xlabel='Time to move 10 GB, ms (log)', size=(4.3, 2.5))
-lanes = [('Tensor parallel', 'Inside one node: NVLink, 450 GB/s', '201 MB, 192 times per step', 'on the critical path', 'c1'), ('Pipeline parallel', 'Between nodes: InfiniBand, 50 GB/s', '201 MB per micro-batch per stage boundary', 'partly hidden', 'c2'), ('Data parallel', 'Across the cluster: InfiniBand, 50 GB/s', '350 GB of gradients, once per step', 'overlaps backward', 'green')]
+lanes = [('Tensor parallel', 'Inside one node: NVLink, 450 GB/s', '50 MB, 384 times per microbatch', 'compute waits', 'c1'), ('Pipeline parallel', 'Between nodes: InfiniBand, 50 GB/s', '50 MB each way per microbatch', 'partly overlaps compute', 'c2'), ('Data parallel', 'Across the cluster: InfiniBand, 50 GB/s', '5.47 GB per GPU, once per step', 'overlaps the backward pass', 'green')]
 for k in range(1, 4):
     b = ''
     for i, (name, where, size, overlap, role) in enumerate(lanes):
@@ -277,18 +278,18 @@ for k in range(1, 4):
         b += text(24, y + 122, size + '; ' + overlap, 26, '#334155', 'normal', 'start', op)
     svg_write(out / f'placement_step{k}.svg', b, h=450)
 fig, ax = plt.subplots(figsize=(5.8, 2.0))
-for y, comm, lab, pct, step in ((1, 150.3, 'NVLink', 'compute 57%', '350'), (0, 1057.0, 'PCIe Gen5', 'compute 16%', '1,257')):
-    ax.barh(y, 200.0, 0.6, color=C['compute'])
-    ax.barh(y, comm, 0.6, left=200.0, color=C['network'])
+for y, comm, lab, pct, step in ((1, 75.2, 'NVLink', 'compute 89%', '679'), (0, 528.0, 'PCIe Gen5', 'compute 53%', '1,132')):
+    ax.barh(y, 604.0, 0.6, color=C['compute'])
+    ax.barh(y, comm, 0.6, left=604.0, color=C['network'])
     ax.text(-15, y, lab, ha='right', va='center', fontsize=15.5, fontweight='bold', color=C['text'])
-    ax.text(200.0 + comm + 20, y, f'{step} ms\n{pct}', va='center', fontsize=14, fontweight='bold', color=C['text'], linespacing=1.0)
-ax.text(200.0 / 2, 1.48, 'compute 200 ms (assumed)', ha='center', fontsize=13, fontweight='bold', color=C['compute'])
-ax.text(730, 0, '192 AllReduces', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white')
+    ax.text(604.0 + comm + 20, y, f'{step} ms\n{pct}', va='center', fontsize=14, fontweight='bold', color=C['text'], linespacing=1.0)
+ax.text(604.0 / 2, 1.48, 'compute 604 ms (modeled)', ha='center', fontsize=13, fontweight='bold', color=C['compute'])
+ax.text(868, 0, '384 AllReduces', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white')
 ax.set_yticks([])
 ax.set_xlim(0, 1550)
 ax.set_ylim(-0.5, 1.75)
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('ms per step, no overlap')
+ax.set_xlabel('ms per microbatch, no overlap')
 sp.save(fig, out / 'tp_links.svg')
 sp.hbars(out / 'rack_power.svg', [('Server rack', 12.0, 'neutral', '12 kW'), ('4 DGX H100', 33.5, 'compute', '33.5 kW'), ('Liquid class', 100.0, 'danger', '100 kW'), ('GB200 NVL72', 120.0, 'danger', '120 kW')], 'kW', log=False, xlabel='kW per rack', size=(4.2, 2.2))
 chips = load_series('vol2/02_compute_infrastructure/data/accelerator_power_ratings.csv').entries
@@ -357,7 +358,7 @@ for k in (1, 2, 3):
         b += text(x + 12, y + 36, nm, 31, V2['red_text'] if i == 0 else stroke, 'bold', 'start', op)
         b += text(x + w - 12, y + 36, what, 27, '#334155', 'normal', 'end', op)
     svg_write(out / f'failure_domains_step{k}.svg', b, w=520, h=470)
-chain = [('Full\npeak', 5.4, 'neutral'), ('Local\n45%', 12.0, 'compute'), ('Scaling\n0.56', 21.4, 'network'), ('Checkpoint\n+3%', 22.1, 'memory'), ('Failures\n+10%', 24.3, 'danger'), ('Upkeep\n+5%', 25.5, 'neutral')]
+chain = [('Full\npeak', 10.8, 'neutral'), ('Local\n45%', 24.0, 'compute'), ('Scaling\n0.51', 47.1, 'network'), ('Checkpoint\n+3%', 48.5, 'memory'), ('Failures\n+10%', 53.3, 'danger'), ('Upkeep\n+5%', 56.0, 'neutral')]
 for k, upto in ((1, 2), (2, 3), (3, 6)):
     fig, ax = plt.subplots(figsize=(6.6, 2.5))
     prev = 0
@@ -369,31 +370,33 @@ for k, upto in ((1, 2), (2, 3), (3, 6)):
         else:
             ax.bar(i, prev, 0.62, color=C['neutral_l'], alpha=a)
             ax.bar(i, v - prev, 0.62, bottom=prev, color=C[ck], alpha=a)
-        label(ax, i, v + 0.8, f'{v:.1f} h', C['text'], shown, ha='center', fontsize=14.5)
+        label(ax, i, v + 1.7, f'{v:.1f} h', C['text'], shown, ha='center', fontsize=14.5)
         prev = v
     ax.set_xticks(range(len(chain)), [c[0] for c in chain], fontsize=13)
-    ax.set_ylim(0, 30)
+    ax.set_ylim(0, 66)
     ax.set_ylabel('Hours of wall clock')
-    ax.text(-0.4, 28.2, 'derived', fontsize=12.5, color=C['neutral'], fontweight='bold')
+    ax.text(0, 18.5, 'derived', ha='center', fontsize=12.5, color=C['neutral'], fontweight='bold')
     sp.save(fig, out / f'pod_chain_step{k}.svg')
-sp.hbars(out / 'delivered.svg', [('Decode, batch 1 (FP16)', 0.34, 'memory', '0.34%'), ('Local training (FP8)', 45.0, 'compute', '45%'), ('Llama 3 405B (BF16)', 41.0, 'data', '41% MFU'), ('8,192-GPU scenario (FP8)', 21.0, 'network', '21%')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.5, 2.15))
-_W, _A, _CAP = (43.75, 2.05, 80.0)
-for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(3.5, 1.15))
-    ax.barh(0, _W, 0.6, color=C['memory'])
-    label(ax, _W / 2, 0, 'weights 43.75', 'white', ha='center', va='center', fontsize=11)
-    ax.barh(0, _A, 0.6, left=_W, color=C['compute'], alpha=1.0 if k >= 2 else 0.0)
-    label(ax, _W + _A + 1.5, 0.45, '+ opt. 2.05', C['compute'], k >= 2, va='bottom', fontsize=11)
-    label(ax, _W + _A + 1.5, -0.05, '= 45.8 GB', C['text'], k >= 3, va='center', fontsize=12)
-    ax.axvline(_CAP, color=C['danger'], lw=2, ls='--')
-    label(ax, _CAP - 3.5, -0.65, 'H100 80 GB', C['danger'], ha='right', va='center', fontsize=11)
-    ax.set_xlim(0, 90)
-    ax.set_ylim(-0.9, 1.0)
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
-    ax.set_xlabel('GB per GPU', fontsize=11)
-    ax.tick_params(axis='x', labelsize=10)
-    sp.save(fig, out / f'zero_mem_step{k}.svg')
+sp.hbars(out / 'delivered.svg', [('Decode, batch 1 (FP16)', 0.34, 'memory', '0.34%'), ('Local training (FP16)', 45.0, 'compute', '45%'), ('Llama 3 405B (BF16)', 41.0, 'data', '41% MFU'), ('8,192-GPU scenario (FP16)', 19.0, 'network', '19%')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.5, 2.15))
+# State per GPU as pipeline stages are added: 2,800 GB / (8 GPUs x stages) (Sec. 2.5.3)
+_pipe = [(1, 350.0), (2, 175.0), (4, 87.5), (8, 43.8)]
+for k in (1, 2):
+    fig, ax = plt.subplots(figsize=(4.4, 2.6))
+    for i, (n, v) in enumerate(_pipe):
+        a = 1.0 if (k >= 2 or i == 0) else 0.0
+        ck = 'data' if v < 80 else 'neutral'
+        ax.bar(i, v, 0.62, color=C[ck], alpha=a)
+        small = v < 80  # inside the bar, clear of the 80 GB line
+        label(ax, i, v / 2 if small else v + 8, f'{v:g}', 'white' if small else C[ck], a > 0, ha='center', va='center' if small else 'bottom', fontsize=12.5 if small else 14.5)
+    ax.axhline(80.0, color=C['danger'], lw=2, ls='--')
+    ax.text(3.55, 98, '80 GB\nper H100', color=C['danger'], fontsize=13, fontweight='bold', ha='right', va='bottom', linespacing=1.0)
+    ax.set_xticks(range(4), [str(n) for n, _ in _pipe])
+    ax.set_xlim(-0.55, 3.6)
+    ax.set_ylim(0, 400)
+    ax.set_yticks([0, 100, 200, 300])
+    ax.set_xlabel('Nodes sharing one copy of the model')
+    ax.set_ylabel('GB of state per GPU')
+    sp.save(fig, out / f'replica_mem_step{k}.svg')
 _lo, _hi = (400.0, 700.0)
 _ts, _tf = (1.0, 100.0 / 10 ** 3)
 _ds, _df = (18.75, 187.5)
@@ -429,7 +432,7 @@ for k in (1, 2):
     al = 1.0 if k >= 2 else 0.0
     ax.barh(0, 1000, 0.56, color=C['compute'], alpha=al)
     ax.barh(0, 1500, 0.56, left=1000, color=C['compute_l'], edgecolor=C['compute'], lw=1.4, alpha=al)
-    ax.text(-35, 0, r'At $\eta_{\text{hw}}$ = 0.4', ha='right', va='center', fontsize=13.5, fontweight='bold', color=C['text'], alpha=al)
+    ax.text(-35, 0, 'At 40% of peak', ha='right', va='center', fontsize=13.5, fontweight='bold', color=C['text'], alpha=al)
     ax.text(1750, 0, 'stalls, waits, overhead', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=al)
     ax.text(2540, 0, '2,500', va='center', fontsize=13.5, fontweight='bold', color=C['compute'], alpha=al)
     ax.set_xlim(0, 2950)
@@ -464,7 +467,7 @@ def _node_numa(step):
     for gx in g_x1:
         b += f'<line x1="605" y1="194" x2="{gx}" y2="238" stroke="#cbd5e1" stroke-width="2.5"/>\n'
         b += f'<line x1="{gx}" y1="296" x2="{gx}" y2="344" stroke="#94a3b8" stroke-width="3"/>\n'
-    b += text(460, 62, 'UPI', 25, V2['red_text'] if step == 4 else '#475569', 'bold')
+    b += text(460, 62, 'link', 25, V2['red_text'] if step == 4 else '#475569', 'bold')
 
     # Highlighted step paths (drawn over base wires, under boxes)
     if step == 1:
@@ -527,9 +530,9 @@ def _node_numa(step):
     # Caption banner
     caps = {
         1: ('1. NVSwitch G0 ↔ G6: 450 GB/s, zero PCIe or socket hops', V2['c1_text']),
-        2: ('2. Local NUMA 0 ingest: DRAM 0 → CPU 0 → PCIe sw 0 → G0', '#15803d'),
+        2: ('2. Fast path from local memory: DRAM 0 → CPU 0 → PCIe sw 0 → G0', '#15803d'),
         3: ('3. GPUDirect RDMA: NIC N0 → PCIe sw 0 → G0 (skips CPU and DRAM)', V2['c2_text']),
-        4: ('4. Cross-socket anti-pattern: DRAM 1 → CPU 1 → UPI → CPU 0 → G0', V2['red_text']),
+        4: ('4. Slow path across sockets: DRAM 1 → CPU 1 → CPU 0 → G0', V2['red_text']),
     }
     cap, ccol = caps[step]
     b += text(460, 434, cap, 26, ccol, 'bold')

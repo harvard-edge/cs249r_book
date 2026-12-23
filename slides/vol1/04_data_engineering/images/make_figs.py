@@ -162,32 +162,22 @@ def skew(k):
     mu_s, sd_s = float(np.mean(sv)), float(np.std(sv))
     z_ok = (x_q - mu_t) / sd_t
     z_bad = (x_q - mu_s) / sd_s
-    skew_sig = abs(z_ok - z_bad)
-    s = txt(20, 20, '1. Fit on training split only (val, test, serving excluded)', 23, True, C['data'], 'start')
-    s += box(20, 44, 205, 86, C['data_l'], C['data'], 'Train split\n[10, 20, 30]', 22)
-    s += arrow(225, 87, 290, 87)
-    s += box(290, 44, 330, 86, C['data_l'], C['data'], f'Fit once on train\nμ = {mu_t:.1f},  σ = {sd_t:.2f}', 22, True)
-    s += arrow(620, 87, 685, 87)
-    s += box(685, 44, 195, 86, C['data_l'], C['data'], f'x = 50\nz = {z_ok:+.2f}', 22, True)
-    if k == 2:
-        s += txt(20, 194, '2. Anti-pattern: refit on incoming serving batch', 23, True, C['danger'], 'start')
-        s += box(20, 218, 205, 86, C['danger_l'], C['danger'], 'Serving batch\n[50, 70, 90]', 22)
-        s += arrow(225, 261, 290, 261, C['danger'])
-        s += box(290, 218, 330, 86, C['danger_l'], C['danger'], f'Refit on batch\nμ = {mu_s:.1f},  σ = {sd_s:.2f}', 22, True)
-        s += arrow(620, 261, 685, 261, C['danger'])
-        s += box(685, 218, 195, 86, C['danger_l'], C['danger'], f'x = 50\nz = {z_bad:+.2f}', 22, True, C['danger'])
-        s += txt(450, 360, f'Same code, different state: {skew_sig:.2f}σ silent skew (no error raised).', 23, True, C['danger'])
-    elif k == 3:
-        s += txt(20, 194, '3. Replay frozen artifact (all paths)', 22, True, C['memory'], 'start')
-        s += box(20, 218, 205, 86, C['memory_l'], C['memory'], 'Any path\nraw x = 50', 22)
-        s += arrow(225, 261, 290, 261, C['data'])
-        s += box(290, 218, 330, 86, C['data_l'], C['data'], f'Apply saved state\nμ = {mu_t:.1f},  σ = {sd_t:.2f}', 22, True)
-        s += arrow(620, 261, 685, 261, C['data'])
-        s += box(685, 218, 195, 86, C['data_l'], C['data'], f'x = 50\nz = {z_ok:+.2f}', 22, True, C['data'])
-        s += arrow(455, 130, 455, 218, C['data'])
-        s += txt(470, 168, 'frozen artifact bundled with model', 20, True, C['data'], 'start')
-        s += txt(450, 344, '0.00σ skew across all three paths.', 22, True, C['data'])
-        s += txt(450, 376, f'vs. Step 2 refit on [50, 70, 90]: z = {z_bad:+.2f} ({skew_sig:.2f}σ skew)', 22, False, C['danger'])
+    def row(y, label, col, light, src, state, result):
+        r = txt(20, y + 12, label, 23, True, col, 'start')
+        r += box(20, y + 30, 205, 74, light, col, src, 22)
+        r += arrow(225, y + 67, 290, y + 67, col)
+        r += box(290, y + 30, 330, 74, light, col, state, 22, True)
+        r += arrow(620, y + 67, 685, y + 67, col)
+        return r + box(685, y + 30, 195, 74, light, col, result, 22, True)
+    good, bad = f'50 becomes\n{z_ok:+.2f}', f'50 becomes\n{z_bad:+.2f}'.replace('-', '\u2212')
+    s = row(0, 'Training: fit the statistics once and save them', C['data'], C['data_l'],
+            'Training split\n10, 20, 30', f'Fit: mean {mu_t:.1f},\nstd. dev. {sd_t:.2f}', good)
+    if k >= 2:
+        s += row(132, 'Serving, wrong: fit again on the incoming batch', C['danger'], C['danger_l'],
+                 'Serving batch\n50, 70, 90', f'Refit: mean {mu_s:.1f},\nstd. dev. {sd_s:.2f}', bad)
+    if k >= 3:
+        s += row(264, 'Serving, right: reuse the saved statistics', C['data'], C['data_l'],
+                 'Serving batch\n50, 70, 90', f'Reuse: mean {mu_t:.1f},\nstd. dev. {sd_t:.2f}', good)
     svg(out / f'skew_step{k}.svg', s, h=395)
 for k in (1, 2, 3):
     skew(k)
@@ -200,7 +190,7 @@ def pipeline(k):
     s += box(650, 40, 240, 64, C['danger_l'], C['danger'], 'Model behavior', 23)
     if k >= 2:
         s += txt(10, 150, 'Keyword spotter pipeline', 25, True, C['data'], 'start')
-        stages = [('Ingest', 'contracts,\nK-S'), ('Label', 'rubric,\nkappa'), ('Process', 'frozen\nstatistics'), ('Release', 'speaker-hash\nsplits'), ('Deliver', 'sized to the\naccelerator'), ('Monitor', 'drift,\nfalse wakes')]
+        stages = [('Ingest', 'format and\nloudness'), ('Label', 'rubric,\nkappa'), ('Process', 'frozen\nstatistics'), ('Release', 'speaker-hash\nsplits'), ('Deliver', 'sized to the\naccelerator'), ('Monitor', 'drift,\nfalse wakes')]
         for j, (name, check_lbl) in enumerate(stages):
             x = 10 + j * 149
             later = j >= 4

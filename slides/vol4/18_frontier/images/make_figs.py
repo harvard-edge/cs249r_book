@@ -58,7 +58,7 @@ def closed_loop(step):
         arrow(ax, 4.6, 2.29, 3.95, 2.29, PETROL)
         arrow(ax, 4.6, 3.29, 3.95, 3.29, PETROL)
         ax.text(4.68, 2.29, 'fresh\nstate', fontsize=15, color=PETROL, va='center')
-        ax.text(4.68, 3.29, 'obser-\nvations', fontsize=15, color=PETROL, va='center')
+        ax.text(4.68, 3.29, 'sensor\ndata', fontsize=15, color=PETROL, va='center')
         ax.text(4.68, 0.49, 'only what\nsensors\ncapture', fontsize=15, color=RED, va='center', fontweight='bold')
     sp.save(fig, out(f'closed_loop_step{step}.svg'))
 
@@ -145,7 +145,7 @@ def cell_ceilings():
         ax.barh(y, v, color=col, height=0.6)
         ax.text(0.03, y, f'{v:.2f} m/s', va='center', fontsize=15, fontweight='bold', color='white')
         ax.text(-0.02, y, lab, va='center', ha='right', fontsize=14, color=TEXT, fontweight='bold', linespacing=1.0)
-    ax.axvline(0.5, color=PINE, lw=2, ls='--')
+    ax.plot([0.5, 0.5], [-0.5, 3.45], color=PINE, lw=2, ls='--')
     ax.text(0.5, 3.55, '0.50 m/s mode', color=PINE, fontsize=14, ha='center', va='bottom', fontweight='bold', bbox=dict(fc='white', ec='none', pad=1))
     ax.set_xlim(0, 1.15)
     ax.set_ylim(-0.5, 3.9)
@@ -202,7 +202,7 @@ def friction_knee():
 
 def trl_friction():
     mu_min = 0.2039432426
-    rows = [('Concrete, dry, skid cars', 0.85), ('Concrete, wet, smooth tire', 0.52), ('Concrete, diesel, skid cars', 0.44), ('Concrete, diesel, smooth tire', 0.24), ('Asphalt, engine oil, skid cars', 0.41), ('Asphalt, engine oil, smooth tire', 0.01)]
+    rows = [('Concrete, dry, treaded tire', 0.85), ('Concrete, wet, smooth tire', 0.52), ('Concrete, diesel, treaded tire', 0.44), ('Concrete, diesel, smooth tire', 0.24), ('Asphalt, engine oil, treaded tire', 0.41), ('Asphalt, engine oil, smooth tire', 0.01)]
     fig, ax = plt.subplots(figsize=(5.8, 2.6))
     for i, (lab, mu) in enumerate(rows):
         y = len(rows) - 1 - i
@@ -238,10 +238,11 @@ def film_terms(step):
         ax.text(max(x, 1100.0) + 30, y, total, va='center', fontsize=12, fontweight='bold', color=RED if x > 1100.0 else PLANT, alpha=a)
     ax.plot([1100.0, 1100.0], [-0.42, 1.48], color=RED, lw=2, ls='--')
     ax.text(1100.0 + 15, 1.5, 'clear distance 1,100 mm', color=RED, fontsize=11, fontweight='bold', va='bottom')
-    legend = 'delay 173.7   ramp 182.8 (dry) / 44.8 (film)   overheads 190 mm'
-    ax.text(1300, -0.72, legend, color=PLANT, fontsize=10.5, fontweight='bold', ha='center', va='top')
+    for x, col, lab in ((0, AMBER, 'delay 173.7'), (590, PLANT, 'braking'), (1020, GRAY, 'jerk ramp'), (1530, '#64748B', 'fixed overheads 190')):
+        ax.add_patch(Rectangle((x, -0.98), 55, 0.22, fc=col, ec='none'))
+        ax.text(x + 80, -0.87, lab, color=TEXT, fontsize=11, ha='left', va='center')
     ax.set_xlim(0, 2600)
-    ax.set_ylim(-1.05, 1.85)
+    ax.set_ylim(-1.3, 1.85)
     ax.set_yticks([])
     ax.set_xticks([0, 500, 1000, 1500, 2000, 2500])
     ax.set_xticklabels(['0', '500', '1,000', '1,500', '2,000', '2,500 mm'])
@@ -286,19 +287,19 @@ def overreserve():
     ax.barh(2, t_eq, color=PLANT, height=0.55)
     ax.barh(2, t_stop - t_eq, left=t_eq, color=RED, height=0.55)
     ax.text(t_eq / 2, 2, '465.6', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
-    ax.text(t_eq + (t_stop - t_eq) / 2, 2, '+465.6 over', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
+    ax.text(t_eq + (t_stop - t_eq) / 2, 2, '+465.6 too much', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
     ax.barh(1, t_eq, color=PLANT, height=0.55)
     ax.text(t_eq + 10, 1, '465.6 ms', va='center', fontsize=12, fontweight='bold', color=PLANT)
     ax.barh(0, spare_ms, color=GRAY, height=0.55)
     ax.text(spare_ms + 10, 0, '100.8 ms', va='center', fontsize=12, fontweight='bold', color=PLANT)
-    for y, lab in ((2, 'stop time 931.2 ms'), (1, 'distance / speed'), (0, 'the whole spare')):
+    for y, lab in ((2, 'full stop time'), (1, 'distance / speed'), (0, 'time to spare')):
         ax.text(-10, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=TEXT)
     ax.set_xlim(0, 1000)
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.tick_params(labelsize=10)
-    ax.set_xlabel('ms at 1.3 m/s', fontsize=11)
+    ax.set_xlabel('Time at 1.3 m/s, ms', fontsize=11)
     sp.save(fig, out('overreserve.svg'))
 
 def responses(step):

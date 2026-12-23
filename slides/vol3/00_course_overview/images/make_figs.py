@@ -45,7 +45,7 @@ def trend_plot():
 
 def loop_bars():
     """Same model, retrieval baseline (no loop) vs agent loop; two steps."""
-    pairs = [{'model': 'GPT-4 (1106)', 'one': 14.0, 'loop': 112.0}, {'model': 'Claude 3 Opus', 'one': 35.0, 'loop': 79.0}]
+    pairs = [{'model': 'GPT-4', 'one': 14.0, 'loop': 112.0}, {'model': 'Claude 3 Opus', 'one': 35.0, 'loop': 79.0}]
     for step in (1, 2):
         fig, ax = plt.subplots(figsize=(5.4, 3.0))
         y = [1.0, 0.0]

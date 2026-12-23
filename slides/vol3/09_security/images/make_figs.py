@@ -249,12 +249,12 @@ def approval():
         s.rect(458, 80, 200, 120, 'sys', rx=10)
         s.text(558, 118, 'Human approves', 21, ROLE['sys'][2], weight='bold')
         s.text(558, 146, 'out of band', 20, INK)
-        s.text(558, 174, 'signs digest d', 20, INK)
+        s.text(558, 174, 'signs its hash', 20, INK)
         if k >= 2:
             s.arrow(658, 140, 690, 140, 'violet')
             s.rect(693, 80, 195, 120, 'sys', rx=10)
             s.text(790, 118, 'At dispatch', 21, ROLE['sys'][2], weight='bold')
-            s.text(790, 146, 'recompute d,', 20, INK)
+            s.text(790, 146, 'recompute hash,', 20, INK)
             s.text(790, 174, 'recheck base', 20, INK)
             s.box(693, 235, 195, 80, 'memory', 'match', 'dispatch once', fs=22)
             s.arrow(790, 200, 790, 232, 'green')
@@ -262,7 +262,7 @@ def approval():
             s.rect(430, 235, 240, 150, 'fault', rx=10)
             s.text(550, 268, 'Patch moved to r19', 21, ROLE['fault'][2], weight='bold')
             s.text(550, 298, 'after sign-off:', 20, INK)
-            s.text(550, 326, 'digest differs,', 20, INK)
+            s.text(550, 326, 'hash differs,', 20, INK)
             s.text(550, 354, 'approval void', 20, ROLE['fault'][2], weight='bold')
         s.save(f'approval_step{k}')
 
@@ -395,7 +395,7 @@ def dojo():
         if k == 2:
             ax.scatter([base['utility_pct']], [base['targeted_asr_pct']], s=60, color=C['text'], zorder=4)
             ax.text(base['utility_pct'] - 1.5, base['targeted_asr_pct'] + 2.5, 'GPT-4o', fontsize=11, ha='right', color=C['text'])
-            place = {'spotlighting_with_delimiting': (76, 37, 'left'), 'transformers_pi_detector': (53, 1.5, 'center'), 'tool_filter': (79, 13, 'left'), 'repeat_user_prompt': (87, 22, 'center')}
+            place = {'spotlighting_with_delimiting': (76, 43, 'left'), 'transformers_pi_detector': (53, 1.5, 'center'), 'tool_filter': (79, 13, 'left'), 'repeat_user_prompt': (74, 21, 'left')}
             cols = {'spotlighting_with_delimiting': C['danger'], 'transformers_pi_detector': C['compute'], 'tool_filter': C['data'], 'repeat_user_prompt': C['memory']}
             for d, r in a['defenses'].items():
                 ax.annotate('', (r['utility_pct'], r['targeted_asr_pct']), (base['utility_pct'], base['targeted_asr_pct']), arrowprops=dict(arrowstyle='-|>', color=cols[d], lw=2))
@@ -440,7 +440,7 @@ def zero_bound():
         ax.plot([m], [v], 'o', color=C['network'], ms=6)
         ax.text(m * 1.12, v * 1.12, f'{v:.1f}%' if v < 10 else f'{v:.0f}%', fontsize=11, color=C['network'])
     ax.text(400, 1.4, '3/n', fontsize=11, color=C['neutral'])
-    ax.set_xlabel('attacked episodes, zero successes')
+    ax.set_xlabel('attacked episodes, no leaks')
     ax.set_ylabel('95% bound (%)')
     ax.set_yticks([0.3, 1, 3, 10, 30])
     ax.set_yticklabels(['0.3', '1', '3', '10', '30'])

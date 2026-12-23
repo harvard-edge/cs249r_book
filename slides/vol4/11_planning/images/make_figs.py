@@ -19,6 +19,8 @@ Every derived value comes from calcs.py (imported as K); values labeled
     2024, via TP table 4); the running machine 16 setpoints, renewed every
     50 ms (2 setpoints executed).
   - stale: TP Sec. 11.3.3 (0.50 rad/s, 80 ms, illustrative).
+  - late_mission, late_hundred: TP Napkin Math 11.1 (p99: 30 of 3,000, 1 of 100);
+    which dots are late is arbitrary.
   - overshoot: TP equation 9 and 10, schematic.
   - seam: TP Napkin Math 11.2 (reflected inertia from the MLSysIM registry).
   - phase: TP Napkin Math 11.3.
@@ -114,11 +116,11 @@ def obligations(step):
     if step >= 2:
         tb = np.linspace(0, 1, 60)
         vb = 1 + 0.2 * (10 * tb ** 3 - 15 * tb ** 4 + 6 * tb ** 5)
-        ab = 0.3 if step >= 3 else 1.0
+        ab = 0.55 if step >= 3 else 1.0
         ax.plot(50 + 50 * tb, vb, color=V4['nervous'], lw=3.5, alpha=ab)
         ax.plot([100, 160], [1.2, 1.2], color=V4['proposal'], lw=1.6, ls='--', alpha=ab)
         ax.plot([50, 50], [1.0, 1.2], color=V4['veto'], lw=1.4, ls=':', alpha=ab)
-        ax.text(105, 1.27, '2. smooth join', color=V4['nervous'], fontsize=FS, fontweight='bold', va='bottom', alpha=ab)
+        ax.text(105, 1.27, '2. smooth join', color=V4['nervous'], fontsize=FS, fontweight='bold', va='bottom')
     if step >= 3:
         d = RK['arm']
         t0 = 82.0
@@ -144,7 +146,7 @@ def jac_ellipse(step):
         p0 = np.array([0.0, 0.0])
         p1 = p0 + 0.316 * np.array([math.cos(q1), math.sin(q1)])
         p2 = p1 + 0.384 * np.array([math.cos(q1 + q2), math.sin(q1 + q2)])
-        th = np.linspace(0, math.pi / 2 + 0.6, 60)
+        th = np.linspace(0.36, math.pi / 2 + 0.6, 60)
         R = 0.316 + 0.384
         ax.plot(R * np.cos(th - 0.3), R * np.sin(th - 0.3), color=V4['gray'], lw=1, ls='--', alpha=al)
         ax.plot(*zip(p0, p1, p2), color=V4['plant'], lw=5, solid_capstyle='round', alpha=al)
@@ -185,14 +187,14 @@ def dls():
     ax.axhline(10.0, color=V4['nervous'], lw=1.2, ls='--')
     ax.axhline(2.175, color=V4['plant'], lw=1.2, ls=':')
     ax.text(68, 10.0 * 1.15, 'damped ceiling 10 rad/s', color=V4['nervous'], fontsize=FS_S, ha='left', va='bottom')
-    ax.text(88, 2.175 * 0.88, 'joint limit 2.175 rad/s', color=V4['plant'], fontsize=FS_S, ha='left', va='top')
+    ax.text(86, 2.175 * 1.05, 'joint limit 2.175 rad/s', color=V4['plant'], fontsize=FS_S, ha='left', va='bottom')
     ax.text(22, 40, 'exact inverse', color=V4['veto'], fontsize=FS, fontweight='bold', ha='right')
-    ax.text(62, 3.1, 'damped least squares', color=V4['nervous'], fontsize=FS, fontweight='bold', ha='left', va='center')
+    ax.text(55, 3.6, 'damped least squares', color=V4['nervous'], fontsize=FS, fontweight='bold', ha='left', va='center')
     g, b = (90, 10)
     for e in (g, b):
         ax.plot([e], [{90: 4.896751281, 10: 37.76039566}[e]], 'o', color=V4['veto'], ms=7)
         ax.plot([e], [{90: 4.619814502, 10: 8.272409621}[e]], 'o', color=V4['nervous'], ms=7)
-    ax.annotate('37.8', (b, 37.76039566), xytext=(8, -2), textcoords='offset points', fontsize=FS, color=V4['veto'], fontweight='bold')
+    ax.annotate('37.8', (b, 37.76039566), xytext=(7, -13), textcoords='offset points', fontsize=FS, color=V4['veto'], fontweight='bold')
     ax.annotate('8.3', (b, 8.272409621), xytext=(-6, -16), ha='right', textcoords='offset points', fontsize=FS, color=V4['nervous'], fontweight='bold')
     ax.text(88, 5.8, '4.9 / 4.6', fontsize=FS_S, color=V4['text'], ha='left', va='bottom', fontweight='bold')
     ax.set_yscale('log')
@@ -233,7 +235,7 @@ for s in (1, 2, 3):
 
 def repl(step):
     fig, ax = plt.subplots(figsize=cm(14.6, 5.4))
-    fig.subplots_adjust(left=0.22, right=0.97, top=0.92, bottom=0.2)
+    fig.subplots_adjust(left=0.26, right=0.97, top=0.92, bottom=0.2)
     y0 = 3.0
     ax.barh(y0, 51.6, color=V4['lag'], height=0.6)
     ax.text(51.6 / 2, y0, '51.6', ha='center', va='center', fontsize=FS_S, color='white', fontweight='bold')
@@ -501,7 +503,7 @@ def timeline(step):
     for xv, lab, ha in ((240.0, 'preferred 240 ', 'right'), (278.0, 'cutoff 278 ', 'below'), (300.0, ' commit 300', 'left')):
         ax.plot([xv, xv], [y2 - 0.22, y2 + 0.32], color=V4['text'], lw=1.5, alpha=a)
         below = ha == 'below'
-        ax.text(xv, y2 - 0.24 if below else y2 + 0.34, lab, ha='right' if below else ha, fontsize=FS_S, color=V4['text'], alpha=a, va='top' if below else 'bottom')
+        ax.text(xv, y2 - 0.3 if below else y2 + 0.34, lab, ha='right' if below else ha, fontsize=FS_S, color=V4['text'], alpha=a, va='top' if below else 'bottom')
     ax.text(575.0 + 6, y2, '197.5 of 300 mm', va='center', fontsize=FS, color=V4['text'], alpha=a)
     ax.text(-8, y2, 'Longer lease', ha='right', va='center', fontsize=FS, fontweight='bold', alpha=a)
     ax.set_xlim(0, 760)
@@ -534,9 +536,9 @@ def base_speed():
 base_speed()
 
 def gen_timing():
-    rows = [('Ruckig, mean', 0.0198, 'nervous', '19.8 µs'), ('Ruckig, worst case', 0.123, 'nervous', '123 µs'), ('Servo tick', 1.0, 'neutral', '1 ms'), ('Plan validation', 18.0, 'neutral', '18 ms'), ('Chunk policy pass', 40.0, 'memory', '40 ms'), ('Capture to admission', 114.91072, 'danger', '114.9 ms')]
-    fig, ax = plt.subplots(figsize=cm(14.2, 5.2))
-    fig.subplots_adjust(left=0.31, right=0.97, top=0.97, bottom=0.24)
+    rows = [('Ruckig, worst case', 0.123, 'nervous', '123 µs'), ('Plan validation', 18.0, 'neutral', '18 ms'), ('Chunk policy pass', 40.0, 'memory', '40 ms'), ('Capture to admission', 114.91072, 'danger', '114.9 ms')]
+    fig, ax = plt.subplots(figsize=cm(13.6, 3.5))
+    fig.subplots_adjust(left=0.31, right=0.97, top=0.97, bottom=0.34)
     n = len(rows)
     cmap = {'nervous': V4['nervous'], 'neutral': V4['gray'], 'memory': V4['proposal'], 'danger': V4['veto']}
     for i, (lab, v, ck, txt) in enumerate(rows):
@@ -592,9 +594,26 @@ def base_view(step):
     ax.set_ylim(-0.45, 1.3)
     ax.set_aspect('equal')
     hide_axis(ax)
-    a3 = 1.0 if step >= 3 else 0.0
-    fig.text(0.5, 0.04, 'DWA: 2.10 m/s  |  full jerk budget: fails at 1.5 m/s', ha='center', va='bottom', fontsize=FS_S - 0.5, fontweight='bold', color=V4['veto'], alpha=a3, bbox=dict(boxstyle='round,pad=0.22', fc='#FEE2E2', ec=V4['veto'], lw=1.0, alpha=a3))
     save_slot(fig, f'base_view_step{step}.svg')
-for s in (1, 2, 3):
+for s in (1, 2):
     base_view(s)
+
+def late_dots(name, cols, rows, late, w, h, ms):
+    """A grid of on-time handoffs with the expected number of late ones (p99).
+    Which dots are late is arbitrary; only the count is meaningful."""
+    fig, ax = plt.subplots(figsize=cm(w, h))
+    fig.subplots_adjust(0.02, 0.02, 0.98, 0.98)
+    x, y = (g.ravel() for g in np.meshgrid(np.arange(cols), np.arange(rows)))
+    idx = np.random.default_rng(11).choice(cols * rows, late, replace=False) if late else np.array([], int)
+    ok = np.setdiff1d(np.arange(cols * rows), idx)
+    ax.plot(x[ok], y[ok], 'o', color='#BFC5CC', ms=ms, mew=0)
+    ax.plot(x[idx], y[idx], 'o', color=V4['veto'], ms=ms * 1.9 if cols > 20 else ms * 1.3, mew=0)
+    ax.set_xlim(-1, cols)
+    ax.set_ylim(-1, rows)
+    ax.set_aspect('equal')
+    hide_axis(ax)
+    save_slot(fig, name)
+late_dots('late_mission.svg', 75, 40, 30, 7.2, 4.0, 1.5)
+late_dots('late_hundred_step1.svg', 10, 10, 0, 4.4, 4.4, 7)
+late_dots('late_hundred_step2.svg', 10, 10, 1, 4.4, 4.4, 7)
 print('figures written')

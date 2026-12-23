@@ -75,7 +75,7 @@
 \mlsysdivider{Where does a fleet's capacity go?}{Fleet Efficiency, \S9.1 and \S9.2}
 \section{Goodput}
 
-\begin{frame}{Llama 3 405B spent over 90\% of time training, at 41\% MFU}
+\begin{frame}{Llama 3 trained over 90\% of the time, at 41\% of peak speed}
   \begin{columns}[c]
     \begin{column}{0.50\textwidth}
       \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.1cm]
@@ -90,7 +90,7 @@
       {\small MFU (model FLOPs utilization)\\during those training steps}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons (a Meta site; not the Llama 3 cluster). Numbers: Dubey et al. 2024, via Fleet Efficiency, Lighthouse 9.1.}
+  \mlsyscredit{Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons (a Meta site; not the Llama 3 cluster). Numbers: Dubey et al. 2024, via Fleet Efficiency, \S9.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
   Earlier lectures examined Meta's Llama 3 405B run on 16,384 H100 GPUs one layer at a time (Dubey et al. 2024). Recall from Lecture 7 that across a 54-day snapshot the run kept more than 90\% effective training time despite 419 unexpected interruptions, and recall from Lectures 1 and 6 that its kept steps achieved about 41\% model FLOPs utilization (MFU), the share of peak floating-point throughput spent on useful model arithmetic. Placed side by side, both numbers are called efficiency yet measure different boundaries. The 90\% figure counts held time retained as training steps, whereas 41\% measures the arithmetic rate inside those kept steps.
@@ -231,12 +231,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsysnotemeta{0.5 min}{Core}%
   Section 1 fixed the accounting boundaries, yet repeated runs still produce conflicting numbers whenever hidden conditions drift or the wrong telemetry is inspected. This section establishes a reproducible measurement contract, a top-down profiling hierarchy, and fleet-scale sampling to localize which factor moved.
 
-  \notecue{Next}{Lock down the four fields every comparable goodput measurement must hold fixed.}
+  \notecue{Next}{Lock down the five fields every comparable goodput measurement must hold fixed.}
 }
 \mlsysdivider{Why can two measurements of one job disagree?}{Fleet Efficiency, \S9.3}
 \section{Measurement}
 
-\begin{frame}{A goodput claim holds only under a fixed contract}
+\begin{frame}{A measurement contract fixes everything but the change}
   \centering\small
   \renewcommand{\arraystretch}{1.2}
   \begin{tabular}{@{}lll@{}}
@@ -247,26 +247,21 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
     System state & devices, placement, software versions & crediting an upgrade \\
     Timing boundary & warmup, cold start, device sync & hiding startup in a rate \\
     Report & factor, denominator, window, spread & promoting one lucky run \\
+    Load (serving) & rate at which requests arrive & hiding a stalled server \\
     \bottomrule
-  \end{tabular}\\[0.28cm]
-  \uncover<2->{%
-  {\footnotesize Same DGX H100 hardware, two MLPerf rounds (\texttt{other\_software\_stack}):}\\[0.05cm]
-  {\footnotesize\ttfamily\begin{tabular}{@{}ll@{}}
-    v3.1 & TensorRT 9.0.0, CUDA 12.2, cuDNN 8.9.2, Driver 525.105.17 \\
-    v4.0 & TensorRT 9.3.0, CUDA 12.2, cuDNN 8.9.6, Driver 535.129.03 \\
-  \end{tabular}}}
-  \mlsyscredit{Fleet Efficiency, Definition 9.3 and table 2. System files: MLCommons inference\_results\_v3.1 and v4.0, closed/NVIDIA/systems/DGX-H100\_H100-SXM-80GBx8\_TRT.json (Apache 2.0).}
+  \end{tabular}
+  \mlsyscredit{Fleet Efficiency, Definition 9.3 and table 2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To isolate a single change, a measurement contract fixes four fields. Workload locks model revision, input mix, batch, and quality check. System state locks device count, placement, clocks, power cap, and software versions. Timing boundary separates warmup and cold start from steady state and enforces device sync (waiting for asynchronous GPU execution before stopping host timers). Reporting fixes factor, denominator, spread, and window. Below, NVIDIA's MLPerf Inference records (MLCommons's standardized serving benchmark) compare the identical eight-GPU DGX H100 across rounds v3.1 and v4.0 while NVIDIA's TensorRT inference compiler, the cuDNN deep-learning kernel library, and the driver upgraded.
+  To isolate a single change, a measurement contract fixes five fields. Workload locks model revision, input mix, batch, and quality check. System state locks device count, placement, clocks, power cap, and software versions. Timing boundary separates warmup and cold start from steady state and enforces device sync (waiting for asynchronous GPU execution before stopping host timers). Reporting fixes factor, denominator, spread, and window. For serving, load generation must keep offering requests at the stated rate while a replica stalls, because a generator that waits for each response eases off and hides the stall (Lecture 10).
 
   \notecue{Watch for}{Each factor stabilizes on a different minimum window, needing a few hundred warmed steps for $P$, full demand cycles for $S$, and weeks for $R$ (in Section 3's 128-GPU running case, faults arrive roughly once every 12.6 days, or 302 hours, so one day can report $R \approx 1$). Multiplying all three into one MPG aligns them on one shared calendar window at least as long as the slowest factor.}
 
-  \notecue{Next}{Predict how much throughput software updates alone unlocked on that exact DGX H100 hardware.}
+  \notecue{Next}{Predict how much throughput software updates alone unlocked on one unchanged eight-GPU DGX H100 server.}
 }
 \end{frame}
 
-\begin{frame}{How much faster did software alone make it?}
+\begin{frame}{How much speed did new software alone add?}
   \mlsysactivity{Predict}{2.5 min}
   \centering
   {\normalsize One DGX H100, eight GPUs, four MLPerf Inference rounds. Hardware unchanged.}\\[0.15cm]
@@ -274,7 +269,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{MLCommons, MLPerf Inference Datacenter results v3.1 to v5.0, offline scenario, via MLSysIM; Fleet Efficiency, figure 3. TensorRT 9.0 to 10.8.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Those software upgrades confound tests on that eight-GPU DGX H100. In offline throughput (batch throughput without latency bounds), ResNet-50 and BERT (an older encoder language model) stay flat at 1.0 from September 2023 to March 2024. Predict what Llama 2 70B or GPT-J (a 6B language model) gained across the 19-month span of four rounds from software alone, and which goodput factor this measures.
+  Software upgrades confound tests even on identical hardware, here one eight-GPU DGX H100 in MLPerf Inference (MLCommons's standardized serving benchmark) running NVIDIA's TensorRT inference compiler. In offline throughput (batch throughput without latency bounds), ResNet-50 and BERT (an older encoder language model) stay flat at 1.0 from September 2023 to March 2024. Predict what Llama 2 70B or GPT-J (a 6B language model) gained across the 19-month span of four rounds from software alone, and which goodput factor this measures.
 
   \notecue{Check}{As TensorRT advanced from 9.0 to 10.8, mature ResNet-50 and BERT kernels stayed flat while newer generative models gained. GPT-J reached 2.69$\times$ by August 2024, Llama 2 70B reached 1.44$\times$ from March 2024 to April 2025, and Stable Diffusion XL (SDXL), an image-generation model, reached 1.25$\times$ (2.7, 1.4, and 1.2 in the chapter). This pre-warmed benchmark measures $P$. Calling it MPG is tempting, yet dedicated hardware sets $S = 1$ and omits long-window interruptions.}
 
@@ -409,12 +404,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \begin{columns}[c]
     \begin{column}{0.27\textwidth}
       \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{leonardo-supercomputer-hall.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{A shared GPU machine hall (Leonardo, Bologna).}}
+      {\footnotesize\textcolor{midgray}{The Leonardo hall.}}
     \end{column}
     \begin{column}{0.71\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=3.3cm,keepaspectratio]{pool_snapshot_step}{2}\\[0.2cm]
-      {\small\uncover<2->{Group admission frees the 0.15; $S$ reaches 0.80 only if other gangs fill it.}}
+      {\small\uncover<2->{Filling the 0.15 with whole gangs raises $S$ to at most 0.80.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: National Institute of Geophysics and Volcanology, CC BY 4.0, Wikimedia Commons. Snapshot: Fleet Efficiency, Napkin Math 9.2 (constructed, illustrative).}
@@ -458,13 +453,13 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Runtime loss is the sum of five owners' terms}
+\begin{frame}{Runtime loss is the sum of five separate losses}
   \centering
-  {\small$1 - R \approx \underbrace{\dfrac{T_{\text{startup}}}{T_{\text{held}}}}_{\text{launch}} +
-   \underbrace{f_{\text{stall}}}_{\text{Lecture 4}} +
-   \underbrace{f_{\text{ckpt}}(\tau)}_{\text{Lecture 7}} +
-   \underbrace{\dfrac{T_{\text{recover}}}{\text{MTBF}}}_{\text{Lecture 7}} +
-   \underbrace{r_{\text{preempt}}\,T_{\text{preempt}}}_{\text{Lecture 8}}$}\\[0.15cm]
+  {\small$1 - R \;\approx\; \underbrace{\text{startup}}_{\text{today}} +
+   \underbrace{\text{input waits}}_{\text{Lecture 4}} +
+   \underbrace{\text{checkpoints}}_{\text{Lecture 7}} +
+   \underbrace{\text{recovery}}_{\text{Lecture 7}} +
+   \underbrace{\text{preemption}}_{\text{Lecture 8}}$}\\[0.12cm]
   \uncover<2->{\safeimg[width=0.66\textwidth,height=3.6cm,keepaspectratio]{runtime_terms.pdf}\\[0.05cm]
   {\normalsize Running job, one week: loss $\approx$ 10\%, so $R \approx 0.90$.}}
   \mlsyscredit{Fleet Efficiency, equation 4 and Napkin Math 9.3 (MTBF 302 h; 77-min checkpoint interval; one preemption a day).}
@@ -478,7 +473,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Failure terms pass input waits near 13,000 GPUs}
+\begin{frame}{Past 13,000 GPUs, failures cost more than input waits}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{runtime_scaling_step}{2}
   \mlsyscredit{Derived from Fleet Efficiency, Napkin Math 9.3 and figure 5 (MTBF $\propto 1/N$; Young-Daly interval recomputed per size). Llama 3: Dubey et al. 2024.}
@@ -584,9 +579,9 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
    \underbrace{\dfrac{T_{\text{compute}}}{N}}_{\uncover<2->{\text{\footnotesize\textcolor{BlueLine}{memory stalls, dispatch, sub-peak math}}}}
    + \underbrace{T_{\text{comm}}(N) - T_{\text{overlap}}}_{\uncover<3->{\text{\footnotesize\textcolor{OrangeLine}{exposed collectives}}}}
    + \underbrace{T_{\text{sync}}(N)}_{\uncover<4->{\text{\footnotesize\textcolor{RedLine}{stragglers, bubbles}}}}$}\\[0.7cm]
-  {\normalsize\uncover<5->{Running job: no lagging rank; exposed per-microbatch sync and collective waits.}}\\[0.3cm]
+  {\normalsize\uncover<5->{In the running job, no GPU lags; the extra 64 ms is waiting between nodes.}}\\[0.3cm]
   \mlsysphoto[height=1.9cm,keepaspectratio]{nvidia-h100-pcie.jpg}\enspace
-  \raisebox{0.8cm}{\parbox{5.2cm}{\footnotesize\textcolor{midgray}{128 H100s, 16 nodes: the step the trace explains.}}}
+  \raisebox{0.8cm}{\parbox{5.2cm}{\raggedright\footnotesize\textcolor{midgray}{The running job uses 128 H100 GPUs in 16 nodes.}}}
   \mlsyscredit{Fleet Efficiency, \S9.6.1, table 6, and \S9.6.3. Fleet Law: Introduction, equation 1.3. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons (PCIe card shown).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
@@ -596,7 +591,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Batch-one decode sits on the bandwidth slope at 0.34\% of peak}
+\begin{frame}{Memory bandwidth limits batch-one decode to 0.34\% of peak}
   \centering
   \safeimg[width=0.95\textwidth,height=4.3cm,keepaspectratio]{roofline_decode.pdf}\\[0.05cm]
   {\small Ideal for decode: stream each GPU's weight shard once per token, 5.2 ms.}\\[0.05cm]
@@ -604,7 +599,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.2.2 and \S9.6.3 (H100: 989 TFLOP/s FP16, 3.35 TB/s). Decode intensity of 1 FLOP per byte derived (FP16 weights).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  An arithmetic ideal fits training, yet fails on the 8-GPU 70B serving twin at batch 1. As Lecture 2's roofline showed, each GPU streams its weight shard per token at roughly 2 FLOPs per 2-byte FP16 weight, or 1 FLOP per byte (derived), far below the 295 FLOP/byte ridge. Even at peak 3.35 TB/s HBM bandwidth, batch-one decode reaches only 3.35 TFLOP/s, or 0.34\% of the 989 TFLOP/s dense FP16 peak (0.3\% in the chapter). Sharding 70B FP16 weights (140 GB) across 8 GPUs puts 17.5 GB per GPU, setting a 5.2 ms floor ($17.5\text{ GB} / 3.35\text{ TB/s} \approx 5.2\text{ ms}$), so $P$ is model bandwidth utilization (MBU), $5.2\text{ ms}$ over step time. KV cache reads (Lecture 10), tensor-parallel collectives, and small kernels add overhead; larger batches close the arithmetic gap until latency targets cap them. A measured layer-normalization kernel (LayerNorm) at 1.8 FLOP/byte reaches 2.8 TB/s (83.6\% of peak), so only fewer bytes speed it up.
+  An arithmetic ideal fits training, yet fails on the 8-GPU 70B serving twin at batch 1. As Lecture 2's roofline showed, each GPU streams its weight shard per token at roughly 2 FLOPs per 2-byte FP16 weight, or 1 FLOP per byte (derived), far below the 295 FLOP/byte ridge. Even at peak 3.35 TB/s HBM bandwidth, batch-one decode reaches only 3.35 TFLOP/s, or 0.34\% of the 989 TFLOP/s dense FP16 peak (0.3\% in the chapter). Sharding 70B FP16 weights (140 GB) across 8 GPUs puts 17.5 GB per GPU, setting a 5.2 ms floor ($17.5\text{ GB} / 3.35\text{ TB/s} \approx 5.2\text{ ms}$), so $P$ is model bandwidth utilization (MBU), $5.2\text{ ms}$ over step time. KV cache reads (Lecture 10), tensor-parallel collectives, and small kernels add overhead; larger batches close the arithmetic gap until latency targets cap them. An example layer-normalization kernel (LayerNorm) at 1.8 FLOP/byte reaches 2.8 TB/s (83.6\% of peak), so only fewer bytes speed it up.
 
   \notecue{Watch for}{Never average MFU and MBU into one fleet number because their denominators measure different hardware resources.}
 
@@ -612,7 +607,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Overlap helps only when hiding beats contention}
+\begin{frame}{Overlap helps only if it hides more than it slows compute}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.5cm,keepaspectratio]{overlap_step}{3}
   \mlsyscredit{Fleet Efficiency, \S9.7.2 and figure 9 (schematic durations); Pati et al. 2024.}
@@ -656,17 +651,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \end{tabular}
   \end{column}
   \end{columns}
-  \vspace{0.12cm}
-  \begin{columns}[c]
-    \begin{column}{0.23\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.5cm,keepaspectratio]{amd-fiji-hbm-package.jpg}
-    \end{column}
-    \begin{column}{0.74\textwidth}
-      {\normalsize All four act on $T_{\text{compute}}/N$, a shrinking share as $N$ grows.}\\[0.08cm]
-      {\normalsize Fixes do not add. Apply one, re-measure, re-trace.}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Fleet Efficiency, \S9.7.3 and \S9.7.4; Appendix A. Code: PyTorch APIs. Photo: GPU die and HBM stacks, C. Spille/pcgameshardware.de, CC BY-SA 4.0, Wikimedia Commons.}
+  \vspace{0.1cm}
+  \centering
+  {\normalsize All four act on $T_{\text{compute}}/N$, a shrinking share as $N$ grows.}\\[0.05cm]
+  {\normalsize Speedups do not add. Apply one, then measure again.}
+  \mlsyscredit{Fleet Efficiency, \S9.7.3 and \S9.7.4; Appendix A. Code: PyTorch APIs. }
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
   Once communication is addressed, or when losses are local as in decode, four levers shorten local execution ($T_{\text{compute}}/N$). Operator fusion keeps intermediate tensors on chip, while tiling (as in FlashAttention) holds working blocks in fast on-chip SRAM instead of streaming them to HBM. Graph replay submits a captured kernel sequence in one host launch for fixed tensor shapes, and compilation automates fusion, memory planning, and kernel selection, shown on the right with PyTorch's \texttt{torch.compile} and \texttt{CUDAGraph}. On the running training job, matrix multiplications already sit near peak, so these levers reach only non-matrix kernels and leave the 64 ms of exposed cross-node synchronization and collective waits untouched. Addressing cross-node communication must precede node-level tuning. On the serving replica, losses are local, so fusion, weight quantization (storing weights in fewer bits to cut memory reads, Lecture 10), and graph replay recover most of the gap. Because faster backward passes shrink the overlap window, fixes do not add. Apply one, re-measure, and re-trace.
@@ -675,20 +664,20 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Fusion and FlashAttention keep intermediates off HBM}
+\begin{frame}{Fusion and FlashAttention keep temporary data out of HBM}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.95cm,keepaspectratio]{kernel_fusion_flash_step}{4}\\[0.06cm]
-  {\small Both levers raise arithmetic intensity by keeping intermediates in fast on-chip SRAM.}
-  \mlsyscredit{Fleet Efficiency, \S9.7.3 and Appendix A (interactive Explore figures: Operator Fusion; FlashAttention Tiling). Dao et al., NeurIPS 2022.}
+  {\small $N$ here is sequence length. HBM is off-chip memory; SRAM is fast on-chip memory.}
+  \mlsyscredit{Fleet Efficiency, \S9.7.3, figures 10 and 11. Dao et al., NeurIPS 2022.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Unfused Linear, Activation, and Normalization kernels write and reread intermediates $I_1$ and $I_2$ across off-chip HBM, adding four transfers. Fusing them keeps $I_1$ and $I_2$ in on-chip registers and SRAM, leaving only input load and output store on HBM. Tiled attention in FlashAttention (Dao et al. 2022) avoids storing the quadratic $N \times N$ attention score matrix (here $N$ is sequence length, not device count) in HBM by holding one query tile in SRAM while streaming key-value tiles. Shifting scores $s$ by running max $m$ makes each new maximum contribute $\exp(0) = 1$ to denominator $l$ and value $v$ to numerator $a$. Block 1 ($s=1, v=2$) thus initializes $m=1$, $l=1$, and $a=2$. When Block 2 arrives ($s=3, v=6$), online softmax rescales prior $l$ and $a$ by $\alpha = \exp(1 - 3) \approx 0.135$, giving $m=3$, $l = \alpha(1) + 1 \approx 1.135$, and $a = \alpha(2) + 6 \approx 6.271$. Dividing $a/l$ once yields 5.523, the exact softmax output, with HBM savings growing quadratically with sequence length.
+  Unfused Linear, Activation, and Normalization kernels write and reread intermediates $I_1$ and $I_2$ across off-chip HBM, adding four transfers. Fusing them keeps $I_1$ and $I_2$ in on-chip registers and SRAM, leaving only input load and output store on HBM. Tiled attention in FlashAttention (Dao et al. 2022) avoids storing the quadratic $N \times N$ attention score matrix (here $N$ is sequence length, not device count) in HBM by holding one query tile in SRAM while streaming key-value tiles. Shifting scores $s$ by running max $m$ makes each new maximum contribute $\exp(0) = 1$ to denominator $l$ and value $v$ to numerator $a$. In a two-block example, not drawn on the slide, block 1 ($s=1, v=2$) initializes $m=1$, $l=1$, and $a=2$. When Block 2 arrives ($s=3, v=6$), online softmax rescales prior $l$ and $a$ by $\alpha = \exp(1 - 3) \approx 0.135$, giving $m=3$, $l = \alpha(1) + 1 \approx 1.135$, and $a = \alpha(2) + 6 \approx 6.271$. Dividing $a/l$ once yields 5.523, the exact softmax output, with HBM savings growing quadratically with sequence length.
 
   \notecue{Next}{Test four fleet goodput myths spanning measurement windows, step bottlenecks, and how $P$ sits inside full-pool MPG.}
 }
 \end{frame}
 
-\begin{frame}{True or false: four fleet goodput myths?}
+\begin{frame}{True or false: four claims about fleet goodput}
   \mlsysactivity{Vote}{2.5 min}
   \small
   \renewcommand{\arraystretch}{1.3}
@@ -730,7 +719,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 \begin{frame}{The running job's pool turns 28\% of capacity into progress}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=5.1cm,keepaspectratio]{waterfall_step}{3}
-  \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 10 ($S$ from a constructed snapshot, illustrative).}
+  \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 12 ($S$ from a constructed snapshot, illustrative).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   With all three factors of the running job sized, follow offered capacity across the three boundaries from left to right. First, scheduling keeps 0.65 of offered capacity, losing 35\% before jobs hold complete gangs. Next, runtime keeps 0.90 of that held share. Multiplying $0.65 \times 0.096$ (the unrounded runtime loss) removes 6.2\%, displayed as 6\% of fleet capacity. Finally, program keeps 0.48 of retained time, so $0.59 \times 0.52$ removes 31\%. That leaves 28\% as the pool's MPG, with all four slices summing to 100\% (35, 6, 31, and 28). Two products govern decisions. The job team controls $R \times P \approx 0.43$, while the fleet owner pays for the full pool product of 0.28.
@@ -785,11 +774,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{A trade pays only if the product of ratios exceeds one}
+\begin{frame}{A trade pays only if the goodput product rises}
   \centering
-  \mlsyssteps[width=0.96\textwidth,height=5.2cm,keepaspectratio]{isogoodput_step}{2}\\[0.05cm]
-  {\normalsize\uncover<2->{$P \times 1.10$ and $R \times \tfrac{11}{12}$: product $\times 1.008$, a gain.}}
-  \mlsyscredit{Fleet Efficiency, \S9.9.1 and figure 11 ($S$ held at 0.65).}
+  \mlsyssteps[width=0.96\textwidth,height=5.0cm,keepaspectratio]{isogoodput_step}{2}\\[0.05cm]
+  {\small\uncover<2->{Example: $P$ rises by a tenth and $R$ falls by a twelfth. $1.10 \times 11/12 \approx 1.008$, a small gain.}}
+  \mlsyscredit{Fleet Efficiency, \S9.9.1 and figure 13 ($S$ held at 0.65).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Many real levers raise one factor while lowering another, so iso-goodput curves hold $R \times P$ constant and keep MPG constant for fixed $S$. Because a change multiplies MPG by the product of each factor's after-to-before ratios, separate teams can measure their own factor and multiply the results. Starting from the running job ($P = 0.48, R = 0.90$), eliminating all runtime loss adds at most 11\%. By contrast, lifting $P$ to 0.65 adds 35\% and still pays off even if $R$ drops by up to 26\%. In the example beneath the plot, $P \times 1.10$ and $R \times 11/12$ yield $1.008$, a net gain that holds without knowing $S$. Spending $R$ to buy $P$ merits testing, whereas the reverse warrants skepticism.
@@ -800,34 +789,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{A shared compiled artifact repays its build in seconds}
-  \vspace*{-0.10cm}
-  \begin{columns}[T]
-    \begin{column}{0.43\textwidth}
-      \begin{mlsyscard}[top=0.14em,bottom=0.14em]{mlsysaccent}
-        \footnotesize\textbf{Given}\\[0.03cm]
-        13B model, H100, 120 tok/s (8.33 ms).\\
-        Baseline: 50\% matmul, 35\% elementwise, 15\% launch.\\
-        Compile removes 70\% elementwise, 80\% launch; build 15 min.
-      \end{mlsyscard}\par\vspace{0.06cm}
-      \centering\uncover<4->{{\scriptsize\bfseries Elapsed payback (1 cached build; 128 concurrent)}\\[0.02cm]
-      \safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{compile_payback.pdf}}
-    \end{column}
-    \begin{column}{0.54\textwidth}
-      \small
-      \uncover<2->{Step: $0.50 + 0.35 \times 0.30 + 0.15 \times 0.20 = 0.635$\\
-      $8.33 \times 0.635 = 5.29$ ms; saves \textbf{3.04 ms}/tok.\\[0.07cm]}
-      \uncover<3->{One replica: $900\text{ s} \div 3.04\text{ ms} \approx 296{,}000$ tok (\textbf{26 min}).\\[0.07cm]}
-      \uncover<4->{128 concurrent replicas, 1 cached build: \textbf{12 s} elapsed.\\[0.06cm]
-      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{errorstroke}
-        \footnotesize\textbf{Unshared builds (aggregate work):}\\
-        $128 \times 15\text{ min} =$ \textbf{32 GPU-hours per rollout}.
-      \end{mlsyscard}\par\vspace{0.05cm}
-      {\scriptsize\ttfamily\bfseries jax.config.update("jax\_compilation\_cache\_dir",\\
-      \hspace*{1em}"/shared/cache")}}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Fleet Efficiency, Napkin Math 9.6 (a constructed decode budget) and footnote 9; code: JAX persistent compilation cache option.}
+\begin{frame}{One build shared by 128 replicas repays itself in seconds}
+  \centering
+  {\normalsize Compiling a 13B model takes 15 min and cuts decode from 8.33 to 5.29 ms per token.}\\[0.4cm]
+  \uncover<2->{\safeimg[width=0.86\textwidth,height=3.3cm,keepaspectratio]{compile_payback.pdf}}\\[0.35cm]
+  \uncover<3->{{\normalsize If every replica builds its own copy, one rollout spends $128 \times 15$ min $=$ \textbf{32 GPU-hours}.}}
+  \mlsyscredit{Fleet Efficiency, Napkin Math 9.6 (a constructed decode budget on H100 GPUs, one GPU per replica).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   Compilation trades startup loss ($R$) against faster steady steps ($P$). The constructed 13B H100 decode step takes 8.33 ms, or 120 tokens per second (tok/s), split into 50\% matrix multiplication (matmul), 35\% elementwise operations (such as activations and residual additions), and 15\% launch overhead. Compilation keeps matmul intact while removing 70\% of elementwise work and 80\% of launch time, cutting the step to $8.33 \times 0.635 = 5.29\text{ ms}$ and saving 3.04 ms/tok. One replica repays a 15-minute build in about 296,000 tokens (rounded to 300,000 in the chapter), or 26 minutes of post-build generation at the compiled 5.29 ms/tok rate ($296{,}000 \times 5.29\text{ ms} \approx 26\text{ min}$). Sharing one cached build across 128 concurrent replicas through JAX's \texttt{jax\_compilation\_cache\_dir} divides 26 minutes by 128 to cut elapsed payback to 12 seconds, whereas unshared builds consume 32 GPU-hours per rollout.
@@ -840,7 +807,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 }
 \end{frame}
 
-\begin{frame}{Twice the GPUs cut Llama 3's time to 0.52 at 4.9\% more cost}
+\begin{frame}{Twice the GPUs nearly halve Llama 3's time for 4.9\% more cost}
   \centering
   \safeimg[width=0.90\textwidth,height=4.55cm,keepaspectratio]{frontier_llama3.pdf}\\[0.05cm]
   {\normalsize $T_{\text{result}} = T_{\text{queue}} + \dfrac{T_{\text{ideal}}}{N \times R \times P}$}
@@ -867,7 +834,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 \mlsysdivider{Where did the capacity go, and what comes first?}{Fleet Efficiency, \S9.10 and \S9.11}
 \section{Wrap-Up}
 
-\begin{frame}{Llama 3's program boundary held most of its gap}
+\begin{frame}{Llama 3 lost the most capacity inside the steps it kept}
   \begin{columns}[c]
     \begin{column}{0.66\textwidth}
       \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{waterfall_compare.pdf}
@@ -929,7 +896,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
     \item \textbf{Read:} Fleet Efficiency, \S9.2 to \S9.9; the \S9.8 self-check; redo Napkin Math 9.5 with $P = 0.41$.
-    \item \textbf{Explore:} \emph{Operator Fusion} (\S9.7.3) and \emph{FlashAttention Tiling} (Appendix A) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{Operator Fusion} and \emph{FlashAttention Tiling} (both \S9.7.3) on mlsysbook.ai/vol2/.
     \item Wongpanich et al., ``Machine Learning Fleet Efficiency with ML Productivity Goodput,'' 2025.
     \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024; Jiang et al., ``MegaScale,'' NSDI 2024.
     \item Dao et al., ``FlashAttention: Fast and Memory-Efficient Exact Attention,'' NeurIPS 2022.

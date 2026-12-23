@@ -266,7 +266,7 @@ def stl():
         ax.text(0.0, 1.13, 'solid: $\\rho = +0.15$ m, passes', color=GREEN, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
         if step >= 2:
             ax.plot(t, b, color=RED, lw=2.5, ls='--')
-            ax.annotate('', xy=(1.15, 0), xytext=(1.15, -0.04), arrowprops=dict(arrowstyle='<->', color=RED, lw=1.6))
+            ax.plot([1.15], [-0.04], 'o', color=RED, ms=6)
             ax.text(0.0, 1.04, 'dashed: $\\rho = -0.04$ m, fails', color=RED, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
         ax.set_xlim(0, 2.0)
         ax.set_ylim(-0.15, 0.8)
@@ -284,9 +284,9 @@ def is_ladder():
         return rf"{mantissa}$\times10^{{{int(exponent)}}}$"
 
     rows = [
-        ("Plain MC (10% RSE)", result.monte_carlo_runs, SLATE, scientific(result.monte_carlo_runs)),
-        ("Zero failures (95% bound)", result.zero_failure_runs, AMBER, scientific(result.zero_failure_runs)),
-        ("Importance sampling (10% RSE)", result.importance_runs, GREEN, f"{result.importance_runs:,.0f}"),
+        ("Plain sampling, 10% error", result.monte_carlo_runs, SLATE, scientific(result.monte_carlo_runs)),
+        ("Zero failures, 95% bound", result.zero_failure_runs, AMBER, scientific(result.zero_failure_runs)),
+        ("Importance sampling, 10% error", result.importance_runs, GREEN, f"{result.importance_runs:,.0f}"),
     ]
     for step in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(4.8, 1.8))

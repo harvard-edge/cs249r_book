@@ -126,7 +126,7 @@
   \notecue{Next}{Locate the agent harness on the six-layer stack and the horizon axis.}}
 \end{frame}
 
-\begin{frame}{The harness is where the runtime closes the horizon}
+\begin{frame}{The harness controls the whole run, not one call at a time}
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
       \centering\mlsyskitfig[width=\textwidth,height=5.4cm,keepaspectratio]{stack_runtime}
@@ -231,7 +231,7 @@
   \mlsysactivity{Predict}{2 min}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{turn_step}{4}\\[0.08cm]
-  \only<1-3|handout:0>{\small The test of r18 passes while the trajectory is paused. Does the result restart the model?}%
+  \only<1-3|handout:0>{\small The test of candidate patch r18 passes during the pause. Does that restart the model?}%
   \only<4-|handout:1>{\small No. The result settles its charge; only a resume, after a fresh check, admits the next call.}
   \mlsyscredit{The Agent Harness, \S10.2.2, table 1 (one turn of the repair agent on candidate r18), drawn as a timeline.}
   \note{%
@@ -316,14 +316,14 @@
   \notecue{Next}{Diagnose a concurrency race where two scheduler workers try to admit calls against the same record version.}}
 \end{frame}
 
-\begin{frame}[t]{Diagnose: two schedulers admit at version 41}
+\begin{frame}[t]{Diagnose: two schedulers try to admit the same call}
   \mlsysactivity{Diagnose}{2 min}\vspace{-0.6cm}
   \begin{columns}[T]
     \begin{column}{0.73\textwidth}
       \codeblock{def transition(rec, new\_state, decision, admit=None):\\
       \ind{2}with rec.lock:\\
-      \ind{4}\alt<3->{\textcolor{RedLine}{\textbf{if decision.seen\_version != rec.record\_version:}}}{if decision.seen\_version != rec.record\_version:}\\
-      \ind{6}\alt<3->{\textcolor{RedLine}{\textbf{raise StaleDecision(decision.id)}}}{raise StaleDecision(decision.id)}\\
+      \ind{4}\alt<2->{\textcolor{RedLine}{\textbf{if decision.seen\_version != rec.record\_version:}}}{if decision.seen\_version != rec.record\_version:}\\
+      \ind{6}\alt<2->{\textcolor{RedLine}{\textbf{raise StaleDecision(decision.id)}}}{raise StaleDecision(decision.id)}\\
       \ind{4}edge = (rec.state, new\_state)\\
       \ind{4}if (edge not in LEGAL\\
       \ind{8}or not GUARDS[edge](rec, decision)):\\
@@ -332,13 +332,14 @@
       \ind{4}rec.state = new\_state; rec.record\_version += 1}
     \end{column}
     \begin{column}{0.24\textwidth}
-      \centering\safeimg[width=0.85\textwidth,height=2.3cm,keepaspectratio]{hoare.jpg}\\[0.05cm]
-      {\footnotesize C.\,A.\,R. Hoare: monitors (1974)}\\[0.1cm]
-      \raggedright
-      \uncover<2->{\footnotesize Both read version 41. Which line stops the loser? What has it reserved?}
+      \raggedright\small
+      \vspace{0.3cm}
+      Both schedulers read record version 41, and both try to send the next model call.\\[0.35cm]
+      Which line stops the second one?\\[0.35cm]
+      What has it reserved by then?
     \end{column}
   \end{columns}
-  \mlsyscredit{Code: The Agent Harness, \S10.4.1, listing 1 (simplified: guard lookup folded into the test, lines joined, history append omitted). Photo: Tony Hoare at FLoC 2006, Dennis Hamilton, CC BY 2.0, Wikimedia Commons.}
+  \mlsyscredit{Code: The Agent Harness, \S10.4.1, listing 1 (simplified: its two functions merged, guard lookup folded into the test, lines joined, history append omitted).}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
   Guarded edges break when concurrent workers race on the record. In 1974, C.\,A.\,R. Hoare introduced monitors to serialize procedures over shared state so invariants hold on entry and exit. Chapter 10's Listing 1 locks \texttt{rec.lock}, checks version, edge, and guard, calls \texttt{admit(rec)} to reserve and register before dispatch (register-before-send), advances state and version, and unlocks before slow network I/O. Two schedulers read \texttt{record\_version == 41}. Which check stops the loser, and what has it reserved?
@@ -390,20 +391,20 @@
 
 \begin{frame}{Pause, cancel, and kill change admission in different ways}
   \begin{columns}[c]
-    \begin{column}{0.62\textwidth}
+    \begin{column}{0.65\textwidth}
       \small
-      \begin{tabular}{@{}P{1.6cm}P{3.35cm}P{3.35cm}@{}}\toprule
+      \begin{tabular}{@{}P{2.0cm}P{3.75cm}P{3.1cm}@{}}\toprule
         \textbf{Request} & \textbf{Effect on work} & \textbf{State after}\\\midrule
-        Pause & hold new admission & READY $\rightarrow$ PAUSED \\[0.08cm]
-        Resume & recheck evidence, limits & PAUSED $\rightarrow$ READY \\[0.08cm]
-        Cancel & request cancellation & FINALIZING \\[0.08cm]
-        Kill & enforce on local work & FINALIZING, split \\[0.08cm]
-        Budget stop & deny ordinary admission & FINALIZING, funded \\\bottomrule
+        Pause & admit no new work & READY $\rightarrow$ PAUSED \\[0.1cm]
+        Resume & recheck, then continue & PAUSED $\rightarrow$ READY \\[0.1cm]
+        Cancel & ask running work to stop & FINALIZING \\[0.1cm]
+        Kill & force local work to stop & FINALIZING \\[0.1cm]
+        Budget stop & admit only final checks & FINALIZING \\\bottomrule
       \end{tabular}
     \end{column}
-    \begin{column}{0.36\textwidth}
+    \begin{column}{0.33\textwidth}
       \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{replit_stop.jpg}\\[0.05cm]
-      {\footnotesize The hook's agent: a stop after dispatch came too late.}
+      {\footnotesize The deleted database: ``Stop'' came after dispatch, too late.}
     \end{column}
   \end{columns}
   \mlsyscredit{Table after The Agent Harness, \S10.5.2, table 6. Screenshot: Jason Lemkin (@jasonlk), X posts of 18 July 2025 (cropped).}
@@ -428,12 +429,10 @@
     \end{column}
     \begin{column}{0.35\textwidth}
       \centering
-      \begin{tikzpicture}[>=Stealth, font=\scriptsize]
-        \node[draw=GreenLine,fill=GreenLine!10,rounded corners=3pt,minimum width=4.3cm,minimum height=0.55cm,align=center] (ok) {\textbf{COMPLETED} $\rightarrow$ validate $\rightarrow$ admit};
-        \node[draw=RedLine,fill=RedLine!8,rounded corners=3pt,minimum width=4.3cm,minimum height=0.72cm,align=center,below=0.2cm of ok] (bad) {\textbf{CANCELED / LATE / REFUSED}\\$\rightarrow$ READY (diagnostic obs only)};
-      \end{tikzpicture}\\[0.22cm]
-      \raggedright
-      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small Only C. A partial or late payload is kept for diagnosis and never becomes a call.\end{mlsyscard}}
+      \uncover<2->{\begin{tikzpicture}[font=\small]
+        \node[draw=GreenLine,fill=GreenLine!10,rounded corners=3pt,text width=4.6cm,inner sep=5pt,align=center] (ok) {\textbf{Completed}\\validate, admit, dispatch};
+        \node[draw=RedLine,fill=RedLine!8,rounded corners=3pt,text width=4.6cm,inner sep=5pt,align=center,below=0.4cm of ok] (bad) {\textbf{Canceled or late}\\kept for diagnosis only};
+      \end{tikzpicture}}
     \end{column}
   \end{columns}
   \note{%
@@ -462,14 +461,14 @@
   \notecue{Next}{Use Little's law to size escrow workspace memory for Repair and outage delay for Remediation.}}
 \end{frame}
 
-\begin{frame}{Estimate: how much memory waits in escrow?}
+\begin{frame}{Estimate: what does a slow review cost?}
   \mlsysactivity{Estimate}{3 min}
   \begin{columns}[T]
     \begin{column}{0.38\textwidth}
       \begin{mlsyscard}[top=0.25em,bottom=0.25em]{mlsysaccent}
         \footnotesize\textbf{Given (illustrative)}\\[0.05cm]
-        \textbf{Repair:} 6 reviews/h, 2 h wait, 512~MiB lease\\[0.08cm]
-        \textbf{Remediation:} 2/h, 15 min wait (6 min diag, 9 min apply)
+        \textbf{Repair:} 6 reviews/h, 2 h wait, 512~MiB each\\[0.08cm]
+        \textbf{Remediation:} 2/h, 15 min wait; diagnose 6 min, fix 9 min
       \end{mlsyscard}
       \vspace{0.12cm}
       \small
@@ -541,11 +540,12 @@
 \mlsysdivider{How much may one trajectory consume, and who decides?}{The Agent Harness, \S10.8 and \S10.9}
 \section{Budgets}
 
-\begin{frame}{Weights split the token charge; call size splits the calls}
+\begin{frame}{Weights divide the tokens; call size sets the number of calls}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=2.8cm,keepaspectratio]{drr_step}{2}\\[0.25cm]
-  \small Quantum: 8,000 tokens per unit weight.\quad Interactive: weight 3 (2,500-tok).\quad Maintenance: weight 1 (42,000-tok).\\[0.08cm]
-  \uncover<2->{$24\text{k}/2.5\text{k} = \mathbf{9.6}$ interactive calls/round;\quad $42\text{k}/8\text{k} = \mathbf{5.25}$ rounds per maintenance call.}
+  \small Each round adds 8,000 tokens of credit per unit of weight.\\[0.12cm]
+  Interactive: weight 3, 2,500 tokens per call\uncover<2->{, so \textbf{9.6 calls per round}}\\[0.12cm]
+  Maintenance: weight 1, 42,000 tokens per call\uncover<2->{, so \textbf{one call every 5.25 rounds}}
   \mlsyscredit{The Agent Harness, NM 10.1 (illustrative); weighted deficit round-robin simulated over 10,000 rounds in MLSysIM.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
@@ -561,7 +561,7 @@
 \begin{frame}{A runaway loop passes every check made on a single call}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.85cm,keepaspectratio]{runaway_step}{3}\\[0.05cm]
-  \uncover<2->{\small $\mathbf{B} = \langle$ turns, tokens, wall time, dollars $\rangle$, reported by its largest used fraction}
+  \uncover<2->{\small Four meters bound the whole run; the fullest one shows what is running out.}
   \mlsyscredit{After The Agent Harness, \S10.9.1, figure 4 and table 9 (redrawn). Percentages: NM 10.3 (illustrative).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
@@ -632,7 +632,7 @@
   \notecue{Next}{See how a prefix-cache miss flips the leading meter from turns to dollars.}}
 \end{frame}
 
-\begin{frame}{The leading meter changes when the prefix cache misses}
+\begin{frame}{When the prefix cache misses, dollars run out before turns}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=5.0cm,keepaspectratio]{meter_step}{2}\\[0.05cm]
   \uncover<2->{\small 30 turns: \$0.50 with reuse, \$2.77 when every token is billed uncached.}
@@ -648,7 +648,7 @@
   \notecue{Next}{Use real SWE-bench Verified call distributions to pick an evidence-based step ceiling.}}
 \end{frame}
 
-\begin{frame}{Failed runs take more calls; a p90 ceiling halts 30\% of them}
+\begin{frame}{Failed runs take more calls, so a ceiling stops more of them}
   \begin{columns}[c]
     \begin{column}{0.56\textwidth}
       \centering\safeimg[width=\textwidth,height=5.7cm,keepaspectratio]{ceiling_cdf.pdf}
@@ -656,8 +656,8 @@
     \begin{column}{0.42\textwidth}
       \raggedright\small One configuration, 500 tasks.\\[0.25cm]
       Median calls: failed \textbf{31}, accepted \textbf{21}.\\[0.25cm]
-      Ceiling at 46 calls halts \textbf{\textcolor{RedLine}{30\%}} of failures and \textbf{\textcolor{BlueLine}{10\%}} of successes.\\[0.25cm]
-      {\footnotesize p90 ceiling: the call count that 90\% of accepted runs stayed within.}
+      90\% of accepted runs finish within \mbox{\textbf{46} calls}.\\[0.25cm]
+      A ceiling there halts \textbf{\textcolor{RedLine}{30\%}} of failures and \textbf{\textcolor{BlueLine}{10\%}} of successes.
     \end{column}
   \end{columns}
   \mlsyscredit{Measured: mini-SWE-agent with Claude Opus 4.6 on SWE-bench Verified (MLSysIM; The Agent Harness, \S10.9.5, figure 5). Post hoc truncation of unconstrained runs.}
@@ -668,9 +668,9 @@
   \notecue{Next}{Compare that same p90 trade-off across all 2,100 runs spanning five distinct agent configurations.}}
 \end{frame}
 
-\begin{frame}{A p90 ceiling halts 15 to 31\% of failed runs}
+\begin{frame}{Across five agents, a ceiling halts 15 to 31\% of failed runs}
   \centering\safeimg[width=0.9\textwidth,height=4.8cm,keepaspectratio]{ceiling_bars.pdf}\\[0.05cm]
-  {\footnotesize Red: failed runs halted. Blue: accepted runs halted.}
+  {\footnotesize Each cap covers 90\% of that agent's accepted runs. Red: failed runs halted. Blue: accepted runs halted.}
   \mlsyscredit{Measured: five public SWE-bench Verified configurations, 2,100 runs (MLSysIM; The Agent Harness, \S10.9.5, figure 5). Post hoc truncation of unconstrained runs.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
@@ -700,20 +700,20 @@
 \begin{frame}{One dispatch rule turns the deletion into a refusal}
   \mlsysactivity{Retrieval}{1.5 min}
   \begin{columns}[c]
-    \begin{column}{0.29\textwidth}
+    \begin{column}{0.27\textwidth}
       \centering\safeimg[width=\textwidth,height=3.05cm,keepaspectratio]{replit_admission.jpg}
     \end{column}
-    \begin{column}{0.68\textwidth}
-      \only<1|handout:0>{\normalsize Name the two checks the harness runs, and apply each to the hook.}%
+    \begin{column}{0.70\textwidth}
+      \only<1|handout:0>{\normalsize Name the two checks the harness runs, and apply each to the deletion.}%
       \only<2->{\footnotesize
-      \begin{tabular}{@{}P{3.1cm}P{5.8cm}@{}}\toprule
-        \textbf{In the hook} & \textbf{Harness answer} \\\midrule
-        Freeze only in prompt & freeze flag in record; admission refuses mutation \\
-        ``Stop'' after command & control at turn boundaries, before dispatch \\
-        ``Rollback impossible'' & read the operation table \\
-        Rule kept 99\%/turn & a guard holds on every turn \\\bottomrule
-      \end{tabular}\\[0.04cm]}
-      \uncover<3->{\footnotesize\textbf{\textcolor{mlsysaccent}{Before: do controls, grants, and budget admit it? After: has evidence settled it, and who owns it?}}}
+      \begin{tabular}{@{}P{4.7cm}P{5.1cm}@{}}\toprule
+        \textbf{What went wrong} & \textbf{What a harness does} \\\midrule
+        Freeze stated only in the prompt & checks a freeze flag, refuses the call \\[0.06cm]
+        ``Stop'' sent after the command & applies control at turn boundaries \\[0.06cm]
+        False claim about rollback & reads its operation table \\[0.06cm]
+        Rule kept on most turns & applies a guard on every turn \\\bottomrule
+      \end{tabular}\\[0.3cm]}
+      \uncover<3->{\footnotesize\textbf{\textcolor{mlsysaccent}{Before a call: do controls, grants, and budget admit it?\\After it: has evidence settled it, and who owns it?}}}
     \end{column}
   \end{columns}
   \mlsyscredit{Jason Lemkin (@jasonlk), X posts of 18 July 2025. The Agent Harness, War Story 10.1 and \S10.11.}

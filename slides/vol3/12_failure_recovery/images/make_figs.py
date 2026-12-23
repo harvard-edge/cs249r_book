@@ -149,13 +149,13 @@ def decide(k):
     s.box(40, 64, 820, 60, '1 · Evidence class', 'what is known about the effect?', 'store')
     sh2, sh3 = (k >= 2, k >= 3)
     s.box(40, 142, 250, 44, 'Outcome unknown', None, 'fault', tsize=19, dash=True)
-    s.box(330, 142, 530, 44, 'Rejected before dispatch, or established', None, 'plain', tsize=19)
+    s.box(330, 142, 530, 44, 'Established absent, or established', None, 'plain', tsize=19)
     s.arrow([(165, 124), (165, 140)])
     s.arrow([(595, 124), (595, 140)])
     s.box(40, 204, 820, 58, '2 · Admission', 'authority · allowance and reserve · deadline', 'store', show=sh2)
     for x in (165, 420, 595, 770):
         s.arrow([(x, 186), (x, 202)], show=sh2)
-    s.box(40, 280, 680, 56, '3 · Expected cost, same endpoint', 'repair first when p > C_repair / C_fallback', 'store', show=sh3)
+    s.box(40, 280, 680, 56, '3 · Expected cost, same endpoint', 'cheapest expected way to the same ready state', 'store', show=sh3)
     for x in (110, 270, 430, 590):
         s.arrow([(x, 262), (x, 278)], show=sh3)
     labels = [('Retry', 'tool'), ('New proposal', 'think'), ('Repair', 'think'), ('Compensate', 'tool')]
@@ -177,10 +177,10 @@ def reorder(k):
     first = [('Publish artifact', 'fault'), ('Validate signature', 'plain'), ('Prepare notes', 'plain'), ('Notify recipients', 'fault')]
     for i, (t, r) in enumerate(first):
         s.box(40, 44 + i * 72, 350, 56, f'{i + 1}  {t}', None, r, tsize=20, bold=r == 'fault')
-    s.text(215, 350, 'a failed check finds a public defect', 19, P['fault'][2])
+    s.text(215, 350, 'a failed check finds a defect already public', 19, P['fault'][2])
     sh = k >= 2
     s.text(680, 28, 'Reordered plan', 21, bold=True, show=sh)
-    second = [('Validate locally', 'ok'), ('Stage notes privately', 'ok'), ('Confirm approval; record duty', 'ok'), ('Publish artifact', 'fault'), ('Deliver notification', 'tool')]
+    second = [('Validate locally', 'ok'), ('Stage notes privately', 'ok'), ('Confirm approval; record duty', 'ok'), ('Publish artifact', 'fault'), ('Notify recipients: next region', 'fault')]
     for i, (t, r) in enumerate(second):
         s.box(470, 44 + i * 62, 410, 50, f'{i + 1}  {t}', None, r, tsize=19, show=sh, bold=r == 'fault')
     s.raw('<line x1="460" y1="226" x2="890" y2="226" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8,6"/>', sh)
@@ -393,7 +393,7 @@ ax.set_xticks([1, 100.0, 10000.0, 1000000.0])
 ax.set_xticklabels(['1', '100', '10,000', '1,000,000'], fontsize=12)
 sp.save(fig, out / 'jitter_bars.svg')
 fig, ax = plt.subplots(figsize=(6.2, 2.75))
-rows = [('IBM1', 73.53), ('AWS1', 66.7), ('GGL2', 21.5), ('AWS4', 9.3), ('SPF2', 8.33), ('AZR4', 7.92), ('AWS3', 4.55), ('AWS2', 4.23), ('GGL3', 3.2), ('AZR2', 1.15), ('CAS2', 0.16)]
+rows = [('IBM, 2021', 73.53), ('AWS, 2011', 66.7), ('Google, 2019', 21.5), ('AWS, 2021', 9.3), ('Spotify, 2013', 8.33), ('Azure, Jul 2021', 7.92), ('AWS, 2015', 4.55), ('AWS, 2014', 4.23), ('Google, 2020', 3.2), ('Azure, Apr 2021', 1.15), ('Cassandra, 2020', 0.16)]
 for i, (n, v) in enumerate(rows):
     y = len(rows) - 1 - i
     ax.barh(y, v, color=C['danger'], height=0.62)
@@ -411,28 +411,27 @@ ax.set_axisbelow(True)
 sp.save(fig, out / 'metastable_bars.svg')
 o = {'timeout': 14, 'server_error': 6, 'validation': 12, 'denied': 3, 'success': 15}
 n_out, trip = (50.0, 0.5 * 50.0)
-fig, ax = plt.subplots(figsize=(4.8, 1.9))
-segs = [(o['timeout'], 'timeouts', C['danger']), (o['server_error'], '5xx', C['danger']), (o['validation'], 'validation', C['neutral_l']), (o['denied'], 'denied', C['neutral_l']), (o['success'], 'success', C['data_l'])]
+fig, ax = plt.subplots(figsize=(6.2, 1.1))
+segs = [(o['timeout'], 'timeouts'), (o['server_error'], '5xx'), (o['validation'], 'validation'), (o['denied'], 'denied'), (o['success'], 'success')]
 for row, counted in ((1, {'timeouts', '5xx'}), (0, {'timeouts', '5xx', 'validation', 'denied'})):
     left = 0
-    for n, lab, col in segs:
+    for n, lab in segs:
         c = C['danger'] if lab in counted else C['data_l'] if lab == 'success' else C['neutral_l']
-        ax.barh(row, n, left=left, color=c, height=0.60, edgecolor='white')
-        tx = left + n / 2 + (1.8 if lab == 'validation' else 0.0)
-        ax.text(tx, row, str(n), ha='center', va='center', fontsize=14, color='white' if lab in counted else C['text'], fontweight='bold', zorder=4)
+        ax.barh(row, n, left=left, color=c, height=0.66, edgecolor='white')
+        tx = left + n / 2 + (2.0 if lab == 'validation' else 0.0)
+        ax.text(tx, row, str(n), ha='center', va='center', fontsize=12, color='white' if lab in counted else C['text'], fontweight='bold', zorder=4)
         left += n
-ax.plot([trip, trip], [-0.42, 1.36], color=C['text'], lw=1.6, ls='--', zorder=3)
-ax.text(trip, 1.42, 'trip ≥ 25/50 (0.50)', ha='center', va='bottom', fontsize=15, color=C['text'], fontweight='bold')
-ax.text(n_out + 1.2, 1, '20/50 = 0.40: closed', va='center', fontsize=15.5, color=C['data'], fontweight='bold')
-ax.text(n_out + 1.2, 0, '35/50 = 0.70: opens', va='center', fontsize=15.5, color=C['danger'], fontweight='bold')
+ax.plot([trip, trip], [-0.45, 1.5], color=C['text'], lw=1.6, ls='--', zorder=3)
+ax.text(trip, 1.56, 'opens at 25 of 50', ha='center', va='bottom', fontsize=12, color=C['text'], fontweight='bold')
+ax.text(n_out + 1.2, 1, '20/50 = 40%: stays closed', va='center', fontsize=12, color=C['data'], fontweight='bold')
+ax.text(n_out + 1.2, 0, '35/50 = 70%: opens', va='center', fontsize=12, color=C['danger'], fontweight='bold')
 ax.set_yticks([1, 0])
-ax.set_yticklabels(['Classified', 'Count all'], fontsize=15.5, fontweight='bold')
+ax.set_yticklabels(['Service faults only', 'Every failed call'], fontsize=12, fontweight='bold')
 ax.set_xlim(0, 86)
-ax.set_ylim(-0.5, 1.90)
-ax.set_xticks([0, trip, n_out])
-ax.tick_params(labelsize=15)
-ax.set_xlabel('50 outcomes: red = fail, gray = non-fail, green = ok', fontsize=15.5)
-for sname in ('left',):
+ax.set_ylim(-0.5, 2.1)
+ax.set_xticks([])
+ax.tick_params(length=0)
+for sname in ('left', 'bottom'):
     ax.spines[sname].set_visible(False)
 sp.save(fig, out / 'breaker_window.svg')
 

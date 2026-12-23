@@ -7,7 +7,7 @@
 % and hardware rather than a defect in the scheduling algorithm.
 % Running case: the 175B reference job (1,024-GPU pretraining gang, 64-GPU
 % fine-tuning run, 64-GPU elastic replica). Hook and synthesis: the chapter's
-% 1,024-GPU heterogeneous cluster (Example 8.2).
+% 1,024-GPU heterogeneous cluster (Example 8.4).
 %
 % Build: make deck V=2 D=08_fleet_orchestration (figures: images/make_figs.py)
 % Plan:  lecture_map.yml in this folder.
@@ -72,7 +72,7 @@
 
   \notecue{Teach}{Read the subtitle thesis aloud. Full notes total 70 minutes; skipping the Optional slides (11.5 minutes, starting with Slurm and Kubernetes paradigms, quota queues, and Kalos job states) leaves a 58.5-minute Core lecture for a 50-minute class.}
 
-  \notecue{Next}{Next, examine a heterogeneous 1,024-GPU cluster sitting 40\% idle while 50 jobs wait.}
+  \notecue{Next}{Next, examine a heterogeneous 1,024-GPU cluster whose GPUs are active less than half the time while 50 jobs wait.}
 }
 \mlsystitle{Fleet Orchestration}{A scheduler first finds the allocations a job can run on, then shares them fairly; most lost capacity is a policy that no longer fits the hardware.}{cover_fleet_orchestration_blueprint.png}
 
@@ -91,13 +91,13 @@
     \end{column}
   \end{columns}
   \vspace{0.1cm}
-  {\small Dashboard: \textbf{\textcolor{mlsysaccent}{60\%}} average utilization.\quad Queue: \textbf{\textcolor{RedLine}{more than 50 jobs}} pending.}\\[0.15cm]
+  {\small GPUs active: \textbf{\textcolor{mlsysaccent}{46\%}} of the time.\quad Queue: \textbf{\textcolor{RedLine}{50 jobs}} pending.\quad What does this cluster need?}\\[0.15cm]
   {\small\choice{A}{more GPUs}\quad\choice{B}{a better algorithm}\quad\choice{C}{policies that fit the hardware}\quad\choice{D}{a faster network}}\\[0.1cm]
   {\footnotesize Measured: Microsoft's Philly GPU cluster averaged about \textbf{52\%} utilization.}
-  \mlsyscredit{Photo: U.S. Department of Energy, public domain, Wikimedia Commons. Cluster: Fleet Orchestration, Example 8.2, table 8. Philly: Jeon et al., ATC 2019, in \S8.8.}
+  \mlsyscredit{Photo: U.S. Department of Energy, public domain, Wikimedia Commons. Cluster: Fleet Orchestration, Example 8.4, table 8. Philly: Jeon et al., ATC 2019, in \S8.8.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Earlier lectures assumed a job already held its GPUs. In a shared multi-tenant cluster, pictured by Lawrence Livermore National Laboratory's Sierra supercomputer, idle GPUs and deep queues often coexist. Example 8.2 builds a 1,024-GPU fleet across three procurement cycles spanning two GPU generations (400 A100-80 GB, 424 A100-40 GB, and 200 V100-32 GB) averaging 60\% utilization while over 50 jobs wait. Production traces confirm this gap. In an ATC 2019 study of Microsoft's multi-tenant Philly cluster, Jeon et al. measured about 52\% mean GPU utilization. Choose which of A through D explains the queue.
+    Earlier lectures assumed a job already held its GPUs. In a shared multi-tenant cluster, pictured by Lawrence Livermore National Laboratory's Sierra supercomputer, idle GPUs and deep queues often coexist. Example 8.4 builds a 1,024-GPU fleet across three procurement cycles spanning two GPU generations (400 A100-80 GB, 424 A100-40 GB, and 200 V100-32 GB) with 45.80\% of its GPU-hours active while 50 jobs wait. Production traces confirm this gap. In an ATC 2019 study of Microsoft's multi-tenant Philly cluster, Jeon et al. measured about 52\% mean GPU utilization. Choose which of A through D explains the queue.
 
     \notecue{Check}{The closing synthesis confirms C, policies that fit the hardware. Copied templates pinned jobs to A100-80 GB nodes while V100s sat idle. Tempting answers are A, more GPUs, or B, a better algorithm, treating idle GPUs below 100\% as interchangeable capacity.}
 
@@ -141,13 +141,13 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Admit rigid gangs atomically without deadlock or starvation.
-        \item Filter feasible allocations, share fairly, and measure slowdown.
-        \item Apply topology-aware placement for 3D jobs; decide wait vs.\ resize.
-        \item Price interruption economics (preemption, spot); track goodput.
+        \item Start a large job without deadlock or starvation.
+        \item Share GPUs fairly among the jobs that can use them.
+        \item Place a job on fast links, and decide when it should wait.
+        \item Price an interruption, and tell busy GPUs from useful ones.
       \end{itemize}
       \vspace{0.02cm}
-      {\scriptsize\textcolor{midgray}{Running case: 175B on 1,024 GPUs, 64-GPU fine-tuning, 2.45 TB ckpt.}}
+      {\scriptsize\textcolor{midgray}{Running case: a 175B model, pretrained on 1,024 GPUs and fine-tuned on 64.}}
     \end{column}
     \begin{column}{0.31\textwidth}
       \centering\mlsyskitfig[width=\textwidth,height=3.4cm,keepaspectratio]{stack_reliability}
@@ -200,30 +200,29 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   }
 \end{frame}
 
-\begin{frame}{Slurm grants a batch; Kubernetes reconciles a declaration}
+\begin{frame}{Slurm grants resources; Kubernetes maintains a declared state}
   \begin{columns}[T]
     \begin{column}{0.50\textwidth}
       \centering
-      \safeimg[width=\textwidth,height=3.65cm,keepaspectratio]{frontier-ornl.jpg}\\[0.08cm]
+      \safeimg[width=\textwidth,height=2.9cm,keepaspectratio]{frontier-ornl.jpg}\\[0.12cm]
+      {\small\textbf{Slurm:} request a batch allocation}\\[0.05cm]
       \begin{mlsyscard}{mlsysaccent}
         {\ttfamily\scriptsize sbatch -{}-gres=gpu:8 -{}-nodes=4 train.sh}\\
         {\footnotesize 8 GPUs on each of 4 nodes, granted at once}
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.46\textwidth}
+      {\small\textbf{Kubernetes:} declare what should run}\\[0.1cm]
       \begin{mlsyscard}{mlsysaccent}
         \codeline{resources:}
         \codeline{\ \ limits:}
         \codeline{\ \ \ \ nvidia.com/gpu: 4}
-        \codeline{\ \ requests:}
-        \codeline{\ \ \ \ cpu: "32"}
-        \codeline{\ \ \ \ memory: "256Gi"}
       \end{mlsyscard}
       \vspace{0.1cm}
-      {\small Kubernetes keeps declared state true with control loops; its default scheduler places pods one at a time.}
+      {\small A \textbf{pod} is a group of containers on one node. Control loops keep the declared pods running, and the default scheduler places them one at a time.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Frontier at Oak Ridge, a Slurm-scheduled system; OLCF at ORNL, CC BY 2.0, Wikimedia Commons. Requests: Fleet Orchestration, \S8.5.1 and listing 1.}
+  \mlsyscredit{Photo: Frontier at Oak Ridge, a Slurm-scheduled system; OLCF at ORNL, CC BY 2.0, Wikimedia Commons. Requests: Fleet Orchestration, \S8.5.1 and listing 1 (GPU limit only).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Serving both long training gangs and continuous workloads shaped two production control planes, the software layers that track cluster state and grant resources. On the left, Oak Ridge's Frontier supercomputer runs Slurm (Lecture 0's batch scheduler), where a central controller (\texttt{slurmctld}) holds authoritative node state and grants atomic multi-node requests (\texttt{sbatch --gres=gpu:8 --nodes=4}) for training gangs. On the right, Kubernetes (Lecture 7's container orchestrator) persists desired state in \texttt{etcd}, a replicated key-value database for cluster state. Its schedulable unit is a pod, one or more software containers sharing a node and network identity, distinct from Lecture 2's multi-rack hardware pod. Continuous reconciliation loops keep live state aligned with that declaration, fitting always-on serving while placing pods one at a time by default. Either platform can be extended, and hybrid clusters succeed only when one authoritative layer governs each allocation (\S8.5.5).
@@ -250,11 +249,12 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \begin{frame}{Two jobs holding half a pool each make zero progress}
   \mlsysactivity{Predict}{1 min}
   \centering
-  \mlsyssteps[width=0.94\textwidth,height=4.9cm,keepaspectratio]{gang_step}{3}
-  \mlsyscredit{Fleet Orchestration, \S8.4.3 and figure 4 (interactive Explore figure: Gang Scheduling Deadlock); War Story 8.1 (Sigler 2021, OpenAI).}
+  \mlsyssteps[width=0.94\textwidth,height=4.5cm,keepaspectratio]{gang_step}{3}\\[0.1cm]
+  \uncover<2->{\small Would raising the priority of J1 break the stall?}
+  \mlsyscredit{Fleet Orchestration, \S8.4.3 and figure 4 (interactive Explore figure: Gang Scheduling Deadlock); Example 8.1 (Sigler 2021, OpenAI).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Granting GPUs incrementally can lock a cluster of rigid jobs completely. When OpenAI scaled Kubernetes to 7,500 nodes in 2021 for workloads including GPT-3, it illustrated this deadlock with two competing jobs (War Story 8.1; Sigler, 2021). On an 8-GPU pool, incremental placement gives J1 4 GPUs and J2 4 GPUs, stalling both in hold-and-wait deadlock; a full deadlock scaled to 10,000 GPUs wastes \$20,000/hour at \$2/GPU-hour. Predict whether raising J1's priority breaks the stall before reading on.
+    Granting GPUs incrementally can lock a cluster of rigid jobs completely. When OpenAI scaled Kubernetes to 7,500 nodes in 2021 for workloads including GPT-3, it illustrated this deadlock with two competing jobs (Example 8.1; Sigler, 2021). On an 8-GPU pool, incremental placement gives J1 4 GPUs and J2 4 GPUs, stalling both in hold-and-wait deadlock; a full deadlock scaled to 10,000 GPUs wastes \$20,000/hour at \$2/GPU-hour. Predict whether raising J1's priority breaks the stall before reading on.
 
     \notecue{Check}{No. A tempting answer is that higher priority fixes it, yet priority only orders incoming requests without forbidding partial holds. Only atomic all-or-nothing gang admission breaks hold-and-wait, granting J1 all 8 GPUs while J2 holds zero.}
 
@@ -279,12 +279,13 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       \choice{C}{Kubernetes rejects the job}}
     \end{column}
     \begin{column}{0.54\textwidth}
-      \uncover<2->{{\footnotesize\textbf{Fix with a Volcano PodGroup}}\\[0.06cm]
+      \uncover<2->{{\footnotesize\textbf{Fix: declare the 64 pods as one group}}\\[0.06cm]
       \begin{mlsyscard}{mlsysaccent}
-        {\ttfamily\scriptsize apiVersion: scheduling.volcano.sh/v1beta1\\
-        kind: PodGroup\quad spec: \{minMember: 64, queue: research\}}
+        {\ttfamily\footnotesize kind: PodGroup\\
+        spec:\\
+        \ \ minMember: 64}
       \end{mlsyscard}
-      {\scriptsize Atomic commit: no pod starts until all 64 fit.}}
+      {\footnotesize No pod starts until all 64 fit.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Fleet Orchestration, \S8.5.2 (group admission; Volcano and the Coscheduling plugin).}
@@ -302,7 +303,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   }
 \end{frame}
 
-\begin{frame}{Backfill fills the wait without delaying the gang}
+\begin{frame}{Backfill runs short jobs without delaying the waiting gang}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.7cm,keepaspectratio]{backfill_step}{2}
   \mlsyscredit{Fleet Orchestration, \S8.4.3 (after Lifka 1995) and figure 5. Layout illustrative.}
@@ -336,10 +337,8 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \begin{column}{0.37\textwidth}
       {\footnotesize\textbf{Dominant share:} a tenant's largest share of any one resource.}\\[0.14cm]
       \uncover<3->{\begin{mlsyscard}[top=0.14em,bottom=0.14em]{mlsysaccent}\footnotesize
-      \textbf{Feasibility before fairness.}\\
-      \textbf{What is missing here?}\\[0.05cm]
-      B needs a 4-GPU gang in one NVLink domain on 80 GB GPUs.\\[0.05cm]
-      Aggregate shares cannot say if it fits; node placement decides. \textbf{Then} share what passes.\end{mlsyscard}}
+      \textbf{Feasibility before fairness.}\\[0.05cm]
+      Suppose B needs four 80 GB GPUs joined by NVLink. Four scattered GPUs give B its fair share and no progress.\end{mlsyscard}}
     \end{column}
   \end{columns}
   \mlsyscredit{Fleet Orchestration, \S8.4.1 and table 1; Ghodsi et al., NSDI 2011 (dominant resource fairness).}
@@ -359,20 +358,16 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \end{column}
     \begin{column}{0.47\textwidth}
       \footnotesize
-      With 6-GPU jobs, each 8-GPU node runs one, so \textbf{75\%} is usable.\\[0.05cm]
-      The request sets the shape:\\[0.04cm]
+      The request sets the shape of the allocation:\\[0.12cm]
       \begin{mlsyscard}{mlsysaccent}
         {\ttfamily\scriptsize sbatch -{}-gpus=16 ...}\\
-        {\scriptsize any 16 GPUs start sooner but may scatter}\\[0.04cm]
+        {\footnotesize any 16 GPUs: may start sooner, may scatter}\\[0.2cm]
         {\ttfamily\scriptsize sbatch -{}-nodes=2 -{}-gpus-per-node=8}\\
-        {\scriptsize two whole nodes keep NVLink inside each}
+        {\footnotesize two whole nodes: NVLink inside each}
       \end{mlsyscard}
-      \vspace{0.04cm}
-      \centering\safeimg[width=0.68\textwidth,height=1.20cm,keepaspectratio]{cscs-alps-hall.jpg}\\[-0.02cm]
-      {\scriptsize\textcolor{midgray}{Multi-node GPU hall (CSCS Alps).}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, \S8.4.2 and figure 3 (19 of 64 free; layout illustrative); \S8.5.1. Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
+  \mlsyscredit{Fleet Orchestration, \S8.4.2 and figure 3 (19 of 64 free; layout illustrative); \S8.5.1.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     That feasibility filter bites even on identical hardware when small placements fragment nodes. Across eight 8-GPU nodes (64 GPUs total), 15 active jobs leave 19 GPUs free, or 30\% of capacity. Because every node holds at least one busy slot, fragmentation blocks any whole-node 8-GPU job. Even uniform 6-GPU jobs strand 2 GPUs per node, capping usable capacity at 75\%. Request syntax controls placement shape. Submitting \texttt{sbatch --gpus=16} starts sooner by scattering across partial nodes, whereas \texttt{--nodes=2 --gpus-per-node=8} preserves intra-node NVLink while still needing local CPU, RAM, and NIC fit. Resolving fragmentation requires draining a node through reservations or migrating small jobs at checkpoint and restart cost, never overcommitting exclusive GPUs by assigning more demand than physical devices hold.
@@ -402,14 +397,14 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \mlsysactivity{Estimate}{2 min}
   \begin{columns}[c]
     \begin{column}{0.38\textwidth}
-      \begin{mlsyscard}{mlsysaccent}\small
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
         \textbf{M/G/1 queue}\\[0.05cm]
         $\dfrac{\text{wait}}{\text{mean job}} = \dfrac{\rho}{1-\rho}\cdot\dfrac{1+C_s^2}{2}$\\[0.1cm]
         $\rho$: offered load\\
         $C_s$: spread of job durations (std.\ dev.\ over mean)
       \end{mlsyscard}
       \vspace{0.1cm}
-      {\small At $\rho = 0.8$: $C_s = 1$ and $C_s = 3$?}
+      {\small At $\rho = 0.8$, what is the wait if $C_s = 1$? If $C_s = 3$?}
     \end{column}
     \begin{column}{0.58\textwidth}
       \centering
@@ -438,8 +433,8 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \textbf{Scheduler} & \textbf{Signal} & \textbf{Goal} & \textbf{Requires}\\\midrule
     Tiresias & GPU-hours used so far & mean completion time & accounting logs only\\
     Gandiva & iteration boundaries & utilization & profiling, time slicing\\
-    \uncover<2->{Themis} & \uncover<2->{finish time vs.\ fair share} & \uncover<2->{worst-case fairness} & \uncover<2->{finish-time estimates}\\
-    \uncover<2->{\textcolor{mlsysaccent}{\textbf{Pollux}}} & \uncover<2->{goodput (rate $\times$ progress)} & \uncover<2->{cluster goodput} & \uncover<2->{batch-resizing loop}\\\bottomrule
+    Themis & finish time vs.\ fair share & worst-case fairness & finish-time estimates\\
+    \textcolor{mlsysaccent}{\textbf{Pollux}} & speed $\times$ learning progress & cluster goodput & adjustable batch size\\\bottomrule
   \end{tabular}\\[0.18cm]
   \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small
     Measured: Pollux cut mean job completion time \textbf{37 to 50\%} against baseline schedulers on its testbed and trace.
@@ -492,7 +487,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   }
 \end{frame}
 
-\begin{frame}{What does splitting a TP group across nodes cost?}
+\begin{frame}{What if a tensor-parallel group spans two nodes?}
   \mlsysactivity{Estimate}{2 min}
   \begin{columns}[c]
     \begin{column}{0.25\textwidth}
@@ -510,7 +505,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \begin{column}{0.73\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.45cm,keepaspectratio]{place_step}{2}\\
-      {\footnotesize\uncover<2->{1 GB $\div$ 450 GB/s $=$ 2.2 ms; 1 GB $\div$ 50 GB/s $=$ 20 ms (9$\times$). Give frequent traffic the fastest link.}}
+      {\footnotesize\uncover<2->{\textbf{Topology-aware placement} gives the most frequent traffic the fastest link.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Fleet Orchestration, Napkin Math 8.2 and figure 10.}
@@ -531,18 +526,16 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \begin{frame}{Which plan finishes the most epochs in 24 hours?}
   \mlsysactivity{Predict}{2 min}
   \centering
-  \mlsyssteps[width=0.96\textwidth,height=4.3cm,keepaspectratio]{elastic_step}{2}\\[0.05cm]
+  \mlsyssteps[width=0.96\textwidth,height=4.3cm,keepaspectratio]{elastic_step}{2}\\[0.25cm]
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
-      {\footnotesize Throughput: 128 GPUs 1, 256 GPUs 1.8, 512 GPUs 3.2 epochs/h. 512 GPUs free at hour 4.}
+      {\footnotesize Epochs per hour: 1 on 128 GPUs, 1.8 on 256, 3.2 on 512. The 512 GPUs become free at hour 4.}
     \end{column}
     \begin{column}{0.48\textwidth}
-      {\ttfamily\scriptsize torchrun -{}-nnodes=4:16 -{}-nproc\_per\_node=8}\\
-      {\footnotesize an elastic scheduling contract: 32 to 128 workers}\\[0.1cm]
-      {\scriptsize\textcolor{midgray}{Recall Lecture 6: 21$\times$ the GPUs trained GPT-3 14.9$\times$ faster.}}
+      {\footnotesize An \textbf{elastic scheduling contract} declares the sizes a job can run at and the cost of a resize.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, Napkin Math 8.3 and listing 2; GPU-hours derived.}
+  \mlsyscredit{Fleet Orchestration, Napkin Math 8.3; GPU-hours derived.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
     Waiting for compact nodes trades queue time against step speed. An elastic contract (\texttt{torchrun --nnodes=4:16}) declares size bounds, a resize pause, and a scaling curve. In Napkin Math 8.3, throughput is 1.0 epoch/h on 128 GPUs, 1.8 on 256, and 3.2 epochs/h on 512, which free up at hour 4. Predict which plan finishes the most epochs in 24 hours.
@@ -574,12 +567,12 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \begin{column}{0.68\textwidth}
       \centering
       \safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{preempt.pdf}\\[0.2cm]
-      \uncover<2->{\footnotesize 64 GPUs $\times$ 20.4 min $\times$ \$2/h $\approx$ \textbf{\$44}/event; 12/day cost \textbf{4.1 h} (\textbf{261 GPU-h}).}
+      \uncover<2->{\footnotesize At \$2 per GPU-hour, each event costs \textbf{\$44}.\\ Twelve in a day cost this run \textbf{4.1 hours}.}
     \end{column}
     \begin{column}{0.29\textwidth}
       \centering
       \uncover<2->{\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{cascade.pdf}\\
-      {\footnotesize One admission can evict $k + k^2$ jobs.}}
+      {\footnotesize One urgent job evicts $k$ jobs; if each evicts $k$ more, $k + k^2$ jobs stop.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Fleet Orchestration, \S8.8.1 (scenario: 15 minutes since the last checkpoint; \$2 per GPU-hour).}
@@ -603,19 +596,19 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.51\textwidth}
-      \footnotesize Spot: discounted GPUs reclaimed on 30 s to 2 min notice.\\[0.12cm]
-      \uncover<2->{65\% discount, 45 min overhead per 2 h progress: $(1 - 0.65) \times (2 + 0.75) / 2 = 0.48\times$ (\textbf{52\%} saved). 70B on 512 GPUs: \textbf{53.0\%} cheaper, \textbf{34.2\%} longer.}
+      \footnotesize Spot GPUs are discounted, and the provider can reclaim them on 30 s to 2 min notice.\\[0.12cm]
+      \uncover<2->{At a 65\% discount, spot costs more once billed time passes \textbf{2.86$\times$} the retained progress. This 70B run stays well below that: \textbf{53\%} cheaper, \textbf{34\%} longer.}
     \end{column}
   \end{columns}
   \vspace{0.04cm}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=2.55cm,keepaspectratio]{spot_step}{2}
-  \mlsyscredit{Fleet Orchestration, \S8.13 (fallacy), equation 3, \S8.8.2, and Systems Perspective 8.4 (scenario rates \$2 and \$0.70 per GPU-hour).}
+  \mlsyscredit{Fleet Orchestration, \S8.13 (fallacy), equation 3, \S8.8.2, and Systems Perspective 8.3 (512 GPUs, 14 days, \$2 and \$0.70 per GPU-hour). Break-even derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     External clouds impose the same math via spot GPUs, discounted yet reclaimed on 30 s (Google Cloud, GCP) to 2 min (Amazon Web Services, AWS) notice. Using equation 3, $\text{cost}_{\text{eff}} = \text{price}_{\text{spot}} \times (\text{billed time} / \text{retained progress})$, decide whether spot is always cheaper.
 
-    \notecue{Check}{The answer is B, False. True is tempting at a 65\% discount, yet 45 min overhead per 2 h progress yields $0.35 \times 2.75 / 2 = 0.48\times$ on-demand cost (52\% saved; less if work replays). Spot loses money once billed time over retained progress exceeds $1 / 0.35 \approx 2.86\times$, when reclamation overhead outruns the discount. Systems Perspective 8.4's 14-day 70B run on 512 GPUs (\$2 versus \$0.70/h) drops from \$344,064 to \$161,567 (53.0\% cheaper, 34.2\% longer) only with automated checkpointing (sized via Lecture 7's Young-Daly with mean interruption interval replacing MTBF). Spot discounts and borrowed quota pay only after lost work and restart.}
+    \notecue{Check}{The answer is B, False. True is tempting at a 65\% discount, yet 45 min overhead per 2 h progress yields $0.35 \times 2.75 / 2 = 0.48\times$ on-demand cost (52\% saved; less if work replays). Spot loses money once billed time over retained progress exceeds $1 / 0.35 \approx 2.86\times$, when reclamation overhead outruns the discount. Systems Perspective 8.3's 14-day 70B run on 512 GPUs (\$2 versus \$0.70/h) drops from \$344,064 to \$161,567 (53.0\% cheaper, 34.2\% longer) only with automated checkpointing (sized via Lecture 7's Young-Daly with mean interruption interval replacing MTBF). Spot discounts and borrowed quota pay only after lost work and restart.}
 
     \notecue{Watch for}{Checkpointing covers single-node losses, whereas regional spot sweeps can reclaim whole pools; diversify zones with an on-demand fallback.}
 
@@ -629,25 +622,18 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
       \centering
-      \safeimg[width=\textwidth,height=1.8cm,keepaspectratio]{nvidia-a100.png}\\[0.05cm]
-      {\scriptsize MIG: one GPU cut into hardware-isolated slices}\\[0.05cm]
-      \scriptsize
-      \begin{tabular}{@{}lrr@{}}\toprule
-        \textbf{MIG profile} & \textbf{Memory} & \textbf{SMs}\\\midrule
-        1g.10gb & 10 GB & 14\\
-        3g.40gb & 40 GB & 42\\
-        7g.80gb & 80 GB & 98\\\bottomrule
-      \end{tabular}
+      \safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{nvidia-a100.png}\\[0.25cm]
+      {\footnotesize Multi-Instance GPU (MIG) cuts one A100 into as many as seven hardware-isolated slices.\par}
     \end{column}
     \begin{column}{0.60\textwidth}
       \centering
       \safeimg[width=\textwidth,height=3.1cm,keepaspectratio]{share_mem.pdf}\\[0.1cm]
       \begin{mlsyscard}{mlsysaccent}\footnotesize
-        100 7B and 10 175B models: \textbf{180} GPUs exclusive, \textbf{130} with pairs shared. Measured: half of Perlmutter's jobs used under 25\% of their GPU memory.
+        100 small and 10 large models need \textbf{180} GPUs without sharing. Pairing the small models cuts that to \textbf{130}.
       \end{mlsyscard}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: NVIDIA A100, Nvidia, CC BY-SA 4.0, Wikimedia Commons. Fleet Orchestration, Napkin Math 8.4, table 6 (NVIDIA 2020), \S8.10.2 (Li et al. 2023).}
+  \mlsyscredit{Photo: NVIDIA A100, Nvidia, CC BY-SA 4.0, Wikimedia Commons. Fleet Orchestration, Napkin Math 8.4, \S8.10.1 (NVIDIA 2020).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     Capacity is also stranded inside serving GPUs. A 175B model holds about 350 GB of FP16 weights and needs an 8-GPU TP unit, whereas a 7B model with its KV cache (Lecture 7, sized in Lecture 10) uses 26 GB of an 80 GB A100, leaving 67.5\% unused. On NERSC's Perlmutter supercomputer, Li et al. (2023) similarly found half of jobs used under 25\% of GPU memory. Packing two 7B models per GPU uses 52 GB, cutting 100 7B and 10 175B models from 180 to 130 GPUs (27.8\% fewer, saving about \$876,000/yr at \$2/GPU-h) if latency tests pass. Isolation spans time slicing, NVIDIA Multi-Process Service (MPS, overlapping trusted kernels), A100 hardware Multi-Instance GPU (MIG, 2020) slices dedicating memory and streaming multiprocessors (SMs, compute units, 1g.10gb to 7g.80gb), and whole GPUs. Untrusted tenants require MIG or whole devices plus host container, memory, and network controls (Lecture 13).
@@ -665,12 +651,12 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \end{column}
     \begin{column}{0.25\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.5cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.04cm]
-      {\scriptsize\textcolor{midgray}{Shared serving and training racks.}\par}
+      {\scriptsize\textcolor{midgray}{Server racks in a data center.}\par}
     \end{column}
   \end{columns}
   \vspace{0.06cm}\centering
-  {\footnotesize 1,024 GPUs (400 serving, 618 training, 6 headroom): $618 + 150 =$ \textbf{768} active statically; $+133$ lent $=$ \textbf{901} (\$2.3M/yr).}
-  \mlsyscredit{Fleet Orchestration, Napkin Math 8.5 and figure 15 (curve shape illustrative; averages and peak from notebook). Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  {\footnotesize Active GPUs of 1,024: 618 training $+$ 150 serving $=$ \textbf{768}; lending adds 133, for \textbf{901}.}
+  \mlsyscredit{Fleet Orchestration, Napkin Math 8.5 and figure 15 (curve shape illustrative; averages and peak from the chapter). Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Beyond packing small models onto one GPU, a fleet can lend idle off-peak serving GPUs to elastic training. Napkin Math 8.5 divides a 1,024-GPU fleet into 400 serving GPUs (covering a forecast peak of 283 plus a 117-GPU surge buffer), 618 training GPUs, and 6 GPUs of maintenance headroom. Because diurnal (daily) serving averages 150 active GPUs, static partitioning uses $618 + 150 = 768$ GPUs, or 75\% of the fleet. Lending spare off-peak capacity above demand and buffer adds 133 active GPUs on average, reaching 901 active GPUs (88\%), worth about \$2.3M/yr at \$2/GPU-h. The 117-GPU buffer stays unlent because reclaiming a training GPU takes minutes of checkpointing, loading, and warmup, whereas traffic spikes arrive in seconds. Lecture 10 develops demand-driven autoscaling, which adjusts serving replica counts automatically.
@@ -681,17 +667,17 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   }
 \end{frame}
 
-\begin{frame}{A quota guarantee holds only as far as it can be reclaimed}
+\begin{frame}{Team B may borrow idle GPUs that Team A can take back}
   \begin{columns}[c]
     \begin{column}{0.57\textwidth}
       \centering
       \safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{quota.pdf}\\[0.1cm]
-      {\footnotesize Hoarding: 500 reserved GPUs idle for 3 weeks cost \textbf{\$504,000}.}
+      {\footnotesize 500 reserved GPUs left idle for 3 weeks waste \textbf{\$504,000}.}
     \end{column}
     \begin{column}{0.41\textwidth}
-      {\footnotesize\textbf{Kueue ClusterQueue} (abridged)}\\[0.05cm]
+      {\footnotesize\textbf{Team B's queue in Kueue} (abridged)}\\[0.05cm]
       \begin{mlsyscard}{mlsysaccent}
-        {\ttfamily\scriptsize kind: ClusterQueue \textcolor{midgray}{\# Team B}\\
+        {\ttfamily\scriptsize kind: ClusterQueue \\
         spec:\\
         \ \ cohort: research\\
         \ \ resourceGroups:\\
@@ -702,10 +688,10 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       \end{mlsyscard}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, \S8.11.1, \S8.11.2, Example 8.1 (\$2 per GPU-hour); Kueue ClusterQueue fields as in \S8.5.2.}
+  \mlsyscredit{Fleet Orchestration, \S8.11.1, \S8.11.2, Example 8.3 (\$2 per GPU-hour); Kueue ClusterQueue fields as in \S8.5.2.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Lending idle capacity also works across teams when hierarchical quotas separate guaranteed capacity from a borrowing cap. Kueue, a Kubernetes job-queueing controller that separates quota admission from pod placement, groups team \texttt{ClusterQueue} definitions into lending cohorts. Each queue sets a guaranteed \texttt{nominalQuota} (300 in the snippet, Team B's guarantee) and a \texttt{borrowingLimit} (200) capping how many extra GPUs it may borrow from idle cohort peers, matching Team B borrowing 200 GPUs from Team A's 500-GPU guarantee while 200 sit idle. In Example 8.1, hoarding 500 reserved GPUs for 3 weeks while waiting on data cost \$504,000. Guarantees hold only when total promises stay below reclaimable capacity after failures and non-preemptible jobs, and when borrowed work checkpoints often enough to exit quickly. As across Section 4, borrowing pays only after reclaim costs are counted (Lecture 12 links utilization to hardware ownership and refresh cycles).
+    Lending idle capacity also works across teams when hierarchical quotas separate guaranteed capacity from a borrowing cap. Kueue, a Kubernetes job-queueing controller that separates quota admission from pod placement, groups team \texttt{ClusterQueue} definitions into lending cohorts. Each queue sets a guaranteed \texttt{nominalQuota} (300 in the snippet, Team B's guarantee) and a \texttt{borrowingLimit} (200) capping how many extra GPUs it may borrow from idle cohort peers, matching Team B borrowing 200 GPUs from Team A's 500-GPU guarantee while 200 sit idle. In Example 8.3, hoarding 500 reserved GPUs for 3 weeks while waiting on data cost \$504,000. Guarantees hold only when total promises stay below reclaimable capacity after failures and non-preemptible jobs, and when borrowed work checkpoints often enough to exit quickly. As across Section 4, borrowing pays only after reclaim costs are counted (Lecture 12 links utilization to hardware ownership and refresh cycles).
 
     \notecue{Teach}{For a 50-minute class, skip this slide and begin the closing Utilization section.}
 
@@ -742,7 +728,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       {\scriptsize Neither counts progress.}
     \end{column}
   \end{columns}
-  \uncover<3->{\footnotesize Utilization tiers. Low allocated points to demand, quota, health, or fit; low active to input and waits; low productive to replay.}
+  \uncover<3->{\footnotesize The \textbf{utilization tiers} say where to look. Low allocated: check quotas and fit. Low active: check input and communication waits. Low productive: check replay.}
   \mlsyscredit{Fleet Orchestration, \S8.12.1, \S8.5.3 (DCGM exporter), Systems Perspective 8.5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -757,7 +743,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \begin{frame}{61\% of Kalos GPU time went to jobs later canceled}
   \centering
   \safeimg[width=0.92\textwidth,height=3.4cm,keepaspectratio]{kalos_states.pdf}\\[0.2cm]
-  {\small A canceled run may have saved useful checkpoints, so job state does not measure productive work.}
+  {\small A canceled run may still leave a useful checkpoint.}
   \mlsyscredit{Hu et al., NSDI 2024, AcmeTrace (Kalos, March to August 2023), read from MLSysIM; shares derived.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
@@ -775,14 +761,14 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
     \begin{column}{0.40\textwidth}
       {\normalsize\choice{A}{Yes, no capacity is wasted}\\[0.25cm]
       \answerat{2}{B}{No, work may wait}}\\[0.3cm]
-      \uncover<2->{\footnotesize M/G/1, $C_s = 1$: $0.98 / 0.02 = 49$ mean jobs of wait; at 60\%, 1.5.}
+      \uncover<2->{\footnotesize In the queue model, a job waits \textbf{49} average job lengths at 98\% load and \textbf{1.5} at 60\%.}
     \end{column}
     \begin{column}{0.56\textwidth}
       \centering
       \uncover<2->{\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{mg1_sat.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, \S8.13 (pitfall) and Napkin Math 8.1; values derived.}
+  \mlsyscredit{Fleet Orchestration, \S8.13 (pitfall) and Napkin Math 8.1 ($C_s = 1$); values derived.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     Suppose an operator fixes every tier gap so nearly every allocated GPU runs productive work. At 98\% utilization (\S8.13), decide A or B before reading on.
@@ -807,22 +793,21 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
       \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{answer_step}{2}
     \end{column}
     \begin{column}{0.39\textwidth}
-      \safeimg[width=0.55\textwidth,height=1.1cm,keepaspectratio]{sierra-llnl.jpg}\\[0.05cm]
       \small
-      \textbf{Answer: C.} Copied A100-80 GB templates, fragmented pools, and avoided V100s.\\[0.1cm]
+      \textbf{Answer: C.} Users copied A100-80 GB templates for jobs that needed 35 GB, so GPUs in the older pools sat idle.\\[0.2cm]
       \uncover<2->{\begin{mlsyscard}{mlsysaccent}\footnotesize
-        Capability matching, memory profiling, and backfill recovered $0.24 \times 1{,}024 = $ \textbf{246} GPU-equivalents, replacing $246/0.60 = $ \textbf{410} raw GPUs, \textbf{\$7.2M} a year (derived).
+        New policies gained the work of \textbf{350} fully active GPUs. Under the old policies, that gain would take \textbf{764} more GPUs, or \textbf{\$13.4M} a year.
       \end{mlsyscard}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Fleet Orchestration, Example 8.2 and table 9 (the chapter's example); arithmetic derived at \$2 per GPU-hour. Photo: Sierra, U.S. DOE, public domain, Wikimedia Commons.}
+  \mlsyscredit{Fleet Orchestration, Example 8.4 and table 9 (a constructed example), at \$2 per GPU-hour.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Example 8.2 resolves the opening diagnosis with choice C, policies that fit the hardware. Initially, teams copied A100-80 GB templates for 35 GB workloads, jamming the 80 GB queue, fragmenting the 40 GB pools, and leaving all 200 V100s at 0\% allocated. The scheduler executed its stale rules faithfully, refuting the tempting ``better algorithm'' answer, choice B. Applying capability matching, actual memory profiling, and backfill lifts cluster utilization from 60\% to 84\%. Recovering 24 points across 1,024 GPUs yields $0.24 \times 1{,}024 = 246$ active GPU-equivalents. At 60\% baseline utilization, that avoids $246 / 0.60 = 410$ raw GPUs worth \$7.2M/year at \$2/GPU-hour (derived; about \$7M in the chapter).
+    Example 8.4 resolves the opening diagnosis with choice C, policies that fit the hardware. Initially, teams copied A100-80 GB templates for 35 GB workloads, jamming the 80 GB queue, fragmenting the 40 GB pools, and leaving all 200 V100s at 0\% allocated. The scheduler executed its stale rules faithfully, refuting the tempting ``better algorithm'' answer, choice B. Applying capability matching, actual memory profiling, and backfill changes what each pool has allocated and raises the active share of allocated time from 72\% to 94\%. Together they lift the fleet's active share from 45.80\% to 79.97\%, a gain of 34.17 points, or about 350 fully active GPUs. At the old 45.80\% share, 764 more GPUs would be needed to match it, about \$13.4M/year at \$2/GPU-hour.
 
-    \notecue{Watch for}{Table 9 mixes active (A100-80 GB) and allocated (other pools) tiers across rows. Use the cluster-wide 60\% to 84\% row rather than averaging pool rows for the dollar calculation.}
+    \notecue{Watch for}{The pool bars show allocated share and the bottom pair shows active share. Allocation on the A100-80 GB pool falls from 95\% to 89\% because jobs that never needed it move to the older pools.}
 
-    \notecue{Teach}{Re-poll Slide 2 before revealing Example 8.2's answer and the before-and-after bars.}
+    \notecue{Teach}{Re-poll Slide 2 before revealing Example 8.4's answer and the before-and-after bars.}
 
     \notecue{Next}{Next, review Lecture 8's five takeaways.}
   }
