@@ -490,17 +490,20 @@ def calc_canfd_frame_bits(
                                           res 1, BRS 1          (17 bits; 36 extended)
         data rate, after BRS:             ESI 1, DLC 4, data 8n,
                                           stuff count 4, CRC 17 (n <= 16) or 21,
-                                          fixed stuff bits 6 (CRC-17) or 7 (CRC-21)
-        nominal rate, after the switch:   CRC delimiter 1, ACK slot 1,
-                                          ACK delimiter 1, EOF 7, intermission 3
-                                                                (13 bits)
+                                          fixed stuff bits 6 (CRC-17) or 7 (CRC-21),
+                                          CRC delimiter 1
+        nominal rate, after the switch:   ACK slot 1, ACK delimiter 1, EOF 7,
+                                          intermission 3        (12 bits)
 
     Dynamic stuff bits (one after five equal bits) apply from SOF through the
     end of the data field. The worst case over a stuffed run of L bits is
-    floor((L - 1) / 4); the nominal-rate share is floor((L_nom - 1) / 4) and
-    the rest fall in the data phase. The CRC field uses the fixed stuff bits
-    above instead. BRS and the CRC delimiter straddle the rate switch; both
-    are counted whole at the nominal rate, which slightly overstates the time.
+    floor((L - 1) / 4); those sent before BRS, floor((L_nom - 2) / 4), run at
+    the nominal rate and the rest, including one that follows BRS, at the data
+    rate. The CRC field uses the fixed stuff bits above instead. The rate
+    switches at the sample point of BRS and back at the sample point of the CRC
+    delimiter. With the same sample-point fraction in each of those two bits per
+    rate, they take one nominal plus one data bit time together, which is how
+    they are counted: BRS nominal, CRC delimiter data.
 
     Assumptions: The stated base/extended frame layout, legal DLC padding, and the selected worst-case or unstuffed mode.
 
@@ -532,19 +535,20 @@ def calc_canfd_frame_bits(
 
     arb_bits = 36 if extended_id else 17
     ctrl_data_bits = 1 + 4 + 8 * data_field  # ESI, DLC, data field
-    trailer_nominal = 1 + 1 + 1 + 7 + 3  # CRC delimiter, ACK, ACK delimiter, EOF, intermission
+    crc_delimiter = 1  # pairs with BRS across the two rate switches
+    trailer_nominal = 1 + 1 + 7 + 3  # ACK, ACK delimiter, EOF, intermission
 
     if worst_case_stuffing:
         stuffed_run = arb_bits + ctrl_data_bits
         stuff_total = (stuffed_run - 1) // 4
-        stuff_nominal = (arb_bits - 1) // 4
+        stuff_nominal = (arb_bits - 2) // 4  # a stuff bit that follows BRS is at the data rate
         stuff_data = stuff_total - stuff_nominal
     else:
         stuff_nominal = 0
         stuff_data = 0
 
     bits_nominal = arb_bits + trailer_nominal + stuff_nominal
-    bits_data = ctrl_data_bits + 4 + crc_bits + fixed_stuff + stuff_data
+    bits_data = ctrl_data_bits + 4 + crc_bits + fixed_stuff + crc_delimiter + stuff_data
 
     return {
         "data_field_bytes": data_field,

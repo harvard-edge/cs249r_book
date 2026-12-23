@@ -133,7 +133,7 @@ class CanFdBusScenario(BaseScenario):
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseServoCanFdOneBus
     >>> round((scenario.result.frame_time).to('μs').magnitude, 6)
-    56.6
+    55.0
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
