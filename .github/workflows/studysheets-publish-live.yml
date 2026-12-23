@@ -15,7 +15,8 @@ name: '📝 Study Sheets · 🚀 Publish (Live)'
 #   3. BUILD   — build.py for each live volume with the version printed on every
 #                page, tests, stage release files
 #   4. RELEASE — create or update studysheets-latest; drop stale files; verify
-#   5. TAG     — tag studysheets-vX.Y.Z, and draft a release that keeps its files
+#   5. VERSION — put the version beside the Study Sheets page on the site
+#   6. TAG     — tag studysheets-vX.Y.Z, and draft a release that keeps its files
 #
 # The site links the files in studysheets-latest, which every publish replaces.
 # The studysheets-vX.Y.Z releases keep each version's files for good.
@@ -31,7 +32,8 @@ name: '📝 Study Sheets · 🚀 Publish (Live)'
 #   - workflow_dispatch: manual, type PUBLISH to confirm
 #   - workflow_call: publish-all-live.yml
 #
-# Deploys to: GitHub Releases `studysheets-latest` and `studysheets-vX.Y.Z`
+# Deploys to: GitHub Releases `studysheets-latest` and `studysheets-vX.Y.Z`,
+#             and mlsysbook.ai/studysheets/release-manifest.json
 # Secrets:    GITHUB_TOKEN
 #
 # Related:
@@ -214,6 +216,51 @@ jobs:
             echo ""
             echo "Version ${{ needs.prepare.outputs.new_release_id }}: $(wc -l < built.txt) files on [studysheets-latest](${{ github.server_url }}/${{ github.repository }}/releases/tag/studysheets-latest)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The Study Sheets page is part of the main site (site-publish-live.yml), which
+  # keeps this file when it deploys. The page reads it to show the version.
+  show-version:
+    name: '🌐 Show the Version on the Site'
+    needs: [prepare, release]
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: gh-pages-deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+
+      - name: 📥 Download this version's files
+        uses: actions/download-artifact@v8
+        with:
+          name: studysheets-live
+          path: release/
+
+      - name: 📦 Emit release manifest
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: |
+          set -euo pipefail
+          RELEASE_HASH=$(python3 scripts/version/release.py compute-hash --paths release)
+          python3 scripts/version/release.py emit-manifest \
+            --output version/release-manifest.json \
+            --project studysheets \
+            --tier B \
+            --release-id "$NEW_RELEASE_ID" \
+            --release-hash "$RELEASE_HASH"
+
+      - name: 🚀 Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./version
+          destination_dir: studysheets
+          publish_branch: gh-pages
+          keep_files: true
+          commit_message: '📝 Study Sheets version - ${{ github.sha }}'
 
   # Tag the versioned release (unified versioning convention, docs/VERSIONING.md)
   create-tag:
