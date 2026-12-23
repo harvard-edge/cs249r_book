@@ -16,19 +16,17 @@ For most users, the easiest way is using our **Book Binder CLI**:
 ./binder/binder doctor
 
 # Quick chapter preview (HTML with live reload)
-./binder/binder preview intro
+./binder/binder preview vol1/01_introduction
 
-# Build specific chapter(s)
-./binder/binder build intro                    # Single chapter (HTML)
-./binder/binder build intro,system_paradigms         # Multiple chapters (HTML)
-
-# Build complete book
-./binder/binder build                          # Complete book (HTML)
-./binder/binder build pdf                      # Complete book (PDF)
-./binder/binder build epub                     # Complete book (EPUB)
+# Build single chapter or full volume
+./binder/binder build html 01_introduction --vol1             # Single chapter (HTML)
+./binder/binder build html 01_introduction,02_system_paradigms --vol1  # Multiple chapters (HTML)
+./binder/binder build html --vol1                             # Volume I website (or --vol2, --vol3, --vol4, --all)
+./binder/binder build pdf --vol1                              # Volume I PDF
+./binder/binder build epub --vol1                             # Volume I EPUB
 
 # Get help
-./binder/binder help
+./binder/binder --help                                        # Also -h or help
 ```
 
 The `binder` tool automatically handles all dependencies, configuration, and build processes for you!
@@ -52,41 +50,30 @@ By default, Quarto can build the HTML version pretty easily. But **building the 
 
 | Tool | Why It's Needed | Version |
 |------|------------------|---------|
-| **Quarto** | The core tool that converts the `.qmd` files into HTML/PDF | Latest stable release |
-| **Python** | Required for Book Binder CLI and build scripts | 3.9+ |
-| **Python packages** | Dependencies (see `tools/dependencies/requirements.txt`) | See below |
+| **Quarto** | Converts `.qmd` sources into HTML, PDF, and EPUB | Latest stable release |
+| **Python** | Required for Book Binder CLI and build/check scripts | 3.11+ |
+| **Python packages** | Dependencies (see `binder/tools/dependencies/requirements.txt`) | See below |
 | **R** | Some chapters include R code chunks and R-based plots | 4.0+ |
-| **R packages** | Supporting packages (defined in `tools/dependencies/install_packages.R`) | Latest |
+| **R packages** | Supporting packages (defined in `binder/tools/dependencies/install_packages.R`) | Latest |
 | **TinyTeX + TeX Live** | Needed for LaTeX → PDF rendering | Latest |
 | **Inkscape** | Converts `.svg` diagrams into `.pdf` (especially TikZ) | 1.0+ |
 | **Ghostscript** | Compresses large PDF files | Latest |
+| **Java (JRE 8+)** | Optional locally; required for W3C `epubcheck` validation | 8+ |
 | **System libraries** | Fonts and rendering support (Linux systems) | Various |
 
-Don't worry — this guide will walk you through installing all of them, step by step.
+Don't worry — this guide walks through installing all of them step by step. For CI-identical Linux/Windows Docker images with everything pre-installed, see [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md).
 
 ### Python Dependencies
 
-The project uses a modern Python packaging setup with `pyproject.toml`. Core dependencies include:
+Core dependencies live in `binder/tools/dependencies/requirements.txt` (referenced by root `requirements.txt`) and `pyproject.toml`. Key packages include:
 
-**Core Build Dependencies:**
-- `jupyterlab-quarto>=0.3.0` - Quarto integration
-- `jupyter>=1.0.0` - Jupyter notebook support
-- `pybtex>=0.24.0` - Bibliography processing
-- `pypandoc>=1.11` - Document conversion
-- `pyyaml>=6.0` - Configuration management
-- `rich>=13.0.0` - CLI formatting and output
+- **Quarto & Jupyter:** `jupyterlab-quarto`, `jupyter`, `pypandoc`, `attrs`
+- **CLI & config:** `rich`, `pyyaml`, `jsonschema`, `pydantic`, `linkml`, `linkml-runtime`
+- **Data & figures:** `numpy`, `pandas`, `matplotlib`, `scipy`, `Pillow`, `pint`
+- **PDF layout & inspection:** `pdfplumber`, `pypdf`, `pypdfium2`, `pymupdf`
+- **Bibliography, formatting & checks:** `bibtexparser`, `betterbib`, `black`, `pre-commit`, `epubcheck`
 
-**Data Processing:**
-- `pandas>=2.0.0` - Data manipulation
-- `numpy>=1.24.0` - Numerical computing
-- `Pillow>=9.0.0` - Image processing
-
-**Additional Tools:**
-- `gradio>=4.0.0` - Interactive interfaces
-- `ghostscript>=0.7` - PDF compression
-- `pre-commit>=3.0.0` - Code quality hooks
-
-For the complete list, see `tools/dependencies/requirements.txt` and `pyproject.toml`.
+For the complete pinned list used in containers, see `binder/tools/dependencies/requirements.lock.txt`.
 
 ---
 
@@ -134,10 +121,10 @@ Once R is installed, open it by typing `R`, then run:
 
 ```r
 install.packages("remotes")
-source("tools/dependencies/install_packages.R")
+source("binder/tools/dependencies/install_packages.R")
 ```
 
-This installs everything the book needs to render code, plots, etc. The R package dependencies are centrally managed in `tools/dependencies/install_packages.R`.
+This installs everything the book needs to render code, plots, etc. The R package dependencies are centrally managed in `binder/tools/dependencies/install_packages.R` and `binder/tools/dependencies/required_r_packages.R`.
 
 ---
 
@@ -195,7 +182,7 @@ sudo apt-get install -y ghostscript
 
 ---
 
-### 8. 🐍 Install Python 3.9+ and Dependencies
+### 8. 🐍 Install Python 3.11+ and Dependencies
 
 ```sh
 sudo apt-get install -y python3 python3-pip python3-venv
@@ -204,35 +191,31 @@ sudo apt-get install -y python3 python3-pip python3-venv
 Test with:
 
 ```sh
-python3 --version    # Should be 3.9 or higher
+python3 --version    # Should be 3.11 or higher
 pip3 --version
 ```
 
 ### 9. 📦 Install Python Dependencies
 
-The project uses modern Python packaging. Install all dependencies with:
+Install all build and validation dependencies into a virtual environment (recommended):
 
 ```sh
-# Option 1: Using pip (recommended)
-pip install -r requirements.txt
-
-# Option 2: Install in development mode (includes CLI as command)
-pip install -e .
-
-# Option 3: Using a virtual environment (best practice)
+# Option 1: Using a virtual environment (recommended)
 python3 -m venv .venv
 source .venv/bin/activate
+pip install -r requirements.txt
+
+# Option 2: Direct install in an active Python environment
 pip install -r requirements.txt
 ```
 
 **What gets installed:**
-- Book Binder CLI and all build tools
+- Book Binder CLI and validation dependencies
 - Jupyter and Quarto integration packages
-- Data processing libraries (pandas, numpy)
-- AI/ML tools for content assistance
-- Pre-commit hooks for code quality
+- Scientific computing and figure libraries (`numpy`, `pandas`, `matplotlib`, `pint`)
+- Pre-commit hooks and EPUB/BibTeX tooling
 
-The `requirements.txt` file points to `tools/dependencies/requirements.txt`, which contains all production and development dependencies.
+The root `requirements.txt` forwards to `binder/tools/dependencies/requirements.txt`.
 
 ---
 
@@ -265,13 +248,13 @@ Navigate to the root folder of the project:
 cd path/to/MLSysBook
 ```
 
-### 🚀 **Dual-Configuration System**
+### 🚀 **Multi-Volume Configuration System (Volumes I–IV)**
 
-The book uses a **dual-configuration approach** that automatically switches between optimized settings for different output formats:
+The four-volume book (`books/vol1`–`books/vol4`, 71 chapters) uses format-specific configs under `books/config/`:
 
-- **`books/config/_quarto-html-volN.yml`** → Optimized for interactive website (clean navigation, TikZ→SVG, cross-references)
-- **`books/config/_quarto-pdf-volN.yml`** → Optimized for academic PDF (full citations, LaTeX rendering, book structure)
-- **`books/config/_quarto-epub-volN.yml`** → Optimized for EPUB (e-reader format, reflowable content)
+- **`books/config/_quarto-html-vol{1..4}.yml`** → Interactive website (clean navigation, TikZ→SVG, cross-references)
+- **`books/config/_quarto-pdf-vol{1..4}.yml`** → Academic PDF (full citations, LuaLaTeX rendering, book structure)
+- **`books/config/_quarto-epub-vol{1..4}.yml`** → EPUB (e-reader format, reflowable content)
 
 Quarto reads `books/_quarto.yml`, so each build copies the chosen config there and generates `books/index.qmd` from the volume's canonical source. For Volume IV, edit `books/vol4/index.qmd` for the HTML homepage and `books/vol4/frontmatter/about.qmd` for the PDF/EPUB preface. The HTML site renders that preface separately; PDF/EPUB include it once through the generated index. Volumes I–III retain `books/index-volN.qmd`. Both root build files are generated and gitignored. Binder and Linux/Windows CI use the same entry-point generator, so **no manual file management is needed.**
 
@@ -290,17 +273,19 @@ The **recommended way** to build the book is using the Book Binder CLI:
 
 #### Build a Volume
 ```sh
-./binder/binder build pdf --vol1                        # One volume (PDF)
-./binder/binder build html --all                        # Every volume website, one after another
-./binder/binder build html,pdf --all --parallel 4       # Every volume and format at once, one worktree each
+./binder/binder build pdf --vol1                        # Volume I (PDF)
+./binder/binder build html --vol3                       # Volume III (HTML)
+./binder/binder build pdf --vol4                        # Volume IV (PDF)
+./binder/binder build html --all                        # All four volumes, one after another
+./binder/binder build html,pdf --all --parallel 4       # All volumes and formats in parallel worktrees
 ```
 
 #### Build Specific Chapter(s)
 ```sh
-./binder/binder build html intro --vol1                 # Single chapter (HTML)
-./binder/binder build html intro,system_paradigms --vol1      # Several chapters in one build
-./binder/binder build pdf intro --vol1                  # Single chapter (PDF, selective build)
-./binder/binder build pdf --vol1 --each-chapter --parallel 4  # Every chapter on its own, four at a time
+./binder/binder build html 01_introduction --vol1                 # Single chapter (HTML)
+./binder/binder build html 01_introduction,02_system_paradigms --vol1  # Several chapters in one build
+./binder/binder build pdf 08_training --vol1 --skip-validate      # Single chapter (PDF, selective build)
+./binder/binder build pdf --vol1 --each-chapter --parallel 4      # Every chapter on its own, four at a time
 ```
 
 Builds in one checkout run one at a time; `--parallel` gives each build its own
@@ -309,18 +294,17 @@ git worktree. See [Parallel builds](BINDER.md#parallel-builds) and
 
 #### Preview Mode (Live Reload)
 ```sh
-./binder/binder preview                        # Preview complete book
-./binder/binder preview intro                  # Preview specific chapter
-./binder/binder preview intro,system_paradigms       # Preview multiple chapters
+./binder/binder preview                        # Preview complete Volume I
+./binder/binder preview vol1/01_introduction   # Preview a single chapter with live reload
 ```
 
 #### Management Commands
 ```sh
-./binder/binder clean                  # Clean build artifacts
+./binder/binder clean                  # Clean build artifacts and stale worktrees
 ./binder/binder status                 # Show current status
-./binder/binder list                   # List all available chapters
+./binder/binder list --vol1            # List chapters (--vol1 through --vol4)
 ./binder/binder doctor                 # Run comprehensive health check
-./binder/binder help                   # Show all commands
+./binder/binder --help                 # Show all commands (also -h or help)
 ```
 
 **Output Locations:**
@@ -376,7 +360,7 @@ quarto render --to epub
 ### 1. Install Quarto
 Download and install from [quarto.org](https://quarto.org/docs/download/)
 
-### 2. Install Python 3.9+
+### 2. Install Python 3.11+
 Download from [python.org](https://www.python.org/downloads/) or use Windows Store.
 
 **Important:** Check "Add Python to PATH" during installation.
@@ -388,7 +372,7 @@ Download from [CRAN](https://cran.r-project.org/)
 Open R and run:
 ```r
 install.packages("remotes")
-source("tools/dependencies/install_packages.R")
+source("binder/tools/dependencies/install_packages.R")
 ```
 
 ### 5. Install TinyTeX
@@ -422,15 +406,15 @@ pip install -r requirements.txt
 ```
 
 ### 8. Test Everything Works
-Run the health check:
+Run the health check from the repository root:
 ```powershell
-python binder doctor
+python binder/binder doctor
 ```
 
 Or test building:
 ```powershell
-python binder build intro
-python binder build pdf
+python binder/binder build html 01_introduction --vol1
+python binder/binder build pdf --vol1
 ```
 
 ---
@@ -455,12 +439,9 @@ echo $PATH | grep quarto
 
 **Python version issues?**
 ```sh
-# Check Python version (must be 3.9+)
+# Check Python version (must be 3.11+)
 python --version
 python3 --version
-
-# Use specific version if multiple installed
-python3.9 --version
 ```
 
 **Dependencies not installing?**
@@ -489,12 +470,12 @@ pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org -r req
 
 **Chapter not found?**
 ```sh
-# List all available chapters
-./binder/binder list
+# List all available chapters for a volume (--vol1 through --vol4)
+./binder/binder list --vol1
 
-# Use exact chapter names (case-sensitive)
-./binder/binder build intro    # ✓ correct
-./binder/binder build Intro    # ✗ wrong
+# Pass format, chapter name or unique partial stem, and volume flag
+./binder/binder build html 01_introduction --vol1   # ✓ exact chapter stem
+./binder/binder build html intro --vol1             # ✓ unique partial match
 ```
 
 **Build artifacts detected?**
@@ -548,73 +529,36 @@ If you're still having issues:
 1. **Run the health check**: `./binder/binder doctor`
 2. **Check the logs**: Look for detailed error messages
 3. **Consult documentation**:
-   - [BINDER.md](BINDER.md) - Binder CLI guide
-   - [DEVELOPMENT.md](DEVELOPMENT.md) - Development setup
+   - [BINDER.md](BINDER.md) - Binder CLI reference
+   - [ARCHITECTURE.md](ARCHITECTURE.md) - Binder architecture and internals
+   - [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md) - Pre-built Linux and Windows Docker containers
 4. **Ask for help**:
    - GitHub Discussions: https://github.com/harvard-edge/cs249r_book/discussions
    - GitHub Issues: https://github.com/harvard-edge/cs249r_book/issues
 
 ---
 
-## 📦 Modern Python Packaging
+## 📦 Toolchain & Dependency Layout
 
-The project uses modern Python packaging standards with `pyproject.toml`:
-
-### Project Structure
-```
-MLSysBook/
-├── pyproject.toml              # Python project configuration
-├── requirements.txt            # Points to tools/dependencies/requirements.txt
-├── tools/
-│   └── dependencies/
-│       ├── requirements.txt    # Actual dependencies
-│       └── install_packages.R  # R dependencies
-└── cli/                        # Modular CLI package
-    ├── main.py                 # CLI entry point
-    ├── commands/               # Command implementations
-    ├── core/                   # Core functionality
-    └── utils/                  # Utilities
-```
-
-### Installation Options
-
-**Standard Installation (Recommended):**
-```sh
-pip install -r requirements.txt
+```text
+.
+├── pyproject.toml                       # Python project configuration
+├── requirements.txt                     # Points to binder/tools/dependencies/requirements.txt
+└── binder/
+    ├── binder                           # CLI launcher (./binder/binder)
+    ├── cli/                             # The command: main.py, core/, commands/, layout/, data/
+    ├── topics/                          # The checks: one folder for each topic
+    ├── docker/                          # Linux and Windows container builds
+    └── tools/
+        └── dependencies/
+            ├── requirements.txt         # Book toolchain Python dependencies
+            ├── requirements.lock.txt    # Pinned container Python dependencies
+            ├── install_packages.R       # R dependency installer
+            ├── required_r_packages.R    # R package list
+            └── tl_packages              # TeX Live package list
 ```
 
-**Development Installation:**
-```sh
-# Installs package in editable mode with CLI as command
-pip install -e .
-
-# Now you can use:
-binder build
-mlsysbook build  # Alternative command name
-```
-
-**With Optional Dependencies:**
-```sh
-# Install with development tools
-pip install -e ".[dev]"
-```
-
-### Key Features
-
-The `pyproject.toml` defines:
-- **Minimum Python version**: 3.9+
-- **Core dependencies**: Listed in `dependencies` section
-- **Optional dependencies**: AI tools, dev tools, build tools
-- **Entry points**: `binder` and `mlsysbook` commands
-- **Code quality tools**: Black, isort, pylint, mypy configurations
-- **Testing setup**: Pytest with coverage
-
-### Benefits
-- ✅ Standards-compliant packaging
-- ✅ Proper dependency management
-- ✅ CLI installed as system command
-- ✅ Supports pip, poetry, and other tools
-- ✅ Easy distribution and installation
+See [binder/tools/dependencies/README.md](../tools/dependencies/README.md) for dependency manifest details and [ARCHITECTURE.md](ARCHITECTURE.md) for Binder's module boundaries (including why `binder/requirements.txt` belongs to `mybinder.org` / TinyTorch rather than the book build).
 
 ---
 
@@ -623,21 +567,20 @@ The `pyproject.toml` defines:
 Once everything is set up, you'll be able to:
 
 ### Development Workflow
-- 🚀 **Preview changes locally** with live reload: `./binder/binder preview intro`
-- 🔨 **Build individual chapters** for fast iteration: `./binder/binder build intro`
-- 📚 **Build complete book** in multiple formats: `./binder/binder build`, `./binder/binder build pdf`, `./binder/binder build epub`
+- 🚀 **Preview changes locally** with live reload: `./binder/binder preview vol1/01_introduction`
+- 🔨 **Build individual chapters** for fast iteration: `./binder/binder build html 01_introduction --vol1`
+- 📚 **Build complete volumes** in multiple formats: `./binder/binder build html --vol1`, `./binder/binder build pdf --vol1`, `./binder/binder build epub --vol1` (or `--vol2`–`--vol4`, `--all`)
 - 🔍 **Validate your setup** anytime: `./binder/binder doctor`
 - 🧹 **Clean up artifacts**: `./binder/binder clean`
 
 ### Contributing
-- 📝 **Make edits** to chapter content in `books/volN/`
+- 📝 **Make edits** to chapter content in `books/vol1/` through `books/vol4/`
 - ✅ **Test locally** before committing
-- 🤝 **Follow best practices** with pre-commit hooks
-- 💪 **Contribute like a pro** to the open-source book
+- 🤝 **Follow best practices** with pre-commit hooks (`./binder/binder setup`)
 
 ### Next Steps
-1. Read [BINDER.md](BINDER.md) for complete CLI reference
-2. Check [DEVELOPMENT.md](DEVELOPMENT.md) for development workflow
+1. Read [BINDER.md](BINDER.md) for the complete CLI reference
+2. Read [ARCHITECTURE.md](ARCHITECTURE.md) for Binder internals, check scopes, caching, and profiling
 3. Review [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines
 4. Join discussions at [GitHub Discussions](https://github.com/harvard-edge/cs249r_book/discussions)
 
@@ -647,7 +590,8 @@ Once everything is set up, you'll be able to:
 
 ### Documentation
 - **[BINDER.md](BINDER.md)** - Complete Book Binder CLI reference
-- **[DEVELOPMENT.md](DEVELOPMENT.md)** - Development guidelines and workflow
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** - Binder module layout, check architecture, and caching
+- **[CONTAINER_BUILDS.md](CONTAINER_BUILDS.md)** - Pre-built Linux and Windows Docker containers
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** - Contribution guidelines
 - **[`book-publish-live.yml`](../../.github/workflows/book-publish-live.yml)** - Publishing workflow definition
 
@@ -657,14 +601,15 @@ Once everything is set up, you'll be able to:
 - **[MLSysBook.ai](https://mlsysbook.ai)** - Main website and learning platform
 
 ### Tools and Scripts
-The `tools/scripts/` directory contains various utilities:
-- **`content/`** - Content management tools
-- **`cross_refs/`** - Cross-reference management
-- **`glossary/`** - Glossary management
-- **`maintenance/`** - System maintenance scripts
-- **`publish/`** - Publishing and deployment tools
+The `binder/tools/scripts/` directory contains supporting automation:
+- **`audit/`** - Citation-claim audit packet workflow documentation
+- **`content/`** - Content and formatting helpers
+- **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
+- **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
+- **`structure/`** - `gen_structure.py`, which writes `books/shared/STRUCTURE.md`
 
-Run `./binder/binder help` to see all available commands and their descriptions.
+CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).
+See [binder/tools/scripts/README.md](../tools/scripts/README.md) or run `./binder/binder --help` to see all available commands.
 
 ---
 
@@ -682,6 +627,5 @@ For detailed contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
-**Last Updated**: October 2025
 **Project**: Machine Learning Systems - Principles and Practices
 **Website**: https://mlsysbook.ai

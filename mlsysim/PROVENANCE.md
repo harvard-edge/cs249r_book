@@ -43,7 +43,7 @@ Binder separately checks references in the assumption appendices. Run its
 test from the repository root with the local MLSysIM package available.
 
 ```bash
-python -m pytest binder/tests/test_appendix_lineage.py
+python -m pytest binder/tests/tools/test_appendix_lineage.py
 ```
 
 The check reads the appendix source and resolves references such as

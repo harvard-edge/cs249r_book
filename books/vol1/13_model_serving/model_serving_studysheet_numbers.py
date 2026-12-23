@@ -9,7 +9,7 @@ so a student who works from the printed values gets the printed answer.
 import math
 from pathlib import Path
 
-from mlsysim import Hardware, Models
+from mlsysim import Hardware
 from mlsysim.core.units import BYTES_FP16
 from mlsysim.engine.scenarios import Scenarios
 from mlsysim.engine.serving_profile import resnet50_h100_profile
@@ -31,11 +31,9 @@ def numbers() -> dict:
     path = Scenarios.ResNet50RequestPathH100
     st = {k: ms(v) for k, v in path.stages.items()}
     total, fast_total = ms(path.total), ms(path.accelerated_total)
-    n.update(jpeg=f"{st['JPEG decode']:.1f}", resize=f"{st['resize']:.1f}", normalize=f"{st['normalize']:.1f}",
-             copy=f"{st['copy to GPU']:.1f}", forward=f"{st['forward pass']:.1f}", topfive=f"{st['top-5']:.1f}",
-             total=f"{total:.1f}", speedup=f"{path.speedup:.0f}", forwardfast=f"{ms(path.accelerated_stage):.2f}",
-             totalfast=f"{fast_total:.1f}", amdahl=f"{path.overall_speedup:.1f}",
-             hostshare=f"{path.share('JPEG decode', 'resize', 'normalize', 'copy to GPU') * 100:.0f}")
+    n.update(jpeg=f"{st['JPEG decode']:.1f}", forward=f"{st['forward pass']:.1f}", topfive=f"{st['top-5']:.1f}",
+             total=f"{total:.1f}", speedup=f"{path.speedup:.0f}",
+             totalfast=f"{fast_total:.1f}", amdahl=f"{path.overall_speedup:.1f}")
     assert abs(round(total, 1) / round(fast_total, 1) - path.overall_speedup) < 0.05
     # strip geometry (exact values, drawn to scale)
     n.update(sjpeg=f"{st['JPEG decode']:.4f}", sresize=f"{st['resize']:.4f}", snorm=f"{st['normalize']:.4f}",
@@ -45,7 +43,7 @@ def numbers() -> dict:
     # ---- Queueing card: M/M/1 (eq-mm1-wait, eq-p99-latency) and the chapter's fleet plan
     plan = Scenarios.ResNet50FleetPlanH100
     factor = plan.tail_factor
-    n.update(tailfactor=f"{factor:.1f}", lnhundred=f"{math.log(100):.2f}")
+    n.update(tailfactor=f"{factor:.1f}")
     assert abs(round(math.log(100), 1) - factor) < 1e-9
 
     # ---- Worked example: the chapter's capacity plan (CapacityPlanningCalc), printed values reproduce
@@ -60,7 +58,7 @@ def numbers() -> dict:
     gpus = math.ceil(raw)
     final = math.ceil(round(gpus * head, 1))
     assert gpus == plan.accelerators and final == plan.accelerators_planned
-    n.update(wservice=f"{svc:.2f}", wbudget=c(budget), wpeak=c(peak), wrho=f"{rho:.3f}", wrhopct=f"{rho * 100:.1f}",
+    n.update(wservice=f"{svc:.2f}", wbudget=c(budget), wpeak=c(peak), wrho=f"{rho:.3f}",
              wneed=c(need), wpergpu=c(per_gpu), wraw=f"{raw:.1f}", wgpus=c(gpus), whead=f"{head:.1f}",
              wheadpct=f"{(head - 1) * 100:.0f}", wheadraw=f"{gpus * head:.1f}", wfinal=c(final),
              wbudgetmult=f"{budget / svc:.1f}")
@@ -89,24 +87,23 @@ def numbers() -> dict:
     # front bars, drawn to scale: cold path = object-store weights, CUDA context, engine build, warmup + runtime
     n.update(bstore=f"{ph['weights from object storage']:.4f}", bcuda=f"{ph['CUDA context']:.4f}",
              bbuild=f"{ph['TensorRT engine build']:.4f}", btail=f"{ph['warmup'] + ph['runtime']:.4f}", bwarm=f"{warm:.4f}")
-    n.update(cscold=f"{cold:.0f}", cswarm=f"{warm:.1f}", csbuild=f"{build:.0f}", csratio=f"{round(cold) / round(warm, 1):.0f}")
+    n.update(cscold=f"{cold:.0f}", cswarm=f"{warm:.1f}", csbuild=f"{build:.0f}")
     # host stages before the forward pass (Q3's idle gap)
     n.update(hostpre=f"{st['JPEG decode'] + st['resize'] + st['normalize'] + st['copy to GPU']:.1f}")
 
     # ---- Mistake: precision at batch one (RuntimeComparisonCalc)
     eager = ms(prof.eager_fp16(1))
     t32, t8 = ms(prof.tensorrt("fp32", 1)), ms(prof.tensorrt("int8", 1))
-    n.update(rteager=f"{eager:.2f}", rtfp32=f"{t32:.2f}", rtint8=f"{t8:.2f}",
+    n.update(rteager=f"{eager:.2f}", rtfp32=f"{t32:.2f}",
              fourx=f"{32 / 8:.0f}", rtcompile=f"{round(eager, 2) / round(t32, 2):.1f}", rtprecision=f"{round(t32, 2) / round(t8, 2):.1f}")
 
-    # ---- Table: ResNet-50 affine service model (ResNetH100Profile.affine_math) and GPT-2 XL decode floor
+    # ---- Table: ResNet-50 affine service model (ResNetH100Profile.affine_math) and H100 memory bandwidth
     fixed = round(ms(prof.eager_fp16(0)), 2)               # 3.50 ms
     per = round(prof.per_image_fp16.to("ms").magnitude, 3)  # 0.033 ms
     n.update(tfixed=f"{fixed:.2f}", tper=f"{per:.3f}")
     h100 = Hardware.Cloud.H100
     bw = h100.memory.bandwidth.to("TB/s").magnitude
-    gpt2 = Models.Language.GPT2.size_in_bytes(BYTES_FP16).to("GB").magnitude
-    n.update(hbw=f"{bw:.2f}", gptweights=f"{gpt2:.1f}", gptfloor=f"{gpt2 / bw:.2f}")
+    n.update(hbw=f"{bw:.2f}")
 
     # ---- Q1: ASSUMED 2,000 req/s, 8 ms window, the affine model with its rounded inputs
     lam, win = 2000, 8.0
@@ -114,8 +111,8 @@ def numbers() -> dict:
         return fixed + per * b
     cap = {b: b / tb(b) * 1000 for b in (1, 8, 16)}
     lat16 = win / 2 + tb(16)
-    n.update(qrate=c(lam), qwin=f"{win:.0f}", qhalf=f"{win / 2:.0f}", qavg=c(lam * win / 1000),
-             qtone=f"{tb(1):.2f}", qteight=f"{tb(8):.2f}", qtsixteen=f"{tb(16):.2f}",
+    n.update(qrate=c(lam), qwin=f"{win:.0f}", qhalf=f"{win / 2:.0f}",
+             qtsixteen=f"{tb(16):.2f}",
              qcapone=c(cap[1]), qcapeight=c(cap[8]), qcapsixteen=c(cap[16]),
              qrhoeight=f"{lam / round(cap[8]):.2f}", qrhosixteen=f"{lam / round(cap[16]):.2f}",
              qlat=f"{lat16:.2f}", qinflight=f"{lam * round(lat16, 2) / 1000:.0f}")
@@ -132,14 +129,12 @@ def numbers() -> dict:
     ctx = 4096
     conv_gb = per_tok * ctx / 1e9
     cap_gb = kv.hbm_per_accelerator.to("GB").magnitude
-    cap_gib = kv.hbm_per_accelerator.to("GiB").magnitude
     weights = kv.result.weights.to("GB").magnitude
     free = cap_gb - weights
-    n.update(llayers=c(w.layers), lkvheads=c(w.kv_heads), lheaddim=c(hd), lpertok=c(per_tok),
-             lctx=c(ctx), lconv=f"{conv_gb:.3f}", lcapgib=f"{cap_gib:.0f}", lcapgb=f"{cap_gb:.1f}", gibgb=f"{2**30 / 1e9:.3f}", restprep=f"{(st['resize'] + st['normalize'] + st['copy to GPU']):.1f}",
+    n.update(kvpair="2", kvbytes=c(BYTES_FP16.to("byte").magnitude), llayers=c(w.layers), lkvheads=c(w.kv_heads), lheaddim=c(hd), lpertok=c(per_tok),
+             lctx=c(ctx), lconv=f"{conv_gb:.3f}", lcapgb=f"{cap_gb:.1f}", restprep=f"{(st['resize'] + st['normalize'] + st['copy to GPU']):.1f}",
              lweights=f"{weights:.1f}", lfree=f"{round(cap_gb, 1) - round(weights, 1):.1f}",
-             lconvs=c(round(round(free, 1) / round(conv_gb, 3))), lfloor=f"{round(weights, 1) / bw:.1f}",
-             ltokrate=c(1000 / round(round(weights, 1) / bw, 1)))
+             lconvs=c(round(round(free, 1) / round(conv_gb, 3))), lfloor=f"{round(weights, 1) / bw:.1f}")
     assert int(free / conv_gb) in (129, 130)
 
     # ---- Q4: cost per million images (CostAnalysisCalc), ASSUMED 1,000 img/s and a 70 % utilization cap
@@ -151,11 +146,10 @@ def numbers() -> dict:
     t4_use = r_t4 * cap_util
     t4_n = math.ceil(load / t4_use)
     t4_hour = t4_n * p_t4
-    n.update(ct4price=f"{p_t4:.2f}", chprice=f"{p_h:.2f}", ct4rate=c(r_t4), chrate=c(r_h), cload=c(load),
+    n.update(ct4price=f"{p_t4:.2f}", chprice=f"{p_h:.2f}", ct4rate=c(r_t4), chrate=c(r_h), cload=c(load), cmillions=f"{load * 3600 / 1e6:.1f}",
              cutil=f"{cap_util * 100:.0f}", ct4use=c(t4_use), ct4n=c(t4_n), ct4ratio=f"{load / t4_use:.2f}",
-             ct4hour=f"{t4_hour:.2f}", ct4million=f"{t4_hour / (load * 3600) * 1e6:.2f}",
-             chmillion=f"{p_h / (load * 3600) * 1e6:.2f}", chbusy=f"{load / r_h * 100:.0f}",
-             chsat=f"{p_h / (r_h * 3600) * 1e6:.2f}", cbreak=c(round(cost.breakeven_rate.to('1/s').magnitude, -2)))
+             ct4million=f"{t4_hour / (load * 3600) * 1e6:.2f}",
+             chmillion=f"{p_h / (load * 3600) * 1e6:.2f}", chbusy=f"{load / r_h * 100:.0f}")
     return n
 
 

@@ -3011,7 +3011,7 @@ Tensor detachment, the second control, sets a gradient boundary: calling `.detac
 
 Preventing the saving in the first place takes a third control. Inside a `torch.no_grad()` region, autograd records no operations and saves no activations. In transfer learning, where a pretrained feature extractor stays frozen while a new head trains, running the extractor inside `torch.no_grad()` means only the head pays the activation-storage cost, and the extractor's output enters the head as a constant. The last two controls divide the work: `.detach()` cuts the gradient path at one tensor, `torch.no_grad()` stops recording for a whole region, and neither releases state that something still references.
 
-The recorded graph fixes which backward kernels the device must execute (the $\Operations$ term), and the saved-tensor policy fixes how many bytes stay resident and move through the memory hierarchy (the $\DataVolume$ term). Mixed precision, a lever that changes the number format rather than the graph, acts on the second directly, because it shrinks every saved value and every operand a kernel reads.
+The recorded graph fixes which backward kernels the device must execute (the $\Operations$ term), and the saved-tensor policy fixes how many bytes stay resident and move through the memory hierarchy (the $\DataVolume$ term). Mixed precision, a lever that changes the number format rather than the graph, acts on the second directly, because it shrinks most saved values and most operands a kernel reads.
 
 ::: {.column-margin .margin-pointer}
 ↪ The decision of when these single-machine levers stop being enough and training must scale beyond one machine is developed in @sec-model-training-scale-physical-ceiling-e06c.
@@ -3752,7 +3752,7 @@ Streams and events hide transfers behind computation, but scheduling cannot help
 ↩ The feeding problem, in which data delivery must keep pace with accelerator consumption, is established in @sec-data-engineering-feeding-problem.
 :::
 
-Worker processes come first. With `num_workers > 0`, the DataLoader spawns CPU processes that load and preprocess samples independently, distributes sample indices to them through a shared queue, and assembles their completed samples into batches in the main process. Each worker runs in its own process with its own view of the Dataset, so more workers raise host memory use and in-memory changes one worker makes do not reach the others.
+Worker processes come first. With `num_workers > 0`, the DataLoader spawns CPU processes that load and preprocess samples independently, distributes batches of sample indices to them through queues, and collects the batches they assemble in the main process. Each worker runs in its own process with its own view of the Dataset, so more workers raise host memory use and in-memory changes one worker makes do not reach the others.
 
 ::: {.column-margin}
 ![](images/svg/vol1_frameworks_margin_003.svg){width="100%" fig-alt="Vertical pipeline: worker boxes feed a host-memory prefetch queue of batch slots, which drains into a solid pinned host buffer and then crosses to the GPU."}
@@ -4175,7 +4175,7 @@ Frameworks solve this with a *state flag* that propagates through the module hie
 
 Evaluation mode and gradient recording are separate controls. Calling `.eval()` changes mode-dependent layer behavior but leaves autograd recording enabled. Inference that needs no gradients therefore also runs inside the `torch.no_grad()` region of @sec-ml-frameworks-principle-2-memorycompute-tradeoff-19f2.
 
-Parameter freezing\index{Parameter freezing!transfer learning} is the per-parameter counterpart of that region. Setting `requires_grad=False` on a submodule's parameters prevents autograd from accumulating gradients in those parameters and removes their gradient storage, although gradients may still need to pass through the layer's operations to reach trainable inputs or earlier parameters. Because both mode propagation and subtree freezing operate on nested modules, they rely on how the framework composes layers into a hierarchy and serializes that hierarchy's state.
+Parameter freezing\index{Parameter freezing!transfer learning} is the per-parameter counterpart of that region. Setting `requires_grad=False` on a submodule's parameters prevents autograd from accumulating gradients in those parameters and avoids allocating new gradient storage for them, although gradients may still need to pass through the layer's operations to reach trainable inputs or earlier parameters. Because both mode propagation and subtree freezing operate on nested modules, they rely on how the framework composes layers into a hierarchy and serializes that hierarchy's state.
 
 ### Hierarchical composition and serialization {#sec-ml-frameworks-nn-module-hierarchical-composition-6c13}
 

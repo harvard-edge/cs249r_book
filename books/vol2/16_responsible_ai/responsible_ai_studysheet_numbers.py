@@ -100,7 +100,7 @@ def numbers() -> dict:
     near(f.metrics * f.false_alarm_rate, f.false_alerts_per_interval, 1e-12)
     n.update(monrate=f"{f.request_rate.to('1/s').magnitude:,.0f}", mondaym=f"{f.decisions_per_day / 1e6:.0f}",
              monshare=f"{100 * f.sample_share:.0f}", monrec=f"{rec:.0f}", monlog=fx(log_gb, 1),
-             mongroups=f"{f.groups}", monper=f"{f.metrics_per_group}", monmetrics=f"{f.metrics}",
+             mongroups=f"{f.groups}", monper=f"{f.metrics_per_group}",
              monfa=f"{100 * f.false_alarm_rate:.0f}", monalerts=fx(f.false_alerts_per_interval, 1))
 
     # Check yourself Q1, ASSUMED: twice the request rate, 2 percent logged, 80 groups
@@ -123,8 +123,7 @@ def numbers() -> dict:
     near(u.planning_days * 24 / u.shards, u.shard_time.to("hour").magnitude, 1e-9)
     n.update(fullm=fx(full / 1e6, 1), fulldays=f"{u.planning_days}", shards=f"{u.shards}",
              shardk=f"{u.shard_cost.to('USD').magnitude / 1e3:.0f}", shardh=fx(u.shard_time.to('hour').magnitude, 1),
-             ugpus=f"{u.n_accelerators:,}", ureq=f"{u.requests_per_day:,}",
-             utouched=f"{u.shards_touched_per_day:.0f}")
+             ureq=f"{u.requests_per_day:,}")
 
     # Check yourself Q2, ASSUMED: the same run split into 50 shards
     q2 = u.variant(name="ASSUMED: 50 shards", description="study sheet question", shards=50)
@@ -143,7 +142,6 @@ def numbers() -> dict:
     near((base + lo) / base, x.capacity_low, 1e-9)       # capacity grows with latency at fixed utilization
     near((base + hi) / base, x.capacity_high, 1e-9)
     n.update(shapbase=f"{base:.0f}", shaplo=f"{lo:.0f}", shaphi=f"{hi:.0f}",
-             shaprate=f"{x.request_rate.to('1/s').magnitude:,.0f}",
              shaptotlo=f"{base + lo:.0f}", shaptothi=f"{base + hi:.0f}",
              capplo=fx(x.capacity_low, 1), capphi=f"{x.capacity_high:.0f}")
 

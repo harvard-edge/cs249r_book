@@ -55,9 +55,7 @@ def numbers() -> dict:
         refgpus=f"{ex.n_devices:,}", expgpus=f"{ex.expanded_devices:,.0f}", factor=f"{ex.factor:.0f}",
         refgpusraw=f"{ex.n_devices:.0f}", expgpusraw=f"{ex.expanded_devices:.0f}",
         mttf=f"{mttf:,.0f}", writes=fx(t_write, 1), ckpttb=fx(ckpt_tb, 2),
-        bytesperparam=f"{ex.checkpoint.bytes_per_param.magnitude:.0f}",
         params=f"{ex.checkpoint.workload.parameters.to('param').magnitude / 1e9:.0f}",
-        writebw=f"{ex.checkpoint.write_bandwidth.to('GB/s').magnitude:.0f}",
         refmtbf=fx(ref_mtbf_, 1), expmtbf=fx(exp_mtbf_, 1), refmtbfsec=f"{ref_mtbf_s:,.0f}",
         refover=pct(o_ref_), expover=pct(o_exp_), overgrowth=fx(ex.overhead_growth, 2),
         refkeep=fx(1 - o_ref_, 3), expkeep=fx(1 - o_exp_, 3),
@@ -88,8 +86,7 @@ def numbers() -> dict:
              fourdoublings=f"{math.log2(k4.resource_multiple):.0f}", fourlossfactor=fx(four_factor, 3), fourlosscut=pct(1 - four_factor))
 
     # ---- Scaling card: Kaplan compute exponent, loss factor per doubling (conclusion-expansion-scaling-gain)
-    n.update(kaplanalpha=fx(k.exponent, 3), lossfactor=fx(k_factor_, 3), losscut=pct(1 - k_factor_),
-             doubling=f"{k.resource_multiple:.0f}")
+    n.update(kaplanalpha=fx(k.exponent, 3), lossfactor=fx(k_factor_, 3), losscut=pct(1 - k_factor_))
 
     # ---- Mistakes (conclusion-scale-facts): fan-out tail and the straggler
     fan = SC.ServingFanout100Leaves
@@ -97,8 +94,8 @@ def numbers() -> dict:
     near(hit, 1 - fan.all_up, 1e-12)
     slow = SC.SlowWorker8K
     n.update(fanservers=f"{fan.n_components}", fanpct=f"{fan.availability * 100:.0f}",
-             fanprob=fx(fan.availability, 2), fanhit=pct(hit), slowspeed=f"{slow.slow_speed * 100:.0f}",
-             slowdrop=f"{(1 - slow.throughput) * 100:.0f}", slowworkers=f"{slow.n_devices:,}")
+             fanhit=pct(hit), slowspeed=f"{slow.slow_speed * 100:.0f}",
+             slowdrop=f"{(1 - slow.throughput) * 100:.0f}")
 
     # ---- Front anchor: Llama 3 interruptions (conclusion-scale-facts)
     tr = Literature.TrainingRuns
@@ -106,17 +103,10 @@ def numbers() -> dict:
     per = tr.Llama3_405B_SnapshotDays * float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)) / tr.Llama3_405B_UnexpectedInterruptions
     n.update(llamagpus=f"{llama_gpus:,.0f}", llamastops=f"{tr.Llama3_405B_UnexpectedInterruptions:.0f}",
              llamadays=f"{tr.Llama3_405B_SnapshotDays:.0f}", llamahours=fx(per, 1),
-             llamakept=f"{tr.Llama3_405B_EffectiveTrainingTimeFraction * 100:.0f}", hoursperday=f"{float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)):.0f}")
+             hoursperday=f"{float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)):.0f}")
     assert Systems.Clusters.Training_1K.total_accelerators == ex.n_devices
 
     # ---- Check yourself
-    # Q2 ASSUMED: fan-out to 50 servers at their p99, and to 100 servers at their p99.9
-    f50 = fan.variant(n_components=50)
-    f100 = fan.variant(availability=0.999)
-    n.update(qfanfew=f"{f50.n_components}", qfanfewhit=pct(1 - f50.all_up), qfanmany=f"{f100.n_components}",
-             qfantight=fx(f100.availability * 100, 1), qfantightprob=fx(f100.availability, 3),
-             qfantighthit=pct(1 - f100.all_up), qfanfewall=fx(f50.all_up, 3), qfantightall=fx(f100.all_up, 3), qfanfewprob=fx(f50.availability, 2))
-
     # Q2 ASSUMED: the doubled cluster's measured uninterrupted step speedup is 1.6x (above break-even)
     measured = 1.6
     assert measured > breakeven

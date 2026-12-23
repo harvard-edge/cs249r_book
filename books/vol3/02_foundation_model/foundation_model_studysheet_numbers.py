@@ -127,7 +127,7 @@ def numbers() -> dict:
     n["qgain"] = fmt_word(last_half - last)
     n.update(qwin=c(win), qres=c(res), qceil=c(ceil), qlast=f"{last}", qlastprompt=c(s0 + (last - 1) * delta),
              qnext=f"{last + 1}", qnextprompt=c(s0 + last * delta), qhalf=c(half), qceilhalf=c(ceil_half),
-             qlasthalf=f"{last_half}", qnexthalf=f"{last_half + 1}", qturns=f"{hq}", qsent=c(sent(hq)), qfresh=c(fresh(hq)),
+             qlasthalf=f"{last_half}", qturns=f"{hq}", qsent=c(sent(hq)), qfresh=c(fresh(hq)),
              qreuse=f"{sent(hq) / fresh(hq):.1f}")
 
     # Q2 ASSUMED: next-token probabilities at unit temperature; top-p 0.90
@@ -158,7 +158,7 @@ def numbers() -> dict:
     # Q4 ASSUMED: 20 percent of patches defective; the check passes defective patches with 0.5, valid with 0.9.
     eps, fa, va = 0.20, 0.50, 0.90
     post = fa * eps / (fa * eps + va * (1 - eps))
-    n.update(qdef=f"{eps * 100:.0f}", qfa=f"{fa:.1f}", qva=f"{va:.1f}",
+    n.update(qdef=f"{eps * 100:.0f}", qdefp=f"{eps:.1f}", qfa=f"{fa:.1f}", qva=f"{va:.1f}",
              qnum=f"{fa * eps:.2f}", qvalid=f"{va * (1 - eps):.2f}", qpost=f"{post * 100:.1f}",
              qkeep=f"{1 - eps:.1f}")
     return n

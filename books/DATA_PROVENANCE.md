@@ -79,13 +79,13 @@ To prevent automated edits from rubber-stamping fabricated or unverified data:
 After editing `#` metadata comments on an already-sealed CSV (with zero data-row changes):
 
 ```bash
-python3 binder/cli/checks/figure_data_provenance.py --seal
+python3 binder/tools/scripts/seal_datasets.py --seal
 ```
 
 When adding a new CSV (after authenticating its `@bibkey` via `./binder/binder bib add ...`) or updating data rows from an upstream source:
 
 ```bash
-python3 binder/cli/checks/figure_data_provenance.py --seal-data \
+python3 binder/tools/scripts/seal_datasets.py --seal-data \
   --reason "Added Table 3 latency measurements from authenticated primary paper"
 ```
 

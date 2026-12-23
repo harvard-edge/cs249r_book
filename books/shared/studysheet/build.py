@@ -38,11 +38,12 @@ BOOKS = ROOT / "books"
 INCLUDES = BOOKS / "shared" / "_includes"
 OUT = BOOKS / "_build" / "studysheets"
 MIN_FREE_PT = 24.0            # every column ends with at least this much free space (studysheet.md)
-MAX_IDEA_LINES = 3           # each key idea at most 3 printed lines (studysheet.md)
+MAX_IDEA_LINES = 4           # each key idea at most 4 printed lines (studysheet.md)
 
 # Volumes whose sheets are published live. Matches LIVE_VOLUMES in slides-publish-live.yml and the
 # release gate in shared/config/site-head.html (Volumes III and IV staging-only, 2026-10-23).
 # To release a volume, add it here; the workflows read this list through --live-volumes.
+# A volume not listed is a draft: its sheets and their links are marked DRAFT.
 LIVE_VOLUMES = ("vol1", "vol2")
 VOLUMES = ("vol1", "vol2", "vol3", "vol4")
 RELEASES = "https://github.com/harvard-edge/cs249r_book/releases/download"
@@ -101,10 +102,17 @@ def chapter_url(tex: Path) -> str:
     return f"{base.rstrip('/')}/{chapter}/{chapter}.html"
 
 
+def is_draft(volume: int) -> bool:
+    """A sheet of an unreleased volume is a draft; studysheet.cls marks both of its pages."""
+    return f"vol{volume}" not in LIVE_VOLUMES
+
+
 def compile_tex(tex: Path, out: Path, volume: int) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "TEXINPUTS": f"{tex.parent}//:{HERE}//:{INCLUDES}//:"}
-    first_line = rf"\def\SheetAccent{{{accent(volume)}}}\def\SheetURL{{{chapter_url(tex)}}}\input{{{tex.name}}}"
+    draft = r"\def\SheetDraft{}" if is_draft(volume) else ""
+    first_line = (rf"\def\SheetAccent{{{accent(volume)}}}\def\SheetURL{{{chapter_url(tex)}}}"
+                  rf"{draft}\input{{{tex.name}}}")
     subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", f"-jobname={tex.stem}",
                     f"-output-directory={out}", first_line], cwd=tex.parent, capture_output=True, text=True, env=env)
     logf = out / f"{tex.stem}.log"
@@ -199,14 +207,15 @@ def volume_url(vol: str) -> str:
 
 
 def write_manifest(path: Path) -> None:
-    """Per volume: chapter folder -> {"url"} (the line under each chapter title), and "_volume": the
+    """Per volume: chapter folder -> {"url", "draft"} (the line under each chapter title), and "_volume": the
     combined PDF plus every sheet in book order with its title and part (the Study Sheets page)."""
     import json
     manifest = {}
     for vol in VOLUMES:
         order, parts = book_order(vol), book_parts(vol)
-        entry = {t.parent.name: {"url": sheet_url(t)} for t in order}
-        entry["_volume"] = {"url": volume_url(vol), "count": len(order), "pages": 2 * len(order),
+        draft = is_draft(int(vol[3:]))
+        entry = {t.parent.name: {"url": sheet_url(t), "draft": draft} for t in order}
+        entry["_volume"] = {"url": volume_url(vol), "draft": draft, "count": len(order), "pages": 2 * len(order),
                             "sheets": [{"chapter": t.parent.name, "title": chapter_title(t),
                                         "part": parts.get(t.parent.name, ""), "url": sheet_url(t)}
                                        for t in order]}

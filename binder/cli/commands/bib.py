@@ -3,11 +3,11 @@
 
 Subcommands:
     list     — Show all .bib files with entry counts
-    mechanical — Apply safe §5 field-level fixes (pre-commit first step)
+    mechanical — Apply safe §5 field-level fixes
     clean    — Remove unused entries from .bib files
     update   — Run betterbib sync-preserve on .bib files (fetch metadata, keep citekeys stable)
     sync     — Clean then update (full pipeline)
-    normalize — Full-tree: same 3 steps as pre-commit (mechanical → tidy → binder bib check)
+    normalize — Full-tree: mechanical → tidy → binder check bib
     add      — Authenticate, format, and seal a new entry (the reference gateway)
     ingest   — Verify and promote candidate entries from bibs/inbox.bib
     reseal   — Re-verify a house-style-edited entry against its source and re-record it
@@ -25,8 +25,21 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from cli.core.bib_mechanical import run_mechanical_fixes
-from cli.core.discovery import display_path, qmd_files_under
+from binder.cli.core.bib_mechanical import run_mechanical_fixes
+from binder.cli.core.cli_args import (
+    add_volume_flags,
+    canonical_volumes,
+    parse_exit_ok,
+    selected_volumes,
+)
+from binder.cli.core.discovery import display_path, qmd_files_under
+from binder.cli.core.project_config import resolve_bib_path
+from binder.cli.core.citations import NON_CITATION_PREFIXES
+
+
+def _import_bib_gateway():
+    from binder.cli.core import bib_gateway
+    return bib_gateway
 
 console = Console()
 
@@ -68,17 +81,17 @@ class BibCommand:
         )
         parser.add_argument("files", nargs="*", help=".bib file(s) for mechanical fixes")
         parser.add_argument("--path", default=None, help="File or directory")
-        parser.add_argument("--vol1", action="store_true", help="Legacy alias for the shared book bibliography")
-        parser.add_argument("--vol2", action="store_true", help="Legacy alias for the shared book bibliography")
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(
+            parser,
+            book_dir=book_dir,
+            include_all=True,
+            help_template="Legacy alias for shared book bibliography ({label})",
+        )
         parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Show what would change without modifying files",
-        )
-        parser.add_argument(
-            "--pre-commit",
-            action="store_true",
-            help="Mechanical fixes: exit 1 if a file was modified",
         )
         parser.add_argument("--doi", default=None, help="Add reference by DOI (Crossref/DataCite)")
         parser.add_argument("--arxiv", default=None, help="Add reference by arXiv ID")
@@ -90,17 +103,19 @@ class BibCommand:
         parser.add_argument("--author", default=None, help="Custom author override for --url")
         parser.add_argument("--year", default=None, help="Custom year override for --url")
         parser.add_argument("--venue", default=None, help="Custom venue override for --url")
-        parser.add_argument("--inbox", default="bibs/inbox.bib", help="Inbox path for 'ingest' subcommand")
+        parser.add_argument(
+            "--inbox",
+            default=None,
+            help="Inbox path for 'ingest' subcommand (defaults to project.bibliography.inbox in binder.yaml)",
+        )
 
         try:
-            # Pre-commit appends filenames after the hook entry, so the public
-            # shape is `bib mechanical --pre-commit refs.bib`. Python 3.11's
-            # regular argparse parser rejects that optional-between-positionals
-            # form when a `nargs="*"` positional follows the subcommand.
+            # So that `bib mechanical --dry-run refs.bib` works: Python 3.11's
+            # parse_args rejects an option between the subcommand and the files.
             parse = getattr(parser, "parse_intermixed_args", parser.parse_args)
             ns = parse(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         if not ns.subcommand:
             self._print_help()
@@ -110,7 +125,6 @@ class BibCommand:
             return self._run_mechanical(
                 ns.files,
                 dry_run=ns.dry_run,
-                pre_commit=ns.pre_commit,
             )
 
         if ns.subcommand == "add":
@@ -143,10 +157,12 @@ class BibCommand:
                 dry_run=ns.dry_run,
             )
 
-        root = self._resolve_path(ns.path, ns.vol1, ns.vol2)
+        vols = selected_volumes(ns, book_dir=book_dir)
+        root = self._resolve_path(ns.path, ns.vol1, ns.vol2, volumes=vols)
         if ns.subcommand == "normalize":
             # Full-repo normalize uses git ls-files inside the script; no path needed.
-            if not ns.path and not ns.vol1 and not ns.vol2:
+            scoped = bool(ns.path or vols)
+            if not scoped:
                 return self._run_normalize(scoped=False, root=root)
             if not root.exists():
                 console.print(f"[red]Path not found: {root}[/red]")
@@ -215,12 +231,21 @@ class BibCommand:
     # Path resolution
     # ------------------------------------------------------------------
 
-    def _resolve_path(self, path_arg: Optional[str], vol1: bool, vol2: bool) -> Path:
+    def _resolve_path(
+        self,
+        path_arg: Optional[str],
+        vol1: bool = False,
+        vol2: bool = False,
+        *,
+        volumes: Optional[List[str]] = None,
+    ) -> Path:
         """Return ``--path`` (relative paths resolve against the cwd) or the book directory.
 
-        ``--vol1``/``--vol2`` are legacy aliases that also resolve to the book
-        directory, which holds the shared bibliography.
+        Volume flags (``--vol1``..``--vol4``, ``--volume``, ``--all``) are
+        legacy aliases that resolve to the book directory holding the shared
+        bibliography.
         """
+        del vol1, vol2, volumes
         if path_arg:
             p = Path(path_arg)
             return p if p.is_absolute() else Path.cwd() / p
@@ -254,7 +279,7 @@ class BibCommand:
         keys = {
             k.rstrip(".,;:")
             for k in keys
-            if not k.startswith(("fig-", "tbl-", "sec-", "eq-", "lst-", "alg-", "algo-", "Algo-"))
+            if not k.lower().startswith(NON_CITATION_PREFIXES)
         }
         return keys
 
@@ -281,7 +306,6 @@ class BibCommand:
         files: List[str],
         *,
         dry_run: bool = False,
-        pre_commit: bool = False,
     ) -> bool:
         """Apply safe section 5 mechanical fixes through Binder-native code."""
         repo = self.config_manager.root_dir
@@ -290,7 +314,6 @@ class BibCommand:
                 repo,
                 files,
                 dry_run=dry_run,
-                pre_commit=pre_commit,
             )
             == 0
         )
@@ -360,7 +383,7 @@ class BibCommand:
         # won't be visible, which could cause false positives.
         contents_dir = self.config_manager.book_dir
         is_narrow = root != contents_dir and not any(
-            root == contents_dir / v for v in ("vol1", "vol2")
+            root == contents_dir / v for v in canonical_volumes(contents_dir)
         )
         if is_narrow:
             console.print(
@@ -523,11 +546,8 @@ class BibCommand:
 
     def _run_update(self, root: Path, dry_run: bool = False) -> bool:
         """Run betterbib sync-preserve on .bib files."""
-        repo = self.config_manager.root_dir
-        script = repo / "binder" / "tools" / "bib_sync_preserve.py"
-        if not script.is_file():
-            console.print(f"[red]Missing {script}[/red]")
-            return False
+        from binder.cli.core import bib_sync_preserve
+        from binder.topics.bib.schema import validate_entry
 
         # Check if betterbib is available
         try:
@@ -552,24 +572,22 @@ class BibCommand:
             f"[bold]Updating {len(bib_files)} .bib file(s) with betterbib sync-preserve...[/bold]\n"
         )
 
-        cmd = [sys.executable, str(script)]
+        argv: List[str] = []
         if dry_run:
-            cmd.append("--dry-run")
+            argv.append("--dry-run")
         if root.is_file() and root.suffix == ".bib":
-            cmd.append(str(root))
+            argv.append(str(root))
         else:
-            cmd.extend(str(b) for b in bib_files)
+            argv.extend(str(b) for b in bib_files)
 
-        result = subprocess.run(
-            cmd,
-            cwd=str(repo),
-            text=True,
-        )
-        if result.returncode == 0:
+        returncode = bib_sync_preserve.main(argv, entry_validator=validate_entry)
+        if returncode == 0:
             console.print("\n[green]Done.[/green]")
             return True
-        console.print(f"\n[red]{script.name} exited with code {result.returncode}; "
-                      "see the failures it printed above.[/red]")
+        console.print(
+            f"\n[red]bib_sync_preserve.py exited with code {returncode}; "
+            "see the failures it printed above.[/red]"
+        )
         return False
 
     # ------------------------------------------------------------------
@@ -611,7 +629,7 @@ class BibCommand:
         dry_run: bool = False,
     ) -> bool:
         """Authenticate, format, and seal a new reference into the master bibliography."""
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         repo = self.config_manager.root_dir
         console.print("[bold cyan]Resolving reference via authoritative gateway...[/bold cyan]")
@@ -691,7 +709,7 @@ class BibCommand:
         """
         import json as _json
 
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         if not key or not note:
             console.print("[red]Error:[/red] reseal needs --key and --note (what was edited after the seal).")
@@ -699,19 +717,23 @@ class BibCommand:
 
         repo = self.config_manager.root_dir
         record = {}
-        manifest_path = repo / "bibs" / "manifest.json"
+        manifest_path = resolve_bib_path("manifest", repo)
         if manifest_path.is_file():
             record = _json.loads(manifest_path.read_text(encoding="utf-8")).get(key) or {}
         details = record.get("details") or {}
 
+        bib_path = resolve_bib_path("master", repo)
+        if not bib_path.is_file():
+            console.print(f"[red]Error:[/red] master bibliography not found at {bib_path}.")
+            return False
         entry_fields: Dict[str, str] = {}
-        bib_text = (repo / "bibs" / "references.bib").read_text(encoding="utf-8")
-        for entry in bib_gateway.bib_lint.parse_bib(bib_text)[0]:
+        bib_text = bib_path.read_text(encoding="utf-8")
+        for entry in bib_gateway.bib_parser.parse_bib(bib_text)[0]:
             if entry.key == key:
                 entry_fields = {n: (entry.get(n).value if entry.get(n) else "") for n in ("doi", "url")}
                 break
         if not entry_fields:
-            console.print(f"[red]Error:[/red] @{{{key}}} not found in bibs/references.bib.")
+            console.print(f"[red]Error:[/red] @{{{key}}} not found in {bib_path.name}.")
             return False
 
         if not (doi or arxiv or url):
@@ -750,12 +772,16 @@ class BibCommand:
     # Ingest (staging inbox)
     # ------------------------------------------------------------------
 
-    def _run_ingest(self, inbox: str = "bibs/inbox.bib", dry_run: bool = False) -> bool:
+    def _run_ingest(self, inbox: Optional[str] = None, dry_run: bool = False) -> bool:
         """Scan staging inbox file, authenticate each entry online, promote verified entries."""
-        from cli.core import bib_gateway
+        bib_gateway = _import_bib_gateway()
 
         repo = self.config_manager.root_dir
-        inbox_path = repo / inbox
+        if inbox:
+            p = Path(inbox)
+            inbox_path = p if p.is_absolute() else repo / p
+        else:
+            inbox_path = resolve_bib_path("inbox", repo)
         if not inbox_path.is_file():
             console.print(f"[yellow]Inbox file not found: {inbox_path}[/yellow]")
             return True

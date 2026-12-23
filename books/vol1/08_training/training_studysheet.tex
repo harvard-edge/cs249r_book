@@ -4,46 +4,51 @@
 \input{training_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{8}{Model Training}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; memory totals exclude workspace; assumed inputs are marked.}
+\sheetsources{Numbers from the book's simulator (mlsysim) and scenarios; memory totals exclude scratch space; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A training run is \hl{one step repeated millions of times}, so every FLOP and byte a step spends is
-multiplied by the length of the run. Three questions decide it: how long it takes, whether the step
-\hl{fits in memory}, and whether the accelerator is \hl{kept fed}. Make it fit first, then profile and fix the slowest part.
+A training run \hl{repeats one step millions of times}, so a step's arithmetic and memory traffic are multiplied by the
+length of the run. First make sure the step \hl{fits in memory}. Then measure where the time goes, check that the
+accelerator is \hl{kept supplied with data}, and fix what limits the speed.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Backward costs twice forward.}{Each parameter costs \val{ffwd} FLOPs per token forward and
-  \val{fbwd} backward, so a run needs about \val{fpp} FLOPs per parameter per token.}
-\idea{Memory decides if it runs.}{Weights, gradients, optimizer state and activations must all fit;
-  a training checkpoint saves weights and optimizer state.}
-\idea{Utilization is a pipeline property.}{Input stalls, memory-bound kernels and synchronization lower
-  $\EfficiencyHw$. ``Busy'' time counts stalls too, so it bounds MFU from above.}
-\idea{The slowest stage sets the pace.}{In series, busy $=$ compute $\div$ sum of stages; overlapped,
-  compute $\div$ longest stage. Workers divide preparation time by their count.}
-\idea{Add accelerators last.}{Each data-parallel replica sends $2(\AcceleratorCount{-}1)/\AcceleratorCount$ of the gradient bytes
-  per step at link bandwidth; those bytes stay fixed as its work shrinks.}
+\idea{The backward pass costs twice the forward pass.}{In a dense model, every token uses every parameter. Each use costs about \val{ffwd} FLOPs
+  (floating-point operations) forward and \val{fbwd} backward, \val{fpp} in all.}
+\idea{Memory decides if it runs.}{Weights, gradients, optimizer state and activations (layer outputs saved for the
+  backward pass) must fit together.}
+\idea{Utilization depends on the whole pipeline.}{Input waits, memory stalls and synchronization lower
+  $\EfficiencyHw$, the share of peak speed that does useful model math.}
+\idea{The slowest stage sets the pace.}{Preparation and compute times add when run in series. When they overlap fully, the longer
+  one sets the step time. Ideally, twice the workers prepare batches twice as often.}
+\idea{Tune one accelerator before adding more.}{Plain data parallelism splits the batch, but the full training
+  state must still fit on each one.}
+\idea{Synchronizing gradients takes time.}{Each step, $\AcceleratorCount$ accelerators sum their gradients (ring AllReduce). Each
+  sends $2(\AcceleratorCount{-}1)/\AcceleratorCount$ times its gradient bytes over its link, however small its share of the batch.}
 \end{ideas}
 
-\vspace{12pt}
+\vspace{10pt}
 \fcard{Training-time law}%
   {\TrainingTime = \frac{\Operations}{\PeakRate\,\EfficiencyHw}, \quad \Operations \approx \val{trainfactor}\Parameters\DatasetSize, \quad \TotalEnergy = \DevicePower\,\TrainingTime}%
-  {$\Parameters$ parameters, $\DatasetSize$ tokens, device power $\DevicePower$; rented hours scale with time.}%
-  {Model FLOPs utilization $\ModelFlopsUtilization = \ModelStepOperations/(\PeakRate\,\TrainingStepTime)$: useful FLOPs per step over peak times
-   step time. Reference machine: \val{hpeak} TFLOP/s at 16-bit (\val{hfp32} at 32-bit), \val{hcapgib} GiB
-   $=$ \val{hcapgb} GB, \val{htdp} W.}{}
+  {A run on $\DatasetSize$ tokens with $\Parameters$ parameters needs $\Operations$ FLOPs. Divide by the peak speed $\PeakRate$
+   times the utilization $\EfficiencyHw$ to get the time. Energy is power times time, at constant power.}%
+  {Reference machine: one NVIDIA H100, \val{hpeak} TFLOP/s (trillion FLOPs per second) in 16-bit, \val{hfp32} in plain 32-bit, \val{hcapgib} GiB $=$ \val{hcapgb} GB of memory, \val{htdp} W.}{}
+\fcard{Model FLOPs utilization (MFU)}%
+  {\ModelFlopsUtilization = \ModelStepOperations\,/\,(\PeakRate\,\TrainingStepTime)}%
+  {MFU is $\EfficiencyHw$ for one step: its useful FLOPs $\ModelStepOperations$, divided by peak speed times the step time $\TrainingStepTime$.}%
+  {Monitoring tools report the share of time the accelerator is busy. This includes memory stalls, so it is an upper bound on MFU.}{}
 
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Training memory}%
   {\TotalMemoryFootprint = \WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory}%
-  {Activations grow with the batch $\BatchSize$. Mixed-precision Adam holds \val{bstate} bytes per parameter before any activation, \val{xinfer}$\times$ the
-   16-bit weights a server keeps.}%
+  {Only the activations grow with the batch size. With the Adam optimizer in mixed precision (mostly 16-bit math), the rest takes
+   \val{bstate} bytes per parameter, \val{xinfer}$\times$ the 16-bit weights needed to run the trained model (inference).}%
   {}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\u{13}
@@ -66,45 +71,53 @@ multiplied by the length of the run. Three questions decide it: how long it take
      \node[lab, anchor=west] at (\xd+4,8) {$=$ \val{bstate} bytes};
    \end{tikzpicture}}
 \vspace{4pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Optimizer state per parameter: SGD none, momentum or RMSprop one value,
-Adam and AdamW two, often for fewer steps. Plain 32-bit Adam also totals \val{b32state}: mixed precision keeps that state and shrinks the activations.
-Training scope decides which terms exist: frozen weights stay resident; only trained parameters
-(adapters, say) carry gradients and optimizer state.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}Plain 32-bit Adam also takes \val{b32state} bytes per parameter. Mixed precision keeps a 32-bit
+master copy of the weights, so only the activations shrink. Adam keeps two running averages
+per parameter (the moments).\par\vspace{3pt}
+In fine-tuning, frozen weights still take memory, but only trained parameters need gradients and optimizer state. Adapters
+are small trained modules added to a frozen model.\par}
 
-\vspace{12pt}
+\vspace{10pt}
 \sheetsec{Match the fix to the profile}
 \begin{sheettable}{@{}L L L@{}}
-\thead{Profile shows} & \thead{Fix} & \thead{What it changes}\\ \midrule
-Data bound: idle gaps, host busy & prefetch, more workers & $\EfficiencyHw$ up; host buffers\\
-Compute bound: matrix units full at 32-bit & mixed precision & $\PeakRate$ up to \val{bftf}$\times$ over TF32, \val{bfx}$\times$ over FP32 (validate); activations halve\\
-Memory bound: HBM saturated, matrix units idle & kernel fusion, FlashAttention & fewer bytes; scores never stored\\
-Batch too big & gradient accumulation & activations $\div$ micro-batch count; same math\\
-Activations too big & checkpointing & keeps segment inputs; ${\sim}$\val{ckptextra} more math\\
+\thead{What you see} & \thead{Fix} & \thead{What it changes}\\ \midrule
+Data bound: idle gaps while the host CPU is busy & prefetch batches; add data workers & $\EfficiencyHw$ rises; buffers use memory\\
+Compute bound: arithmetic units full, math in plain 32-bit & mixed precision & $\PeakRate$ up to \val{bfx}$\times$ the plain 32-bit peak; activations halve\\
+Memory bound: memory traffic at its limit, arithmetic units idle & FlashAttention (attention in small blocks); kernel fusion (merge small operations) & fewer bytes move; FlashAttention never stores full attention matrices\\
+The batch does not fit & gradient accumulation (run micro-batches, update once) & activations $\div$ micro-batch count; same FLOPs, but $\EfficiencyHw$ may drop\\
+The activations do not fit & activation checkpointing (store some, recompute the rest) & fewer stored activations; one extra forward pass, at most \val{ckptextra} more FLOPs\\
 \end{sheettable}
+\vspace{4pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}Mixed precision usually keeps sensitive steps, such as summing the loss, in 32-bit. The 16-bit format FP16 can
+round small gradients to zero. Loss scaling prevents this by multiplying the loss, then dividing the gradients by the same
+factor. BF16, a 16-bit format with a wider range, usually needs no scaling.\par}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{$\val{lw} + \val{lad} + \val{lact8} = \val{ltot8}$ GB $>$ \val{hcapgb} GB: no. Accumulate \val{lsteps} micro-batches of \val{lbatch} (\val{ltot4} GB, same math) or
-  checkpoint if its peak fits (${\sim}$\val{ckptextra} more math). Full fine-tuning's state alone is \val{lpb} billion $\times$ \val{bstate} bytes $=$ \val{lfull} GB.}
-\ans{1}{Work $=$ \val{fpp} $\times$ \val{gpb} billion $\times$ \val{q1tok} billion $=$ \val{q1work}$\times\val{q1pow}$ FLOPs; $\div$ (\val{hpeak} TFLOP/s $\times$ \val{q1eta}\%) $=$ \val{q1h} h (\val{q1d} days); energy \val{q1h} h $\times$
-  \val{htdp} W $=$ \val{q1kwh} kWh; rent \$\val{q1usd} (law card).}
-\ans{2}{MFU $=$ \val{q2tflop} TFLOP $\div$ (\val{hpeak} TFLOP/s $\times$ \val{q2t} s) $\approx$ \val{q2mfu}\%, though
-  \val{q2busy}\% busy: busy counts stalls. Memory bound: kernel fusion or FlashAttention, not more math (fix table).}
+\ans{Finish}{(a) No: $\val{lw} + \val{lad} + \val{lact8} = \val{ltot8}$ GB, more than \val{hcapgb} GB. (b) Gradient accumulation with
+  \val{lsteps} micro-batches of \val{lbatch} needs \val{ltot4} GB and no extra arithmetic, but utilization may drop. Activation checkpointing
+  adds about one extra forward pass; check that its peak fits. (c) The state alone takes \val{lpb} billion $\times$ \val{bstate} bytes $=$ \val{lfull} GB, before any activations.}
+\ans{1}{(a) \val{fpp} $\times$ \val{gpb} billion $\times$ \val{q1tok} billion $=$ \val{q1work} $\times$ $\val{q1pow}$ FLOPs. Divide by
+  \val{hpeak} TFLOP/s $\times$ \val{q1eta}\% to get \val{q1h} h (\val{q1d} days). (b) \val{q1h} h $\times$ \val{htdp} W $=$ \val{q1kwh} kWh.
+  (c) \val{q1h} h $\times$ \$\val{q1price} $\approx$ \$\val{q1usd}.}
 \columnbreak
-\ans{3}{Serial: \val{q3comp} $\div$ (\val{q3comp} $+$ \val{q3prep}) $\approx$ \val{q3serial}\% busy. With
-  \val{q3w} workers a batch is ready every \val{q3int} ms, under \val{q3comp} ms, so compute
-  limits: busy the whole step, ideally (slowest-stage idea).}
-\ans{4}{Each sends \val{q4factor} $\times$ \val{q4grad} GB; $\div$ \val{q4link} GB/s $=$ \val{q4ar} ms. Compute
-  for \val{q4per} sequences at \val{q4eta}\% $=$ \val{q4comp} ms, so sync is \val{q4share}\% of the step (last key idea).}
+\ans{2}{(a) \val{fpp} $\times$ \val{gpb} billion $\times$ \val{gbatch} $\times$ \val{gseq} $\approx$ \val{q2tflop} TFLOP.
+  MFU $=$ \val{q2tflop} $\div$ (\val{hpeak} TFLOP/s $\times$ \val{q2t} s) $\approx$ \val{q2mfu}\%. (b) Memory traffic. Try kernel fusion or
+  FlashAttention.}
+\ans{3}{(a) \val{q3comp} $\div$ (\val{q3comp} $+$ \val{q3prep}) $\approx$ \val{q3serial}\%. (b) Compute. Batches arrive every \val{q3prep} $\div$ \val{q3w}
+  $\approx$ \val{q3int} ms, less than \val{q3comp} ms. See ``The slowest stage sets the pace.''}
+\ans{4}{(a) $\val{q4ring} = \val{q4factor}$, and \val{q4factor} $\times$ \val{q4grad} GB $\div$ \val{q4link} GB/s $=$ \val{q4ar} ms.
+  (b) Each machine does \val{fpp} $\times$ \val{gpb} billion $\times$ \val{q4per} $\times$ \val{gseq} $\approx$ \val{q4tflop} TFLOP,
+  which takes \val{q4comp} ms at \val{hpeak} TFLOP/s $\times$ \val{q4eta}\%. The share is
+  \val{q4ar} $\div$ (\val{q4comp} $+$ \val{q4ar}) $\approx$ \val{q4share}\%.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Does GPT-2 XL's step fit one accelerator?}
-\val{gpb} billion parameters, a batch of \val{gbatch} sequences of \val{gseq} tokens, mixed-precision Adam, on the
-reference machine (\val{hcapgb} GB).\par\vspace{5pt}
+Each step uses \val{gbatch} sequences of \val{gseq} tokens and mixed-precision Adam. The H100 holds \val{hcapgb} GB.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{0.56}
@@ -121,49 +134,45 @@ reference machine (\val{hcapgb} GB).\par\vspace{5pt}
   \node[small, anchor=south] at ({64+\val{gstatic}*\u/2},49) {state};
 \end{tikzpicture}\par}
 \begin{steps}
-\item State: \val{gpb} billion $\times$ \val{bstate} bytes $=$ \val{gstatic} GB, whatever the batch.
-\item Activations (16-bit): \val{gact} GB, total \res{\val{gtot} GB}, \val{gover}$\times$ capacity.
-\item FlashAttention drops the score matrices (\val{gscore} GB): \res{\val{gtotfl} GB}, \val{gexcess} GB over.
-\item Gradient accumulation, \val{gmicrocount} micro-batches of \val{gmicro}: activations halve to \val{gactmic} GB, \res{\val{gtotmic} GB}. Fits.
+\item The state (weights, gradients, optimizer) is \val{gpb} billion parameters $\times$ \val{bstate} bytes $=$ \val{gstatic} GB for any batch.
+\item The 16-bit activations take \val{gact} GB. The total is \res{\val{gtot} GB}, \val{gover}$\times$ the capacity.
+\item FlashAttention never stores the full attention matrices (\val{gscore} GB). Total: \res{\val{gtotfl} GB}, \val{gexcess} GB too much.
+\item Gradient accumulation (\val{gmicrocount} micro-batches of \val{gmicro}) halves the remaining \val{gactfl} GB of activations to \val{gactmic} GB. Total: \res{\val{gtotmic} GB}, which fits.
 \end{steps}
-\takeaway{Fixed state, then activations that scale with the batch held at once.}
+\takeaway{The state is fixed. The activations depend on how many sequences are in memory at once.}
 \end{practicebox}
 
-\vspace{12pt}
+\vspace{8pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Do adapters fit a bigger batch?}
-Llama~3 8B (\val{lpb} billion parameters) with adapters (\val{ladm}M trained), on the reference machine.
-\assumed{} a batch of \val{lbatchnew} sequences of \val{lseq} tokens.\par\vspace{4pt}
-\textbf{Given:} frozen 16-bit weights \val{lw} GB; adapter state \val{lad} GB; activations \val{lact4} GB
-at a batch of \val{lbatch}, so \val{lact8} GB at \val{lbatchnew}.\par
-\textbf{You:} does it fit? If not, two ways to keep it, and their extra math? Why can full fine-tuning never fit?
+\begin{practicebox}\boxtitle{With adapters, does a bigger batch fit?}
+You fine-tune only the adapters (\val{ladm} million parameters) of Llama~3 8B (\val{lpb} billion) on the reference machine.
+\assumed{} a batch of \val{lbatchnew} sequences of \val{lseq} tokens.\par\vspace{3pt}
+\textbf{Given:} frozen 16-bit weights take \val{lw} GB and the adapters' state \val{lad} GB. Activations take \val{lact4} GB
+for a batch of \val{lbatch}, so \val{lact8} GB for \val{lbatchnew}.\par
+\textbf{You:} (a) Does it fit? (b) If not, name two ways to keep the batch of \val{lbatchnew}. How much extra arithmetic does each need?
+(c) Why can full fine-tuning with mixed-precision Adam not fit at any batch size?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Adam is always the better optimizer.''}%
-  {Its two 32-bit moments take \val{bmom} bytes per parameter, \val{gmom} GB of GPT-2 XL's \val{gstatic} GB state,
-   room the batch loses; SGD keeps none.}{}
+  {Adam often needs fewer steps, but its two 32-bit moments take \val{bmom} bytes per parameter. That is \val{gmom} GB for GPT-2 XL, which a
+   larger batch could have used.}{}
 \mistake{``A bigger batch with the same learning rate just trains faster.''}%
-  {Fewer updates move the weights less. The linear scaling rule raises the rate with the batch
-   (\val{m2lr0} at \val{m2b0}, \val{m2lr1} at \val{m2b1}) plus warmup, validated. Past the critical batch, more batch saves no updates.}{}
-\mistake{``A faster accelerator makes training faster.''}%
-  {Not if input limits it. ResNet-50 on the reference machine wants \val{m3dem} images/s; its host
-   cores decode \val{m3sup}, so it is busy \val{m3busy}\% of the time.}{}
-
+  {For a fixed number of tokens, a bigger batch makes fewer updates, so the weights may move less. The linear scaling rule raises the learning rate in proportion to the batch
+   (\val{m2lr0} at batch \val{m2b0}, \val{m2lr1} at \val{m2b1}), often with a slow start (warmup). It can fail, so check convergence.}{}
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} GPT-2 XL (\val{gpb} billion parameters) trains on \val{q1tok} billion more tokens on one reference accelerator in 16-bit at
-  \val{q1eta}\% utilization, \$\val{q1price}/hour. How long, how much energy, what cost?
-\item \assumed{} a GPT-2 XL step of \val{gbatch} $\times$ \val{gseq} tokens takes \val{q2t} s at
-  \val{q2busy}\% busy. MFU? Kernels run back to back, HBM near peak, matrix units mostly idle:
-  which bottleneck, which fix first?
-\item GPT-2 XL's step computes for \val{q3comp} ms; one core tokenizes a batch in \val{q3prep} ms.
-  Busy fraction if they run in series? \assumed{} \val{q3w} workers and
-  prefetching: which stage limits now?
-\item \assumed{} GPT-2 XL data parallel on \val{q4n} accelerators: a global batch of \val{gbatch} sequences of \val{gseq}
-  tokens, \val{q4grad} GB of 16-bit gradients, \val{q4link} GB/s links, \val{q4eta}\% utilization, no overlap. AllReduce time; its share of compute $+$ sync?
+\item \assumed{} you train GPT-2 XL (\val{gpb} billion parameters) on \val{q1tok} billion tokens, on one reference machine (see front) rented at
+  \$\val{q1price} per hour. It reaches \val{q1eta}\% utilization in 16-bit. (a) How long does the run take? (b) How much energy does the accelerator use? (c) What is the rent?
+\item \assumed{} a GPT-2 XL step on \val{gbatch} sequences of \val{gseq} tokens takes \val{q2t} s in 16-bit on the reference machine, which is
+  \val{q2busy}\% busy. (a) What is the MFU? (b) Memory traffic is near its peak and the arithmetic units are mostly idle.
+  What limits the step, and which fixes apply?
+\item GPT-2 XL computes for \val{q3comp} ms per step. One CPU core needs \val{q3prep} ms to turn a batch of text into tokens. (a) If the two run in
+  series, what share of the time is the accelerator busy? (b) \assumed{} \val{q3w} workers prepare batches while it computes. Which stage limits the step?
+\item \assumed{} \val{q4n} reference machines split a GPT-2 XL batch of \val{gbatch} sequences of \val{gseq} tokens. Each has \val{q4grad} GB of
+  16-bit gradients and a \val{q4link} GB/s link, and computes in 16-bit at \val{q4eta}\% utilization. (a) How long does AllReduce take? (b) What share of the step is that, if it runs after compute?
 \end{qs}
 \end{rightcol}
 \end{document}

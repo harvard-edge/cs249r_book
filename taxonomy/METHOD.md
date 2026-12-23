@@ -69,16 +69,16 @@ The existing empirical study and refresh machinery can support this work, but th
 The construction protocol above is the editorial recipe. The following commands are available from the repository root:
 
 ```bash
-./binder/binder concepts check
-./binder/binder concepts build
-./binder/binder concepts coverage --check
-./binder/binder concepts agreement --check
+./taxonomy/taxonomy check
+./taxonomy/taxonomy build
+./taxonomy/taxonomy coverage --check
+./taxonomy/taxonomy agreement --check
 python3 taxonomy/reviews/structured-generation/verify.py
 ```
 
 The compiler checks the schema, identifiers, graph invariants, provenance consistency, and recorded coverage and agreement inputs. The build generates the public formats and downstream lookup data. Coverage and agreement commands recompute recorded judgments; they do not obtain new judgments or establish that a sample was independent of construction. The worked-example verifier checks its pinned baseline and review inventory, not the technical truth of its recommendations.
 
-Vocabulary changes must preserve the provenance chain. For corrections to existing draft records, follow [Maintaining the taxonomy](REFERENCE.md#maintaining-the-taxonomy). Use `python3 -m mlsys_taxonomy review` in the standalone source directory or `python3 binder/tools/audit/review_taxonomy.py` from the repository root to check book passages as well. Each accepted review records exact before/after content, sources and their support, rationale, reviewer identity and kind, and incident relationships. The command previews and validates before application, retains original files, and restores originals after ordinary write or validation failures. It is not a crash-atomic multi-file transaction.
+Vocabulary changes must preserve the provenance chain. For corrections to existing draft records, follow [Maintaining the taxonomy](REFERENCE.md#maintaining-the-taxonomy). Use `python3 -m mlsys_taxonomy review` in the standalone source directory or `python3 taxonomy/scripts/review_taxonomy.py` from the repository root to check book passages as well. Each accepted review records exact before/after content, sources and their support, rationale, reviewer identity and kind, and incident relationships. The command previews and validates before application, retains original files, and restores originals after ordinary write or validation failures. It is not a crash-atomic multi-file transaction.
 
 This correction path replaces mandatory model-family agreement with accountable source-backed editorial decisions. Model assistance is optional; model agreement does not establish correctness. Historical campaigns keep their historical validation rules and evidence limitations. The same interface supports additions, moves, explicit splits and retirements, typed entry-term decisions, and draft version transitions; see the [maintenance operations](reviews/lifecycle.md). A separate command freezes versioned draft archives. Earlier private refresh scripts are not a required public maintenance interface.
 
@@ -97,15 +97,15 @@ Use these counts to select entries for inspection. To decide whether a chapter t
 
 The chapter matcher skips YAML headers, fenced code, and selected markup. It matches within paragraphs, preserves case for short terms, acronyms, and mixed-case names such as ZeRO, and distinguishes `pass@k` from `pass^k` in the book's notation. Search aliases can retrieve an entry even if their equivalence has yet to be assessed. The counts have different units and should never be summed into a quality score.
 
-Run `python3 binder/tools/audit/inventory_taxonomy.py OUTPUT.json` to trace each count to its records under `concepts[].warrant_records`. The named coverage topics use one-based positions in the frozen source lists. The separate `assignment_review` section rechecks only the files covered by earlier boundary decisions.
+Run `python3 taxonomy/scripts/inventory_taxonomy.py OUTPUT.json` to trace each count to its records under `concepts[].warrant_records`. The named coverage topics use one-based positions in the frozen source lists. The separate `assignment_review` section rechecks only the files covered by earlier boundary decisions.
 
 ## Historical study and evidence recovery
 
 The records in `taxonomy/method-study/` preserve the earlier method study and its reported results. Public end-to-end replication of that study remains unavailable: raw judgments and portions of the workflow are maintainer-local, and the published summaries do not establish the claimed isolation, preregistration, or execution history. The historical metrics are not used here as verified evidence of publication readiness or procedure repeatability.
 
-The current schema-4 exposure ledger is a conservative recovery of the archived schema-3 ledger. `binder/tools/audit/migrate_taxonomy_ledger.py` reconstructs it deterministically from `legacy-burned-clusters-v3.json.gz` and `evaluation-reconstruction.json`. The recovery preserves recorded history and identifies missing evidence. Historical coauthor classifications remain unknown and are excluded from independent-source eligibility. The ledger contains no reconstructed evaluation-unseal events: the recovery does not manufacture timestamps, registrations, or receipts.
+The current schema-4 exposure ledger is a conservative recovery of the archived schema-3 ledger. `taxonomy/scripts/migrate_taxonomy_ledger.py` reconstructs it deterministically from `legacy-burned-clusters-v3.json.gz` and `evaluation-reconstruction.json`. The recovery preserves recorded history and identifies missing evidence. Historical coauthor classifications remain unknown and are excluded from independent-source eligibility. The ledger contains no reconstructed evaluation-unseal events: the recovery does not manufacture timestamps, registrations, or receipts.
 
-`binder/tools/audit/reconstruct_taxonomy_evaluation.py` can recover evaluated item identities and source-file hashes from the retained raw outputs when those files are available. It does not recompute study scores or prove that the evaluated items were sealed beforehand. The recovery inventory and migration tests support these limited claims only.
+`taxonomy/scripts/reconstruct_taxonomy_evaluation.py` can recover evaluated item identities and source-file hashes from the retained raw outputs when those files are available. It does not recompute study scores or prove that the evaluated items were sealed beforehand. The recovery inventory and migration tests support these limited claims only.
 
 The structured-generation review in `taxonomy/reviews/structured-generation/` is a public worked example of reviewing an existing subject. It records a baseline, source-linked findings, proposed dispositions, and unresolved questions. Its accepted boundary corrections were applied through the public correction command; the review also retains deferred proposals. Further reviews must record their scope and distinguish targeted editorial screening from exhaustive verification, independent human review, and cross-family review.
 

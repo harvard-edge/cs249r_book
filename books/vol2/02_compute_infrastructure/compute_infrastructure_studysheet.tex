@@ -4,74 +4,74 @@
 \input{compute_infrastructure_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{2}{Compute Infrastructure}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; floors are idealized bounds; GB is decimal; assumed inputs are marked.}
+\sheetsources{Numbers from the book's mlsysim data and the chapter's scenarios; transfer times are idealized lower bounds; GB is decimal; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A model that outgrows one accelerator turns a chip problem into a \hl{building problem}. Memory,
-communication, power and reliability limits bind at successive scales, and each level's limit becomes
-the next level's input. In C³ terms, the hardware sets the compute and communication bounds within which
-the fleet coordinates \hl{sustained useful work}.
+When a model outgrows one accelerator, choosing a chip becomes part of designing a \hl{data center}. The limit at each level
+(chip, node, rack, pod, fleet) becomes an input to the next. The hardware
+sets the compute and communication limits within which the fleet must coordinate \hl{sustained useful work}.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{The walls cascade.}{Memory binds at the node, power at the rack, communication across the pod,
-  reliability across the fleet; the workload decides which binds.}
-\idea{Capacity and bandwidth are separate tests.}{Capacity: does state fit? Bandwidth: how fast does
-  low-reuse work, such as decode, run?}
-\idea{Plan on sustained, not peak.}{A run sustaining a fraction $\EfficiencyHw$ of peak needs
-  $1/\EfficiencyHw$ times a peak plan's GPU-hours.}
-\idea{The hierarchy places parallelism.}{Tensor parallelism stays on NVLink; pipeline and data parallelism
-  cross nodes. Misplacement shows as exposed collective time.}
-\idea{Watts and failures are design inputs.}{The hall fixes each rack's power and cooling. Some GPU
-  fails every $\MeanTimeToFailure/\DeviceCount$ hours: buy checkpoints, fast restart.}
-\idea{Specialize by the binding constraint.}{Specialization bets the operators last: compute for training,
-  bandwidth for decode, capacity for embeddings.}
+\idea{Four limits appear as systems grow.}{They are typically memory bandwidth in a node, power in a rack,
+  communication in a pod of racks, and failures in a fleet. The workload decides which one matters most.}
+\idea{Capacity and bandwidth are separate tests.}{Capacity decides whether the data fits in memory. Bandwidth
+  limits the speed of work that reuses data little, such as small-batch decode (generating one token at a time).}
+\idea{Plan on sustained speed, not peak.}{A run that sustains a fraction $\EfficiencyHw$ of peak needs
+  $1/\EfficiencyHw$ times the GPU-hours estimated from peak.}
+\idea{Each GPU's memory stays private.}{A node multiplies memory and compute, but a model too large for
+  one GPU must be split. Tensor parallelism stays on NVLink in a node. Pipeline and data parallelism can cross nodes.}
+\idea{Power and failures are design inputs.}{The building limits each rack's power and cooling. A large
+  fleet often loses a GPU, so plan checkpoint storage and fast restart.}
+\idea{Match the chip to the workload.}{Large-batch training needs compute, small-batch decode needs bandwidth, and
+  recommendation needs capacity. Among chips that fit, compare sustained useful work with lifetime cost.}
 \end{ideas}
 
 \vspace{12pt}
-\fcard{Fleet Law: where the hardware enters}%
-  {\DistributedStepTime = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{chips} + \under{\CommunicationTime}{links}
-   + \under{\SynchronizationTime}{waiting} - \under{\OverlappedTime}{hiding}}%
-  {Stragglers and pipeline bubbles add waiting inside the step.}%
-  {Failures, checkpoints and maintenance add time between steps.}%
+\fcard{Fleet Law: the time for one training step}%
+  {\DistributedStepTime = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{computing} + \under{\CommunicationTime}{links}
+   + \under{\SynchronizationTime}{waiting} - \under{\OverlappedTime}{overlap}}%
+  {$\DeviceCount$ devices share the computing. Slow devices and idle pipeline stages add waiting.}%
+  {$\OverlappedTime$ is communication that runs during computing. Failures, checkpoints and maintenance add time between steps.}%
   {}
 
 \vspace{12pt}
-\sheetsec{The accelerator spectrum: a bet on stability}
-\begin{sheettable}{@{}l l L@{}}
-\thead{Chip} & \thead{Flexibility} & \thead{Pays off when}\\ \midrule
-GPU (H100) & high & workloads keep changing\\
-TPU (v5p) & moderate & matrix-heavy work runs at scale\\
-Custom ASIC & low & one stable workload, huge volume\\
+\sheetsec{The power wall: kilowatts per rack}
+\begin{sheettable}{@{}L r L@{}}
+\thead{Unit} & \thead{Power} & \thead{Cooling}\\ \midrule
+Traditional rack & \val{tradkw} kW & ordinary air\\
+DGX H100 node, \val{nodegpus} GPUs & \val{nodekw} kW & high-volume air or liquid\\
+DGX H100 rack, \val{nodespr} nodes & \val{rackkw} kW & high-volume air or liquid\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Generality tax: silicon spent on flexibility, not arithmetic.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}DGX values include some facility cooling.\par}
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Napkin rules}
+\sheetsec{Rules for quick estimates}
 \begin{sheettable}{@{}l c L@{}}
-\thead{Quantity} & \thead{Rule} & \thead{H100 example}\\ \midrule
-Ridge point & $\RooflineRidgePoint = \PeakRate/\Bandwidth$ & \val{peaktflops}~TFLOP/s $\div$ \val{bandwidthtb}~TB/s $\approx$ \val{ridge}~FLOP/byte\\
-Transfer floor & $\DataVolume/\Bandwidth$ & decode: weight bytes over HBM bandwidth\\
-Decode intensity & $\BatchSize$ FLOP/byte & $\val{decodeops}\Parameters$ FLOPs per token on $\val{fpbytes}\Parameters$ FP16 bytes, shared by a batch of $\BatchSize$\\
-Training state per GPU & $\dfrac{\val{bytesparam}\,\Parameters}{\TensorParallelDegree\PipelineParallelDegree}$ bytes & \val{reftp} $\times$ \val{refpp} split of a \val{modelbillions}B model: \val{refstate} GB\\
-Compute-only time & $\dfrac{\val{trainops}\Parameters\DatasetSize}{\DeviceCount\PeakRate\EfficiencyHw}$ & then $\div\,\ScalingEfficiency$; add checkpoint, failure, maintenance\\
-Failure interval & $\MeanTimeBetweenFailures \approx \MeanTimeToFailure/\DeviceCount$ & \val{mttf} h per GPU\\
+\thead{Quantity} & \thead{Rule} & \thead{On the H100 GPU}\\ \midrule
+Ridge point & $\RooflineRidgePoint = \PeakRate/\Bandwidth$ & \val{peaktflops}~TFLOP/s $\div$ \val{bandwidthtb}~TB/s $\approx$ \val{ridge}~FLOP/byte; below it, bandwidth is the limit\\
+Shortest transfer time & $\DataVolume/\Bandwidth$ & for decode: weight bytes $\div$ memory (HBM) bandwidth\\
+Decode intensity & $\BatchSize$ FLOP/byte & $\BatchSize$ requests need $\val{decodeops}\Parameters$ FLOPs each per token but share one read of $\val{fpbytes}\Parameters$ bytes of FP16 weights\\
+Training state per GPU & $\dfrac{\val{bytesparam}\,\Parameters}{\TensorParallelDegree\PipelineParallelDegree}$ bytes & \val{modelbillions}B model, \val{reftp} $\times$ \val{refpp} split: \val{refstate} GB\\
+Compute-only time & $\dfrac{\val{trainops}\Parameters\DatasetSize}{\DeviceCount\PeakRate\EfficiencyHw}$ & divide by $\ScalingEfficiency$ for communication and waiting\\
+Failure interval & $\MeanTimeBetweenFailures \approx \MeanTimeToFailure/\DeviceCount$ & assumes independent failures; one GPU: \val{mttf} h\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Adam: FP16 weights and gradients, FP32 master and two moments;
-leftover HBM holds activations. $\Parameters$ parameters,
-$\DatasetSize$ tokens, $\DeviceCount$ GPUs, $\PeakRate$ dense FP16 peak, $\EfficiencyHw$ local efficiency,
-$\TensorParallelDegree, \PipelineParallelDegree$ tensor and pipeline degrees. One H100: \val{capgib} GiB
-$=$ \val{capgb} GB.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}\emph{Intensity} is floating-point operations (FLOPs) per byte moved; we count only weight reads. $\PeakRate$: peak 16-bit (FP16) speed; $\Bandwidth$: bandwidth;
+$\DataVolume$: bytes moved; $\BatchSize$: batch size; $\Parameters$: parameters; $\DatasetSize$: training tokens ($\val{trainops}\Parameters\DatasetSize$ estimates their FLOPs); $\DeviceCount$: GPUs;
+$\EfficiencyHw$: fraction of peak each GPU sustains; $\ScalingEfficiency$: scaling efficiency, the share of ideal speedup;
+$\TensorParallelDegree$, $\PipelineParallelDegree$: tensor and pipeline splits; MTTF: one GPU's mean time to failure; MTBF: the fleet's mean time between
+failures. The \val{bytesparam} bytes are FP16 weights and gradients, FP32 master weights, and two FP32 averages for the Adam optimizer.
+One H100 has \val{capgib} GiB $=$ \val{capgb} GB.\par}
 
 \vspace{12pt}
-\sheetsec{The bandwidth staircase (links per direction)}
+\sheetsec{The bandwidth staircase (link speeds are one-way)}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{54}
@@ -87,54 +87,46 @@ $=$ \val{capgb} GB.\par}
   \filldraw[fill=accentsoft, draw=accent] (\xi,0) circle (2.4pt);
   \filldraw[fill=accent, draw=accent] (\xn,0) circle (2.4pt);
   \filldraw[fill=accent, draw=accent] (\xh,0) circle (2.4pt);
-  \node[note, anchor=south, align=center] at (\xi,5) {InfiniBand\\port \val{ladderib}};
-  \node[note, anchor=south, align=center] at (\xn,5) {NVLink\\\val{laddernvlink}};
+  \node[note, anchor=south, align=center] at (\xi,5) {InfiniBand port\\between nodes\\\val{ladderib}};
+  \node[note, anchor=south, align=center] at (\xn,5) {NVLink\\in a node\\\val{laddernvlink}};
   \node[note, anchor=south, align=center] at (\xh,5) {HBM\\\val{ladderhbm}};
   \node[hotbox, anchor=north, align=center] at (\xn,-28) {tensor\\parallel};
   \node[accbox, anchor=north, align=center] at (\xi,-28) {pipeline,\\data parallel};
 \end{tikzpicture}\par}
-
-\vspace{12pt}
-\sheetsec{The power wall: watts per rack}
-\begin{sheettable}{@{}L r L@{}}
-\thead{Unit} & \thead{Power} & \thead{Cooling}\\ \midrule
-Traditional rack & \val{tradkw} kW & ordinary air\\
-DGX H100 node, \val{nodegpus} GPUs & \val{nodekw} kW & \\
-DGX H100 rack, \val{nodespr} nodes & \val{rackkw} kW & engineered air, in a suitable facility\\
-High-density training rack & \val{liquidkw} kW & liquid\\
-\end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}A rack holds only the whole nodes its power feed and cooling carry.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}The most frequent exchanges belong on the fastest links.
+Tensor parallelism splits each layer across GPUs, so later work waits for exchanges inside every layer. Pipeline parallelism splits the
+layers into stages, which exchange once each way per microbatch (a slice of the batch). Data parallelism trains model copies, whose
+gradient exchange happens once per step and can overlap computing. \emph{Exposed} communication is the part not overlapped.\par}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{The floor stays \val{wgb} GB $\div$ \val{bandwidthtb} TB/s $=$ \val{wtmem} ms; \val{ybatch} tokens per step
-  give \val{ybatch} $\div$ \val{wtmem} ms $\approx$ \val{ytok} tokens/s (about \val{yone} at batch one). Intensity
-  \val{yint} FLOP/byte is still below \val{ridge}: bandwidth still binds. A ceiling: it ignores key-value cache reads.}
-\ans{1}{$\val{qtotalsci}$ FLOPs $\div$ (\val{qgpus} $\times$ \val{peaktflops} TFLOP/s $\times$ \val{qeta}\%
-  $=$ $\val{qratesci}$ FLOP/s) $=$ \val{qhours} h, about \val{qdays} days compute-only; $\div$ \val{effone}
-  $\to$ \val{qdaysscaled} days before operational overheads.}
-\ans{2}{\val{bytesparam} $\times$ \val{stateparams}B $=$ \val{statetotal} GB; $\div$ \val{reftp} $=$ \val{statetp} GB per GPU,
-  over \val{capgb} GB. \val{statepp} stages give \val{stategpu} GB with \val{stateroom} GB left for activations:
-  \val{stategpus} GPUs per replica.}
+\ans{Finish}{A step still takes \val{wgb} GB $\div$ \val{bandwidthtb} TB/s $\approx$ \val{wtmem} ms but now
+  gives \val{ybatch} tokens: \val{ybatch} $\div$ \val{wtmem} ms $\approx$ \val{ytok} tokens/s, up from about \val{yone}.
+  Intensity is \val{yint} FLOP/byte, still below \val{ridge}, so bandwidth is still the limit. Real speed is lower,
+  because each request also reads its own saved attention data.}
+\ans{1}{(a) $\val{trainops}\Parameters\DatasetSize = \val{qtotalsci}$ FLOPs. The GPUs sustain \val{qgpus} $\times$ \val{peaktflops} TFLOP/s $\times$ \val{qeta}\%
+  $\approx$ $\val{qratesci}$ FLOP/s. Dividing gives \val{qhours} h, about \val{qdays} days. (b) \val{qdays} $\div$ \val{effone}
+  $\approx$ \val{qdaysscaled} days, before time lost between steps.}
+\ans{2}{(a) No. \val{bytesparam} bytes $\times$ \val{stateparams}B $=$ \val{statetotal} GB; $\div$ \val{reftp} $=$ \val{statetp} GB per GPU,
+  more than \val{capgb} GB. (b) \val{statepp} stages: \val{stategpu} GB per GPU, leaving \val{stateroom} GB for activations (saved layer outputs).}
 \columnbreak
-\ans{3}{\val{buffer} GB takes \val{bufnvlink} ms on NVLink but \val{bufib} ms on one port, \val{nvlinkgap}$\times$
-  slower, and tensor-parallel exchanges sit on every layer's critical path. Keep the group in one node; let
-  pipeline or data parallelism cross. Evidence: exposed collective time grows in the trace while compute
-  per layer stays flat.}
-\ans{4}{\val{mttf} h $\div$ \val{fleetgpus} $\approx$ \val{fleetmtbf} h (about \val{fleetmtbfmin} minutes) between
-  GPU failures on average: routine, not rare. Buy checkpoint storage and fast restart. (b) \val{fleetgpus} $\div$
-  \val{rackgpus} $=$ \val{bigracks} racks $\times$ \val{rackkw} kW $\approx$ \val{bigmw} MW. A \val{tradkw} kW rack feeds
-  \val{tradnodes} \val{nodekw} kW node, so \val{tradracks} racks: plan power before buying GPUs.}
+\ans{3}{(a) \val{bufnvlink} ms on NVLink, \val{bufib} ms on InfiniBand: \val{nvlinkgap}$\times$ as long.
+  (b) Pipeline and data parallelism. They exchange less often than every layer and can overlap computing (bandwidth staircase).
+  (c) Exposed communication time per layer grows, and computing time stays the same.}
+\ans{4}{(a) \val{mttf} h $\div$ \val{fleetgpus} $\approx$ \val{fleetmtbf} h, so failures are routine. Include
+  checkpoint storage and fast restart. (b) \val{fleetgpus} $\div$ \val{rackgpus} per rack $=$ \val{bigracks} racks;
+  $\times$ \val{rackkw} kW $\approx$ \val{bigmw} MW. (c) A \val{tradkw} kW rack can power \val{tradnodes} \val{nodekw} kW node,
+  so \val{fleetgpus} $\div$ \val{nodegpus} $=$ \val{tradracks} racks. Plan the power before buying GPUs.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Is batch-one decode limited by math or by memory?}
-Llama-3 \val{wparams}B, FP16 weights (\val{wgb} GB, more than one H100 holds), one request, one
-hypothetical H100-equivalent path (\val{peaktflops} TFLOP/s, \val{bandwidthtb} TB/s), weights only.\par\vspace{5pt}
+Llama-3 \val{wparams}B generates one token for one request. Its FP16 weights take \val{wgb} GB, more than one H100 holds, so assume a
+hypothetical chip with an H100's \val{peaktflops} TFLOP/s and \val{bandwidthtb} TB/s. Count only weight reads. The plot shows the top speed at each intensity.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\ux{50}\pgfmathsetmacro\uy{22}
@@ -155,47 +147,48 @@ hypothetical H100-equivalent path (\val{peaktflops} TFLOP/s, \val{bandwidthtb} T
   \filldraw[fill=accent, draw=accent] (20,{log10(\bw)*\uy}) circle (2.4pt);
   \filldraw[fill=white, draw=accent] (\xt,\yr) circle (2.2pt);
   \node[note, anchor=north west] at (24,{log10(\bw)*\uy-3}) {decode, batch one: \val{wintensity}};
-  \node[note, anchor=north] at (\xt,\yr-4) {training: \val{rtraini}};
+  \node[note, anchor=north, align=center] at (\xt,\yr-4) {training, \val{rtraini} tokens\\per GPU: \val{rtraini}};
 \end{tikzpicture}\par}
 \vspace{2pt}
 \begin{steps}
-\item Math: $\val{decodeops}\Parameters$ $=$ \val{wgflop} GFLOP per token; $\div$ \val{peaktflops} TFLOP/s $\approx$ \val{wtcomp} ms.
-\item Memory: \val{wgb} GB $\div$ \val{bandwidthtb} TB/s $\approx$ \res{\val{wtmem} ms}.
-\item Intensity: \val{wgflop} GFLOP $\div$ \val{wgb} GB $\approx$ \res{\val{wintensity} FLOP/byte}, far below \val{ridge};
-  memory is \val{wshare}\% of the summed time.
+\item Math ($\val{decodeops}\Parameters$): \val{wgflop} GFLOP $\div$ \val{peaktflops} TFLOP/s $\approx$ \val{wtcomp} ms.
+\item Reading the weights: \val{wgb} GB $\div$ \val{bandwidthtb} TB/s $\approx$ \res{\val{wtmem} ms}, \val{wshare}\% of the two times combined.
+\item Intensity: \val{wgflop} GFLOP $\div$ \val{wgb} GB $=$ \res{\val{wintensity} FLOP/byte}, far below the ridge point of \val{ridge}.
 \end{steps}
-\takeaway{Below the ridge, compare bandwidth per dollar, not TFLOP/s; reuse moves the point right.}
+\takeaway{Memory bandwidth is the limit, so screen chips by bandwidth per dollar. Then compare the tokens per second each chip sustains, at the answer quality and latency you need, with its lifetime cost.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{The same path, now \val{ybatch} requests at once}
-Same Llama-3 \val{wparams}B weights and H100-equivalent path; only the batch changes, from one to \val{ybatch}.\par\vspace{4pt}
-\textbf{Given:} each decode step still reads every weight once, and all \val{ybatch} requests share that read.\par
-\textbf{You:} find the step floor, the ceiling in tokens per second, and whether the batch crossed the ridge.
+\begin{practicebox}\boxtitle{The same chip, now with \val{ybatch} requests at once}
+Each of the \val{ybatch} requests gets one token per step.\par\vspace{4pt}
+\textbf{Given:} each step still reads every weight once for all \val{ybatch} requests, and the math runs during that read.\par
+\textbf{You:} find the shortest step time and the highest tokens per second. Is the work now above the ridge point?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``\val{scaleinitial} the GPUs trains \val{scaleword} faster.''}%
-  {Scaling efficiency falls as exposed communication grows: \val{effone} at \val{gpusone} GPUs, \val{effeight} at
-   \val{gpuseight}. That is \val{hwratio}$\times$ the hardware for \val{speedup}$\times$ the speed, with \val{lost}\% of local
-   throughput lost.}{}
+\mistake{``\val{scaleinitial} as many GPUs will train \val{scaleword} faster.''}%
+  {In the chapter's \val{modelbillions}B model run, modeled scaling efficiency falls from \val{effone} at \val{gpusone} GPUs to \val{effeight} at
+   \val{gpuseight} because exposed communication grows. That is \val{hwratio}$\times$ the hardware for \val{speedup}$\times$ the speed.}{}
 \mistake{``A custom ASIC beats a GPU on throughput per watt, so it is always the better buy.''}%
-  {Its fixed dataflow bets that today's operators last. A chip takes over a year to design, then serves years
-   in a facility built to outlast several generations; a workload shift can strand its efficiency advantage.}{}
+  {An ASIC is a chip built for one application, so it suits stable workloads. Google's first TPU, a machine learning chip, took over a year to design and
+   deploy, and a chip serves for years. If workloads change, it can lose its advantage.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}The H100, link, rack and failure values you need are on the front.\par}
+\vspace{3pt}
 \begin{qs}
-\item Train the \val{qparams}B model on \val{qtokens}B tokens on the \val{qgpus}-GPU reference cluster at
-  \val{qeta}\% local efficiency. What is the compute-only time, and what does a scaling efficiency of \val{effone} make it?
-\item \assumed{} a \val{stateparams}B model with mixed-precision Adam and \val{tpword}-way tensor parallelism on
-  H100s. Does its training state fit per GPU? What is the shallowest power-of-two pipeline that fits?
-\item A team splits one tensor-parallel group across two nodes. Compare a \val{buffer} GB transfer on
-  each link. What should cross instead, and what trace evidence shows the problem?
-\item \assumed{} a \val{fleetgpus}-GPU training job. (a) How often does some GPU fail, and what must the
-  design buy? (b) On DGX H100 racks, how many racks and megawatts? Could a hall of traditional racks host it?
+\item You train the \val{qparams}B model on \val{qtokens}B tokens with \val{qgpus} H100 GPUs, each sustaining
+  \val{qeta}\% of peak before communication. (a) What is the compute-only time? (b) How long is training at a scaling efficiency of \val{effone}?
+\item \assumed{} you train a \val{stateparams}B model with mixed-precision Adam (\val{bytesparam} bytes per parameter) and
+  \val{tpword}-way tensor parallelism on H100s. (a) Does the training state fit on each GPU? (b) What is the smallest power-of-two number of pipeline stages that makes it fit?
+\item A team splits one tensor-parallel group across two nodes. (a) How long does a \val{buffer} GB transfer take on NVLink and on one
+  InfiniBand port? (b) Which kinds of parallelism should cross nodes instead, and why? (c) How does the split change computing time and communication time per layer?
+\item \assumed{} a job trains on \val{fleetgpus} GPUs that fail independently. (a) How often does some GPU fail on average, and what should the
+  design include? (b) How many DGX H100 racks and megawatts does it need? (c) Counting power alone, how many
+  traditional racks would the same nodes need?
 \end{qs}
 \end{rightcol}
 \end{document}

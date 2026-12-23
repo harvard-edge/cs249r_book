@@ -220,7 +220,7 @@ def chapter_html(ch: dict) -> list:
     if ch["book_url"]:
         meta_links.append(f'<a class="ch-read" href="{ch["book_url"]}">Read the chapter</a>')
     if ch.get("sheet_url"):
-        meta_links.append(f'<a class="ch-read" href="{ch["sheet_url"]}">Study sheet</a>')
+        meta_links.append(f'<a class="ch-read" href="{ch["sheet_url"]}">Study sheet{" (draft)" if "/studysheets-dev/" in ch["sheet_url"] else ""}</a>')
     read = f'<span class="ch-meta">{SEP.join(meta_links)}</span>' if meta_links else ""
 
     rows = [f'  <div class="ch" id="{ch["anchor"]}"><div class="ch-num">{ch["num"]}</div>'

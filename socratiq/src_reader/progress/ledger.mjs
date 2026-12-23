@@ -24,7 +24,11 @@ export function parseLedger(raw) {
   if (Array.isArray(rows)) for (const row of rows) {
     if (!Array.isArray(row?.items)) continue;
     for (const item of row.items) {
-      if (item?.reviewLater !== true) continue;
+      if (item?.reviewLater !== true) {
+        // An older tab can turn a reminder that was set aside into a plain review.
+        if (item?.result === 'reviewed') delete item.inactive;
+        continue;
+      }
       if (item.result === 'reviewed' && item.firstAttempt === null ||
           item.result === 'practice' && validDay(item.firstAttempt)) {
         item.result = 'deferred';
@@ -603,6 +607,30 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         return changed;
       });
     },
+    // Only the chapter's own page can show that a section is gone. Set its
+    // practice aside so no other page links to it. Credit stays, and the
+    // practice returns with the section. Questions return above, by key.
+    reconcileSections(sectionKeys) {
+      if (!sectionKeys.length) return;
+      return withProgressLock(() => {
+        refresh();
+        const current = new Set(sectionKeys.map(key => canonical(key, volume)));
+        const path = canonical(sectionKeys[0], volume).split('#', 1)[0];
+        for (const {key} of [...sections.values()]) {
+          const place = canonical(key, volume);
+          if (place.split('#', 1)[0] !== path) continue;
+          const gone = !current.has(place);
+          update(key, section => {
+            let changed = false;
+            for (const item of section.items.values()) {
+              if (gone && item.result !== 'reviewed' && !item.inactive) item.inactive = changed = true;
+              else if (!gone && item.key === 'recall' && item.inactive) changed = delete item.inactive;
+            }
+            return changed;
+          });
+        }
+      });
+    },
     // Offer one voluntary return per section. A miss has its own review link.
     rechecks() {
       refresh();
@@ -621,7 +649,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
     pending() {
       refresh();
       return [...sections.values()].filter(s => [...s.items.values()].some(item => needsReview(item.result) && !item.inactive))
-        .map(s => ({key: s.key, title: s.title, recall: needsReview(s.items.get('recall')?.result)}));
+        .map(s => ({key: s.key, title: s.title, recall: !s.items.get('recall')?.inactive && needsReview(s.items.get('recall')?.result)}));
     },
     answer(sectionKey, itemKey, result, title = '') {
       if (!outcomes.includes(result)) return;
@@ -630,10 +658,13 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         const previous = section.items.get(itemKey);
         // Looking at the answer later cannot erase a past attempt.
         if (previous && result === 'reviewed') return false;
+        // The reader has this practice open, whatever another tab found.
+        const returned = Boolean(previous?.inactive);
+        if (returned) delete previous.inactive;
         // A reminder has no date of its own. Keep any prior practice credit
         // and leave a pending miss (including older recall records) intact.
         if (result === 'deferred') {
-          if (needsReview(previous?.result) || previous?.result === 'correct') return false;
+          if (needsReview(previous?.result) || previous?.result === 'correct') return returned;
           section.items.set(itemKey, {key: itemKey, firstAttempt: null, lastMiss: null, recovery: null,
             ...previous, result});
           return true;
@@ -648,7 +679,7 @@ export function createLedger(volume, {storage = browserStorage(), now = () => ne
         let recovery = previous?.recovery ?? null;
         const after = previous?.result === 'missed' ? previous.lastMiss : previous?.recheckAfter ?? firstAttempt;
         if (success && after !== null && today > after && today > firstAttempt) recovery ??= today;
-        if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return false;
+        if (previous?.result === result && previous.lastMiss === lastMiss && previous.recovery === recovery) return returned;
         const item = {key: itemKey, result, firstAttempt, lastMiss, recovery};
         // Distinguish a later correction from an ordinary successful recheck.
         // Earlier data does not imply that the learner ever missed a question.

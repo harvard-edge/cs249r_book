@@ -4,124 +4,123 @@
 \input{foundation_model_studysheet_numbers}
 \sheetvolume{3}
 \sheetchapter{2}{The Foundation Model}
-\sheetsources{Numbers from mlsysim and the chapter's scenarios; times are per-token floors; assumed inputs marked.}
+\sheetsources{Numbers from mlsysim and the chapter's scenarios; times are idealized estimates; assumed inputs marked.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A model call returns a \hl{proposal}, not an action. The
-runtime sizes the request, reads \hl{how generation ended} before what it
-said, checks each property with its own evidence, and prices the call.
+A model call returns only a \hl{proposal}, which is text that suggests an action or an answer. The runtime, the
+program around the model, reads \hl{how generation ended} and checks each required property before it acts.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{A proposal is not an action.}{The model proposes; the inference service runs it and reports
-  status; the runtime validates, authorizes and executes.}
-\idea{Count what the model receives.}{Tokenize the whole serialized request (roles, tool schemas,
-  wrappers) with the model's tokenizer; reserve reply room.}
-\idea{Sampling is not correctness.}{Top-$\NucleusProbabilityMass$ keeps the likeliest tokens to mass $\NucleusProbabilityMass$ and renormalizes.
-  Only a recorded response replays.}
-\idea{Status before payload.}{Only a \texttt{COMPLETED} call enters the candidate
-  path. A truncated prefix can still parse; log it, never run or ``repair'' it.}
-\idea{Each check proves one property.}{Self-review re-samples
-  the same model; a fallible checker leaves defects among its passes.}
-\idea{Output and history set the cost.}{Each output token re-reads every weight. Re-sent history grows
-  with turns squared; prefix reuse keeps fresh prefill linear.}
+\idea{A proposal is not an action.}{The inference service runs the model and returns text with a status. The runtime
+  validates, authorizes, and executes the proposal, then reports the outcome to the model.}
+\idea{Count what the model receives.}{A token is a piece of text. Count the whole request, with tool definitions, using the model's tokenizer. Leave room for the reply.}
+\idea{A likely token can still be wrong.}{Sampling settings change which tokens are chosen. They do not check the
+  answer. To get exactly the same output again, reuse a recorded response.}
+\idea{Read the status first.}{Only a \texttt{COMPLETED} reply moves on to other checks. A cut-off reply can still be valid syntax.}
+\idea{Output and history drive the cost.}{In plain decoding of one request, a dense model uses every weight, so it reads them all for each output token.
+  If every turn resends the history, total input grows with the square of the turns.}
 \end{ideas}
 
-\vspace{10pt}
+\vspace{8pt}
 \sheetsec{What each check establishes}
-\begin{sheettable}{@{}l L L@{}}
+\begin{sheettable}{@{}L L L@{}}
 \thead{Check} & \thead{Establishes} & \thead{Leaves open}\\ \midrule
-Status \texttt{COMPLETED} & a whole candidate arrived & its content\\
-Schema or grammar mask & form and declared types & values, permission; a cut-off legal prefix\\
-Permission & operation and target are in the grant & that it serves the goal\\
-Tests & outcomes on the inputs run & untested cases (races)\\
+Status \texttt{COMPLETED} & generation finished normally & whether the content is right\\
+Schema check or grammar mask & the format rules it enforces are met & whether values are right or permitted\\
+Permission & the operation and target are allowed & whether it serves the goal\\
+Tests & results on the inputs that were run & untested cases, such as timing bugs\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Not \texttt{COMPLETED} (\texttt{TRUNCATED}, \texttt{REFUSED}, a timeout): quarantine. On
-truncation raise $\OutputLimit$ or emit less; a timeout leaves the remote outcome and bill unknown.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}A schema lists the fields and types a tool accepts. A grammar
+mask blocks tokens that break that format, but a reply can still be cut off.\par\vspace{2pt}
+Quarantine a reply with any other status (\texttt{TRUNCATED}, \texttt{REFUSED}, a timeout). Log it. Never run or ``repair'' it.
+After a cut-off, allow more output or ask for less. After a timeout, the call may still run and be billed.\par}
 
-\vspace{10pt}
-\fcard{Temperature}%
+\vspace{8pt}
+\fcard{Temperature and top-$\NucleusProbabilityMass$ sampling}%
   {\Pr(\VocabularyToken) \propto \exp\!\left(\OutputLogit_{t,\VocabularyToken} / \SamplingTemperature\right)}%
-  {Logit $\OutputLogit_{t,\VocabularyToken}$ of token $\VocabularyToken$ over temperature $\SamplingTemperature$,
-   normalized. Halving $\SamplingTemperature$ squares each weight, then renormalizes: sharper, not shown correct.}%
-  {}{}
+  {Logit $\OutputLogit_{t,\VocabularyToken}$ scores token $\VocabularyToken$ at position $t$, and
+   $\SamplingTemperature$ is the temperature. The exponentials are rescaled to sum to 1. To halve
+   $\SamplingTemperature$, square each probability and rescale.}%
+  {Top-$\NucleusProbabilityMass$ keeps the likeliest tokens until their total probability reaches $\NucleusProbabilityMass$, including the
+   token that reaches it, then rescales.}{}
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Formulas you will use}
-\fcard{Admission with output headroom}%
+\fcard{Admission check: does the prompt fit?}%
   {\SequenceLength \le \ContextWindow - \OutputLimit}%
-  {Prompt $\SequenceLength$ must leave reply allowance $\OutputLimit$ inside window
-   $\ContextWindow$; hidden reasoning tokens spend $\OutputLimit$ too.}%
-  {Shrinking $\OutputLimit$ to fit invites truncation.}{}
-\fcard{Per-token floors (one call, no batching)}%
+  {Prompt $\SequenceLength$ and output limit $\OutputLimit$ share a window of $\ContextWindow$ tokens. Hidden reasoning
+   counts as output.}%
+  {Lowering $\OutputLimit$ to make a prompt fit makes a cut-off reply more likely.}{}
+\fcard{Minimum time per token (dense model, no batching or queueing)}%
   {\PerTokenPrefillTime \approx \frac{2\Parameters}{\PeakRate}, \qquad
    \PerTokenDecodeTime \ge \frac{\Parameters\,\ElementStorageSize}{\Bandwidth}}%
-  {Peak rate $\PeakRate$, memory bandwidth $\Bandwidth$, $\ElementStorageSize$ bytes per parameter; decode
-   reads all weights per output token. Reference: $\Parameters = \val{params}$B in 8-bit ($\ElementStorageSize$ = \val{weightbytes} B), \val{peak} TFLOP/s, \val{bw} TB/s gives
-   \val{tpre}~$\mu$s and \val{tdec}~ms; one output token $\approx$ \val{ratio} prompt tokens.}%
-  {Wall clock adds preparation, queueing and post-processing.}{}
+  {\emph{Prefill} reads the prompt in parallel: about $2\Parameters$ floating-point operations per token at peak rate $\PeakRate$.
+   For each output token, \emph{decode} reads all $\Parameters$ weights ($\ElementStorageSize$ bytes each) at memory bandwidth $\Bandwidth$.}%
+  {Example: $\Parameters = \val{params}$ billion, $\ElementStorageSize = \val{weightbytes}$ byte, \val{peak} trillion operations per second, and
+   \val{bw} TB/s give \val{tpre}~$\mu$s per prompt token and \val{tdec}~ms per output token, about \val{ratio} times as long.}{}
 \fcard{Append-only history}%
   {\PromptTokensSent = \TurnHorizon\BasePromptLength + \TurnAppendLength\,\frac{\TurnHorizon(\TurnHorizon-1)}{2}}%
-  {Over $\TurnHorizon$ turns: first prompt $\BasePromptLength$, $\TurnAppendLength$ appended per turn.
-   Prefix reuse cuts fresh prefill to $\BasePromptLength + (\TurnHorizon-1)\TurnAppendLength$.}%
-  {Reuse needs an identical token prefix.}%
+  {$\PromptTokensSent$ counts tokens sent in $\TurnHorizon$ turns. The first prompt has $\BasePromptLength$.
+   Each later turn resends it all and adds $\TurnAppendLength$. With prefix reuse, only $\BasePromptLength + (\TurnHorizon-1)\TurnAppendLength$ tokens need prefill.}%
+  {Prefix reuse skips a repeated start that is identical and still stored, if the model and serving setup are unchanged.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sx{205/29}
-     \pgfmathsetmacro\sy{56/\val{sentshortk}}
+     \pgfmathsetmacro\sy{38/\val{sentshortk}}
      \draw[dim] (24,0) -- (232,0);
-     \draw[dim] (24,0) -- (24,60);
+     \draw[dim] (24,0) -- (24,42);
      \foreach \t in {1,10,20,30}{\draw[dim] ({24+(\t-1)*\sx},0) -- ({24+(\t-1)*\sx},-2.5);
        \node[small, anchor=north] at ({24+(\t-1)*\sx},-4) {\t};}
      \node[small, anchor=north] at (128,-13) {turn};
-     \node[small, anchor=south west] at (2,61) {thousand input tokens; $\BasePromptLength = \val{sbase}$, $\TurnAppendLength = \val{delta}$};
+     \node[small, anchor=south west] at (2,45) {cumulative input tokens; $\BasePromptLength = \val{sbase}$, $\TurnAppendLength = \val{delta}$};
      \edef\drawsent{\noexpand\draw[accent, line width=1.1pt, x=\sx pt, y=\sy pt, shift={(24pt,0)}]
        plot coordinates {\val{curvesent}};}
      \edef\drawfresh{\noexpand\draw[muted, line width=0.9pt, x=\sx pt, y=\sy pt, shift={(24pt,0)}]
        plot coordinates {\val{curvefresh}};}
      \begin{scope}[shift={({-\sx},0)}]\drawsent\drawfresh\end{scope}
-     \node[lab, anchor=east] at (210,57) {re-sent: \val{sentshortk}k};
+     \node[lab, anchor=east] at (196,37) {total sent: \val{sentshortk}k};
      \node[lab, anchor=south east] at (230,6) {fresh prefill with reuse: \val{freshshortk}k};
    \end{tikzpicture}}
-\fcard{What a passing verdict leaves}%
+\fcard{Defects left after a passing check}%
   {\Pr(\text{defective}\mid\text{pass}) = \frac{\VerifierFalseAcceptanceRate\,\CandidateDefectRate}
    {\VerifierFalseAcceptanceRate\,\CandidateDefectRate + \Pr(\text{pass}\mid\text{valid})\,(1-\CandidateDefectRate)}}%
-  {Two different rates: defect rate $\CandidateDefectRate$; false-accept rate $\VerifierFalseAcceptanceRate = \Pr(\text{pass}\mid\text{defective})$,
-   the lever.}%
-  {Rerunning the same check is correlated: no new evidence.}{}
+  {$\CandidateDefectRate$ is the defect rate before the check. The false-acceptance rate $\VerifierFalseAcceptanceRate$ is the
+   chance that a defective candidate passes, and $\Pr(\text{pass}\mid\text{valid})$ is the chance that a valid one does.}%
+  {Repeating a check is not independent evidence.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{Whole file: \val{ytfullpre} + \val{fulldec} = \val{ytfulltot} s, misses. Local edit: \val{ytdiffprompt}
-  $\times$ \val{tpre}~$\mu$s = \val{ytdiffpre} s; + \val{diffdec} = \val{ytdifftot} s, fits at the floors, \val{ytmargin} s spare. Prefill now
-  dominates the local edit: reuse the prefix.}
-\ans{1}{(a) Ceiling \val{qwin} $-$ \val{qres} = \val{qceil}; turn \val{qlast} sends \val{qlastprompt}, turn \val{qnext}
-  sends \val{qnextprompt}: fails at turn \val{qnext}. Half reserve (ceiling \val{qceilhalf}) buys \val{qgain} turn (fails at
-  \val{qnexthalf}) and invites \texttt{TRUNCATED} replies. (b) \val{qsent} re-sent, \val{qfresh} fresh (append-only card).}
+\ans{Finish}{Whole file: \val{ytfullpre} + \val{fulldec} = \val{ytfulltot} s, so it misses. Local edit: \val{ytdiffprompt}
+  $\times$ \val{tpre}~$\mu$s = \val{ytdiffpre} s, plus \val{diffdec} s = \val{ytdifftot} s. It fits, with \val{ytmargin} s
+  left for delays. Prefill takes most of its time.}
+\ans{1}{(a) The prompt can use \val{qwin} $-$ \val{qres} = \val{qceil} tokens. Turn \val{qlast} sends \val{qlastprompt} and turn
+  \val{qnext} sends \val{qnextprompt}, which does not fit. Halving the reserve raises the limit to \val{qceilhalf}, so \val{qgain} more turn fits, but more replies may be cut off.
+  (b) \val{qsent} sent; \val{qfresh} need prefill (Append-only history).}
 \columnbreak
-\ans{2}{(a) \val{qpa} $<$ \val{qtopp}, \val{qtwo} $<$ \val{qtopp}, \val{qmass} $\ge$ \val{qtopp}: keep \val{qnucleuscount}, renormalized
-  \val{qra}, \val{qrb}, \val{qrc}. (b) Weights squared: \val{qsqa} $\div$ \val{qsqsum} $\approx$ \val{qtopsharp}
-  (was \val{qpa}). Not shown: temperature sets spread, not truth; choose by measured pass rate (temperature card).}
-\ans{3}{(a) Status gate: quarantine, log, retry with a larger allowance or terser format; never close the
-  fragment. (b) Schema passes; permission rejects a path outside the workspace. (c) No: a mask gives form
-  only; both are legal strings.}
-\ans{4}{\val{qnum} $\div$ (\val{qnum} + \val{qvalid}) = \val{qpost}\% of passes are defective. Rerunning the
-  identical suite adds nothing (correlated); add a different check with lower $\VerifierFalseAcceptanceRate$.}
+\ans{2}{(a) The first two total \val{qtwo}, below \val{qtopp}. The third brings the total to \val{qmass}, so keep \val{qnucleuscount}.
+  Divide by \val{qmass}: \val{qra}, \val{qrb}, \val{qrc}. (b) Square each and rescale: \val{qsqa} $\div$ \val{qsqsum} $\approx$
+  \val{qtopsharp}. No. The model's scores did not change.}
+\ans{3}{(a) The status check, because the call is \texttt{TRUNCATED}. Log the fragment, never run it, and retry with a larger output
+  limit or a shorter format. (b) The permission check. Do not run it. Send the denial back to the model
+  as the reply to its tool call. (c) No. A mask checks only form, and both have legal form.}
+\ans{4}{Defective and passing: \val{qdefp} $\times$ \val{qfa} = \val{qnum}. Valid and passing: \val{qkeep} $\times$ \val{qva} =
+  \val{qvalid}. Share: \val{qnum} $\div$ (\val{qnum} + \val{qvalid}) = \val{qpost}\%. Not reliably. The same suite is likely to miss
+  the same defects. Add a different check.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Does a whole-file edit fit a \val{deadline} s call deadline?}
-Start: \val{base} prompt tokens. A whole file adds \val{fullinstr} instruction tokens and
-emits \val{fullout}; a localized edit adds \val{diffinstr} and emits \val{diffout}. Floors: \val{tpre}~$\mu$s per
-prompt token, \val{tdec}~ms per output token.\par\vspace{5pt}
+The prompt has \val{base} tokens. A whole-file reply adds \val{fullinstr} instruction tokens and generates
+\val{fullout} tokens. A local edit, which returns only the changed lines, adds \val{diffinstr} and
+generates \val{diffout}. Use \val{tpre}~$\mu$s per prompt token and \val{tdec}~ms per output token.\par\vspace{4pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{4.6}
@@ -140,47 +139,48 @@ prompt token, \val{tdec}~ms per output token.\par\vspace{5pt}
   \node[note, anchor=south] at (\dl,41) {deadline \val{deadline} s};
 \end{tikzpicture}\par}\vspace{3pt}
 \begin{steps}
-\item Whole file: \val{fullprompt} $\times$ \val{tpre}~$\mu$s = \val{fullpre} s; \val{fullout} $\times$ \val{tdec}~ms
-  = \val{fulldec} s. Total \res{\val{fulltot} s}, past the deadline.
+\item Whole file: prefill \val{fullprompt} $\times$ \val{tpre}~$\mu$s = \val{fullpre} s; decode \val{fullout} $\times$
+  \val{tdec}~ms = \val{fulldec} s. Total: \res{\val{fulltot} s}, too late.
 \item Local edit: \val{diffprompt} $\times$ \val{tpre}~$\mu$s = \val{diffpre} s; \val{diffout} $\times$ \val{tdec}~ms
-  = \val{diffdec} s. Total \res{\val{difftot} s}, inside it at the floors (queueing adds more).
-\item Output is \val{fulloutshare}\% of the whole-file time: trimming the prompt cannot rescue it.
-\item Fitting is not accepting: \val{applies}\% of edits apply and \val{passes}\% of those pass, so
-  \res{\val{yieldpct}\%} of trials end accepted.
+  = \val{diffdec} s. Total: \res{\val{difftot} s}. It fits if delays are short.
+\item Output takes \val{fulloutshare}\% of the whole-file time, so a shorter prompt is not enough.
+\item An edit on time can still be wrong. Suppose every local edit arrives on time, \val{applies}\% can be applied, and
+  \val{passes}\% of those pass the tests. Then \res{\val{yieldpct}\%} are accepted.
 \end{steps}
-\takeaway{Shrink what the model emits; judge formats by accepted repairs under one budget.}
+\takeaway{If decoding takes longest, shorten the output. Then check how many edits are accepted.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Common mistakes}
-\mistake{``Greedy decoding makes a served call reproducible.''}%
-  {It fixes the choice for given logits, but reduction order and serving changes alter
-   the logits. Replay recorded responses.}{}
+\mistake{``Greedy decoding makes a model call reproducible.''}%
+  {Greedy decoding picks the token with the highest logit, but a different server setup or rounding order can change the logits. To reproduce a run, replay the recorded response.}{}
 \mistake{``If a call fails, send it again.''}%
-  {An identical whole-file retry spends another \val{fulltot} s and misses again; the same limit can truncate again. Route on status.}{}
+  {Generating the same whole file again takes another \val{fulltot} s and misses the deadline again. A truncated call can
+   hit the same limit. Read the status, then choose the fix.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Same deadline, a \val{ytbase}-token prompt}
-\assumed{} the repository context grows to \val{ytbase} tokens; all else as above.\par\vspace{4pt}
+\assumed{} the prompt grows to \val{ytbase} tokens. Everything else stays the same.\par\vspace{4pt}
 \textbf{Given:} whole-file prefill \val{ytfullprompt} $\times$ \val{tpre}~$\mu$s $=$ \val{ytfullpre} s.\par
-\textbf{You:} finish both totals. Which format still fits, and which term now dominates the local edit?\par\vspace{30pt}
+\textbf{You:} find the total time for each format. Which one meets the deadline? Does prefill or decode now take most of the local edit's time?
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} the front curve's agent (\val{sbase} tokens, \val{delta} appended per turn), a \val{qwin}-token
-  window, \val{qres} reserved. (a) At which turn does the prompt stop fitting? Does halving the reserve help
-  much? (b) Over \val{qturns} turns, how many tokens are re-sent, and how many need fresh prefill with reuse?
-\item \assumed{} unit-temperature probabilities \val{qpa}, \val{qpb}, \val{qpc}, \val{qpd}. (a) Which tokens survive
-  top-$\NucleusProbabilityMass$ with $\NucleusProbabilityMass = \val{qtopp}$, at what probabilities? (b) At $\SamplingTemperature = \val{qtau}$, no truncation: top token's probability? More likely correct?
-\item Which check stops each, and what next? (a) A call hits its output limit; the fragment
-  \mbox{\texttt{rm -rf /tmp/scratch}} parses. (b) A \texttt{COMPLETED} call, granted reads inside the workspace only, proposes
-  \texttt{read\_file("../../etc/passwd")}. (c) Would a grammar mask have prevented either?
-\item \assumed{} \val{qdef}\% of patches are defective; a test suite passes defective patches with
-  probability \val{qfa} and valid ones with \val{qva}. What share of passing patches is defective? Does rerunning
-  the identical suite help?
+\item \assumed{} an agent resends its full history. Its first prompt has \val{sbase} tokens and each later turn adds \val{delta}. The window holds \val{qwin}
+  tokens, with \val{qres} reserved for output. (a) Which turn is the first whose prompt does not fit? How many more turns fit if
+  you halve the reserve, and what is the risk? (b) Over \val{qturns} turns, how many prompt tokens are sent, and how many need prefill with prefix reuse?
+\item \assumed{} at temperature 1, four tokens have probabilities \val{qpa}, \val{qpb}, \val{qpc}, and \val{qpd}. (a) Which does
+  top-$\NucleusProbabilityMass$ keep with $\NucleusProbabilityMass = \val{qtopp}$, and with what new probabilities? (b) Without
+  top-$\NucleusProbabilityMass$, what is the top token's probability at $\SamplingTemperature = \val{qtau}$? Is that token now more likely to
+  be correct?
+\item In (a) and (b), which check stops the action, and what should the runtime do next? (a) A call hits its output limit, and the
+  fragment \mbox{\texttt{rm -rf /tmp/scratch}} is a valid command. (b) A \texttt{COMPLETED} call proposes
+  \texttt{read\_file("../../etc/passwd")}, but the agent may read only inside its workspace. (c) Would a grammar mask have
+  stopped either?
+\item \assumed{} \val{qdef}\% of patches are defective. A test suite passes defective patches with probability \val{qfa} and valid ones with \val{qva}. What share of passing patches is defective? Will rerunning the suite catch the missed defects?
 \end{qs}
 \end{rightcol}
 \end{document}

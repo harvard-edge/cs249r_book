@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { getRepoRoot } from './utils/workspace';
+import { getRepoRoot, parseQmdFile } from './utils/workspace';
 import { BuildTreeProvider } from './providers/buildTreeProvider';
 import { DebugTreeProvider } from './providers/debugTreeProvider';
 import { PrecommitTreeProvider } from './providers/precommitTreeProvider';
@@ -251,16 +251,18 @@ function activateInner(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('mlsysbook.verifySectionIds', () => {
       if (!root) { return; }
+      const volFlag = getActiveVolumeFlag();
       runInVisibleTerminal(
-        './binder/binder check headers --vol1',
+        `./binder/binder check headers ${volFlag}`,
         root,
         'Verify Section IDs',
       );
     }),
     vscode.commands.registerCommand('mlsysbook.validateCrossReferences', () => {
       if (!root) { return; }
+      const volFlag = getActiveVolumeFlag();
       runInVisibleTerminal(
-        './binder/binder check labels --scope orphans --vol1',
+        `./binder/binder check labels --scope orphans ${volFlag}`,
         root,
         'Validate Cross-References',
       );
@@ -313,6 +315,16 @@ function activateInner(context: vscode.ExtensionContext): void {
   if (vscode.window.activeTextEditor?.document.uri.fsPath.endsWith('.qmd')) {
     healthManager.runFastChecks(vscode.window.activeTextEditor.document);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Active-editor volume helper
+// ---------------------------------------------------------------------------
+
+function getActiveVolumeFlag(): string {
+  const uri = vscode.window.activeTextEditor?.document.uri;
+  const volume = uri ? parseQmdFile(uri)?.volume : undefined;
+  return `--${volume ?? 'vol1'}`;
 }
 
 // ---------------------------------------------------------------------------

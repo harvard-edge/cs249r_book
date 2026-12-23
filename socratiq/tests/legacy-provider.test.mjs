@@ -51,7 +51,7 @@ test('disabled custom API does not suppress the configured provider', async () =
   assert.notEqual(new URL(requested).hostname, 'constructed.invalid');
 });
 test('custom API streaming failure never forwards the prompt to the hosted service', async () => {
-  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid',provider:'openai'}});
+  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid',provider:'openai',apiKey:'constructed-key',saveLocally:true}});
   const called = [];
   globalThis.fetch = async url => {called.push(url); return new URL(url).hostname === 'constructed.invalid' ? new Response('Constructed failure', {status:503}) : new Response(frame('Constructed fallback') + 'data: [DONE]\n');};
   await assert.rejects(collect(tryMultipleProvidersStream({prompt:'Constructed private prompt'})), /custom API request failed/);
@@ -101,7 +101,7 @@ test('legacy quiz wrappers never bypass a failed selected custom service', async
 });
 
 test('legacy quiz wrapper parses the selected custom service response', async () => {
-  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid/chat',provider:'openai'}});
+  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid/chat',provider:'openai',apiKey:'constructed-key',saveLocally:true}});
   const called = [];
   globalThis.fetch = async url => {called.push(url); return Response.json({choices:[{message:{content:JSON.stringify({questions:[{question:'Constructed custom question',answers:[{text:'Constructed',correct:true}]}]})},finish_reason:'stop'}]});};
   const result = await callCloudflareWithLegacyFormat({prompt:'Constructed quiz task',quote:'Constructed source',context:{title:'Constructed',url:'https://constructed.invalid',position:{scrollY:0}}});
@@ -132,7 +132,7 @@ test('default legacy streaming uses the public gateway and quoted shared learner
 });
 
 test('explicit custom endpoint keeps policy, conversation, and learner calibration', async () => {
-  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid/chat',provider:'openai',model:'constructed-model'}});
+  settings({customAPI:{enabled:true,endpoint:'https://constructed.invalid/chat',provider:'openai',model:'constructed-model',apiKey:'constructed-key',saveLocally:true}});
   let request;
   globalThis.fetch = async (url, options) => {request = {url,body:JSON.parse(options.body)}; return new Response(frame('Constructed answer') + 'data: [DONE]\n');};
   await collect(tryMultipleProvidersStream({prompt:'Constructed task',systemPrompt:'Constructed policy',messages:[{role:'user',content:'Prior task'},{role:'assistant',content:'Prior answer'},{role:'user',content:'Constructed task'}],learnerPreferences:{level:'beginner',instructions:'Constructed request preference'}}));

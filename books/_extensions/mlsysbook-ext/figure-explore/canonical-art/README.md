@@ -20,6 +20,6 @@ updating the manifest. Add any new external figure inputs to the declared input
 closure. Current figure bodies have no external data/image inputs; the manifest
 also records the shared diagram defaults and renderer contract.
 
-`binder/tests/test_reviewed_figure_assets.py` exercises actual Quarto rendering
+`binder/tests/book/figures/test_reviewed_figure_assets.py` exercises actual Quarto rendering
 and source, metadata, option, dependency, ownership, structure, and asset drift
 controls. Full book builds and browser checks remain release requirements.

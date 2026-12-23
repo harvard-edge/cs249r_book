@@ -55,14 +55,18 @@ def chapter_examples(
 class FieldIndex:
     """One lazy lookup per compilation, including scoped and refresh runs."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, validate_taxonomy: bool = True):
         self.root = root
+        self.validate_taxonomy = validate_taxonomy
 
     @cached_property
     def _bundle(self):
-        from ..field_graph import load_unified_taxonomy
-
-        bundle = load_unified_taxonomy(self.root)
+        if self.validate_taxonomy:
+            from ..field_graph import load_unified_taxonomy
+            bundle = load_unified_taxonomy(self.root)
+        else:
+            from ..field_graph import load_unified_taxonomy_raw
+            bundle = load_unified_taxonomy_raw(self.root)
         if not bundle:
             raise ConceptGraphError(
                 "Chapter field references require taxonomy/taxonomy.yml"
