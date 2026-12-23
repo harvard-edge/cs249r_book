@@ -38,6 +38,7 @@ _VOLUME_DIR = re.compile(r"^books/(vol[1-4])/")
 NON_BOOK = (
     "staffml/", "tinytorch/", "kits/", "labs/", "instructors/", "mlperf-edu/",
     "socratiq/", "courses/", "site/", "mlsysim/docs/", "mlsysim/vscode-ext/",
+    "binder/vscode-ext/", "binder/postBuild", "binder/requirements.txt",
     ".github/",
     "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SECURITY.md", "CITATION.cff",
 )

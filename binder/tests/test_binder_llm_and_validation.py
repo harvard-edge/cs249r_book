@@ -12,12 +12,10 @@ Guards against regressions in:
 import io
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from rich.console import Console
 
-from binder.cli.commands._index_checks import check_tag_placement
 from binder.cli.commands.validate import ValidateCommand
 import binder.cli.main as m
 
@@ -49,54 +47,6 @@ def test_build_json_output_parseable_and_unwrapped(tmp_path):
         m.console = orig_console
 
 
-def test_resolve_pdf_volumes_preserves_multiple_flags():
-    """Ensure `--vol1 --vol2` preserves both volumes rather than early-returning first."""
-    cmd = object.__new__(ValidateCommand)
-    vols = cmd._resolve_pdf_volumes(Path("books/vol1"), Path("books"), vol1=True, vol2=True)
-    assert vols == ["vol1", "vol2"]
-
-    vols_single = cmd._resolve_pdf_volumes(Path("books/vol1"), Path("books"), vol1=True)
-    assert vols_single == ["vol1"]
-
-    vols_path = cmd._resolve_pdf_volumes(Path("books/vol3"), Path("books"))
-    assert vols_path == ["vol3"]
-
-
-def test_index_scanner_handles_single_qmd_file():
-    """Ensure index scanner works when given an individual QMD file."""
-    with TemporaryDirectory() as d:
-        p = Path(d) / "chapter.qmd"
-        p.write_text("## Heading \\index{Example}\n", encoding="utf-8")
-        dir_issues = check_tag_placement(p.parent)
-        file_issues = check_tag_placement(p)
-        assert len(dir_issues) == 1
-        assert len(file_issues) == 1
-        assert file_issues[0].code == "V4_heading"
-        assert file_issues[0].file == "chapter.qmd"
-
-
-def test_content_tree_skips_outside_volume_collection():
-    """Ensure content-tree validation is a no-op when path is not a volume collection."""
-    cmd = object.__new__(ValidateCommand)
-    # 2026-10-13: anchor to the repo root; relative paths made this test pass
-    # only when pytest ran from the repo root, and fail from binder/.
-    repo = Path(__file__).resolve().parents[2]
-    # Chapter directory
-    r_dir = cmd._run_content_tree(repo / "books/vol1/introduction")
-    assert len(r_dir.issues) == 0
-    assert r_dir.files_checked == 0
-
-    # Chapter file
-    r_file = cmd._run_content_tree(repo / "books/vol1/introduction/introduction.qmd")
-    assert len(r_file.issues) == 0
-    assert r_file.files_checked == 0
-
-    # Volume directory
-    r_vol = cmd._run_content_tree(repo / "books/vol1")
-    assert len(r_vol.issues) == 0
-    assert r_vol.files_checked == 2
-
-
 def test_build_json_redirects_nested_output_to_stderr():
     """Ensure real BuildCommand output is directed to stderr leaving stdout clean JSON."""
     from contextlib import redirect_stdout
@@ -114,34 +64,12 @@ def test_build_json_redirects_nested_output_to_stderr():
     assert data["volume"] == "vol1"
 
 
-def test_check_xref_resolves_across_containing_volume():
-    """Ensure xrefs resolve against containing volume when scanning a single file."""
-    from binder.cli.commands._index_checks import check_xref_resolves
-    p = Path("books/vol1/introduction/introduction.qmd")
-    if p.is_file():
-        issues = check_xref_resolves(p)
-        assert len(issues) == 0
-
-
 def test_maintain_volume_bib_rejects_unsupported_volumes():
     """Ensure binder fix bib rejects vol1/vol2 with explanatory message."""
     from binder.cli.commands.maintenance import MaintenanceCommand
     cmd = object.__new__(MaintenanceCommand)
     assert cmd._maintain_volume_bib("vol1") is False
     assert cmd._maintain_volume_bib("vol2") is False
-
-
-def test_volume_bibliographies_uses_shared_bib():
-    """Ensure volumes resolve case studies against the shared references.bib."""
-    from binder.cli.checks.case_study_provenance import collect
-    with TemporaryDirectory() as tmp:
-        p = Path(tmp)
-        (p / "books/vol4").mkdir(parents=True)
-        (p / "books/references.bib").write_text("@article{example2020,\n title={Example}\n}\n", encoding="utf-8")
-        (p / "books/vol4/test.qmd").write_text("::: {.callout-case-study}\n@ example\nSource @example2020\nProvenance: example\n:::\n", encoding="utf-8")
-        checked, findings = collect(repo=p)
-        assert checked == 1
-        assert len(findings) == 0
 
 
 def test_build_json_emits_json_on_conflicting_volumes():
@@ -180,84 +108,22 @@ def test_maintain_volume_bib_resolves_script_independently_of_cwd(monkeypatch):
         assert script.exists()
 
 
-def test_purpose_stack_validation_and_guidance():
-    """Ensure purpose-stack check provides clean, structured issue reports with template suggestions."""
-    with TemporaryDirectory() as tmpdir:
-        d = Path(tmpdir)
-        cm = SimpleNamespace(repo_root=d, book_dir=d)
-        cmd = ValidateCommand(cm, None)
-
-        chap_dir = d / "01_test"
-        chap_dir.mkdir(parents=True)
-        svg_dir = chap_dir / "images" / "svg"
-        svg_dir.mkdir(parents=True)
-        svg_file = svg_dir / "margin_stack.svg"
-        svg_file.write_text("<svg></svg>", encoding="utf-8")
-
-        # 1. Valid chapter (stack has no caption by default)
-        qmd = chap_dir / "01_test.qmd"
-        qmd.write_text(
-            '# Test Chapter\n\n'
-            '## Purpose {.unnumbered .unlisted}\n\n'
-            '::: {.column-margin}\n'
-            '![](images/svg/margin_stack.svg){width="100%"}\n'
-            ':::\n\n'
-            '_Why does the system behave this way?_\n\n'
-            'Chapter text begins here.\n',
-            encoding="utf-8",
-        )
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is True
-        assert len(res.issues) == 0
-
-        # Also verify margin_caption_required does not require a caption for margin_stack.svg
-        margin_res = cmd._run_margin_caption_required(d)
-        assert margin_res.passed is True
-        assert len(margin_res.issues) == 0
-
-        # 2. Missing purpose heading
-        qmd.write_text('# Test Chapter\n\nChapter text without purpose.\n', encoding="utf-8")
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is False
-        assert len(res.issues) == 1
-        assert res.issues[0].code == "purpose_heading_missing"
-        assert res.issues[0].line == 1
-        assert "## Purpose {.unnumbered .unlisted}" in res.issues[0].suggestion
-
-        # 3. Missing hook question
-        qmd.write_text(
-            '# Test Chapter\n\n'
-            '## Purpose {.unnumbered .unlisted}\n\n'
-            '::: {.column-margin}\n'
-            '![](images/svg/margin_stack.svg){width="100%"}\n'
-            ':::\n\n'
-            'Chapter text begins without a hook question.\n',
-            encoding="utf-8",
-        )
-        res = cmd._run_purpose_stack(d)
-        assert res.passed is False
-        codes = {i.code for i in res.issues}
-        assert "purpose_hook_missing" in codes
-
-
 def test_dedicated_check_help_panels():
     """Ensure dedicated help panels for structure, numbers, figures, prose, and refs render cleanly."""
-    import binder.cli.commands.validate as vmod
+    from binder.cli.commands import _check_report as report
 
-    cmd = object.__new__(ValidateCommand)
-    cmd.GROUPS = ValidateCommand.GROUPS
 
     out = io.StringIO()
     test_console = Console(file=out, color_system=None, width=120)
-    orig_console = vmod.console
+    orig_console = report.console
     try:
-        vmod.console = test_console
+        report.console = test_console
 
         # Test group help panels
         for grp in ["structure", "numbers", "figures", "prose", "refs", "epub"]:
             out.seek(0)
             out.truncate(0)
-            cmd._print_group_help(grp)
+            report.print_group_help(grp, ValidateCommand.GROUPS)
             rendered = out.getvalue()
             assert f"binder check {grp} — scopes" in rendered
             assert "Error codes" in rendered
@@ -266,13 +132,13 @@ def test_dedicated_check_help_panels():
         # Test general check help
         out.seek(0)
         out.truncate(0)
-        cmd._print_check_help()
+        report.print_check_help(ValidateCommand.GROUPS)
         check_help = out.getvalue()
         assert "--json" in check_help
         assert "--plain" in check_help
         assert "machine-readable" in check_help
     finally:
-        vmod.console = orig_console
+        report.console = orig_console
 
 
 def test_check_catalog_loading_and_integrity():

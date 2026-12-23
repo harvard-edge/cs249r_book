@@ -1,179 +1,56 @@
-# Windows Quarto Build Container
+# Windows Quarto Build Container (`binder/docker/windows/`)
 
-This directory contains the Windows Server 2022 container configuration for building the MLSysBook with Quarto.
+Windows Server 2022 LTSC build container definition for MLSysBook.
 
-## 🐳 Container Features
+For GHCR registry paths, workflow triggers, weekly schedules, image size notes, and `gh workflow run` examples, see [`binder/docs/CONTAINER_BUILDS.md`](../../docs/CONTAINER_BUILDS.md).
 
-- **Base Image**: Windows Server 2022 LTSC
-- **PowerShell**: 7.4.1 (ZIP install, container-safe)
-- **Quarto**: latest stable release, resolved at build time (Scoop)
-- **Python**: 3.13.1 + production dependencies
-- **TeX Live**: 2025 snapshot with required packages
-- **R**: 4.5.2 + R Markdown packages
-- **Graphics**: Ghostscript, Poppler (pdftotext), Inkscape (via Scoop)
+## Files
 
-## 🔧 Key Fixes Applied
+```text
+binder/docker/windows/
+├── Dockerfile             # Windows Server 2022 LTSC container definition (Phases 0–15)
+├── README.md              # This file
+├── install_texlive.ps1    # Direct CTAN install-tl runner + tl_packages + cleanup
+└── verify_r_packages.R    # Post-install R package verification
+```
 
-### 1. PowerShell 7 Path Issues
-- **Problem**: Using `pwsh` shorthand can fail in containers
-- **Fix**: Use full path `C:\Program Files\PowerShell\7\pwsh.exe`
+All shared dependency manifests (`requirements.txt`, `install_packages.R`, `required_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
 
-### 2. TeX Live Installation
-- **Problem**: `Start-Process` without `-NoNewWindow` can hang
-- **Fix**: Added `-NoNewWindow` flag for container compatibility
-- **Problem**: Comments in `tl_packages` file
-- **Fix**: Filter out comment lines when installing packages
+## Key Toolchain Details
 
-### 3. TikZ Test Document
-- **Problem**: Complex here-string with backticks
-- **Fix**: Simplified to standard multi-line string
+- **Base image**: `mcr.microsoft.com/windows/server:ltsc2022`
+- **PowerShell**: 7.4.1 via container-safe ZIP install (`C:\Program Files\PowerShell\7\pwsh.exe`)
+- **Quarto**: Latest stable release via Scoop (`r-bucket/quarto`; honors optional `ARG QUARTO_VERSION=`)
+- **Python**: Unpinned Scoop Python (`scoop install main/python`, with `python3.exe` alias) installing `binder/tools/dependencies/requirements.txt` (not `requirements.lock.txt`, which is compiled for Linux x86_64 / Python 3.12)
+- **R**: R 4.5.2 (`scoop install main/r@4.5.2`) + CRAN packages in `C:/r-lib`
+- **TeX Live**: Installed via `install_texlive.ps1` (`ARG TEXLIVE_VERSION=latest`, `scheme-basic` + `tl_packages`, stable junction at `C:\texlive\bin\windows`)
+- **Graphics & PDF tools**: Ghostscript, Poppler (`pdftotext`), Inkscape, Graphviz (`dot`), and `rsvg-convert` (Scoop, Chocolatey fallback for `rsvg-convert`)
 
-### 4. Package Installation
-- **Problem**: Silent failures in package installation
-- **Fix**: Added verbose output and better error handling
+## Build Phases (`Dockerfile`)
 
-## 🚀 Building the Container
+- **Phase 0 — Base setup**: Creates `C:\temp` and `C:\r-lib`; sets `R_LIBS_USER`, `QUARTO_LOG_LEVEL`, `PYTHONIOENCODING`, `LANG`, `LC_ALL`, and `TMP`/`TEMP`.
+- **Phase 1 — PowerShell 7**: Downloads and extracts PowerShell 7.4.1 ZIP into `C:\Program Files\PowerShell\7`, adds it to `PATH`, and switches Docker `SHELL` to `pwsh.exe`.
+- **Phase 2 — Chocolatey**: Installs Chocolatey and configures CI timeouts/progress settings.
+- **Phase 3 — Copy dependency manifests**: Copies `requirements.txt`, R scripts, `tl_packages`, `verify_r_packages.R`, and `install_texlive.ps1` to `C:/temp/`.
+- **Phase 4 — Scoop**: Installs Scoop, Git, `r-bucket`, and `extras`, and adds Scoop shims to `PATH`.
+- **Phase 5 — Quarto**: Installs Quarto via Scoop (`r-bucket/quarto`, latest stable or `QUARTO_VERSION`).
+- **Phase 6 — Ghostscript and Poppler**: Installs `main/ghostscript` and `main/poppler` (`pdftotext`) via Scoop.
+- **Phase 7 — Inkscape, Graphviz, and `rsvg-convert`**: Installs SVG and diagram tools via Scoop (with Chocolatey fallback for `rsvg-convert`).
+- **Phase 8 — Python**: Installs unpinned `main/python` via Scoop and creates a `python3.exe` alias.
+- **Phase 9 — Python packages**: Installs dependencies from `binder/tools/dependencies/requirements.txt`.
+- **Phase 10 — Visual C++ Redistributable**: Installs `vcredist-all` via Chocolatey (required for Quarto DLLs on Windows).
+- **Phase 11 — R**: Installs `main/r@4.5.2` via Scoop.
+- **Phase 12 — R packages**: Installs packages into `C:/r-lib` via `install_packages.R` and verifies them with `verify_r_packages.R`.
+- **Phase 13 — TeX Live**: Runs `install_texlive.ps1` (trying three CTAN mirrors, installing `tl_packages`, removing TeX docs/sources) and verifies `lualatex`.
+- **Phase 14 — Cleanup and environment setup**: Deletes temporary manifests and Scoop/Chocolatey/pip caches; sets `QUARTO_LOG_LEVEL=DEBUG`.
+- **Phase 15 — Commit `PATH` metadata**: Writes the consolidated `PATH` via Docker `ENV` so runtime containers inherit every tool shim.
+- **Final checks**: Sets `WORKDIR C:/workspace` and runs isolated verification steps for Quarto, Python, Python3, R, LaTeX (`lualatex`), Ghostscript, Inkscape, and `rsvg-convert`.
 
-### Prerequisites
-- Windows Docker Desktop or Windows Server with Docker
-- At least 8GB RAM available for Docker
-- 20GB+ free disk space
+## Local Build and Smoke Test
 
-## Local Build
-To build the Windows container locally, run the following command from the repository root (context is the repo root, same as CI):
+Prerequisites: Windows host with Docker configured for Windows containers (allow 8+ GB RAM and 20+ GB free disk space; a cold build can take 1–2+ hours). Run from the **repository root** (same context as [`.github/workflows/infra-container-windows.yml`](../../../.github/workflows/infra-container-windows.yml)):
+
 ```powershell
 docker build -f binder/docker/windows/Dockerfile -t mlsysbook-windows .
+docker run --rm mlsysbook-windows pwsh -NoProfile -Command "quarto --version; python --version; Rscript --version; lualatex --version"
 ```
-
-### Testing
-After a successful build, a quick smoke test:
-```powershell
-docker run --rm mlsysbook-windows pwsh -NoProfile -Command "quarto --version; python --version"
-```
-
-## Workflow
-The container is built and pushed to the GitHub Container Registry via the [`infra-container-windows.yml`](../../../.github/workflows/infra-container-windows.yml) workflow.
-This workflow is triggered manually or on a schedule.
-
-## Notes
-- Building the Windows container can take a significant amount of time (often over 2 hours).
-- The image is large due to the comprehensive set of pre-installed dependencies.
-
-## 📋 Build Phases
-
-1. **Base Setup**: Directories, environment variables
-2. **PowerShell 7**: ZIP installation (container-safe)
-3. **Chocolatey**: Package manager installation
-4. **Dependencies**: Copy required files
-5. **Quarto**: ZIP installation with PATH setup
-6. **Python**: 3.13.1 + production requirements
-7. **Graphics**: Ghostscript, Poppler, Inkscape
-8. **TeX Live**: 2025 snapshot + packages
-9. **R**: 4.5.2 + R Markdown packages
-10. **Cleanup**: Remove temporary files
-
-## 🔍 Verification Steps
-
-The container includes comprehensive verification:
-
-- **PowerShell 7**: Version check
-- **Quarto**: Version and command availability
-- **Python**: Version and pip functionality
-- **TeX Live**: Package verification with `kpsewhich`
-- **Fonts**: Helvetica font files verification
-- **TikZ**: Smoke test with PDF generation
-- **R**: Package installation verification
-
-## ⚠️ Common Issues & Solutions
-
-### 1. Build Timeouts
-- **Cause**: Large downloads (TeX Live, Python packages)
-- **Solution**: Increased timeout values in Dockerfile
-
-### 2. PATH Issues
-- **Cause**: Windows PATH not properly updated
-- **Solution**: Explicit PATH manipulation with regex escaping
-
-### 3. Package Installation Failures
-- **Cause**: Network issues or missing dependencies
-- **Solution**: Added verbose output and error checking
-
-### 4. Memory Issues
-- **Cause**: TeX Live installation requires significant memory
-- **Solution**: Use `scheme-infraonly` for minimal installation
-
-## 🧪 Testing
-
-### Run Container
-```powershell
-docker run -it mlsysbook-windows pwsh
-```
-
-### Test Quarto
-```powershell
-quarto --version
-quarto check
-```
-
-### Test Python
-```powershell
-python --version
-python -c "import nltk; print('NLTK available')"
-```
-
-### Test R
-```powershell
-R --version
-Rscript -e "library(rmarkdown); print('R Markdown available')"
-```
-
-### Test TeX Live
-```powershell
-lualatex --version
-kpsewhich pgf.sty
-```
-
-## 📊 Performance Notes
-
-- **Build Time**: ~45-60 minutes on typical hardware
-- **Image Size**: ~8-12GB (includes TeX Live, R, Python)
-- **Memory Usage**: 4-6GB during build, 2-3GB runtime
-- **Disk Space**: 15-20GB for build cache
-
-## 🔧 Troubleshooting
-
-### Build Fails on TeX Live
-```powershell
-# Check available memory
-docker system df
-docker system prune -f
-```
-
-### PowerShell Issues
-```powershell
-# Verify PowerShell 7 installation
-docker run mlsysbook-windows pwsh -Command "Get-Host"
-```
-
-### Package Installation Issues
-```powershell
-# Check Chocolatey installation
-docker run mlsysbook-windows choco --version
-```
-
-## 📝 Maintenance
-
-### Updating Dependencies
-1. Update version numbers in Dockerfile
-2. Test with validation script
-3. Rebuild and verify all components
-
-### Adding New Packages
-1. Add to appropriate phase in Dockerfile
-2. Update verification steps
-3. Test thoroughly
-
-### Security Updates
-- Regularly update base image
-- Monitor for CVE reports
-- Update package versions as needed

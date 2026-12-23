@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import pytest
-from binder.cli.checks.code_exec import check_code_exec
+from binder.cli.core.cell_runner import first_failure
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BOOKS_DIR = REPO_ROOT / "books"
@@ -20,6 +20,6 @@ def get_qmd_files():
 @pytest.mark.parametrize("qmd_path", get_qmd_files(), ids=lambda p: p.relative_to(BOOKS_DIR).as_posix())
 def test_qmd_blocks_execute(qmd_path):
     """Verify that every python block in a book QMD file executes without error."""
-    issues = check_code_exec(qmd_path)
-    if issues:
-        pytest.fail(f"{issues[0].file.relative_to(BOOKS_DIR)} L{issues[0].line}: {issues[0].message}")
+    failure = first_failure(qmd_path, qmd_path.read_text(encoding="utf-8"))
+    if failure:
+        pytest.fail(f"{qmd_path.relative_to(BOOKS_DIR)} L{failure.line}: {failure.message}")

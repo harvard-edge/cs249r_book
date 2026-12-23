@@ -106,8 +106,8 @@ From the repository root, the following are useful integration checks:
 ```bash
 PYTHONPATH=mlsysim:labs python -m pytest -c labs/pytest.ini \
   labs/tests/test_engine.py labs/tests/test_rationale.py labs/tests/test_registry_refs.py
-PYTHONPATH=mlsysim:binder python -m pytest \
-  binder/tests/test_mlsysim_registry_coverage.py binder/tests/test_registry.py
+PYTHONPATH=mlsysim python -m pytest \
+  binder/tests/test_mlsysim_registry_coverage.py mlsysim/tests/registry/test_registry_smoke.py
 PYTHONPATH=mlsysim python mlsysim/paper/scripts/generate_paper_values.py --check
 PYTHONPATH=mlsysim python mlsysim/paper/scripts/validate_anchors.py
 ```

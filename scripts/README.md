@@ -9,5 +9,6 @@ not belong to the book CLI.
 
 | Folder | Purpose |
 |--------|---------|
+| [`infra/`](infra/README.md) | GitHub Actions workflow-run and GHCR container cleanup utilities. |
 | `release-smoke/` | Playwright smoke checks for the published sites (`node smoke.mjs <site>`; site keys in `sites.json`, reports under `reports/`). |
 | `version/` | Shared release hash/manifest helpers used by site workflows. |

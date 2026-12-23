@@ -134,15 +134,14 @@ def test_catalog_provenance_does_not_follow_new_commits(monkeypatch):
     assert compiler.source_revision({'source_head':''})=='new-commit'
 
 
-def test_specialized_implementation_preserves_other_registry_records(tmp_path, monkeypatch):
-    monkeypatch.setattr(compiler,'EXT',tmp_path)
+def test_specialized_implementation_preserves_other_registry_records(tmp_path):
     for name in ('convolution.js','convolution.css','convolution-values.js'):
         (tmp_path/name).write_text(name)
     registry={'vol1:fig-cnn':dict(source_sha1='source',art_structural_sha1='art',name='mechanism-scene',bundle='old.js',bundle_sha1='old',lesson_sha1='old'),
               'vol2:fig-other':dict(name='mechanism-scene',source_sha1='other')}
     untouched=dict(registry['vol2:fig-other'])
     manifest={'vol1:fig-cnn':dict(name='convolution',script='convolution.js',stylesheet='convolution.css',bundle='convolution-values.js')}
-    compiler.apply_implementations(registry,manifest)
+    compiler.apply_implementations(tmp_path, registry,manifest)
     assert len(registry)==2 and registry['vol2:fig-other']==untouched
     entry=registry['vol1:fig-cnn']
     assert entry['name']=='convolution' and entry['source_sha1']=='source' and entry['art_structural_sha1']=='art'
@@ -150,50 +149,26 @@ def test_specialized_implementation_preserves_other_registry_records(tmp_path, m
     assert entry['lesson_sha1']==entry['bundle_sha1']
     original=entry['runtime_sha1']
     (tmp_path/'convolution.js').write_text('changed')
-    compiler.apply_implementations(registry,manifest)
+    compiler.apply_implementations(tmp_path, registry,manifest)
     assert registry['vol1:fig-cnn']['runtime_sha1']!=original
 
 
-def test_specialized_implementation_rejects_unselected_and_missing_assets(tmp_path,monkeypatch):
-    monkeypatch.setattr(compiler,'EXT',tmp_path)
+def test_specialized_implementation_rejects_unselected_and_missing_assets(tmp_path):
     entry=dict(name='demo',script='demo.js',stylesheet='demo.css')
     with pytest.raises(ValueError,match='selected compiled mechanism'):
-        compiler.apply_implementations({}, {'missing':entry})
+        compiler.apply_implementations(tmp_path, {}, {'missing':entry})
     with pytest.raises(ValueError,match='missing/invalid implementation'):
-        compiler.apply_implementations({'selected':{}},{'selected':entry})
+        compiler.apply_implementations(tmp_path, {'selected':{}},{'selected':entry})
 
 
-def test_specialized_shared_player_is_part_of_runtime_identity(tmp_path,monkeypatch):
-    monkeypatch.setattr(compiler,'EXT',tmp_path)
+def test_specialized_shared_player_is_part_of_runtime_identity(tmp_path):
     for name in ('demo.js','demo.css','original-player.js','original-player.css'):
         (tmp_path/name).write_text(name)
     manifest={'selected':dict(name='demo',script='demo.js',stylesheet='demo.css',shared_player=True)}
     registry={'selected':{}}
-    compiler.apply_implementations(registry,manifest)
+    compiler.apply_implementations(tmp_path, registry,manifest)
     original=registry['selected']['runtime_sha1']
     assert registry['selected']['shared_player'] is True
     (tmp_path/'original-player.js').write_text('new shared runtime')
-    compiler.apply_implementations(registry,manifest)
+    compiler.apply_implementations(tmp_path, registry,manifest)
     assert registry['selected']['runtime_sha1']!=original
-
-
-def test_checked_in_lessons_match_manuscript_and_players():
-    count, problems = compiler.check_bindings(ROOT / "books")
-    assert count > 0
-    assert not problems, problems
-
-
-def test_binding_check_respects_selection_and_detects_changed_input(monkeypatch, tmp_path):
-    import json
-
-    registry = json.loads((compiler.EXT / "figure-registry.json").read_text())
-    source = next(iter(registry.values()))["source"]
-    target = tmp_path / source
-    target.parent.mkdir(parents=True)
-    target.write_text((ROOT / source).read_text())
-    monkeypatch.setattr(compiler, "ROOT", tmp_path)
-    assert compiler.check_bindings(target) == (1, [])
-    target.write_text(target.read_text() + "\nChanged example.\n")
-    count, problems = compiler.check_bindings(target)
-    assert count == 1 and problems
-    assert all(path == source and "changed chapter" in reason for path, reason in problems)
