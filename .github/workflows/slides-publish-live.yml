@@ -11,10 +11,14 @@ name: '📊 Slides · 🚀 Publish (Live)'
 #   1. BUILD_PDFS      — Compile all slide decks (pdflatex + inkscape + pdf2pptx)
 #   2. CREATE_RELEASE  — Package into ZIP archives + GitHub Release
 #   3. DEPLOY_PORTAL   — Build and deploy Quarto HTML portal
+#   4. CREATE_TAG      — Tag slides-vX.Y.Z, and draft a release that keeps its files
+#
+# The site links the files in the slides-latest release, which every publish
+# replaces. The slides-vX.Y.Z releases keep each version's files for good.
 #
 # Triggers:
-#   - push: main branch, slides/** or workflow file changes
-#   - workflow_dispatch: manual
+#   - workflow_dispatch: manual, for the slides alone
+#   - workflow_call: from publish-all-live.yml
 #
 # Deploys to: mlsysbook.ai/slides/ (portal) + GitHub Release (PDFs)
 # Secrets:    GITHUB_TOKEN
@@ -505,6 +509,20 @@ jobs:
             echo "$old"
           fi
 
+      # Stage 4 attaches these to the versioned release. The "All" archives hold
+      # the same files again, and the TinyML ones are not versioned here.
+      - name: 📦 Keep the archives for the versioned release
+        uses: actions/upload-artifact@v7
+        with:
+          name: slides-version-archives
+          path: |
+            MLSysBook-Slides-Vol*-PDF.zip
+            MLSysBook-Slides-Vol*-PPTX.zip
+            MLSysBook-Slides-Vol*-Notes.zip
+          compression-level: 0  # already compressed
+          retention-days: 7
+          if-no-files-found: error
+
   # ===========================================================================
   # Stage 3: Deploy Quarto portal
   # ===========================================================================
@@ -637,13 +655,18 @@ jobs:
     needs: [deploy-portal, prepare]
     if: needs.deploy-portal.result == 'success' && inputs.site_only != true
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20  # uploads about 1 GB of archives
     steps:
-      # Tagging needs only this commit. A full-history clone of this repository
-      # can outrun the 5-minute limit (see _release-prepare.yml).
+      # Tagging needs only this commit, not the full history of this repository
+      # (see _release-prepare.yml).
       - uses: actions/checkout@v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 📥 Download this version's archives
+        uses: actions/download-artifact@v8
+        with:
+          name: slides-version-archives
+          path: archives/
       - name: 🏷️ Create and push tag
         env:
           NEW_TAG: ${{ needs.prepare.outputs.new_tag }}
@@ -652,6 +675,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # When this job is run again after a failed upload, the tag is there.
+          tagged=$(git ls-remote origin "refs/tags/$NEW_TAG^{}" | cut -f1)
+          if [ "$tagged" = "$(git rev-parse HEAD)" ]; then
+            echo "$NEW_TAG already marks this commit."
+            exit 0
+          fi
           git tag -a "$NEW_TAG" -m "Slides $NEW_TAG: $DESCRIPTION"
           git push origin "$NEW_TAG"
       - name: 📦 Create GitHub Release (draft)
@@ -661,7 +690,12 @@ jobs:
           NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
           DESCRIPTION: ${{ inputs.description }}
         run: |
-          gh release create "$NEW_TAG" \
-            --title "Slides v${NEW_RELEASE_ID}: ${DESCRIPTION}" \
-            --notes "${DESCRIPTION}" \
-            --draft
+          set -euo pipefail
+          if ! gh release view "$NEW_TAG" > /dev/null 2>&1; then
+            gh release create "$NEW_TAG" \
+              --title "Slides v${NEW_RELEASE_ID}: ${DESCRIPTION}" \
+              --notes "${DESCRIPTION}" \
+              --draft
+          fi
+          gh release upload "$NEW_TAG" --clobber archives/*.zip
+          echo "✅ $NEW_TAG keeps $(ls archives/*.zip | wc -l) archives. Publish the draft to make them public."
