@@ -1,3 +1,4 @@
+import { isComposing } from '../../../../src_shared/composing.js';
 // import { toggleMarkdownDeActivate} from '../markdown/markdown_show.js'
 import { containsWordReference } from "../../libs/diagram/mermaid.js";
 import { generateUniqueId } from "../../libs/utils/utils.js";
@@ -47,6 +48,7 @@ export function highlight(shadowRoot) {
       e.key === "Enter" &&
       !e.shiftKey &&
       !e.ctrlKey &&
+      !isComposing(e) &&
       !contextMenuOpen
     ) {
 

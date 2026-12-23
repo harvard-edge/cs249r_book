@@ -3,7 +3,6 @@ import { getCurrentPageUrl } from './utils/textExtractor.js';
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
 import { styles } from "../cssStyles.js";
-import { escapeSidebarText } from "./utils/sanitize.js";
 
 // import { updateMarkdownPreview } from "./components/markdown/markdown";
 import { updateMarkdownPreview } from "./components/markdown/streamdown_markdown";
@@ -11,6 +10,7 @@ import { updateMarkdownPreview } from "./components/markdown/streamdown_markdown
 import { highlight, showQuiz } from "./components/highlight/highlight";
 import {
   alert,
+  ANSWER_IN_PROGRESS,
   scrollToBottom,
   scrollToTopSmooth,
   assignUniqueIdsToElementAndChildren,
@@ -826,6 +826,13 @@ async function loadContentAndRetrieveDetails(shadowEle) {
 }
 
 //  TODO: add user input
+// One answer at a time writes to a message. The lock is a property, so it is
+// never saved with the chat, and an older answer cannot release a newer one.
+function lockMessage(message) {
+  const lock = message.answering = {};
+  return () => { if (message.answering === lock) message.answering = null; };
+}
+
 async function handleGeneralAction(
   text,
   links = ["https://mlsysbook.ai/"],
@@ -862,7 +869,7 @@ async function handleGeneralAction(
   const params = getConfig_explain.return_all_fields();
   params.model = llm_model;
 
-  accumulatedResponse = "";
+  let accumulatedResponse = "";
   const tempAcummulatedMarkdown = accumulatedResponse + loaderMarkdown;
 
   const clone = get_message_element(shadowRoot, "ai");
@@ -884,66 +891,15 @@ async function handleGeneralAction(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-  let new_ans = `<details class="user-input-resubmit" style="
-background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-border: 1px solid rgba(142, 21, 55, 0.2);
-border-radius: 4px;
-padding: 0.5rem;
-margin-bottom: 1.5rem;
-">
-<summary style="
-  cursor: pointer;
-  color: var(--socratiq-accent, #8e1537);
-  font-weight: 500;
-  padding: 0.25rem;
-">User's Input</summary>
-<div class="editable-container" style="padding: 0.5rem;">
-  <div class="editable-text" contenteditable="true" style="
-    min-height: 1.5em;
-    padding: 0.25rem;
-    border-radius: 3px;
-    transition: background-color 0.2s;
-  ">${escapeSidebarText(extractQuestion(text))}</div>
-  <div style="
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-    font-size: 0.875rem;
-    color: #6c757d;
-  ">Edit, then press${" "}
-    <button class="enter-button" style="
-      padding: 0.25rem 0.5rem;
-      background-color: #f8f9fa;
-      border: 1px solid #dee2e6;
-      border-radius: 3px;
-      font-size: 0.75rem;
-      color: #6c757d;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      transition: background-color 0.2s;
-    " onmouseover="this.style.backgroundColor='#e9ecef'" 
-       onmouseout="this.style.backgroundColor='#f8f9fa'"
-       title="Press Enter to submit">
-      <span style="margin-right: 2px">➪</span> Enter
-    </button>
-    <span>to resubmit</span>
-  </div>
-</div>
-</details>
-
-\n`;
-
-  accumulatedResponse += new_ans;
+  const userInput = extractQuestion(text);
+  const unlock = lockMessage(clone);
 
   try {
     // Iterate over each chunk yielded by the generator
     for await (let chunk of query_agent(params, token)) {
       count += 1;
       accumulatedResponse += chunk;
-      updateMarkdownPreview(accumulatedResponse, clone);
+      updateMarkdownPreview(accumulatedResponse, clone, 0, '', userInput);
     }
 
     // Once all chunks have been processed, use the complete response
@@ -952,25 +908,28 @@ margin-bottom: 1.5rem;
     console.error("Error processing streamed response:", error);
     alert(shadowRoot, error + ". Please try again.", "error");
   }
-  // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
-  accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
+  try {
+    // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
+    accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
 
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-  const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
-  add_copy_paste_share_buttons(
-    shadowRoot,
-    clone,
-    ref_buttons_container,
-    accumulatedResponse
-  );
+    progressCount += 1;
+    showProgressItem(progress, progressCount);
+    const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
+    add_copy_paste_share_buttons(
+      shadowRoot,
+      clone,
+      ref_buttons_container,
+      accumulatedResponse
+    );
 
-  removeElementById(clone, "progress");
+    removeElementById(clone, "progress");
 
-  assignUniqueIdsToElementAndChildren(clone);
-  if (!ele) scrollToTopSmooth(shadowRoot);
-  replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
-
+    assignUniqueIdsToElementAndChildren(clone);
+    if (!ele) scrollToTopSmooth(shadowRoot);
+    replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
+  } finally {
+    unlock();
+  }
   await saveChatHistory();
 }
 
@@ -1231,57 +1190,7 @@ async function handleQueryActionStream(
   showProgressItem(progress, progressCount);
 
 
-  let new_ans = `<details class="user-input-resubmit" style="
-  background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-  border: 1px solid rgba(142, 21, 55, 0.2);
-  border-radius: 4px;
-  padding: 0.5rem;
-  margin-bottom: 1.5rem;
-">
-  <summary style="
-    cursor: pointer;
-    color: var(--socratiq-accent, #8e1537);
-    font-weight: 500;
-    padding: 0.25rem;
-  ">User's Input</summary>
-  <div class="editable-container" style="padding: 0.5rem;">
-    <div class="editable-text" contenteditable="true" style="
-      min-height: 1.5em;
-      padding: 0.25rem;
-      border-radius: 3px;
-      transition: background-color 0.2s;
-    ">${escapeSidebarText(text)}</div>
-    <div style="
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      margin-top: 0.5rem;
-      font-size: 0.875rem;
-      color: #6c757d;
-    ">Edit, then press${" "}
-      <button class="enter-button" style="
-        padding: 0.25rem 0.5rem;
-        background-color: #f8f9fa;
-        border: 1px solid #dee2e6;
-        border-radius: 3px;
-        font-size: 0.75rem;
-        color: #6c757d;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        transition: background-color 0.2s;
-      " onmouseover="this.style.backgroundColor='#e9ecef'" 
-         onmouseout="this.style.backgroundColor='#f8f9fa'"
-         title="Press Enter to submit">
-        <span style="margin-right: 2px">➪</span> Enter
-      </button>
-      <span>to resubmit</span>
-    </div>
-  </div>
-</details>
-
-\n`;
+  let new_ans = "";
 
   let prompt = getConfig_query.get_field("prompt");
   let messages = relatedConversations;
@@ -1324,6 +1233,7 @@ async function handleQueryActionStream(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
+  const unlock = lockMessage(clone);
   try {
     for await (let chunk of query_agent(params, token, true, true)) {
       if (count === 0) {
@@ -1332,7 +1242,7 @@ async function handleQueryActionStream(
       }
       count += 1;
       new_ans += chunk;
-      updateMarkdownPreview(new_ans, clone);
+      updateMarkdownPreview(new_ans, clone, 0, '', text);
     }
 
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
@@ -1342,7 +1252,7 @@ async function handleQueryActionStream(
       shadowRoot,
       clone,
       ref_buttons_container,
-      accumulatedResponse
+      new_ans
     );
 
     await removeElementById(clone, "progress");
@@ -1354,13 +1264,15 @@ async function handleQueryActionStream(
     // After generating the response, check if we need to update a diagram
     if (diagramId) {
       const diagramData = mermaidCache.get(diagramId);
-      if (diagramData) {
+      if (diagramData?.failed) {
+        mermaidCache.delete(diagramId);
+      } else if (diagramData) {
         // Update the cached diagram data with the new explanation
         const updatedContent = `${new_ans}\n\n### Diagram:\n\n`;
 
         accumulatedResponse = updatedContent;
 
-        updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0]);
+        await updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0], text);
 
         const messageContent = `
           ${diagramData.result}
@@ -1374,15 +1286,6 @@ async function handleQueryActionStream(
 
         // accumulatedResponse = new_ans + "\n\n---\n---\n---\n";
 
-        // If not in mermaidCache, store in diagramElementMap for later processing
-        diagramElementMap.set(diagramId, {
-          clone: clone,
-          previewId: idsTracked[0],
-          // explanation: accumulatedResponse,
-          text: accumulatedResponse,
-          timestamp: Date.now(),
-        });
-
         // Add diagram generation loader message
         //           const loadingMessage = `
         // ::: loader
@@ -1395,7 +1298,22 @@ async function handleQueryActionStream(
           loaderMarkdown +
           "\n\n---\n---\n---\n";
 
-        updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0]);
+        await updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
+
+        // The diagram may have arrived, or failed, during that render.
+        const late = mermaidCache.get(diagramId);
+        if (late) {
+          removeSkeletonLoaders(clone);
+          if (!late.failed) insertDiagramElements(late.result, clone);
+          mermaidCache.delete(diagramId);
+        } else {
+          diagramElementMap.set(diagramId, {
+            clone: clone,
+            previewId: idsTracked[0],
+            text: accumulatedResponse,
+            timestamp: Date.now(),
+          });
+        }
       }
     }
 
@@ -1408,13 +1326,18 @@ async function handleQueryActionStream(
     if (!diagramId) {
       replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
     }
-    await saveChatHistory();
+    // Saving waits two seconds. A resend need not, and a failed save must not
+    // replace this answer, or a newer one, with the offline message.
+    unlock();
+    await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
   } catch (error) {
     console.error("Error processing streamed response:", error);
     alert(shadowRoot, error + ". Network error.", "error");
 
-    await handleOfflineResponse(text, clone);
+    await handleOfflineResponse(text, clone, unlock);
     // alert(shadowRoot, error + ". Please try again.", "error");
+  } finally {
+    unlock();
   }
 }
 
@@ -1710,6 +1633,13 @@ async function createQuadrantChart(data) {
   }
 }
 
+// The answer waiting for this diagram, unless its question was sent again since.
+function takeWaitingAnswer(id) {
+  const waiting = diagramElementMap.get(id);
+  diagramElementMap.delete(id);
+  return waiting?.clone.querySelector(`#${waiting.previewId}`) ? waiting : null;
+}
+
 async function handleMermaidDiagramAction(text, id) {
   try {
     const prompt = getConfig_mermaid.get_field("prompt") + "\n" + text;
@@ -1729,15 +1659,15 @@ async function handleMermaidDiagramAction(text, id) {
         // If we get a successful result, use it immediately
         if (result.success) {
           const messageContent = `${result.element.outerHTML}`;
-          const storedData = diagramElementMap.get(id);
+          const answered = diagramElementMap.has(id);
+          const storedData = takeWaitingAnswer(id);
 
           if (storedData) {
             // Remove loaders before inserting diagram
             removeSkeletonLoaders(storedData.clone);
             insertDiagramElements(messageContent, storedData.clone);
-            await saveChatHistory();
-            diagramElementMap.delete(id);
-          } else {
+            await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+          } else if (!answered) {
             mermaidCache.set(id, {
               code: result.code,
               content: messageContent,
@@ -1761,6 +1691,14 @@ async function handleMermaidDiagramAction(text, id) {
     throw new Error(`All providers failed. Last error: ${lastError.message}`);
   } catch (error) {
     console.error("Error in handleMermaidDiagramAction:", error);
+    // Do not leave the answer waiting for a diagram that will not come.
+    if (diagramElementMap.has(id)) {
+      const waiting = takeWaitingAnswer(id);
+      if (waiting) {
+        removeSkeletonLoaders(waiting.clone);
+        await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+      }
+    } else mermaidCache.set(id, { failed: true, timestamp: Date.now() });
     return {
       success: false,
       error: error.message,
@@ -1893,6 +1831,11 @@ export function setListeners() {
     const quadrantChart = e.detail.quadrantChart;
     // const selectedNodeDataForSummative = e.detail.selectedNodesData
     const diagramId = e.detail.diagramId;
+
+    if (ele?.answering) {
+      alert(shadowRoot, ANSWER_IN_PROGRESS, "info");
+      return;
+    }
 
     if (!ele) {
       scrollToBottom(shadowRoot);
@@ -2394,7 +2337,7 @@ export async function saveChatHistory() {
   }
 }
 
-async function handleOfflineResponse(text, clone) {
+async function handleOfflineResponse(text, clone, unlock) {
   try {
     const progress = injectProgress(clone);
     addProgress(OFFLINE_PROCESS, progress);
@@ -2413,45 +2356,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    // Add the user's input section
-    offlineResponse += `<details class="user-input-resubmit" style="
-      background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-      border: 1px solid rgba(142, 21, 55, 0.2);
-      border-radius: 4px;
-      padding: 0.5rem;
-      margin-bottom: 1.5rem;
-    ">
-      <summary style="cursor: pointer; color: var(--socratiq-accent, #8e1537); font-weight: 500; padding: 0.25rem;">
-        User's Input
-      </summary>
-      <div class="editable-container" style="padding: 0.5rem;">
-        <div class="editable-text" contenteditable="true" style="
-          min-height: 1.5em;
-          padding: 0.25rem;
-          border-radius: 3px;
-          transition: background-color 0.2s;
-        ">${escapeSidebarText(text)}</div>
-        <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.875rem; color: #6c757d;">
-          <button class="enter-button" style="
-            padding: 0.25rem 0.5rem;
-            background-color: #f8f9fa;
-            border: 1px solid #dee2e6;
-            border-radius: 3px;
-            font-size: 0.75rem;
-            color: #6c757d;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            gap: 0.25rem;
-          " title="Press Enter to submit">
-            <span style="margin-right: 2px">➪</span> Enter
-          </button>
-          <span>to resubmit when online</span>
-        </div>
-      </div>
-    </details>
-
-### Related Content Found:
+    offlineResponse += `### Related Content Found:
 
 `;
 
@@ -2459,7 +2364,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     showProgressItem(progress, progressCount);
 
     // kkj Show initial loading state
-    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone);
+    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, 0, '', text);
 
     // Use fuzzy matching to find similar content
     const similarParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
@@ -2481,7 +2386,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     offlineResponse += "\n\n---\n---\n---\n";
 
     // Update the preview with the complete offline response
-    updateMarkdownPreview(offlineResponse, clone);
+    updateMarkdownPreview(offlineResponse, clone, 0, '', text);
 
     // Add reference buttons and copy/paste/share buttons
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
@@ -2497,6 +2402,7 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     // Assign unique IDs and save chat history
     const idsTracked = assignAndTrackUniqueIds(clone, ["markdown-preview"]);
+    unlock();
     await saveChatHistory();
 
     // Scroll to bottom if needed
