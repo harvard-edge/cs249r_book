@@ -32,12 +32,14 @@ const selectedOf = (chapters, current) => chapters.find(deck => deck.is_current 
 
 const needsNumber = ({ chapter }) => typeof chapter === 'string' && deckNumber(chapter) !== null;
 
-// True if stored already holds everything in card: its deck, its text and its reviews.
+// True if stored already holds everything in card: its deck, text, tags and reviews.
 function holdsCard(stored, card) {
-  const time = review => new Date(review?.date).getTime();
-  const reviews = new Set((Array.isArray(stored.reviewHistory) ? stored.reviewHistory : []).map(time));
+  const list = value => (Array.isArray(value) ? value : []);
+  const key = review => `${new Date(review?.date).getTime()} ${review?.quality}`;
+  const reviews = new Set(list(stored.reviewHistory).map(key));
+  const tags = new Set(list(stored.tags));
   return deckNumber(stored.chapter) === card.chapter && stored.question === card.question && stored.answer === card.answer
-    && card.reviewHistory.every(review => reviews.has(time(review)));
+    && card.tags.every(tag => tags.has(tag)) && card.reviewHistory.every(review => reviews.has(key(review)));
 }
 
 // Reads JSON from local storage. Returns null if there is none or it cannot be read.

@@ -284,3 +284,25 @@ test('an answer that starts while another chat is being opened is kept', {timeou
   assert.equal(await tab.evaluate(() => container.textContent), 'Two.');
   assert.match((await chats(tab))[0].html_content, /Constructed early part.*not finished/s);
 }));
+
+test('text that arrives while another chat is being opened is kept', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'}, {id: 2, title: 'Two', html_content: '<p>Two.</p>'});
+  const grow = endless => tab.evaluate(async endless => {
+    await storage.loadChat(root, 1);
+    container.innerHTML = '<div class="ai-message-chat"><p>Constructed start</p></div>';
+    container.lastElementChild.answering = {};
+    const read = db.getByKey;
+    let reads = 0;
+    db.getByKey = function(...args) {
+      if (endless || !reads) container.querySelector('p').append(` part${reads}`);
+      reads++;
+      return read.apply(db, args);
+    };
+    try { await storage.loadChat(root, 2); } finally { db.getByKey = read; }
+    return container.textContent;
+  }, endless);
+  assert.equal(await grow(false), 'Two.');
+  assert.match((await chats(tab))[0].html_content, /Constructed start part0/);
+  // An answer that grows all the time does not keep the reader from leaving.
+  assert.equal(await grow(true), 'Two.');
+}));

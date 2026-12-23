@@ -82,6 +82,38 @@ test('constructed legacy settings and import corruption preserve stored data', {
         ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
       },
     });
+    // The reader hears that a key is gone only if it is.
+    const messages = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { setItem, removeItem } = Storage.prototype;
+      const seen = {};
+      for (const blocked of [false, true]) {
+        for (const enabled of [true, false]) {
+          localStorage.setItem('userSettings', '{}');
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          root.innerHTML = htmlContent;
+          document.body.append(host);
+          const manager = new SettingsManager(root);
+          manager.init();
+          const update = key => manager.updateCustomAPI('anthropic', 'https://api.anthropic.com/v1/messages', 'claude-haiku-5-5', key, true, key ? true : enabled);
+          update('sk-ant-constructed-first-key');
+          root.querySelectorAll('.popover').forEach(popover => popover.remove());
+          const before = root.textContent;
+          if (blocked) Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException('Constructed blocked storage', 'QuotaExceededError'); };
+          try { update(''); } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
+          const text = root.textContent;
+          seen[`${blocked ? 'blocked' : 'working'} ${enabled ? 'erased' : 'off'}`] =
+            /could not be removed/.test(text) && !/could not be removed/.test(before) ? 'not removed' : /API key removed|Using SocratiQ default/.test(text) ? 'removed' : text.slice(-200);
+          host.remove();
+          localStorage.clear();
+          sessionStorage.clear();
+        }
+      }
+      return seen;
+    });
+    assert.deepEqual(messages, { 'working erased': 'removed', 'working off': 'removed', 'blocked erased': 'not removed', 'blocked off': 'not removed' });
     // Each scenario starts from a working Anthropic key and records, after every step,
     // what Study sends, what the reader panel would use, the form, and stored keys.
     const otherTab = await context.newPage();

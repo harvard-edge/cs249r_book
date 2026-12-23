@@ -60,7 +60,12 @@ async function handleAction({ detail }) {
   }
 }
 
+// event.detail.form is the quiz that was submitted.
+function saveQuiz({ detail }) {
+  return saveChatHistory(detail?.form);
+}
+
 export function listenForActions() {
   window.addEventListener("aiActionCompleted", handleAction);
-  window.addEventListener("quizSubmitted", () => saveChatHistory());
+  window.addEventListener("quizSubmitted", saveQuiz);
 }

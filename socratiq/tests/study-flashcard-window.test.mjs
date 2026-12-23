@@ -492,7 +492,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
   }, {data: {chapters: [{chapter: '12', title: 'Constructed text name', is_current: 1}], cards: []},
     local: {chapter_card_sets: [{chapter: 12, cards: [{question: 'Constructed local question', answer: 'A'}]}]}});
 
-  check('recovery keeps a card that differs from the stored one only in deck or reviews', async ({page}) => {
+  check('recovery keeps a card that differs from the stored one only in deck, tags or reviews', async ({page}) => {
     const review = {date: '2026-01-02T00:00:00.000Z', quality: 3};
     const result = await page.evaluate(async review => {
       const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
@@ -505,6 +505,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
       await recover(71, {});
       await recover(72, {reviewHistory: [review]});
       await recover(71, {reviewHistory: [review]});
+      await recover(71, {reviewHistory: [{...review, quality: 5}], tags: ['constructed']});
       // Nothing new, so nothing is added.
       await recover(71, {});
       await recover(72, {reviewHistory: [review]});
@@ -513,7 +514,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
       return backup.chapter_card_sets.flatMap(set => set.cards).filter(card => card.question === text.question)
         .map(card => [card.chapter, card.reviewHistory.length]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     }, review);
-    assert.deepEqual(result, [[71, 0], [71, 1], [72, 1]]);
+    assert.deepEqual(result, [[71, 0], [71, 1], [71, 1], [72, 1]]);
   });
 
   check('a backup keeps a selection that only current_chapter holds', async ({page}) => {

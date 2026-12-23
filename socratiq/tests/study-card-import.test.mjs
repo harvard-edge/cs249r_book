@@ -105,7 +105,7 @@ test('import reads deck numbers stored as text and ignores a position that is no
 });
 
 test('a stored field cannot replace a method of the card', () => {
-  const card = FlashCard.fromData({question: 'Q', answer: 'A', review: null, lastRating: 3, isDue: 1, note: 'kept'});
+  const card = FlashCard.fromData({question: 'Q', answer: 'A', review: null, lastRating: 5, isDue: 1, note: 'kept'});
   card.review(3);
   assert.equal(card.lastRating, 3);
   assert.equal(card.reviewHistory.length, 1);

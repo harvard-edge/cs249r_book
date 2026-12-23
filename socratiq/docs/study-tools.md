@@ -109,8 +109,8 @@ not undo each other's work.
 Before 0.4.0, the flashcard button on a quiz saved to `chapter_card_sets` in
 local storage, where the window never looked. The store moves those decks into
 the database the next time the library loads. What it cannot read stays there. If a
-card with the same ID is already there but has another deck, text or reviews, both
-are kept.
+card with the same ID is already there but has another deck, text, tags or
+reviews, both are kept.
 
 After a review the reader picks one of four ratings, stored as 0, 2, 3 or 5. The
 first successful review schedules the card three days later, and the second a week

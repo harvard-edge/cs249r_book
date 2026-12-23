@@ -753,7 +753,10 @@ export class SettingsManager {
     // With this tab's key erased, use the service that another tab remembered.
     if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
-    if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+    // If another tab stored a key of its own, that one is meant to stay.
+    if (previous.apiKey && !this.settings.customAPI.apiKey && !keepStored && !isByokCleared()) {
+      showPopover(this.shadowEle, KEY_NOT_CLEARED, "error");
+    } else if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
     } else if (enabled && provider && endpoint) {
       showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");

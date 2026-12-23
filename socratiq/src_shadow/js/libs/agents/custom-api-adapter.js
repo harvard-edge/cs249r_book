@@ -262,42 +262,48 @@ export class CustomAPIAdapter {
       pending = '';
     };
     
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const lines = buffer.split('\n');
-      // The last line can arrive without a newline.
-      buffer = done ? '' : lines.pop();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split('\n');
+        // The last line can arrive without a newline.
+        buffer = done ? '' : lines.pop();
       
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) checkComplete();
-        const isEvent = line.startsWith('data:');
-        // Ollama sends one JSON object per line, without a "data:" prefix.
-        // Its other endpoint sends events, with comments and fields that hold no text.
-        const isObject = !isEvent && provider === 'ollama' && line && !/^(:|(event|id|retry)(:|$))/.test(line);
-        if (!isEvent && !isObject) continue;
-        const data = isEvent ? line.slice(5).trim() : line;
-        if (data === '[DONE]') { checkComplete(); return; }
-        if (!data) continue;
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) checkComplete();
+          const isEvent = line.startsWith('data:');
+          // Ollama sends one JSON object per line, without a "data:" prefix.
+          // Its other endpoint sends events, with comments and other fields, as in "id: 1".
+          const isObject = !isEvent && provider === 'ollama' && line && !/^([\w-]*:|(event|id|retry)$)/.test(line);
+          if (!isEvent && !isObject) continue;
+          const data = isEvent ? line.slice(5).trim() : line;
+          if (data === '[DONE]') { checkComplete(); return; }
+          if (!data) continue;
 
-        // One event can span several data lines. A blank line ends it.
-        pending += (pending ? '\n' : '') + data;
-        let parsed;
-        try { parsed = JSON.parse(pending); } catch {
-          if (isObject) throw this._incompleteError();
-          continue;
+          // One event can span several data lines. A blank line ends it.
+          pending += (pending ? '\n' : '') + data;
+          let parsed;
+          try { parsed = JSON.parse(pending); } catch {
+            if (isObject) throw this._incompleteError();
+            continue;
+          }
+          pending = '';
+          if (!parsed) continue;
+          const content = this._extractContentFromStreamingResponse(parsed, provider);
+          if (content) yield content;
+          if (this._isFinished(parsed)) finished = true;
+          if (parsed.done === true || parsed.type === 'message_stop') return;
         }
-        pending = '';
-        if (!parsed) continue;
-        const content = this._extractContentFromStreamingResponse(parsed, provider);
-        if (content) yield content;
-        if (this._isFinished(parsed)) finished = true;
-        if (parsed.done === true || parsed.type === 'message_stop') return;
+        if (done) break;
       }
-      if (done) break;
+      if (!finished) throw this._incompleteError();
+    } finally {
+      // Also when the caller stops early.
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
-    if (!finished) throw this._incompleteError();
   }
   
   static _incompleteError() {

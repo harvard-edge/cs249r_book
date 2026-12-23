@@ -185,7 +185,7 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
         const buttonGroup = createButtonGroup(shadowRoot);
         quizForm.appendChild(buttonGroup);
 
-        window.dispatchEvent(new CustomEvent('quizSubmitted'));
+        window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form: quizForm}}));
     }
 
     function handleExplanationRequest() {
@@ -260,7 +260,7 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
                     handleReinitializedExplanation(form);
                 }, { once: true });
 
-                window.dispatchEvent(new CustomEvent('quizSubmitted'));
+                window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form}}));
                 
             },
             form,

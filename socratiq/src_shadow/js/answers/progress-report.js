@@ -19,7 +19,7 @@ import {
   updateCloneAttributes,
 } from "../libs/utils/utils.js";
 import { saveChatHistory, session } from "../session.js";
-import { loaderMarkdown, markPreparing } from "./shared.js";
+import { loaderMarkdown, markPreparing, showIncompleteAnswer, withIncompleteNote } from "./shared.js";
 
 const reportConfig = getConfigs("progress_report");
 
@@ -52,12 +52,13 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     showProgressItem(progress, progressCount);
 
     updateMarkdownPreview(loaderMarkdown, clone);
-    scrollToTopSmooth(session.root);
+    if (clone.isConnected) scrollToTopSmooth(session.root);
 
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
     let new_ans = "";
+    let interruption = "";
 
     if (text.includes("No new quiz attempts since last report")) {
       updateMarkdownPreview(NO_NEW_QUIZZES_MESSAGE, clone);
@@ -113,8 +114,14 @@ export async function reportProgress(text, xyChart, quadrantChart) {
         await dbManager.add("progressReports", reportData);
       } catch (error) {
         console.error("Error processing streamed response:", error);
-        updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone);
-        alert(session.root, error + ". Please try again.", "error");
+        if (error.incomplete && new_ans) {
+          interruption = error.message;
+          await showIncompleteAnswer(new_ans, interruption, clone);
+          alert(session.root, interruption, "error");
+        } else {
+          updateMarkdownPreview(new_ans || "The progress report could not be generated. Please try again.", clone);
+          alert(session.root, error + ". Please try again.", "error");
+        }
       }
     }
 
@@ -134,7 +141,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
       session.root,
       clone,
       ref_buttons_container,
-      new_ans + "\n\n---\n---\n---\n"
+      interruption ? withIncompleteNote(new_ans, interruption) : new_ans + "\n\n---\n---\n---\n"
     );
 
     await removeElementById(clone, "progress");

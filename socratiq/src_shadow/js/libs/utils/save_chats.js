@@ -106,10 +106,13 @@ function copyMessages(container) {
   return copy;
 }
 
-// Changes when a message is added or removed, or when an answer starts or ends.
-function chatState(container) {
-  return [...container.children, ...[...container.querySelectorAll(".ai-message-chat")].flatMap(message =>
-    [message.answering || null, message.preparing || null])];
+// Changes when a message is added or removed, when an answer starts or ends and, with
+// withText, when an unfinished answer grows.
+function chatState(container, withText) {
+  return [...container.children, ...[...container.querySelectorAll(".ai-message-chat")].flatMap(message => {
+    const unfinished = message.answering || message.preparing;
+    return [message.answering || null, message.preparing || null, withText && unfinished ? message.textContent : null];
+  })];
 }
 
 function saveNow(shadowEle, chat) {
@@ -148,10 +151,11 @@ export async function saveOpenChat(shadowEle) {
 // not be saved, or with null if the reader has made another choice meanwhile.
 async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
   const container = shadowEle.querySelector("#message-container");
-  while (choice === choices) {
+  // An answer can grow without a pause. After a few rounds, leave with what is saved.
+  for (let round = 0; choice === choices; round++) {
     const chat = openChat;
     const { requests } = chat;
-    const state = chatState(container);
+    const state = chatState(container, round < 5);
     const unsaved = chat.waiting || chat.failed || unfinishedAnswers(container).includes(true);
     const save = unsaved ? saveNow(shadowEle, chat) : chat.saved;
     // Read now: another save can start while this one is awaited.
@@ -165,7 +169,7 @@ async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
       return false;
     }
     const result = await work();
-    const now = chatState(container);
+    const now = chatState(container, round < 5);
     const unchanged = chat === openChat && chat.requests === requests && chat.saved === saved
       && now.length === state.length && now.every((part, index) => part === state[index]);
     if (choice === choices && unchanged) return result;

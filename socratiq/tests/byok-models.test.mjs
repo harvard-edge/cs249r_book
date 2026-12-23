@@ -558,7 +558,7 @@ test('a damaged line in an Ollama answer marks the answer as incomplete', async 
   };
   assert.equal(await read(`${good}\n${end}\n`), 'Text');
   // Comments and other fields of an event stream hold no text.
-  assert.equal(await read(`: keepalive\n\nevent: message\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`), 'Text');
+  assert.equal(await read(`: keepalive\n\nevent: message\nextension: ignored\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`), 'Text');
   for (const damaged of ['{"response":"lost"', 'garbage']) {
     await assert.rejects(read(`${good}\n${damaged}\n${end}\n`), { incomplete: true });
   }
