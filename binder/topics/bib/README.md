@@ -42,7 +42,6 @@ forgiven in `books/config/binder/baselines/bib_lint*_baseline.json`.
 |---|---|---|
 | `check sources --scope citations` | `source_notes.py` | A caption's source reads `Source: [@key].` |
 | `check sources --scope case-studies` | `case_studies.py` | Every war story cites a source |
-| `check sources --scope case-study-provenance` | `case_study_provenance.py` | Every war story has a Provenance line (opt-in) |
 
 `links` and `verify` use the network (`web.py`); `verify --offline` does not. They send the
 tool's name and never a person's.
