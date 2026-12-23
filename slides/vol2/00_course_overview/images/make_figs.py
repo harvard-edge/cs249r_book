@@ -126,6 +126,43 @@ def _bloom_reserve_grid():
     svg.append('</svg>')
     (out / 'bloom_reserve_grid.svg').write_text('\n'.join(svg) + '\n')
 
+# One BLOOM node: 8 GPUs on NVLink, 4 Omni-Path links out (BigScience tr11-176B-ml README)
+def _bloom_node():
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 256" width="360" height="256" font-family="{FONT}">',
+        '<rect width="360" height="256" fill="white"/>',
+        '<text x="180" y="24" font-size="24" font-weight="700" fill="#0f172a" text-anchor="middle">One of 48 nodes in the job</text>',
+        f'<rect x="8" y="38" width="344" height="156" rx="10" fill="white" stroke="{ACCENT}" stroke-width="2.5"/>',
+    ]
+    for i in range(8):
+        r, c = divmod(i, 4)
+        x, y = 20 + 82 * c, 48 + 94 * r
+        y0, y1 = (y + 42, 98) if r == 0 else (134, y)
+        svg.append(f'<line x1="{x + 37}" y1="{y0}" x2="{x + 37}" y2="{y1}" stroke="{ACCENT}" stroke-width="3"/>')
+        svg.append(f'<rect x="{x}" y="{y}" width="74" height="42" rx="5" fill="#EAF1F8" stroke="{ACCENT}" stroke-width="2"/>')
+        svg.append(f'<text x="{x + 37}" y="{y + 29}" font-size="24" font-weight="700" fill="#14294E" text-anchor="middle">GPU</text>')
+    svg.append(f'<rect x="20" y="98" width="320" height="36" rx="5" fill="{ACCENT}"/>')
+    svg.append('<text x="180" y="124" font-size="24" font-weight="700" fill="white" text-anchor="middle">NVLink</text>')
+    for k in range(4):
+        svg.append(f'<line x1="{57 + 82 * k}" y1="195" x2="{57 + 82 * k}" y2="220" stroke="#d97706" stroke-width="4"/>')
+    svg.append('<text x="180" y="246" font-size="24" font-weight="700" fill="#b45309" text-anchor="middle">4 Omni-Path links out</text>')
+    svg.append('</svg>')
+    (out / 'bloom_node.svg').write_text('\n'.join(svg) + '\n')
+
+# Prediction 1: the 48 nodes BLOOM used beside twice as many, one square per node
+def _bloom_double_nodes():
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 230" width="430" height="230" font-family="{FONT}">',
+        '<rect width="430" height="230" fill="white"/>',
+    ]
+    for x0, cols, label in ((8, 6, '48 nodes'), (172, 12, '96 nodes')):
+        for i in range(8 * cols):
+            r, c = divmod(i, cols)
+            svg.append(f'<rect x="{x0 + 21 * c}" y="{8 + 21 * r}" width="17" height="17" rx="3" fill="#EAF1F8" stroke="{ACCENT}" stroke-width="1.6"/>')
+        svg.append(f'<text x="{x0 + (21 * cols - 4) / 2}" y="212" font-size="26" font-weight="700" fill="#14294E" text-anchor="middle">{label}</text>')
+    svg.append('</svg>')
+    (out / 'bloom_double_nodes.svg').write_text('\n'.join(svg) + '\n')
+
 # Coordination picture for the C3 slide: healthy nodes wait until a spare replaces a failed one
 def _coord_barrier():
     svg = [
@@ -170,6 +207,8 @@ def _course_rhythm():
 
 _bloom_save_timeline()
 _bloom_reserve_grid()
+_bloom_node()
+_bloom_double_nodes()
 _coord_barrier()
 _course_rhythm()
 print('figures written')
