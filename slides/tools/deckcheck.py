@@ -1127,7 +1127,7 @@ def rule_notes(deck, vol, out):
             if bad_tag:
                 out("notes", "error", f.num, deck.line_of(off),
                     f"robotic note tag \"{bad_tag.group(0)}\"; write natural prose with \\mlsysnotemeta and \\notecue{{Check|Watch for|Next}}{{...}}")
-            if "\\notecue{Teach}" in text:
+            if re.search(r"\\notecue\s*\{\s*Teach\s*\}", text):
                 out("notes", "error", f.num, deck.line_of(off),
                     "note has a \\notecue{Teach} cue; notes do not carry classroom instructions")
             voice = INSTRUCTOR_VOICE.search(text)
