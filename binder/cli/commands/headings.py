@@ -31,26 +31,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from binder.cli.core.cli_args import add_volume_flags, parse_exit_ok, selected_volumes
-from binder.cli.core.heading_case import (
-    ACRONYMS as ACRONYMS,
-    COMPOUND_NAMES as COMPOUND_NAMES,
-    CONCEPT_TERMS_LOWER as CONCEPT_TERMS_LOWER,
-    DAM_AXES as DAM_AXES,
-    HEADING_RE as HEADING_RE,
-    SKIP_CALLOUT_TITLES as SKIP_CALLOUT_TITLES,
-    SKIP_HEADINGS as SKIP_HEADINGS,
-    SKIP_TITLES as SKIP_TITLES,
-    TOKEN_RE as TOKEN_RE,
-    Violation as Violation,
-    _load_rules as _load_rules,
-    _process_file as _process_file,
-    _strip_ignore as _strip_ignore,
-    apply_fixes as apply_fixes,
-    find_violations as find_violations,
-    is_exempt_callout_title as is_exempt_callout_title,
-    is_exempt_heading as is_exempt_heading,
-    transform_sentence_case as transform_sentence_case,
-)
+from binder.cli.core.heading_case import apply_fixes, find_violations
 from binder.cli.core.qmd import iter_qmd_files
 
 console = Console()
@@ -110,7 +91,7 @@ class HeadingsCommand:
             console.print(f"[red]❌ --path not found: {ns.path}[/red]")
             return False
         vols = selected_volumes(ns, default_all=False, book_dir=book_dir)
-        files = self._resolve_files(ns.path, ns.vol1, ns.vol2, volumes=vols)
+        files = self._resolve_files(ns.path, vols)
 
         if ns.subcommand == "check":
             return self._run_check(files)
@@ -145,14 +126,7 @@ class HeadingsCommand:
     # File resolution
     # ------------------------------------------------------------------
 
-    def _resolve_files(
-        self,
-        path: Optional[str],
-        vol1: bool = False,
-        vol2: bool = False,
-        *,
-        volumes: Optional[Iterable[str]] = None,
-    ) -> List[str]:
+    def _resolve_files(self, path: Optional[str], volumes: Iterable[str]) -> List[str]:
         """Return the sorted ``.qmd`` files to process, skipping generated trees.
 
         An existing ``--path`` file or directory wins (``run`` rejects one
@@ -167,19 +141,8 @@ class HeadingsCommand:
             if p.is_dir():
                 return [str(f) for f in iter_qmd_files(p)]
         book_dir = self.config_manager.book_dir
-        if volumes is not None:
-            chosen = list(volumes)
-        else:
-            chosen = [vol for vol, flag in (("vol1", vol1), ("vol2", vol2)) if flag]
-        roots = [book_dir / vol for vol in chosen] if chosen else [book_dir]
-        out: List[Path] = []
-        seen: set[Path] = set()
-        for root in roots:
-            for f in iter_qmd_files(root):
-                if f not in seen:
-                    seen.add(f)
-                    out.append(f)
-        return sorted(str(f) for f in out)
+        roots = [book_dir / volume for volume in volumes] or [book_dir]
+        return sorted({str(f) for root in roots for f in iter_qmd_files(root)})
 
     # ------------------------------------------------------------------
     # Subcommand runners

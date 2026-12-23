@@ -1,0 +1,148 @@
+"""`check references --scope hallucinator`, with the lookup in online databases replaced."""
+
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from binder.cli.commands import _references
+
+pytest.importorskip("bibtexparser")
+
+BIB = r"""@article{good2020,
+  title = {A Study of {Large} Training Systems},
+  author = {Hébert, Ann and {Google Research} and Lee, Bo},
+  doi = {10.1/good},
+}
+@misc{gone2021,
+  title = {Paper That Nobody Ever Wrote},
+  author = {Doe, Jo},
+  url = {https://arxiv.org/abs/2101.00001v2},
+}
+@article{twin2020,
+  title = {A Study of Large Training Systems},
+  doi = {10.1/good},
+}
+@book{short2019,
+  title = {Too Short},
+}
+"""
+
+
+@pytest.fixture
+def lookup(tmp_path, monkeypatch):
+    """The databases: ``answers`` has a status for a title, and ``asked`` the titles so far."""
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "references.bib").write_text(BIB, encoding="utf-8")
+    state = SimpleNamespace(root=tmp_path, asked=[], references=[], answers={})
+
+    def run(command, **options):
+        reference = json.loads(command[-1])
+        state.asked.append(reference["title"])
+        state.references.append(reference)
+        status = state.answers.get(reference["title"].split()[0], "verified")
+        if status == "timeout":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        if status == "crash":
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0, f"{status}\tDBLP\t{reference['title']}\n")
+
+    monkeypatch.setattr(_references, "Reference", lambda title, **kw: SimpleNamespace(
+        title=title, **kw))
+    monkeypatch.setattr(_references, "Validator", object)
+    monkeypatch.setattr(_references.subprocess, "run", run)
+    return state
+
+
+def check(lookup, **options):
+    console = SimpleNamespace(print=lambda *a, **k: None)
+    return _references.check_references(lookup.root, options, console)
+
+
+def found(result):
+    return [(issue.file, issue.message) for issue in result.issues]
+
+
+def test_what_is_looked_up(lookup):
+    result = check(lookup)
+    assert result.files_checked == 2 and result.issues == []  # not the short title or the twin
+    first, second = lookup.references
+    assert first == {
+        "title": "A Study of Large Training Systems",
+        "authors": ["Hebert", "Google Research", "Lee"],
+        "doi": "10.1/good",
+        "arxiv_id": None,
+    }
+    assert second["arxiv_id"] == "2101.00001v2"
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ("not_found", "Paper That Nobody Ever Wrote"),
+        ("author_mismatch", "author_mismatch: Paper That Nobody Ever Wrote"),
+        ("timeout", "error: Paper That Nobody Ever Wrote"),
+        ("crash", "error: Paper That Nobody Ever Wrote"),
+    ],
+)
+def test_an_entry_that_is_not_confirmed_is_reported(lookup, answer, message):
+    lookup.answers["Paper"] = answer
+    assert found(check(lookup)) == [("gone2021", message)]
+
+
+def test_each_limited_run_goes_on_where_the_last_one_stopped(lookup):
+    for _ in range(3):
+        check(lookup, refs_limit=1, refs_skip_verified=True)
+    assert lookup.asked == ["A Study of Large Training Systems", "Paper That Nobody Ever Wrote"]
+
+
+def test_thorough_looks_up_verified_entries_again(lookup):
+    check(lookup)
+    check(lookup, refs_skip_verified=True, refs_thorough=True)
+    assert len(lookup.asked) == 4
+
+
+def test_a_damaged_cache_is_replaced(lookup):
+    cache = lookup.root / ".references_verified.json"
+    cache.write_text("{")
+    check(lookup, refs_skip_verified=True)
+    assert {key: entry["status"] for key, entry in json.loads(cache.read_text()).items()} == {
+        "good2020": "verified", "gone2021": "verified"}
+
+
+def test_a_report_can_choose_what_to_check_next(lookup):
+    lookup.answers["Paper"] = "not_found"
+    report = lookup.root / "report.txt"
+    check(lookup, refs_output=str(report))
+    assert "[gone2021] Paper That Nobody Ever Wrote" in report.read_text()
+    links = (lookup.root / "report.txt.search-links.txt").read_text().splitlines()
+    assert len(links) == 2 and "q=Paper+That+Nobody" in links[1]
+    lookup.asked.clear()
+    check(lookup, refs_only_from_report="report.txt")
+    assert lookup.asked == ["Paper That Nobody Ever Wrote"]
+
+
+def test_a_file_of_keys_chooses_what_to_check(lookup):
+    (lookup.root / "keys.txt").write_text("good2020\n\n")
+    check(lookup, refs_only_keys_file="keys.txt")
+    assert lookup.asked == ["A Study of Large Training Systems"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"refs_only_from_report": "none.txt"},
+        {"refs_only_keys_file": "none.txt"},
+        {"refs_file": ["none.bib"]},
+    ],
+)
+def test_a_missing_file_is_an_error(lookup, options):
+    [issue] = check(lookup, **options).issues
+    assert "not found" in issue.message.lower() and lookup.asked == []
+
+
+def test_without_the_package_nothing_passes(lookup, monkeypatch):
+    monkeypatch.setattr(_references, "Reference", None)
+    [issue] = check(lookup).issues
+    assert "pip install hallucinator" in issue.message

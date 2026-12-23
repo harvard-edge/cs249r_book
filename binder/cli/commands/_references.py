@@ -316,13 +316,13 @@ def run(
         if not all_refs:
             return True, int((time.time() - t0) * 1000), [], 0
 
-    if limit is not None:
-        all_refs = all_refs[:limit]
-
     # Optionally skip refs already verified in cache
     if skip_verified and not thorough and cache_path:
         cache = _load_cache(cache_path)
         all_refs = [(k, r) for k, r in all_refs if cache.get(k, {}).get("status") != "verified"]
+
+    if limit is not None:  # after the verified ones are gone, so each run checks new ones
+        all_refs = all_refs[:limit]
 
     refs = [r for _, r in all_refs]
     keys = [k for k, _ in all_refs]

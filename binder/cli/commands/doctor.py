@@ -4,6 +4,7 @@ Health check command for MLSysBook CLI.
 Performs comprehensive system health checks to ensure everything is working properly.
 """
 
+import shutil
 import subprocess
 import sys
 from typing import Dict, Optional
@@ -222,8 +223,8 @@ class DoctorCommand:
             self._add(
                 "Content",
                 "Large Chapters",
-                False,
-                f"⚠️ {len(large_chapters)} large chapters (>500KB)",
+                True,
+                f"📝 {len(large_chapters)} chapters over 500KB",
                 f"Large chapters: {', '.join([ch['name'] for ch in large_chapters[:3]])}",
             )
 
@@ -266,9 +267,6 @@ class DoctorCommand:
           4. Source hygiene — runs the hygiene scope in-process; any
              issue here is a ship-stopper for the next EPUB build.
         """
-        import shutil
-        import subprocess
-
         # --- 1. Java runtime --------------------------------------------
         java = shutil.which("java")
         if java:
