@@ -29,8 +29,9 @@ const spinner = `<svg class="animate-spin h-5 w-5 inline" xmlns="http://www.w3.o
 //
 // This class holds the only copy of the library in memory: decks, chapterSets (cards
 // by deck number), currentChapter (the selected deck) and tag (set while the cards
-// of one tag are shown). An action changes a card here, saves that card through
-// FlashcardStore, undoes the change if the save fails, and redraws.
+// of one tag are shown). An action saves through FlashcardStore first and then
+// changes the copy here, so a failed save changes nothing. Typing in a card is the
+// exception: see CardGrid.edit.
 export class SpacedRepetitionModal {
   static instance = null;
 
@@ -89,9 +90,17 @@ export class SpacedRepetitionModal {
   async loadLibrary() {
     let library = await this.store.loadLibrary();
     if (!library.decks.length && await this.addStarterDeck()) library = await this.store.loadLibrary();
+    // A card keeps its object, because the review dialog and the grid hold on to it.
+    const known = new Map(this.allCards().map(card => [card.id, card]));
+    const refresh = data => {
+      const card = FlashCard.fromData(data);
+      return known.has(card.id) ? Object.assign(known.get(card.id), card, this.grid.unsavedText(card.id)) : card;
+    };
     this.decks = library.decks;
-    this.chapterSets = new Map([...library.chapterSets].map(([chapter, cards]) => [chapter, cards.map(FlashCard.fromData)]));
-    this.currentChapter = library.currentChapter;
+    this.chapterSets = new Map([...library.chapterSets].map(([chapter, cards]) => [chapter, cards.map(refresh)]));
+    // Another tab may have selected a different deck. This tab stays where it is.
+    this.currentChapter = this.decks.find(deck => deck.chapter === this.currentChapter?.chapter) || library.currentChapter;
+    if (!this.allCards().some(card => card.tags.includes(this.tag))) this.tag = null;
     if (!this.decks.length) {
       this.decks = [FIRST_DECK];
       this.currentChapter = FIRST_DECK;
@@ -100,13 +109,14 @@ export class SpacedRepetitionModal {
   }
 
   // Gives a reader without decks a few cards about the open chapter, once per chapter.
+  // Returns true if the library has to be read again.
   async addStarterDeck() {
     const starter = buildStarterDeck();
     if (!starter) return false;
     let seeded = {};
     try { seeded = JSON.parse(localStorage.getItem(STARTER_DECKS_KEY)) || {}; } catch { /* Start over. */ }
     if (seeded[starter.slug] || seeded[`${starter.volume}:0`]) return false;
-    await this.store.saveCards(starter.cards, starter.deck);
+    await this.store.addCards(starter.cards, starter.deck, { onlyIfEmpty: true });
     try { localStorage.setItem(STARTER_DECKS_KEY, JSON.stringify({ ...seeded, [starter.slug]: true })); } catch { /* It may be offered again. */ }
     return true;
   }
@@ -118,13 +128,14 @@ export class SpacedRepetitionModal {
       : this.allCards().filter(card => card.tags.includes(this.tag));
   }
 
+  // Shows a deck. It stays open even if the browser cannot remember the choice.
   async selectDeck(chapter) {
     const deck = this.decks.find(other => other.chapter === chapter);
     if (!deck) return;
     this.currentChapter = deck;
     this.tag = null;
     this.render();
-    await this.attempt("The deck could not be selected", () => this.store.selectDeck(deck));
+    await this.attempt("This deck may not be selected the next time", () => this.store.selectDeck(deck));
   }
 
   // Shows the cards with a tag from every deck. New cards still go to the selected deck.
@@ -136,9 +147,9 @@ export class SpacedRepetitionModal {
   async createDeck(title) {
     const deck = { chapter: Date.now(), title };
     await this.store.selectDeck(deck);
-    await this.loadLibrary();
+    this.currentChapter = deck;
     this.tag = null;
-    this.render();
+    await this.loadLibrary();
   }
 
   async confirmDeleteDeck(chapter) {
@@ -162,42 +173,47 @@ export class SpacedRepetitionModal {
     });
   }
 
-  // Records a rating. Resolves with false, and leaves the card as it was, if it
-  // could not be saved. A click while another rating is being saved is ignored.
+  // Records a rating. Resolves with false if it could not be saved. A click while
+  // another rating is being saved is ignored.
   async rateCard(card, quality) {
     if (this.isRating) return false;
     this.isRating = true;
-    const before = { ...card, reviewHistory: [...card.reviewHistory] };
-    card.review(quality);
-    const saved = await this.attempt("The rating could not be saved", () => this.store.saveCards([card]));
+    const saved = await this.attempt("The rating could not be saved", async () => {
+      Object.assign(card, await this.store.rateCard(card.id, quality));
+    });
     this.isRating = false;
-    if (!saved) Object.assign(card, before);
-    this.render();
     if (!saved) return false;
+    this.render();
     showPopover(this.shadowRoot, RATINGS.find(rating => rating.quality === quality).message, "success");
-    await this.store.countReview().catch(error => console.error("Could not count the review:", error));
-    if (this.visualization?.currentView === "heatmap") await this.showActivity();
+    if (this.visualization?.currentView === "heatmap") await this.attempt("The activity could not be loaded", () => this.showActivity());
     return true;
   }
 
   // Exchanges two cards of the selected deck and keeps the new order.
   async swapCards(from, to) {
-    const cards = this.cardsIn(this.currentChapter.chapter);
-    if (this.tag !== null || !cards[from] || !cards[to]) return;
-    [cards[from], cards[to]] = [cards[to], cards[from]];
-    cards.forEach((card, position) => { card.position = position; });
-    this.render();
-    await this.attempt("The new order could not be saved", () => this.store.saveCards(cards));
+    if (this.tag !== null) return;
+    const ids = this.cardsIn(this.currentChapter.chapter).map(card => card.id);
+    if (!(from in ids) || !(to in ids)) return;
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    await this.attempt("The new order could not be saved", async () => {
+      await this.store.saveOrder(ids);
+      await this.loadLibrary();
+    });
+  }
+
+  // Resolves with the selected deck once the library is loaded.
+  async selectedDeck() {
+    await this.readyPromise;
+    if (!this.currentChapter) await this.loadLibrary();
+    return this.currentChapter;
   }
 
   // Makes cards from a message, a quiz or a highlight, adds them to the selected deck,
   // and tells the reader the result.
   async addCardsFromText(text) {
-    await this.readyPromise;
-    // Selecting another deck during the request does not move the cards.
-    const deck = this.currentChapter;
     await this.attempt("The flashcards could not be created", async () => {
-      const { length: count } = await this.store.addCardsFromText(text, deck);
+      // Selecting another deck during the request does not move the cards.
+      const { length: count } = await this.store.addCardsFromText(text, await this.selectedDeck());
       await this.loadLibrary();
       showPopover(this.shadowRoot, `Created ${count} flashcard${count === 1 ? "" : "s"}!`, "success");
     });
@@ -359,19 +375,20 @@ export class SpacedRepetitionModal {
       showPopover(this.shadowRoot, "A card needs a question and an answer", "error");
       return;
     }
-    const deck = this.currentChapter;
-    const card = Object.assign(new FlashCard(question, answer), {
-      chapter: deck.chapter, tags: [...new Set([...extractTags(question), ...extractTags(answer)])],
-    });
     button.disabled = true;
     button.innerHTML = `${spinner} Saving...`;
-    if (await this.attempt("The card could not be saved", () => this.store.saveCards([card], deck))) {
+    await this.attempt("The card could not be saved", async () => {
+      const deck = await this.selectedDeck();
+      const card = Object.assign(new FlashCard(question, answer), {
+        chapter: deck.chapter, tags: [...new Set([...extractTags(question), ...extractTags(answer)])],
+      });
+      await this.store.addCards([card], deck);
       this.chapterSets.set(deck.chapter, [...this.cardsIn(deck.chapter), card]);
       this.tag = null;
       this.closeAddCardForm();
       this.render();
       showPopover(this.shadowRoot, "Card saved", "success");
-    }
+    });
     button.disabled = false;
     button.innerHTML = saveLabel;
   }

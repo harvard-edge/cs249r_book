@@ -1,5 +1,11 @@
 import { MAX_INTERVAL_DAYS } from './utils/import-validation.js';
 
+// Reads a date from text, a number or a Date. Returns null if it is none of these.
+function readDate(value) {
+    const date = value == null ? null : new Date(value);
+    return date && Number.isFinite(date.getTime()) ? date : null;
+}
+
 // A flashcard and its review schedule. The schedule is a variant of SM-2: each
 // review updates the ease factor and the number of days until the next review.
 export class FlashCard {
@@ -16,14 +22,30 @@ export class FlashCard {
         this.created = new Date().toISOString();
     }
 
-    // Rebuilds a card from stored or imported data, where dates may be text. A
-    // missing or unreadable review date becomes null, which counts as due.
+    // Rebuilds a card from stored or imported data. Earlier versions stored some
+    // fields as text or left them out, so a field that cannot be read gets its
+    // default. A missing review date becomes null, which counts as due.
     static fromData(data) {
-        const card = Object.assign(new FlashCard(data.question, data.answer), data);
-        card.nextReviewDate = Number.isFinite(Date.parse(data.nextReviewDate)) ? new Date(data.nextReviewDate) : null;
-        card.reviewHistory = (data.reviewHistory || []).map(review => ({ ...review, date: new Date(review.date) }));
-        card.tags = data.tags || [];
-        return card;
+        // Some versions stored lastRating, which is computed here.
+        const { lastRating, ...fields } = data;
+        const number = (key, fallback, least = 0) => {
+            const value = typeof data[key] === 'string' && data[key].trim() ? Number(data[key]) : data[key];
+            return Number.isFinite(value) ? Math.max(least, value) : fallback;
+        };
+        const reviews = Array.isArray(data.reviewHistory) ? data.reviewHistory : [];
+        return Object.assign(new FlashCard(), fields, {
+            question: String(data.question ?? ''),
+            answer: String(data.answer ?? ''),
+            repetitions: Math.round(number('repetitions', 0)),
+            easeFactor: number('easeFactor', 2.5, 1.3),
+            interval: Math.min(number('interval', 0), MAX_INTERVAL_DAYS),
+            lastReviewQuality: Math.min(5, Math.round(number('lastReviewQuality', 0))),
+            nextReviewDate: readDate(data.nextReviewDate),
+            created: readDate(data.created)?.toISOString() ?? null,
+            reviewHistory: reviews.filter(review => readDate(review?.date) && [0, 1, 2, 3, 4, 5].includes(review.quality))
+                .map(review => ({ ...review, date: readDate(review.date) })),
+            tags: [...new Set(Array.isArray(data.tags) ? data.tags : [])].filter(tag => tag && typeof tag === 'string'),
+        });
     }
 
     // The latest rating, or null before the first review.
@@ -32,7 +54,7 @@ export class FlashCard {
     }
 
     // Records one review, rated 0 (reset), 2 (hard), 3 (good) or 5 (memorized), and
-    // reschedules the card. This changes the card in memory only; the caller saves it.
+    // reschedules the card. FlashcardStore.rateCard saves the result.
     review(quality) {
         this.reviewHistory.push({
             date: new Date(),

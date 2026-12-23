@@ -85,13 +85,14 @@ test('the list shows readable titles and is up to date each time it opens', {tim
   const [saved] = await chats(tab);
   assert.equal(typeof saved.title, 'string');
   assert.ok(saved.title && saved.title.length <= 80, saved.title);
-  await put(tab, {id: 7, title: ['cache', 'latency'], html_content: '<p>Old.</p>'}, {id: 8, title: [], html_content: '<p>Empty.</p>'});
+  await put(tab, {id: 7, title: ['cache', 'latency'], html_content: '<p>Old.</p>'}, {id: 8, title: [], html_content: '<p>Empty.</p>'},
+    {id: 9, title: 42, html_content: '<p>Number.</p>'}, {id: 10, title: {word: 'cache'}, html_content: '<p>Object.</p>'});
   await tab.locator('#new-chat-btn').click();
-  await expect.poll(() => titles(tab)).toEqual([saved.title, 'cache, latency', 'Untitled conversation']);
+  await expect.poll(() => titles(tab)).toEqual([saved.title, 'cache, latency', 'Untitled conversation', '42', 'Untitled conversation']);
   await tab.locator('#close-btn2').click();
   await put(tab, {id: 7, title: 'Renamed elsewhere', html_content: '<p>Old.</p>'});
   await tab.locator('#new-chat-btn').click();
-  await expect.poll(() => titles(tab)).toEqual([saved.title, 'Renamed elsewhere', 'Untitled conversation']);
+  await expect.poll(() => titles(tab)).toEqual([saved.title, 'Renamed elsewhere', 'Untitled conversation', '42', 'Untitled conversation']);
 }));
 
 test('searching for text that no chat has shows no chats', {timeout: 60000}, () => withTabs(1, async tab => {
@@ -102,4 +103,100 @@ test('searching for text that no chat has shows no chats', {timeout: 60000}, () 
     await tab.locator('#chat-search').fill(text);
     await expect.poll(() => titles(tab), text).toEqual(expected);
   }
+}));
+
+test('a new chat with the number of a deleted one is not overwritten', {timeout: 60000}, () => withTabs(2, async (one, two) => {
+  const write = (tab, html) => tab.evaluate(async html => { container.innerHTML = html; await storage.saveOpenChat(root); }, html);
+  await write(one, '<p>Deleted.</p>');
+  assert.equal(await two.evaluate(() => storage.loadChat(root, 1)), true);
+  await one.evaluate(() => storage.deleteChat(1, root));
+  await write(one, '<p>Newer.</p>');
+  await write(two, '<p>Deleted.</p><p>Second tab.</p>');
+  assert.deepEqual((await chats(one)).map(row => row.html_content), ['<p>Newer.</p>', '<p>Deleted.</p><p>Second tab.</p>']);
+}));
+
+test('New Chat keeps the open chat on screen if it cannot be saved', {timeout: 60000}, () => withTabs(1, async tab => {
+  await tab.evaluate(() => {
+    window.realAdd = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = () => { throw new DOMException('Constructed full disk', 'QuotaExceededError'); };
+    container.innerHTML = '<p>Constructed unsaved answer.</p>';
+    return storage.saveOpenChat(root).catch(() => {});
+  });
+  await tab.locator('#new-chat-btn').click();
+  await tab.locator('#new-chat').click();
+  await expect(tab.getByText('could not be saved')).toBeVisible();
+  assert.equal(await tab.evaluate(() => container.textContent), 'Constructed unsaved answer.');
+  await tab.evaluate(() => { IDBObjectStore.prototype.add = realAdd; });
+  await tab.evaluate(() => storage.clearMessageContainer(root));
+  assert.equal(await tab.evaluate(() => container.textContent), '');
+  assert.deepEqual((await chats(tab)).map(row => row.html_content), ['<p>Constructed unsaved answer.</p>']);
+}));
+
+// Opens a chat whose record takes a while to read. Meanwhile, runs an action.
+const openSlowly = (tab, id, meanwhile) => tab.evaluate(async ({id, meanwhile}) => {
+  const read = db.getByKey;
+  let release, reading;
+  const started = new Promise(resolve => { reading = resolve; });
+  db.getByKey = async function(...args) {
+    db.getByKey = read;
+    const row = await read.apply(db, args);
+    reading();
+    await new Promise(resolve => { release = resolve; });
+    return row;
+  };
+  const opened = storage.loadChat(root, id);
+  await started;
+  await new Function(`return (async () => { ${meanwhile} })()`)();
+  release();
+  return opened;
+}, {id, meanwhile});
+
+test('an answer that arrives while another chat is being opened is saved first', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'}, {id: 2, title: 'Two', html_content: '<p>Two.</p>'});
+  await tab.evaluate(() => storage.loadChat(root, 1));
+  const late = `container.insertAdjacentHTML('beforeend', '<p>Late.</p>'); storage.saveOpenChat(root).catch(() => {});`;
+  assert.equal(await openSlowly(tab, 2, `const put = IDBObjectStore.prototype.put; window.restore = () => { IDBObjectStore.prototype.put = put; };
+    IDBObjectStore.prototype.put = () => { throw new Error('Constructed write failure'); }; ${late}`), false);
+  assert.equal(await tab.evaluate(() => container.textContent), 'One.Late.');
+  await tab.evaluate(() => restore());
+  assert.equal(await openSlowly(tab, 2, late), true);
+  assert.equal(await tab.evaluate(() => container.textContent), 'Two.');
+  assert.deepEqual((await chats(tab)).map(row => row.html_content), ['<p>One.</p><p>Late.</p><p>Late.</p>', '<p>Two.</p>']);
+}));
+
+test('opening the same chat right after an answer does not copy it', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'});
+  await tab.evaluate(async () => {
+    await storage.loadChat(root, 1);
+    container.insertAdjacentHTML('beforeend', '<p>Answer.</p>');
+    const saving = storage.saveOpenChat(root);
+    await storage.loadChat(root, 1);
+    await saving;
+    container.insertAdjacentHTML('beforeend', '<p>More.</p>');
+    await storage.saveOpenChat(root);
+  });
+  assert.deepEqual((await chats(tab)).map(row => row.html_content), ['<p>One.</p><p>Answer.</p><p>More.</p>']);
+}));
+
+test('the chat chosen last is the one that opens', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'}, {id: 2, title: 'Two', html_content: '<p>Two.</p>'});
+  assert.equal(await openSlowly(tab, 1, 'await storage.loadChat(root, 2);'), null);
+  assert.equal(await tab.evaluate(() => container.textContent), 'Two.');
+  await openSlowly(tab, 1, 'await storage.clearMessageContainer(root);');
+  assert.equal(await tab.evaluate(() => container.textContent), '');
+}));
+
+test('a restored chat loads nothing from another site', {timeout: 60000}, () => withTabs(1, async tab => {
+  const requests = [];
+  tab.on('request', request => { if (request.url().includes('constructed.example')) requests.push(request.url()); });
+  const remote = 'https://constructed.example/beacon';
+  await put(tab, {id: 1, title: 'One', html_content: `<p id="kept" style="color: red">Text.</p>
+    <p style="background: url(${remote})">1</p><p style="background: u\\72l('${remote}')">2</p><p style='background: image-set("${remote}" 1x)'>3</p>
+    <input type="image" src="${remote}"><svg width="9" height="9"><image href="${remote}" width="9" height="9"/><rect id="local" width="9" height="9" fill="url(#paint)" /><rect width="9" height="9" filter="url(${remote}#f)"/></svg>`});
+  assert.equal(await tab.evaluate(() => storage.loadChat(root, 1)), true);
+  await tab.waitForTimeout(300);
+  assert.deepEqual(requests, []);
+  assert.doesNotMatch(await tab.evaluate(() => container.innerHTML), /constructed\.example/);
+  assert.equal(await tab.locator('#kept').getAttribute('style'), 'color: red');
+  assert.equal(await tab.locator('#local').getAttribute('fill'), 'url(#paint)');
 }));

@@ -43,10 +43,10 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
   const cases = [];
   const check = (name, run, {data = library, local = {}} = {}) => cases.push([name, async () => {
     const context = await browser.newContext({viewport: {width: 1280, height: 900}});
-    const page = await context.newPage();
+    const firstPage = await context.newPage(), page = firstPage;
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('dialog', dialog => dialog.accept());
+    context.on('weberror', error => errors.push(error.error().message));
+    context.on('dialog', dialog => dialog.accept());
     await page.route('**/api/socratiq/**', route => route.abort());
     await page.route('**/blank', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><title>Constructed flashcard library</title>'}));
     try {
@@ -62,7 +62,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
         }
         for (const [key, value] of Object.entries(local)) localStorage.setItem(key, JSON.stringify(value));
       }, {data, local});
-      const open = async () => {
+      const open = async (page = firstPage) => {
         await page.goto(`${origin}/test_website/encryption_textbook/index.html?socratiq=true`);
         await page.locator('#flashcards-button').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#newDeckBtn').waitFor({state: 'attached', timeout: 60000});
@@ -78,6 +78,13 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
   const listed = (page, text) => page.locator('#chapterList button[data-card-index]').filter({hasText: text});
   const grid = (page, text) => page.locator('#flashcardList').getByText(text, {exact: true});
   const dialogText = page => page.locator('#cardReviewModal #reviewContent');
+  const swapFirstTwo = page => page.evaluate(() => {
+    const root = document.querySelector('#widget-chat-container').shadowRoot;
+    const [first, second] = root.querySelectorAll('#flashcardList [data-card-index]');
+    const dataTransfer = new DataTransfer();
+    first.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer}));
+    second.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer}));
+  });
   const rate = (page, name) => page.locator('#cardReviewModal').getByRole('button', {name, exact: true}).click();
 
   check('switching decks keeps every deck name and card', async ({page, open}) => {
@@ -151,6 +158,110 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     await page.locator('#flashcards-button').evaluate(button => button.click());
     await page.locator('#startReview').click();
     await expect(page.locator('#cardReviewModal').getByRole('button', {name: 'Hard', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  // Types at the end of a question in the grid.
+  const type = async (page, question, text) => {
+    const editor = page.locator('#flashcardList [data-card-index]').filter({hasText: question}).locator('[contenteditable=true]').first();
+    await editor.click();
+    await editor.press('ControlOrMeta+End');
+    await editor.pressSequentially(text);
+  };
+  const tile = (page, question) => page.locator('#flashcardList [data-card-index]').filter({hasText: question});
+
+  check('two tabs keep each other\'s ratings and edits, and a deleted card stays deleted', async ({page, open}) => {
+    const second = await page.context().newPage();
+    await open(second);
+    await tile(page, 'Constructed cache question').getByRole('button', {name: 'Good', exact: true}).click();
+    await expect.poll(async () => (await storedCard(page, 'a')).repetitions).toBe(1);
+    await type(second, 'Constructed cache question', ' edited');
+    await expect.poll(async () => (await storedCard(page, 'a')).question).toBe('Constructed cache question edited');
+    assert.equal((await storedCard(page, 'a')).reviewHistory.length, 1);
+    await tile(page, 'Constructed cache question').getByRole('button', {name: 'Hard', exact: true}).click();
+    await expect.poll(async () => (await storedCard(page, 'a')).reviewHistory.length).toBe(2);
+    assert.equal((await storedCard(page, 'a')).question, 'Constructed cache question edited');
+    await tile(second, 'Constructed paging question').locator('.delete-card-btn').click();
+    await expect.poll(async () => await storedCard(page, 'bb')).toBe(undefined);
+    await tile(page, 'Constructed paging question').getByRole('button', {name: 'Good', exact: true}).click();
+    await expect(page.getByText('The rating could not be saved')).toBeVisible();
+    await type(page, 'Constructed paging question', '!');
+    await expect(page.getByText('This change could not be saved')).toBeVisible();
+    assert.equal(await storedCard(page, 'bb'), undefined);
+  });
+
+  check('tags that only the card_tags store has are shown and kept', async ({page, open}) => {
+    await page.evaluate(async () => {
+      const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+      await (await getDBInstance()).put('card_tags', {id: 'bb_older', card_id: 'bb', tag: 'older'});
+    });
+    await open();
+    await expect(page.locator('#tagList [data-tag="older"]')).toBeVisible();
+    await tile(page, 'Constructed paging question').getByRole('button', {name: 'Good', exact: true}).click();
+    await expect.poll(async () => (await storedCard(page, 'bb')).repetitions).toBe(1);
+    await open();
+    await expect(page.locator('#tagList [data-tag="older"]')).toBeVisible();
+  });
+
+  const odd = [
+    {id: 'odd', chapter: 11, question: 'Constructed odd question', answer: 'Constructed odd answer', lastRating: 3, easeFactor: '2.5', repetitions: undefined, interval: NaN, reviewHistory: 'none', tags: 'none', nextReviewDate: 1700000000000},
+    {id: 'odder', chapter: 11, question: 'Constructed odder question', answer: null, reviewHistory: [null, {date: 'never', quality: 3}, {date: '2026-01-01T00:00:00.000Z', quality: 3}], tags: ['odd', 'odd', '', 7]},
+  ];
+  check('odd cards from earlier versions load, can be rated and survive a backup', async ({page}) => {
+    await expect(grid(page, 'Constructed odder question')).toBeVisible();
+    await page.evaluate(async rows => {
+      const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+      for (const row of rows) await (await getDBInstance()).put('cards', row);
+    }, odd);
+    await page.locator('#flashcards-button').evaluate(button => button.click());
+    await expect(grid(page, 'Constructed odd question')).toBeVisible();
+    await tile(page, 'Constructed odd question').getByRole('button', {name: 'Good', exact: true}).click();
+    await expect.poll(async () => (await storedCard(page, 'odd')).lastReviewQuality).toBe(3);
+    const card = await storedCard(page, 'odd');
+    assert.deepEqual([card.repetitions, card.interval, card.reviewHistory.length], [1, 3, 1]);
+    const restored = await page.evaluate(async () => {
+      const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
+      const store = new FlashcardStore();
+      const backup = await store.exportToJSON();
+      await store.mergeImportedData(backup);
+      return backup.chapter_card_sets.find(set => set.chapter === 11);
+    });
+    assert.deepEqual([restored.title, restored.cards.length], ['Deck 11', 2]);
+  }, {data: {chapters: [{chapter: 11, is_current: 1}], cards: [card('odder', 11, 'Constructed odder question')]}});
+
+  check('an edit or a move that cannot be saved is undone', async ({page}) => {
+    const order = async () => (await page.locator('#chapterList button[data-chapter="11"][data-card-index]').allTextContents()).map(text => text.trim());
+    const before = await order();
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = function() { throw new Error('Constructed write failure'); };
+    });
+    await type(page, 'Constructed cache question', '!');
+    await expect(page.getByText('This change could not be saved')).toBeVisible();
+    await expect(grid(page, 'Constructed cache question')).toBeVisible();
+    await swapFirstTwo(page);
+    await expect(page.getByText('The new order could not be saved')).toBeVisible();
+    assert.deepEqual(await order(), before);
+  });
+
+  check('the selected deck is found in the older store', async ({page, open}) => {
+    await page.evaluate(async () => {
+      const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+      const db = await getDBInstance();
+      await db.put('chapters', {chapter: 11, title: 'Constructed memory deck'});
+      await db.put('current_chapter', {chapter: 22, title: 'Constructed network deck'});
+      await db.delete('current_chapter', 11);
+    });
+    await open();
+    await expect(grid(page, 'Constructed latency question')).toBeVisible();
+  });
+
+  check('a rating in the review dialog shows in the grid after the library was read again', async ({page}) => {
+    await page.locator('#startReview').click();
+    await expect(dialogText(page)).toContainText('Constructed cache question');
+    await page.locator('#flashcards-button').evaluate(button => button.click());
+    await page.waitForTimeout(300);
+    await rate(page, 'Good');
+    await page.locator('#closeReviewModal').click();
+    await expect(tile(page, 'Constructed cache question').getByRole('button', {name: 'Good', exact: true})).toHaveAttribute('aria-pressed', 'true');
   });
 
   check('a rating that cannot be saved is undone and reported', async ({page}) => {
@@ -290,13 +401,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     const order = async () => (await page.locator('#chapterList button[data-chapter="11"][data-card-index]').allTextContents()).map(text => text.trim());
     await expect(grid(page, 'Constructed cache question')).toBeVisible();
     const before = await order();
-    await page.evaluate(() => {
-      const root = document.querySelector('#widget-chat-container').shadowRoot;
-      const [first, second] = root.querySelectorAll('#flashcardList [data-card-index]');
-      const dataTransfer = new DataTransfer();
-      first.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer}));
-      second.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer}));
-    });
+    await swapFirstTwo(page);
     await expect.poll(order).toEqual([...before].reverse());
     await page.waitForTimeout(300);
     await open();
@@ -317,6 +422,17 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     assert.match(mail, /Constructed cache question[\s\S]*Constructed answer for a/);
     assert.doesNotMatch(mail, /latency|network|easeFactor/);
   });
+
+  check('recovered decks keep their names, and a card that cannot be read stays where it is', async ({page}) => {
+    await expect(deck(page, 33)).toContainText('Constructed named deck');
+    await expect(deck(page, 44)).toContainText('Constructed empty deck');
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('chapter_card_sets')));
+    assert.deepEqual(kept, [{chapter: 33, title: 'Constructed named deck', cards: [null]}]);
+    assert.ok((await readStore(page, 'cards')).some(row => row.question === 'Constructed card without an ID'));
+  }, {local: {chapter_card_sets: [
+    {chapter: 33, title: 'Constructed named deck', cards: [{question: 'Constructed card without an ID', answer: 'Constructed answer', tags: null, reviewHistory: null}, null]},
+    {chapter: 44, title: 'Constructed empty deck', cards: []},
+  ]}});
 
   // Puts the quiz buttons on a constructed quiz and presses the flashcard one.
   const quizFlashcards = page => page.evaluate(async () => {

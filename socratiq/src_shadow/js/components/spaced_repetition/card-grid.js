@@ -33,6 +33,8 @@ export class CardGrid {
     this.modal = modal;
     this.list = modal.shadowRoot.querySelector("#flashcardList");
     this.editors = [];
+    // The sides being saved, by card.
+    this.saving = new Map();
     this.dragHandler = new SpacedRepetitionDragHandler(modal, this.list);
     this.list.addEventListener("click", event => {
       const id = event.target.closest("[data-card-index]")?.dataset.cardIndex;
@@ -76,12 +78,35 @@ export class CardGrid {
     this.modal.searchHandler?.filterCards();
   }
 
-  edit(card, side, text) {
+  // Saves a side of a card as the reader types. Typing during a save starts another
+  // when it ends. If one fails, the card goes back to the text that was last saved.
+  async edit(card, side, text) {
     if (card[side] === text) return;
+    let stored = card[side];
     card[side] = text;
-    this.modal.store.saveCards([card]).catch(error => {
-      console.error("Could not save the edited card:", error);
-      showPopover(this.modal.shadowRoot, "This change could not be saved", "error");
+    if (side === "question") this.modal.sidebar.renderDecks();
+    const sides = this.saving.get(card) || new Set();
+    if (sides.has(side)) return;
+    this.saving.set(card, sides.add(side));
+    const saved = await this.modal.attempt("This change could not be saved", async () => {
+      while (stored !== card[side]) {
+        const next = card[side];
+        await this.modal.store.updateCard(card.id, { [side]: next });
+        stored = next;
+      }
     });
+    sides.delete(side);
+    if (!sides.size) this.saving.delete(card);
+    if (saved) return;
+    card[side] = stored;
+    this.modal.render();
+  }
+
+  // The text of a card that is still being saved, as {question, answer} or part of it.
+  unsavedText(id) {
+    for (const [card, sides] of this.saving) {
+      if (card.id === id) return Object.fromEntries([...sides].map(side => [side, card[side]]));
+    }
+    return {};
   }
 }

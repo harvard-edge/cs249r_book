@@ -56,7 +56,6 @@ import {
   loadChat,
   retrieveRecentIDFromLocal,
   saveOpenChat,
-  clearMessageContainer,
 } from "./libs/utils/save_chats.js";
 import { get_message_element, get_reference_buttons } from "./libs/messaging/messages.js";
 import {
@@ -1403,14 +1402,6 @@ async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, qu
 export function setListeners() {
   if (listenersInitialized) return;
   listenersInitialized = true;
-  window.addEventListener("resetAIChat", (e) => {
-    if (e.detail && e.detail.containerId) {
-      clearMessageContainer(shadowRoot);
-    } else {
-      console.error("No container ID provided in event details");
-    }
-  });
-
   window.addEventListener("quizSubmitted", async () => {
     await saveChatHistory();
   });

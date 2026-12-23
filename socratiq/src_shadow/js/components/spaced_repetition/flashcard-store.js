@@ -3,6 +3,7 @@ import { getDBInstance } from '../../libs/utils/indexDb.js';
 import { DuckAI } from '../../libs/agents/duck-ai-cloudflare.js';
 import { putCardTag, replaceCardTags } from './utils/card-tag-storage.js';
 import { validateFlashcardImport } from './utils/import-validation.js';
+import { FlashCard } from './spaced-repetition.js';
 
 // Where earlier versions put the cards made from a quiz. See recoverLocalCards.
 const LOCAL_DECKS_KEY = 'chapter_card_sets';
@@ -11,6 +12,18 @@ const done = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
+
+// Every stored card with its tags. Some earlier versions wrote tags only to the
+// card_tags store, so both places count.
+async function readCards(tx) {
+  const [cards, rows] = await Promise.all([
+    done(tx.objectStore('cards').getAll()), done(tx.objectStore('card_tags').getAll())]);
+  const tagsById = new Map();
+  for (const { card_id: id, tag } of rows) tagsById.set(id, [...(tagsById.get(id) || []), tag]);
+  return cards.map(card => ({
+    ...card, tags: [...new Set([...(Array.isArray(card.tags) ? card.tags : []), ...(tagsById.get(card.id) || [])])],
+  }));
+}
 
 // The review_history key for a day, in the reader's time zone.
 export function activityDate(date = new Date()) {
@@ -21,6 +34,9 @@ export function activityDate(date = new Date()) {
 // Reads and writes flashcards in IndexedDB. It keeps nothing in memory: the
 // flashcard window holds the loaded library. Every write is one transaction that
 // touches only the cards and decks it names, so a failed write changes nothing.
+// Another tab may have changed or deleted a card since this one loaded it. An update
+// therefore starts from the stored card, changes only the fields it is about, and
+// fails if the card is gone.
 //
 // A deck is {chapter, title}, where chapter is its number. The selected deck is
 // marked is_current in the chapters store and copied to current_chapter.
@@ -54,9 +70,9 @@ export class FlashcardStore {
   // there is no deck.
   async loadLibrary() {
     await this.recoverLocalCards();
-    return this.transaction(['chapters', 'cards'], 'readonly', async tx => {
-      const [chapters, cards] = await Promise.all([
-        done(tx.objectStore('chapters').getAll()), done(tx.objectStore('cards').getAll())]);
+    return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readonly', async tx => {
+      const [chapters, current, cards] = await Promise.all([
+        done(tx.objectStore('chapters').getAll()), done(tx.objectStore('current_chapter').getAll()), readCards(tx)]);
       const decks = chapters.map(({ chapter, title }) => ({ chapter, title: title || `Deck ${chapter}` }));
       const chapterSets = new Map(decks.map(deck => [deck.chapter, []]));
       for (const card of cards) {
@@ -72,7 +88,8 @@ export class FlashcardStore {
       for (const set of chapterSets.values()) {
         set.sort((a, b) => place(a) === place(b) ? age(a) - age(b) : place(a) - place(b));
       }
-      const selected = chapters.find(deck => deck.is_current === 1);
+      // Some earlier versions recorded the selected deck only in current_chapter.
+      const selected = chapters.find(deck => deck.is_current === 1) || current[0];
       return { decks, chapterSets, currentChapter: decks.find(deck => deck.chapter === selected?.chapter) || decks[0] || null };
     });
   }
@@ -97,19 +114,61 @@ export class FlashcardStore {
     current.put({ ...previous, chapter, title: record.title });
   }
 
-  // Adds or updates cards. Stored fields that a card omits are kept. A deck that
-  // is passed and not stored yet is created and selected. Throws if a card's ID belongs to another deck.
-  async saveCards(cards, deck = null) {
-    const now = new Date().toISOString();
+  // Adds new cards. The deck is created and selected if it is not stored yet. With
+  // onlyIfEmpty, nothing is added once any deck exists.
+  async addCards(cards, deck, { onlyIfEmpty = false } = {}) {
     return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readwrite', async tx => {
-      if (deck && !await done(tx.objectStore('chapters').get(deck.chapter))) await this.#select(tx, deck);
-      const cardStore = tx.objectStore('cards');
+      const chapters = tx.objectStore('chapters');
+      if (onlyIfEmpty && await done(chapters.count())) return;
+      if (!await done(chapters.get(deck.chapter))) await this.#select(tx, deck);
       for (const card of cards) {
-        const existing = await done(cardStore.get(card.id));
-        if (existing && existing.chapter !== card.chapter) throw new Error('The card ID belongs to another deck');
-        const tags = [...new Set(card.tags ?? existing?.tags ?? [])];
-        cardStore.put({ ...existing, ...card, tags, created: card.created || existing?.created || now });
+        const tags = [...new Set(card.tags ?? [])];
+        tx.objectStore('cards').add({ ...card, chapter: deck.chapter, tags });
         replaceCardTags(tx.objectStore('card_tags'), card.id, tags);
+      }
+    });
+  }
+
+  // Changes the given fields of a stored card.
+  async updateCard(id, fields) {
+    return this.transaction('cards', 'readwrite', tx => this.#update(tx, id, () => fields));
+  }
+
+  async #update(tx, id, change) {
+    const cards = tx.objectStore('cards');
+    const stored = await done(cards.get(id));
+    if (!stored) throw new Error('The card has been deleted');
+    const fields = change(stored);
+    cards.put({ ...stored, ...fields });
+    return fields;
+  }
+
+  // Applies one rating to the stored card and counts it for the day. Resolves with
+  // the new schedule.
+  async rateCard(id, quality, date = new Date()) {
+    return this.transaction(['cards', 'review_history'], 'readwrite', async tx => {
+      const schedule = await this.#update(tx, id, stored => {
+        const card = FlashCard.fromData(stored);
+        card.review(quality);
+        const { repetitions, easeFactor, interval, nextReviewDate, reviewHistory, lastReviewQuality } = card;
+        return { repetitions, easeFactor, interval, nextReviewDate, reviewHistory, lastReviewQuality };
+      });
+      // The activity view shows these counts.
+      const days = tx.objectStore('review_history');
+      const key = activityDate(date);
+      const day = await done(days.get(key));
+      days.put({ ...day, date: key, count: (day?.count || 0) + 1 });
+      return schedule;
+    });
+  }
+
+  // Stores the order of a deck, given its card IDs. Cards deleted meanwhile are skipped.
+  async saveOrder(ids) {
+    return this.transaction('cards', 'readwrite', async tx => {
+      const cards = tx.objectStore('cards');
+      for (const [position, id] of ids.entries()) {
+        const stored = await done(cards.get(id));
+        if (stored) cards.put({ ...stored, position });
       }
     });
   }
@@ -135,16 +194,6 @@ export class FlashcardStore {
       const next = remaining.find(deck => deck.is_current === 1) || remaining[0];
       if (next) await this.#select(tx, next);
       else tx.objectStore('current_chapter').clear();
-    });
-  }
-
-  // Counts one review for the day. The activity view shows these counts.
-  async countReview(date = new Date()) {
-    const key = activityDate(date);
-    return this.transaction('review_history', 'readwrite', async tx => {
-      const store = tx.objectStore('review_history');
-      const existing = await done(store.get(key));
-      store.put({ ...existing, date: key, count: (existing?.count || 0) + 1 });
     });
   }
 
@@ -179,26 +228,23 @@ export class FlashcardStore {
     });
   }
 
-  // Returns all stored decks in the import/export format.
+  // Returns all stored decks in the import/export format, ready for JSON. Cards from
+  // earlier versions are tidied, so that the import accepts the file.
   async exportToJSON() {
     return this.transaction(['chapters', 'cards', 'card_tags'], 'readonly', async tx => {
-      const [chapters, cards, tags] = await Promise.all(['chapters', 'cards', 'card_tags']
-        .map(name => done(tx.objectStore(name).getAll())));
-      const decks = new Map(chapters.map(({ chapter, title }) => [chapter, { chapter, title, cards: [] }]));
-      const tagsById = new Map();
-      for (const { card_id, tag } of tags) {
-        if (!tagsById.has(card_id)) tagsById.set(card_id, new Set());
-        tagsById.get(card_id).add(tag);
-      }
+      const [chapters, cards] = await Promise.all([done(tx.objectStore('chapters').getAll()), readCards(tx)]);
+      const named = ({ chapter, title }) => ({ chapter, title: title || `Deck ${chapter}` });
+      const decks = new Map(chapters.map(deck => [deck.chapter, { ...named(deck), cards: [] }]));
       for (const card of cards) {
-        if (!decks.has(card.chapter)) decks.set(card.chapter, { chapter: card.chapter, cards: [] });
-        decks.get(card.chapter).cards.push({ ...card, tags: [...(tagsById.get(card.id) || card.tags || [])] });
+        if (!decks.has(card.chapter)) decks.set(card.chapter, { ...named(card), title: `Deck ${card.chapter}`, cards: [] });
+        decks.get(card.chapter).cards.push(FlashCard.fromData(card));
       }
-      return {
+      const current = chapters.find(deck => deck.is_current === 1);
+      return JSON.parse(JSON.stringify({
         chapter_card_sets: [...decks.values()],
-        current_chapter: chapters.find(deck => deck.is_current === 1) || null,
+        current_chapter: current ? { ...current, ...named(current) } : null,
         exported_at: new Date().toISOString(),
-      };
+      }));
     });
   }
 
@@ -210,44 +256,65 @@ export class FlashcardStore {
     generated = generated.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i, '$1');
     let drafts;
     try { drafts = JSON.parse(jsonrepair(generated)); } catch { /* Reported below. */ }
-    if (!Array.isArray(drafts)) throw new Error('Generated flashcards could not be read. Try again.');
+    if (!Array.isArray(drafts) || !drafts.length) throw new Error('The answer contained no flashcards');
 
     const [set] = validateFlashcardImport({ chapter_card_sets: [{ chapter: deck.chapter,
       cards: drafts.map(draft => ({ question: draft?.question, answer: draft?.answer })) }] }).chapter_card_sets;
     const cards = set.cards.map(card => ({ ...card, tags: ['AI-Generated'], created: new Date().toISOString() }));
-    await this.saveCards(cards, deck);
+    await this.addCards(cards, deck);
     return cards;
   }
 
   // Before 0.4.0 the flashcard button on a quiz saved to local storage,
-  // which the flashcard window never read. Moves those cards into the database. A
-  // card whose ID is already stored is left alone.
+  // which the flashcard window never read. Moves those decks into the database. A
+  // card whose ID is already stored is left alone, and one that cannot be read stays
+  // in local storage.
   async recoverLocalCards() {
-    let sets;
+    let saved;
     try {
-      const saved = localStorage.getItem(LOCAL_DECKS_KEY);
-      if (!saved) return;
-      sets = validateFlashcardImport({ chapter_card_sets: JSON.parse(saved) }).chapter_card_sets;
+      saved = JSON.parse(localStorage.getItem(LOCAL_DECKS_KEY));
     } catch (error) {
       console.warn('Could not read the flashcards in local storage:', error);
-      return;
     }
-    await this.transaction(['chapters', 'cards', 'card_tags'], 'readwrite', async tx => {
-      for (const set of sets) {
+    if (!Array.isArray(saved)) return;
+    const readable = [];
+    const unreadable = [];
+    for (const set of saved) {
+      const chapter = set?.chapter;
+      const cards = [];
+      const rest = [];
+      for (const [index, card] of (Array.isArray(set?.cards) ? set.cards : []).entries()) {
+        try {
+          // A fixed ID, so that two tabs do not both add the card.
+          const tidy = JSON.parse(JSON.stringify(FlashCard.fromData({ ...card, id: card.id ?? `recovered-${chapter}-${index}`, chapter })));
+          cards.push(...validateFlashcardImport({ chapter_card_sets: [{ chapter, cards: [tidy] }] }).chapter_card_sets[0].cards);
+        } catch { rest.push(card); }
+      }
+      if (cards.length || (set?.title && Number.isSafeInteger(chapter))) readable.push({ chapter, title: set.title, cards });
+      if (rest.length) unreadable.push({ ...set, cards: rest });
+    }
+    if (readable.length) await this.transaction(['chapters', 'cards', 'card_tags'], 'readwrite', async tx => {
+      const chapters = tx.objectStore('chapters');
+      const store = tx.objectStore('cards');
+      for (const { chapter, title, cards } of readable) {
         const missing = [];
-        for (const card of set.cards) {
-          if (!await done(tx.objectStore('cards').get(card.id))) missing.push(card);
+        for (const card of cards) {
+          if (!await done(store.get(card.id))) missing.push(card);
         }
-        if (!missing.length) continue;
-        if (!await done(tx.objectStore('chapters').get(set.chapter))) {
-          tx.objectStore('chapters').put({ chapter: set.chapter, title: 'Cards from quizzes', is_current: 0 });
+        if ((missing.length || title) && !await done(chapters.get(chapter))) {
+          chapters.put({ chapter, title: title ? String(title) : 'Cards from quizzes', is_current: 0 });
         }
         for (const card of missing) {
-          tx.objectStore('cards').put(card);
-          for (const tag of new Set(card.tags)) putCardTag(tx.objectStore('card_tags'), card.id, tag);
+          store.put(card);
+          for (const tag of card.tags) putCardTag(tx.objectStore('card_tags'), card.id, tag);
         }
       }
     });
-    localStorage.removeItem(LOCAL_DECKS_KEY);
+    try {
+      if (unreadable.length) localStorage.setItem(LOCAL_DECKS_KEY, JSON.stringify(unreadable));
+      else localStorage.removeItem(LOCAL_DECKS_KEY);
+    } catch (error) {
+      console.warn('Could not clear the flashcards in local storage:', error);
+    }
   }
 }

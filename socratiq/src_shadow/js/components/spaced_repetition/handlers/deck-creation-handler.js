@@ -5,6 +5,7 @@ export class DeckCreationHandler {
     constructor(modal) {
         this.modal = modal;
         this.element = null;
+        this.isCreating = false;
     }
 
     get isOpen() { return Boolean(this.element); }
@@ -72,16 +73,17 @@ export class DeckCreationHandler {
             error = 'A deck with this name already exists';
         }
         this.element.querySelector('#deckNameError').textContent = error;
-        this.createButton.disabled = Boolean(error);
+        this.createButton.disabled = this.isCreating || Boolean(error);
         return !error;
     }
 
     async create() {
         if (this.createButton.disabled || !this.validate()) return;
-        this.createButton.disabled = true;
         const name = this.input.value.trim();
-        if (await this.modal.attempt('The deck could not be created', () => this.modal.createDeck(name))) this.close();
-        else this.createButton.disabled = false;
+        this.isCreating = this.createButton.disabled = true;
+        const created = await this.modal.attempt('The deck could not be created', () => this.modal.createDeck(name));
+        this.isCreating = this.createButton.disabled = false;
+        if (created) this.close();
     }
 
     keepFocusInside(event) {

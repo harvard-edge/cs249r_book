@@ -32,7 +32,8 @@ export class FlashcardSidebar {
     }
     const button = event.target.closest("button[data-chapter]");
     if (!button) return;
-    const chapter = Number(button.dataset.chapter);
+    // Some earlier versions stored the deck number as text.
+    const chapter = this.modal.decks.find(deck => String(deck.chapter) === button.dataset.chapter)?.chapter;
     if (event.target.closest("[data-delete-chapter]")) {
       this.modal.confirmDeleteDeck(chapter);
     } else if (button.dataset.cardIndex) {

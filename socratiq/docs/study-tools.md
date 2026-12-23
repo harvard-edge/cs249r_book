@@ -44,15 +44,14 @@ change its key.
 It remembers which chat is open and always saves to that one. Three rules keep
 chats from overwriting each other or coming back after they are deleted:
 
-- Switching to another chat saves the open one first. If that fails, the open chat
-  stays on screen and the reader sees a message.
+- Switching to another chat or pressing **New Chat** saves the open one first. If
+  that fails, the open chat stays on screen and the reader sees a message.
 - Deleting a chat also clears it from the screen, so a late answer cannot save it
   again.
 - Opening a chat waits for running deletions and checks again if a new one starts.
 
-If another tab has changed the chat, this tab saves its messages as a new chat, so
-neither tab loses any. **New Chat** clears the screen even if the open chat cannot be
-saved, after telling the reader.
+Every save gives the chat a new `version`. If another tab has changed the chat, this
+tab saves its messages as a new chat, so neither tab loses any.
 
 ## Quizzes
 
@@ -90,11 +89,13 @@ The code is in `components/spaced_repetition/`.
 Cards belong to decks, one per chapter or created by the reader. All volumes on
 the site share one library. The window holds the library in memory while it is
 open, and `flashcard-store.js` holds nothing. Each write is one transaction that
-touches only the cards and decks it names, so a failed write changes nothing.
+touches only the cards and decks it names, so a failed write changes nothing. It
+starts from the stored card and changes only the fields it is about, so two tabs do
+not undo each other's work.
 
 Before 0.4.0, the flashcard button on a quiz saved to `chapter_card_sets` in
-local storage, where the window never looked. The store moves those cards into
-the database the next time the library loads.
+local storage, where the window never looked. The store moves those decks into
+the database the next time the library loads. A card it cannot read stays there.
 
 After a review the reader picks one of four ratings, stored as 0, 2, 3 or 5. The
 first successful review schedules the card three days later, and the second a week
@@ -109,7 +110,8 @@ The JSON download holds the decks and their schedules and can be imported again,
 up to 10 MiB, 1,000 decks and 10,000 cards. A larger library still downloads, but
 the import refuses it. An import shortens longer intervals to 3,650 days. The text
 download works with Anki and can also be imported here. It puts all cards in one
-deck and leaves out the schedules. The progress
+deck and leaves out the schedules. Cards are plain text, and HTML in them is shown
+as it is written. The progress
 backup in **My progress** contains no flashcards.
 
 ## Answers and diagrams

@@ -569,8 +569,9 @@ export function isByokCleared({
   localStore = getLocalStorage(),
 } = {}) {
   try {
-    if (sessionStore?.getItem(BYOK_SESSION_KEY) || localStore?.getItem(BYOK_PERSISTED_KEY)) return false;
-    const settings = localStore?.getItem('userSettings');
+    // A store is null if the browser refuses access to it, and getItem then throws.
+    if (sessionStore.getItem(BYOK_SESSION_KEY) || localStore.getItem(BYOK_PERSISTED_KEY)) return false;
+    const settings = localStore.getItem('userSettings');
     return !settings || !/"apiKey"\s*:\s*"[^"]/.test(settings);
   } catch {
     return false;

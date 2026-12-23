@@ -1,4 +1,4 @@
-// Reads and writes for the card_tags store, used by the IndexedDB handler.
+// Writes to the card_tags store, used by FlashcardStore.
 // Compound IndexedDB keys keep numeric and string card IDs distinct and avoid
 // delimiter collisions. Legacy string keys remain readable through the indexes.
 export function cardTagKey(cardId, tag) {

@@ -258,7 +258,7 @@ export class CustomAPIAdapter {
     let finished = false;
     // An event that cannot be read may have held part of the answer.
     const checkComplete = () => {
-      if (pending.startsWith('{') && !finished) throw this._incompleteError();
+      if (pending && !finished) throw this._incompleteError();
       pending = '';
     };
     

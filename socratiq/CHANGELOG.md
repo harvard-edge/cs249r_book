@@ -61,7 +61,7 @@ Compared with the build of November 24, 2026:
 - Clear a chat from the screen when you delete it, so a late answer or diagram cannot save it again. "Reset SocratiQ" right after an answer no longer brings that chat back.
 - Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
 - Keep the messages of both tabs when the same chat is open in two. The second tab saves its version as a new chat.
-- Keep a chat on screen, and say so, when it cannot be saved before you open another one.
+- Keep a chat on screen, and say so, when it cannot be saved before you open another one or start a new one. The chat you chose last is always the one that opens.
 - List saved chats under a readable title, and show no chats when none matches a search.
 - Scroll to the passage when a source link opens another page.
 - Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
@@ -74,7 +74,9 @@ Compared with the build of November 24, 2026:
 - Make a short quiz from the page when the AI service is unavailable.
 - Keep quiz results separate for each volume, and keep flashcard decks when you import cards or change pages.
 - Save a card from a quiz to the selected deck. Such cards used to be stored where the flashcard window could not find them. It now recovers them.
-- Save each rating, edit, move and deletion of a flashcard as you make it. If one cannot be saved, the window says so and shows the card as it was.
+- Save each rating, edit, move and deletion of a flashcard as you make it. If one cannot be saved, the window says so and shows the card as it was. Two tabs no longer undo each other's ratings and edits.
+- Load flashcards from earlier versions that have unusual fields or keep their tags in a separate place.
+- Keep `<`, `>` and `&` as typed in flashcard text files. Cards that start with `#` are no longer skipped in comma-separated files.
 - Schedule reviews at most ten years ahead, so a well-known card no longer makes a downloaded library impossible to import. Import cards whose text begins with `#`.
 
 ### Releases
