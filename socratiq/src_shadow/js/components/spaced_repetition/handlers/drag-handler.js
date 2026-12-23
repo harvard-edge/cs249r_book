@@ -1,3 +1,5 @@
+// Drag-and-drop for the card grid. Dropping a card on another swaps the two and
+// saves the deck. The modal calls initialize after each render of the grid.
 export class SpacedRepetitionDragHandler {
     constructor(modalHandler) {
         this.modalHandler = modalHandler;
@@ -5,7 +7,6 @@ export class SpacedRepetitionDragHandler {
     }
 
     initialize() {
-        // Find all card elements in the flashcardList container
         const cardContainer = this.modalHandler.shadowRoot.querySelector("#flashcardList");
         if (!cardContainer) {
             console.warn("Card container not found");
@@ -16,25 +17,22 @@ export class SpacedRepetitionDragHandler {
 
         cards.forEach((card, index) => {
             
-            // Explicitly set draggable attribute
             card.setAttribute('draggable', true);
             
-            // Remove any existing listeners first
+            // Avoid double listeners when initialize runs twice on the same elements.
             card.removeEventListener('dragstart', this._dragStart);
             card.removeEventListener('dragend', this._dragEnd);
             card.removeEventListener('dragover', this._dragOver);
             card.removeEventListener('dragleave', this._dragLeave);
             card.removeEventListener('drop', this._drop);
             
-            // Add visual cue that card is draggable
             card.style.cursor = 'grab';
             
-            // Add new listeners
             this.addDragListeners(card);
         });
     }
 
-    // Store event listener references
+    // Arrow functions keep one stable reference each, so listeners can be removed.
     _dragStart = (e) => {
         
         this.draggedCard = e.target;
@@ -75,7 +73,6 @@ export class SpacedRepetitionDragHandler {
         const card = e.target.closest('[data-card-index]');
         if (!card) return;
 
-   
         card.classList.remove('bg-blue-50', 'dark:bg-blue-900/20');
 
         if (!this.draggedCard || this.draggedCard === card) {
@@ -84,7 +81,6 @@ export class SpacedRepetitionDragHandler {
 
         const draggedIdx = parseInt(this.draggedCard.dataset.cardIndex);
         const dropIdx = parseInt(card.dataset.cardIndex);
-
 
         this.swapCards(draggedIdx, dropIdx);
     };
@@ -99,7 +95,6 @@ export class SpacedRepetitionDragHandler {
 
     swapCards(fromIndex, toIndex) {
         
-        // Get reference to current chapter's cards
         const cards = this.modalHandler.chapterSets.get(
             parseInt(this.modalHandler.currentChapter.chapter)
         );
@@ -109,16 +104,13 @@ export class SpacedRepetitionDragHandler {
             return;
         }
 
-    
-        // Swap the cards
         [cards[fromIndex], cards[toIndex]] = [cards[toIndex], cards[fromIndex]];
 
-
-        // Save the new order and re-render
+        // The save is not awaited, so the catch below does not see a failed write.
         try {
             this.modalHandler.storageHandler.saveToLocalStorage();
             
-            this.modalHandler.showAllCards(); // Use showAllCards instead of renderCards
+            this.modalHandler.showAllCards();
         } catch (error) {
             console.error("Error during save/render:", error);
         }

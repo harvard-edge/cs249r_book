@@ -1,25 +1,25 @@
+// Help dialog of the Study tools, opened with the help button.
 import {guidePath} from '../../../../src_shared/volume.mjs';
 import { enableTooltip } from '../tooltip/tooltip.js';
+
 function createModal() {
     const modal = document.createElement('div');
     modal.className = 'fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full flex justify-center items-center z-50';
     modal.id = 'helpModalOverlay';
 
-    // Create a container for the entire modal content
     const modalContainer = document.createElement('div');
     modalContainer.className = 'bg-white shadow-lg rounded-lg relative max-w-lg mx-auto min-h-[180px] gap-5';
     modalContainer.style.backgroundColor = 'var(--socratiq-bg, #ffffff)';
     modalContainer.style.color = 'var(--socratiq-text, #1f2328)';
-    modalContainer.style.maxWidth = '460px'; // Limit the width of the modal
+    modalContainer.style.maxWidth = '460px';
     modalContainer.id="helpModalContainer";
-    modalContainer.style.width = 'min(460px, calc(100vw - 24px))'; // Ensures it fills the modal area but keeps 12px margin on mobile
+    modalContainer.style.width = 'min(460px, calc(100vw - 24px))'; // Leaves a 12px margin on phones.
     modalContainer.style.margin = '0 auto';
-    modalContainer.onclick = event => event.stopPropagation(); // Prevent clicks from closing modal
+    modalContainer.onclick = event => event.stopPropagation();
 
-    // Create scrollable content area
     const content = document.createElement('div');
     content.className = 'p-4 md:p-6 lg:p-8 overflow-auto';
-    content.style.maxHeight = '500px'; // Max height for scrollable content
+    content.style.maxHeight = '500px';
 
     const markdownContent = document.createElement('div');
     markdownContent.className = 'markdown-body space-y-4';
@@ -29,11 +29,9 @@ function createModal() {
     content.appendChild(markdownContent);
     modalContainer.appendChild(content);
 
-    // Create a container for the buttons
     const buttonContainer = document.createElement('div');
     buttonContainer.className = 'flex justify-between items-center p-4';
 
-    // Create and add Email button at the bottom of the modal
     const emailButton = document.createElement('button');
     emailButton.innerText = 'Contact Us';
     emailButton.className = 'bg-gray-600 rounded-lg p-2 hover:bg-gray-300 text-white';
@@ -42,7 +40,6 @@ function createModal() {
         window.location.href = 'mailto:tinyml.aichat@gmail.com?subject=Help with SocratiQ';
     };
 
-    // Create and add Close button at the bottom of the modal
     const closeButton = document.createElement('button');
     closeButton.innerText = 'Close';
     closeButton.className = 'bg-gray-600 rounded-lg p-2 text-white hover:bg-gray-300';
@@ -51,17 +48,12 @@ function createModal() {
     buttonContainer.appendChild(emailButton);
     buttonContainer.appendChild(closeButton);
 
-    // Append the buttonContainer to the modalContainer
     modalContainer.appendChild(buttonContainer);
 
-    // Append the modalContainer to the modal
     modal.appendChild(modalContainer);
-
-    
 
     return modal;
 }
-
 
 function toggleHelpModal(shadowEle) {
     const modal = shadowEle.querySelector('#helpModal');
@@ -69,7 +61,7 @@ function toggleHelpModal(shadowEle) {
     shadowEle.querySelector(closed ? '#help-btn' : '#closeButtonHelpModal')?.focus();
 }
 
-// Function to initialize and show the modal within a shadow DOM
+// Adds the hidden dialog and connects the help button. Call it once per shadow root.
 export function showHelpModal(shadowEle) {
     const modal = createModal();
     const helpModal = shadowEle.querySelector('#helpModal');
@@ -77,7 +69,6 @@ export function showHelpModal(shadowEle) {
     helpModal.appendChild(modal);
     setUpHelpButton(shadowEle);
 
-    // Close modal with Escape key
     document.addEventListener('keydown', function(event) {
         if (event.key === 'Escape') {
             const modal = shadowEle.querySelector('#helpModal');
@@ -87,7 +78,7 @@ export function showHelpModal(shadowEle) {
         }
     });
 
-    // Add click handler to modal background
+    // A click on the backdrop closes the dialog.
     modal.addEventListener('click', (event) => {
         const modalContainer = modal.querySelector('#helpModalContainer');
         if (event.target === modal && !modalContainer.contains(event.target)) {
@@ -99,7 +90,6 @@ export function showHelpModal(shadowEle) {
     closeButton.onclick = () => toggleHelpModal(shadowEle);
 }
 
-// Function to set up the trigger button within the shadow DOM
 function setUpHelpButton(shadowEle) {
     const helpButton = shadowEle.querySelector('#help-btn');
     enableTooltip(helpButton, "Get help with SocratiQ", shadowEle);

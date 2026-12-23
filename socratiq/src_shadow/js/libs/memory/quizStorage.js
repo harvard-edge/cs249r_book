@@ -1,4 +1,5 @@
-// quizStorage.js
+// Saves the list of section quiz titles for each page URL in the quizTitles store.
+// Quiz scores are kept separately, in components/quiz/quiz-storage.js.
 import { getDBInstance } from '../utils/indexDb.js';
 
 export class QuizStorage {
@@ -29,15 +30,5 @@ export class QuizStorage {
             throw error;
         }
     }
-  
-    async getQuizTitles(url) {
-        try {
-            const dbManager = await this.initDB();
-            const result = await dbManager.getByKey(this.storeName, url);
-            return result?.titles || null;
-        } catch (error) {
-            console.error('Error getting quiz titles:', error);
-            throw error;
-        }
-    }
+
 }

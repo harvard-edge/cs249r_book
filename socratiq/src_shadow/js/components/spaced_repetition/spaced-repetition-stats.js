@@ -1,3 +1,4 @@
+// Summary counts and Chart.js charts for the flashcard "Show Stats" panel.
 import {
     Chart,
     LineController,
@@ -30,7 +31,6 @@ function chartOptions(isDark, duration) {
     };
 }
 
-
 export class FlashcardStats {
     constructor(shadowRoot) {
         this.shadowRoot = shadowRoot;
@@ -39,28 +39,26 @@ export class FlashcardStats {
             quality: null
         };
         this.colors = {
-            primary: '#8e1537',      // Blue-500
-            lighter: '#c77088',      // Blue-400
-            darker: '#74132f',       // Blue-600
-            muted: '#dfaab8',        // Blue-300
-            background: '#fcf4f6'    // Blue-50
+            primary: '#8e1537',
+            lighter: '#c77088',
+            darker: '#74132f',
+            muted: '#dfaab8',
+            background: '#fcf4f6'
         };
     }
 
+    // Replaces the content of #statsView. Cards need a reviewHistory array.
     async showStats(flashcards) {
         const statsView = this.shadowRoot.querySelector('#statsView');
         if (!statsView) return;
 
-        // Get theme detection
         const hostElement = this.shadowRoot.host;
         const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
         const isDark = currentTheme === 'dark';
 
-        // Clear any existing charts
         if (this.charts.progress) this.charts.progress.destroy();
         if (this.charts.quality) this.charts.quality.destroy();
 
-        // Clear and setup stats container
         statsView.innerHTML = `
             <div class="p-4 space-y-4">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -96,13 +94,12 @@ export class FlashcardStats {
             </div>
         `;
 
-        // Update colors based on theme
         this.colors = {
-            primary: '#8e1537',      // Crimson-500
-            lighter: '#c77088',      // Crimson-400
-            darker: '#74132f',       // Crimson-600
-            muted: '#dfaab8',        // Crimson-300
-            background: isDark ? '#2d161e' : '#fcf4f6'    // Dark crimson for dark theme, light crimson for light theme
+            primary: '#8e1537',
+            lighter: '#c77088',
+            darker: '#74132f',
+            muted: '#dfaab8',
+            background: isDark ? '#2d161e' : '#fcf4f6'
         };
 
         await this.initializeCharts(flashcards, isDark);
@@ -114,7 +111,6 @@ export class FlashcardStats {
 
         if (!progressCtx || !qualityCtx) return;
 
-        // Progress over time chart
         const progressData = this.getProgressData(flashcards);
         this.charts.progress = new Chart(progressCtx, {
             type: 'line',
@@ -136,7 +132,6 @@ export class FlashcardStats {
             options: chartOptions(isDark, 2000)
         });
 
-        // Quality distribution chart
         const qualityData = this.getQualityDistribution(flashcards);
         this.charts.quality = new Chart(qualityCtx, {
             type: 'bar',
@@ -162,6 +157,7 @@ export class FlashcardStats {
         });
     }
 
+    // For each day with reviews, the number of cards rated 4 or higher that day.
     getProgressData(flashcards) {
         const dates = flashcards
             .flatMap(card => card.reviewHistory)
@@ -187,6 +183,7 @@ export class FlashcardStats {
         };
     }
 
+    // Counts reviews by quality, 0 to 5.
     getQualityDistribution(flashcards) {
         const distribution = new Array(6).fill(0);
         

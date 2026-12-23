@@ -1,9 +1,11 @@
+// Draws a quiz as a chat message, shows its result, and reconnects the quizzes of a
+// saved chat. index.js imports this file, so it is imported here only when needed.
+
 import { validQuiz, sourceForQuote } from './validation.js';
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
 let cachedSaveChatHistory = null;
-
 
  async function saveIndexChatHistory() {
     if (!cachedSaveChatHistory) {
@@ -16,7 +18,6 @@ let cachedSaveChatHistory = null;
        await cachedSaveChatHistory();
     }
   }
-  
 
 function attachQuizSubmitListener(button, handler) {
     let pending = false;
@@ -58,7 +59,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         quizForm.classList.add('final-review-quiz');
     }
 
-    // Define generateUniqueId function at the top level
     const generateUniqueId = () => {
         const timePart = new Date().getTime();
         const randomPart = Math.random().toString(36).substring(2, 15);
@@ -69,8 +69,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     submitButton.id = uniqueButtonId;
     submitButton.classList.add('socratiq-quiz-submit');
 
-
-    // Add styles to the shadow DOM
     const style = document.createElement('style');
     style.textContent = `
         #${uniqueButtonId} {
@@ -100,17 +98,14 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     function loadQuiz(quizData) {
         quizForm.innerHTML = ''; 
         
-        // Add the socratiq-quiz class
         quizForm.classList.add('socratiq-quiz');
         
-        // Store quiz data in the form itself
         quizForm.setAttribute('data-quiz', JSON.stringify(quizData));
         quizForm.setAttribute('chapter-title', chapterTitle);
         quizForm.setAttribute('data-quiz-title', title);
         quizForm.setAttribute('data-context-url', quizPageUrl);
         quizForm.setAttribute('data-source-page-urls', JSON.stringify(sourcePageUrls));
         
-        // Store context metadata if available
         if (context) {
             quizForm.setAttribute('data-context-url', quizPageUrl);
             quizForm.setAttribute('data-context-title', context.title);
@@ -124,7 +119,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             const questionDiv = document.createElement('div');
             questionDiv.classList.add('mb-8');
 
-            // Create question container with reference
             const questionContainer = document.createElement('div');
             questionContainer.classList.add('flex', 'items-start', 'gap-2');
 
@@ -132,7 +126,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             questionTitle.classList.add('text-lg', 'font-semibold', 'mb-2', 'flex-1');
             questionTitle.textContent = q.question;
 
-            // Create reference number if sourceReference exists
             if (typeof q.sourceReference === 'string' && q.sourceReference.trim()) {
                 const referenceSpan = document.createElement('span');
                 referenceSpan.classList.add('reference-number');
@@ -163,7 +156,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
                 const ans_id = generateUniqueId();
                 input.id = ans_id;
                 input.name = `question${qi}`;
-                input.value = ai; // index as value
+                input.value = ai;
                 input.classList.add('mr-2');
                 input.dataset.correct = a.correct;
 
@@ -197,7 +190,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             quizForm.appendChild(questionDiv);
         });
 
-        // Initialize persistent tooltip system after all reference numbers are created
         initializePersistentTooltips();
    
     }
@@ -209,22 +201,18 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         if (existingButtonGroup) {
             existingButtonGroup.remove();
         }
-    
 
         const resultText = renderResult(quizForm, attempt);
         shadowRoot.querySelector('#result').textContent = resultText;
 
-        // Store results in the button for reinitialization
         submitButton.setAttribute('data-quiz-results', quizForm.textContent);
         
-        // Update button state
         submitButton.textContent = "Explain in more detail";
         submitButton.addEventListener('click', handleExplanationRequest);
 
         const buttonGroup = createButtonGroup(shadowRoot);
         quizForm.appendChild(buttonGroup);
 
-        // Dispatch custom event to trigger chat history save
         window.dispatchEvent(new CustomEvent('quizSubmitted'));
     }
 
@@ -273,41 +261,34 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
                 const resultDiv = quizContainer.querySelector('#result');
                 resultDiv.textContent = resultText;
 
-                // Find and update submit button
                 const submitButton = quizContainer.querySelector('.socratiq-quiz-submit');
                 if (!submitButton) {
                     console.error('Submit button not found');
                     return;
                 }
 
-                // Store results in the button
                 submitButton.setAttribute('data-quiz-results', form.textContent);
 
-                // Update button with SVG preserved
                 const svgContent = submitButton.querySelector('svg');
                 submitButton.textContent = "Explain in more detail";
                 if (svgContent) {
                     submitButton.insertBefore(svgContent, submitButton.firstChild);
                 }
 
-                // Remove existing button group if present
                 const existingButtonGroup = form.querySelector('.quiz-btn-group');
                 if (existingButtonGroup) {
                     existingButtonGroup.remove();
                 }
 
-                // Add new button group
                 const buttonGroup = createButtonGroup(form.getRootNode());
                 form.appendChild(buttonGroup);
 
-                // Clone and replace button with new event listener
                 const newButton = submitButton.cloneNode(true);
                 submitButton.parentNode.replaceChild(newButton, submitButton);
                 newButton.addEventListener('click', () => {
                     handleReinitializedExplanation(form);
                 }, { once: true });
 
-                // Dispatch quiz submitted event
                 window.dispatchEvent(new CustomEvent('quizSubmitted'));
                 
             },
@@ -340,29 +321,22 @@ async function handleReinitializedExplanation(form) {
     window.dispatchEvent(event);
 }
 
-
 export function reinitializeQuizButtons(shadowRoot) {
     const aiMessages = shadowRoot.querySelectorAll('.ai-message-chat');
     
     aiMessages.forEach((message, index) => {
         const quizForm = message.querySelector('.socratiq-quiz');
         const submitButton = message.querySelector('.socratiq-quiz-submit');
-        
-        console.log(`Processing message ${index + 1}:`, {
-            hasQuizForm: !!quizForm,
-            hasSubmitButton: !!submitButton
-        });
 
         if (!quizForm || !submitButton) return;
 
         try {
             const quizTitle = quizForm.getAttribute('data-quiz-title');
             
-            // First, remove any existing event listeners
+            // A clone has no listeners, so each button ends up with only one.
             const oldButton = submitButton.cloneNode(true);
             submitButton.parentNode.replaceChild(oldButton, submitButton);
             
-            // Check if quiz has been submitted by looking for data-quiz-results
             const hasSubmitted = oldButton.hasAttribute('data-quiz-results');
             
             if (hasSubmitted) {
@@ -397,6 +371,5 @@ export function reinitializeQuizButtons(shadowRoot) {
         }
     });
     
-    // Initialize persistent tooltip system for all existing quizzes
     initializePersistentTooltips();
 }

@@ -1,3 +1,4 @@
+// The "New Deck" dialog. Creating a deck saves it and makes it the current deck.
 export class DeckCreationHandler {
     constructor(modal) {
         this.modal = modal;
@@ -23,17 +24,10 @@ export class DeckCreationHandler {
     }
 
     createModalHTML() {
-        // Get current theme for deck creation modal
         const hostElement = this.shadowRoot.host;
         const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
         const isDark = currentTheme === 'dark';
-        
-        console.log('[DECK CREATION MODAL DEBUG] Creating deck creation modal with theme:', {
-            currentTheme: currentTheme,
-            isDark: isDark
-        });
 
-        // Create modal element
         const modalElement = document.createElement('div');
         modalElement.id = 'deckCreationModal';
         modalElement.className = 'fixed inset-0 bg-gray-600 bg-opacity-50 z-[10000]';
@@ -77,7 +71,6 @@ export class DeckCreationHandler {
             </div>
         `;
 
-        // Append to the modal's shadowRoot
         this.modal.shadowRoot.appendChild(modalElement);
     }
 
@@ -87,29 +80,24 @@ export class DeckCreationHandler {
         const cancelBtn = this.modal.shadowRoot.querySelector('#cancelDeckCreation');
         const createBtn = this.modal.shadowRoot.querySelector('#createDeck');
 
-        // Input validation on typing
         input.addEventListener('input', () => {
             this.validateInput();
         });
 
-        // Create button click
         createBtn.addEventListener('click', () => {
             this.handleCreate();
         });
 
-        // Cancel button click
         cancelBtn.addEventListener('click', () => {
             this.handleCancel();
         });
 
-        // Click outside modal to close
         modal.addEventListener('click', (e) => {
             if (e.target === modal) {
                 this.handleCancel();
             }
         });
 
-        // Keyboard shortcuts
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
@@ -120,7 +108,6 @@ export class DeckCreationHandler {
             }
         });
 
-        // Focus trap
         modal.addEventListener('keydown', (e) => {
             if (e.key === 'Tab') {
                 this.handleTabKey(e);
@@ -161,24 +148,24 @@ export class DeckCreationHandler {
         }
     }
 
+    // Compares names without regard to case. In IndexedDB mode the handler's
+    // getChapterTitle returns "Chapter N", not the stored deck title.
     isDuplicateName(name) {
-        // Check if a deck with this name already exists
         try {
             if (this.modal.storageHandler.useFallback) {
-                // Use fallback storage check - get chapters from the same storage as base handler
+                // Fallback mode keeps decks in localStorage.
                 const existingSets = JSON.parse(localStorage.getItem('chapter_card_sets') || '[]');
                 const progressData = JSON.parse(localStorage.getItem('chapter_progress_data') || '[]');
                 
-                // Check if any chapter has this name
                 return existingSets.some(chapterSet => {
                     const progressInfo = progressData.find(c => c.chapter === chapterSet.chapter);
                     const chapterTitle = progressInfo?.title || `Chapter ${chapterSet.chapter}`;
                     return chapterTitle.toLowerCase() === name.toLowerCase();
                 });
             } else {
-                // Use SQLite storage check
+                // Otherwise compare with the decks that the modal has loaded.
                 const chapters = this.modal.chapterSets;
-                for (const [chapterNum, cards] of chapters) {
+                for (const chapterNum of chapters.keys()) {
                     const chapterTitle = this.storageHandler.getChapterTitle(chapterNum);
                     if (chapterTitle && chapterTitle.toLowerCase() === name.toLowerCase()) {
                         return true;
@@ -203,12 +190,10 @@ export class DeckCreationHandler {
             return;
         }
 
-        // Disable button and show loading state
         createBtn.disabled = true;
         createBtn.textContent = 'Creating...';
 
         try {
-            console.log(`Creating deck: "${deckName}"`);
             
             const newChapter = {
                 chapter: Date.now(),
@@ -216,17 +201,9 @@ export class DeckCreationHandler {
                 is_current: 1
             };
 
-            // Check if storage handler is in fallback mode
             if (this.modal.storageHandler.useFallback) {
-                console.log('Storage handler is in fallback mode, using fallback storage');
-                // Use the fallback storage method
-                
-                // Add to fallback storage (localStorage)
                 await this.modal.storageHandler.addChapterFallback(newChapter);
             } else {
-                // Create the deck using the SQLite storage handler
-                
-                // Add the new chapter to storage
                 await this.modal.storageHandler.addChapter(newChapter);
             }
             
@@ -237,12 +214,8 @@ export class DeckCreationHandler {
             this.storageHandler.inMemoryData.currentDeck = [];
             await this.storageHandler.saveToLocalStorage();
 
-            // Don't show alert - deck appears in panel automatically
-            // alert(`Deck "${deckName}" created successfully!`);
-            
             this.hideModal();
             
-            // Refresh the UI to show the new deck
             if (this.modal) {
                 this.modal.renderChapters();
             }

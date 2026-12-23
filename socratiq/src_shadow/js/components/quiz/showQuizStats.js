@@ -1,12 +1,12 @@
+// Quiz statistics dialog: charts, streaks, badges and the PDF report buttons.
+
 import {DAY_MS, localMidnightUTC} from '../../../../src_shared/calendar.mjs'
-// src_shadow\js\components\quiz\showQuizStats.js
 import {STORAGE_KEY_CHAPTERS} from '../../../configs/env_configs.js'
-import {getChapterProgress} from './quiz-storage.js'
+import { getChapterProgress, getQuizStats } from './quiz-storage.js';
 import {getDashboardChapterData} from './chapterMapService.js'
 import {verifyPDFReport} from './verifyReport.js'
 import {
-    // getLastVisitedChapter,
-    parseNavigation  // Add this import
+    parseNavigation
 } from './navParser.js'
 
 import {
@@ -23,13 +23,11 @@ import {
     Legend,
     Tooltip
 } from 'chart.js';
-import { getQuizStats } from './quiz-storage.js';
 import { generateQuizPDF } from './generateQuizPDF.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 import { showPopover } from '../../libs/utils/utils.js';
 
-
-// Register the chart components we need
+// Chart.js draws only the chart types registered here.
 Chart.register(
     DoughnutController,
     LineController,
@@ -51,7 +49,6 @@ let chartInstances = {
     performanceTrendChart: null
 };
 
-
 function escapeHtml(value) {
     return String(value)
         .replace(/&/g, '&amp;')
@@ -61,8 +58,8 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+// Shows the result of checking an uploaded report.
 function showVerificationModal(shadowRoot, verificationResult, fileName) {
-    // Create verification modal
     const verificationModal = document.createElement('div');
     verificationModal.className = 'verification-modal fixed inset-0 z-60 overflow-y-auto';
     
@@ -137,7 +134,6 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
     
     verificationModal.innerHTML = verificationHTML;
     
-    // Add styles for verification modal
     const verificationStyle = document.createElement('style');
     verificationStyle.textContent = `
         .verification-modal {
@@ -180,7 +176,6 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
     shadowRoot.appendChild(verificationStyle);
     shadowRoot.appendChild(verificationModal);
     
-    // Set up event listeners for closing the modal
     const closeBtns = verificationModal.querySelectorAll('.close-verification-modal');
     const overlay = verificationModal.querySelector('.overlay');
     
@@ -193,7 +188,6 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
         }, 200);
     };
     
-    // Add event listeners to all close buttons (X button and Close button)
     closeBtns.forEach(btn => {
         btn.addEventListener('click', closeModal);
     });
@@ -202,7 +196,6 @@ function showVerificationModal(shadowRoot, verificationResult, fileName) {
         overlay.addEventListener('click', closeModal);
     }
     
-    // Add slide out animation styles
     const slideOutStyle = document.createElement('style');
     slideOutStyle.textContent = `
         @keyframes verificationModalSlideOut {
@@ -363,7 +356,6 @@ function createStatsModal(shadowRoot) {
     modal.innerHTML = baseHTML;
     
     adjustChartContainer(modal);
-    // Add styles
     const style = document.createElement('style');
     style.textContent = `
         ${badgeStyles}
@@ -468,7 +460,6 @@ function createStatsModal(shadowRoot) {
     shadowRoot.appendChild(style);
     shadowRoot.appendChild(modal);
 
-    // Set up event listeners
     const setupModalListeners = () => {
         const closeBtn = modal.querySelector('.close-modal');
         const overlay = modal.querySelector('.overlay');
@@ -484,17 +475,13 @@ function createStatsModal(shadowRoot) {
 
     requestAnimationFrame(setupModalListeners);
 
-    // Replace the download and verification button section with this:
-        // Replace the action buttons section (around line 196)
         const actionButtons = `
         
     `;
 
-    // Insert the action buttons
     const modalContent = modal.querySelector('.modal-content');
     modalContent.insertAdjacentHTML('beforeend', actionButtons);
 
-    // Set up verification handling
     const verifyBtn = modal.querySelector('#verify-pdf-btn');
     const fileInput = modal.querySelector('#verify-pdf-input');
     const resultDiv = modal.querySelector('#verification-result');
@@ -531,7 +518,6 @@ function createStatsModal(shadowRoot) {
         }
     });
 
-    // Modify download button to show hash after generation
     const downloadBtn = modal.querySelector('#download-pdf-btn');
     downloadBtn.addEventListener('click', async () => {
         try {
@@ -550,6 +536,8 @@ function createStatsModal(shadowRoot) {
     return modal;
 }
 
+// Turns stored quiz results into the figures for the last seven local days, plus
+// streaks over the whole history.
 export function processStatsData(stats, now = new Date()) {
     const day = DAY_MS;
     const today = localMidnightUTC(now);
@@ -593,6 +581,7 @@ export function processStatsData(stats, now = new Date()) {
         avgScore: stats.totalQuestions > 0 ? ((stats.totalCorrect / stats.totalQuestions) * 100).toFixed(1) : null
     };
 }
+
 // No answers yet is different from answering every question incorrectly.
 export function successRateDisplay(avgScore) {
     if (avgScore === null) {
@@ -611,7 +600,6 @@ function createCharts(shadowRoot, processedStats) {
     const { dailyStats } = processedStats;
 
     try {
-        // Success Rate Chart
         if (chartInstances.successRateChart) {
             chartInstances.successRateChart.destroy();
             chartInstances.successRateChart = null;
@@ -642,7 +630,6 @@ function createCharts(shadowRoot, processedStats) {
             }
         });
 
-        // Daily Quizzes Chart
         if (chartInstances.dailyQuizzesChart) {
             chartInstances.dailyQuizzesChart.destroy();
             chartInstances.dailyQuizzesChart = null;
@@ -672,7 +659,6 @@ function createCharts(shadowRoot, processedStats) {
             }
         });
 
-        // Performance Trend Chart
         if (chartInstances.performanceTrendChart) {
             chartInstances.performanceTrendChart.destroy();
             chartInstances.performanceTrendChart = null;
@@ -704,7 +690,6 @@ function createCharts(shadowRoot, processedStats) {
             }
         });
 
-        // Update stat boxes
         shadowRoot.querySelector('#currentStreak').textContent = `${processedStats.currentStreak} ${processedStats.currentStreak === 1 ? 'day' : 'days'}`;
         shadowRoot.querySelector('#bestStreak').textContent = `${processedStats.bestStreak} ${processedStats.bestStreak === 1 ? 'day' : 'days'}`;
         shadowRoot.querySelector('#totalQuizzes').textContent = processedStats.totalQuizzes;
@@ -714,6 +699,9 @@ function createCharts(shadowRoot, processedStats) {
         console.error('Error creating charts:', error);
     }
 }
+
+// Builds the dialog and connects its button. Charts are drawn each time it opens and
+// destroyed when it closes.
 export function initStatsDisplay(shadowRoot) {
     const modal = createStatsModal(shadowRoot);
     const historyBtn = shadowRoot.querySelector('#chat-quiz-btn');
@@ -728,16 +716,10 @@ export function initStatsDisplay(shadowRoot) {
         modal.classList.remove('hidden');
         modal.querySelector('.close-modal')?.focus({preventScroll: true});
         try {
-            // Destroy existing charts before creating new ones
             destroyAllCharts();
             
-            // Parse/update chapter data
-            // parseNavigation();
-            
-            // Create all charts
             createProgressChart(shadowRoot);
             
-            // Create other charts
             const stats = await getQuizStats();
             const processedStats = processStatsData(stats);
             createCharts(shadowRoot, processedStats);
@@ -746,7 +728,6 @@ export function initStatsDisplay(shadowRoot) {
         }
     });
 
-    // Add cleanup on modal close
     const closeBtn = modal.querySelector('.close-modal');
     const overlay = modal.querySelector('.overlay');
 
@@ -759,6 +740,8 @@ export function initStatsDisplay(shadowRoot) {
     overlay.addEventListener('click', cleanup);
 }
 
+// The two badge counters live in localStorage and are updated by quiz-storage.js.
+// quizStreak counts consecutive perfect quizzes, not days.
 export function getQuizStreak() {
     return parseInt(localStorage.getItem('quizStreak') || '0');
 }
@@ -767,24 +750,6 @@ export function getTotalQuizzesTaken() {
     return parseInt(localStorage.getItem('totalQuizzes') || '0');
 }
 
-export function openStatsModal() {
-    // Replace 'your-element-id' with the ID of the element hosting the shadow root
-    const hostElement = document.getElementById('widget-chat-container');
-    if (!hostElement || !hostElement.shadowRoot) {
-        console.error('Host element or shadowRoot not found');
-        return;
-    }
-
-    const modalButton = hostElement.shadowRoot.querySelector('#chat-quiz-btn');
-    if (modalButton) {
-        modalButton.click();
-    } else {
-        console.error('Modal button not found in shadow root', hostElement.shadowRoot);
-    }
-}
-
-
-// Add a cleanup function
 function destroyAllCharts() {
     Object.values(chartInstances).forEach(chart => {
         if (chart) {
@@ -799,20 +764,6 @@ function destroyAllCharts() {
     };
 }
 
-
-export function updateChapterQuizCount(chapterNumber) {
-    try {
-      const data = JSON.parse(localStorage.getItem(STORAGE_KEY_CHAPTERS));
-      const chapter = data.find(c => c.chapter === chapterNumber);
-      if (chapter) {
-        chapter.quizzesTaken++;
-        localStorage.setItem(STORAGE_KEY_CHAPTERS, JSON.stringify(data));
-      }
-    } catch (error) {
-      console.error('Error updating quiz count:', error);
-    }
-  }
-
 function createChartLoader(container) {
     const loader = document.createElement('div');
     loader.className = 'chart-loader';
@@ -825,6 +776,7 @@ function createChartLoader(container) {
     return loader;
 }
 
+// Uses the stored chapter map, then the cached chapter list, then the page sidebar.
 function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
     try {
         const chartContainer = shadowRoot.querySelector(`#${chartId}`).parentElement;
@@ -837,25 +789,21 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
         }
 
         return getChapterProgress().then(async (chapterProgress) => {
-            // Use new chapterMap-based system
             let data = [];
             try {
-                // Try to get data from new chapterMap system
                 data = await getDashboardChapterData();
                 
-                // If no chapterMap data, fallback to old localStorage system
+                // A new reader has no chapter map yet.
                 if (!data.length) {
                     console.warn('No chapterMap data available, falling back to localStorage');
                     const storedData = localStorage.getItem(STORAGE_KEY_CHAPTERS);
                     const parsedData = JSON.parse(storedData);
                     
-                    // If data isn't an array, trigger parseNavigation to rebuild it
+                    // Nothing usable is cached, so read the page sidebar.
                     if (!Array.isArray(parsedData)) {
                         console.warn('Chapter data is not in array format, rebuilding...');
-                        // Get the navigation element
                         const navElement = document.querySelector('#quarto-sidebar');
                         if (navElement) {
-                            // Rebuild chapter data
                             data = await parseNavigation(navElement);
                         } else {
                             console.error('Navigation element not found for rebuilding chapter data');
@@ -888,15 +836,14 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
                     hasSectionQuizzes: totalAttempted > 0 };
             });
 
-            const minHeightPerChapter = 50; // Increased for multi-line labels
-            const totalHeight = Math.max(450, chartData.length * minHeightPerChapter + 100); // Extra space for legend
+            const minHeightPerChapter = 50;
+            const totalHeight = Math.max(450, chartData.length * minHeightPerChapter + 100);
             ctx.canvas.parentNode.style.height = `${totalHeight}px`;
 
             chartInstances.progressChart = new Chart(ctx, {
                 type: 'bar',
                 data: {
                     labels: chartData.map(chapter => {
-                        // Always use the title from chapterMap data
                         const title = chapter.title || `Chapter ${chapter.chapter}`;
                         const lines = [];
                         for (const word of title.split(' ')) {
@@ -930,7 +877,7 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
                     maintainAspectRatio: false,
                     layout: {
                         padding: {
-                            left: 8, // Leave room for wrapped chapter labels
+                            left: 8,
                             right: 12,
                             top: 10,
                             bottom: 10
@@ -938,7 +885,7 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
                     },
                     plugins: {
                         legend: {
-                            display: false // Hide default legend, we'll create custom one
+                            display: false
                         },
                         tooltip: {
                             callbacks: {
@@ -965,15 +912,14 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
                             stacked: true,
                             beginAtZero: true,
                             ticks: {
-                                padding: 15, // Increased padding for multi-line labels
+                                padding: 15,
                                 font: {
-                                    size: 10, // Slightly smaller font for better fit
+                                    size: 10,
                                     lineHeight: 1.2
                                 },
-                                maxRotation: 0, // Keep labels horizontal
+                                maxRotation: 0,
                                 callback: function(value, index) {
                                     const label = this.chart.data.labels[index];
-                                    // Handle multi-line labels
                                     if (Array.isArray(label)) {
                                         return label;
                                     }
@@ -989,11 +935,9 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
                 }
             });
             
-            // Create custom legend
             createCustomLegend(chartContainer, chartData);
             
         }).finally(() => {
-            // Remove loader when done
             const loader = chartContainer.querySelector('.chart-loader');
             if (loader) loader.remove();
         });
@@ -1003,9 +947,7 @@ function createProgressChart(shadowRoot, chartId = 'chapterProgressChart') {
     }
 }
 
-// Create custom legend with grid layout
 function createCustomLegend(chartContainer, chartData) {
-    // Remove existing custom legend if it exists
     const existingLegend = chartContainer.querySelector('.custom-legend');
     if (existingLegend) {
         existingLegend.remove();
@@ -1023,7 +965,6 @@ function createCustomLegend(chartContainer, chartData) {
         description: 'Shown in the chapter label'
     });
 
-    // Create legend HTML
     const legendHTML = `
         <div class="custom-legend mt-4">
             <h4 class="text-sm font-medium text-gray-700 mb-3">Quiz Results</h4>
@@ -1042,53 +983,27 @@ function createCustomLegend(chartContainer, chartData) {
         </div>
     `;
     
-    // Insert legend after the chart
     const chartElement = chartContainer.querySelector('#chapterProgressChart');
     chartElement.insertAdjacentHTML('afterend', legendHTML);
 }
 
-// Update the modal's chart container to accommodate the larger chart
 function adjustChartContainer(modal) {
     const chartContainer = modal.querySelector('#chapterProgressChart').parentNode;
-    chartContainer.style.minHeight = '600px'; // Increased minimum height
+    chartContainer.style.minHeight = '600px';
     chartContainer.style.overflow = 'auto';
-    chartContainer.style.paddingRight = '10px'; // Add some padding for scrollbar
+    chartContainer.style.paddingRight = '10px';
 }
-  
-  
-  // Modified modal HTML addition for the progress chart
-  export function addChartToModal(modalHTML) {
-    // Add this div before the grid of charts in your modal
-    const chartSection = `
-      <div class="w-full mb-6">
-        <div class="bg-gray-50 rounded-lg p-4">
-          <h3 class="text-lg font-semibold mb-4">Chapter Quiz Results</h3>
-          <div class="h-[400px]"> <!-- Fixed height container -->
-            <canvas id="chapterProgressChart"></canvas>
-          </div>
-        </div>
-      </div>
-    `;
-    
-    // Insert the chart section before the grid
-    return modalHTML.replace(
-      '<div class="grid grid-cols-1 md:grid-cols-2 gap-6">',
-      `${chartSection}<div class="grid grid-cols-1 md:grid-cols-2 gap-6">`
-    );
-  }
-
-
-//   ADDING BADGES
 
 export function perfectQuizLabel(streak) {
     return streak === 1 ? 'One perfect quiz' : `${streak} consecutive perfect quizzes`;
 }
 
+// Redraws the badges and stores the new state in localStorage under lastBadgeState.
 function updateBadges(shadowRoot) {
     const badgesContainer = shadowRoot.querySelector('#badges');
     const badgesPrompt = shadowRoot.querySelector('#badges-prompt');
     
-    // Hide prompt if any badges are earned
+    // The prompt is only for readers without a badge.
     if (getQuizStreak() > 0 || getTotalQuizzesTaken() > 0) {
         badgesPrompt.style.display = 'none';
     }
@@ -1096,7 +1011,6 @@ function updateBadges(shadowRoot) {
     const streak = getQuizStreak();
     const totalQuizzes = getTotalQuizzesTaken();
     
-    // Get previously earned badges
     const lastBadgeState = JSON.parse(localStorage.getItem('lastBadgeState') || '{}');
     const currentBadgeState = {
         streak,
@@ -1104,7 +1018,7 @@ function updateBadges(shadowRoot) {
         firstQuiz: totalQuizzes > 0
     };
     
-    // Check for new badges and show detailed popovers
+    // Announce badges earned since the last time the dialog opened.
     if (totalQuizzes > 0 && !lastBadgeState.firstQuiz) {
         showPopover(
             shadowRoot, 
@@ -1114,7 +1028,6 @@ function updateBadges(shadowRoot) {
         );
     }
     
-    // Check for new streak badge with more detailed message
     if (streak > (lastBadgeState.streak || 0)) {
         showPopover(
             shadowRoot, 
@@ -1124,7 +1037,7 @@ function updateBadges(shadowRoot) {
         );
     }
     
-    // Check for new milestone badges with more detailed message
+    // There is one badge for every ten quizzes.
     const lastMilestone = Math.floor((lastBadgeState.totalQuizzes || 0) / 10);
     const currentMilestone = Math.floor(totalQuizzes / 10);
     if (currentMilestone > lastMilestone) {
@@ -1136,18 +1049,14 @@ function updateBadges(shadowRoot) {
         );
     }
     
-    // Update badge state in localStorage
     localStorage.setItem('lastBadgeState', JSON.stringify(currentBadgeState));
     
-    // Clear existing badges and add current ones
     badgesContainer.innerHTML = '';
     
-    // First Quiz Badge
     if (totalQuizzes > 0) {
         addBadge(badgesContainer, '🎯', 'First Quiz Completed: Your journey begins!');
     }
     
-    // Streak Badge
     if (streak > 0) {
         const streakBadge = document.createElement('div');
         streakBadge.className = 'streak-badge flex items-center justify-center w-6 h-6 rounded-full bg-blue-500 text-white text-xs font-bold cursor-help';
@@ -1155,7 +1064,6 @@ function updateBadges(shadowRoot) {
         const streakDescription = perfectQuizLabel(streak);
         streakBadge.title = streakDescription;
         
-        // Add click handler for streak badge
         streakBadge.addEventListener('click', () => {
             showPopover(
                 shadowRoot, 
@@ -1168,7 +1076,6 @@ function updateBadges(shadowRoot) {
         badgesContainer.appendChild(streakBadge);
     }
     
-    // Quiz Count Badges
     const quizMilestones = Math.floor(totalQuizzes / 10);
     for (let i = 0; i < quizMilestones; i++) {
         const milestone = (i + 1) * 10;
@@ -1179,13 +1086,13 @@ function updateBadges(shadowRoot) {
         );
     }
 }
+
 function addBadge(container, emoji, tooltip) {
     const badge = document.createElement('div');
     badge.className = 'badge text-xl cursor-help';
     badge.textContent = emoji;
     badge.title = tooltip;
     
-    // Add click handler to show popover with badge info
     badge.addEventListener('click', () => {
         let description;
         switch (emoji) {
@@ -1206,17 +1113,6 @@ function addBadge(container, emoji, tooltip) {
     
     container.appendChild(badge);
 }
-
-function isNewBadge(tooltip) {
-    const earnedBadges = JSON.parse(localStorage.getItem('earnedBadges') || '[]');
-    if (!earnedBadges.includes(tooltip)) {
-        earnedBadges.push(tooltip);
-        localStorage.setItem('earnedBadges', JSON.stringify(earnedBadges));
-        return true;
-    }
-    return false;
-}
-
 
 const badgeStyles = `
     .badge {

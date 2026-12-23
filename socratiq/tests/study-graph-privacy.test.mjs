@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {fileURLToPath} from 'node:url';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 test('graph quiz prompts use filtered headings and excerpts, even after a cache upgrade', {timeout: 60000}, async t => {
   const server = await createServer({

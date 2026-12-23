@@ -1,24 +1,11 @@
-// chapterMapService.js - Book-agnostic chapter system using chapterMap data
+// Chapter list and quiz progress for the statistics dialog. Chapters come from
+// chapterMap, the pages this reader has visited, so any book can be used.
+
 import { getAllChapterMapEntries, normalizeUrl } from '../../libs/utils/tocExtractor.js';
 import { getDBInstance } from '../../libs/utils/indexDb.js';
 import { formatChapterTaxonomyPrompt, resolveChapterTaxonomy } from '../../../../src_shared/taxonomy-map.js';
 
-/**
- * Build a taxonomy-grounded concept-map generation prompt for a chapter URL/path.
- * @param {string} urlOrPath - Chapter URL or path
- * @returns {string} - Concept-map generation prompt aligned with canonical taxonomy subjects
- */
-export function buildChapterConceptMapPrompt(urlOrPath = '') {
-    const taxonomyGrounding = formatChapterTaxonomyPrompt(urlOrPath);
-    return `Generate a chapter concept map aligned with the canonical ML Systems Taxonomy subjects. ${taxonomyGrounding}`.trim();
-}
-
-/**
- * Match a quiz title to a page in chapterMap based on various strategies
- * @param {string} quizTitle - The quiz title to match
- * @param {Array} chapterMapEntries - Array of chapterMap entries
- * @returns {Object|null} - The matching page or null
- */
+// Finds the page that a quiz score belongs to, or null if that is not certain.
 function matchQuizToPage(score, chapterMapEntries) {
     if (!score || !Array.isArray(chapterMapEntries)) return null;
     const pageUrl = score.pageUrl || score.originalUrl || score.normalizedUrl || score.url;
@@ -59,14 +46,8 @@ function normalizeQuizTitle(title) {
         .replace(/\s+/g, ' ').trim() : '';
 }
 
-/**
- * Calculate progress for a specific page based on related quiz scores and cumulative quiz data
- * @param {Object} page - The chapterMap page entry
- * @param {Array} quizScores - Array of quiz high scores
- * @param {Array} pageCompletions - Array of page completion records
- * @param {Array} cumulativeQuizScores - Array of cumulative quiz scores
- * @returns {Object} - Progress data for the page
- */
+// Progress of one page. Uses the quiz history stored for the page if it has any, and
+// otherwise the scores that matchQuizToPage assigns to it.
 function calculatePageProgress(page, quizScores, pageCompletions = [], cumulativeQuizScores = [], chapterMapEntries = []) {
     const pageUrl = page?.url || '';
     const enhancedRecord = cumulativeQuizScores.find(record =>
@@ -114,15 +95,11 @@ function calculatePageProgress(page, quizScores, pageCompletions = [], cumulativ
     };
 }
 
-/**
- * Normalize URL for cumulative quiz tracking (imported from quiz-storage.js)
- * @param {string} url - The URL to normalize
- * @returns {string} - The normalized URL
- */
+// Same rule as the function of this name in quiz-storage.js. Keep them the same, or
+// stored quizzes no longer match their pages.
 function normalizeUrlForCumulativeQuiz(url) {
     try {
         const urlObj = new URL(url);
-        // Remove query parameters, fragments, and trailing slashes
         return `${urlObj.protocol}//${urlObj.host}${urlObj.pathname}`.replace(/\/$/, '');
     } catch (error) {
         console.warn('Error normalizing URL for cumulative quiz:', error);
@@ -130,10 +107,7 @@ function normalizeUrlForCumulativeQuiz(url) {
     }
 }
 
-/**
- * Get all chapters from chapterMap data, formatted for the dashboard
- * @returns {Promise<Array>} - Array of chapter data for dashboard
- */
+// Returns the visited chapters in the form the statistics dialog uses.
 export async function getChaptersFromChapterMap() {
     try {
         const chapterMapEntries = await getAllChapterMapEntries();
@@ -157,24 +131,22 @@ export async function getChaptersFromChapterMap() {
             return [{...page, title: volume ? 'Vol. ' + volume + ' · ' + name : name}];
         }).sort((a, b) => a.title.localeCompare(b.title, 'en', {numeric: true}));
 
-        // Transform to dashboard format
         const chapters = sortedPages.map((page, index) => {
             const taxonomy = resolveChapterTaxonomy(page.url);
             return {
-                chapter: index + 1, // Sequential numbering for dashboard
+                chapter: index + 1, // Position in the list, not the book's chapter number.
                 title: page.title,
                 url: page.url,
-                originalPage: page, // Keep reference to original data
+                originalPage: page,
                 taxonomyGroup: taxonomy ? taxonomy.primaryGroup : (page.taxonomyGroup || null),
                 taxonomySubjects: taxonomy ? taxonomy.subjects : (page.taxonomySubjects || []),
                 taxonomyPrompt: formatChapterTaxonomyPrompt(page.url),
-                quizzesTaken: 0, // Will be updated by progress calculation
-                totalQuizzes: null, // The complete quiz inventory is unknown
-                passedQuizzes: 0 // Will be updated by progress calculation
+                quizzesTaken: 0, // Filled in by getDashboardChapterData.
+                totalQuizzes: null, // Not known.
+                passedQuizzes: 0
             };
         });
 
-        console.log(`📚 Generated ${chapters.length} chapters from chapterMap data`);
         return chapters;
 
     } catch (error) {
@@ -199,10 +171,7 @@ async function pagesForScoring(db) {
     });
 }
 
-/**
- * Get chapter progress data using chapterMap instead of hardcoded chapters
- * @returns {Promise<Map>} - Map of chapter progress data
- */
+// Returns a Map from page URL to the progress of that page.
 export async function getChapterProgressFromChapterMap() {
     try {
         const dbManager = await getDBInstance();
@@ -210,21 +179,18 @@ export async function getChapterProgressFromChapterMap() {
             throw new Error('Database not available');
         }
 
-        // Get quiz scores, chapterMap data, page completions, and cumulative quiz scores
         const [quizScores, chapterMapEntries, pageCompletions, cumulativeQuizScores] = await Promise.all([
             dbManager.getAll('quizHighScores'),
             pagesForScoring(dbManager),
-            dbManager.getAll('pageCompletions').catch(() => []), // Handle case where store doesn't exist yet
-            dbManager.getAll('cumulativeQuizScores').catch(() => []) // Handle case where store doesn't exist yet
+            dbManager.getAll('pageCompletions').catch(() => []), // An old database may lack these stores.
+            dbManager.getAll('cumulativeQuizScores').catch(() => [])
         ]);
 
         const chapterProgress = new Map();
 
-        // Process each page in chapterMap
         chapterMapEntries.forEach(page => {
             const progress = calculatePageProgress(page, quizScores, pageCompletions, cumulativeQuizScores, chapterMapEntries);
             
-            // Use page URL as key for the progress map
             chapterProgress.set(page.url, {
                 passedQuizzes: progress.passedQuizzes,
                 totalAttempted: progress.totalAttempted,
@@ -242,9 +208,6 @@ export async function getChapterProgressFromChapterMap() {
             });
         });
 
-        console.log(`📊 Calculated progress for ${chapterProgress.size} pages from chapterMap`);
-        console.log(`🎯 Found ${pageCompletions.length} page completions from old system`);
-        console.log(`🎯 Found ${cumulativeQuizScores.length} cumulative quiz records`);
         return chapterProgress;
 
     } catch (error) {
@@ -253,44 +216,34 @@ export async function getChapterProgressFromChapterMap() {
     }
 }
 
-/**
- * Get chapter progress using the new chapterMap system with fallback to old system
- * @returns {Promise<Map>} - Map of chapter progress data
- */
+// Uses the chapterMap progress, or the title-based progress if there is none. The map
+// keys are page URLs in the first case and chapter numbers in the second.
 export async function getChapterProgress() {
     try {
-        // Try new chapterMap system first
         const chapterMapProgress = await getChapterProgressFromChapterMap();
         
         if (chapterMapProgress.size > 0) {
-            console.log('✅ Using chapterMap-based progress system');
             return chapterMapProgress;
         }
 
-        // Fallback to old system if chapterMap is empty
-        console.warn('⚠️ chapterMap is empty, falling back to old chapter system');
+        console.warn('chapterMap is empty, falling back to old chapter system');
         return await getChapterProgressLegacy();
 
     } catch (error) {
         console.error('Error in getChapterProgress:', error);
-        // Fallback to legacy system
         return await getChapterProgressLegacy();
     }
 }
 
-/**
- * Legacy chapter progress function (fallback)
- * @returns {Promise<Map>} - Map of chapter progress data
- */
+// Groups scores by the chapter number at the start of the quiz title.
 async function getChapterProgressLegacy() {
     try {
         const dbManager = await getDBInstance();
         const scores = await dbManager.getAll('quizHighScores');
         const chapterProgress = new Map();
         
-        // Process each quiz score using old logic
         scores.forEach(score => {
-            // Extract chapter number from quiz title (e.g., "11.4 System Benchmarking" -> 11)
+            // For example, "11.4 System Benchmarking" belongs to chapter 11.
             const chapterMatch = score.quizTitle.match(/^(\d+)\./);
             if (chapterMatch) {
                 const chapter = parseInt(chapterMatch[1]);
@@ -316,10 +269,7 @@ async function getChapterProgressLegacy() {
     }
 }
 
-/**
- * Get dashboard-ready chapter data with progress information
- * @returns {Promise<Array>} - Array of chapter data with progress for dashboard
- */
+// The chapter list with progress added.
 export async function getDashboardChapterData() {
     try {
         const [chapters, progress] = await Promise.all([
@@ -327,7 +277,6 @@ export async function getDashboardChapterData() {
             getChapterProgressFromChapterMap()
         ]);
 
-        // Combine chapter data with progress information
         const dashboardData = chapters.map(chapter => {
             const pageProgress = progress.get(chapter.url);
             
@@ -347,141 +296,4 @@ export async function getDashboardChapterData() {
         console.error('Error getting dashboard chapter data:', error);
         return [];
     }
-}
-
-/**
- * Test function to verify chapterMap integration
- * @returns {Promise<Object>} - Test results
- */
-export async function testChapterMapIntegration() {
-    console.log('🧪 Testing chapterMap integration...');
-    
-    try {
-        const chapterMapEntries = await getAllChapterMapEntries();
-        const chapters = await getChaptersFromChapterMap();
-        const progress = await getChapterProgressFromChapterMap();
-        const dashboardData = await getDashboardChapterData();
-
-        const results = {
-            success: true,
-            chapterMapEntries: chapterMapEntries.length,
-            chapters: chapters.length,
-            progressEntries: progress.size,
-            dashboardData: dashboardData.length,
-            sampleData: {
-                firstChapter: chapters[0],
-                firstProgress: progress.values().next().value,
-                firstDashboard: dashboardData[0]
-            }
-        };
-
-        console.log('✅ ChapterMap integration test results:', results);
-        return results;
-
-    } catch (error) {
-        console.error('❌ ChapterMap integration test failed:', error);
-        return {
-            success: false,
-            error: error.message
-        };
-    }
-}
-
-/**
- * Test function to verify cumulative quiz progress tracking
- * @returns {Promise<Object>} - Test results
- */
-export async function testCumulativeQuizProgress() {
-    console.log('🧪 Testing cumulative quiz progress tracking...');
-    
-    try {
-        const dbManager = await getDBInstance();
-        
-        // Test 1: Check if stores exist
-        const storeNames = Array.from(dbManager.db.objectStoreNames);
-        const hasPageCompletions = storeNames.includes('pageCompletions');
-        const hasCumulativeQuizScores = storeNames.includes('cumulativeQuizScores');
-        
-        // Test 2: Get page completions data (old system)
-        const pageCompletions = hasPageCompletions ? 
-            await dbManager.getAll('pageCompletions') : [];
-        
-        // Test 3: Get enhanced quiz scores (new system)
-        const enhancedQuizScores = hasCumulativeQuizScores ? 
-            await dbManager.getAll('cumulativeQuizScores') : [];
-        
-        // Test 4: Get quiz stats with cumulative quizzes
-        const quizStats = await dbManager.getAll('quizStats');
-        const cumulativeQuizzes = quizStats.filter(stat => stat.isCumulative);
-        
-        // Test 5: Analyze enhanced quiz data
-        const enhancedStats = {
-            totalPages: enhancedQuizScores.length,
-            pagesWithCumulativeQuizzes: enhancedQuizScores.filter(r => r.completedByCumulativeQuiz).length,
-            pagesWithSectionQuizzes: enhancedQuizScores.filter(r => 
-                r.quizHistory && r.quizHistory.some(q => q.quizType === 'section')
-            ).length,
-            totalQuizAttempts: enhancedQuizScores.reduce((sum, r) => 
-                sum + (r.quizHistory ? r.quizHistory.length : 0), 0
-            )
-        };
-        
-        // Test 6: Test progress calculation with enhanced data
-        const progress = await getChapterProgressFromChapterMap();
-        const completedPages = Array.from(progress.values()).filter(p => p.completedByCumulativeQuiz);
-        const pagesWithSectionQuizzes = Array.from(progress.values()).filter(p => p.hasSectionQuizzes);
-        
-        // Test 7: Test URL normalization
-        const testUrls = [
-            'http://localhost:3000/page.html?scroll=100',
-            'http://localhost:3000/page.html#section1',
-            'http://localhost:3000/page/'
-        ];
-        const normalizedUrls = testUrls.map(url => normalizeUrlForCumulativeQuiz(url));
-        
-        const results = {
-            success: true,
-            stores: {
-                hasPageCompletionsStore: hasPageCompletions,
-                hasCumulativeQuizScoresStore: hasCumulativeQuizScores,
-                allStores: storeNames
-            },
-            data: {
-                pageCompletionsCount: pageCompletions.length,
-                enhancedQuizScoresCount: enhancedQuizScores.length,
-                cumulativeQuizzesCount: cumulativeQuizzes.length,
-                completedPagesCount: completedPages.length,
-                pagesWithSectionQuizzesCount: pagesWithSectionQuizzes.length
-            },
-            enhancedStats: enhancedStats,
-            urlNormalization: {
-                testUrls: testUrls,
-                normalizedUrls: normalizedUrls
-            },
-            samples: {
-                pageCompletions: pageCompletions.slice(0, 2),
-                enhancedQuizScores: enhancedQuizScores.slice(0, 2),
-                cumulativeQuizzes: cumulativeQuizzes.slice(0, 2),
-                completedPages: completedPages.slice(0, 2),
-                pagesWithSectionQuizzes: pagesWithSectionQuizzes.slice(0, 2)
-            }
-        };
-
-        console.log('✅ Cumulative quiz progress test results:', results);
-        return results;
-
-    } catch (error) {
-        console.error('❌ Cumulative quiz progress test failed:', error);
-        return {
-            success: false,
-            error: error.message
-        };
-    }
-}
-
-// Make test functions available globally for console access
-if (typeof window !== 'undefined') {
-    window.testChapterMapIntegration = testChapterMapIntegration;
-    window.testCumulativeQuizProgress = testCumulativeQuizProgress;
-    window.normalizeUrlForCumulativeQuiz = normalizeUrlForCumulativeQuiz;
 }

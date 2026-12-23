@@ -1,4 +1,5 @@
-
+// Creates the "Introduction" deck with a how-to card for a first-time user.
+// The modal skips this handler while its fallbackStorage flag is set.
 export class SpacedRepetitionInitializationHandler {
     constructor(modal) {
         this.modal = modal;
@@ -7,44 +8,36 @@ export class SpacedRepetitionInitializationHandler {
 
     async checkAndInitializeFirstTimeUser() {
         try {
-            // Check if this is the first visit to the SR app specifically
             const srFirstVisit = localStorage.getItem('sr-app-first-visit');
             
             if (!srFirstVisit) {
-                // Check if we already have data (e.g. created by SQLiteHandler)
+                // An existing introduction deck means setup already happened.
                 const chapters = await this.storageHandler.getAllChapters();
                 const hasIntroDeck = chapters && chapters.some(c => c.title === "Introduction" || c.chapter === 0);
 
                 if (hasIntroDeck) {
-                    console.log("✅ Introduction deck already exists, skipping creation");
                     localStorage.setItem('sr-app-first-visit', 'true');
                     return;
                 }
 
-                // PHASE 1: Disabled automatic initial deck creation
                 await this.storageHandler.initializeCurrentChapter();
     
-                // Create initial deck for first-time users
                 const success = await this.createInitialDeck();
+                // The flag is set only on success, so a failed attempt is retried next visit.
                 
                 if (success) {
-                    console.log("✅ Initial deck created successfully, marking as visited");
-                    // Mark SR app as visited ONLY if successful
                     localStorage.setItem('sr-app-first-visit', 'true');
                 } else {
-                    console.warn("⚠️ Initial deck creation failed, will retry next visit");
+                    console.warn("Initial deck creation failed, will retry next visit");
                 }
             }
         } catch (error) {
-            console.error("❌ Error checking first-time user status:", error);
+            console.error("Error checking first-time user status:", error);
         }
     }
 
     async createInitialDeck() {
         try {
-            // console.log("🔍 BEFORE CREATING INITIAL DECK");
-            // await this.storageHandler.debugTablesAsConsoleTable();
-
             const question = "👋 How to Use Spaced Repetition App";
             const answer = `# How to Use the Spaced Repetition App
 
@@ -71,7 +64,6 @@ This app helps you learn material by creating flashcards and tracking your progr
 
 #introduction`;
 
-            // Create initial chapter if not exists
             if (!this.modal.currentChapter) {
                 this.modal.currentChapter = {
                     chapter: 0,

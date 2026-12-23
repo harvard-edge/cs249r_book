@@ -2,49 +2,37 @@ import { showPopover } from '../../../libs/utils/utils.js';
 import { MAX_IMPORT_BYTES, validateFlashcardImport } from '../utils/import-validation.js';
 import { AnkiConverter } from '../utils/anki-converter.js';
 
-
-
+// Import, download, copy and share buttons of the flashcard window.
 export class SpacedRepetitionInteractionHandler {
     constructor(modal, storageHandler, shadowRoot) {
         this.modal = modal;
         this.storageHandler = storageHandler;
         this.shadowRoot = shadowRoot;
 
-        // Add validation
         if (!this.storageHandler) {
             console.error('Storage handler is required but was not provided');
             throw new Error('Storage handler is required');
         }
 
-        // Log for debugging
-        console.log('Storage handler initialized:', {
-            hasExportMethod: !!this.storageHandler.exportToJSON,
-            storageHandler: this.storageHandler
-        });
-
         this.setupInteractionButtons();
     }
 
     setupInteractionButtons() {
-        // Import button
         const importBtn = this.modal.shadowRoot.querySelector('button[title="Import"]');
         if (importBtn) {
             importBtn.addEventListener('click', () => this.handleImport());
         }
 
-        // Download button
         const downloadBtn = this.modal.shadowRoot.querySelector('#sr-download-btn');
         if (downloadBtn) {
             downloadBtn.addEventListener('click', () => this.handleDownload());
         }
 
-        // Copy button
         const copyBtn = this.modal.shadowRoot.querySelector('#copyButton');
         if (copyBtn) {
             copyBtn.addEventListener('click', () => this.handleCopy());
         }
 
-        // Share button
         const shareBtn = this.modal.shadowRoot.querySelector('#sr-share-btn');
         if (shareBtn) {
             shareBtn.addEventListener('click', () => this.handleShare());
@@ -69,16 +57,13 @@ export class SpacedRepetitionInteractionHandler {
                         let importedData;
                         
                         if (/\.json$/i.test(file.name)) {
-                            // Handle JSON format
                             importedData = JSON.parse(event.target.result);
                         } else {
-                            // Handle Anki format (CSV/TXT)
                             importedData = AnkiConverter.parseAnkiCSV(event.target.result);
                         }
                         
                         importedData = validateFlashcardImport(importedData);
 
-                        // Show loading state
                         const loadingId = this.storageHandler.notificationHandler.showLoadingState('Importing flashcards...');
 
                         try {
@@ -126,14 +111,11 @@ export class SpacedRepetitionInteractionHandler {
 
     async handleDownload() {
         try {
-            console.log("Downloading data...");
             
-            // Add download format options
             const format = await this.showFormatDialog();
             
-            // Only proceed if a format was selected
             if (!format) {
-                return; // Exit if dialog was closed without selection
+                return;
             }
 
             const exportData = await this.storageHandler.exportToJSON();
@@ -171,7 +153,6 @@ export class SpacedRepetitionInteractionHandler {
 
     async showFormatDialog() {
         return new Promise((resolve) => {
-            // Create dialog within the modal's shadow root
             const dialog = document.createElement('div');
             dialog.className = 'format-dialog';
             dialog.innerHTML = `
@@ -317,11 +298,9 @@ export class SpacedRepetitionInteractionHandler {
                 }
             `;
             
-            // Append to modal's shadow root
             dialog.appendChild(style);
             this.modal.shadowRoot.appendChild(dialog);
 
-            // Close on escape key
             const handleEscape = (e) => {
                 if (e.key === 'Escape') {
                     closeDialog();
@@ -329,7 +308,6 @@ export class SpacedRepetitionInteractionHandler {
                 }
             };
 
-            // Function to cleanup and close dialog
             const closeDialog = () => {
                 document.removeEventListener('keydown', handleEscape);
                 if (dialog && dialog.parentNode === this.modal.shadowRoot) {
@@ -337,7 +315,6 @@ export class SpacedRepetitionInteractionHandler {
                 }
             };
 
-            // Handle button clicks
             dialog.querySelector('.json-btn').addEventListener('click', () => {
                 closeDialog();
                 resolve('json');
@@ -348,13 +325,11 @@ export class SpacedRepetitionInteractionHandler {
                 resolve('anki');
             });
 
-            // Close button click
             dialog.querySelector('.close-btn').addEventListener('click', () => {
                 closeDialog();
                 resolve(null);
             });
 
-            // Close on overlay click
             dialog.querySelector('.format-dialog-overlay').addEventListener('click', () => {
                 closeDialog();
                 resolve(null);
@@ -369,7 +344,6 @@ export class SpacedRepetitionInteractionHandler {
             const exportData = await this.storageHandler.exportToJSON();
             await navigator.clipboard.writeText(JSON.stringify(exportData, null, 2));
 
-            // Update button UI
             const copyIcon = this.modal.shadowRoot.querySelector('.copy-icon');
             const checkIcon = this.modal.shadowRoot.querySelector('.check-icon');
             
@@ -395,7 +369,6 @@ export class SpacedRepetitionInteractionHandler {
             const encodedData = encodeURIComponent(dataStr);
             const mailtoLink = `mailto:?subject=Flashcards%20Data&body=${encodedData}`;
             
-            // Create and click a temporary link
             const a = document.createElement('a');
             a.href = mailtoLink;
             a.style.display = 'none';

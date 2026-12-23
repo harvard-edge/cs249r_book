@@ -1,5 +1,6 @@
-// Share presentation and positioning only. Each tour owns its steps and
-// completion flag so starting one never dismisses the other.
+// Presentation and positioning options for a Boarding.js tour. Each tour owns
+// its steps and completion flag, so starting one never dismisses another.
+// finish runs when the tour completes, closes or resets.
 export function tourOptions(root, className, finish) {
     return {
         root,
@@ -35,6 +36,7 @@ export function tourOptions(root, className, finish) {
         },
         onPopoverRender({popoverWrapper}) {
             if (!popoverWrapper) return;
+            // Remove popovers left over from earlier steps.
             root.querySelectorAll('.' + className).forEach(previous => {
                 if (previous !== popoverWrapper) previous.remove();
             });

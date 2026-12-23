@@ -1,9 +1,5 @@
-/**
- * Viewport Context Capture Utility
- * 
- * Captures the current visible content, position, and URL for Section Quiz generation
- * Based on the reference tooltip pattern for consistent context capture
- */
+// Collects the book text on the screen, so a Section Quiz can cover what the reader is
+// looking at. index.js loads it when a quiz is requested.
 
 import { readableParagraphText, getCurrentPageUrl } from './textExtractor.js';
 
@@ -24,19 +20,13 @@ const VIEWPORT_EXCLUDED_SELECTOR = [
 ].join(', ');
 
 export class ViewportContextCapture {
-  /**
-   * Capture the current viewport context for quiz generation
-   * @returns {Object} Context object with content, position, and URL
-   */
   static captureCurrentContext() {
     const context = {
-      // Page information
       url: getCurrentPageUrl(),
       title: document.title || 'Untitled Page',
       domain: window.location.hostname,
       timestamp: new Date().toISOString(),
       
-      // Viewport information
       viewport: {
         width: window.innerWidth,
         height: window.innerHeight,
@@ -44,20 +34,14 @@ export class ViewportContextCapture {
         scrollY: window.scrollY
       },
       
-      // Content information
       content: this.getVisibleContent(),
       
-      // Position information
       position: this.getCurrentPosition()
     };
     
     return context;
   }
 
-  /**
-   * Get visible content from the current viewport
-   * @returns {Object} Visible content with text and sources
-   */
   static getVisibleContent() {
     // Leave room for the surrounding page summary in the provider quote.
     const budget = 9000;
@@ -82,6 +66,7 @@ export class ViewportContextCapture {
     return {text, sources, totalLength: text.length, sourceCount: sources.length};
   }
 
+  // Returns the text blocks on the screen that belong to one section, with its heading.
   static getVisibleElements() {
     const root = document.querySelector('main#quarto-document-content, main, article') || document.body;
     // Walk document order once. An intersecting chapter wrapper can contain
@@ -108,28 +93,12 @@ export class ViewportContextCapture {
     return selected;
   }
 
-  /**
-   * Alias for finding visible content elements
-   * @returns {Array} Array of visible DOM elements
-   */
-  static findContentElements() {
-    return this.getVisibleElements();
-  }
-
-  /**
-   * Check if an element is visible in the current viewport
-   * @param {HTMLElement} element - Element to check
-   * @param {number} viewportHeight - Viewport height
-   * @param {number} viewportWidth - Viewport width
-   * @returns {boolean} True if element is visible
-   */
   static isElementVisible(element, viewportHeight, viewportWidth) {
     if (typeof element?.closest === 'function' && element.closest(VIEWPORT_EXCLUDED_SELECTOR)) {
       return false;
     }
     const rect = element.getBoundingClientRect();
     
-    // Check if element is within viewport bounds
     const isInViewport = (
       rect.top < viewportHeight &&
       rect.bottom > 0 &&
@@ -137,10 +106,8 @@ export class ViewportContextCapture {
       rect.right > 0
     );
     
-    // Check if element has meaningful content
     const hasContent = element.textContent && element.textContent.trim().length > 0;
     
-    // Check if element is not hidden
     const isNotHidden = (
       element.offsetWidth > 0 &&
       element.offsetHeight > 0 &&
@@ -151,11 +118,6 @@ export class ViewportContextCapture {
     return isInViewport && hasContent && isNotHidden;
   }
 
-  /**
-   * Extract text content from an element
-   * @param {HTMLElement} element - Element to extract text from
-   * @returns {string} Extracted text content
-   */
   static extractTextFromElement(element) {
     if (!element) return '';
     if (typeof element.closest === 'function' && element.closest(VIEWPORT_EXCLUDED_SELECTOR)) {
@@ -164,19 +126,6 @@ export class ViewportContextCapture {
     return readableParagraphText(element).replace(/\s+/g, ' ').trim();
   }
 
-  /**
-   * Alias for extracting text content from an element
-   * @param {HTMLElement} element - Element to extract text from
-   * @returns {string} Extracted text content
-   */
-  static extractElementText(element) {
-    return this.extractTextFromElement(element);
-  }
-
-  /**
-   * Get current scroll position and viewport information
-   * @returns {Object} Position information
-   */
   static getCurrentPosition() {
     return {
       scrollX: window.scrollX,
@@ -190,11 +139,6 @@ export class ViewportContextCapture {
     };
   }
 
-  /**
-   * Create a context summary for quiz generation
-   * @param {Object} context - Full context object
-   * @returns {string} Context summary
-   */
   static createContextSummary(context) {
     const { url, title, content, position } = context;
     
@@ -210,11 +154,7 @@ Visible Content:
 ${content.text}`;
   }
 
-  /**
-   * Validate that we have sufficient content for quiz generation
-   * @param {Object} context - Context object
-   * @returns {Object} Validation result
-   */
+  // Checks that there is enough text for a quiz. message is shown to the reader.
   static validateContext(context) {
     const { content } = context;
     // A single visible paragraph is sufficient. Do not satisfy the

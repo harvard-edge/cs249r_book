@@ -1,3 +1,4 @@
+// Stylesheet for Boarding.js, the library that runs the onboarding tour.
 import main from 'boarding.js/styles/main.css?inline';
 import basic from 'boarding.js/styles/themes/basic.css?inline';
 

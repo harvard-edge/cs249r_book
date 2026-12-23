@@ -1,22 +1,26 @@
+// Settings dialog of the Study tools: difficulty, checkboxes, learner preferences
+// and the learner's own AI service. Settings are stored in localStorage under
+// userSettings. API keys go through src_shared/byok-provider.js.
+
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 
-
+// The first character is an icon. Most labels drop it before display.
 const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
 
 export class SettingsManager {
+  // With isNoSlider set, init() only connects the difficulty menus on messages.
   constructor(shadowEle, isNoSlider=false) {
     this.allShadow = shadowEle;
     this.isNoSlider = isNoSlider;
     this.isInitializing = true;
 
-    // Only initialize full settings if isNoSlider is false
     if (!isNoSlider) {
       this.shadowEle = shadowEle.querySelector("#modal1");
       this.settings = {
@@ -40,11 +44,11 @@ export class SettingsManager {
     this.isInitializing = false;
   }
 
-  // Initialize settings from the UI components
+  // Connects the controls to the stored settings, then sends the current system
+  // prompt and settings to index.js. Call it once.
   init() {
     this.isInitializing = true;
     if (!this.isNoSlider) {
-      // Set up the slider
       const slider = this.shadowEle.querySelector("#understanding-slider");
       if (slider) {
         slider.addEventListener("input", (event) => {
@@ -53,7 +57,6 @@ export class SettingsManager {
         this.updateSlider(slider.value);
       }
 
-      // Set up checkboxes
       const checkboxes = this.shadowEle.querySelectorAll(
         'input[type="checkbox"]'
       );
@@ -70,20 +73,16 @@ export class SettingsManager {
         this.updateCheckbox(checkbox.id, checkbox.checked);
       });
 
-      // Initialize difficulty dropdowns
       this.initializeDifficultyDropdown();
 
-      // Initialize difficulty dropdown toggle
       this.initializeDifficultyDropdownToggle();
 
-      // Initialize custom API settings
       this.initializeCustomAPISettings();
       this.initializeLearnerPreferences();
 
       this.dispatchAndUpdate("init", true);
       this.dispatchAndUpdate_settings("init", true);
     } else {
-      // When isNoSlider is true, only initialize dropdowns
       const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
       difficultyDropdowns.forEach(dropdown => {
         this.initializeSingleDropdown(dropdown, true);
@@ -134,31 +133,20 @@ export class SettingsManager {
     });
   }
 
-  // Dispatch highlight-menu event
-  dispatchHighlightMenuEvent(isEnabled) {
-    const event = new CustomEvent("highlight-menu-starts", {
-      detail: { enabled: isEnabled },
-    });
-    window.dispatchEvent(event);
-  }
-
-  // Helper function to dispatch custom events and call alert
+  // Sends the system prompt to index.js. The arguments are not used.
   dispatchAndUpdate(key, value) {
-    // Dispatch custom event
     const event = new CustomEvent("aiActionCompleted", {
       detail: { type: "system_prompt", text: this.generateSystemPrompt() },
     });
     window.dispatchEvent(event);
-    // if (key !== "init")
-    //   alert(this.shadowEle, "Option " + key + " with value " + value + " is updated", "success");
   }
 
+  // Sends the settings to index.js and confirms the change to the reader.
   dispatchAndUpdate_settings(key, value) {
-    // Dispatch custom event
     const event = new CustomEvent("aiActionCompleted", {
       detail: {
-        settings: this.generateSettings(), // the original query object used for the request
-        type: "settings", // the type of AI action
+        settings: this.generateSettings(),
+        type: "settings",
       },
     });
     window.dispatchEvent(event);
@@ -176,7 +164,6 @@ export class SettingsManager {
     }
   }
 
-  // Update slider value in the settings
   updateSlider(value) {
     this.settings.sliderValue = parseInt(value, 10);
     this.saveSettings();
@@ -191,7 +178,6 @@ export class SettingsManager {
     
     window.current_difficulty = this.settings.sliderValue;
     
-    // Only dispatch if not initializing
     if (!this.isInitializing) {
       const event = new CustomEvent("aiActionCompleted", {
         detail: { 
@@ -202,7 +188,6 @@ export class SettingsManager {
       window.dispatchEvent(event);
     }
 
-    // Update all difficulty dropdowns
     const currentLevelElements = this.allShadow.querySelectorAll('.current-difficulty-level');
     currentLevelElements.forEach(element => {
       element.textContent = difficultyLevels[value];
@@ -222,20 +207,9 @@ export class SettingsManager {
     });
   }
 
-  // Update dropdown value in the settings
-  updateDropdown(value) {
-    this.settings.selectedDropdownValue = value;
-    // this.saveSettings(); // Save settings to local storage
-    // this.dispatchAndUpdate_settings(
-    //   "selectedDropdownValue",
-    //   this.settings.selectedDropdownValue
-    // );
-  }
-
-  // Update checkbox status in the settings
   updateCheckbox(id, isChecked) {
     this.settings.checkboxes[id] = isChecked;
-    this.saveSettings(); // Save settings to local storage
+    this.saveSettings();
 
     if (id === "show-answers") {
       this.dispatchAndUpdate(id, isChecked);
@@ -249,19 +223,16 @@ export class SettingsManager {
       "Beginner: Focus on foundational concepts, definitions, and straightforward applications in machine learning systems, suitable for learners with little to no prior knowledge.",
       "Intermediate: Emphasize problem-solving, system design, and practical implementations, targeting learners with a basic understanding of machine learning principles.",
       "Advanced: Challenge learners to analyze, innovate, and optimize complex machine learning systems, requiring deep expertise and a holistic grasp of advanced techniques.",
-      "requesting Bloom's Taxonomy: You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create." //Bloom's Taxonomy: Bloom's Taxonomy is an educational framework ranking cognitive skills from basic recall to complex evaluation. https://en.wikipedia.org/wiki/Bloom%27s_taxonomy"
+      "requesting Bloom's Taxonomy: You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create."
     ];
 
     const understanding = understandingLevels[this.settings.sliderValue] || "unknown level";
     
     this.highlightDifficulty();
 
-    const showAnswers = this.settings.checkboxes["show-answers"];
     const useBlooms = this.settings.checkboxes["Apply-blooms-taxonomy"];
 
-    const answersDescription = '';
-    // Prompt generation also runs during startup and sync; it has no UI side effects.
-    
+    // This also runs during startup and sync, so it must not show messages.
     const volumeMatch = bookVolume();
     const volumeScope = {
       vol1: 'Ground explanations in Volume I (single-machine ML systems, the D·A·M Data-Algorithm-Machine taxonomy, and the iron law).',
@@ -272,14 +243,12 @@ export class SettingsManager {
 
     const taxonomyGrounding = formatChapterTaxonomyPrompt(typeof window !== 'undefined' ? (window.location?.href || '') : '');
 
-    return `Tailor your response for a: ${understanding}. ${volumeScope} ${taxonomyGrounding} ${answersDescription} ${useBlooms ? 'Apply Bloom\'s Taxonomy in your response structure.' : ''}`.replace(/\s+/g, ' ').trim();
+    return `Tailor your response for a: ${understanding}. ${volumeScope} ${taxonomyGrounding} ${useBlooms ? 'Apply Bloom\'s Taxonomy in your response structure.' : ''}`.replace(/\s+/g, ' ').trim();
   }
 
   generateSettings() {
-    // Prepare the dropdown value description
     const llm_model = this.settings.selectedDropdownValue;
 
-    // Check the checkbox for showing answers
     const show_progress = this.settings.checkboxes["show-chain-of-thought"];
 
     return { 
@@ -313,7 +282,9 @@ export class SettingsManager {
     return {...this.settings.customAPI, apiKey: "", modelChecked: true};
   }
 
-  // Load settings from local storage
+  // Checks the type of each known field and uses its default if it is wrong. Damaged
+  // settings stay in storage unchanged. A saved learner level and an active AI
+  // service take priority.
   loadSettings() {
     try {
       const savedSettings = localStorage.getItem("userSettings");
@@ -378,44 +349,35 @@ export class SettingsManager {
     const slider = this.shadowEle.querySelector("#understanding-slider");
     if (slider) {
       slider.value = this.settings.sliderValue;
-      // Remove the dispatch from here since updateSlider will handle it
-      
-      // Update the visual highlighting for initial load
       this.highlightDifficulty();
     }
   }
 
-  // Add these methods to your SettingsManager class
   initializeDifficultyDropdown() {
     const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
     difficultyDropdowns.forEach(dropdown => {
     });
-    // const dropdownHandler = new DropdownHandler(this.allShadow);
     
     difficultyDropdowns.forEach(dropdown => {
       if (!dropdown.dataset.initialized) {
-        // Set initial difficulty level
         const currentLevel = dropdown.querySelector('.current-difficulty-level');
         if (currentLevel) {
-          // Remove emoji for display
+          // Drop the leading icon.
           currentLevel.textContent = difficultyLevels[this.settings.sliderValue].slice(2).trim();
         }
 
-        // Add click handler for the dropdown button
         const button = dropdown.querySelector('button');
         const options = dropdown.querySelector('.difficulty-options');
 
         if (button) {
           button.addEventListener('click', (e) => {
             e.stopPropagation();
-            options.classList.toggle('hidden'); // Toggle visibility
+            options.classList.toggle('hidden');
           });
         }
 
-        // Mark this dropdown as initialized
         dropdown.dataset.initialized = true;
 
-        // Close dropdown when clicking outside
         document.addEventListener('click', () => {
           options.classList.add('hidden');
         });
@@ -423,13 +385,13 @@ export class SettingsManager {
     });
   }
 
+  // Connects the difficulty menu of one message. Choosing a level repeats the answer.
   initializeSingleDropdown(dropdown, isRedo=false) {
     const dropdownHandler = new DropdownHandler(this.allShadow);
-    // enableTooltip(dropdown, "Select a difficulty level to redo the AI response", this.allShadow);
 
     const currentLevel = dropdown.querySelector('.current-difficulty-level');
     
-    // Only set initial text if not in noSlider mode
+    // On a redo, or without the slider, the message keeps its own level.
     if (currentLevel && !isRedo && !this.isNoSlider) {
       currentLevel.textContent = difficultyLevels[this.settings.sliderValue].slice(2).trim();
     }
@@ -441,32 +403,25 @@ export class SettingsManager {
     if (button) {
       button.addEventListener('click', (e) => {
         e.stopPropagation();
-        options.classList.toggle('hidden'); // Toggle visibility
+        options.classList.toggle('hidden');
       });
     }
 
     const optionElements = dropdown.querySelectorAll('.difficulty-option');
     optionElements.forEach((option, index) => {
       option.addEventListener('click', () => {
-        // this.updateSlider(index);
         currentLevel.textContent = difficultyLevels[index].slice(2).trim();
-        options.classList.add('hidden'); // Hide options after selection
-        // Get the parent ai-message element
+        options.classList.add('hidden');
         const aiMessageComponent = dropdown.closest('.ai-message-chat');
-
-
 
         if (!aiMessageComponent) {
           console.error('Could not find parent AI message component');
           return;
         }
 
-
-        // Create and inject progress element
         const progressElement = document.createElement('div');
         progressElement.id = 'progress';
         
-        // Find the content container within aiMessageComponent
         const contentContainer = aiMessageComponent.querySelector('.markdown-preview-container');
 
         const shareButtonContainer = aiMessageComponent.querySelector('.copy-paste-share-btn-container');
@@ -474,21 +429,14 @@ export class SettingsManager {
           shareButtonContainer.remove();
         }
 
-
-
         if (contentContainer) {
-          // Insert progress element before the content container
           contentContainer.parentNode.insertBefore(progressElement, contentContainer);
           
-          // Find markdown preview container and add id
-         
           contentContainer.id = 'markdown-preview';
         } else {
           console.error('Could not find content container in AI message');
           return;
         }
-
-
 
         dropdownHandler.handleDifficultySelection(dropdown, index, aiMessageComponent);
       });
@@ -498,17 +446,15 @@ export class SettingsManager {
 
     document.addEventListener('click', (e) => {
       if (!dropdown.contains(e.target)) {
-        options.classList.add('hidden'); // Hide options when clicking outside
+        options.classList.add('hidden');
       }
     });
   }
 
-  // Add this method to handle the push content toggle
   updatePushContent(isPushed) {
     this.settings.pushContent = isPushed;
     this.saveSettings();
     
-    // If menu is currently open, update the margin immediately
     const menu = this.allShadow.querySelector('#text-selection-menu');
     const isMenuOpen = menu && menu.classList.contains('translate-x-0');
     
@@ -524,10 +470,7 @@ export class SettingsManager {
     }
   }
 
-  // Add as a class method
   initializeMenuBehavior() {
-    const body = document.querySelector('#mybody');
-    const menu = this.allShadow.querySelector('#text-selection-menu');
     const toggle = this.shadowEle.querySelector('#push-content-toggle');
     
     if (!toggle) {
@@ -535,28 +478,23 @@ export class SettingsManager {
       return;
     }
     
-    // Load initial state from settings
     const isPushEnabled = this.settings.pushContent || false;
     
-    // Set initial states
     toggle.checked = isPushEnabled;
     document.body.classList.toggle('push-content-enabled', isPushEnabled);
     document.body.classList.toggle('push-content-disabled', !isPushEnabled);
     
-    // Handle toggle changes
     toggle.addEventListener('change', (e) => {
       const isPushed = e.target.checked;
       this.updatePushContent(isPushed);
     });
     
-    // Listen for menu display mode changes
     window.addEventListener('menuDisplayModeChanged', (e) => {
       const isPushed = e.detail.pushContent;
       document.body.classList.toggle('push-content-enabled', isPushed);
       document.body.classList.toggle('push-content-disabled', !isPushed);
     });
     
-    // Update classes when menu opens/closes
     const menuToggle = this.allShadow.querySelector('#menu-toggle');
     if (menuToggle) {
       menuToggle.addEventListener('change', (e) => {
@@ -565,7 +503,6 @@ export class SettingsManager {
     }
   }
 
-  // Initialize difficulty dropdown toggle
   initializeDifficultyDropdownToggle() {
     const dropdownToggle = this.shadowEle.querySelector('#difficulty-dropdown-toggle');
     const difficultyContent = this.shadowEle.querySelector('#difficulty-content');
@@ -575,21 +512,17 @@ export class SettingsManager {
       return;
     }
     
-    // Set initial state - collapsed by default
     difficultyContent.classList.add('difficulty-content-collapsed');
     difficultyContent.classList.remove('difficulty-content-expanded');
     
-    // Handle toggle click
     dropdownToggle.addEventListener('click', () => {
       const isCollapsed = difficultyContent.classList.contains('difficulty-content-collapsed');
       
       if (isCollapsed) {
-        // Expand
         difficultyContent.classList.remove('difficulty-content-collapsed');
         difficultyContent.classList.add('difficulty-content-expanded');
         dropdownToggle.classList.add('rotated');
       } else {
-        // Collapse
         difficultyContent.classList.remove('difficulty-content-expanded');
         difficultyContent.classList.add('difficulty-content-collapsed');
         dropdownToggle.classList.remove('rotated');
@@ -597,7 +530,6 @@ export class SettingsManager {
     });
   }
 
-  // Initialize custom API settings
   initializeCustomAPISettings() {
     const customApiToggle = this.shadowEle.querySelector("#custom-api-toggle");
     const customApiConfig = this.shadowEle.querySelector("#custom-api-config");
@@ -723,7 +655,6 @@ export class SettingsManager {
       refreshLabels();
     };
 
-    // Add change listeners
     customApiToggle.addEventListener("change", (e) => {
       this.updateCustomAPIUI(e.target.checked, customApiConfig, defaultApiInfo);
       if (e.target.checked && !providerSelect.value) {
@@ -799,21 +730,18 @@ export class SettingsManager {
     }
   }
 
-  // Handle provider change and auto-fill endpoint and model
   handleProviderChange(provider, modelInput, endpointInput) {
     const defaults = BYOK_PROVIDERS[normalizeProviderId(provider)];
     if (defaults) {
-      // Always auto-fill when provider changes. Study Tools speaks Ollama's native API.
+      // Study Tools speaks Ollama's native API.
       endpointInput.value = provider === 'ollama' ? 'http://localhost:11434/api/generate' : defaults.endpoint;
       modelInput.value = defaults.defaultModel;
     } else if (provider === '') {
-      // Clear fields when no provider is selected
       endpointInput.value = '';
       modelInput.value = '';
     }
   }
 
-  // Update custom API UI based on toggle state
   updateCustomAPIUI(enabled, customApiConfig, defaultApiInfo) {
     if (enabled) {
       customApiConfig.classList.remove('hidden');
@@ -824,7 +752,6 @@ export class SettingsManager {
     }
   }
 
-  // Reset custom API settings to defaults
   resetCustomAPISettings() {
     this.settings.customAPI = {
       provider: "",
@@ -845,7 +772,8 @@ export class SettingsManager {
     showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
   }
 
-  // Update custom API configuration
+  // Applies and stores the service, then tells the reader panel. Returns false,
+  // with nothing changed, if the key does not fit the provider's format.
   updateCustomAPI(provider, endpoint, model, apiKey, saveLocally, enabled) {
     if (enabled && apiKey && typeof validateByokKeyFormat === "function") {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
@@ -887,7 +815,6 @@ export class SettingsManager {
     // With this tab's key erased, use the service that another tab remembered.
     if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
-    // Show success message
     if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
     } else if (enabled && provider && endpoint) {
@@ -899,13 +826,15 @@ export class SettingsManager {
   }
 }
 
+// Connects the settings dialog and its page overlay. Returns a function that
+// removes the overlay.
 export function setupModal(shadowEle) {
   const modal = shadowEle.querySelector("#modal1");
   const settingsBtn = shadowEle.querySelector("#settings-btn");
   enableTooltip(settingsBtn, "Open settings", shadowEle);
   const closeBtn = modal.querySelector("#close-btn");
 
-  // Create overlay inside the shadow DOM instead of document body
+  // The overlay belongs in the shadow root so the dialog can stack above it.
   const overlay = document.createElement("div");
   overlay.classList.add("settings-modal-overlay");
   overlay.style.cssText = `
@@ -922,7 +851,6 @@ export function setupModal(shadowEle) {
     pointer-events: auto; /* Ensure clicks are captured */
   `;
 
-  // Style the modal to appear above the overlay
   modal.style.cssText = `
     position: fixed;
     top: 50%;
@@ -939,7 +867,6 @@ export function setupModal(shadowEle) {
     pointer-events: auto;
   `;
 
-  // Append overlay to shadow root instead of document body
   shadowEle.appendChild(overlay);
 
   const toggleModal = () => {
@@ -950,7 +877,6 @@ export function setupModal(shadowEle) {
     modal.style.display = "block";
     overlay.style.display = "block";
     document.body.style.overflow = "hidden";
-    // Ensure the overlay is above all shadow DOM content
     overlay.style.position = "fixed";
     overlay.style.zIndex = "99999";
   };
@@ -959,10 +885,9 @@ export function setupModal(shadowEle) {
     modal.dispatchEvent(new Event("socratiq:settings-closed"));
     modal.style.display = "none";
     overlay.style.display = "none";
-    document.body.style.overflow = ""; // Restore body scrolling
+    document.body.style.overflow = "";
   };
 
-  // Event listeners
   settingsBtn.addEventListener("click", toggleModal);
   const openByokBtn = shadowEle.querySelector("#open-byok-settings");
   openByokBtn?.addEventListener("click", () => {
@@ -978,19 +903,16 @@ export function setupModal(shadowEle) {
   closeBtn.addEventListener("click", closeModal);
   overlay.addEventListener("click", closeModal);
   
-  // Prevent modal from closing when clicking inside it
   modal.addEventListener("click", (event) => {
     event.stopPropagation();
   });
 
-  // Close modal with Escape key
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && modal.style.display === "block") {
       closeModal();
     }
   });
 
-  // Clean up function to remove overlay when needed
   return () => {
     if (overlay && overlay.parentNode) {
       overlay.parentNode.removeChild(overlay);

@@ -1,9 +1,11 @@
 # Embed SocratiQ in a static book
 
 The reader and Study tools ship as a pair. The smaller reader starts on page
-load. It fetches the larger Study tools module from the same directory only
-when a learner opens it. Keeping both files together allows the book to
-move under a different URL prefix without changing the loader.
+load. It fetches the larger Study tools file only when a learner opens Study
+tools or downloads a reading report. Keep both files in the same directory, so
+that the book can move to a different address without changes. Only
+`mlsysbook.ai` also keeps an archive of older versions, which the reader tries
+first.
 
 ## Build and verify
 
@@ -91,6 +93,12 @@ SocratiQ** and open **Study tools** to check the second bundle.
   requests require an approved service and a network connection. The
   example blocks those requests. Never ship a provider key in HTML.
   Review the [gateway setup](../cloudflare/README.md) before enabling AI.
+- To use your own gateway, add its full address to the script tag, for
+  example `data-endpoint="https://example.org/api/socratiq/ai/stream"`. Allow your
+  site in the gateway's `ALLOWED_ORIGINS`, and allow the gateway in the
+  `connect-src` rule of your page's content security policy. The attribute sets
+  the address for the reader only. Study tools keep the address in
+  `src_shared/provider-config.js`.
 - Deploy the files together. A versioned directory and a single update
   to the script URL prevent cached files from mixing releases. Keep the
   previous directory for rollback. For the book’s deployment workflow,

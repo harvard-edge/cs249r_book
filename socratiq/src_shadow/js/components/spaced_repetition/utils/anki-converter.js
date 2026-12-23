@@ -1,6 +1,9 @@
+// Converts between Anki text exports (CSV or TXT) and the app's deck format.
+// Used by the import and download buttons in the flashcard modal.
 import { MAX_IMPORT_BYTES, validateFlashcardImport } from './import-validation.js';
 
 export class AnkiConverter {
+    // Returns validated import data with every card in one deck.
     static parseAnkiCSV(csvContent) {
         try {
             if (typeof csvContent !== 'string' || csvContent.length > MAX_IMPORT_BYTES) throw new Error('Import file is too large');
@@ -25,6 +28,7 @@ export class AnkiConverter {
         }
     }
     
+    // Reads the leading "#key:value" lines of an Anki export.
     static parseHeaders(lines) {
         const headers = {
             separator: null,
@@ -80,6 +84,8 @@ export class AnkiConverter {
         return separators[value.toLowerCase()] || value;
     }
     
+    // Quoted fields may contain separators, newlines and doubled quotes. A row that
+    // starts with an unquoted "#" is a comment and is skipped.
     static parseRows(content, separator) {
         const rows = [];
         let row = [];
@@ -153,33 +159,30 @@ export class AnkiConverter {
     
     static processAnkiField(field, allowHtml) {
         if (!allowHtml) {
-            // Escape HTML characters
             field = field.replace(/&/g, '&amp;')
                        .replace(/</g, '&lt;')
                        .replace(/>/g, '&gt;');
         }
         
-        // Convert Anki media references
+        // Anki writes media as [sound:file].
         field = field.replace(/\[sound:(.*?)\]/g, (match, filename) => 
             `<audio controls src="${encodeURIComponent(filename)}"></audio>`);
             
         return field;
     }
     
+    // Writes all decks into one file. The header names only the current deck.
     static convertToAnkiFormat(appData) {
         const lines = [];
         
-        // Add headers
         lines.push('#separator:Semicolon');
         lines.push('#html:true');
         if (appData.current_chapter?.title) {
             lines.push(`#deck:${appData.current_chapter.title}`);
         }
         
-        // Add column headers
         lines.push('Question;Answer;Tags');
         
-        // Add cards
         for (const chapterSet of appData.chapter_card_sets) {
             for (const card of chapterSet.cards) {
                 const question = this.escapeField(card.question);
@@ -195,7 +198,6 @@ export class AnkiConverter {
     
     static escapeField(field) {
         if (field.includes(';') || field.includes('\n') || field.includes('"')) {
-            // Escape quotes and wrap in quotes
             return `"${field.replace(/"/g, '""')}"`;
         }
         return field;

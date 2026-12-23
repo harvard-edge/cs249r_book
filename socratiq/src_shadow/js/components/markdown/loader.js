@@ -1,3 +1,5 @@
+// Skeleton placeholder that the "loader" Markdown container renders while an
+// answer is on its way. Used by streamdown_markdown.js.
 const loaderStyles = `
     .skeleton-loader {
         width: 100%;
@@ -37,10 +39,3 @@ export const htmlLoader = `
     <style>${loaderStyles}</style>
     ${loaderHTML}
 `;
-
-export function removeLoader() {
-    const loaderElement = document.querySelector('#loader');
-    if (loaderElement) {
-        loaderElement.remove();
-    }
-}

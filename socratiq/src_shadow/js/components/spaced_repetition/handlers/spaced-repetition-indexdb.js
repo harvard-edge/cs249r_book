@@ -1,27 +1,20 @@
 import { cardTagKey, putCardTag, replaceCardTags } from '../utils/card-tag-storage.js';
 import { validateFlashcardImport } from '../utils/import-validation.js';
-// src_shadow/js/libs/utils/spacedRepetitionIndexDBHandler.js
 
 import { SpacedRepetitionStorageHandler } from "./storage-handler";
 import { jsonrepair } from "jsonrepair";
 import { DuckAI } from "../../../libs/agents/duck-ai-cloudflare.js";
 import { getDBInstance } from "../../../libs/utils/indexDb.js";
-// import { DB_CONFIGS } from "../../../configs/db_configs_one.js";
 
-/*
-
-  The class below implements every method of the original SQLite handler
-
-  but using IndexedDB. All functionality is preserved. (Some methods such as
-
-  exec() are now stubs because SQL statements do not apply.)
-
-*/
+// Stores flashcards in IndexedDB. The flashcard modal uses this handler. It
+// falls back to the localStorage base class when the database cannot open.
+// saveToLocalStorage and loadFromLocalStorage keep the names of the base class
+// methods that they override, but they use IndexedDB.
 
 export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandler {
   constructor(modal) {
     super(modal);
-    this.modal = modal; // Ensure modal is set
+    this.modal = modal;
     this.inMemoryData = {
       currentChapter: null,
       currentDeck: [],
@@ -44,33 +37,25 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     this.initPromise = null;
 
     this.initialDeck = false;
-    // A minimal notification handler stub
+    // This handler shows no notifications, so the base class calls do nothing.
 
     this.notificationHandler = {
       showLoadingState: (msg = "Loading...") => {
-        console.log(msg);
         return Date.now();
       },
 
       updateNotification: (id, msg, type) => {
-        console.log(`[${type}] ${msg}`);
       },
 
       removeLoadingState: (id) => {
-        /* Remove notification */
       },
     };
-
-    // Start initialization
 
     this.initPromise = this.initializeDatabase();
   }
 
   async initializeDatabase() {
     try {
-      console.log("Initializing IndexedDB database...");
-
-      // Try to get existing instance first
       this.dbManager = await getDBInstance();
       await this.verifyDatabasePersistence();
       return true;
@@ -81,8 +66,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // Add this helper method
-
+  // Returns true when the database is open. It does not throw if opening failed.
   async ensureInitialized() {
     if (!this.dbManager?.db) {
       await this.initPromise;
@@ -90,14 +74,9 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     return this.dbManager?.db != null;
   }
 
-  // (No need to "create tables" separately in IndexedDB – they are defined in initDB.)
-
-  async initializeTables() {
-    return;
-  }
-
-  // Utility helper: perform a multi‑store transaction
-
+  // Runs operation(transaction, resolve, reject) in one transaction. The promise
+  // resolves after the transaction completes, not when resolve is called. It can
+  // reject before an abort has finished.
   performTransaction(storeNames, mode, operation) {
     return new Promise((resolve, reject) => {
       if (!this.dbManager?.db) {
@@ -106,8 +85,8 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       }
       const transaction = this.dbManager.db.transaction(storeNames, mode);
       let result;
-      // Some existing operations report a request result before commit. Hold it
-      // until all queued writes, including legacy tag-key migration, complete.
+      // Operations may call resolve before the commit. Hold the result until all
+      // queued writes, including legacy tag key migration, complete.
       transaction.addEventListener("complete", () => setTimeout(() => resolve(result), 0));
       transaction.addEventListener("abort", () => reject(transaction.error || new Error("Flashcard transaction aborted")));
       transaction.addEventListener("error", () => reject(transaction.error || new Error("Flashcard transaction failed")));
@@ -120,8 +99,15 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     });
   }
 
-  // ───────────── SAVE TO LOCAL STORAGE ─────────────
-
+  // Saves decks to IndexedDB in one transaction. A Map of deck number to cards
+  // saves those decks; otherwise only the current deck is saved.
+  // - Each saved deck is replaced. Its stored cards that are missing from the new
+  //   list are deleted along with their tags.
+  // - Other decks, their cards and the review history are kept.
+  // - Stored fields that a supplied card or deck omits, and tag metadata, are kept.
+  // - The current deck is marked in chapters and in the current_chapter store.
+  // Throws, and writes nothing, if a card is invalid, a card ID repeats, or a card
+  // ID belongs to a stored deck outside this save.
   async saveToLocalStorage(fullChapterSets = null) {
     // Older editor callbacks pass a notification boolean as the first argument.
     // It selects a normal current-deck save, never a replacement snapshot.
@@ -253,19 +239,14 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
+  // Changes memory only. The caller deletes the stored card.
   purgeCardFromMemory(cardId) {
-    console.log("🧹 Cleaning up card from memory:", cardId);
-
-    console.log("i am current deck inMemoryData MODAL", this.inMemoryData);
-
-    // Remove from current deck
     if (this.inMemoryData.currentDeck) {
       this.inMemoryData.currentDeck = this.inMemoryData.currentDeck.filter(
         (card) => card.id !== cardId
       );
     }
 
-    // Remove from chapter sets if they exist
     if (this.modal?.chapterSets) {
       for (const [chapter, cards] of this.modal.chapterSets) {
         this.modal.chapterSets.set(
@@ -275,7 +256,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       }
     }
 
-    // Recalculate all tags
+    // The tag set now covers only the current deck.
     const allTags = new Set();
     this.inMemoryData.currentDeck.forEach((card) => {
       if (card.tags && Array.isArray(card.tags)) {
@@ -284,16 +265,9 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     });
     this.inMemoryData.allTags = allTags;
 
-    console.log("✨ Memory cleanup completed");
   }
 
-  // ───────────── INSERT CARD ─────────────
-
   async insertCard(card, chapter) {
-    // if (this.useFallback) {
-    //   return super.insertCard(card, chapter);
-    // }
-
     try {
       await this.performTransaction(
         ["cards", "card_tags"],
@@ -325,13 +299,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── GET ALL CHAPTERS ─────────────
-
   async getAllChapters() {
-    // if (this.useFallback) {
-    //   return super.getAllChapters();
-    // }
-
     try {
       await this.ensureInitialized();
       const chapters = await new Promise((resolve, reject) => {
@@ -343,8 +311,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
 
         req.onerror = (event) => reject(event.target.error);
       });
-
-      // For each chapter, count its cards.
 
       const results = await Promise.all(
         chapters.map(async (chapter) => {
@@ -382,8 +348,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── SWITCH ACTIVE CHAPTER ─────────────
-
   async switchActiveChapter(chapterNum) {
     try {
       await this.ensureInitialized();
@@ -393,10 +357,8 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         "readwrite",
         async (tx, resolve, reject) => {
           try {
-            // Update chapters
             const chapterStore = tx.objectStore("chapters");
 
-            // Set all chapters to not current
             const chaptersRequest = chapterStore.getAll();
             chaptersRequest.onsuccess = () => {
               const chapters = chaptersRequest.result;
@@ -406,7 +368,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
               });
             };
 
-            // Get cards for the chapter
             const cardStore = tx.objectStore("cards");
             const chapterIndex = cardStore.index("chapter");
             const cardsRequest = chapterIndex.getAll(chapterNum);
@@ -414,14 +375,12 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
             cardsRequest.onsuccess = () => {
               const cards = cardsRequest.result;
 
-              // Update in-memory data
               this.inMemoryData.currentChapter = {
                 chapter: chapterNum,
                 title: chaptersRequest.result.find(deck => deck.chapter === chapterNum)?.title || this.getChapterTitle(chapterNum),
               };
               this.inMemoryData.currentDeck = cards;
 
-              // Update modal's chapter sets if they exist
               if (this.modal?.chapterSets) {
                 this.modal.chapterSets.set(chapterNum, cards);
               }
@@ -451,8 +410,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── GET CURRENT CHAPTER DATA ─────────────
-
   getCurrentChapterData() {
     return {
       chapter: this.inMemoryData.currentChapter,
@@ -465,13 +422,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     };
   }
 
-  // ───────────── GET ALL TAGS ─────────────
-
   async getAllTags() {
-    // if (this.useFallback) {
-    //   return super.getAllTags();
-    // }
-
     try {
       const tags = await new Promise((resolve, reject) => {
         const tx = this.dbManager.db.transaction("card_tags", "readonly");
@@ -499,13 +450,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── GET CARDS BY TAG ─────────────
-
   async getCardsByTag(tag) {
-    // if (this.useFallback) {
-    //   return super.getCardsByTag(tag);
-    // }
-
     try {
       const cardIds = await new Promise((resolve, reject) => {
         const tx = this.dbManager.db.transaction("card_tags", "readonly");
@@ -537,8 +482,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         })
       );
 
-      // For each card, attach its tags.
-
       for (let card of cards) {
         card.tags = await new Promise((resolve, reject) => {
           const tx = this.dbManager.db.transaction("card_tags", "readonly");
@@ -564,8 +507,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       return [];
     }
   }
-
-  // ───────────── QUEUE SAVE & PROCESS QUEUE ─────────────
 
   queueSave() {
     if (!this.currentSaveNotificationId) {
@@ -624,15 +565,8 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── INITIALIZE FROM STORAGE ─────────────
-
   async initializeFromStorage() {
-    // if (this.useFallback) {
-    //   return super.initializeFromStorage();
-    // }
-
     try {
-      // Get current chapter from store.
 
       let currentChapter = await new Promise((resolve, reject) => {
         const tx = this.dbManager.db.transaction("current_chapter", "readonly");
@@ -644,7 +578,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         req.onerror = (e) => reject(e.target.error);
       });
 
-      // Fallback: If no current chapter in separate store, check chapters table for is_current flag
+      // Otherwise use the deck marked is_current.
       if (!currentChapter) {
         currentChapter = await new Promise((resolve, reject) => {
             const tx = this.dbManager.db.transaction("chapters", "readonly");
@@ -756,8 +690,8 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── MERGE IMPORTED DATA ─────────────
-
+  // Merges imported decks into the stored ones in one transaction. An imported
+  // card replaces the card with the same ID in the same deck.
   async mergeImportedData(importedData) {
     try {
       importedData = validateFlashcardImport(importedData);
@@ -833,13 +767,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── UPDATE CARD ─────────────
-
   async updateCard(newCard) {
-    // if (this.useFallback) {
-    //   return super.updateCard(newCard);
-    // }
-
     if (!this.inMemoryData.currentChapter) {
       console.error("No current chapter selected");
 
@@ -890,13 +818,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── CREATE NEW CARD ─────────────
-
   async createNewCard(question, answer, tags = []) {
-    // if (this.useFallback) {
-    //   return super.createNewCard(question, answer, tags);
-    // }
-
     if (!this.inMemoryData.currentChapter) {
       console.error("No current chapter selected");
 
@@ -960,8 +882,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── GET CURRENT CHAPTER STATS ─────────────
-
   getCurrentChapterStats() {
     if (!this.inMemoryData.currentDeck) {
       return { total: 0, learned: 0, percentage: 0 };
@@ -983,13 +903,9 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     };
   }
 
-  // ───────────── CHECK & PRUNE DUPLICATES ─────────────
-
+  // Drops repeated IDs and repeated question and answer text from the current
+  // deck, and deletes the dropped cards from IndexedDB.
   async checkAndPruneDuplicates() {
-    // if (this.useFallback) {
-    //   return super.checkAndPruneDuplicates();
-    // }
-
     const duplicates = { byId: [], byContent: [] };
 
     const seenIds = new Set();
@@ -1068,86 +984,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     };
   }
 
-  // ───────────── IMPORT FROM JSON ─────────────
-
-  async importFromJSON(jsonData) {
-    // if (this.useFallback) {
-    //   return super.importFromJSON(jsonData);
-    // }
-
-    try {
-      await this.performTransaction(
-        ["cards", "card_tags", "chapters", "current_chapter", "review_history"],
-        "readwrite",
-        (tx, resolve, reject) => {
-          [
-            "cards",
-            "card_tags",
-            "chapters",
-            "current_chapter",
-            "review_history",
-          ].forEach((storeName) => {
-            tx.objectStore(storeName).clear();
-          });
-
-          if (jsonData.chapter_progress_data) {
-            jsonData.chapter_progress_data.forEach((chapter) => {
-              tx.objectStore("chapters").add({
-                chapter: chapter.chapter,
-
-                title: chapter.title,
-
-                quizzesTaken: chapter.quizzesTaken || 0,
-
-                totalQuizzes: chapter.totalQuizzes || 0,
-
-                passedQuizzes: chapter.passedQuizzes || 0,
-              });
-            });
-          }
-
-          if (jsonData.chapter_card_sets) {
-            jsonData.chapter_card_sets.forEach((chapterSet) => {
-              chapterSet.cards.forEach((card) => {
-                tx.objectStore("cards").add(card);
-
-                if (card.tags && card.tags.length > 0) {
-                  card.tags.forEach((tag) => {
-                    putCardTag(tx.objectStore("card_tags"), card.id, tag);
-                  });
-                }
-              });
-            });
-          }
-
-          if (jsonData.current_chapter) {
-            tx.objectStore("current_chapter").add(jsonData.current_chapter);
-          }
-
-          if (jsonData.review_activity) {
-            Object.entries(jsonData.review_activity).forEach(
-              ([date, count]) => {
-                tx.objectStore("review_history").add({ date, count });
-              }
-            );
-          }
-
-          tx.oncomplete = () => resolve();
-        }
-      );
-
-      await this.initializeFromStorage();
-
-      return true;
-    } catch (error) {
-      console.error("Failed to import JSON data:", error);
-
-      throw error;
-    }
-  }
-
-  // ───────────── EXPORT TO JSON ─────────────
-
+  // Returns all stored decks in the import/export format.
   async exportToJSON() {
     await this.ensureInitialized();
     // One read snapshot preserves deck names (including empty decks), card
@@ -1180,160 +1017,18 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     };
   }
 
-  // ───────────── EXEC (Stub – not applicable in IndexedDB) ─────────────
-
+  // SQL is not supported. Logs a warning and does nothing.
   async exec(query, params = []) {
     console.warn("exec method is not applicable in IndexedDB implementation");
 
     return;
   }
 
-  // ───────────── DEBUG DATABASE ─────────────
-
-  async debugDatabase() {
-    try {
-      console.log("=== DATABASE DEBUG INFO ===");
-
-      for (const storeName of [
-        "review_history",
-        "chapters",
-        "cards",
-        "card_tags",
-        "current_chapter",
-      ]) {
-        const data = await new Promise((resolve, reject) => {
-          const tx = this.dbManager.db.transaction(storeName, "readonly");
-
-          const req = tx.objectStore(storeName).getAll();
-
-          req.onsuccess = (e) => resolve(e.target.result);
-
-          req.onerror = (e) => reject(e.target.error);
-        });
-
-        console.log(`Store: ${storeName}`, data);
-      }
-
-      console.log("=== END DEBUG INFO ===");
-    } catch (error) {
-      console.error("Debug error:", error);
-    }
-  }
-
-  // ───────────── MIGRATE CURRENT CHAPTER ─────────────
-
-  async migrateCurrentChapter() {
-    try {
-      const currentChapterData = localStorage.getItem("current_chapter");
-
-      if (!currentChapterData) {
-        console.log("No current chapter to migrate");
-
-        return null;
-      }
-
-      const currentChapter = JSON.parse(currentChapterData);
-
-      const existing = await new Promise((resolve, reject) => {
-        const tx = this.dbManager.db.transaction("current_chapter", "readonly");
-
-        const req = tx
-          .objectStore("current_chapter")
-          .get(currentChapter.chapter);
-
-        req.onsuccess = (e) => resolve(e.target.result);
-
-        req.onerror = (e) => reject(e.target.error);
-      });
-
-      if (existing) {
-        this.inMemoryData.currentChapter = existing;
-
-        return existing;
-      }
-
-      await this.performTransaction(
-        ["current_chapter"],
-        "readwrite",
-        (tx, resolve, reject) => {
-          const store = tx.objectStore("current_chapter");
-
-          store.clear();
-
-          store.add(currentChapter);
-
-          tx.oncomplete = () => resolve();
-        }
-      );
-
-      this.inMemoryData.currentChapter = currentChapter;
-
-      return currentChapter;
-    } catch (error) {
-      console.error("Failed to migrate current chapter:", error);
-
-      return null;
-    }
-  }
-
-  // ───────────── GET REVIEW COUNT ─────────────
-
-  async getReviewCount(date = null) {
-    try {
-      const targetDate = date || new Date().toISOString().split("T")[0];
-
-      const count = await new Promise((resolve, reject) => {
-        const tx = this.dbManager.db.transaction("review_history", "readonly");
-
-        const req = tx.objectStore("review_history").get(targetDate);
-
-        req.onsuccess = (e) => {
-          const record = e.target.result;
-
-          resolve(record ? record.count : 0);
-        };
-
-        req.onerror = (e) => reject(e.target.error);
-      });
-
-      return count;
-    } catch (error) {
-      console.error("Error getting review count:", error);
-
-      return 0;
-    }
-  }
-
-  // ───────────── DEBUG REVIEW HISTORY ─────────────
-
-  async debugReviewHistory() {
-    try {
-      const history = await new Promise((resolve, reject) => {
-        const tx = this.dbManager.db.transaction("review_history", "readonly");
-
-        const req = tx.objectStore("review_history").getAll();
-
-        req.onsuccess = (e) => resolve(e.target.result);
-
-        req.onerror = (e) => reject(e.target.error);
-      });
-
-      console.table(history);
-
-      return history;
-    } catch (error) {
-      console.error("Error debugging review history:", error);
-
-      return [];
-    }
-  }
-
-  // ───────────── VERIFY DATABASE PERSISTENCE ─────────────
-
+  // Throws if the review_history store cannot be read.
   async verifyDatabasePersistence() {
     try {
       await this.ensureInitialized();
-      const reviewHistoryStore = await new Promise((resolve, reject) => {
+      await new Promise((resolve, reject) => {
         const tx = this.dbManager.db.transaction("review_history", "readonly");
 
         const req = tx.objectStore("review_history").getAll();
@@ -1351,34 +1046,15 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── INITIALIZE CURRENT CHAPTER ─────────────
-
+  // Creates no deck. Only sets an empty deck 0 in the modal's map.
   async initializeCurrentChapter() {
     try {
-      console.log("🆕 IDB Initializing current chapter...");
-
       await this.performTransaction(
         ["chapters"],
         "readwrite",
         (tx, resolve, reject) => {
-          const chapterStore = tx.objectStore("chapters");
-
-          // PHASE 1: Disabled automatic initial chapter creation
-          // Create initial chapter
-          // const initialChapter = {
-          //   chapter: 0,
-          //   title: "Introduction",
-          //   is_current: 1,
-          // };
-
-          // chapterStore.put(initialChapter);
-
           tx.oncomplete = () => {
-            // PHASE 1: Disabled automatic initial chapter creation
-            // this.inMemoryData.currentChapter = initialChapter;
-            // this.inMemoryData.currentDeck = [];
 
-            // Initialize chapter sets if modal exists
             if (this.modal) {
               if (!this.modal.chapterSets) {
                 this.modal.chapterSets = new Map();
@@ -1386,8 +1062,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
               this.modal.chapterSets.set(0, []);
             }
 
-            // PHASE 1: Disabled automatic initial chapter creation
-            // resolve(initialChapter);
             resolve(null);
           };
         }
@@ -1395,39 +1069,34 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
 
       return this.inMemoryData.currentChapter;
     } catch (error) {
-      console.error("❌ IDB Error initializing current chapter:", error);
+      console.error("Error initializing current chapter:", error);
       throw error;
     }
   }
 
   async setCurrentChapter(chapterNumber) {
     try {
-      console.log(`🔄 IDB Setting current chapter to ${chapterNumber}...`);
-
       await this.dbManager.performTransaction(
         "chapters",
         "readwrite",
         async (store) => {
-          // Reset all chapters to not current
           const allChapters = await store.getAll();
           for (const chapter of allChapters) {
             chapter.is_current = 0;
             await store.put(chapter);
           }
 
-          // Set new current chapter
           const currentChapter = await store.get(chapterNumber);
           if (currentChapter) {
             currentChapter.is_current = 1;
             await store.put(currentChapter);
-            console.log("✅ IDB Updated current chapter:", currentChapter);
           }
         }
       );
 
       return this.getCurrentChapter();
     } catch (error) {
-      console.error("❌ IDB Error setting current chapter:", error);
+      console.error("Error setting current chapter:", error);
       throw error;
     }
   }
@@ -1442,10 +1111,9 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
           return chapters.find((c) => c.is_current === 1);
         }
       );
-      console.log("📖 IDB Got current chapter:", currentChapter);
       return currentChapter || null;
     } catch (error) {
-      console.error("❌ IDB Error getting current chapter:", error);
+      console.error("Error getting current chapter:", error);
       return null;
     }
   }
@@ -1454,7 +1122,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     try {
         await this.ensureInitialized();
         
-        // Ensure chapter object has all required fields
         const chapterRecord = {
             chapter: chapter.chapter,
             title: chapter.title || this.getChapterTitle(chapter.chapter),
@@ -1464,7 +1131,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         await this.performTransaction("chapters", "readwrite", (tx, resolve, reject) => {
             const store = tx.objectStore("chapters");
             
-            // If setting as current, unset others first
             if (chapterRecord.is_current === 1) {
                 const getAllReq = store.getAll();
                 getAllReq.onsuccess = () => {
@@ -1475,27 +1141,23 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
                             store.put(ch);
                         }
                     });
-                    // Now save the new chapter
                     const request = store.put(chapterRecord);
                     request.onsuccess = () => {
-                        console.log(`✅ IDB Chapter "${chapterRecord.title}" saved successfully.`);
                         resolve();
                     };
                     request.onerror = (event) => {
-                        console.error(`❌ IDB Error saving chapter:`, event.target.error);
+                        console.error(`Error saving chapter:`, event.target.error);
                         reject(event.target.error);
                     };
                 };
                 getAllReq.onerror = () => reject(getAllReq.error);
             } else {
-                // Just save the chapter
                 const request = store.put(chapterRecord);
                 request.onsuccess = () => {
-                    console.log(`✅ IDB Chapter "${chapterRecord.title}" saved successfully.`);
                     resolve();
                 };
                 request.onerror = (event) => {
-                    console.error(`❌ IDB Error saving chapter:`, event.target.error);
+                    console.error(`Error saving chapter:`, event.target.error);
                     reject(event.target.error);
                 };
             }
@@ -1508,60 +1170,17 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         }
         return true;
     } catch (error) {
-        console.error("❌ IDB Error in addChapter:", error);
-        // Only fallback if IndexedDB is completely unavailable
+        console.error("Error in addChapter:", error);
+        // Fall back only if IndexedDB is unavailable.
         if (this.useFallback && !this.dbManager?.db) {
-            console.warn("⚠️ IndexedDB unavailable, falling back to localStorage");
+            console.warn("IndexedDB unavailable, falling back to localStorage");
             return super.addChapter(chapter);
         }
         throw error;
     }
   }
 
-  // ───────────── DEBUG TABLES AS CONSOLE TABLE ─────────────
-
-  async debugTablesAsConsoleTable() {
-    try {
-      console.log("\n📊 === DATABASE TABLES OVERVIEW === 📊");
-
-      for (const storeName of [
-        "review_history",
-        "chapters",
-        "cards",
-        "card_tags",
-        "current_chapter",
-      ]) {
-        const data = await new Promise((resolve, reject) => {
-          const tx = this.dbManager.db.transaction(storeName, "readonly");
-
-          const req = tx.objectStore(storeName).getAll();
-
-          req.onsuccess = (e) => resolve(e.target.result);
-
-          req.onerror = (e) => reject(e.target.error);
-        });
-
-        console.log(`\n📋 Store: ${storeName.toUpperCase()} 📋`);
-
-        if (data && data.length > 0) {
-          console.table(data);
-
-          console.log(`Total records: ${data.length}`);
-        } else {
-          console.log("⚠️ No data in store");
-        }
-
-        console.log("----------------------------------------");
-      }
-
-      console.log("\n=== END DATABASE OVERVIEW ===\n");
-    } catch (error) {
-      console.error("Error in debugTablesAsConsoleTable:", error.message);
-    }
-  }
-
-  // ───────────── SAVE INITIAL DECK AND CARDS ─────────────
-
+  // Returns false on failure instead of throwing.
   async saveInitialDeckAndCards(chapter, cards) {
     if (this.useFallback) {
       return false;
@@ -1644,8 +1263,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     }
   }
 
-  // ───────────── ADD FLASHCARDS FROM TEXT ─────────────
-
+  // Generates cards with the AI service and saves them to the current deck.
   async addFlashcardsFromText(text) {
     const loadingId = this.notificationHandler.showLoadingState(
       "Processing flashcards..."
@@ -1673,36 +1291,30 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
 
       const flashcardsGenerator = duckAI.generateFlashcards(text);
 
-
-      // Consume the async generator properly
+      // The generator may yield text chunks, yield an array of cards, or return one.
       let finalResult = null;
       let accumulatedResponse = '';
       
       for await (const chunk of flashcardsGenerator) {
         
-        // If we get a direct array result, use it
         if (Array.isArray(chunk)) {
           finalResult = chunk;
           break;
         }
         
-        // Otherwise, accumulate the streaming response
         if (typeof chunk === 'string') {
           accumulatedResponse += chunk;
         }
       }
 
-      // Check if the generator returned a final result
       const generatorResult = await flashcardsGenerator.next();
       if (generatorResult.done && generatorResult.value && Array.isArray(generatorResult.value)) {
         finalResult = generatorResult.value;
       }
 
-      // If we got a final result directly, use it
       if (finalResult) {
         flashcards = finalResult;
       } else {
-        // Process the accumulated response
 
         let response = accumulatedResponse.trim();
         const fenced = response.match(/^```(?:json)?\s*\n([\s\S]*)\n```$/i);
@@ -1715,7 +1327,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       }
 
       if (!Array.isArray(flashcards)) {
-
         throw new Error("Parsed content is not an array");
       }
 
@@ -1738,8 +1349,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       throw error;
     }
   }
-
-  // ───────────── PROCESS FLASHCARDS ─────────────
 
   async processFlashcards(flashcards, chapterInfo, loadingId) {
     const validated = validateFlashcardImport({ chapter_card_sets: [{
@@ -1840,8 +1449,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     );
   }
 
-  // ───────────── DEBOUNCE HELPER ─────────────
-
   debounce(func, wait) {
     let timeout;
 
@@ -1858,8 +1465,7 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     };
   }
 
-  // (Placeholder for getChapterTitle; implement as needed.)
-
+  // A generic title. Titles chosen by the reader are in the chapters store.
   getChapterTitle(chapter) {
     return `Chapter ${chapter}`;
   }
@@ -1870,7 +1476,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
 
       const dateStr = date.toISOString().split("T")[0];
 
-      // Check if we already have an entry for this date
       const existingEntries = await this.dbManager.performTransaction(
         "review_history",
         "readonly",
@@ -1880,7 +1485,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
       );
 
       if (existingEntries) {
-        // Update existing entry
         await this.dbManager.performTransaction(
           "review_history",
           "readwrite",
@@ -1892,7 +1496,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
           }
         );
       } else {
-        // Create new entry
         await this.dbManager.performTransaction(
           "review_history",
           "readwrite",
@@ -1905,7 +1508,6 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
         );
       }
 
-      // Update in-memory data
       if (!this.inMemoryData.reviewHistory[dateStr]) {
         this.inMemoryData.reviewHistory[dateStr] = 0;
       }
@@ -1928,22 +1530,12 @@ export class SpacedRepetitionIndexDBHandler extends SpacedRepetitionStorageHandl
     this.initialDeck = true;
 
     try {
-      // Create initial chapter data
       const currentChapter = {
         chapter: 0,
         title: "Introduction",
         is_current: 1,
       };
 
-      // await this.dbManager.performTransaction(
-      //   'chapters',
-      //   'readwrite',
-      //   (store) => {
-      //     return store.put(currentChapter);
-      //   }
-      // );
-
-      // Create the initial card
       const card = {
         id: crypto.randomUUID(),
         chapter: 0,
@@ -1983,30 +1575,6 @@ This app helps you learn material by creating flashcards and tracking your progr
         reviewHistory: [],
       };
 
-      // Save to database
-      // await Promise.all([
-      //     this.dbManager.performTransaction(
-      //         'chapters',
-      //         'readwrite',
-      //         (store) => store.put(currentChapter)
-      //     ),
-      //     this.dbManager.performTransaction(
-      //         'cards',
-      //         'readwrite',
-      //         (store) => store.put(card)
-      //     ),
-      //     this.dbManager.performTransaction(
-      //         'card_tags',
-      //         'readwrite',
-      //         (store) => store.put({
-      //             id: `${card.id}_introduction`,
-      //             card_id: card.id,
-      //             tag: 'introduction'
-      //         })
-      //     )
-      // ]);
-
-      // Update in-memory data
       this.inMemoryData.currentChapter = currentChapter;
       this.inMemoryData.currentDeck = [card];
       this.inMemoryData.allTags = new Set(["introduction"]);
@@ -2014,11 +1582,10 @@ This app helps you learn material by creating flashcards and tracking your progr
         [card.created.split("T")[0]]: 1,
       };
 
-      // Create the return dataset
       const chapterSets = new Map();
       chapterSets.set(0, [card]);
 
-      // SIDE EFFECT EFFECT EFFECT
+      // Also set directly on the handler.
       this.currentChapter = currentChapter;
 
       const initialDataset = {
@@ -2032,12 +1599,11 @@ This app helps you learn material by creating flashcards and tracking your progr
         reviewHistory: this.inMemoryData.reviewHistory,
       };
 
-      // Handle database updates asynchronously
+      // The stored copy is written in the background.
       this.updateDatabase(currentChapter, card).catch((error) => {
         console.error("Error in background database update:", error);
       });
 
-      console.log("✅ IDB Initial deck dataset prepared", initialDataset);
       return initialDataset;
     } catch (error) {
       console.error("Error creating initial deck:", error);
@@ -2045,7 +1611,7 @@ This app helps you learn material by creating flashcards and tracking your progr
     }
   }
 
-  // New method to handle database updates in the background
+  // Failures are logged, not thrown.
   async updateDatabase(currentChapter, card) {
     try {
       await this.ensureInitialized();
@@ -2061,10 +1627,8 @@ This app helps you learn material by creating flashcards and tracking your progr
           putCardTag(store, card.id, "introduction")
         ),
       ]);
-      console.log("✅ IDB Background database update completed");
     } catch (error) {
-      console.error("❌ IDB Background database update failed:", error);
-      // Could implement retry logic here if needed
+      console.error("Background database update failed:", error);
     }
   }
 
@@ -2072,10 +1636,8 @@ This app helps you learn material by creating flashcards and tracking your progr
     try {
       await this.ensureInitialized();
 
-      // First check localStorage for current_chapter
       const localStorageChapter = this.getLocalStorageChapter();
 
-      // Get current chapter with fallback
       let currentChapter;
       try {
         currentChapter = await this.dbManager.performTransaction(
@@ -2084,7 +1646,7 @@ This app helps you learn material by creating flashcards and tracking your progr
           (store) => store.getAll()
         );
       } catch (chapterError) {
-        console.error("❌ IDB Error loading chapters:", chapterError);
+        console.error("Error loading chapters:", chapterError);
         throw chapterError;
       }
 
@@ -2101,7 +1663,6 @@ This app helps you learn material by creating flashcards and tracking your progr
       this.inMemoryData.currentDeck = [];
       this.inMemoryData.allTags = new Set();
 
-      // Load all cards
       let cards;
       try {
         cards = await this.dbManager.performTransaction(
@@ -2110,11 +1671,10 @@ This app helps you learn material by creating flashcards and tracking your progr
           (store) => store.getAll()
         );
       } catch (cardsError) {
-        console.error("❌ IDB Error loading cards:", cardsError);
+        console.error("Error loading cards:", cardsError);
         throw cardsError;
       }
 
-      // Load all tags
       const tags = await this.dbManager.performTransaction(
         "card_tags",
         "readonly",
@@ -2123,7 +1683,6 @@ This app helps you learn material by creating flashcards and tracking your progr
         }
       );
 
-      // Process cards and their tags
       const chapterMap = new Map();
 
       cards.forEach((card) => {
@@ -2131,7 +1690,6 @@ This app helps you learn material by creating flashcards and tracking your progr
           chapterMap.set(card.chapter, []);
         }
 
-        // Get tags for this card
         const cardTags = tags
           .filter((t) => t.card_id === card.id)
           .map((t) => t.tag);
@@ -2145,7 +1703,6 @@ This app helps you learn material by creating flashcards and tracking your progr
         };
         chapterMap.get(card.chapter).push(processedCard);
 
-        // Update current deck if this is the current chapter
         if (
           this.inMemoryData.currentChapter &&
           card.chapter === this.inMemoryData.currentChapter.chapter
@@ -2153,13 +1710,11 @@ This app helps you learn material by creating flashcards and tracking your progr
           this.inMemoryData.currentDeck = chapterMap.get(card.chapter);
         }
 
-        // Collect tags
         cardTags.forEach((tag) => {
           this.inMemoryData.allTags.add(tag);
         });
       });
 
-      // Load review history
       const reviewHistory = await this.dbManager.performTransaction(
         "review_history",
         "readonly",
@@ -2173,7 +1728,6 @@ This app helps you learn material by creating flashcards and tracking your progr
         return acc;
       }, {});
 
-      console.log("🔄 IDB Returning data to modal:", this.inMemoryData);
       const returnData = {
         currentChapter: currentChapter,
         chapterSets: chapterMap,
@@ -2185,8 +1739,7 @@ This app helps you learn material by creating flashcards and tracking your progr
 
       return returnData;
     } catch (error) {
-      console.error("❌ IDB Error in loadFromLocalStorage:", error);
-      console.error("❌ IDB Error stack:", error.stack);
+      console.error("Error in loadFromLocalStorage:", error);
       if (this.useFallback) {
         return super.loadFromLocalStorage();
       }
@@ -2200,6 +1753,8 @@ This app helps you learn material by creating flashcards and tracking your progr
     }
   }
 
+  // Deletes the deck, its cards and their tags. The current_chapter store and the
+  // deck held in memory do not change, so the caller must select another deck.
   async deleteChapter(chapterNum) {
     const num = Number(chapterNum);
     if (this.useFallback) {
@@ -2245,7 +1800,7 @@ This app helps you learn material by creating flashcards and tracking your progr
     );
   }
 
-  // Add this helper method to get chapter from localStorage
+  // Reads the current_chapter key from localStorage, not from IndexedDB.
   getLocalStorageChapter() {
     try {
       const currentChapterData = localStorage.getItem("current_chapter");
@@ -2258,7 +1813,7 @@ This app helps you learn material by creating flashcards and tracking your progr
         is_current: 1,
       };
     } catch (error) {
-      console.error("❌ IDB Error reading from localStorage:", error);
+      console.error("Error reading from localStorage:", error);
       return null;
     }
   }

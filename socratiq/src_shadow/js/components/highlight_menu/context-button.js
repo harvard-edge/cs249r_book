@@ -1,3 +1,6 @@
+// The Add Context button of the chat input. Its menu offers the same kinds of items as
+// the @ menu in smartInput.js.
+
 import {addToCopyContainer} from './send_text_highlight.js';
 import {searchTaxonomyItems} from '../../../../src_shared/taxonomy-map.js';
 
@@ -35,7 +38,6 @@ export function insertContextButton(shadowRoot) {
     flex-direction: column;
   `;
 
-  // Create folder filters section
   const folderFilters = document.createElement('div');
   folderFilters.className = 'folder-filters flex flex-wrap gap-1 p-2 border-b border-gray-200';
   folderFilters.innerHTML = `
@@ -56,22 +58,18 @@ export function insertContextButton(shadowRoot) {
     </div>
   `;
 
-  // Add click handlers for folder filters
   folderFilters.querySelectorAll('.folder-filter').forEach((filter, index) => {
     filter.addEventListener('click', (event) => {
       event.stopPropagation();
       const filterType = filter.dataset.filter === 'all' ? null : filter.dataset.filter;
       
-      // Update visual state
       folderFilters.querySelectorAll('.folder-filter').forEach(f => f.classList.remove('bg-blue-100'));
       filter.classList.add('bg-blue-100');
       
-      // Update selection state
       selectedFolderIndex = index;
       isFolderFocused = true;
       selectedItemIndex = -1;
       
-      // Update results and selection
       populateResults(filterType);
       updateSelection();
     });
@@ -89,7 +87,7 @@ export function insertContextButton(shadowRoot) {
     let visibleItems = [];
     const normalizedFilter = String(filterText || '').trim().toLowerCase();
 
-    // Bridge active Focused Reader passage if available
+    // The passage open in the focused reader, if there is one.
     const activeSource = typeof window !== 'undefined' ? window.__SOCRATIQ_ACTIVE_SOURCE__ : null;
     const activeQuote = typeof activeSource?.quote === 'string' ? activeSource.quote.trim() : '';
     if (activeQuote && (!filter || filter === 'section')) {
@@ -114,7 +112,6 @@ export function insertContextButton(shadowRoot) {
       }
     }
     
-    // Search subsections
     if (window.subsections && (!filter || filter === 'subsection')) {
       for (const [key, value] of Object.entries(window.subsections)) {
         if (!normalizedFilter || key.toLowerCase().includes(normalizedFilter)) {
@@ -130,7 +127,6 @@ export function insertContextButton(shadowRoot) {
       }
     }
 
-    // Search keywords
     if (window.keywords && (!filter || filter === 'keyword')) {
       for (const [key, value] of Object.entries(window.keywords)) {
         if (!normalizedFilter || key.toLowerCase().includes(normalizedFilter)) {
@@ -146,7 +142,6 @@ export function insertContextButton(shadowRoot) {
       }
     }
 
-    // Search section data
     if (window.sectionData && (!filter || filter === 'section')) {
       for (const [key, value] of Object.entries(window.sectionData)) {
         const sectionTitle = value.title || key;
@@ -163,7 +158,7 @@ export function insertContextButton(shadowRoot) {
       }
     }
 
-    // Search ML Systems Taxonomy items (placed after sections/subsections/keywords in 'all' so index-0 tests stay unchanged)
+    // Topics from the ML Systems Taxonomy come last when every kind is shown.
     if (!filter || filter === 'taxonomy') {
       const currentUrl = typeof window !== 'undefined' ? (window.location?.href || '') : '';
       const taxonomyMatches = searchTaxonomyItems(filterText, currentUrl);
@@ -182,7 +177,6 @@ export function insertContextButton(shadowRoot) {
       }
     }
 
-    // Populate the results
     visibleItems.forEach(item => {
       const icon = item.type === 'section' ? '📚' : 
                   item.type === 'subsection' ? '📑' : 
@@ -201,16 +195,11 @@ export function insertContextButton(shadowRoot) {
       resultsContainer.appendChild(resultItem);
     });
 
-    // Focus the first item if exists
     const firstItem = resultsContainer.querySelector('.at-mention-item');
     if (firstItem) firstItem.focus();
   }
 
-  function renderItems(filterText = '') {
-    populateResults(null, filterText);
-  }
-
-  // Helper function to create result items safely without innerHTML
+  // Page text is set as text, never as HTML.
   function createResultItem(icon, text, clickHandler) {
     const item = document.createElement('div');
     item.className = 'at-mention-item p-2 hover:bg-gray-100 cursor-pointer flex items-center';
@@ -232,7 +221,6 @@ export function insertContextButton(shadowRoot) {
   let isFolderFocused = true;
 
   function updateSelection() {
-    // Update folder selection
     folderFilters.querySelectorAll('.folder-filter').forEach((folder, index) => {
       if (isFolderFocused && index === selectedFolderIndex) {
         folder.classList.add('bg-blue-200', 'shadow-sm');
@@ -241,7 +229,6 @@ export function insertContextButton(shadowRoot) {
       }
     });
 
-    // Update items selection
     if (!isFolderFocused) {
       const items = Array.from(resultsContainer.querySelectorAll('.at-mention-item'));
       items.forEach((item, index) => {

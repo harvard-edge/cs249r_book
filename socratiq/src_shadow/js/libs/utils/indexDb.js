@@ -1,26 +1,11 @@
-// src_shadow/js/libs/utils/indexdbUtils.js
+// Shared connection to the SocratiQ IndexedDB database, and its read and write helpers.
+// Get the connection with getDBInstance, not by opening the database again.
 
 export class IndexDBManager {
     constructor(dbName, version = 1) {
         this.dbName = dbName;
         this.version = version;
         this.db = null;
-    }
-
-    async getCurrentVersion() {
-        return new Promise((resolve) => {
-            const request = indexedDB.open(this.dbName);
-            request.onsuccess = (event) => {
-                const db = event.target.result;
-                const version = db.version;
-                db.close();
-                resolve(version);
-            };
-            request.onerror = () => {
-                console.error('Error getting current version');
-                resolve(1);
-            };
-        });
     }
 
     async initDB(stores) {
@@ -91,25 +76,23 @@ export class IndexDBManager {
 
     async update(storeName, data) {
 
-        // Ensure data has the correct keyPath for the store
         if (storeName === 'chapterSummaries' && !data.chapterId) {
             throw new Error('Missing required chapterId for chapterSummaries store');
         }
-        
-        
+
         return this.performTransaction(storeName, 'readwrite', (store) => {
             return store.put(data);
         });
     }
 
-    // Add put method for compatibility with TOC extractor
+    // Same as update().
     async put(storeName, data) {
         return this.performTransaction(storeName, 'readwrite', (store) => {
             return store.put(data);
         });
     }
 
-    // Add get method for compatibility with TOC extractor
+    // Same as getByKey().
     async get(storeName, key) {
         return this.performTransaction(storeName, 'readonly', (store) => {
             return store.get(key);
@@ -229,7 +212,7 @@ let initializationPromise = null;
 export async function initializeSocratiqDB() {
     if (!initializationPromise) {
         initializationPromise = (async () => {
-            const { DB_CONFIGS } = await import('../../../configs/db_configs_one.js');
+            const { DB_CONFIGS } = await import('../../../configs/database_schema.js');
             const manager = dbInstances.socratiqDB || new IndexDBManager(DB_CONFIGS.name, DB_CONFIGS.version);
             await manager.initDB(DB_CONFIGS.stores);
             dbInstances.socratiqDB = manager;
@@ -239,7 +222,7 @@ export async function initializeSocratiqDB() {
     return initializationPromise;
 }
 
-// Update the getter to always return the socratiqDB instance
+// Opens the database if needed. There is only one, so dbName is not used.
 export async function getDBInstance(dbName = 'socratiqDB') {
     if (!dbInstances.socratiqDB) {
         console.warn('Database instance not found, initializing...');
@@ -249,13 +232,13 @@ export async function getDBInstance(dbName = 'socratiqDB') {
     return dbInstances.socratiqDB;
 }
 
-// Update the setter to properly store the instance
+// Replaces the shared connection. dbName is not used.
 export function setDBInstance(instance, dbName = 'socratiqDB') {
     dbInstances.socratiqDB = instance;
     return instance;
 }
 
-// Add a utility function to check if stores exist
+// Returns the names of the stores that exist.
 export async function verifyStores() {
     const dbManager = await getDBInstance();
     if (dbManager && dbManager.db) {
@@ -265,10 +248,9 @@ export async function verifyStores() {
     return [];
 }
 
-// Add this new function
+// Stays pending while another tab keeps the database open.
 async function deleteDatabase(dbName) {
     return new Promise((resolve, reject) => {
-        // Close any existing connections
         if (dbInstances.socratiqDB && dbInstances.socratiqDB.db) {
             dbInstances.socratiqDB.db.close();
         }
@@ -286,7 +268,6 @@ async function deleteDatabase(dbName) {
         
         request.onblocked = (event) => {
             console.warn(`Database deletion blocked, possibly due to open connections`);
-            // Try to close any remaining connections
             if (dbInstances.socratiqDB && dbInstances.socratiqDB.db) {
                 dbInstances.socratiqDB.db.close();
             }
@@ -300,23 +281,19 @@ export async function forceInitializeSocratiqDB() {
     return initializeSocratiqDB();
 }
 
-// Add this new function to handle complete reset
+// Deletes all SocratiQ data in this browser's database and creates empty stores.
 export async function resetSocratiqDB() {
     try {
-        const { DB_CONFIGS } = await import('../../../configs/db_configs_one.js');
+        const { DB_CONFIGS } = await import('../../../configs/database_schema.js');
         
-        // First, delete the existing database
         await deleteDatabase(DB_CONFIGS.name);
         
-        // Clear any existing instances
         dbInstances = {
             socratiqDB: null
         };
         
-        // Initialize a fresh database
         const newDb = await initializeSocratiqDB();
         
-        // Create default stores with fresh configuration
         await newDb.initDB(DB_CONFIGS.stores);
         
         return true;

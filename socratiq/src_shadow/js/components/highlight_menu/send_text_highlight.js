@@ -1,8 +1,11 @@
+// The floating menu on selected book text (Send to Chat, Create Flashcard), and the
+// quoted passages shown above the chat input.
+
 import { menu_slide_on } from '../menu/open_close_menu.js';
 import { SpacedRepetitionModal } from '../../components/spaced_repetition/spaced-repetition-modal-handler.js';
 import { showPopover } from '../../libs/utils/utils.js';
 
-// Declare selectedText in shared scope
+// The latest selection, shared by the menu and the mouse handlers.
 let selectedText = '';
 
 function injectFloatingButton(shadowRoot) {
@@ -108,7 +111,6 @@ function injectFloatingButton(shadowRoot) {
       </div>
     `;
 
-    // Add click handlers for menu items
     const menuItems = button.querySelectorAll('.menu-item');
     menuItems.forEach((item, index) => {
       item.addEventListener('mouseenter', () => {
@@ -127,12 +129,10 @@ function injectFloatingButton(shadowRoot) {
         }
       });
 
-      // Add click handler
       item.addEventListener('click', async (e) => {
-        if (!selectedText) return; // Guard against empty selection
+        if (!selectedText) return;
         
         if (index === 0) {
-          // First menu item - Send to Chat
           button.style.display = 'none';
           addToCopyContainer(selectedText, shadowRoot);
           menu_slide_on(shadowRoot, true);
@@ -142,16 +142,13 @@ function injectFloatingButton(shadowRoot) {
             userInput.focus();
           }
         } else if (index === 1) {
-          // Second menu item - Create Flashcard
           button.style.display = 'none';
           try {
-            // Get the modal instance
             const modal = SpacedRepetitionModal.instance;
             if (!modal) {
               throw new Error('Spaced repetition modal not initialized');
             }
 
-            // Use the storage handler to create flashcards
             const result = await modal.storageHandler.addFlashcardsFromText(selectedText);
 
             if (result.success) {
@@ -166,7 +163,7 @@ function injectFloatingButton(shadowRoot) {
         }
       });
 
-      // Add touch events for mobile
+      // Touch screens have no hover, so show the highlight on touch.
       item.addEventListener('touchstart', () => {
         item.style.backgroundColor = 'rgb(55 65 79)';
         const arrow = item.querySelector('.arrow-icon');
@@ -216,7 +213,6 @@ export function addToCopyContainer(text, shadowRoot, options = {}) {
     copyItem.dataset.activeReaderPassage = 'true';
   }
   
-  // Create wrapper for text and delete button
   const contentWrapper = document.createElement('div');
   contentWrapper.style.cssText = `
     display: flex;
@@ -225,7 +221,6 @@ export function addToCopyContainer(text, shadowRoot, options = {}) {
     width: 100%;
   `;
   
-  // Add the text content
   const p = document.createElement('p');
   p.textContent = text;
   p.style.cssText = `
@@ -237,7 +232,6 @@ export function addToCopyContainer(text, shadowRoot, options = {}) {
     min-width: 0;
   `;
   
-  // Add delete button
   const deleteBtn = document.createElement('button');
   deleteBtn.innerHTML = '×';
   deleteBtn.style.cssText = `
@@ -280,7 +274,6 @@ export function addToCopyContainer(text, shadowRoot, options = {}) {
     line-height: 1.2 !important;
   `;
 
-  // Toggle expansion on click
   copyItem.addEventListener('click', () => {
     copyContainer.querySelectorAll('.copy-item').forEach(item => {
       if (item !== copyItem) item.classList.remove('expanded');
@@ -301,26 +294,17 @@ export function addToCopyContainer(text, shadowRoot, options = {}) {
   copyContainer.insertBefore(copyItem, copyContainer.firstChild);
   return copyItem;
 }
-  
-  
-  
+
 export function clearCopyContainer(shadowRoot) {
   const copyContainer = shadowRoot.getElementById('copy-container');
-  // const label = shadowRoot.getElementById('ai-prompt-label');
 
   if (copyContainer) {
-    // Remove all child elements (copy-items)
     while (copyContainer.firstChild) {
       copyContainer.removeChild(copyContainer.firstChild);
     }
 
-    // Hide the copy-container
     copyContainer.classList.add('hidden');
 
-    // Hide the label if it exists
-    // if (label) {
-    //   label.style.display = 'none';
-    // }
   }
 }
 
@@ -328,19 +312,12 @@ export function clearCopyContainer(shadowRoot) {
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
 
-    
     const offsetX = 20;
     const offsetY = 10;
     
-    let xR = rect.right + offsetX;
-    let yR = rect.top + offsetY;
-
-
-
     let x = rect.left + offsetX;
     let y = rect.bottom + offsetY;
 
- 
     if (x + 90 > viewportWidth) {
       x = rect.left - 90 - offsetX;
     }
@@ -370,16 +347,14 @@ export function clearCopyContainer(shadowRoot) {
       `;
     });
   }
-  
 
   export function getAllCopyContainerText(shadowRoot) {
     const copyContainer = shadowRoot.getElementById('copy-container');
     if (!copyContainer) return '';
   
-    // Retrieve text from each copy-item, except the label
     const texts = Array.from(copyContainer.querySelectorAll('.copy-item p'))
       .map(item => item.textContent.trim())
-      .join('\n'); // Join each text with a newline separator
+      .join('\n');
   
     return texts;
   }
@@ -388,7 +363,6 @@ export function clearCopyContainer(shadowRoot) {
     const copyContainer = shadowRoot.getElementById('copy-container');
     return copyContainer ? copyContainer.classList.contains('hidden') : true;
   }
-  
 
   function initializeTextSelector(shadowRoot) {
     if (!shadowRoot) {
@@ -401,13 +375,13 @@ export function clearCopyContainer(shadowRoot) {
     document.addEventListener('mouseup', (e) => {
       setTimeout(() => {
         const selection = window.getSelection();
-        selectedText = selection ? selection.toString().trim() : ''; // Update the shared selectedText variable
+        selectedText = selection ? selection.toString().trim() : '';
   
         if (selectedText && selection && selection.rangeCount > 0) {
           const range = selection.getRangeAt(0);
           const rect = range.getBoundingClientRect();
           updateButtonPosition(button, rect);
-          button.style.display = 'flex'; // Show the button
+          button.style.display = 'flex';
         } else if (!(e.target instanceof Element) || !e.target.closest('.copy-item')) {
           button.style.display = 'none';
         }

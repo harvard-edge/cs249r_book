@@ -1,9 +1,11 @@
+// Floating toolbar for the flashcard modal. It appears when the regular control
+// row scrolls out of view, and its buttons click the regular controls.
+// The caller must also call setupEventListeners after construction.
 export class FloatingControlsHandler {
     constructor(modal) {
         this.modal = modal;
         this.shadowRoot = modal.shadowRoot;
 
-        // Check if required elements exist before proceeding
         if (!this.checkRequiredElements()) {
             throw new Error("Required elements not found in DOM");
         }
@@ -32,10 +34,9 @@ export class FloatingControlsHandler {
     }
 
     setupFloatingControls() {
-        // Create floating controls element
         const floatingControls = document.createElement('div');
         floatingControls.id = 'sr-floating-controls';
-        floatingControls.classList.add('pointer-events-none'); // Initially disable interactions
+        floatingControls.classList.add('pointer-events-none');
         floatingControls.innerHTML = `
             <div class="absolute bottom-4 left-1/2 transform -translate-x-1/2 z-50 opacity-0 transition-all duration-300 translate-y-full backdrop-blur-md bg-gray-300/90 dark:bg-gray-700/90 rounded-full shadow-lg">
                 <div class="flex items-center gap-2 p-2 rounded-full">
@@ -60,17 +61,13 @@ export class FloatingControlsHandler {
             </div>
         `;
 
-
-        // Fix the selector - it was missing the # for ID
         const modalContent = this.shadowRoot.querySelector('#sr-modal-content');
         if (modalContent) {
             modalContent.style.position = 'relative';
             modalContent.appendChild(floatingControls);
             
-            // Add custom CSS for enhanced glass effect
             this.addGlassEffectStyles();
             
-            // Initialize observers immediately after appending
             this.setupModalListener();
             this.setupIntersectionObserver();
         } else {
@@ -79,7 +76,6 @@ export class FloatingControlsHandler {
     }
 
     addGlassEffectStyles() {
-        // Check if styles already exist
         if (this.shadowRoot.querySelector('#floating-controls-glass-styles')) {
             return;
         }
@@ -99,7 +95,6 @@ export class FloatingControlsHandler {
 
     setupModalListener() {
         const modal = this.shadowRoot.querySelector('#spacedRepetitionModal');
-        // const floatingControls = this.shadowRoot.querySelector('#sr-floating-controls');
         
         const observer = new MutationObserver((mutations) => {
             mutations.forEach((mutation) => {
@@ -121,11 +116,10 @@ export class FloatingControlsHandler {
     hideFloatingControls() {
         const floatingControls = this.shadowRoot.querySelector('#sr-floating-controls');
         if (!floatingControls) {
-            console.error('❌ Floating controls element not found when trying to hide');
+            console.error('Floating controls element not found when trying to hide');
             return;
         }
         const controlsInner = floatingControls.querySelector('div');
-        console.log('🔄 Hiding floating controls');
         floatingControls.classList.remove('visible');
         floatingControls.classList.add('pointer-events-none');
         controlsInner.style.opacity = '0';
@@ -135,11 +129,10 @@ export class FloatingControlsHandler {
     showFloatingControls() {
         const floatingControls = this.shadowRoot.querySelector('#sr-floating-controls');
         if (!floatingControls) {
-            console.error('❌ Floating controls element not found when trying to show');
+            console.error('Floating controls element not found when trying to show');
             return;
         }
         const controlsInner = floatingControls.querySelector('div');
-        console.log('🔄 Showing floating controls');
         floatingControls.classList.add('visible');
         floatingControls.classList.remove('pointer-events-none');
         controlsInner.style.opacity = '1';
@@ -153,40 +146,28 @@ export class FloatingControlsHandler {
             rootMargin: '-80px 0px 0px 0px'
         };
 
-        console.log('🔄 Setting up IntersectionObserver with options:', options);
-
         const observer = new IntersectionObserver((entries) => {
             const controlsEntry = entries[0];
-            console.log('🔄 IntersectionObserver triggered:', {
-                isIntersecting: controlsEntry?.isIntersecting,
-                target: controlsEntry?.target?.id
-            });
-            if (controlsEntry) {  // Add null check
+            if (controlsEntry) {
                 if (!controlsEntry.isIntersecting) {
-                    console.log('🔄 Showing floating controls');
                     this.showFloatingControls();
                 } else {
-                    console.log('🔄 Hiding floating controls');
                     this.hideFloatingControls();
                 }
             }
         }, options);
 
-        // Start observing the original controls
         const controlsContainer = this.shadowRoot.querySelector('#sr-controls-container');
         if (controlsContainer) {
-            console.log('🔄 Observing controls container:', controlsContainer);
             observer.observe(controlsContainer);
         } else {
-            console.error('❌ Controls container not found for IntersectionObserver');  // Error log
+            console.error('Controls container not found for IntersectionObserver');
         }
     }
 
     setupEventListeners() {
-        console.log("🔄 Floating controls setupEventListeners");
         const floatingControls = this.shadowRoot.querySelector('#sr-floating-controls');
         
-        // Stats button with smooth scroll
         floatingControls.querySelector('#floating-stats').addEventListener('click', () => {
             this.shadowRoot.querySelector('#showStats')?.click();
             const statsSection = this.shadowRoot.querySelector('#statsSection');
@@ -195,7 +176,6 @@ export class FloatingControlsHandler {
             }
         });
 
-        // Viz button with smooth scroll
         floatingControls.querySelector('#floating-viz').addEventListener('click', () => {
             this.shadowRoot.querySelector('#showViz')?.click();
             const vizSection = this.shadowRoot.querySelector('#flashcardViz');
@@ -204,19 +184,15 @@ export class FloatingControlsHandler {
             }
         });
 
-        // Review button
         floatingControls.querySelector('#floating-review').addEventListener('click', () => {
             this.shadowRoot.querySelector('#startReview')?.click();
         });
 
-        // New card button with smooth scroll
         floatingControls.querySelector('#floating-new-card').addEventListener('click', () => {
-            // const addCardForm = this.shadowRoot.querySelector('#addCardForm');
-            console.log("🔄 Floating new card button clicked");
             this.shadowRoot.querySelector('#showAddCard')?.click();
             const progressBar = this.shadowRoot.querySelector('#progressBar');
             
-            // Wait for the form to be visible
+            // The add-card form becomes visible in the click handler above.
             setTimeout(() => {
                 progressBar?.scrollIntoView({ 
                     behavior: 'smooth',

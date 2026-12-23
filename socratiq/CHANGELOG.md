@@ -10,13 +10,32 @@ numbers are labels for this history only. The first versioned release is 0.4.0.
 The first live release archives the November 24 build for recovery as `0.0.0`.
 
 The preview site briefly showed builds numbered 1.1.0 through 1.5.0. None was
-published to mlsysbook.ai. Their notes appear under 0.4.0, which replaces them.
+published to mlsysbook.ai. 0.4.0 replaces them, and their notes are kept at the
+end of this file.
 
 ## 0.4.0 — release candidate
 
-The preview notes below run from newest to oldest. Where they differ, the newer
-note describes 0.4.0. Reports, plans and profiles now cover one volume at a
-time, which replaces the all-books report and shared plan of preview build 1.4.0.
+Compared with the build of November 24, 2026:
+
+### Reading progress
+
+- Mark sections as read, return to a bookmark and follow a checklist for each chapter. **My progress** shows the whole volume, the next assignment and what to review.
+- Answer the book's self-checks and see the explanation. Sections without a self-check offer an ungraded recall prompt.
+- Come back to missed questions on a later day. **Review later** saves a reminder without giving credit.
+- Earn points, streaks and badges for reading and practice. Compare weekly points with friends by exchanging codes, without an account.
+- Share a badge as a picture with a public link. Nothing is posted automatically.
+- Download a backup of your progress and restore it in another browser. Some browsers can also save updates to a private folder.
+- Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
+
+### Plans and reports
+
+- Choose the chapters for a course, add due dates and share the plan as a file.
+- Download or print a report for one chapter or one volume, or for the assigned chapters only. Reports are self-reported, unsigned and made in the browser.
+- Keep a separate plan and profile for each volume.
+
+### Guides
+
+- Search **Guides** for help with a feature. **Show me** points to its button without pressing it.
 
 ### Personal AI models
 
@@ -26,8 +45,8 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 - Send a key only to the provider and address it was entered for. A new provider or address in Study Tools starts with an empty key field, and the reader keeps an address set in Study Tools when you change the model or key. The reader shows the host of that address above the key field. If another tab has removed that key or changed the address, the reader asks for it again before sending anything.
 - Never send a question to the free shared model while your personal model is on. If its key is missing, as in a new tab after a session-only key, the reader and Study Tools stop and ask you to enter the key or switch back. If this browser's saved settings are damaged or blocked, a new tab cannot know your choice and uses the shared model. Study Tools that are already open follow a personal model you connect or turn off in another tab, unless their tab has its own. A personal service without a key now works only on your own computer.
 - The reader sends no key to a server on your own computer, as before. If your local server needs one, use Study Tools.
-- Keep a remembered key in one place in this browser instead of two. A copy saved by an earlier version goes away the next time you save your personal AI settings. Connecting a service for one session in the reader does not erase a key that another tab remembers while the reader is open. If you erase the key in one tab, that tab uses a service that another tab has remembered.
-- Remove the key from this browser's saved settings and the current tab when you turn off your personal model or erase the key in Study Tools. Saving an unrelated setting no longer brings back a key you cleared in another tab, and changing the model leaves a newer key from another tab in place.
+- Stop keeping a second copy of a remembered key in the older Study Tools settings. A copy saved by an earlier version goes away the next time you save your personal AI settings. Connecting a service for one session in the reader does not erase a key that another tab remembers while the reader is open. A tab whose chosen service has no key uses the complete service another tab has remembered, if there is one.
+- In Study Tools, turning off your personal model or erasing its key removes the key from both the current tab and this browser's saved settings. Saving an unrelated setting no longer brings back a key you cleared in another tab, and changing the model leaves a newer key from another tab in place.
 - Ask the built-in Gemini, Claude and GPT models for little or no thinking. In the reader, and for Claude in Study Tools, allow extra output for models that still think, so answers are less likely to be cut short.
 - Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer with a note instead of reporting a network error. Copied and saved text carries the same note. It also no longer repeats a quiz request that was declined or cut off. A quiz request that fails for another reason is repeated only at the same service.
 - Repeat a rate-limited question automatically only with the service that was busy. If you connect, change or turn off a personal model while the reader waits, press Retry to ask the current one.
@@ -42,9 +61,24 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 - Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
 - Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
 
-### Progress
+### Quizzes and flashcards
 
-- Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
+- Reject quizzes that cannot be graded, and use one grade for the result, the statistics and the report.
+- Make a short quiz from the page when the AI service is unavailable.
+- Keep quiz results separate for each volume, and keep flashcard decks when you import cards or change pages.
+
+### Releases
+
+- Publish the reader and Study tools together as one version, separately from the book, with a preview and a rollback.
+
+Nothing needs an account, and nothing syncs between devices. Download a backup
+before you clear site data.
+
+## Preview history
+
+These notes describe builds that appeared only on the preview site, from newest to
+oldest. Where they differ from the 0.4.0 notes, 0.4.0 is correct. For example,
+build 1.4.0 had a report for all books, and 0.4.0 reports cover one volume.
 
 ### Preview build 1.5.0
 
@@ -101,5 +135,3 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 - Preserves flashcard decks across imports and page changes. Separates Study quiz reports from reading completion.
 - Limits passage and URL context sent to outside services and fixes Help and feedback dialogs on narrow screens.
 - Packages the reader and Study tools together with a versioned manifest. Adds independent preview, publishing and rollback workflows.
-
-The release keeps the existing ledger and resume storage keys. No account or automatic sync is required. Download a backup before clearing site data.

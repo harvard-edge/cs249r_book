@@ -1,10 +1,14 @@
+// Prompts, progress steps and fixed messages for the Study tools, plus the page
+// text extraction limits. index.js reads the prompts through getConfigs().
+
 import { MAIN_TOPIC } from './env_configs.js';
 
+// Steps shown in the progress checklist while an answer is prepared.
 export const QUERYAGENTPROCESS = ["Reading your question", "Searching the current page", "Retrieving relevant passages", "Calling LLM model", "Returning results"]
-export const EXPLAINAGENTPROCESS = ["Retrieving relevant context from website", "Calling LLM model", "Returning results"]
+
 export const GENERALAGENTPROCESS = ["Retrieving relevant sentences", "Checking conversation history", "Calling LLM model", "Returning results"]
 export const QUIZAGENTPROCESS = [ "Retrieving relevant sentences from website", "Generating possible questions", "Calling LLM model", "Returning results"]
-export const RESEARCHAGENTPROCESS = [ "Retrieving relevant papers from Arxiv", "Generating possible questions", "Calling LLM model", "Returning results"]
+
 export const PROGRESSREPORTAGENTPROCESS = [ "Reading quiz history", "Checking previous progress reports", "Analyzing learning progress", "Returning results"]
 export const OFFLINE_PROCESS = [
   "Checking network status",
@@ -32,7 +36,6 @@ CURRENT PROGRESS REPORT:
 {{progress_report}}
 
 ${
-    // Conditional section for previous evaluation
     '{{has_previous_evaluation}}' ? 
     `
 PREVIOUS EVALUATION:
@@ -78,7 +81,6 @@ Keep feedback encouraging but direct.
 
 export const MERMAID_DIAGRAM =  "Create a mermaid diagram based on the following description. Your response should follow this format:\n\n```mermaid\n[Your mermaid diagram code here]\n```\n\n$$ [Your markdown caption explaining the diagram here] $$\n\nMake the diagram clear, well-structured, and ensure it follows mermaid syntax.\nAdditional requirements:\n- Use appropriate diagram type (flowchart, sequence, class, etc.)\n- Include clear labels and relationships\n- Keep the diagram focused and readable\n- Beneath the diagram code, between two $$<description>$$ add a markdown caption to explain the image. Ensure the diagram grows equally more in height, and is oriented vertically to avoid it being overly wide.\nDescription: "
 
-
 export const quiz_prompt = 
 `
 Create a quiz from a CHAPTER SECTION. The quiz should have 3 questions in JSON format:
@@ -108,8 +110,6 @@ Use this JSON template, modifying it as needed:
 
 Adjust content for quote, understanding level, questions, and answers.
 CHAPTER SECTION: `
-
-
 
 export const QUIZ_SUMMATIVE_PROMPT = 
 `
@@ -144,9 +144,8 @@ CHAPTER SECTION: `
 const explain_prompt = 
 "Explain the following quote to a beginner, including any necessary background knowledge, in markdown format. Do not repeat the quote or add commentary. At the end of your response, place '%%%' 3 percent signs, and then write 2 to 3 followup questions that the user might ask to expand their knowledge."
 
-
 export const configs_explain = {
-    prompt: explain_prompt,// "Given the following quote: {quote}+{background_knowledge}, and the users understanding level of the material which is a scale from 1 to 10, where 1 is complete beginner and 10 is mastery, understanding: {understanding}, explain the quote as you might to someone with this understanding. Give concise inuition and example. No commentary. Do not mention in your answer anything about the user's understanding level. If quote is empty, remind user to first highlight text. Return as markdown.", // You will also create 5 multiple choice quiz questions, each question has 3 choices, in which one of them is correct.",
+    prompt: explain_prompt,
     quote: "",
     comments: "",
     background_knowledge: "",
@@ -186,7 +185,7 @@ INSTRUCTIONS:
 - Return as markdown`
 
 export const configs_query = {
-    prompt: query_prompt, // "Given the follow conversation_history (you you can ignore if it's empty): {conversation_history}, and this information from this website: {background_knowledge}, a student's question: {question}, and an 'understanding' level from 1 to 10, {understanding}, explain the query in relation to the quote: {quote}. If quote is empty then explain based on your own knowledge base. Do not mention understanding level in your response or anything in case conversation history is empty. Return as markdown", // You will also create 5 multiple choice quiz questions, each question has 3 choices, in which one of them is correct.",
+    prompt: query_prompt,
     conversation_history: "",
     question: "",
     query: "",
@@ -197,7 +196,6 @@ export const configs_query = {
     understanding: 3,
 }
 
-// Create a config object for progress reports
 export const configs_progress_report = {
     prompt: PROGRESS_REPORT_PROMPT,
     understanding: 3,
@@ -212,11 +210,12 @@ export const configs_quiz_summative = {
   power_up: 20
 };
 
+// Returns accessors for a private copy of the named config, so a caller can change
+// fields and reset them. set_field and get_field throw if the field does not exist.
 export function getConfigs(type = "explain") {
-  let originalConfig;  // Store the original configuration
-  let config;          // Current configuration to be modified
+  let originalConfig;
+  let config;
 
-  // Define configurations based on type
   if (type === "explain") {
       originalConfig = {...configs_explain};
   } else if (type === "quiz") {
@@ -226,14 +225,14 @@ export function getConfigs(type = "explain") {
   } else if (type === "query") {
       originalConfig = {...configs_query};
   } else if (type === "progress_report") {
-      originalConfig = {...configs_progress_report};  // Use the new config object
+      originalConfig = {...configs_progress_report};
   } else if (type === "mermaid_diagram") {
       originalConfig = {...config_mermaid_diagram};
   } else {
       throw new Error(`Unsupported config type: ${type}`);
   }
 
-  config = {...originalConfig};  // Copy the original config to be manipulated
+  config = {...originalConfig};
 
   function set_field(field, value) {
       if (config.hasOwnProperty(field)) {
@@ -263,12 +262,10 @@ export function getConfigs(type = "explain") {
       return config;
   }
 
-  // Reset the configuration to its original state
   function reset_fields() {
       config = {...originalConfig};
   }
 
-  // Return the config object with the getter, setter, and reset functions
   return {
       set_field,
       get_field,
@@ -338,75 +335,6 @@ Ready to jump back in? Pick a section and start a new quiz!
 *Your learning journey continues - keep pushing forward!*
 `;
 
-export const PROGRESS_XY_CHART = `Create a mermaid XY chart showing the user's quiz performance over time. Your response should follow this format:
-
-\`\`\`mermaid
-xychart-beta
-    title "Quiz Performance Over Time"
-    x-axis [dates in chronological order]
-    y-axis "Score %" 0 --> 100
-    bar [percentage scores]
-    line [percentage scores]
-\`\`\`
-
-$$ [Your markdown caption explaining the performance trends] $$
-
-Requirements:
-- Use the quiz history data to plot performance over time
-- X-axis should show dates in MM/DD format
-- Y-axis should show percentage scores from 0-100
-- Include both bar and line representations
-- Keep the chart focused on the last 10 attempts
-- Caption should highlight key trends and improvements
-
-Quiz History Data: {{quiz_history}}`;
-
-export const PROGRESS_QUADRANT = `Analyze the student's quiz performance across different ML Systems Engineering topics and create a quadrant chart. Your response should follow this format:
-
-\`\`\`mermaid
-quadrantChart
-    title ML Systems Engineering Competency Matrix
-    x-axis Basic Understanding --> Advanced Application
-    y-axis Theory --> Implementation
-    quadrant-1 Advanced Theory
-    quadrant-2 Complete Mastery
-    quadrant-3 Needs Improvement
-    quadrant-4 Strong Implementation
-    {{topic_points}}
-\`\`\`
-
-$$ [Your markdown caption analyzing the student's strengths and areas for improvement] $$
-
-Topic Categories to Analyze:
-1. System Architecture & Design
-   - System components
-   - Scalability patterns
-   - Integration approaches
-
-2. ML Pipeline Development
-   - Data processing
-   - Model training
-   - Deployment workflows
-
-3. Model Operations
-   - Monitoring
-   - Performance optimization
-   - Resource management
-
-4. ML Infrastructure
-   - Computing resources
-   - Storage solutions
-   - Serving infrastructure
-
-Requirements:
-- Plot each topic category based on theoretical understanding vs practical implementation
-- Use quiz performance data to determine positions
-- Position values should be between 0 and 1
-- Provide specific recommendations in the caption
-
-Progress Report Data: {{progress_report}}`;
-
-// Text extraction configuration
 const TEXT_EXTRACTION_EXCLUDE_SELECTORS = [
   'nav', 'header', 'footer', 'aside:not(.column-margin)',
   '.navigation', '.nav', '.navbar', '.menu',
@@ -420,7 +348,7 @@ const TEXT_EXTRACTION_EXCLUDE_SELECTORS = [
 ];
 
 export const TEXT_EXTRACTION_CONFIG = {
-  MAX_TOKENS: 30000, // Maximum tokens for text extraction
+  MAX_TOKENS: 30000, // Longer pages are sampled down to about this size.
   NAV_SELECTORS: TEXT_EXTRACTION_EXCLUDE_SELECTORS,
   excludeSelectors: TEXT_EXTRACTION_EXCLUDE_SELECTORS,
   CONTENT_SELECTORS: [

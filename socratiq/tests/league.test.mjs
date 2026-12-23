@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 test('local league requires opt-in, validates snapshots, ranks ties, and isolates weeks and volumes', async t => {
   const browser = await testBrowser.launch();

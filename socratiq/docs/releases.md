@@ -18,19 +18,16 @@ Those chapters keep their authored questions and answer links and offer a
 separate self-assessed recall exercise. Automatic grading requires the
 structured quiz items emitted by the current book filter.
 
-Both book publishers preserve the installed reader and Study pair, even
+Both book workflows, `book-preview-dev.yml` and `book-publish-live.yml`, preserve the installed reader and Study pair, even
 before the first browser promotion. An incomplete pair stops the build. A new
 volume without either script starts with its book's bundled files.
 
-During the first live promotion the publisher checks that all unpinned
-volumes use identical bytes. It archives those original scripts with a
-checksum manifest under the reserved recovery version `0.0.0` in the same
-commit as the new release. This identifier preserves the pre-versioning
-scripts, which the changelog calls 0.3, without adding a banner. It cannot
-be used for a new release.
-Mixed pins, divergent legacy copies or an existing bootstrap archive during
-initialization stop promotion. Inspect the destination before retrying.
-After promotion the book publishers preserve the active manifest too.
+The first live release also saves the scripts it replaces. The live site has no
+version numbers yet, so the publisher checks that all four volumes serve the same
+two files and archives them as version `0.0.0`. The changelog calls that build
+0.3. You can roll back to `0.0.0`, but never release it. The publisher stops if
+the volumes differ, if only some of them have a version, or if a `0.0.0` archive
+already exists. In that case look at the `gh-pages` branch before you try again.
 
 ## Release the book and SocratiQ together
 
@@ -48,19 +45,12 @@ run the commands from the repository root.
 1. Download the live reader and run the self-check test against it:
 
    ```sh
-   (rm -f /tmp/live-reader.js &&
-     curl -fLo /tmp/live-reader.js https://mlsysbook.ai/vol1/shared/assets/scripts/socratiq/reader.js &&
-     cd socratiq && SOCRATIQ_READER=/tmp/live-reader.js npm run test:quizzes)
+   live=$(mktemp -d) &&
+     curl -fLo "$live/reader.js" https://mlsysbook.ai/vol1/shared/assets/scripts/socratiq/reader.js &&
+     (cd socratiq && SOCRATIQ_READER="$live/reader.js" npm run test:quizzes)
    ```
 
-   The first release is an exception. The live build of November 24, 2026 has
-   no graded self-checks, so every chapter fails with a timeout waiting for
-   `.sq-overview`. Any other failure is a real problem. Build the new book and
-   replace `reader.js` and `study.js` in the rendered output, not in
-   `books/shared`, with the live files. Serve that folder with
-   `python3 -m http.server`, since `quarto preview` would render it again.
-   Then check that a chapter has no console errors, the tutor opens and the
-   answers unfold.
+   For the release of 0.4.0 only, see [the first release](#the-first-release).
 2. List the published sections that the new book drops or moves:
 
    ```sh
@@ -87,6 +77,22 @@ it is live. Then publish the book. Drop support for the old pages in a later
 version. After the book is out, do not roll SocratiQ back past the version
 that handles both. Restore the previous book first if you must.
 
+### The first release
+
+The live build of November 24, 2026 has no graded self-checks. With it, every
+chapter in step 1 fails with a timeout waiting for `.sq-overview`. Any other
+failure is a real problem. Check the old reader by hand instead:
+
+1. Build the new book.
+2. In the rendered output, not in `books/shared`, replace `reader.js` and
+   `study.js` with the live files.
+3. Serve that folder with `python3 -m http.server`. `quarto preview` would render
+   it again.
+4. Check that a chapter has no console errors, the tutor opens and the answers
+   unfold.
+
+This section can be deleted once 0.4.0 is live.
+
 ## Prepare and check a version
 
 From `socratiq/`, use Node 22 and the committed lockfile. Choose a stable
@@ -95,17 +101,22 @@ compatible fixes and the minor for new features or any change to the embed,
 the quiz markup, section anchors or storage. Move to 1.0 once SocratiQ has
 been used in courses and those contracts are stable. From then on,
 incompatible changes to them require a new major version.
-Plan a backward-compatible data migration before releasing any storage change.
-A JavaScript rollback cannot undo modifications to browser storage.
-Before testing an upgrade or rollback, download progress from the current
-reader and close older book tabs. Older versions can discard award fields
-when saving and may reject newer backups. The current reader can open
-earlier progress files. Preview build 1.4.0 can skip a volume containing a
-completion date saved by preview build 1.5.0 or by 0.4.0 when it exports a
-backup. Use the current reader for exports before rolling back. Keep course
-plans separately and avoid saving details on a shared device. Reopen each
-completed chapter once to credit marks that predate chapter badges. The compatibility copy is best effort when
-storage is full and cannot reconstruct missing historical corrections.
+
+A rollback replaces the scripts. It cannot undo changes to what readers have saved
+in their browsers, so plan a backward-compatible migration before you change any
+stored data. Before you test an upgrade or a rollback:
+
+- Download a progress backup with the current reader. It can open older backups,
+  but an older version may reject a newer one.
+- Close other tabs with the book. An older version can drop badge details when it
+  saves.
+- Download course plans separately. The progress backup does not contain them.
+- Afterward, open each completed chapter once, so that marks made before badges
+  existed are credited.
+
+Preview builds numbered 1.1.0 to 1.5.0 came before 0.4.0 and appeared only on the
+dev site. If you still have saved progress from one, export it with the current
+reader, because 1.4.0 can leave out a volume that a newer build has saved.
 
 ```sh
 npm ci
@@ -160,8 +171,11 @@ the same bytes is safe.
    the progress dashboard, and Study tools. Check a backup and restore in a
    separate browser profile. Include phone keyboard and dark-mode checks.
 3. Once the approved candidate reaches `main`, confirm
-   **💬 SocratiQ · ✅ Validate (Dev)** on `dev` is green within the publish guard's window. Rerun that validation
-   on `dev` if stale. Compare the preview and intended package manifests.
+   the latest completed **💬 SocratiQ · ✅ Validate (Dev)** run on `dev` passed,
+   no more than about 24 hours ago. Runs still in progress, for pull requests or
+   from a fork do not count. The publish workflow refuses anything else, so start a new run if
+   needed.
+   Compare the preview and intended package manifests.
    The live workflow also compares each preview manifest and both scripts
    byte for byte to the candidate before writing. If any disagree, refresh
    the preview and repeat the learner checks. Rollback uses the archive.
@@ -203,12 +217,15 @@ confirm the version in its log. A skipped purge due to missing credentials
 still runs the URL checks. A failed or missing check leaves delivery unverified.
 
 To repeat the HTTP check after fixing a cache problem, rerun the failed
-follow-up job, or run the following from the repository root with a fresh
-copy of the published branch at `destination/`. This command only reads
-files and public URLs.
+follow-up job, or run these commands from the repository root. They check out the
+published branch in `destination/` and compare it with the public site without
+changing either.
 
 ```sh
+git fetch origin gh-pages:refs/remotes/origin/gh-pages
+git worktree add --detach destination origin/gh-pages
 python3 socratiq/scripts/deploy_component.py verify-stable gh-pages
+git worktree remove destination
 ```
 
 To restore a previously archived version, dispatch the same live workflow

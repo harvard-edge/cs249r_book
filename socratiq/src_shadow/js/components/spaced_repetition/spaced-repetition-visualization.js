@@ -1,5 +1,7 @@
 import * as d3 from 'd3';
 
+// D3 views in the flashcard window: a network of decks and cards, and a heatmap of
+// activity by date.
 export class FlashcardVisualization {
     constructor(shadowRoot) {
         this.shadowRoot = shadowRoot;
@@ -11,17 +13,15 @@ export class FlashcardVisualization {
         this.simulation = null;
         this.initialized = false;
         this.currentView = 'network';
-        this.chapterSets = null;  // Store chapter data
-        this.reviewData = null;   // Store review data
-        this.isDark = false;      // Theme state
+        this.chapterSets = null;
+        this.reviewData = null;
+        this.isDark = false;
     }
 
-    // Helper method to get theme-aware text color
     getTextColor() {
         return this.isDark ? '#9ca3af' : '#6b7280';
     }
 
-    // Update theme state
     updateTheme() {
         const hostElement = this.shadowRoot.host;
         const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
@@ -48,10 +48,11 @@ export class FlashcardVisualization {
 
     update(data) {
         if (!this.initialized && !this.initialize()) return;
+        // data must match currentView: a Map of deck to cards for the network view, or
+        // counts by date for the heatmap.
         
         this.updateTheme();
         
-        // Store data based on current view
         if (this.currentView === 'network') {
             this.chapterSets = data;
             this.drawNetworkGraph();
@@ -64,27 +65,23 @@ export class FlashcardVisualization {
     drawHeatmap() {
         if (!this.reviewData) return;
         
-        // Initialize constants
         const cellSize = 10;
         const cellPadding = 2;
         const today = new Date();
         const weekWidth = cellSize + cellPadding;
 
-        // Calculate dates for 6 months before and 6 months after current month
+        // The range covers six months on each side of the current month.
         const startDate = new Date(today);
         startDate.setMonth(today.getMonth() - 6);
-        startDate.setDate(1); // Start from beginning of month
+        startDate.setDate(1);
         const endDate = new Date(today);
         endDate.setMonth(today.getMonth() + 6);
 
-        // Clear existing content
         this.svg.selectAll('*').remove();
 
-        // Create container with padding for labels
         const container = this.svg.append('g')
             .attr('transform', `translate(${this.margin.left + 30}, ${this.margin.top + 20})`);
 
-        // Add title/explanation
         container.append('text')
             .attr('class', 'text-xs font-mono')
             .attr('x', 0)
@@ -92,21 +89,19 @@ export class FlashcardVisualization {
             .attr('fill', this.getTextColor())
             .text('Daily review activity (centered on current month)');
 
-        // Calculate month positions relative to current month
         const monthPositions = [];
-        let monthCount = -6; // Start 6 months before
-        while (monthCount <= 6) { // Go until 6 months after
+        let monthCount = -6;
+        while (monthCount <= 6) {
             const date = new Date(today);
             date.setMonth(today.getMonth() + monthCount);
             monthPositions.push({
                 month: date.toLocaleString('default', { month: 'short' }),
-                x: (monthCount + 6) * 4.5 * weekWidth, // Center current month
+                x: (monthCount + 6) * 4.5 * weekWidth,
                 current: monthCount === 0
             });
             monthCount++;
         }
 
-        // Add month labels with current month highlighted
         container.selectAll('.month-label')
             .data(monthPositions)
             .enter()
@@ -117,7 +112,6 @@ export class FlashcardVisualization {
             .attr('fill', this.getTextColor())
             .text(d => d.month);
 
-        // Add day labels
         const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         container.selectAll('.day-label')
             .data(days)
@@ -130,7 +124,6 @@ export class FlashcardVisualization {
             .style('text-anchor', 'start')
             .text(d => d);
 
-        // Create color scale
         const colorScale = d3.scaleQuantize()
             .domain([0, 10])
             .range([
@@ -141,7 +134,6 @@ export class FlashcardVisualization {
                 '#216e39'  // 10+
             ]);
 
-        // Generate cells for the entire date range
         const cells = [];
         const dateFormat = d3.timeFormat('%Y-%m-%d');
         
@@ -154,7 +146,6 @@ export class FlashcardVisualization {
             });
         }
 
-        // Draw cells
         container.selectAll('.day')
             .data(cells)
             .enter()
@@ -172,8 +163,7 @@ export class FlashcardVisualization {
             .append('title')
             .text(d => `${d.date.toDateString()}\n${d.count} reviews`);
 
-        // Add legend right under the graph
-        const legendY = 7 * (cellSize + cellPadding) + 20; // Position below the cells
+        const legendY = 7 * (cellSize + cellPadding) + 20;
         const legend = container.append('g')
             .attr('transform', `translate(${this.width - 250}, ${legendY})`);
 
@@ -184,7 +174,6 @@ export class FlashcardVisualization {
             .attr('fill', this.getTextColor())
             .text('Less');
 
-        // Add color boxes
         const legendColors = colorScale.range();
         legendColors.forEach((color, i) => {
             legend.append('rect')
@@ -202,7 +191,6 @@ export class FlashcardVisualization {
             .attr('fill', this.getTextColor())
             .text('More');
 
-        // Add explanation text below legend
         const explanation = container.append('g')
             .attr('transform', `translate(0, ${legendY + 40})`);
 
@@ -227,7 +215,6 @@ export class FlashcardVisualization {
     }
 
     initialize() {
-        console.log("Initializing visualization...");
         
         try {
             const container = this.shadowRoot.querySelector('#visualization-container');
@@ -236,15 +223,12 @@ export class FlashcardVisualization {
                 return false;
             }
 
-            // Get theme detection
             const hostElement = this.shadowRoot.host;
             const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
             this.isDark = currentTheme === 'dark';
 
-            // Clear container first
             container.innerHTML = '';
             
-            // Create SVG element with zoom support
             const svg = d3.select(container)
                 .append('svg')
                 .attr('width', '100%')
@@ -253,7 +237,6 @@ export class FlashcardVisualization {
                 .attr('class', 'rounded-lg shadow-lg')
                 .style('background-color', this.isDark ? '#0d1117' : '#ffffff');
 
-            // Add zoom behavior
             const zoom = d3.zoom()
                 .scaleExtent([0.1, 4])
                 .on('zoom', (event) => {
@@ -262,11 +245,9 @@ export class FlashcardVisualization {
 
             svg.call(zoom);
 
-            // Create main group for zooming
             const mainGroup = svg.append('g');
             this.svg = mainGroup;
 
-            // Create tooltip
             this.tooltip = d3.select(container)
                 .append('div')
                 .attr('class', 'absolute hidden p-2 rounded shadow-lg text-sm z-50')
@@ -275,7 +256,6 @@ export class FlashcardVisualization {
                 .style('color', this.isDark ? '#e6edf3' : '#1f2328')
                 .style('border', `1px solid ${this.isDark ? '#30363d' : '#d0d7de'}`);
 
-            // Initialize force simulation
             this.simulation = d3.forceSimulation()
                 .force("link", d3.forceLink().id(d => d.id).distance(100))
                 .force("charge", d3.forceManyBody().strength(-400))
@@ -283,7 +263,6 @@ export class FlashcardVisualization {
                 .force("collision", d3.forceCollide().radius(d => d.radius + 5));
 
             this.initialized = true;
-            console.log("Visualization initialized successfully");
             return true;
 
         } catch (error) {
@@ -293,9 +272,8 @@ export class FlashcardVisualization {
     }
 
     drawNetworkGraph() {
-        console.log("Drawing network graph with chapters:", this.chapterSets);
         
-        // Clear any existing simulation
+        // Stop the previous simulation, which would keep running otherwise.
         if (this.simulation) {
             this.simulation.stop();
         }
@@ -303,11 +281,9 @@ export class FlashcardVisualization {
         const container = this.svg.append("g")
             .attr("transform", `translate(${this.margin.left}, ${this.margin.top})`);
     
-        // Process data for network graph
         const nodes = [];
         const links = [];
     
-        // Add chapter nodes first
         for (const [chapterNum, cards] of this.chapterSets) {
             nodes.push({
                 id: `chapter-${chapterNum}`,
@@ -318,7 +294,6 @@ export class FlashcardVisualization {
                 cardCount: cards.length
             });
 
-            // Add card nodes and links for this chapter
             cards.forEach((card, cardIndex) => {
                 nodes.push({
                     id: `card-${card.id}`,
@@ -337,9 +312,7 @@ export class FlashcardVisualization {
             });
         }
 
-        console.log("Processed nodes:", nodes);
-    
-        // Create links first (so they appear under nodes)
+        // Draw links first so that nodes cover them.
         const link = container.append("g")
             .attr("class", "links")
             .lower()
@@ -350,7 +323,6 @@ export class FlashcardVisualization {
             .attr("stroke-opacity", 0.3)
             .attr("stroke-width", 1);
 
-        // Create nodes with click handlers
         const nodeGroup = container.append("g")
             .attr("class", "nodes")
             .selectAll("g")
@@ -360,21 +332,8 @@ export class FlashcardVisualization {
             .attr("class", "node-group")
             .style("cursor", "pointer")
             .on("click", (event, d) => {
-                console.log("Node clicked:", d);
-                if (d.type === 'chapter') {
-                    console.log("Chapter node clicked:", {
-                        chapter: d.chapter,
-                        name: d.name,
-                        cardCount: d.cardCount
-                    });
-                } else {
-                    console.log("Card node clicked:", {
-                        question: d.card.question,
-                        quality: d.quality,
-                        chapter: d.chapter
-                    });
-                    
-                    // Dispatch custom event to show the card
+                if (d.type !== 'chapter') {
+                    // The modal listens for this event and opens the card.
                     const showCardEvent = new CustomEvent('show-card', {
                         detail: {
                             chapterNum: d.chapter,
@@ -388,12 +347,10 @@ export class FlashcardVisualization {
                 }
             });
 
-        // Add circle for each node
         nodeGroup.append("circle")
             .attr("r", d => d.radius)
             .attr("fill", d => this.getNodeColor(d));
 
-        // Add text labels
         nodeGroup.append("text")
             .attr("class", "text-[10px] fill-gray-600 dark:fill-gray-300 pointer-events-none")
             .attr("dy", d => d.type === 'chapter' ? "0.35em" : "1.5em")
@@ -407,18 +364,15 @@ export class FlashcardVisualization {
                 }
             });
 
-        // Add legend with vertical stacking
         const legend = this.svg.append("g")
             .attr("transform", `translate(${this.margin.left}, ${this.height - 160})`);
 
-        // Add explanation
         legend.append("text")
             .attr("class", "text-xs font-mono")
             .attr("y", -20)
             .attr("fill", this.getTextColor())
             .text("Flashcard network: Chapters (large) connected to their cards (small)");
 
-        // Update quality levels to show blue progression
         const qualityLevels = [
             { label: "Not Started", quality: 0 },
             { label: "Just Started", quality: 1 },
@@ -443,7 +397,6 @@ export class FlashcardVisualization {
                 .text(level.label);
         });
 
-        // Update force simulation
         this.simulation
             .nodes(nodes)
             .force("link", d3.forceLink(links).id(d => d.id).distance(100))
@@ -470,13 +423,12 @@ export class FlashcardVisualization {
             .on("end", this.dragended.bind(this)));
     }
 
-    // Updated node coloring method
     getNodeColor(d) {
         if (d.type === 'chapter') {
-            return 'rgba(75, 85, 99, 0.7)'; // Gray for chapter nodes
+            return 'rgba(75, 85, 99, 0.7)';
         }
         
-        // Crimson color scale for cards
+        // Crimson scale: darker means a higher review quality.
         const blueScale = {
             0: 'rgba(247, 230, 234, 0.85)',  // lightest crimson
             1: 'rgba(233, 155, 178, 0.85)',
@@ -488,7 +440,6 @@ export class FlashcardVisualization {
         return blueScale[d.quality] || blueScale[0];
     }
 
-    // Helper methods
     dragstarted(event, d) {
         if (!event.active) this.simulation.alphaTarget(0.3).restart();
         d.fx = d.x;
@@ -506,61 +457,15 @@ export class FlashcardVisualization {
         d.fy = null;
     }
 
-    getQualityColor(quality, opacity = 1) {
-        const colors = {
-            0: `rgba(239, 68, 68, ${opacity})`,   // red
-            1: `rgba(249, 115, 22, ${opacity})`,  // orange
-            2: `rgba(234, 179, 8, ${opacity})`,   // yellow
-            3: `rgba(181, 61, 95, ${opacity})`,   // crimson-light
-            4: `rgba(142, 21, 55, ${opacity})`,   // crimson
-            5: `rgba(34, 197, 94, ${opacity})`    // green
-        };
-        return colors[quality] || colors[0];
-    }
-
-    getQualityLabel(quality) {
-        const labels = {
-            0: 'Not Started',
-            1: 'Just Started',
-            2: 'Learning',
-            3: 'Reviewing',
-            4: 'Almost Learned',
-            5: 'Learned'
-        };
-        return labels[quality] || 'Not Started';
-    }
-
-    // Add helper method for text truncation
     truncateText(text, maxLength) {
         return text.length > maxLength ? text.substring(0, maxLength - 3) + '...' : text;
     }
 
-    // Add method to update review count for today
-    updateTodayReview(updatedHistory) {
-        if (this.currentView === 'heatmap') {
-            const now = new Date();
-            const todayIso = now.toISOString().split('T')[0];
-            const today = now.toDateString();
-            const todayCount = (updatedHistory && (updatedHistory[todayIso] ?? updatedHistory[today])) || 0;
-            
-            const todayCell = this.svg.select(`.day[data-date="${todayIso}"], .day[data-date="${today}"]`);
-            if (todayCell.node()) {
-                todayCell
-                    .attr('data-count', todayCount)
-                    .transition()
-                    .duration(300)
-                    .attr('fill', this.colorScale(todayCount));
-            }
-        }
-    }
-
-    // Add helper method to get chapter title
     getChapterTitle(chapter) {
-        const chapterSets = JSON.parse(localStorage.getItem('chapter_card_sets') || '{}');
         return `Deck ${chapter}`;
     }
 
-    // Add new specific method for heatmap data
+    // Stores new counts by date and redraws the heatmap if it is showing.
     updateHeatmapData(reviewData) {
         this.reviewData = reviewData;
         if (this.currentView === 'heatmap') {

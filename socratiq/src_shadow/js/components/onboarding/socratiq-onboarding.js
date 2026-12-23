@@ -1,10 +1,11 @@
+// First-run tour of the chat panel. It starts the first time the reader opens
+// the panel and is recorded in localStorage so that it runs only once.
 import {tourOptions} from './tour-options.js';
 import { Boarding } from "boarding.js";
 import {ensureBoardingStyles} from '../../libs/utils/boarding-styles.js';
 
 const ONBOARDING_KEY = 'socratiq_onboarding_completed';
 
-// Add a flag to track if onboarding is already running
 let isOnboardingActive = false;
 
 export function initializeOnboarding(shadowRoot) {
@@ -13,14 +14,13 @@ export function initializeOnboarding(shadowRoot) {
         return;
     }
 
-    // Check if user has already seen the onboarding
     const hasCompletedOnboarding = localStorage.getItem(ONBOARDING_KEY);
     
     if (hasCompletedOnboarding) {
         return;
     }
 
-    // Wait for menu to be opened before starting onboarding
+    // Poll until the menu exists, then wait until it is open.
     const waitForMenuOpen = () => {
         const menu = shadowRoot.querySelector('#text-selection-menu');
         
@@ -29,11 +29,10 @@ export function initializeOnboarding(shadowRoot) {
             return;
         }
 
-        // Check if menu is visible (not translated)
         const isMenuOpen = !menu.classList.contains('translate-x-full');
         
         if (!isMenuOpen) {
-            // Listen for transform changes on the menu
+            // The menu is closed. Start the tour when its off-screen class is removed.
             const observer = new MutationObserver((mutations) => {
                 mutations.forEach((mutation) => {
                     if (mutation.type === 'attributes' && mutation.attributeName === 'class') {
@@ -56,7 +55,6 @@ export function initializeOnboarding(shadowRoot) {
         startOnboarding(shadowRoot);
     };
 
-    // Start checking for menu open state
     waitForMenuOpen();
 }
 
@@ -66,14 +64,14 @@ function startOnboarding(shadowRoot) {
         return;
     }
 
-    // Set the flag immediately to prevent future shows
+    // Record completion at the start, so leaving the tour early does not repeat it.
     localStorage.setItem(ONBOARDING_KEY, 'true');
     isOnboardingActive = true;
 
     const boarding = new Boarding({
         ...tourOptions(shadowRoot, 'socratiq-onboarding', () => { isOnboardingActive = false; }),
         onHighlighted: (element) => {
-            // Show new popover smoothly
+            // Fade in the new popover.
             if (element.popover && element.popover.popoverWrapper) {
                 setTimeout(() => {
                     element.popover.popoverWrapper.style.opacity = '1';
@@ -104,7 +102,6 @@ function startOnboarding(shadowRoot) {
         enterBtn: getElement('#enter-btn'),
         contextButton: getElement('#context-button')
     };
-
 
     const steps = [
         {
@@ -242,14 +239,13 @@ function startOnboarding(shadowRoot) {
 
     boarding.defineSteps(steps);
 
-    // Start with a longer delay to ensure everything is ready
+    // Give the panel time to finish opening.
     setTimeout(() => {
         try {
             boarding.start();
         } catch (error) {
             console.error("Error starting boarding:", error);
             isOnboardingActive = false;
-            // Clean up any remaining popovers
             const popovers = shadowRoot.querySelectorAll('.socratiq-onboarding');
             popovers.forEach(p => p.remove());
         }

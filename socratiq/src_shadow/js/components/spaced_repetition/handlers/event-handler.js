@@ -1,3 +1,6 @@
+// Event wiring for the flashcard modal: controls, add-card form, shortcuts and
+// deck list. The modal creates this handler but does not call
+// setupEventListeners; it wires its own controls in setupModalControls.
 export class SpacedRepetitionEventHandler {
     constructor(modal) {
         this.modal = modal;
@@ -6,7 +9,6 @@ export class SpacedRepetitionEventHandler {
 
     setupEventListeners() {
         try {
-            // Wait for DOM to be ready
             requestAnimationFrame(() => {
                 this.setupModalControls();
                 this.setupFormControls();
@@ -55,7 +57,6 @@ export class SpacedRepetitionEventHandler {
     setupFormControls() {
         const showAddBtn = this.shadowRoot.querySelector('#showAddCard');
         const cancelAddBtn = this.shadowRoot.querySelector('#cancelAdd');
-        // const saveCardBtn = this.shadowRoot.querySelector('#saveCard');
         const addCardForm = this.shadowRoot.querySelector('#addCardForm');
 
         if (showAddBtn && addCardForm) {
@@ -72,9 +73,6 @@ export class SpacedRepetitionEventHandler {
             });
         }
 
-        // if (saveCardBtn) {
-        //     saveCardBtn.addEventListener('click', () => this.modal.saveNewCard());
-        // }
     }
 
     setupKeyboardShortcuts() {

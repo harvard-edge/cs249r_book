@@ -1,20 +1,21 @@
+// Finds the book paragraphs most similar to an AI answer or quiz prompt, so the
+// search buttons can scroll to them.
+
 import {generateStableId} from '../../utils/paragraph-id.mjs';
 import {readableParagraphText} from '../../utils/textExtractor.js';
 export {generateStableId};
 
-// Improved function to compute a fast and accurate n-gram fingerprint for text
+// Hashes the set of three-letter sequences in the text. Similar text does not
+// reliably get a similar number, so matches are always checked again below.
 function computeTextFingerprint(text, n = 3) {
-    // Normalize and clean the text
     const normalized = text.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (normalized.length < n) return 0;
     
-    // Extract character n-grams for better accuracy
     const ngrams = new Set();
     for (let i = 0; i <= normalized.length - n; i++) {
         ngrams.add(normalized.substring(i, i + n));
     }
     
-    // Fast hash of n-gram set (much faster than average char codes)
     let hash = 0;
     for (const ngram of ngrams) {
         for (let i = 0; i < ngram.length; i++) {
@@ -24,12 +25,14 @@ function computeTextFingerprint(text, n = 3) {
     return Math.abs(hash);
 }
 
-// Add this global structure to store our sorted text map
+// Paragraphs found so far, sorted by fingerprint.
 window.textMap = {
     sortedEntries: [], // [{fingerprint: number, id: string, text: string}]
     initialized: false
 };
 
+// Indexes the first 1,000 paragraphs of the page and gives each a data-fuzzy-id
+// attribute. Calling it again adds only new paragraphs.
 export function precomputeParagraphFingerprints() {
     const book = document.querySelector('main#quarto-document-content, main, article, [role="main"]') || document.body;
     const newEntries = [];
@@ -42,32 +45,27 @@ export function precomputeParagraphFingerprints() {
         if (paragraphsToProcess.length >= 1000) break;
     }
 
-    // First pass: collect existing IDs to avoid conflicts (fast)
+    // Collect the existing ids first so new ones do not repeat them.
     paragraphsToProcess.forEach(({paragraph: p}) => {
         if (p.hasAttribute('data-fuzzy-id')) {
             existingIds.add(p.getAttribute('data-fuzzy-id'));
         }
     });
 
-    // Second pass: only process paragraphs without IDs (much faster)
     paragraphsToProcess.forEach(({paragraph: p, text: textContent}) => {
-        // Skip if already processed - this is the key optimization
         if (!p.hasAttribute('data-fuzzy-id')) {
             const stableId = generateStableId(textContent, existingIds);
             const fingerprint = computeTextFingerprint(textContent);
             
-            // Add to existing IDs set to prevent conflicts in this batch
             existingIds.add(stableId);
             
-            // Add attributes to paragraph
             p.setAttribute('data-fuzzy-id', stableId);
             p.setAttribute('data-fingerprint', fingerprint.toString());
             
-            // Store minimal information
             newEntries.push({
                 fingerprint,
                 id: stableId,
-                text: textContent // Store text to avoid DOM reads later
+                text: textContent
             });
         }
     });
@@ -77,25 +75,20 @@ export function precomputeParagraphFingerprints() {
             window.textMap.sortedEntries = newEntries.sort((a, b) => a.fingerprint - b.fingerprint);
             window.textMap.initialized = true;
         } else {
-            // Merge new entries into existing sorted list
             window.textMap.sortedEntries = mergeSort(
                 window.textMap.sortedEntries,
                 newEntries.sort((a, b) => a.fingerprint - b.fingerprint)
             );
         }
-        // console.log(`TextMap updated: ${window.textMap.sortedEntries.length} total entries`);
     }
     
-    // TOC extraction is now handled in main index.js to prevent duplicates
-    // extractTOCAsync();
 }
 
-// Binary search to find closest matches
+// Returns the entries with the nearest fingerprints, using binary search.
 function findClosestFingerprints(targetFingerprint, numMatches = 10) {
     const entries = window.textMap.sortedEntries;
     if (!entries.length) return [];
 
-    // Find closest index using binary search
     let left = 0;
     let right = entries.length - 1;
     let closest = 0;
@@ -119,7 +112,6 @@ function findClosestFingerprints(targetFingerprint, numMatches = 10) {
         }
     }
 
-    // Gather nearest neighbors
     const results = [];
     let leftPtr = closest;
     let rightPtr = closest + 1;
@@ -142,7 +134,7 @@ function findClosestFingerprints(targetFingerprint, numMatches = 10) {
     return results;
 }
 
-// Fast n-gram similarity calculation (much faster than Levenshtein)
+// Share of three-letter sequences that the two texts have in common, from 0 to 1.
 function computeNgramSimilarity(text1, text2, n = 3) {
     const getNgrams = (text) => {
         const normalized = text.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -165,21 +157,21 @@ function computeNgramSimilarity(text1, text2, n = 3) {
     return intersection.size / union.size;
 }
 
-// Improved findSimilarParagraphsNonBlocking function - much faster and more accurate
+// Compares the text with the 15 paragraphs nearest by fingerprint, not with the whole
+// page. Returns up to numMatches, best first, each with a similarity from 0 to 1.
 export async function findSimilarParagraphsNonBlocking(aiResponse, numMatches = 5) {
     const responseFingerprint = computeTextFingerprint(aiResponse);
     
-    const roughMatches = findClosestFingerprints(responseFingerprint, 15); // Get more candidates for better results
+    const roughMatches = findClosestFingerprints(responseFingerprint, 15);
     
     const similarities = [];
     
     for (const match of roughMatches) {
-        // Find element by ID when needed
+        // Read the paragraph again. It may have been removed or hidden since indexing.
         const element = document.querySelector(`[data-fuzzy-id="${match.id}"]`);
         const text = readableParagraphText(element);
         if (!text) continue;
 
-        // Use fast n-gram similarity instead of expensive Levenshtein distance
         const similarity = computeNgramSimilarity(aiResponse, text);
         
         similarities.push({
@@ -195,7 +187,7 @@ export async function findSimilarParagraphsNonBlocking(aiResponse, numMatches = 
         .slice(0, numMatches);
 }
 
-// Helper function to merge sorted arrays (unchanged)
+// Merges two arrays that are already sorted by fingerprint.
 function mergeSort(arr1, arr2) {
     const result = [];
     let i = 0, j = 0;
@@ -212,4 +204,3 @@ function mergeSort(arr1, arr2) {
 
     return result.concat(arr1.slice(i)).concat(arr2.slice(j));
 }
-

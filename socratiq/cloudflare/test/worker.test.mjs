@@ -173,6 +173,16 @@ const invalidPayloads = [
   ['invalid_stream', body => { body.stream = 'true'; }],
   ['unsupported_parameter', body => { body.api_key = 'no'; }],
 ];
+test('accepts 24 messages and rejects 25', async () => {
+  // Written out, so that a change to LIMITS.messages has to change this test and the README.
+  const status = async count => {
+    const worker = createWorker({ fetchImpl: async () => new Response('', { status: 500 }) });
+    const body = prompt(); body.messages = Array.from({ length: count }, () => ({ role: 'user', content: 'x' }));
+    return (await worker.fetch(request({ body }), env())).status;
+  };
+  assert.equal(await status(24), 502); // Accepted, then the made-up provider fails.
+  assert.equal(await status(25), 400);
+});
 for (const [code, mutate] of invalidPayloads) test(`payload rejects ${code}`, async () => {
   const worker = createWorker({ fetchImpl: async () => assert.fail('invalid payload cannot be billed') });
   const body = prompt(); mutate(body);

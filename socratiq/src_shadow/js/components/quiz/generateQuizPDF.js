@@ -1,16 +1,17 @@
+// Makes the quiz performance report from the scores in IndexedDB. The PDF includes a
+// hidden copy of the scores and a checksum, which verifyReport.js can check.
+
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
 import { getAllHighScores, getQuizHistory } from './quiz-storage.js';
 import { generateContentHash, uint8ArrayToBase64 } from '../../libs/utils/hashUtils.js';
-// import { saveGeneratedHashContent } from '../../libs/utils/hashTestUtils.js';
 import { generateUniqueId } from '../../libs/utils/utils.js';
 
-
+// Downloads the PDF and returns its checksum and timestamp.
 async function generateQuizPDF() {
     const doc = new jsPDF();
     const highScores = await getAllHighScores();
     
-    // Generate unique report ID first
     const reportId = generateUniqueId();
     
     // A chapter number alone is ambiguous across books. Preserve the recorded
@@ -41,7 +42,6 @@ async function generateQuizPDF() {
         return y + 11 + sourceLines.length * 5;
     }
 
-    // Title
     doc.setFontSize(20);
     doc.text('Quiz Performance Report', 20, 20);
     doc.setFontSize(12);
@@ -49,10 +49,10 @@ async function generateQuizPDF() {
 
     let yPosition = 40;
 
-    // After getting highScores, normalize the data
+    // The hidden copy stores the titles without spaces.
     const normalizedHighScores = highScores.map(score => ({
         ...score,
-        quizTitle: score.quizTitle.replace(/\s+/g, '')  // Remove all spaces
+        quizTitle: score.quizTitle.replace(/\s+/g, '')
     }));
 
     const verificationData = {
@@ -64,23 +64,18 @@ async function generateQuizPDF() {
     // ASCII metadata survives PDF string escaping without altering stored IDs.
     const verificationPayload = `base64:${uint8ArrayToBase64(new TextEncoder().encode(contentToHash))}`;
 
-    // Add hidden verification content with clear delimiters
-    doc.setFontSize(1);  // Very small font
-    doc.setTextColor(255, 255, 255);  // White text (invisible)
+    // verifyReport.js finds the data by these markers in the text of the PDF.
+    doc.setFontSize(1);
+    doc.setTextColor(255, 255, 255);
     doc.text('---VERIFY_CONTENT_START---\n', 10, 15, { visible: false });
     doc.text(`${verificationPayload}\n`, 10, 16, { visible: false });
     doc.text('---VERIFY_CONTENT_END---', 10, 17, { visible: false });
-    doc.setTextColor(0, 0, 0);  // Reset to black
-    doc.setFontSize(12);  // Reset font size
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(12);
 
-    // Generate hash before adding verification page
     const timestamp = new Date().toISOString();
     const hash = generateContentHash(contentToHash, timestamp);
-    
-    // Save for comparison
-    // saveGeneratedHashContent(contentToHash, timestamp, hash);
 
-    // For each chapter
     for (const group of chapterQuizzes.values()) {
         const {quizzes} = group;
         yPosition = writeGroupHeading(group, yPosition);
@@ -97,14 +92,12 @@ async function generateQuizPDF() {
             doc.text(quiz.quizTitle, 25, yPosition);
             yPosition += 10;
 
-            // Quiz statistics
             doc.setFontSize(12);
             doc.text(`Best Score: ${quiz.percentageScore}%`, 30, yPosition);
             yPosition += 7;
             doc.text(`Total Attempts: ${history?.length || 0}`, 30, yPosition);
             yPosition += 10;
 
-            // Create table for attempts
             if (history && history.length > 0) {
                 const tableData = history.map(attempt => [
                     new Date(attempt.date).toLocaleDateString(),
@@ -126,13 +119,11 @@ async function generateQuizPDF() {
         yPosition += 10;
     }
 
-    // New section - Detailed Questions and Answers
     doc.addPage();
     doc.setFontSize(18);
     doc.text('Detailed Questions and Answers by Chapter', 20, 20);
     yPosition = 30;
 
-    // Group all questions by chapter
     for (const group of chapterQuizzes.values()) {
         const {quizzes} = group;
         yPosition = writeGroupHeading(group, yPosition);
@@ -141,16 +132,13 @@ async function generateQuizPDF() {
             const history = await getQuizHistory(quiz);
             if (!history || history.length === 0) continue;
 
-            // Get the most recent attempt for this quiz
             const latestAttempt = history[history.length - 1];
             
             doc.setFontSize(14);
             doc.text(`${quiz.quizTitle}`, 25, yPosition);
             yPosition += 10;
 
-            // Create table data for questions
             const questionTableData = latestAttempt.answers.map(answer => {
-                // Format answer choices as a list
                 const choices = latestAttempt.quizData
                     .find(q => q.question === answer.question)
                     .answers.map(a => a.text)
@@ -165,18 +153,17 @@ async function generateQuizPDF() {
                 ];
             });
 
-            // Add questions table
             autoTable(doc, {
                 startY: yPosition,
                 head: [['Question', 'Answer Choices', 'Correct Answer', 'Your Answer', 'Result']],
                 body: questionTableData,
                 margin: { left: 20 },
                 columnStyles: {
-                    0: { cellWidth: 50 }, // Question column
-                    1: { cellWidth: 40 }, // Choices column
-                    2: { cellWidth: 35 }, // Correct answer column
-                    3: { cellWidth: 35 }, // Selected answer column
-                    4: { cellWidth: 15 }  // Result column
+                    0: { cellWidth: 50 },
+                    1: { cellWidth: 40 },
+                    2: { cellWidth: 35 },
+                    3: { cellWidth: 35 },
+                    4: { cellWidth: 15 }
                 },
                 styles: {
                     overflow: 'linebreak',
@@ -189,7 +176,6 @@ async function generateQuizPDF() {
                     fontStyle: 'bold'
                 },
                 didDrawCell: (data) => {
-                    // Add green/red background for correct/incorrect answers
                     if (data.section === 'body' && data.column.index === 4) {
                         const cell = data.cell;
                         const isCorrect = cell.raw === 'Correct';
@@ -206,7 +192,6 @@ async function generateQuizPDF() {
 
             yPosition = doc.lastAutoTable.finalY + 10;
 
-            // Add page if needed
             if (yPosition > 250) {
                 doc.addPage();
                 yPosition = 20;
@@ -230,7 +215,6 @@ async function generateQuizPDF() {
     doc.text('It does not certify authorship, mastery, or the visible PDF contents.', 20, 120);
 
     doc.save('quiz-performance-report.pdf');
-
 
     return { hash, timestamp };
 }

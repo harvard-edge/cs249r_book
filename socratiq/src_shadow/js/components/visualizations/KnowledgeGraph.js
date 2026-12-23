@@ -1,14 +1,17 @@
 import * as d3 from 'd3';
 import { enableTooltip } from '../tooltip/tooltip.js';
-import { showPopover } from '../../libs/utils/utils.js';
+
 import { generateProgressReport } from '../progressReport/progressReport.js';
 import { getDBInstance } from '../../libs/utils/indexDb.js';
-import { getAllChapterMapEntries, getTOCFromChapterMap } from '../../libs/utils/tocExtractor.js';
+import { getAllChapterMapEntries } from '../../libs/utils/tocExtractor.js';
 import { escapeSidebarText } from '../../utils/sanitize.js';
 import { TAXONOMY_GROUPS, resolveChapterTaxonomy } from '../../../../src_shared/taxonomy-map.js';
 
 let modalInstance = null;
 
+// The knowledge graph window: a radial tree and a list of the pages and headings
+// that the reader has visited. Selected items can be turned into a quiz.
+// index.js opens it.
 export class KnowledgeGraph {
     constructor() {
         this.width = window.innerWidth * 0.9;
@@ -20,30 +23,29 @@ export class KnowledgeGraph {
         this.tieredData = {};
         this.selectedNodes = new Set();
         
-        // Zoom level configuration - optimized for performance
         this.ZOOM_LEVEL_CONFIG = {
-            0: { // Bird's Eye - Only H1s
+            0: {
                 maxLevel: 1,
                 description: "Major Topics",
                 nodeSize: "large",
                 showDetails: false,
                 maxNodes: 50
             },
-            1: { // Medium Overview - H1s + H2s  
+            1: {
                 maxLevel: 2,
                 description: "Topics + Sections",
                 nodeSize: "medium",
                 showDetails: "minimal",
                 maxNodes: 200
             },
-            2: { // Detailed View - H1s + H2s + H3s
+            2: {
                 maxLevel: 3,
                 description: "Topics + Sections + Subsections", 
                 nodeSize: "small",
                 showDetails: "moderate",
                 maxNodes: 500
             },
-            3: { // Deep Dive - Up to H4s
+            3: {
                 maxLevel: 4,
                 description: "Full Content Structure",
                 nodeSize: "tiny",
@@ -52,9 +54,8 @@ export class KnowledgeGraph {
             }
         };
         
-        // Performance settings
         this.MAX_NODES_PER_LEVEL = 1000;
-        this.VIEWPORT_BUFFER = 200; // pixels outside viewport to render
+        this.VIEWPORT_BUFFER = 200; // Pixels outside the viewport
         
         this.colors = {
             chapter: '#560d22',
@@ -65,7 +66,7 @@ export class KnowledgeGraph {
             linkYellow: '#ecc94b',
             linkRed: '#f56565',
             linkBlue: '#8e1537',
-            // Domain-based & ML Systems Taxonomy Group colors
+            // Colors by page topic.
             domainColors: {
                 F: '#2563eb',
                 S: '#7c3aed',
@@ -117,30 +118,6 @@ export class KnowledgeGraph {
         }
         return '#999';
     }
-    clearVisualization(container) {
-        d3.select(container).selectAll('svg').remove();
-    }
-
-    async getQuizScores() {
-        try {
-            const dbManager = await getDBInstance();
-            if (!dbManager) {
-                throw new Error('Database not initialized');
-            }
-            
-            const scores = {};
-            const quizScores = await dbManager.getAll('quizHighScores');
-            
-            quizScores.forEach(data => {
-                scores[data.quizTitle] = data.percentageScore;
-            });
-            
-            return scores;
-        } catch (error) {
-            console.error('Error getting quiz scores:', error);
-            return {};
-        }
-    }
 
     async getChapterSummaries() {
         try {
@@ -169,18 +146,14 @@ export class KnowledgeGraph {
             this.selectedNodes = new Set(JSON.parse(savedSelectedNodes));
         }
         
-        
-        // Build hierarchical tree data
         this.treeData = await this.buildHierarchicalTreeData();
         
     }
 
     async buildHierarchicalTreeData(showAllPages = false, forListView = false) {
         
-        // Get all TOC entries from chapterMap
         const allTOCEntries = await getAllChapterMapEntries();
         
-        // Create root node
         const defaultExpanded = Boolean(forListView && typeof window !== 'undefined' && !Boolean(window.matchMedia?.('(max-width: 640px)')?.matches));
         const root = {
             name: "Knowledge Graph",
@@ -192,11 +165,11 @@ export class KnowledgeGraph {
             domain: "",
             position: 0,
             isExpanded: defaultExpanded,
-            content: '' // Root node doesn't have content
+            content: ''
         };
         
-        // For list view, show ALL pages and ALL levels
-        // For radial graph, limit for performance
+        // The list view shows every page and heading level. The radial tree is limited to
+        // keep it fast.
         const MAX_PAGES = (showAllPages || forListView) ? allTOCEntries.length : 6;
         allTOCEntries.slice(0, MAX_PAGES).forEach(pageEntry => {
             const pageNode = {
@@ -209,10 +182,9 @@ export class KnowledgeGraph {
                 domain: pageEntry.domain,
                 position: 0,
                 isExpanded: defaultExpanded,
-                content: pageEntry.content || '' // Include page content if available
+                content: pageEntry.content || ''
             };
             
-            // Build hierarchy for this page
             this.buildPageHierarchy(pageEntry.tocData, pageNode, forListView);
             
             if (pageNode.children.length > 0) {
@@ -220,7 +192,6 @@ export class KnowledgeGraph {
             }
         });
 
-        // Add truncation node if there are more pages and we're not showing all pages
         if (!showAllPages && allTOCEntries.length > MAX_PAGES) {
             const truncatedPageNode = {
                 name: `... ${allTOCEntries.length - MAX_PAGES} more pages`,
@@ -233,7 +204,7 @@ export class KnowledgeGraph {
                 position: 0,
                 isExpanded: false,
                 isTruncated: true,
-                content: '' // Truncated nodes don't have content
+                content: ''
             };
             root.children.push(truncatedPageNode);
         }
@@ -244,24 +215,16 @@ export class KnowledgeGraph {
     buildPageHierarchy(tocData, parentNode, forListView = false) {
         const defaultExpanded = Boolean(forListView && typeof window !== 'undefined' && !Boolean(window.matchMedia?.('(max-width: 640px)')?.matches));
         const stack = [{ node: parentNode, level: 0 }];
-        // For list view, show ALL levels; for radial graph, limit to 2 levels for performance
-        const MAX_LEVEL = forListView ? 6 : 2; // Show H1-H6 for list view, H1-H2 for radial graph
-        const MAX_CHILDREN = forListView ? 1000 : 5; // Show all children for list view, limit for radial graph
+        const MAX_LEVEL = forListView ? 6 : 2;
+        const MAX_CHILDREN = forListView ? 1000 : 5;
         
-        // Filter out duplicate headings (like "Table of contents" that appears in nav)
         const filteredTocData = this.filterDuplicateHeadings(tocData);
         
         filteredTocData.forEach(heading => {
-            // Skip if beyond max level
             if (heading.level > MAX_LEVEL) {
                 return;
             }
-            
-            // LOG: Check if heading has content
-            console.log('🔍 BUILDING HEADING NODE:', heading.text);
-            console.log('  - Has content:', 'content' in heading);
-            console.log('  - Content length:', heading.content ? heading.content.length : 0);
-            
+
             const headingNode = {
                 name: heading.text,
                 children: [],
@@ -273,22 +236,16 @@ export class KnowledgeGraph {
                 position: heading.position,
                 isExpanded: defaultExpanded,
                 isTruncated: false,
-                content: heading.content || '' // Include content from tocData
+                content: heading.content || ''
             };
-            
-            // LOG: Verify content was added to headingNode
-            console.log('✅ HEADING NODE CREATED:', headingNode.name, 'Content length:', headingNode.content ? headingNode.content.length : 0);
-            
-            // Find the correct parent in the stack
+
             while (stack.length > 1 && stack[stack.length - 1].level >= heading.level) {
                 stack.pop();
             }
             
             const currentParent = stack[stack.length - 1].node;
             
-            // Check if we need to truncate
             if (currentParent.children.length >= MAX_CHILDREN) {
-                // Add truncation node if not already present
                 if (!currentParent.children.some(child => child.isTruncated)) {
                     const truncatedNode = {
                         name: `... ${this.countRemainingChildren(tocData, heading.position)} more`,
@@ -301,22 +258,21 @@ export class KnowledgeGraph {
                         position: heading.position,
                         isExpanded: false,
                         isTruncated: true,
-                        content: '' // Truncated nodes don't have content
+                        content: ''
                     };
                     currentParent.children.push(truncatedNode);
                 }
-                return; // Skip adding this node
+                return;
             }
             
             currentParent.children.push(headingNode);
             
-            // Add to stack for potential children
             stack.push({ node: headingNode, level: heading.level });
         });
     }
 
     filterDuplicateHeadings(tocData) {
-        // Common navigation/duplicate headings to filter out
+        // Navigation headings and other headings that carry no content.
         const duplicatePatterns = [
             /^table\s+of\s+contents$/i,
             /^toc$/i,
@@ -338,35 +294,30 @@ export class KnowledgeGraph {
             /^sitemap$/i
         ];
         
-        // Track headings we've seen to detect exact duplicates
+        // Headings already seen on this page.
         const seenHeadings = new Set();
         const filteredData = [];
         
         for (const heading of tocData) {
             const headingText = heading.text.trim().toLowerCase();
             
-            // Skip if it matches any duplicate pattern
             const isDuplicatePattern = duplicatePatterns.some(pattern => pattern.test(headingText));
             if (isDuplicatePattern) {
-                console.log(`🚫 Filtering out duplicate pattern: "${heading.text}"`);
                 continue;
             }
             
-            // Skip if we've seen this exact heading before
+            // Repeated heading.
             if (seenHeadings.has(headingText)) {
-                console.log(`🚫 Filtering out duplicate heading: "${heading.text}"`);
                 continue;
             }
             
-            // Skip very short headings that are likely navigation elements
+            // Very short headings are usually navigation.
             if (headingText.length < 3) {
-                console.log(`🚫 Filtering out very short heading: "${heading.text}"`);
                 continue;
             }
             
-            // Skip headings that are just numbers or symbols
+            // Headings with only numbers or symbols.
             if (/^[\d\s\-_\.]+$/.test(headingText)) {
-                console.log(`🚫 Filtering out numeric/symbol heading: "${heading.text}"`);
                 continue;
             }
             
@@ -378,7 +329,6 @@ export class KnowledgeGraph {
     }
 
     countRemainingChildren(tocData, currentPosition) {
-        // Count how many more children would be added after truncation
         let count = 0;
         let foundCurrent = false;
         
@@ -394,397 +344,6 @@ export class KnowledgeGraph {
         
         return count;
     }
-
-    buildInitialLinks(nodes) {
-        const links = [];
-        
-        // Build simple sequential links between H1 nodes
-        const sortedNodes = nodes.sort((a, b) => a.position - b.position);
-        
-        for (let i = 0; i < sortedNodes.length - 1; i++) {
-            const currentNode = sortedNodes[i];
-            const nextNode = sortedNodes[i + 1];
-            
-            links.push({
-                source: currentNode.id,
-                target: nextNode.id,
-                type: 'sequential',
-                level: 1,
-                weight: 1,
-                color: '#cbd5e0'
-            });
-        }
-        
-        return links;
-    }
-
-    createNodeFromTOC(heading, pageEntry) {
-        return {
-            // Core identifiers
-            id: `${pageEntry.url}#${heading.id}`,
-            headingId: heading.id,
-            pageUrl: pageEntry.url,
-            pageTitle: pageEntry.title,
-            domain: pageEntry.domain,
-            
-            // Content
-            label: heading.text,
-            level: heading.level,
-            position: heading.position,
-            index: heading.index,
-            
-            // Visual properties based on level
-            size: this.calculateNodeSize(heading.level),
-            color: this.calculateNodeColor(heading.level, pageEntry.domain),
-            opacity: this.calculateNodeOpacity(heading.level),
-            
-            // Metadata
-            isVisible: true,
-            hasChildren: this.hasChildHeadings(heading, pageEntry.tocData),
-            isExpanded: false,
-            
-            // Interaction properties
-            clickable: true,
-            expandable: heading.level < 6,
-            
-            // Position for layout
-            x: null, // Will be set by D3 force simulation
-            y: null,
-            fx: null, // Fixed position if needed
-            fy: null
-        };
-    }
-
-    calculateNodeSize(level) {
-        // Base sizes for each heading level
-        const levelSizes = {
-            1: 40,  // H1 - Largest
-            2: 30,  // H2
-            3: 20,  // H3
-            4: 15,  // H4
-            5: 12,  // H5
-            6: 10   // H6 - Smallest
-        };
-        
-        return levelSizes[level] || 10;
-    }
-
-    calculateNodeColor(level, domain, url = '') {
-        const domainStr = String(domain || '').trim();
-        if (/^[FSPQT](?:\s*·|$)/.test(domainStr) || resolveChapterTaxonomy(url || domainStr)) {
-            return this.getDomainColor(domainStr, url);
-        }
-        // Simple color scheme based on heading level
-        const levelColors = {
-            1: '#1a365d', // Dark blue for H1s
-            2: '#560d22', // Darker blue for H2s
-            3: '#74132f', // Medium blue for H3s
-            4: '#8e1537', // Light blue for H4s
-            5: '#63b3ed', // Lighter blue for H5s
-            6: '#90cdf4'  // Lightest blue for H6s
-        };
-        
-        return levelColors[level] || '#8e1537';
-    }
-
-    calculateNodeOpacity(level) {
-        // Higher levels (H1, H2) are more opaque
-        const levelOpacities = {
-            1: 1.0,   // H1 - Fully opaque
-            2: 0.9,   // H2
-            3: 0.8,   // H3
-            4: 0.7,   // H4
-            5: 0.6,   // H5
-            6: 0.5    // H6 - More transparent
-        };
-        
-        return levelOpacities[level] || 0.5;
-    }
-
-    hasChildHeadings(heading, allHeadings) {
-        return allHeadings.some(h => 
-            h.level > heading.level && 
-            h.position > heading.position &&
-            h.index > heading.index
-        );
-    }
-
-    buildPageLinks(nodes, zoomLevel) {
-        const links = [];
-        const config = this.ZOOM_LEVEL_CONFIG[zoomLevel];
-        
-        // Sort nodes by position for sequential links
-        const sortedNodes = nodes.sort((a, b) => a.position - b.position);
-        
-        // Build hierarchical links (parent-child)
-        sortedNodes.forEach(node => {
-            const parentNode = this.findParentNode(node, sortedNodes);
-            if (parentNode) {
-                links.push({
-                    source: parentNode.id,
-                    target: node.id,
-                    type: 'hierarchical',
-                    level: node.level,
-                    weight: this.calculateLinkWeight(node.level, 'hierarchical'),
-                    color: this.calculateLinkColor(node.level, 'hierarchical')
-                });
-            }
-        });
-        
-        // Build sequential links (same level, adjacent)
-        for (let i = 0; i < sortedNodes.length - 1; i++) {
-            const currentNode = sortedNodes[i];
-            const nextNode = sortedNodes[i + 1];
-            
-            // Only link if they're close in position and same level
-            if (nextNode.position - currentNode.position < 5000 && // Within 5000px
-                currentNode.level === nextNode.level) {
-                links.push({
-                    source: currentNode.id,
-                    target: nextNode.id,
-                    type: 'sequential',
-                    level: currentNode.level,
-                    weight: this.calculateLinkWeight(currentNode.level, 'sequential'),
-                    color: this.calculateLinkColor(currentNode.level, 'sequential')
-                });
-            }
-        }
-        
-        return links;
-    }
-
-    findParentNode(node, allNodes) {
-        // Find the closest parent heading (lower level number)
-        const candidates = allNodes.filter(n => 
-            n.level < node.level && 
-            n.position < node.position &&
-            n.pageUrl === node.pageUrl
-        );
-        
-        if (candidates.length === 0) return null;
-        
-        // Return the closest parent (highest level number among candidates)
-        return candidates.reduce((closest, current) => 
-            current.level > closest.level ? current : closest
-        );
-    }
-
-    calculateLinkWeight(level, type) {
-        const baseWeights = {
-            hierarchical: 2,
-            sequential: 1,
-            'cross-page': 0.5
-        };
-        
-        const levelMultipliers = {
-            1: 1.0,
-            2: 0.8,
-            3: 0.6,
-            4: 0.4,
-            5: 0.3,
-            6: 0.2
-        };
-        
-        return baseWeights[type] * levelMultipliers[level];
-    }
-
-    calculateLinkColor(level, type) {
-        const typeColors = {
-            hierarchical: '#8e1537',
-            sequential: '#cbd5e0',
-            'cross-page': '#e2e8f0'
-        };
-        
-        return typeColors[type] || '#cbd5e0';
-    }
-
-    buildCrossPageLinks(allNodes, zoomLevel) {
-        const links = [];
-        
-        // Group nodes by level
-        const nodesByLevel = {};
-        allNodes.forEach(node => {
-            if (!nodesByLevel[node.level]) {
-                nodesByLevel[node.level] = [];
-            }
-            nodesByLevel[node.level].push(node);
-        });
-        
-        // Create cross-page links for each level
-        Object.entries(nodesByLevel).forEach(([level, nodes]) => {
-            // Sort by domain and position
-            const sortedNodes = nodes.sort((a, b) => {
-                if (a.domain !== b.domain) {
-                    return a.domain.localeCompare(b.domain);
-                }
-                return a.position - b.position;
-            });
-            
-            // Link H1s across pages (major topic flow)
-            if (parseInt(level) === 1) {
-                for (let i = 0; i < sortedNodes.length - 1; i++) {
-                    const currentNode = sortedNodes[i];
-                    const nextNode = sortedNodes[i + 1];
-                    
-                    // Only link if different pages
-                    if (currentNode.pageUrl !== nextNode.pageUrl) {
-                        links.push({
-                            source: currentNode.id,
-                            target: nextNode.id,
-                            type: 'cross-page',
-                            level: parseInt(level),
-                            weight: 0.5, // Lighter weight for cross-page links
-                            color: '#cbd5e0' // Light gray for cross-page
-                        });
-                    }
-                }
-            }
-        });
-        
-        return links;
-    }
-
-    calculateZoomLevel(scale) {
-        // More gradual zoom level changes for better area expansion
-        if (scale < 0.8) return 0;      // Bird's eye
-        if (scale < 1.5) return 1;      // Medium detail
-        if (scale < 3.0) return 2;      // Detailed
-        if (scale < 6.0) return 3;      // Very detailed
-        return 3;                      // Cap at level 3 for performance
-    }
-
-    updateGraphForZoomLevel(newZoomLevel) {
-        const config = this.ZOOM_LEVEL_CONFIG[newZoomLevel];
-        const data = this.tieredData[newZoomLevel];
-        
-        console.log(`🔄 Updating graph to zoom level ${newZoomLevel}: ${config.description}`);
-        
-        // Get visible nodes (limited for performance)
-        const visibleNodes = this.getVisibleNodes(data.nodes);
-        const visibleLinks = this.getVisibleLinks(data.links, visibleNodes);
-        
-        console.log(`📊 Rendering ${visibleNodes.length} visible nodes out of ${data.nodes.length} total`);
-        
-        // Clear existing nodes and links first
-        this.nodeGroup.selectAll('circle').remove();
-        this.linkGroup.selectAll('line').remove();
-        
-        // Add new links first (so they appear behind nodes)
-        this.linkGroup.selectAll('line')
-            .data(visibleLinks, d => `${d.source.id || d.source}-${d.target.id || d.target}`)
-            .join('line')
-            .attr('class', 'link')
-            .attr('stroke-width', d => Math.max(2, d.weight * 2))
-            .attr('stroke', d => d.color || '#2d3748')
-            .attr('stroke-opacity', 0.8);
-        
-        // Add new nodes
-        this.nodeGroup.selectAll('circle')
-            .data(visibleNodes, d => d.id)
-            .join('circle')
-            .attr('class', 'node')
-            .attr('r', d => d.size)
-            .attr('fill', d => {
-                if (this.selectedNodes.has(d.id)) {
-                    return this.colors.selected;
-                }
-                return d.color;
-            })
-            .attr('stroke', d => {
-                if (this.selectedNodes.has(d.id)) {
-                    return '#ffd700';
-                }
-                return 'none';
-            })
-            .attr('stroke-width', d => {
-                if (this.selectedNodes.has(d.id)) {
-                    return 3;
-                }
-                return 0;
-            })
-            .style('opacity', d => d.opacity)
-            .on('click', (event, d) => {
-                this.handleNodeClick(event, d);
-            });
-        
-        // Update simulation with visible data only
-        this.simulation.nodes(visibleNodes);
-        this.simulation.force('link').links(visibleLinks);
-        this.simulation.alpha(0.3).restart();
-        
-        // Update zoom level indicator
-        this.updateZoomLevelIndicator(newZoomLevel, config);
-    }
-
-    updateLinksForZoomLevel(zoomLevel, visibleLinks = null) {
-        const links = visibleLinks || this.tieredData[zoomLevel].links;
-        
-        // Update links
-        const linkUpdate = this.linkGroup.selectAll('line')
-            .data(links, d => `${d.source.id || d.source}-${d.target.id || d.target}`);
-        
-        // Remove old links
-        linkUpdate.exit()
-            .transition()
-            .duration(300)
-            .style('opacity', 0)
-            .remove();
-        
-        // Add new links
-        const linkEnter = linkUpdate.enter()
-            .append('line')
-            .attr('class', 'link')
-            .style('opacity', 0);
-        
-        // Update all links
-        const linkMerge = linkEnter.merge(linkUpdate);
-        
-        linkMerge
-            .transition()
-            .duration(300)
-            .style('stroke', d => d.color)
-            .style('stroke-width', d => d.weight)
-            .style('opacity', 0.6);
-    }
-
-    getVisibleNodes(allNodes) {
-        // For performance, limit nodes per zoom level
-        const config = this.ZOOM_LEVEL_CONFIG[this.currentZoomLevel];
-        const maxNodes = config.maxNodes || 200;
-        
-        if (allNodes.length <= maxNodes) {
-            return allNodes;
-        }
-        
-        // Prioritize nodes by level (H1s first, then H2s, etc.)
-        const sortedNodes = allNodes.sort((a, b) => {
-            // First sort by level (lower level = higher priority)
-            if (a.level !== b.level) {
-                return a.level - b.level;
-            }
-            // Then by position for same level
-            return a.position - b.position;
-        });
-        
-        // Return only the most important nodes
-        return sortedNodes.slice(0, maxNodes);
-    }
-
-    getVisibleLinks(allLinks, visibleNodes) {
-        if (!visibleNodes || visibleNodes.length <= 100) {
-            return allLinks; // Return all links if small dataset
-        }
-        
-        const visibleNodeIds = new Set(visibleNodes.map(n => n.id));
-        
-        // Only include links where both source and target are visible
-        return allLinks.filter(link => {
-            const sourceId = link.source.id || link.source;
-            const targetId = link.target.id || link.target;
-            return visibleNodeIds.has(sourceId) && visibleNodeIds.has(targetId);
-        });
-    }
-
 
     showLoader() {
         if (this.loader) return;
@@ -825,7 +384,6 @@ export class KnowledgeGraph {
         this.loader.appendChild(spinner);
         this.loader.appendChild(text);
         
-        // Add spinner animation
         const style = document.createElement('style');
         style.textContent = `
             @keyframes spin {
@@ -845,58 +403,13 @@ export class KnowledgeGraph {
         }
     }
 
-    updateZoomLevelIndicator(zoomLevel, config) {
-        let indicator = this.container.querySelector('.zoom-level-indicator');
-        
-        if (!indicator) {
-            indicator = document.createElement('div');
-            indicator.className = 'zoom-level-indicator';
-            indicator.style.cssText = `
-                position: absolute;
-                top: 10px;
-                right: 10px;
-                background: rgba(255,255,255,0.9);
-                padding: 8px 12px;
-                border-radius: 4px;
-                font-size: 12px;
-                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-                z-index: 10;
-            `;
-            this.container.appendChild(indicator);
-        }
-        
-        indicator.innerHTML = `
-            <div><strong>Detail Level ${zoomLevel}</strong></div>
-            <div>${config.description}</div>
-            <div>Showing H1-H${config.maxLevel}</div>
-            <div>${this.tieredData[zoomLevel].metadata.totalNodes} nodes</div>
-        `;
-    }
-
     createVisualization(container) {
-        console.log("createVisualization container:", container)
-        // Store the whole container reference for shadow DOM access
+        // The full container is needed to find elements inside the shadow root.
         this.wholeContainer = container;
         
-        // Create in-memory dictionary for sidebar nodes
-        this.sidebarNodes = new Map(); // key: nodeId, value: node data
+        // Selected nodes, keyed by node ID.
+        this.sidebarNodes = new Map();
         
-        // Define updateButtonState at the beginning of createVisualization
-        const updateButtonState = () => {
-            const generateButton = container.querySelector('#generate-summative-btn');
-            if (!generateButton) return;
-            
-            const hasSelectedNodes = this.selectedNodes.size > 0;
-            generateButton.disabled = !hasSelectedNodes;
-            generateButton.style.backgroundColor = hasSelectedNodes ? '#8e1537' : '#CBD5E0';
-            generateButton.style.cursor = hasSelectedNodes ? 'pointer' : 'not-allowed';
-            
-            // Save selected nodes to localStorage
-            localStorage.setItem('knowledgeGraphSelectedNodes', 
-                JSON.stringify(Array.from(this.selectedNodes)));
-        };
-
-        // Create wrapper div for graph, sidebar, and right panel
         const wrapper = document.createElement('div');
         wrapper.className = 'knowledge-graph-layout';
         wrapper.style.cssText = `
@@ -907,7 +420,6 @@ export class KnowledgeGraph {
         `;
         container.appendChild(wrapper);
 
-        // Create graph container with explicit dimensions
         const graphContainer = document.createElement('div');
         graphContainer.className = 'knowledge-graph-viewport';
         graphContainer.style.cssText = `
@@ -920,9 +432,6 @@ export class KnowledgeGraph {
         `;
         wrapper.appendChild(graphContainer);
 
-        // Right panel for progress analysis will be created by the existing HTML structure
-
-        // Create sidebar
         const sidebar = document.createElement('div');
         sidebar.className = 'sidebar knowledge-graph-sidebar';
         sidebar.style.cssText = `
@@ -937,7 +446,6 @@ export class KnowledgeGraph {
         `;
         wrapper.appendChild(sidebar);
         
-        // Add header section to sidebar
         const sidebarHeader = document.createElement('div');
         sidebarHeader.className = 'sidebar-header';
         sidebarHeader.style.cssText = `
@@ -968,7 +476,6 @@ export class KnowledgeGraph {
         sidebarHeader.appendChild(explanatoryText);
         sidebar.appendChild(sidebarHeader);
         
-        // Add scrollable container for quiz items
         const quizItemsContainer = document.createElement('div');
         quizItemsContainer.className = 'quiz-items-container';
         quizItemsContainer.style.cssText = `
@@ -979,7 +486,6 @@ export class KnowledgeGraph {
         `;
         sidebar.appendChild(quizItemsContainer);
     
-        // Add button container fixed to bottom
         const buttonContainer = document.createElement('div');
         buttonContainer.className = 'knowledge-graph-actions';
         buttonContainer.style.cssText = `
@@ -1032,9 +538,7 @@ export class KnowledgeGraph {
         });
     
         generateButton.addEventListener('click', async () => {
-            console.log('Generate Custom Quiz clicked, extracting data from sidebar DOM...');
             
-            // Extract data directly from sidebar DOM elements - use wholeContainer for shadow DOM access
             const sidebar = this.wholeContainer.querySelector('.sidebar');
             if (!sidebar) {
                 console.error('Sidebar not found in wholeContainer');
@@ -1043,7 +547,6 @@ export class KnowledgeGraph {
             }
             
             const quizItems = sidebar.querySelectorAll('[data-quiz-id]');
-            console.log(`Found ${quizItems.length} quiz items in sidebar`);
             
             if (quizItems.length === 0) {
                 console.error('No quiz items found in sidebar');
@@ -1051,7 +554,6 @@ export class KnowledgeGraph {
                 return;
             }
             
-            // Extract data from each quiz item
             const selectedNodesData = Array.from(quizItems).map(quizItem => {
                 const nodeId = quizItem.dataset.quizId;
                 const content = quizItem.dataset.content || '';
@@ -1060,7 +562,6 @@ export class KnowledgeGraph {
                 const level = parseInt(quizItem.dataset.level) || 0;
                 const position = parseFloat(quizItem.dataset.position) || 0;
                 
-                // Get the display name from the DOM
                 const nameElement = quizItem.querySelector('div[style*="font-weight: 500"]');
                 const label = nameElement ? nameElement.textContent.trim() : 'Unknown';
                 
@@ -1075,19 +576,17 @@ export class KnowledgeGraph {
                 };
             });
 
-
             if (selectedNodesData.length === 0) {
                 console.error('No valid selected nodes found');
                 alert('No valid nodes selected. Please select some nodes and try again.');
                 return;
             }
 
-            // Create title string from selected node labels
             const title = selectedNodesData
                 .map(node => node.label)
                 .join(' | ');
 
-            // Create content with source mapping for reference tooltips
+            // Keep each text with its source, for the reference tooltips.
             const contentWithSources = selectedNodesData.map((node, index) => ({
                 sourceId: `source-${index}`,
                 label: node.label,
@@ -1098,36 +597,31 @@ export class KnowledgeGraph {
                 position: node.position
             }));
 
-            // Combine all content into one text with enhanced formatting
             const quizPromptText = contentWithSources
                 .map(source => `## ${source.label}\n\n${source.content}`)
                 .join('\n\n---\n\n');
 
-
             const event = new CustomEvent('aiActionCompleted', {
                 detail: {
                     type: "summative",
-                    title: title, // Add the combined title
-                    text: quizPromptText, // Add the combined content for quiz generation
-                    selectedNodesData: selectedNodesData, // Keep the original data if needed
-                    contentWithSources: contentWithSources // NEW: Preserve source mapping for tooltips
+                    title: title,
+                    text: quizPromptText,
+                    selectedNodesData: selectedNodesData,
+                    contentWithSources: contentWithSources
                 },
                 bubbles: true,
                 composed: true
             });
             container.dispatchEvent(event);
 
-            // Close the modal after dispatching the event
             const modal = container.closest('.modal') || container.parentElement;
             if (modal) {
                 modal.style.display = 'none';
-                console.log('Modal closed after custom quiz generation');
             }
         });
     
         buttonContainer.appendChild(generateButton);
 
-        // Add the new Analyze Progress button
         const analyzeButton = document.createElement('button');
         analyzeButton.id = 'analyze-progress-btn';
         analyzeButton.innerHTML = `
@@ -1164,21 +658,12 @@ export class KnowledgeGraph {
         });
 
         analyzeButton.addEventListener('click', async () => {
-            console.log("analyze button clicked");
-
             let progressReport;
             try {
                 progressReport = await generateProgressReport();
-                console.log("Full progress report data:", progressReport); // Log full report
                 
                 if (progressReport.success) {
-                    console.log('Progress Report Text:', progressReport.report);
-                    console.log('Progress Report Charts:', {
-                        xyChart: progressReport.charts?.xyChart,
-                        quadrantChart: progressReport.charts?.quadrantChart
-                    });
                     
-                    // Verify chart data before dispatching
                     if (!progressReport.charts?.xyChart || !progressReport.charts?.quadrantChart) {
                         console.warn('Missing chart data:', {
                             hasXYChart: !!progressReport.charts?.xyChart,
@@ -1197,8 +682,6 @@ export class KnowledgeGraph {
                         }
                     }));
 
-                } else {
-                    console.log('Progress Report Status:', progressReport.message);
                 }
             } catch (error) {
                 console.error('Error generating progress report:', error);
@@ -1215,22 +698,17 @@ export class KnowledgeGraph {
         buttonContainer.appendChild(analyzeButton);
         sidebar.appendChild(buttonContainer);
 
-        // Update dimensions based on actual container size
         const containerRect = graphContainer.getBoundingClientRect();
         this.width = containerRect.width;
         this.height = containerRect.height;
 
-        // Store the graph container reference
         this.graphContainer = graphContainer;
         
-        // Add view toggle switch
         this.addViewToggle(graphContainer);
         
-        // Create radial tree visualization
         this.createRadialTree(graphContainer);
         if (window.matchMedia('(max-width: 640px)').matches) this.switchToListView();
 
-        // Add legend with detail level buttons
         const legend = document.createElement('div');
         legend.style.cssText = `
             background: rgba(255, 255, 255, 0.9);
@@ -1248,8 +726,6 @@ export class KnowledgeGraph {
             color: #2d3748;
         `;
         legend.appendChild(legendTitle);
-
-
 
         const legendItems = [
             { color: '#8e1537', label: 'Pages & Topics (clickable)' },
@@ -1296,7 +772,6 @@ export class KnowledgeGraph {
         guide.append(guideSummary, legend);
         sidebar.insertBefore(guide, quizItemsContainer);
 
-        // After adding the legend to graphContainer, add the explanation card
         const explanation = document.createElement('div');
         explanation.style.cssText = `
             background: rgba(255, 255, 255, 0.9);
@@ -1323,7 +798,6 @@ export class KnowledgeGraph {
     }
 
     addViewToggle(container) {
-        // Create toggle container
         const toggleContainer = document.createElement('div');
         toggleContainer.style.cssText = `
             position: absolute;
@@ -1341,7 +815,6 @@ export class KnowledgeGraph {
             color: #2d3748;
         `;
 
-        // Add labels
         const treeLabel = document.createElement('span');
         treeLabel.textContent = 'Tree';
         treeLabel.style.cssText = `
@@ -1363,7 +836,6 @@ export class KnowledgeGraph {
             if (this.currentView !== 'list') this.switchToListView();
         });
 
-        // Create toggle switch
         const toggleSwitch = document.createElement('button');
         toggleSwitch.id = 'switch-view';
         toggleSwitch.type = 'button';
@@ -1399,20 +871,18 @@ export class KnowledgeGraph {
         toggleContainer.appendChild(toggleSwitch);
         toggleContainer.appendChild(listLabel);
 
-        // Add click handler
         toggleSwitch.addEventListener('click', () => {
             this.toggleView();
         });
 
         container.appendChild(toggleContainer);
         
-        // Store references
         this.toggleContainer = toggleContainer;
         this.toggleSwitch = toggleSwitch;
         this.toggleSlider = toggleSlider;
         this.treeLabel = treeLabel;
         this.listLabel = listLabel;
-        this.currentView = 'tree'; // Start with tree view
+        this.currentView = 'tree';
     }
 
     toggleView() {
@@ -1424,11 +894,9 @@ export class KnowledgeGraph {
     }
 
     switchToListView() {
-        console.log('Switching to list view...');
         this.currentView = 'list';
         this.toggleSwitch.setAttribute('aria-checked', 'true');
         
-        // Update toggle appearance
         this.toggleSwitch.style.background = '#718096';
         this.toggleSlider.style.left = '22px';
         this.treeLabel.style.color = '#718096';
@@ -1436,26 +904,18 @@ export class KnowledgeGraph {
         this.listLabel.style.fontWeight = 'bold';
         this.treeLabel.style.fontWeight = 'normal';
         
-        // Hide tree view
         const svg = this.graphContainer ? this.graphContainer.querySelector('svg') : this.container.querySelector('svg');
         if (svg) {
-            console.log('Hiding SVG tree view');
             svg.style.display = 'none';
-        } else {
-            console.log('No SVG found to hide');
         }
         
-        // Ensure tree data is available
         if (!this.treeData) {
-            console.log('Tree data not available, attempting to rebuild...');
             this.initData().then(() => {
                 this.createListView();
             }).catch(error => {
                 console.error('Failed to initialize tree data:', error);
             });
         } else {
-            console.log('Tree data available, creating list view...');
-            // Show list view
             this.createListView();
         }
     }
@@ -1464,7 +924,6 @@ export class KnowledgeGraph {
         this.currentView = 'tree';
         this.toggleSwitch.setAttribute('aria-checked', 'false');
         
-        // Update toggle appearance
         this.toggleSwitch.style.background = '#8e1537';
         this.toggleSlider.style.left = '2px';
         this.treeLabel.style.color = '#8e1537';
@@ -1472,14 +931,12 @@ export class KnowledgeGraph {
         this.listLabel.style.color = '#718096';
         this.listLabel.style.fontWeight = 'normal';
         
-        // Hide list view
         const hostEl = this.graphContainer || this.container;
         const listContainer = hostEl.querySelector('#list-view');
         if (listContainer) {
             listContainer.remove();
         }
         
-        // Show tree view
         const svg = hostEl.querySelector('svg');
         if (svg) {
             svg.style.display = 'block';
@@ -1502,26 +959,21 @@ export class KnowledgeGraph {
     }
 
     createListView() {
-        console.log('Creating list view...');
         
-        // Prevent multiple simultaneous list view creations
+        // Ignore calls while a list view is being created.
         if (this.isCreatingListView) {
-            console.log('List view creation already in progress, skipping...');
             return;
         }
         
         this.isCreatingListView = true;
         const hostEl = this.graphContainer || this.container;
         
-        // Remove existing list view if any
         const existingList = hostEl.querySelector('#list-view');
         if (existingList) {
-            console.log('Removing existing list view');
             existingList.remove();
         }
         
         const isDark = this.isDarkModeActive();
-        // Create list container
         const listContainer = document.createElement('div');
         listContainer.id = 'list-view';
         listContainer.style.cssText = `
@@ -1538,33 +990,27 @@ export class KnowledgeGraph {
             z-index: 10;
         `;
         
-        // Rebuild tree data specifically for list view (showing ALL nodes)
-        console.log('Rebuilding tree data for list view with all nodes...');
+        // Rebuild the tree data, because the list view shows all nodes.
         this.buildHierarchicalTreeData(true, true).then(treeData => {
             this.treeData = treeData;
             this.renderListViewContent(listContainer);
-            this.isCreatingListView = false; // Reset the guard
+            this.isCreatingListView = false;
         }).catch(error => {
             console.error('Failed to build tree data for list view:', error);
             listContainer.innerHTML = '<div style="text-align: center; margin-top: 50px; color: #e53e3e;">Error loading data</div>';
             this.container.appendChild(listContainer);
-            this.isCreatingListView = false; // Reset the guard
+            this.isCreatingListView = false;
         });
     }
 
     renderListViewContent(listContainer) {
-        // Check if tree data exists
         if (!this.treeData) {
             console.error('Tree data not available for list view');
             listContainer.innerHTML = '<div style="text-align: center; margin-top: 50px; color: #718096;">Loading...</div>';
             this.container.appendChild(listContainer);
             return;
         }
-        
-        console.log('Tree data available, building hierarchical list...');
-        console.log('Tree data:', this.treeData);
-        
-        // Add info panel at the top
+
         const infoPanel = document.createElement(window.matchMedia('(max-width: 640px)').matches ? 'details' : 'div');
         infoPanel.style.cssText = `
             background: #f7fafc;
@@ -1632,7 +1078,6 @@ export class KnowledgeGraph {
         }
         listContainer.appendChild(infoPanel);
         
-        // Add column headers for the list items
         const listHeaders = document.createElement('div');
         listHeaders.style.cssText = `
             background: #f8f9fa;
@@ -1657,32 +1102,20 @@ export class KnowledgeGraph {
         
         listContainer.appendChild(listHeaders);
         
-        // Create hierarchical list
         this.buildHierarchicalList(listContainer, this.treeData);
-        
-        console.log('Adding list container to DOM...');
-        console.log('Container:', this.container);
-        console.log('Graph container:', this.graphContainer);
-        
-        // Use the graph container instead of the main container
+
         if (this.graphContainer) {
             this.graphContainer.appendChild(listContainer);
-            console.log('List view added to graph container');
         } else {
             this.container.appendChild(listContainer);
-            console.log('List view added to main container');
         }
-        console.log('List view created successfully');
     }
 
     buildHierarchicalList(container, data, level = 0) {
         if (!data) {
-            console.log('buildHierarchicalList: No data provided');
             return;
         }
-        
-        console.log(`buildHierarchicalList: Building level ${level} with data:`, data);
-        
+
         const item = document.createElement('div');
         item.className = 'list-item';
         item.style.cssText = `
@@ -1697,8 +1130,7 @@ export class KnowledgeGraph {
             justify-content: space-between;
         `;
         
-        // Store URL data in data attributes for accessibility by other components
-        // URLs are hidden from display to reduce clutter but remain accessible via data attributes
+        // Links are not shown, but other components can read them from data attributes.
         if (data.pageUrl) {
             item.setAttribute('data-page-url', data.pageUrl);
         }
@@ -1712,13 +1144,11 @@ export class KnowledgeGraph {
             item.setAttribute('data-page-title', data.pageTitle);
         }
         
-        // Add click handler
         item.addEventListener('click', () => {
             this.handleListItemClick(data, item);
         });
         
         const isDark = this.isDarkModeActive();
-        // Add hover effect
         item.addEventListener('mouseenter', () => {
             item.style.backgroundColor = isDark ? '#334155' : '#f7fafc';
         });
@@ -1727,7 +1157,6 @@ export class KnowledgeGraph {
             item.style.backgroundColor = 'transparent';
         });
         
-        // Create left content with checkbox (for selectable sections), icon, title, and taxonomy badge
         const leftContent = document.createElement('div');
         leftContent.style.cssText = `
             display: flex;
@@ -1753,7 +1182,6 @@ export class KnowledgeGraph {
             leftContent.appendChild(checkbox);
         }
         
-        // Add icon based on level
         const icon = document.createElement('span');
         icon.style.cssText = `
             font-size: 14px;
@@ -1797,7 +1225,6 @@ export class KnowledgeGraph {
             }
         }
         
-        // Create right content with date and expand icon
         const rightContent = document.createElement('div');
         rightContent.style.cssText = `
             display: flex;
@@ -1805,7 +1232,6 @@ export class KnowledgeGraph {
             gap: 8px;
         `;
         
-        // Add visit date if available and known
         if (data.pageUrl && data.pageUrl !== '') {
             const visitStr = this.getVisitDate(data.pageUrl);
             if (visitStr && visitStr !== 'Unknown') {
@@ -1820,7 +1246,6 @@ export class KnowledgeGraph {
             }
         }
         
-        // Add expand icon for items with children
         if (data.children && data.children.length > 0) {
             const expandIcon = document.createElement('span');
             expandIcon.className = 'knowledge-graph-expand-icon';
@@ -1834,18 +1259,13 @@ export class KnowledgeGraph {
         
         item.appendChild(leftContent);
         item.appendChild(rightContent);
-        
-        // Metadata section removed to reduce clutter - page title data still available in data attributes
-        
+
         container.appendChild(item);
-        console.log(`Added item to container: ${data.name} (level ${level})`);
         
-        // Add children if expanded
         if (data.children && data.children.length > 0) {
-            console.log(`Adding ${data.children.length} children for ${data.name}`);
             data.children.forEach(child => {
                 const childElement = this.buildHierarchicalList(container, child, level + 1);
-                // Hide children initially if parent is not expanded
+                // Hide children until the parent is expanded.
                 if (!data.isExpanded && childElement) {
                     childElement.style.display = 'none';
                 }
@@ -1856,7 +1276,7 @@ export class KnowledgeGraph {
     }
 
     getLevelIcon(nodeLevel, hierarchyLevel) {
-        // Unique SVG icons for each heading level
+        // A different icon for each heading level.
         if (hierarchyLevel === 0) {
             return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path><path d="M8 2v4"></path><path d="M12 2v4"></path><path d="M16 2v4"></path></svg>'; // Root/Page level - Book with pages
         } else if (nodeLevel === 1) {
@@ -1877,7 +1297,7 @@ export class KnowledgeGraph {
     }
 
     getVisitDate(pageUrl) {
-        // Try to get visit date from localStorage or return placeholder
+        // The date comes from the visit_ key in localStorage.
         try {
             const visitData = localStorage.getItem(`visit_${pageUrl}`);
             if (visitData) {
@@ -1885,88 +1305,55 @@ export class KnowledgeGraph {
                 return data.date || 'Unknown';
             }
         } catch (error) {
-            console.log('Could not get visit date:', error);
         }
         
         // An absent visit receipt does not establish a visit date.
         return 'Unknown';
     }
 
-    /**
-     * Helper method to get URL data from list items for other components
-     * @param {HTMLElement} listItem - The list item element
-     * @returns {Object} Object containing URL-related data
-     */
-    getListItemUrlData(listItem) {
-        return {
-            pageUrl: listItem.getAttribute('data-page-url'),
-            nodeId: listItem.getAttribute('data-node-id'),
-            domain: listItem.getAttribute('data-domain'),
-            pageTitle: listItem.getAttribute('data-page-title')
-        };
-    }
-
-    /**
-     * Helper method to get all list items with their URL data
-     * @returns {Array} Array of objects containing list items and their URL data
-     */
-    getAllListItemsWithUrlData() {
-        const listItems = this.container.querySelectorAll('.list-item');
-        return Array.from(listItems).map(item => ({
-            element: item,
-            urlData: this.getListItemUrlData(item)
-        }));
-    }
-
     handleListItemClick(data, element) {
         if (data.isTruncated && data.id === 'truncated-pages') {
-            // Special handling for "... X more pages" - show all pages
-            console.log('Expanding truncated pages - rebuilding tree with all pages');
-            this.buildHierarchicalTreeData(true, true); // Force rebuild with all pages and all levels for list view
+            // "... X more pages" loads all pages.
+            this.buildHierarchicalTreeData(true, true);
             const listContainer = this.container.querySelector('#list-view');
             listContainer.innerHTML = '';
-            this.createListView(); // Recreate the entire list view
+            this.createListView();
             return;
         }
         
         if (data.children && data.children.length > 0) {
-            // Toggle expansion
             data.isExpanded = !data.isExpanded;
             
-            // Update icon
             const icon = element.querySelector('.knowledge-graph-expand-icon');
             if (icon) icon.textContent = data.isExpanded ? '▼' : '▶';
             
-            // Instead of recreating the entire list, just toggle the children visibility
+            // Show or hide the children without rebuilding the list.
             this.toggleChildrenVisibility(element, data);
         } else {
-            // For leaf nodes, add to summative selection
+            // A leaf is added to the quiz selection.
             this.toggleNodeSelection(data);
         }
     }
 
     toggleChildrenVisibility(element, data) {
-        // Find the next sibling elements that are children of this item
+        // The list is flat. An item's children are the rows after it that have a larger
+        // left margin.
         let nextElement = element.nextElementSibling;
         const childrenElements = [];
         
-        // Collect all child elements (they have higher margin-left)
         const currentMarginLeft = parseInt(element.style.marginLeft) || 0;
         
         while (nextElement && nextElement.classList && nextElement.classList.contains('list-item')) {
             const nextMarginLeft = parseInt(nextElement.style.marginLeft) || 0;
             
-            // If the next element has a higher margin-left, it's a child
             if (nextMarginLeft > currentMarginLeft) {
                 childrenElements.push(nextElement);
                 nextElement = nextElement.nextElementSibling;
             } else {
-                // We've reached a sibling or parent level, stop
                 break;
             }
         }
         
-        // Toggle visibility of children
         childrenElements.forEach(childElement => {
             if (data.isExpanded) {
                 childElement.style.display = 'flex';
@@ -1977,19 +1364,11 @@ export class KnowledgeGraph {
     }
 
     createRadialTree(container) {
-        // Specify the chart's dimensions
         const width = Math.min(this.width, this.height);
         const height = width;
         const cx = width * 0.5;
         const cy = height * 0.5;
-        const radius = Math.min(width, height) / 2 - 40;
 
-        // Create a radial tree layout
-        const tree = d3.tree()
-            .size([2 * Math.PI, radius])
-            .separation((a, b) => (a.parent == b.parent ? 1 : 2) / a.depth);
-
-        // Create the SVG container
         const svg = d3.select(container)
             .append('svg')
             .attr('width', width)
@@ -1997,7 +1376,7 @@ export class KnowledgeGraph {
             .attr('viewBox', [-cx, -cy, width, height])
             .attr('style', 'display: block; width: 100%; height: 100%; font: 12px sans-serif;');
 
-        // Top-left watermark title (kept out of radial center so it never collides behind the root node)
+        // The title sits at the top left, away from the center of the tree.
         const isDark = this.isDarkModeActive();
         const watermarkGroup = svg.append('g')
             .attr('class', 'knowledge-graph-watermark')
@@ -2012,34 +1391,29 @@ export class KnowledgeGraph {
             .style('pointer-events', 'none')
             .text('Knowledge Graph');
 
-        // Add zoom behavior
         const g = svg.append('g');
         
         const zoom = d3.zoom()
-            .scaleExtent([0.5, 3]) // Prevent zooming out too much
+            .scaleExtent([0.5, 3])
             .on('zoom', (event) => {
                 g.attr('transform', event.transform);
             });
 
         svg.call(zoom);
 
-        // Store references
         this.svg = svg;
         this.container = container;
         this.g = g;
 
-        // Create the initial tree visualization
         this.updateRadialTree();
     }
 
     updateRadialTree() {
         if (!this.treeData) return;
 
-        // Sort the tree and apply the layout with optimized separation
         const root = d3.tree()
             .size([2 * Math.PI, Math.min(this.width, this.height) / 2 - 115])
             .separation((a, b) => {
-                // Reduce separation for better performance
                 if (a.parent == b.parent) {
                     return 0.5 / Math.max(a.depth, 1);
                 }
@@ -2048,11 +1422,9 @@ export class KnowledgeGraph {
             (d3.hierarchy(this.treeData)
                 .sort((a, b) => d3.ascending(a.data.name, b.data.name)));
 
-        // Clear existing content
         this.g.selectAll('*').remove();
         const isDark = this.isDarkModeActive();
 
-        // Append links
         this.g.append('g')
             .attr('fill', 'none')
             .attr('stroke', isDark ? '#94a3b8' : '#555')
@@ -2065,14 +1437,12 @@ export class KnowledgeGraph {
                 .angle(d => d.x)
                 .radius(d => d.y));
 
-        // Append nodes
         const nodes = this.g.append('g')
             .selectAll('g')
             .data(root.descendants())
             .join('g')
             .attr('transform', d => `rotate(${d.x * 180 / Math.PI - 90}) translate(${d.y},0)`);
 
-        // Add circles for nodes
         nodes.append('circle')
             .attr('fill', d => this.getNodeColor(d))
             .attr('stroke', d => {
@@ -2096,10 +1466,10 @@ export class KnowledgeGraph {
                 return 0;
             })
             .attr('r', d => {
-                if (d.depth === 0) return 8; // Root
-                if (d.depth === 1) return 6; // Pages
-                if (d.depth === 2) return 4; // H1s
-                return 3; // H2s and below
+                if (d.depth === 0) return 8;
+                if (d.depth === 1) return 6;
+                if (d.depth === 2) return 4;
+                return 3;
             })
             .style('cursor', d => d.data.isTruncated ? 'not-allowed' : 'pointer')
             .on('mouseover', (event, d) => {
@@ -2112,7 +1482,8 @@ export class KnowledgeGraph {
                 this.handleRadialNodeClick(event, d);
             });
 
-        // Add labels: keep internal spine/branch nodes horizontal and alternate dy by depth so collinear parent-child spine nodes never overlap
+        // Labels of inner nodes stay horizontal. Alternating their height by depth keeps
+        // labels on one line of the tree from overlapping.
         nodes.append('text')
             .attr('dy', d => {
                 if (d.children) {
@@ -2163,10 +1534,8 @@ export class KnowledgeGraph {
     }
 
     showNodeTooltip(event, d) {
-        // Hide any existing tooltip
         this.hideNodeTooltip();
         
-        // Create tooltip
         const tooltip = document.createElement('div');
         tooltip.id = 'node-tooltip';
         tooltip.style.cssText = `
@@ -2182,7 +1551,6 @@ export class KnowledgeGraph {
             box-shadow: 0 4px 12px rgba(0,0,0,0.3);
         `;
         
-        // Build tooltip content
         let content = `<div style="font-weight: bold; margin-bottom: 8px; color: #8e1537;">${escapeSidebarText(d.data.name)}</div>`;
         const tax = resolveChapterTaxonomy(d.data.pageUrl || d.data.url || '');
         const isTaxBadge = /^[FSPQT](?:\s*·|$)/.test(String(d.data.domain || '').trim());
@@ -2214,12 +1582,10 @@ export class KnowledgeGraph {
         
         tooltip.innerHTML = content;
         
-        // Position tooltip
         const rect = this.container.getBoundingClientRect();
         tooltip.style.left = (event.pageX - rect.left + 10) + 'px';
         tooltip.style.top = (event.pageY - rect.top - 10) + 'px';
         
-        // Add to container
         this.container.appendChild(tooltip);
     }
 
@@ -2232,40 +1598,31 @@ export class KnowledgeGraph {
 
     handleRadialNodeClick(event, d) {
         event.stopPropagation();
-        
-        console.log('Radial node clicked:', d.data);
 
-        // Don't allow interaction with truncated nodes
+        // "... more" nodes do not respond to clicks.
         if (d.data.isTruncated) {
-            console.log('Cannot interact with truncated node');
             return;
         }
-        
-        console.log('Node is not truncated, proceeding with interaction...');
 
         if (d.children) {
-            // Toggle expansion
             if (d.data.isExpanded) {
-                // Collapse
                 d.data.isExpanded = false;
                 d.children = null;
             } else {
-                // Expand - load more children if needed
                 this.expandNodeWithMoreChildren(d);
             }
             this.updateRadialTree();
         } else {
-            // Toggle selection for leaf nodes
             this.toggleNodeSelection(d.data);
         }
     }
 
     async expandNodeWithMoreChildren(node) {
-        // If this is a page node, load more H1 topics
+        // A page loads more H1 topics.
         if (node.data.level === 0 && node.data.pageUrl) {
             await this.loadMoreChildrenForPage(node);
         }
-        // If this is an H1 node, load more H2 sections
+        // An H1 loads more H2 sections.
         else if (node.data.level === 1) {
             await this.loadMoreChildrenForTopic(node);
         }
@@ -2274,14 +1631,13 @@ export class KnowledgeGraph {
     }
 
     async loadMoreChildrenForPage(pageNode) {
-        // Get the original TOC data for this page
         const allTOCEntries = await getAllChapterMapEntries();
         const pageEntry = allTOCEntries.find(entry => entry.url === pageNode.data.pageUrl);
         
         if (pageEntry) {
-            // Load more H1 topics (beyond the initial 5)
+            // The first five topics are already in the tree.
             const h1Topics = pageEntry.tocData.filter(heading => heading.level === 1);
-            const additionalTopics = h1Topics.slice(5); // Get topics beyond the first 5
+            const additionalTopics = h1Topics.slice(5);
             
             additionalTopics.forEach(heading => {
                 const topicNode = {
@@ -2295,10 +1651,9 @@ export class KnowledgeGraph {
                     position: heading.position,
                     isExpanded: false,
                     isTruncated: false,
-                    content: heading.content || '' // Include content from tocData
+                    content: heading.content || ''
                 };
                 
-                // Load H2 sections for this topic
                 const h2Sections = pageEntry.tocData.filter(h => 
                     h.level === 2 && h.position > heading.position && 
                     h.position < this.findNextH1Position(pageEntry.tocData, heading.position)
@@ -2316,7 +1671,7 @@ export class KnowledgeGraph {
                         position: section.position,
                         isExpanded: false,
                         isTruncated: false,
-                        content: section.content || '' // Include content from tocData
+                        content: section.content || ''
                     });
                 });
                 
@@ -2326,18 +1681,17 @@ export class KnowledgeGraph {
     }
 
     async loadMoreChildrenForTopic(topicNode) {
-        // Get the original TOC data for this page
         const allTOCEntries = await getAllChapterMapEntries();
         const pageEntry = allTOCEntries.find(entry => entry.url === topicNode.data.pageUrl);
         
         if (pageEntry) {
-            // Load more H2 sections for this topic
+            // The first five sections are already in the tree.
             const h2Sections = pageEntry.tocData.filter(h => 
                 h.level === 2 && h.position > topicNode.data.position && 
                 h.position < this.findNextH1Position(pageEntry.tocData, topicNode.data.position)
             );
             
-            const additionalSections = h2Sections.slice(5); // Get sections beyond the first 5
+            const additionalSections = h2Sections.slice(5);
             
             additionalSections.forEach(section => {
                 topicNode.children.push({
@@ -2351,7 +1705,7 @@ export class KnowledgeGraph {
                     position: section.position,
                     isExpanded: false,
                     isTruncated: false,
-                    content: section.content || '' // Include content from tocData
+                    content: section.content || ''
                 });
             });
         }
@@ -2362,27 +1716,23 @@ export class KnowledgeGraph {
         return nextH1 ? nextH1.position : Infinity;
     }
 
+    // handleNodeClick, expandNode, collapseNode, updateGraphVisualization and the
+    // drag handlers belong to a force layout. Nothing in this file creates its
+    // simulation, and the radial tree has its own click handler.
     handleNodeClick(event, d) {
-        console.log('Node clicked:', d);
-
-        // Check if node has children and is expandable
         if (d.hasChildren && !d.isExpanded) {
             this.expandNode(d);
         } else if (d.isExpanded) {
             this.collapseNode(d);
         } else {
-            // For nodes without children, just select them
             this.toggleNodeSelection(d);
         }
     }
 
     expandNode(node) {
-        console.log(`Expanding node: ${node.label}`);
         
-        // Show loader
         this.showLoader();
         
-        // Find child nodes from the same page
         const childNodes = this.allTOCData.filter(child => 
             child.pageUrl === node.pageUrl && 
             child.level === node.level + 1 &&
@@ -2391,13 +1741,10 @@ export class KnowledgeGraph {
         );
         
         if (childNodes.length > 0) {
-            // Position child nodes around the parent
             this.positionChildNodesAroundParent(node, childNodes);
             
-            // Add child nodes to the graph
             this.nodes.push(...childNodes);
             
-            // Create links from parent to children
             const newLinks = childNodes.map(child => ({
                 source: node.id,
                 target: child.id,
@@ -2409,16 +1756,12 @@ export class KnowledgeGraph {
             
             this.links.push(...newLinks);
             
-            // Mark node as expanded
             node.isExpanded = true;
             
-            // Update the visualization with better spacing
             this.updateGraphVisualization();
             
-            console.log(`Added ${childNodes.length} child nodes`);
         }
         
-        // Hide loader
         setTimeout(() => this.hideLoader(), 300);
     }
 
@@ -2429,28 +1772,23 @@ export class KnowledgeGraph {
         
         if (childCount === 0) return;
         
-        // Calculate positions in a circle around the parent
-        const radius = Math.max(150, childCount * 30); // Minimum radius, scales with child count
+        const radius = Math.max(150, childCount * 30);
         
         childNodes.forEach((child, index) => {
-            // Distribute children in a circle around the parent
             const angle = (2 * Math.PI * index) / childCount;
             const childX = parentX + radius * Math.cos(angle);
             const childY = parentY + radius * Math.sin(angle);
             
-            // Add some randomness to prevent perfect circles
+            // Small random offsets avoid a perfect circle.
             const randomOffset = 20;
             child.x = childX + (Math.random() - 0.5) * randomOffset;
             child.y = childY + (Math.random() - 0.5) * randomOffset;
             
-            console.log(`Positioned child ${child.label} at (${child.x}, ${child.y})`);
         });
     }
 
     collapseNode(node) {
-        console.log(`Collapsing node: ${node.label}`);
         
-        // Find all child nodes to remove
         const childNodes = this.nodes.filter(n => 
             n.pageUrl === node.pageUrl && 
             n.level > node.level &&
@@ -2459,28 +1797,22 @@ export class KnowledgeGraph {
         );
         
         if (childNodes.length > 0) {
-            // Remove child nodes
             this.nodes = this.nodes.filter(n => !childNodes.includes(n));
             
-            // Remove links involving child nodes
             this.links = this.links.filter(link => {
                 const sourceId = link.source.id || link.source;
                 const targetId = link.target.id || link.target;
                 return !childNodes.some(child => child.id === sourceId || child.id === targetId);
             });
             
-            // Mark node as collapsed
             node.isExpanded = false;
             
-            // Update the visualization
             this.updateGraphVisualization();
             
-            console.log(`Removed ${childNodes.length} child nodes`);
         }
     }
 
     findNextSiblingPosition(node) {
-        // Find the position of the next sibling at the same level
         const siblings = this.allTOCData.filter(n => 
             n.pageUrl === node.pageUrl && 
             n.level === node.level &&
@@ -2496,9 +1828,7 @@ export class KnowledgeGraph {
 
     toggleNodeSelection(node) {
         const sidebar = this.wholeContainer?.querySelector('.quiz-items-container') || this.wholeContainer?.querySelector('.sidebar') || this.container.querySelector('.sidebar') || this.container;
-        console.log("Sidebar found:", sidebar)
         if (this.selectedNodes.has(node.id)) {
-            // Deselect node
             this.selectedNodes.delete(node.id);
             
             const listItems = sidebar.querySelectorAll(`[data-id="${CSS.escape(String(node.id))}"], [data-quiz-id="${CSS.escape(String(node.id))}"]`);
@@ -2507,12 +1837,10 @@ export class KnowledgeGraph {
                 setTimeout(() => listItem.remove(), 300);
             });
         } else {
-            // Select node and add rich card to sidebar
             this.selectedNodes.add(node.id);
             this.showNodeDetails(node);
         }
         
-        // Update button state
         const generateButton = this.wholeContainer.querySelector('#generate-summative-btn');
         if (generateButton) {
             const hasSelectedNodes = this.selectedNodes.size > 0;
@@ -2521,48 +1849,37 @@ export class KnowledgeGraph {
             generateButton.style.cursor = hasSelectedNodes ? 'pointer' : 'not-allowed';
         }
         
-        // Save selected nodes to localStorage
         localStorage.setItem('knowledgeGraphSelectedNodes', 
             JSON.stringify(Array.from(this.selectedNodes)));
     }
 
     showNodeDetails(node) {
-        // Just call selectNodeForQuiz directly since we're using sidebar only
+        // The sidebar is the only place that shows the selection.
         this.selectNodeForQuiz(node);
     }
 
     selectNodeForQuiz(node) {
-        console.log('Current sidebar dictionary size:', this.sidebarNodes.size);
         
-        // Add the node to quiz selection if not already selected
         if (!this.selectedNodes.has(node.id)) {
             this.selectedNodes.add(node.id);
-        } else {
-            console.log('Node already in selected nodes:', node.id);
         }
         
-        // Just add the selected item to the sidebar list with delete option
+        // Adds the node to the quiz selection list. The quiz button reads the content and
+        // source back from the data attributes set here.
         const sidebar = this.wholeContainer.querySelector('.sidebar');
-        console.log('Adding node to sidebar:', node.id);
         
-        // Check if this item is already in the sidebar
         const existingItem = sidebar.querySelector(`[data-quiz-id="${CSS.escape(String(node.id))}"]`);
-        console.log('Existing item:', existingItem);
         if (existingItem) {
-            console.log('Item already exists, returning');
-            return; // Already added
+            return;
         }
         
-        // Create a new item for the quiz selection list
         const quizItem = document.createElement('div');
-        // PREVIOUS UNDERSTANDING: Content was stored in dataset attributes (lines 2386-2390)
-        // These dataset attributes are used for data extraction when generating quiz
         quizItem.dataset.quizId = node.id;
-        quizItem.dataset.content = node.content || ''; // Store content as data attribute
+        quizItem.dataset.content = node.content || '';
         quizItem.dataset.pageUrl = node.pageUrl || '';
         quizItem.dataset.domain = node.domain || '';
         quizItem.dataset.level = node.level || 0;
-        quizItem.dataset.position = node.position || 0; // Store position for scrolling
+        quizItem.dataset.position = node.position || 0;
         quizItem.style.cssText = `
             display: flex;
             align-items: center;
@@ -2576,7 +1893,6 @@ export class KnowledgeGraph {
             color: #2d3748;
         `;
         
-        // Get additional info for the component
         const pageUrl = node.pageUrl || node.url || '';
         const domain = node.domain || '';
         const tax = resolveChapterTaxonomy(pageUrl);
@@ -2589,16 +1905,7 @@ export class KnowledgeGraph {
             : (/^(127\.0\.0\.1|localhost)$/i.test(String(domain).trim()) ? '' : escapeSidebarText(domain));
         const rawVisitDate = this.getVisitDate(pageUrl);
         const visitDate = rawVisitDate && rawVisitDate !== 'Unknown' ? rawVisitDate : 'Chapter Section';
-        
-        // LOG: Verify content is being added to data attributes
-        console.log('🔍 ADDING CONTENT TO SIDEBAR ITEM:');
-        console.log('  - Node ID:', node.id);
-        console.log('  - Node Name:', node.name || node.label);
-        console.log('  - Content Length:', node.content ? node.content.length : 0);
-        console.log('  - Page URL:', pageUrl);
-        console.log('  - Domain:', domain);
-        console.log('  - Level:', node.level);
-        
+
         quizItem.innerHTML = `
             <div style="flex: 1; margin-right: 8px;">
                 <div style="font-weight: 500; margin-bottom: 2px;">${escapeSidebarText(node.name || node.label)}</div>
@@ -2619,25 +1926,12 @@ export class KnowledgeGraph {
                 justify-content: center;
             ">×</button>
         `;
-        
-        // LOG: Verify data attributes were set correctly
-        console.log('✅ DATA ATTRIBUTES SET:');
-        console.log('  - data-quiz-id:', quizItem.dataset.quizId);
-        console.log('  - data-content length:', quizItem.dataset.content ? quizItem.dataset.content.length : 0);
-        console.log('  - data-page-url:', quizItem.dataset.pageUrl);
-        console.log('  - data-domain:', quizItem.dataset.domain);
-        console.log('  - data-level:', quizItem.dataset.level);
-        console.log('  - data-position:', quizItem.dataset.position);
-        
-        // Add click handler for remove button
+
         const removeBtn = quizItem.querySelector('.remove-quiz-item');
         removeBtn.addEventListener('click', () => {
             this.selectedNodes.delete(node.id);
             quizItem.remove();
-            
-            console.log('Removed node from sidebar:', node.id);
-            
-            // Update button state
+
             const generateButton = this.wholeContainer.querySelector('#generate-summative-btn');
             if (generateButton) {
                 const hasSelectedNodes = this.selectedNodes.size > 0;
@@ -2647,26 +1941,20 @@ export class KnowledgeGraph {
             }
         });
         
-        // Insert into the scrollable quiz items container
         const quizItemsContainer = sidebar.querySelector('.quiz-items-container');
-        console.log('Quiz items container found:', quizItemsContainer);
         
         if (quizItemsContainer) {
             quizItemsContainer.appendChild(quizItem);
-            console.log('Quiz item appended to quiz items container');
         } else {
-            // Fallback: insert before button container
+            // Without the scroll area, insert above the buttons.
             const buttonContainer = sidebar.querySelector('div[style*="position: absolute; bottom"]');
             if (buttonContainer) {
                 sidebar.insertBefore(quizItem, buttonContainer);
-                console.log('Quiz item inserted before button container (fallback)');
             } else {
                 sidebar.appendChild(quizItem);
-                console.log('Quiz item appended to sidebar (fallback)');
             }
         }
         
-        // Update button state
         const generateButton = this.wholeContainer.querySelector('#generate-summative-btn');
         if (generateButton) {
             const hasSelectedNodes = this.selectedNodes.size > 0;
@@ -2675,62 +1963,31 @@ export class KnowledgeGraph {
             generateButton.style.cursor = hasSelectedNodes ? 'pointer' : 'not-allowed';
         }
         
-        // Save selected nodes to localStorage
         localStorage.setItem('knowledgeGraphSelectedNodes', 
             JSON.stringify(Array.from(this.selectedNodes)));
     }
 
-    resetToH1Level() {
-        console.log('Resetting to H1 level');
-        
-        // Show loader
-        this.showLoader();
-        
-        // Reset to only H1 nodes
-        this.nodes = this.allTOCData.filter(node => node.level === 1);
-        this.links = this.buildInitialLinks(this.nodes);
-        
-        // Reset all expansion states
-        this.allTOCData.forEach(node => {
-            node.isExpanded = false;
-        });
-        
-        // Clear selected nodes
-        this.selectedNodes.clear();
-        
-        // Update the visualization
-        this.updateGraphVisualization();
-        
-        // Hide loader
-        setTimeout(() => this.hideLoader(), 300);
-    }
-
     updateGraphVisualization() {
-        // Update simulation with new data
         this.simulation.nodes(this.nodes);
         this.simulation.force('link').links(this.links);
         
-        // Update existing nodes and links
         this.updateNodesAndLinks();
         
-        // Adjust simulation forces based on number of nodes
         const nodeCount = this.nodes.length;
         if (nodeCount > 20) {
-            // For many nodes, reduce forces to prevent chaos
+            // Weaker forces keep a large graph stable.
             this.simulation.force('charge').strength(-1500);
             this.simulation.force('collision').radius(d => d.size + 60);
         } else {
-            // For fewer nodes, use stronger forces for better spacing
+            // Stronger forces spread out a small graph.
             this.simulation.force('charge').strength(-3000);
             this.simulation.force('collision').radius(d => d.size + 80);
         }
         
-        // Restart simulation with higher energy for better spacing
         this.simulation.alpha(0.5).restart();
     }
 
     updateNodesAndLinks() {
-        // Update links
         this.linkGroup.selectAll('line')
             .data(this.links, d => `${d.source.id || d.source}-${d.target.id || d.target}`)
             .join(
@@ -2743,19 +2000,16 @@ export class KnowledgeGraph {
                 exit => exit.remove()
             );
         
-        // Update nodes
         const nodeUpdate = this.nodeGroup.selectAll('g')
             .data(this.nodes, d => d.id);
         
         const nodeEnter = nodeUpdate.enter()
             .append('g')
             .each(function(d, i, nodes) {
-                // Only set position for new nodes that don't have one
                 if (d.x === null || d.y === null) {
                     const width = this.parentNode.parentNode.clientWidth || 1200;
                     const height = this.parentNode.parentNode.clientHeight || 800;
-                    
-                    // Use a more spread out grid layout
+                    // Lay out nodes without a position in a grid.
                     const totalNodes = nodes.length;
                     const cols = Math.ceil(Math.sqrt(totalNodes));
                     const rows = Math.ceil(totalNodes / cols);
@@ -2765,13 +2019,11 @@ export class KnowledgeGraph {
                     const col = i % cols;
                     const row = Math.floor(i / cols);
                     
-                    // Add more spacing between nodes
                     d.x = (col + 1) * colWidth + (Math.random() - 0.5) * colWidth * 0.2;
                     d.y = (row + 1) * rowHeight + (Math.random() - 0.5) * rowHeight * 0.2;
                 }
             });
         
-        // Add circles to new nodes
         nodeEnter.append('circle')
             .attr('r', d => d.size)
             .attr('fill', d => {
@@ -2784,9 +2036,9 @@ export class KnowledgeGraph {
                 if (this.selectedNodes.has(d.id)) {
                     return '#ffd700';
                 } else if (d.hasChildren && !d.isExpanded) {
-                    return '#8e1537'; // Blue border for expandable nodes
+                    return '#8e1537';
                 } else if (d.isExpanded) {
-                    return '#560d22'; // Darker border for expanded nodes
+                    return '#560d22';
                 }
                 return 'none';
             })
@@ -2794,7 +2046,7 @@ export class KnowledgeGraph {
                 if (this.selectedNodes.has(d.id)) {
                     return 3;
                 } else if (d.hasChildren) {
-                    return 2; // Thicker border for expandable nodes
+                    return 2;
                 }
                 return 0;
             })
@@ -2803,7 +2055,6 @@ export class KnowledgeGraph {
                 this.handleNodeClick(event, d);
             });
         
-        // Add labels to new nodes
         nodeEnter.append('text')
             .text(d => d.label)
             .attr('x', 15)
@@ -2811,10 +2062,8 @@ export class KnowledgeGraph {
             .style('font-size', '12px')
             .style('fill', '#2d3748');
         
-        // Remove old nodes
         nodeUpdate.exit().remove();
         
-        // Update node labels
         this.nodeLabelGroup.selectAll('text')
             .data(this.nodes, d => d.id)
             .join(
@@ -2835,19 +2084,17 @@ export class KnowledgeGraph {
     fitToView() {
         if (!this.svg || !this.nodes || !this.nodes.length) return;
         
-        // Wait for nodes to have positions
         const nodesWithPositions = this.nodes.filter(node => 
             node.x !== null && node.y !== null && 
             !isNaN(node.x) && !isNaN(node.y)
         );
         
         if (nodesWithPositions.length === 0) {
-            // If no nodes have positions yet, try again later
+            // No node has a position yet, so try again later.
             setTimeout(() => this.fitToView(), 500);
             return;
         }
         
-        // Calculate bounds of positioned nodes
         const bounds = nodesWithPositions.reduce((acc, node) => {
             acc.minX = Math.min(acc.minX, node.x);
             acc.maxX = Math.max(acc.maxX, node.x);
@@ -2858,25 +2105,20 @@ export class KnowledgeGraph {
         
         if (bounds.minX === Infinity) return;
         
-        // Add padding
         const padding = 100;
         const width = bounds.maxX - bounds.minX + padding * 2;
         const height = bounds.maxY - bounds.minY + padding * 2;
         
-        // Calculate scale to fit
         const scaleX = this.width / width;
         const scaleY = this.height / height;
-        const scale = Math.min(scaleX, scaleY, 1); // Don't zoom in beyond 1:1
+        const scale = Math.min(scaleX, scaleY, 1); // Never enlarge
         
-        // Calculate center
         const centerX = (bounds.minX + bounds.maxX) / 2;
         const centerY = (bounds.minY + bounds.maxY) / 2;
         
-        // Calculate translate to center the graph
         const translateX = this.width / 2 - centerX * scale;
         const translateY = this.height / 2 - centerY * scale;
         
-        // Apply transform
         const transform = d3.zoomIdentity
             .translate(translateX, translateY)
             .scale(scale);
@@ -2886,7 +2128,6 @@ export class KnowledgeGraph {
             .call(d3.zoom().transform, transform);
     }
 
-    // Updated drag handlers with simulation reference
     dragstarted(event, d) {
         if (!event.active) this.simulation.alphaTarget(0.3).restart();
         d.fx = d.x;
@@ -2904,132 +2145,6 @@ export class KnowledgeGraph {
         d.fy = null;
     }
 
-    async getSelectedNodesSummaries() {
-        const summaries = [];
-        
-        try {
-            const dbManager = await getDBInstance();
-            if (!dbManager || !dbManager.db) {
-                throw new Error('Database not properly initialized');
-            }
-
-            for (const nodeId of this.selectedNodes) {
-                const node = this.nodes.find(n => n.id === nodeId);
-                if (!node) continue;
-
-                console.log('Processing node:', node);
-                console.log('Node chapter:', node.chapter);
-                console.log('Node pageUrl:', node.pageUrl);
-
-                try {
-                    // Extract the normalized URL from the node ID for chapterMap lookup
-                    let chapterKey = node.chapter;
-                    
-                    // If node.chapter is not available, try to extract from node.id or node.pageUrl
-                    if (!chapterKey) {
-                        if (node.id && node.id.startsWith('http')) {
-                            // Extract the base URL from the node ID (remove hash fragment)
-                            const url = new URL(node.id);
-                            chapterKey = `${url.protocol}//${url.host}${url.pathname}`;
-                            console.log('Extracted chapterKey from node.id:', chapterKey);
-                        } else if (node.pageUrl) {
-                            chapterKey = node.pageUrl;
-                            console.log('Using node.pageUrl as chapterKey:', chapterKey);
-                        }
-                    } else {
-                        console.log('Using node.chapter as chapterKey:', chapterKey);
-                    }
-                    
-                    const chapterMapData = await getTOCFromChapterMap(chapterKey);
-                    if (!chapterMapData?.tocData.length) continue;
-
-                    if (node.type === 'chapter') {
-                        // For chapter nodes, use the page title and URL
-                        const content = `Chapter: ${chapterMapData.title}\nURL: ${chapterMapData.url}`;
-                        summaries.push({
-                            title: node.label,
-                            content: content
-                        });
-                    } else if (node.type === 'section') {
-                        // 🔍 DETAILED LOGGING: Section content matching process
-                        console.log(`🔍 Matching section "${node.label}"`);
-                        // Uncomment below for detailed matching analysis
-                        /*
-                        console.group(`🔍 SECTION CONTENT MATCHING for "${node.label}"`);
-                        console.log('🎯 Looking for TOC entry matching node label:', node.label);
-                        console.log('📋 Available TOC entries to match against:');
-                        chapterMapData.tocData.forEach((entry, index) => {
-                            console.log(`  ${index + 1}. "${entry.text}" (Level ${entry.level})`);
-                        });
-                        */
-                        
-                        // Find matching TOC entry
-                        const tocEntry = chapterMapData.tocData.find(entry => 
-                            entry.text === node.label || 
-                            entry.text.includes(node.label) ||
-                            node.label.includes(entry.text)
-                        );
-
-                        if (tocEntry) {
-                            console.log(`✅ Found TOC match: "${tocEntry.text}" (${tocEntry.content ? tocEntry.content.length : 0} chars)`);
-                            /*
-                            console.log('✅ Found matching TOC entry:', {
-                                text: tocEntry.text,
-                                level: tocEntry.level,
-                                id: tocEntry.id,
-                                contentLength: tocEntry.content ? tocEntry.content.length : 0
-                            });
-                            */
-                            
-                            let content = tocEntry.content;
-                            
-                            // If no content, use URL fallback
-                            if (!content || content.trim() === '') {
-                                content = `Section: ${tocEntry.text}\nURL: ${chapterMapData.url}`;
-                                console.log('⚠️ Using URL fallback (no content):', tocEntry.text);
-                            } else {
-                                console.log('✅ Using content snippet:', tocEntry.text);
-                            }
-                            
-                            summaries.push({
-                                title: node.label,
-                                content: content
-                            });
-                        } else {
-                            // No matching TOC entry found, use URL fallback
-                            console.log('❌ No TOC match found for:', node.label);
-                            /*
-                            console.log('🔍 Attempted matches:');
-                            chapterMapData.tocData.forEach((entry, index) => {
-                                const exactMatch = entry.text === node.label;
-                                const includesLabel = entry.text.includes(node.label);
-                                const labelIncludesEntry = node.label.includes(entry.text);
-                                console.log(`  ${index + 1}. "${entry.text}" - exact: ${exactMatch}, includes: ${includesLabel}, reverse: ${labelIncludesEntry}`);
-                            });
-                            */
-                            
-                            const content = `Section: ${node.label}\nURL: ${chapterMapData.url}`;
-                            summaries.push({
-                                title: node.label,
-                                content: content
-                            });
-                            console.log('⚠️ Using URL fallback for unmatched section:', node.label);
-                        }
-                        // console.groupEnd();
-                    }
-                } catch (error) {
-                    console.error(`Error processing node ${nodeId}:`, error);
-                    // Continue with other nodes instead of breaking the entire process
-                }
-            }
-        } catch (error) {
-            console.error('Database error:', error);
-            showPopover(document, error.message || 'Failed to load summaries. Please try visiting some chapters first.', 'error');
-            return [];
-        }
-        
-        return summaries;
-    }
 }
 
 function createLoadingSpinner() {
@@ -3048,7 +2163,6 @@ function createLoadingSpinner() {
         animation: spin 1s linear infinite;
     `;
 
-    // Add keyframes for spinner animation
     const style = document.createElement('style');
     style.textContent = `
         @keyframes spin {
@@ -3093,21 +2207,19 @@ export function showKnowledgeGraph(shadowRoot) {
             document.removeEventListener('keydown', handleEscape);
         };
 
-        // Add click handlers for modal
         modal.addEventListener('click', (e) => {
             if (e.target === modal) {
                 closeKnowledgeGraphModal();
             }
         });
 
-        // Add escape key handler
         const handleEscape = (e) => {
             if (e.key === 'Escape') {
                 closeKnowledgeGraphModal();
             }
         };
 
-        // Clean up event listener when modal is hidden
+        // Remove the key listener once the window is hidden.
         const observer = new MutationObserver((mutations) => {
             mutations.forEach((mutation) => {
                 if (mutation.type === 'attributes' && mutation.attributeName === 'style') {
@@ -3154,12 +2266,10 @@ export function showKnowledgeGraph(shadowRoot) {
 
     const { modal, content, handleEscape } = modalInstance;
     
-    // Clear previous content except close button
     const closeButton = content.firstChild;
     content.innerHTML = '';
     content.appendChild(closeButton);
 
-    // Show modal and add spinner
     modal.style.display = 'flex';
     document.removeEventListener('keydown', handleEscape);
     document.addEventListener('keydown', handleEscape);
@@ -3167,10 +2277,8 @@ export function showKnowledgeGraph(shadowRoot) {
     const spinner = createLoadingSpinner();
     content.appendChild(spinner);
 
-    // Create new graph
     const graph = new KnowledgeGraph();
     
-    // Initialize and create visualization
     graph.initData().then(() => {
         if (spinner && spinner.parentNode === content) {
             content.removeChild(spinner);

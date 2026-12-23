@@ -1,6 +1,6 @@
 # Reading assignments and signed receipts
 
-The current workflow is [local reading reports](../README.md#reading-reports-for-class). Students download and submit an unsigned PDF themselves. No course service is required. The proposal below describes a possible future pilot with institutional verification.
+The current workflow is [local reading reports](progress.md#reading-reports-for-class). Students download and submit an unsigned PDF themselves. No course service is required. The proposal below describes a possible future pilot with institutional verification.
 The public reader, its illustrated badges and its local backups remain independent of course enrollment.
 
 ## What earns credit

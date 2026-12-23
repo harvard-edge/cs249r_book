@@ -206,7 +206,7 @@ export function awardMirror(rows, volume) {
   // An old tab can reset a volume and recreate the first row on the same
   // calendar day. Require evidence for every previously read section.
   const sections = chapterReads(rows, volume);
-  for (const {key, firstRead, chapter, items} of rows) {
+  for (const {key, chapter, items} of rows) {
     const corrections = items.filter(i => i.corrected).map(({key, firstAttempt, recovery}) =>
       ({key, firstAttempt, recovery}));
     if (chapter || corrections.length) {
