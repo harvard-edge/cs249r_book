@@ -93,6 +93,8 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> HtmlR
     if result.status == "skip":
         return result
     result.lego_focal_ok, message = _lego_focal(qmd)
+    if result.lego_focal_ok is None:
+        result.note("cell placement was not checked", message)
 
     kept = chapter_verify.BUILD_DIR / "html-audit" / volume / f"{result.chapter}.html"
     if skip_build:
@@ -102,13 +104,9 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> HtmlR
         result.build_ok = True
     else:
         options = (f"--{volume}", f"{volume}/{result.chapter}", "--skip-hygiene", "--skip-validate")
-        if not chapter_verify.build(result, "html", *options):
-            return result
         site = chapter_verify.BUILD_DIR / f"html-{volume}" / "chapters" / result.chapter
         built = site / volume / f"{chapter}.html"
-        if not built.is_file():
-            result.status = "fail"
-            result.notes += f"HTML missing at {built}; "
+        if not chapter_verify.build(result, "html", options, [built]):
             return result
         kept.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(built, kept)
@@ -119,6 +117,7 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> HtmlR
         not result.html_error_hits
         and result.html_math_artifacts_clean
         and result.html_spurious_clean
+        and result.lego_focal_ok is not None
         and result.prose_ok
         and result.registry_ok
     )
@@ -132,8 +131,9 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> HtmlR
 
 def _check_page(result: HtmlResult, page: Path) -> None:
     """Record the errors on a page."""
-    text = visible_text(page.read_text(encoding="utf-8", errors="replace"))
-    result.html_error_hits = [p.pattern for p in HTML_ERROR_PATTERNS if p.search(text)]
+    html = page.read_text(encoding="utf-8", errors="replace")
+    text, with_math = visible_text(html), visible_text(html, math=True)
+    result.html_error_hits = [p.pattern for p in HTML_ERROR_PATTERNS if p.search(with_math)]
     if not text.strip():
         result.html_error_hits.append("the page has no text")
     result.html_math_artifact_hits = math_artifacts(text)
@@ -147,10 +147,11 @@ def _check_page(result: HtmlResult, page: Path) -> None:
         result.note("spurious .0", spurious[:2])
 
 
-def visible_text(html: str) -> str:
+def visible_text(html: str, math: bool = False) -> str:
     """Return the text of a page that readers see, on one line.
 
-    Code, scripts, and what MathJax and pseudocode.js will draw are left out.
+    Code and scripts are left out, and so is what MathJax and pseudocode.js will draw, unless
+    ``math`` is true.
     """
     from bs4 import BeautifulSoup
 
@@ -160,8 +161,9 @@ def visible_text(html: str) -> str:
         return ""
     for tag in content(["script", "style", "annotation", "mjx-assistive-mml", "pre", "code"]):
         tag.decompose()
-    for tag in content.find_all(class_=re.compile(r"\bmath\b|pseudocode")):
-        tag.decompose()
+    if not math:
+        for tag in content.find_all(class_=re.compile(r"\bmath\b|pseudocode")):
+            tag.decompose()
     return re.sub(r"\s+", " ", content.get_text(separator=" "))
 
 
@@ -186,18 +188,23 @@ def _audit_spurious(page: Path) -> tuple[bool, list[str]]:
     return False, [line for line in (done.stdout or done.stderr).splitlines() if line.strip()][:10]
 
 
-def _lego_focal(qmd: Path) -> tuple[bool, str]:
-    """Run ``lego_focal_verify.py`` on a chapter; return what it says about it."""
+def _lego_focal(qmd: Path) -> tuple[bool | None, str]:
+    """Run ``lego_focal_verify.py`` on a chapter; return its verdict and its summary.
+
+    The verdict is None if the script did not finish.
+    """
     done = subprocess.run(
         [sys.executable, str(SCRIPTS / "lego_focal_verify.py"), str(qmd)],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
     )
-    lines = (done.stdout + done.stderr).strip().splitlines()
-    if not lines:
-        return done.returncode == 0, "no inline Python refs"
-    return done.returncode == 0 and any("issues=0" in line for line in lines), " ".join(lines[0].split()[2:])
+    if done.returncode == 0 and not done.stdout.strip():
+        return True, "no inline Python refs"
+    summary = re.search(r"ok=\d+/\d+ .*issues=\d+", done.stdout)
+    if not summary:
+        return None, (done.stderr or done.stdout).strip()[-200:]
+    return done.returncode == 0, summary[0]
 
 
 AUDIT = Audit(

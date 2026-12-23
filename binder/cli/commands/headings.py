@@ -92,6 +92,9 @@ class HeadingsCommand:
             return False
         vols = selected_volumes(ns, default_all=False, book_dir=book_dir)
         files = self._resolve_files(ns.path, vols)
+        if not files:
+            console.print(f"[red]❌ No .qmd files in {ns.path or ', '.join(vols) or book_dir}[/red]")
+            return False
 
         if ns.subcommand == "check":
             return self._run_check(files)
@@ -132,7 +135,7 @@ class HeadingsCommand:
         An existing ``--path`` file or directory wins (``run`` rejects one
         that does not exist). Otherwise collects ``.qmd`` files for the
         selected volume(s) (or the whole book) under the book directory via
-        ``iter_qmd_files``.
+        ``iter_qmd_files``, or nothing if one of those volumes has none.
         """
         if path:
             p = Path(path)
@@ -141,8 +144,10 @@ class HeadingsCommand:
             if p.is_dir():
                 return [str(f) for f in iter_qmd_files(p)]
         book_dir = self.config_manager.book_dir
-        roots = [book_dir / volume for volume in volumes] or [book_dir]
-        return sorted({str(f) for root in roots for f in iter_qmd_files(root)})
+        found = [list(iter_qmd_files(book_dir / volume)) for volume in volumes]
+        if not all(found):  # a volume without files must not pass because another has some
+            return []
+        return sorted({str(f) for files in found or [iter_qmd_files(book_dir)] for f in files})
 
     # ------------------------------------------------------------------
     # Subcommand runners

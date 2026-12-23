@@ -414,9 +414,9 @@ class DoctorCommand:
                 cwd=self.config_manager.root_dir
             )
 
-            if result.returncode == 0:
-                branch = result.stdout.strip()
-                self._add("Git", "Current Branch", True, f"✅ {branch}")
+            result.check_returncode()
+            branch = result.stdout.strip()
+            self._add("Git", "Current Branch", True, f"✅ {branch}")
 
             # Check for uncommitted changes
             result = subprocess.run(
@@ -426,14 +426,16 @@ class DoctorCommand:
                 cwd=self.config_manager.root_dir
             )
 
-            if result.returncode == 0:
-                changes = result.stdout.strip()
-                if changes:
-                    change_count = len(changes.split('\n'))
-                    self._add("Git", "Working Tree", True, f"📝 {change_count} uncommitted changes")
-                else:
-                    self._add("Git", "Working Tree", True, "✅ Clean")
+            result.check_returncode()
+            changes = result.stdout.strip()
+            if changes:
+                change_count = len(changes.split('\n'))
+                self._add("Git", "Working Tree", True, f"📝 {change_count} uncommitted changes")
+            else:
+                self._add("Git", "Working Tree", True, "✅ Clean")
 
+        except subprocess.CalledProcessError as e:
+            self._add("Git", "Status Check", False, "❌ Error checking git status", e.stderr.strip())
         except Exception as e:
             self._add("Git", "Status Check", False, "❌ Error checking git status", str(e))
 

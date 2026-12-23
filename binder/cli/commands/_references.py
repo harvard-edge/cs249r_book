@@ -10,6 +10,7 @@ full runs with S2_API_KEY set will be slow; use --limit for quick tests.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -163,7 +164,7 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
     """Validate each reference in its own Python subprocess so one crash cannot abort the run.
 
     Each child runs ``_CHILD_SCRIPT`` with a 90-second timeout. A timeout, a
-    nonzero exit, or empty output yields an ``error`` result. Returns
+    nonzero exit, or an answer that is not understood yields an ``error`` result. Returns
     namespaces with ``status``, ``title``, and ``source``, and prints one
     progress line per reference when ``console`` is given.
     """
@@ -196,7 +197,7 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
                 console.print(f"  [{i+1:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  ! error (crash)")
             continue
         parts = proc.stdout.strip().split("\t", 2)
-        status = parts[0] if parts else "error"
+        status = parts[0] if parts[0] in ("verified", "not_found", "author_mismatch") else "error"
         source = (parts[1] or None) if len(parts) > 1 else None
         title_out = parts[2] if len(parts) > 2 else ref.title
         results.append(SimpleNamespace(status=status, title=title_out, source=source))
@@ -208,6 +209,17 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
             else:
                 console.print(f"  [{i+1:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  {icon} {status}{src}")
     return results
+
+
+def _fingerprint(ref: Any) -> str:
+    """Identify what is looked up for a reference, so that a changed entry is checked again."""
+    fields = json.dumps([ref.title, ref.authors, ref.doi, ref.arxiv_id])
+    return hashlib.sha256(fields.encode()).hexdigest()
+
+
+def _is_verified(cached: dict, ref: Any) -> bool:
+    """Tell whether the cache has this reference, as it is now, as verified."""
+    return cached.get("status") == "verified" and cached.get("fingerprint") == _fingerprint(ref)
 
 
 def _load_cache(cache_path: Path) -> Dict[str, dict]:
@@ -253,21 +265,22 @@ def run(
     *,
     output_path: Optional[Path] = None,
     limit: Optional[int] = None,
-    dedupe: bool = True,
-    resilient: bool = True,
     console: Optional[Any] = None,
     cache_path: Optional[Path] = None,
     skip_verified: bool = False,
     thorough: bool = False,
     only_keys: Optional[List[str]] = None,
+    strict_keys: bool = False,
 ) -> Tuple[bool, int, List[dict], int]:
     """
     Load .bib files, validate refs against academic DBs, optionally write report.
 
-    cache_path: if set, read/write verification cache (key -> {status, source, date}).
-    skip_verified: only validate refs not already verified in cache (ignored if thorough).
+    cache_path: if set, read/write verification cache (key -> {status, source, date, fingerprint}).
+    skip_verified: only validate refs that the cache does not have as verified with the same
+        title, authors, DOI and arXiv ID (ignored if thorough).
     thorough: revalidate all refs and ignore cache for filtering.
     only_keys: if set, validate only these citation keys (e.g. from a previous report).
+    strict_keys: report each of ``only_keys`` that has no entry.
 
     Returns:
         (passed, elapsed_ms, issues, ref_count)
@@ -304,22 +317,23 @@ def run(
     if not all_refs:
         return True, int((time.time() - t0) * 1000), [], 0
 
-    if dedupe:
-        all_refs = _dedupe_refs(all_refs)
-
-    # Restrict to a subset of keys (e.g. from --only-from-report or --only-keys) before limit
+    issues: List[dict] = []
     if only_keys is not None:
-        allowed = set(only_keys)
-        all_refs = [(k, r) for k, r in all_refs if k in allowed]
-        if not all_refs and console:
-            console.print(f"[yellow]No .bib entries matched the {len(allowed)} key(s) to check.[/yellow]")
-        if not all_refs:
-            return True, int((time.time() - t0) * 1000), [], 0
+        found = {key for key, _ in all_refs}
+        for key in sorted(set(only_keys) - found):
+            if console:
+                console.print(f"[yellow]Not checked, no such entry: {key}[/yellow]")
+            if strict_keys:
+                message = "no entry with this key and a title that can be looked up"
+                issues.append({"file": key, "line": 0, "code": "references", "message": message, "severity": "error"})
+        all_refs = [(k, r) for k, r in all_refs if k in only_keys]
 
-    # Optionally skip refs already verified in cache
+    # After the keys are chosen, so that a chosen entry is not dropped for its twin.
+    all_refs = _dedupe_refs(all_refs)
+
     if skip_verified and not thorough and cache_path:
         cache = _load_cache(cache_path)
-        all_refs = [(k, r) for k, r in all_refs if cache.get(k, {}).get("status") != "verified"]
+        all_refs = [(k, r) for k, r in all_refs if not _is_verified(cache.get(k, {}), r)]
 
     if limit is not None:  # after the verified ones are gone, so each run checks new ones
         all_refs = all_refs[:limit]
@@ -328,9 +342,8 @@ def run(
     keys = [k for k, _ in all_refs]
     n = len(refs)
 
-    if n == 0:
-        # All refs were skipped as already verified
-        return True, int((time.time() - t0) * 1000), [], 0
+    if n == 0:  # none was chosen, or all were verified before
+        return not issues, int((time.time() - t0) * 1000), issues, 0
 
     if console:
         if only_keys is not None:
@@ -344,40 +357,13 @@ def run(
         else:
             console.print("(Optional: OPENALEX_KEY, S2_API_KEY for better coverage)\n")
 
-    if resilient:
-        results = _validate_resilient(keys, refs, console)
-    else:
-        config = ValidatorConfig()
-        if os.environ.get("OPENALEX_KEY"):
-            config.openalex_key = os.environ["OPENALEX_KEY"]
-        if os.environ.get("S2_API_KEY"):
-            config.s2_api_key = os.environ["S2_API_KEY"]
-        validator = Validator(config)
-        key_w = min(36, max(12, max(len(k) for k in keys) if keys else 12))
-
-        def progress(event: Any) -> None:
-            """Print one progress line per validator result event when a console is set."""
-            if event.event_type == "result" and console:
-                r = event.result
-                idx = event.index + 1
-                key = keys[event.index] if event.index < len(keys) else ""
-                icon = {"verified": "\u2713", "not_found": "?", "author_mismatch": "~"}.get(r.status, "!")
-                src = f" ({r.source})" if r.source else ""
-                if r.status == "verified":
-                    console.print(f"  [{idx:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  {icon} verified{src}")
-                else:
-                    console.print(f"  [{idx:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  {icon} {r.status}{src}")
-
-        results = validator.check(refs, progress=progress)
-
+    results = _validate_resilient(keys, refs, console)
     elapsed_ms = int((time.time() - t0) * 1000)
     verified = sum(1 for r in results if r.status == "verified")
     not_found = sum(1 for r in results if r.status == "not_found")
     mismatch = sum(1 for r in results if r.status == "author_mismatch")
     errors = sum(1 for r in results if r.status == "error")
-    passed = (not_found == 0 and mismatch == 0 and errors == 0)
 
-    issues: List[dict] = []
     for key, r in zip(keys, results):
         if r.status == "not_found":
             issues.append({"file": key, "line": 0, "code": "references", "message": r.title, "severity": "error"})
@@ -445,12 +431,17 @@ def run(
     if cache_path is not None:
         now = datetime.now(timezone.utc).isoformat()
         updates = {
-            key: {"status": r.status, "source": r.source or "", "date": now}
-            for key, r in zip(keys, results)
+            key: {
+                "status": r.status,
+                "source": r.source or "",
+                "date": now,
+                "fingerprint": _fingerprint(ref),
+            }
+            for key, ref, r in zip(keys, refs, results)
         }
         _save_cache(Path(cache_path), updates)
 
-    return passed, elapsed_ms, issues, n
+    return not issues, elapsed_ms, issues, n
 
 
 def check_references(
@@ -479,13 +470,13 @@ def check_references(
         [repo_root / path for path in options.get("refs_file") or DEFAULT_BIB_REL_PATHS],
         output_path=Path(output) if output else None,
         limit=options.get("refs_limit"),
-        dedupe=True,
-        resilient=True,
         console=console,
         cache_path=path_of("refs_cache") or repo_root / ".references_verified.json",
         skip_verified=options.get("refs_skip_verified", False),
         thorough=options.get("refs_thorough", False),
         only_keys=only_keys,
+        # An entry in an old report may have been removed since, which settles it.
+        strict_keys=keys_file is not None and report is None,
     )
     issues = [
         ValidationIssue(

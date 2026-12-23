@@ -109,7 +109,8 @@ def find_chapter(name: str, among: Sequence[str]) -> Optional[str]:
 def start(record: type[ChapterResult], volume: str, chapter: str) -> tuple[ChapterResult, Path]:
     """Check a chapter's source, and return the new record and the source file.
 
-    The status is ``skip`` if the file does not exist, and ``pending`` otherwise.
+    The status is ``skip`` if the file does not exist, ``fail`` if a check of the source fails,
+    and ``pending`` otherwise.
     """
     qmd = BOOK_DIR / volume / f"{chapter}.qmd"
     result = record(
@@ -127,6 +128,8 @@ def start(record: type[ChapterResult], volume: str, chapter: str) -> tuple[Chapt
     result.prose_ok, message = run_cells(qmd)
     if not result.prose_ok:
         result.note("prose", message)
+    if not (result.registry_ok and result.prose_ok):
+        result.status = "fail"
     return result, qmd
 
 
@@ -151,8 +154,16 @@ def run_cells(qmd: Path, timeout: int = 120) -> tuple[bool, str]:
     return True, "ok"
 
 
-def build(result: ChapterResult, kind: str, *arguments: str) -> bool:
-    """Run ``binder build <kind>``, record how it went, and keep its output in a log."""
+def build(
+    result: ChapterResult, kind: str, arguments: Sequence[str], outputs: Sequence[Path]
+) -> bool:
+    """Run ``binder build <kind>``, record how it went, and keep its output in a log.
+
+    The build must write every file in ``outputs``. Copies from an earlier build are deleted
+    first, so an old page can never be checked in place of a new one.
+    """
+    for path in outputs:
+        path.unlink(missing_ok=True)
     log = BUILD_DIR / "audit" / f"{kind}-{result.vol}-{result.chapter}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -163,7 +174,12 @@ def build(result: ChapterResult, kind: str, *arguments: str) -> bool:
     if not result.build_ok:
         result.status = "fail"
         result.notes += f"build failed ({log}); "
-    return result.build_ok
+        return False
+    missing = [str(path) for path in outputs if not path.is_file()]
+    if missing:
+        result.status = "fail"
+        result.note("missing after the build", missing)
+    return not missing
 
 
 def _run(command: Sequence[str], **options) -> subprocess.CompletedProcess:
@@ -253,7 +269,7 @@ class Audit:
     def main(self, description: Optional[str], arguments: Optional[Sequence[str]] = None) -> int:
         """Check the chapters that the command line names, saving the ledger after each one.
 
-        Returns 1 if a chapter fails and 2 if none was named.
+        Returns 0 only if every chapter passes, and 2 if none was named.
         """
         parser = self._parser(description)
         args = parser.parse_args(arguments)
@@ -279,7 +295,7 @@ class Audit:
             ledger["chapters"][key] = asdict(result)
             self.save(ledger)
             print(f"  {result.status.upper()} ({result.build_seconds}s) — {result.notes[:120]}")
-            failed |= result.status == "fail"
+            failed |= result.status != "pass"
         print(f"\nLedger: {self.ledger_file}\nTable:  {self.table_file}")
         return int(failed)
 
@@ -322,7 +338,11 @@ class Audit:
             parser.error("Chapters need a volume: --volume VOL, or put them after --volN")
         if args.all:
             volumes = [v for v in VOLUMES if v in wanted] or VOLUMES
-            return [(v, chapter) for v in volumes for chapter in chapters(v, self.book_dir)]
+            listed = {volume: chapters(volume, self.book_dir) for volume in volumes}
+            empty = [volume for volume, names in listed.items() if not names]
+            if empty:
+                parser.error(f"No chapters are configured for {', '.join(empty)}")
+            return [(volume, name) for volume, names in listed.items() for name in names]
         targets = []
         for volume in (v for v in VOLUMES if v in wanted):
             if not wanted[volume]:

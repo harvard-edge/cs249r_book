@@ -83,6 +83,7 @@ def test_what_is_looked_up(lookup):
         ("not_found", "Paper That Nobody Ever Wrote"),
         ("author_mismatch", "author_mismatch: Paper That Nobody Ever Wrote"),
         ("timeout", "error: Paper That Nobody Ever Wrote"),
+        ("maybe", "error: Paper That Nobody Ever Wrote"),
         ("crash", "error: Paper That Nobody Ever Wrote"),
     ],
 )
@@ -92,9 +93,20 @@ def test_an_entry_that_is_not_confirmed_is_reported(lookup, answer, message):
 
 
 def test_each_limited_run_goes_on_where_the_last_one_stopped(lookup):
-    for _ in range(3):
-        check(lookup, refs_limit=1, refs_skip_verified=True)
+    counts = [
+        check(lookup, refs_limit=1, refs_skip_verified=True).files_checked for _ in range(3)
+    ]
+    assert counts == [1, 1, 0]
     assert lookup.asked == ["A Study of Large Training Systems", "Paper That Nobody Ever Wrote"]
+
+
+def test_a_changed_entry_is_looked_up_again(lookup):
+    check(lookup)
+    lookup.asked.clear()
+    bib = lookup.root / "books" / "references.bib"
+    bib.write_text(BIB.replace("Doe, Jo", "Roe, Jo"), encoding="utf-8")
+    check(lookup, refs_skip_verified=True)
+    assert lookup.asked == ["Paper That Nobody Ever Wrote"]
 
 
 def test_thorough_looks_up_verified_entries_again(lookup):
@@ -127,6 +139,17 @@ def test_a_file_of_keys_chooses_what_to_check(lookup):
     (lookup.root / "keys.txt").write_text("good2020\n\n")
     check(lookup, refs_only_keys_file="keys.txt")
     assert lookup.asked == ["A Study of Large Training Systems"]
+
+
+def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):
+    (lookup.root / "keys.txt").write_text("twin2020\nnone2020\n")
+    result = check(lookup, refs_only_keys_file="keys.txt")
+    assert result.files_checked == 1 and [issue.file for issue in result.issues] == ["none2020"]
+
+
+def test_an_entry_removed_since_the_report_is_settled(lookup):
+    (lookup.root / "report.txt").write_text("  [removed2020] A title\n")
+    assert check(lookup, refs_only_from_report="report.txt").issues == []
 
 
 @pytest.mark.parametrize(

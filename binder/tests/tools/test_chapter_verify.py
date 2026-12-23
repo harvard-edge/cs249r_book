@@ -102,6 +102,7 @@ def test_a_clean_page_passes_and_is_kept(repo, monkeypatch):
     ("body", "note"),
     [
         ("<p>NameError: x</p>", "html errors"),
+        ("<p>Text <span class='math'>NameError: x</span></p>", "html errors"),
         ("<p>See ?@sec-a</p>", "unresolved crossref"),
         ("<p>So $(p) = 1$ here</p>", "unrendered math"),
         ("<p>It is 3 x 4 wide</p>", "spaced ASCII multiplication"),
@@ -118,6 +119,27 @@ def test_cell_placement_is_advice(repo, monkeypatch):
     result, _ = verify_html(repo, monkeypatch, "<p>Text</p>")
     assert (result.status, result.lego_focal_ok) == ("pass", False)
     assert "issues=6" in result.notes
+    monkeypatch.setattr(chapter_html_verify, "_lego_focal", lambda qmd: (None, "Traceback"))
+    result, _ = verify_html(repo, monkeypatch, "<p>Text</p>")
+    assert result.status == "fail" and "Traceback" in result.notes
+
+
+def test_the_verdict_of_the_cell_placement_check(tmp_path):
+    chapter = tmp_path / "a.qmd"
+    chapter.write_text("# A\n")
+    assert chapter_html_verify._lego_focal(chapter) == (True, "no inline Python refs")
+    chapter.write_text("```{python}\nclass A:\n    x_str = '1'\n```\n`{python} A.x_str`\n")
+    assert chapter_html_verify._lego_focal(chapter) == (True, "ok=1/1  cross=0  issues=0")
+    chapter.write_text("```{python}\nclass B:\n    x_str = '1'\n```\n`{python} A.x_str`\n")
+    assert chapter_html_verify._lego_focal(chapter) == (False, "ok=0/1  cross=0  issues=1")
+    assert chapter_html_verify._lego_focal(tmp_path / "none.qmd")[0] is None
+
+
+def test_an_old_page_is_not_checked_in_place_of_a_new_one(repo, monkeypatch):
+    assert verify_html(repo, monkeypatch, "<p>Text</p>")[0].status == "pass"
+    builds(monkeypatch, {})  # it succeeds, and writes nothing
+    result = chapter_html_verify.verify_chapter("vol1", "01_intro/01_intro")
+    assert result.status == "fail" and "missing after the build" in result.notes
 
 
 def test_code_and_math_that_the_browser_draws_are_not_errors(repo, monkeypatch):
@@ -178,8 +200,10 @@ def test_text_of_the_pdf(repo, monkeypatch, pdf_text):
     pdf_text[""] = "See @sec-other"  # another chapter is not in this PDF
     result = verify_pdf(repo, monkeypatch)
     assert result.status == "pass" and result.pdf_text_warnings
-    pdf_text[""] = "See Figure ??"
-    assert verify_pdf(repo, monkeypatch).status == "fail"
+    assert result.notes.startswith("OK") and "xref warnings" in result.notes
+    for text in ("See Figure ??", " \n\f"):
+        pdf_text[""] = text
+        assert verify_pdf(repo, monkeypatch).status == "fail"
 
 
 def test_a_pdf_whose_text_cannot_be_read_fails(repo, monkeypatch):
@@ -196,7 +220,8 @@ def test_what_stops_an_audit_early(repo, monkeypatch, module):
     assert verify("vol1", "backmatter/appendix_math").status == "skip"  # it has no file
     assert verify("vol1", "01_intro/01_intro", skip_build=True).status == "pending"
     builds(monkeypatch, {})
-    assert "issing" in verify("vol1", "01_intro/01_intro").notes
+    result = verify("vol1", "01_intro/01_intro")
+    assert result.status == "fail" and "missing after the build" in result.notes
     builds(monkeypatch, {}, code=1)
     result = verify("vol1", "01_intro/01_intro")
     assert (result.status, result.build_ok) == ("fail", False)
@@ -208,6 +233,9 @@ def test_a_fault_in_the_source_fails_a_clean_page(repo, monkeypatch, check):
     monkeypatch.setattr(chapter_verify, check, lambda qmd: (False, "a bad number"))
     result, _ = verify_html(repo, monkeypatch, "<p>Text</p>")
     assert result.status == "fail" and "a bad number" in result.notes
+    (repo / result.html).unlink()  # still a failure when there is no page to check
+    verify = chapter_html_verify.verify_chapter
+    assert verify("vol1", "01_intro/01_intro", skip_build=True).status == "fail"
 
 
 @pytest.fixture
@@ -238,6 +266,13 @@ def test_results_are_added_to_the_ledger(audit, capsys):
     assert audit.main("", ["--report"]) == 0 and audit.table_file.is_file()
 
 
+@pytest.mark.parametrize("status", ["skip", "pending"])
+def test_a_chapter_that_was_not_checked_is_not_a_success(audit, status):
+    incomplete = replace(audit, verify=lambda volume, chapter, skip: chapter_html_verify.HtmlResult(
+        volume, "a", "a.qmd", status))
+    assert incomplete.main("", ["--vol1", "training"]) == 1
+
+
 def test_all_takes_every_chapter_in_order(audit, capsys):
     assert audit.main("", ["--vol1", "--all"]) == 1
     headings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("===")]
@@ -245,7 +280,7 @@ def test_all_takes_every_chapter_in_order(audit, capsys):
     assert headings == [f"=== vol1/{name} ===" for name in names]
 
 
-@pytest.mark.parametrize("arguments", [["--vol1"], ["--vol1", "none"], ["training"]])
+@pytest.mark.parametrize("arguments", [["--vol1"], ["--vol1", "none"], ["training"], ["--vol1", "--vol2", "--all"]])
 def test_an_unclear_request_is_an_error(audit, arguments, capsys):
     with pytest.raises(SystemExit) as stop:
         audit.main("", arguments)

@@ -36,8 +36,8 @@ def machine(tmp_path, monkeypatch):
         name = "python" if command[0] == doctor.sys.executable else command[0].split("/")[-1]
         if name in state.missing:
             raise FileNotFoundError(name)
-        if name in state.failing:
-            return subprocess.CompletedProcess(command, 1, "", f"{name} is broken\n")
+        for broken in {name, command[1]} & state.failing:
+            return subprocess.CompletedProcess(command, 1, "", f"{broken} is broken\n")
         output = {"status": state.changes, "branch": "dev"}.get(command[1], f"{name} 1.0\nmore")
         return subprocess.CompletedProcess(command, 0, output, "")
 
@@ -129,6 +129,14 @@ def test_unsaved_work_is_counted_and_is_not_a_fault(machine):
     machine.changes = " M a.qmd\n?? b.qmd"
     healthy, checks = examine(machine)
     assert healthy and "2 uncommitted" in checks["Working Tree"]["message"]
+
+
+@pytest.mark.parametrize("step", ["branch", "status"])
+def test_a_git_command_that_fails_is_reported(machine, step):
+    machine.failing = {step}
+    _, checks = examine(machine)
+    assert failed(checks) == {"Status Check"}
+    assert checks["Status Check"]["details"] == f"{step} is broken"
 
 
 def test_a_program_file_that_cannot_run_fails(machine):

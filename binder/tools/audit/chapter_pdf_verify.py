@@ -100,16 +100,11 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> PdfRe
             return result
         result.build_ok = True
     else:
-        if not chapter_verify.build(
-            result, "pdf", f"--{volume}", result.chapter, "--skip-validate"
-        ):
-            return result
         site = chapter_verify.BUILD_DIR / f"pdf-{volume}" / "chapters" / result.chapter
         built_pdf = site / f"{result.chapter}.pdf"
         built_tex = chapter_verify.BOOK_DIR / f"{result.chapter}.tex"
-        if not (built_pdf.is_file() and built_tex.is_file()):
-            result.status = "fail"
-            result.notes += "PDF or TEX missing after build; "
+        options = (f"--{volume}", result.chapter, "--skip-validate")
+        if not chapter_verify.build(result, "pdf", options, [built_pdf, built_tex]):
             return result
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built_pdf, pdf)
@@ -129,8 +124,8 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> PdfRe
     if passed:
         result.notes = (
             f"OK — PDF+TeX clean; display_math={result.display_math_blocks}, "
-            f"inline_math_lines={result.inline_math_lines}"
-        )
+            f"inline_math_lines={result.inline_math_lines}; {result.notes}"
+        ).removesuffix("; ")
     return result
 
 
@@ -213,7 +208,9 @@ def _scan_pdf_text(pdf: Path) -> tuple[list[str], list[str]]:
     )
     if proc.returncode != 0:
         return ["pdftotext failed"], []
-    body = proc.stdout or ""
+    body = proc.stdout
+    if not body.strip():
+        return ["the PDF has no text"], []
     hits: list[str] = []
     warnings: list[str] = []
     for pat in PDF_TEXT_ERROR_PATTERNS:
