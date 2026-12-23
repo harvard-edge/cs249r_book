@@ -124,8 +124,8 @@ def test_throughput_scales_with_batch_size():
     pins the two conventions together.
 
     Deliberately not asserted here: that a larger batch is *faster* per sample.
-    TinyTorch's Linear is a single NumPy matmul whose cost is close to linear in
-    the batch on this scale, so the real margin is a few percent and a timing test
+    TinyTorch's Linear runs Module 01's Python-loop matmul, whose cost is close to
+    linear in the batch on this scale, so the real margin is a few percent and a timing test
     on it flakes under load. The assertions below are exact arithmetic instead.
     """
     import numpy as np

@@ -20,7 +20,7 @@ Problem: Can't learn XOR (non-linear patterns)
 │       ↓         │
 │   Linear(2,4)   │  ← Hidden layer
 │       ↓         │
-│   Tanh()        │  ← Non-linearity (KEY!)
+│   ReLU()        │  ← Non-linearity (KEY!)
 │       ↓         │
 │   Linear(4,1)   │
 │       ↓         │
@@ -31,21 +31,17 @@ Problem: Can't learn XOR (non-linear patterns)
 Problem: Only tested on toy problems
          ↓
 
-1989: MLP ON REAL DATA
+1986: MLP ON REAL DATA
 ┌─────────────────┐
 │  Image (8×8)    │
 │       ↓         │
 │   Flatten()     │  ← Loses spatial structure!
 │       ↓         │
-│  Linear(64,128) │
+│  Linear(64,32)  │
 │       ↓         │
 │   ReLU()        │
 │       ↓         │
-│  Linear(128,64) │
-│       ↓         │
-│   ReLU()        │
-│       ↓         │
-│  Linear(64,10)  │  ← 10 classes
+│  Linear(32,10)  │  ← 10 classes
 │       ↓         │
 │   Softmax       │
 └─────────────────┘
@@ -94,7 +90,7 @@ Problem: Images have spatial structure, sequences have temporal structure
 y = w·x + b
 
 # MLP (solves XOR)
-h = tanh(W1·x + b1)  # Hidden layer learns features
+h = relu(W1·x + b1)  # Hidden layer learns features
 y = σ(W2·h + b2)     # Output layer combines features
 ```
 
@@ -144,8 +140,8 @@ When you flatten an image into a vector, you lose neighborhood information. Pixe
 Convolution fixes this by scanning a small filter across the image, preserving local structure. As a bonus, you get massive parameter savings:
 
 ```
-MLP:     64 inputs × 128 hidden = 8,192 parameters
-CNN:     3×3 kernel × 8 filters = 72 parameters (113× fewer!)
+MLP:     64 inputs × 32 hidden = 2,048 parameters
+CNN:     3×3 kernel × 8 filters = 72 parameters (28× fewer!)
 ```
 
 ### 4. CNN → Transformer: From Spatial to Sequential
@@ -248,31 +244,6 @@ loss.backward()
 - ✅ Benchmarking reports reproducible performance metrics
 - ✅ KV caching demonstrates generation speedup on TinyGPT
 
-## Fair Comparisons
-
-### MLP vs CNN (Digits)
-
-**Setup** (identical training budget):
-```python
-# Both models
-batch_size = 32
-epochs = 25
-samples = 1000
-updates = 25 × (1000 ÷ 32) = 775 gradient updates
-```
-
-**Results**:
-| Model | Accuracy | Loss Decrease | Parameters |
-|-------|----------|---------------|------------|
-| MLP   | 82.0%    | 52.3%         | 10,890     |
-| CNN   | 82.0%    | 68.1%         | 1,098      |
-
-**Insights**:
-- Same accuracy (8×8 too small for CNN advantage)
-- CNN converges faster (better loss reduction)
-- CNN uses 10× fewer parameters
-- On larger images, CNN dominates
-
 ## The Big Picture
 
 ```
@@ -280,7 +251,7 @@ PERCEPTRON (1958)
     ↓ Add hidden layers + non-linearity
 BACKPROPAGATION (1986)
     ↓ Scale to real data + deeper networks
-MLP (1989)
+MLP (1986)
     ↓ Preserve spatial structure
 CNN (1998)
     ↓ Handle sequential/temporal structure

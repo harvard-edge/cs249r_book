@@ -11,7 +11,7 @@ Supported Datasets:
 - CIFAR-10: Natural images (32x32 RGB)
 - XOR: Synthetic non-linear problem
 - Perceptron: Synthetic linearly separable data
-- TinyShakespeare: Shakespeare plays and sonnets (1.1MB)
+- TinyShakespeare: Shakespeare plays (1.1MB)
 - TinyPy: Curated Python functions and algorithms for code completion
 """
 
@@ -50,7 +50,7 @@ DATASET_INFO = {
         'name': 'TinyShakespeare',
         'download_size_mb': 1.1,
         'extracted_size_mb': 1.1,
-        'description': '1.1MB of William Shakespeare plays and sonnets',
+        'description': '1.1MB of William Shakespeare plays',
         'url': 'https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt'
     },
     'tinypy': {
@@ -71,7 +71,7 @@ DATASET_INFO = {
         'name': 'TinyDigits',
         'download_size_mb': 0.3,
         'extracted_size_mb': 0.3,
-        'description': '1,797 handwritten 8x8 digits for fast CPU vision milestones',
+        'description': '1,200 handwritten 8x8 digits for fast CPU vision milestones',
         'url': 'https://raw.githubusercontent.com/harvard-edge/tinytorch/main/datasets/tinydigits/train.pkl'
     }
 }
@@ -194,12 +194,17 @@ class DatasetManager:
                 print(f"\r   [{bar}] {percent:.1f}% ({mb_downloaded:.1f}/{mb_total:.1f} MB)", end='', flush=True)
 
         print(f"📥 Downloading {Path(filename).name}...")
+        # Download under a temporary name, so an interrupted download is never
+        # mistaken for the finished file on the next run.
+        partial = Path(f"{filename}.part")
         try:
-            urllib.request.urlretrieve(url, filename, progress_hook)
+            urllib.request.urlretrieve(url, partial, progress_hook)
         except Exception:
             # Fallback to curl on SSL certificate failures
             import subprocess
-            subprocess.run(["curl", "-sSL", url, "-o", str(filename)], check=True)
+            if subprocess.run(["curl", "-fsSL", url, "-o", str(partial)]).returncode != 0:
+                raise RuntimeError(f"Could not download {url}")
+        partial.replace(filename)
         print("\n✅ Download complete!")
 
     def get_mnist(self):
@@ -252,8 +257,11 @@ class DatasetManager:
 
             # Extract (filter='data' prevents path traversal; Python 3.12+)
             print("📦 Extracting CIFAR-10...")
+            # Extract beside the final folder and move it into place when complete.
+            extracting = cifar_dir / "extracting"
             with tarfile.open(data_file, 'r:gz') as tar:
-                tar.extractall(cifar_dir, filter='data')
+                tar.extractall(extracting, filter='data')
+            (extracting / extracted_dir.name).rename(extracted_dir)
             print("✅ Extraction complete!")
         else:
             print(f"✅ CIFAR-10 already downloaded at {cifar_dir}")
@@ -357,8 +365,11 @@ class DatasetManager:
         Returns:
             str: The raw text content of Q&A dialog pairs.
         """
+        if topic not in ("tinytorch", "general"):
+            raise ValueError(f"Unknown topic {topic!r}; use 'tinytorch' or 'general'")
+
         if split in ("train", "test"):
-            split_filename = f"{topic}_{split}.txt"
+            split_filename = f"{split}.txt" if topic == "general" else f"{topic}_{split}.txt"
             split_path = (
                 Path(__file__).resolve().parent.parent
                 / "datasets"
@@ -384,7 +395,7 @@ class DatasetManager:
         raise FileNotFoundError(f"Offline TinyTalks sample not found at {sample_path}")
 
     def get_tinydigits(self):
-        """Load bundled TinyDigits dataset (1,797 samples of 8x8 digits).
+        """Load bundled TinyDigits dataset (1,200 samples of 8x8 digits).
 
         Returns:
             tuple: (train_data, train_labels), (test_data, test_labels)

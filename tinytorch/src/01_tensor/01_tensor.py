@@ -177,7 +177,7 @@ r"""
 
 Every Tensor method below hands its work to an operation class instead of computing the result itself. `a + b` calls `Tensor.__add__`, which calls `Add.apply(a, b)`. `apply` unwraps the Tensors to NumPy arrays, runs the operation's `forward`, and wraps the result in a new Tensor.
 
-This is how PyTorch is built (`torch.autograd.Function`), and the reason is Module 06, which will add automatic differentiation: `apply` is the one place that has to remember which operation produced which Tensor. Nothing in the Tensor class changes. In this module you write the `forward` half of every operation, in the cells that follow each section's explanation; `backward` raises until Module 06, where you write the other half of the same classes. The Tensor class refers to these operations by name, so run this cell before running any test below.
+This is how PyTorch is built (`torch.autograd.Function`), and the reason is Module 06, which will add automatic differentiation: `apply` is the one place that has to remember which operation produced which Tensor. Nothing in the Tensor class changes. In this module you write the `forward` half of `Add` and `MatMul`, and read the `forward` half of the others, in the cells that follow each section's explanation; `backward` raises until Module 06, where you write the other half of the same classes. The Tensor class refers to these operations by name, so run this cell before running any test below.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "function-base", "solution": false}
@@ -296,7 +296,8 @@ class Tensor:
         TODO: Initialize a Tensor by wrapping data in a NumPy array and setting attributes.
 
         APPROACH:
-        1. If data is a list of Tensors, stack their arrays along a new first axis
+        1. If data is already a Tensor, take its array (data.data). If it is a
+           list of Tensors, stack their arrays along a new first axis
            (the same convenience as torch.stack)
         2. Convert data to NumPy array with dtype=float32 and store it as self.data
         3. Set self.shape from the array's shape
@@ -825,7 +826,7 @@ This is a frequent source of silent bugs in ML code. Always verify tensor shapes
 r"""
 ### Implement: Add, Sub, Mul, Div
 
-Write `forward` for each operation. The inputs are NumPy arrays; return an array. `Tensor` already wrapped scalars and will wrap your result.
+Write `forward` for `Add`. `Sub`, `Mul` and `Div` follow the same pattern and are given. The inputs are NumPy arrays; return an array. `Tensor` already wrapped scalars and will wrap your result.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "ops-arithmetic", "solution": true}
@@ -1235,6 +1236,17 @@ def test_unit_matrix_multiplication():
     expected = np.array([[58, 64], [139, 154]], dtype=np.float32)
     assert np.array_equal(result.data, expected)
 
+    # Output wider than it is tall: a loop over the wrong axis leaves columns at zero
+    wide = Tensor([[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1]])  # 3x4
+    result = c.matmul(wide)  # (2,3) @ (3,4) -> (2,4)
+    assert np.array_equal(result.data, [[1, 2, 3, 6], [4, 5, 6, 15]]), \
+        f"Every column of the (2, 4) result must be filled, got {result.data}"
+
+    # Batched input takes the np.matmul branch
+    batched = Tensor(np.ones((2, 2, 3))).matmul(Tensor(np.ones((3, 4))))
+    assert batched.shape == (2, 2, 4), f"Batched matmul should give (2, 2, 4), got {batched.shape}"
+    assert np.allclose(batched.data, 3.0), "Each entry sums three products of 1"
+
     # Test matrix-vector multiplication (common in linear transforms)
     matrix = Tensor([[1, 2, 3], [4, 5, 6]])  # 2x3
     vector = Tensor([1, 2, 3])  # 1D vector
@@ -1293,7 +1305,7 @@ $$\begin{aligned}
 \text{Transposed Strides } (1, 3): \quad & \text{row step} = 1 \text{ element}, \quad \text{col step} = 3 \text{ elements}
 \end{aligned}$$
 
-The bytes never move; only the coordinate strides do. Walking a row of the transposed view jumps through memory across stride boundaries:
+The bytes never move; only the coordinate strides do. Walking a row of the transposed view jumps through memory across stride boundaries. Transposes appear in many standard computations.
 
 | Mathematical Formulation | Operation | Systems & ML Purpose |
 | :--- | :--- | :--- |
@@ -1315,9 +1327,9 @@ Measure the operation and its consumer separately. A cheap view can lead to a mo
 
 # %% [markdown]
 r"""
-### Implement: Slice, Reshape, Permute, Copy, MaskedFill
+### Read: Slice, Reshape, Permute, Copy, MaskedFill
 
-Write `forward` for each operation. The input is a NumPy array; return an array. The Tensor methods pass the extra information (`key`, `shape`, `axes`, `mask` and `value`) as keyword parameters to `apply`, and `Function.__init__` stores each one on the node, so it is available as `self.key`, `self.shape`, and so on.
+These operations are given. Read each `forward` before running the test. The input is a NumPy array; return an array. The Tensor methods pass the extra information (`key`, `shape`, `axes`, `mask` and `value`) as keyword parameters to `apply`, and `Function.__init__` stores each one on the node, so it is available as `self.key`, `self.shape`, and so on.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "ops-shape", "solution": true}
@@ -1551,9 +1563,9 @@ $$\begin{aligned}
 
 # %% [markdown]
 r"""
-### Implement: Sum, Mean, Max
+### Read: Sum, Mean, Max
 
-Write `forward` for each operation. The inputs are NumPy arrays; return an array. `Tensor` already wrapped scalars and will wrap your result.
+These operations are given. Read each `forward` before running the test. The inputs are NumPy arrays. Each operation returns a single NumPy number when it reduces every axis with `keepdims=False`. Otherwise it returns an array.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "ops-reductions", "solution": true}
@@ -1920,7 +1932,7 @@ How does row-major vs column-major storage affect cache performance in tensor op
 
 **Consider**:
 - What happens when you access matrix elements sequentially vs. with large strides?
-- Why did our measurement show NumPy's `axis=0` reduction beating `axis=1`, even though it produces one result per column?
+- Why is NumPy's `axis=0` reduction usually faster than `axis=1` (see the table above), when our loop over columns was slower than our loop over rows?
 - How would this affect the design of an image processing pipeline's memory layout?
 
 **Key Insight**: Libraries choose specific memory formats because accessing certain dimensions
@@ -1961,7 +1973,7 @@ A large-scale model has 175 billion parameters. How much RAM is needed just to s
 - Weight memory: 700 GB
 
 **Key Insight**: This is why large-scale systems require significant hardware resources.
-You'll explore what "additional training state" means in later modules.
+Training needs more than this, because each weight also needs a gradient and other stored values that later modules introduce.
 
 ### Question 5: Hardware Awareness
 

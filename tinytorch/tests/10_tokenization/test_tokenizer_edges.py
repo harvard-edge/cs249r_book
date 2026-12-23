@@ -35,3 +35,9 @@ def test_char_tokenizer_accepts_any_iterable_vocab(tokenization_source):
     tokenizer = tokenization_source["CharTokenizer"](("x", "y", "x"))
     assert tokenizer.vocab_size == 3
     assert tokenizer.decode(tokenizer.encode("xyx")) == "xyx"
+
+
+def test_bpe_merges_apply_in_learned_order(tokenization_source):
+    tokenizer = tokenization_source["BPETokenizer"](vocab_size=100)
+    tokenizer.merges = [("a", "b"), ("ab", "c")]
+    assert tokenizer._apply_merges(["a", "b", "c"]) == ["abc"]
