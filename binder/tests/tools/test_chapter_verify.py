@@ -135,11 +135,18 @@ def test_the_verdict_of_the_cell_placement_check(tmp_path):
     assert chapter_html_verify._lego_focal(tmp_path / "none.qmd")[0] is None
 
 
+@pytest.mark.parametrize(("code", "error"), [(1, "Traceback (most recent call last)"), (-9, "")])
+def test_a_cell_placement_check_that_dies_after_its_summary(monkeypatch, code, error):
+    done = subprocess.CompletedProcess([], code, "FAIL a.qmd  ok=0/1  cross=0  issues=1", error)
+    monkeypatch.setattr(chapter_html_verify.subprocess, "run", lambda *a, **k: done)
+    assert chapter_html_verify._lego_focal(chapter_verify.BOOK_DIR / "a.qmd")[0] is None
+
+
 def test_an_old_page_is_not_checked_in_place_of_a_new_one(repo, monkeypatch):
     assert verify_html(repo, monkeypatch, "<p>Text</p>")[0].status == "pass"
     builds(monkeypatch, {})  # it succeeds, and writes nothing
     result = chapter_html_verify.verify_chapter("vol1", "01_intro/01_intro")
-    assert result.status == "fail" and "missing after the build" in result.notes
+    assert result.status == "fail" and "not written by the build" in result.notes
 
 
 def test_code_and_math_that_the_browser_draws_are_not_errors(repo, monkeypatch):
@@ -221,7 +228,7 @@ def test_what_stops_an_audit_early(repo, monkeypatch, module):
     assert verify("vol1", "01_intro/01_intro", skip_build=True).status == "pending"
     builds(monkeypatch, {})
     result = verify("vol1", "01_intro/01_intro")
-    assert result.status == "fail" and "missing after the build" in result.notes
+    assert result.status == "fail" and "not written by the build" in result.notes
     builds(monkeypatch, {}, code=1)
     result = verify("vol1", "01_intro/01_intro")
     assert (result.status, result.build_ok) == ("fail", False)
@@ -290,6 +297,14 @@ def test_an_unclear_request_is_an_error(audit, arguments, capsys):
 def test_no_request_prints_help(audit, capsys):
     assert audit.main("", []) == 2
     assert "--skip-build" in capsys.readouterr().out
+
+
+def test_one_audit_at_a_time(audit):
+    audit.folder.mkdir()
+    with chapter_verify.build_lock(audit.folder):
+        assert audit.main("", ["--vol1", "training"]) == 1
+    assert not audit.ledger_file.exists()
+    assert audit.main("", ["--vol1", "training"]) == 0
 
 
 def test_marks():

@@ -23,6 +23,7 @@ from typing import Callable, Mapping, Optional, Sequence
 import yaml
 
 from binder.cli.core.cli_args import canonical_volumes
+from binder.cli.core.process import BuildInProgress, build_lock
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BOOK_DIR = REPO_ROOT / "books"
@@ -159,11 +160,10 @@ def build(
 ) -> bool:
     """Run ``binder build <kind>``, record how it went, and keep its output in a log.
 
-    The build must write every file in ``outputs``. Copies from an earlier build are deleted
-    first, so an old page can never be checked in place of a new one.
+    The build must write every file in ``outputs``, so an old page can never be checked in place
+    of a new one.
     """
-    for path in outputs:
-        path.unlink(missing_ok=True)
+    before = [_version(path) for path in outputs]
     log = BUILD_DIR / "audit" / f"{kind}-{result.vol}-{result.chapter}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -175,11 +175,21 @@ def build(
         result.status = "fail"
         result.notes += f"build failed ({log}); "
         return False
-    missing = [str(path) for path in outputs if not path.is_file()]
+    missing = [
+        str(path) for path, old in zip(outputs, before) if _version(path) in (None, old)
+    ]
     if missing:
         result.status = "fail"
-        result.note("missing after the build", missing)
+        result.note("not written by the build", missing)
     return not missing
+
+
+def _version(path: Path) -> Optional[tuple[int, int]]:
+    """Identify one writing of a file; return None if there is no file."""
+    if not path.is_file():
+        return None
+    status = path.stat()
+    return status.st_ino, status.st_mtime_ns
 
 
 def _run(command: Sequence[str], **options) -> subprocess.CompletedProcess:
@@ -287,11 +297,22 @@ class Audit:
             parser.print_help()
             return 2
 
+        self.folder.mkdir(parents=True, exist_ok=True)
+        # Chapters of two volumes can share a file name, and all audits share the ledger.
+        try:
+            with build_lock(self.folder):
+                return self._check(targets, args.skip_build)
+        except BuildInProgress as busy:
+            print(f"Another audit is running. {busy}", file=sys.stderr)
+            return 1
+
+    def _check(self, targets: list[tuple[str, str]], skip_build: bool) -> int:
+        """Check the chapters one by one, saving the ledger after each."""
         ledger, failed = self.load(), False
         for volume, chapter in targets:
             key = f"{volume}/{short_name(chapter)}"
             print(f"\n=== {key} ===")
-            result = self.verify(volume, chapter, args.skip_build)
+            result = self.verify(volume, chapter, skip_build)
             ledger["chapters"][key] = asdict(result)
             self.save(ledger)
             print(f"  {result.status.upper()} ({result.build_seconds}s) — {result.notes[:120]}")

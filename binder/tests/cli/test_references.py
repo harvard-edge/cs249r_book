@@ -22,6 +22,7 @@ BIB = r"""@article{good2020,
 }
 @article{twin2020,
   title = {A Study of Large Training Systems},
+  author = {Hébert, Ann and {Google Research} and Lee, Bo},
   doi = {10.1/good},
 }
 @book{short2019,
@@ -139,6 +140,35 @@ def test_a_file_of_keys_chooses_what_to_check(lookup):
     (lookup.root / "keys.txt").write_text("good2020\n\n")
     check(lookup, refs_only_keys_file="keys.txt")
     assert lookup.asked == ["A Study of Large Training Systems"]
+
+
+def test_entries_with_other_authors_are_both_looked_up(lookup):
+    bib = lookup.root / "books" / "references.bib"
+    first, twin, last = BIB.partition("@article{twin2020")
+    bib.write_text(first + twin + last.replace("Lee, Bo", "Poe, Bo"), encoding="utf-8")
+    assert check(lookup).files_checked == 3
+
+
+def test_an_incomplete_answer_is_an_error(lookup, monkeypatch):
+    monkeypatch.setattr(
+        _references.subprocess, "run",
+        lambda command, **k: subprocess.CompletedProcess(command, 0, "verified\n"))
+    assert [message[:6] for _, message in found(check(lookup))] == ["error:", "error:"]
+
+
+def test_a_key_in_an_empty_bibliography_is_an_error(lookup):
+    (lookup.root / "books" / "references.bib").write_text("")
+    (lookup.root / "keys.txt").write_text("good2020\n")
+    assert [issue.file for issue in check(lookup, refs_only_keys_file="keys.txt").issues] == [
+        "good2020"]
+
+
+def test_an_unknown_key_is_in_the_report(lookup):
+    (lookup.root / "keys.txt").write_text("good2020\nnone2020\n")
+    report = lookup.root / "report.txt"
+    result = check(lookup, refs_only_keys_file="keys.txt", refs_output=str(report))
+    assert [issue.file for issue in result.issues] == ["none2020"]
+    assert _references.parse_report_keys(report) == ["none2020"]
 
 
 def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):

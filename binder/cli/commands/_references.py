@@ -148,11 +148,11 @@ def _bib_entries_to_references(bib_path: Path) -> List[Tuple[str, Any]]:
 
 
 def _dedupe_refs(items: List[Tuple[str, Any]]) -> List[Tuple[str, Any]]:
-    """Keep the first entry for each (title, DOI, arXiv ID) signature, preserving order."""
+    """Keep the first of the entries that ask for the same lookup, preserving order."""
     seen: set = set()
     out = []
     for key, ref in items:
-        sig = (ref.title, ref.doi, ref.arxiv_id)
+        sig = _fingerprint(ref)
         if sig in seen:
             continue
         seen.add(sig)
@@ -196,10 +196,10 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
             if console:
                 console.print(f"  [{i+1:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  ! error (crash)")
             continue
-        parts = proc.stdout.strip().split("\t", 2)
-        status = parts[0] if parts[0] in ("verified", "not_found", "author_mismatch") else "error"
-        source = (parts[1] or None) if len(parts) > 1 else None
-        title_out = parts[2] if len(parts) > 2 else ref.title
+        status, _, rest = proc.stdout.strip().partition("\t")
+        source, _, title_out = rest.partition("\t")
+        if status not in ("verified", "not_found", "author_mismatch") or not title_out:
+            status, title_out = "error", ref.title
         results.append(SimpleNamespace(status=status, title=title_out, source=source))
         if console:
             icon = {"verified": "\u2713", "not_found": "?", "author_mismatch": "~"}.get(status, "!")
@@ -314,9 +314,6 @@ def run(
             )
         all_refs.extend(_bib_entries_to_references(p))
 
-    if not all_refs:
-        return True, int((time.time() - t0) * 1000), [], 0
-
     issues: List[dict] = []
     if only_keys is not None:
         found = {key for key, _ in all_refs}
@@ -402,6 +399,9 @@ def run(
             for key, r in zip(keys, results):
                 if r.status == "not_found":
                     f.write(f"  [{key}] {r.title}\n")
+            for issue in issues:
+                if issue["file"] not in keys:  # it has no entry to look up
+                    f.write(f"  [{issue['file']}] {issue['message']}\n")
             f.write("\nAuthor mismatch:\n")
             for key, r in zip(keys, results):
                 if r.status == "author_mismatch":

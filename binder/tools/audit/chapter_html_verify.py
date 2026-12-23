@@ -202,7 +202,7 @@ def _lego_focal(qmd: Path) -> tuple[bool | None, str]:
     if done.returncode == 0 and not done.stdout.strip():
         return True, "no inline Python refs"
     summary = re.search(r"ok=\d+/\d+ .*issues=\d+", done.stdout)
-    if not summary:
+    if not summary or done.returncode not in (0, 1) or "Traceback" in done.stderr:
         return None, (done.stderr or done.stdout).strip()[-200:]
     return done.returncode == 0, summary[0]
 
