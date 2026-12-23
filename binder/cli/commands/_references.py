@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote_plus
 from types import SimpleNamespace
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Tuple
 
 from binder.cli.core.validation_types import ValidationIssue, ValidationRunResult
 
@@ -38,6 +38,8 @@ except ImportError:
     Reference = Validator = ValidatorConfig = None  # type: ignore[assignment,misc]
 
 MIN_TITLE_WORDS = 4
+REPORT_TITLE = "Hallucinator reference check report"
+NO_ENTRY = "no such entry"
 
 # Default .bib paths, relative to the repository root.
 DEFAULT_BIB_REL_PATHS = [
@@ -245,19 +247,16 @@ def _save_cache(cache_path: Path, updates: Dict[str, dict]) -> None:
         json.dump(existing, f, indent=2)
 
 
-def parse_report_keys(report_path: Path) -> List[str]:
+def parse_report(report_path: Path) -> Dict[str, str]:
+    """Return the message for each citation key in a reference-check report.
+
+    Raises:
+        ValueError: If the file is not such a report.
     """
-    Parse a reference-check report and return citation keys from
-    "Not found" and "Author mismatch" sections (for re-validating only those).
-    """
-    keys: List[str] = []
-    pattern = re.compile(r"^\s+\[([^\]]+)\]\s")
-    with open(report_path, encoding="utf-8") as f:
-        for line in f:
-            m = pattern.match(line)
-            if m:
-                keys.append(m.group(1))
-    return keys
+    text = report_path.read_text(encoding="utf-8")
+    if not text.startswith(REPORT_TITLE + "\n"):
+        raise ValueError("not a report of check references")
+    return dict(re.findall(r"^\s+\[([^\]]+)\]\s(.*)$", text, re.M))
 
 
 def run(
@@ -270,7 +269,7 @@ def run(
     skip_verified: bool = False,
     thorough: bool = False,
     only_keys: Optional[List[str]] = None,
-    strict_keys: bool = False,
+    must_exist: Collection[str] = (),
 ) -> Tuple[bool, int, List[dict], int]:
     """
     Load .bib files, validate refs against academic DBs, optionally write report.
@@ -280,7 +279,7 @@ def run(
         title, authors, DOI and arXiv ID (ignored if thorough).
     thorough: revalidate all refs and ignore cache for filtering.
     only_keys: if set, validate only these citation keys (e.g. from a previous report).
-    strict_keys: report each of ``only_keys`` that has no entry.
+    must_exist: those of ``only_keys`` that are an error if they have no entry.
 
     Returns:
         (passed, elapsed_ms, issues, ref_count)
@@ -320,10 +319,10 @@ def run(
     if only_keys is not None:
         can_look_up = {key for key, _ in all_refs}
         for key in sorted(set(only_keys) - can_look_up):
-            message = f"title has fewer than {MIN_TITLE_WORDS} words" if key in in_bib else "no such entry"
+            message = f"title has fewer than {MIN_TITLE_WORDS} words" if key in in_bib else NO_ENTRY
             if console:
                 console.print(f"[yellow]Not checked, {message}: {key}[/yellow]")
-            if key in in_bib or strict_keys:
+            if key in in_bib or key in must_exist:
                 issues.append({"file": key, "line": 0, "code": "references", "message": message, "severity": "error"})
         all_refs = [(k, r) for k, r in all_refs if k in only_keys]
     elif not all_refs:  # nothing was checked, so there is no report either
@@ -358,12 +357,12 @@ def run(
             console.print("(Optional: OPENALEX_KEY, S2_API_KEY for better coverage)\n")
 
     results = _validate_resilient(keys, refs, console)
-    if only_keys is not None:  # the answer for an entry is also the answer for its twins
-        answers = {_fingerprint(ref): result for ref, result in zip(refs, results)}
-        chosen = [(key, ref) for key, ref in chosen if _fingerprint(ref) in answers]
-        keys, refs = [key for key, _ in chosen], [ref for _, ref in chosen]
-        results = [answers[_fingerprint(ref)] for ref in refs]
-        n = len(refs)
+    # The answer for an entry is also the answer for its twins.
+    answers = {_fingerprint(ref): result for ref, result in zip(refs, results)}
+    chosen = [(key, ref) for key, ref in chosen if _fingerprint(ref) in answers]
+    keys, refs = [key for key, _ in chosen], [ref for _, ref in chosen]
+    results = [answers[_fingerprint(ref)] for ref in refs]
+    n = len(refs)
     elapsed_ms = int((time.time() - t0) * 1000)
     verified = sum(1 for r in results if r.status == "verified")
     not_found = sum(1 for r in results if r.status == "not_found")
@@ -400,7 +399,7 @@ def run(
     if output_path is not None:
         output_path = Path(output_path)
         with open(output_path, "w", encoding="utf-8") as f:
-            f.write("Hallucinator reference check report\n")
+            f.write(REPORT_TITLE + "\n")
             f.write("====================================\n\n")
             f.write(f"Sources: {[str(p) for p in bib_paths]}\n\n")
             f.write(f"Verified: {verified}, Not found: {not_found}, Author mismatch: {mismatch}, Error: {errors}, Total: {n}\n\n")
@@ -467,17 +466,25 @@ def check_references(
     report, keys_file = path_of("refs_only_from_report"), path_of("refs_only_keys_file")
     chosen = report or keys_file
     only_keys: Optional[List[str]] = None
+    must_exist: List[str] = []
     if chosen and not chosen.is_file():
         message = f"{'Report' if report else 'Keys file'} not found: {chosen}"
         console.print(f"[red]{message}[/red]")
         return _result([ValidationIssue(str(chosen), 0, "references", message)])
     if report:
-        only_keys = parse_report_keys(report)
+        try:
+            reported = parse_report(report)
+        except ValueError as error:
+            return _result([ValidationIssue(str(report), 0, "references", str(error))])
+        only_keys = list(reported)
+        # An entry may have been removed since, which settles it, unless it was never there.
+        must_exist = [key for key, message in reported.items() if message == NO_ENTRY]
     elif keys_file:
         lines = keys_file.read_text(encoding="utf-8").splitlines()
         only_keys = [line.strip() for line in lines if line.strip()]
         if not only_keys:
             return _result([ValidationIssue(str(keys_file), 0, "references", "has no keys")])
+        must_exist = only_keys
 
     output = options.get("refs_output")
     _, elapsed_ms, found, files_checked = run(
@@ -489,8 +496,7 @@ def check_references(
         skip_verified=options.get("refs_skip_verified", False),
         thorough=options.get("refs_thorough", False),
         only_keys=only_keys,
-        # An entry in an old report may have been removed since, which settles it.
-        strict_keys=keys_file is not None and report is None,
+        must_exist=must_exist,
     )
     issues = [
         ValidationIssue(

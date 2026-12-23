@@ -10,6 +10,7 @@ from binder.cli.commands import _references
 
 pytest.importorskip("bibtexparser")
 
+REPORT = "Hallucinator reference check report\n"
 BIB = r"""@article{good2020,
   title = {A Study of {Large} Training Systems},
   author = {Hébert, Ann and {Google Research} and Lee, Bo},
@@ -67,7 +68,7 @@ def found(result):
 
 def test_what_is_looked_up(lookup):
     result = check(lookup)
-    assert result.files_checked == 2 and result.issues == []  # not the short title or the twin
+    assert result.files_checked == 3 and result.issues == []  # not the short title
     first, second = lookup.references
     assert first == {
         "title": "A Study of Large Training Systems",
@@ -97,7 +98,7 @@ def test_each_limited_run_goes_on_where_the_last_one_stopped(lookup):
     counts = [
         check(lookup, refs_limit=1, refs_skip_verified=True).files_checked for _ in range(3)
     ]
-    assert counts == [1, 1, 0]
+    assert counts == [2, 1, 0]  # the first answer is also for the twin
     assert lookup.asked == ["A Study of Large Training Systems", "Paper That Nobody Ever Wrote"]
 
 
@@ -121,7 +122,7 @@ def test_a_damaged_cache_is_replaced(lookup):
     cache.write_text("{")
     check(lookup, refs_skip_verified=True)
     assert {key: entry["status"] for key, entry in json.loads(cache.read_text()).items()} == {
-        "good2020": "verified", "gone2021": "verified"}
+        "good2020": "verified", "gone2021": "verified", "twin2020": "verified"}
 
 
 def test_a_report_can_choose_what_to_check_next(lookup):
@@ -156,7 +157,7 @@ def test_an_incomplete_answer_is_an_error(lookup, monkeypatch, answer):
     monkeypatch.setattr(
         _references.subprocess, "run",
         lambda command, **k: subprocess.CompletedProcess(command, 0, answer))
-    assert [message[:6] for _, message in found(check(lookup))] == ["error:", "error:"]
+    assert [message[:6] for _, message in found(check(lookup))] == ["error:"] * 3
 
 
 def test_a_key_in_an_empty_bibliography_is_an_error(lookup):
@@ -196,7 +197,8 @@ def test_an_unknown_key_is_in_the_report(lookup, keys):
     report = lookup.root / "report.txt"
     result = check(lookup, refs_only_keys_file="keys.txt", refs_output=str(report))
     assert [issue.file for issue in result.issues] == ["none2020"]
-    assert _references.parse_report_keys(report) == ["none2020"]
+    again = check(lookup, refs_only_from_report=str(report))
+    assert [issue.file for issue in again.issues] == ["none2020"]
 
 
 def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):
@@ -206,13 +208,34 @@ def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):
 
 
 def test_a_reported_entry_whose_title_is_now_too_short_is_an_error(lookup):
-    (lookup.root / "report.txt").write_text("  [short2019] An older and longer title\n")
+    (lookup.root / "report.txt").write_text(REPORT + "  [short2019] An older and longer title\n")
     [issue] = check(lookup, refs_only_from_report="report.txt").issues
     assert issue.file == "short2019" and "fewer than" in issue.message
 
 
+def test_a_failed_twin_stays_in_the_report_of_a_full_check(lookup):
+    lookup.answers["A"] = "not_found"
+    report = lookup.root / "report.txt"
+    assert len(check(lookup, refs_output=str(report)).issues) == 2 and len(lookup.asked) == 2
+    bib = lookup.root / "books" / "references.bib"
+    bib.write_text(BIB[BIB.index("@misc"):], encoding="utf-8")  # without good2020
+    again = check(lookup, refs_only_from_report=str(report))
+    assert [issue.file for issue in again.issues] == ["twin2020"]
+
+
+def test_only_a_report_can_be_replayed(lookup):
+    report = lookup.root / "report.txt"
+    lookup.answers["A"] = "not_found"
+    check(lookup, refs_output=str(report))
+    links = str(report) + ".search-links.txt"
+    assert "not a report" in check(lookup, refs_only_from_report=links).issues[0].message
+    lookup.answers.clear()
+    check(lookup, refs_output=str(report))
+    assert check(lookup, refs_only_from_report=str(report)).issues == []  # it lists no failures
+
+
 def test_an_entry_removed_since_the_report_is_settled(lookup):
-    (lookup.root / "report.txt").write_text("  [removed2020] A title\n")
+    (lookup.root / "report.txt").write_text(REPORT + "  [removed2020] A title\n")
     assert check(lookup, refs_only_from_report="report.txt").issues == []
 
 
