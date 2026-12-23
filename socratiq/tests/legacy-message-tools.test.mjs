@@ -86,6 +86,26 @@ const savedChats = (page, text) => page.evaluate(text => new Promise(resolve => 
     rows.onerror = () => { db.close(); resolve(false); };
   };
 }), text);
+// Playwright cannot stream a response, so hand the page one it feeds in two parts:
+// the passage now, and the rest when the test calls window.finishAnswer().
+const holdNextAnswer = page => page.evaluate(passage => {
+  const real = window.realFetch ??= window.fetch, encoder = new TextEncoder();
+  const event = delta => encoder.encode(`data: ${JSON.stringify({choices: [delta]})}\n\n`);
+  let used = false;
+  window.fetch = (input, init) => {
+    if (used || !String(input?.url || input).includes('/ai/stream')) return real(input, init);
+    used = true;
+    return Promise.resolve(new Response(new ReadableStream({start(stream) {
+      stream.enqueue(event({delta: {content: `${passage} `}, finish_reason: null}));
+      window.finishAnswer = () => {
+        stream.enqueue(event({delta: {content: 'Second part.'}, finish_reason: null}));
+        stream.enqueue(event({delta: {}, finish_reason: 'stop'}));
+        stream.enqueue(encoder.encode('data: [DONE]\n\n'));
+        stream.close();
+      };
+    }}), {headers: {'Content-Type': 'text/event-stream'}}));
+  };
+}, passage);
 test('built message saves a generated card in the visibly selected named deck without legacy chapter storage', {timeout: 90000}, async () => {
   await fixture(async ({page, study, requests, open}) => {
     await study.locator('#flashcards-button').click();
@@ -152,25 +172,7 @@ test('built chat shows the question in an editable box, keeps answer markup as t
 });
 test('built chat keeps an edit in progress while the answer streams, and sends it once', {timeout: 90000}, async () => {
   await fixture(async ({page, study, requests}) => {
-    // Playwright cannot stream a response, so hand the page one it feeds in two parts.
-    await page.evaluate(passage => {
-      const real = window.fetch, encoder = new TextEncoder();
-      const event = delta => encoder.encode(`data: ${JSON.stringify({choices: [delta]})}\n\n`);
-      let used = false;
-      window.fetch = (input, init) => {
-        if (used || !String(input?.url || input).includes('/ai/stream')) return real(input, init);
-        used = true;
-        return Promise.resolve(new Response(new ReadableStream({start(stream) {
-          stream.enqueue(event({delta: {content: `${passage} `}, finish_reason: null}));
-          window.finishAnswer = () => {
-            stream.enqueue(event({delta: {content: 'Second part.'}, finish_reason: null}));
-            stream.enqueue(event({delta: {}, finish_reason: 'stop'}));
-            stream.enqueue(encoder.encode('data: [DONE]\n\n'));
-            stream.close();
-          };
-        }}), {headers: {'Content-Type': 'text/event-stream'}}));
-      };
-    }, passage);
+    await holdNextAnswer(page);
     await study.locator('#user-input').fill('Explain memory bandwidth.');
     await study.locator('#enter-btn').click();
     const message = study.locator('#message-container .ai-message-chat').last();
@@ -183,13 +185,17 @@ test('built chat keeps an edit in progress while the answer streams, and sends i
     await editable.press('Enter');
     await expect(study.getByText('Wait for this answer to finish, then try again.').first()).toBeVisible();
     assert.equal(requests.slice(before).filter(body => body.includes('What limits latency')).length, 0);
+    const level = message.locator('.current-difficulty-level');
+    const shown = await level.textContent();
+    await message.locator('.difficulty-dropdown button').first().click();
+    await message.locator('.difficulty-option').nth(2).click();
+    await expect(level).toHaveText(shown);
     await page.evaluate(() => window.finishAnswer());
     await expect(message).toContainText('Second part.');
     await expect(message.locator('.st-send-btn')).toBeVisible();
     await expect(message.locator('.user-input-resubmit')).toHaveCount(1);
     await expect(editable).toHaveText('What limits latency');
-    await editable.press('End');
-    await page.keyboard.type(' instead?');
+    await editable.fill('What limits latency instead?');
     const sent = requests.length;
     await editable.press('Enter');
     const resent = () => requests.slice(sent).filter(body => body.includes('What limits latency instead?')).length;
@@ -198,10 +204,26 @@ test('built chat keeps an edit in progress while the answer streams, and sends i
     assert.equal(resent(), 1);
     await expect(message.locator('.editable-text')).toHaveText('What limits latency instead?');
     await expect(message).not.toHaveAttribute('data-markdown', /Second part/);
+    // The save after one answer must not unlock the next one, which is still arriving.
+    await holdNextAnswer(page);
+    await message.locator('.user-input-resubmit').evaluate(box => { box.open = true; });
+    await editable.fill('Third question?');
+    await editable.press('Enter');
+    await expect(message).not.toContainText('Source passage');
+    await expect(message).toContainText(passage);
+    await page.waitForTimeout(2500);
+    const third = requests.length;
+    await message.locator('.user-input-resubmit').evaluate(box => { box.open = true; });
+    await editable.fill('Fourth question?');
+    await editable.press('Enter');
+    await page.waitForTimeout(500);
+    assert.equal(requests.length, third);
+    await page.evaluate(() => window.finishAnswer());
+    await expect(message).toContainText('Second part.');
   });
 });
 test('built chat shows the question box for follow-up and offline answers', {timeout: 90000}, async () => {
-  await fixture(async ({page, study}) => {
+  await fixture(async ({page, study, requests}) => {
     const followUp = 'What limits latency?';
     let offline = false;
     await page.route(/\/ai\/stream/, route => {
@@ -210,8 +232,16 @@ test('built chat shows the question box for follow-up and offline answers', {tim
     });
     const answers = study.locator('#message-container .ai-message-chat');
     const message = await ask(study);
+    await holdNextAnswer(page);
     await message.getByText(followUp).last().click();
     await expect(answers).toHaveCount(3); // The welcome message is the first.
+    await expect(answers.last()).toContainText(passage);
+    await answers.last().locator('.user-input-resubmit').evaluate(box => { box.open = true; });
+    const sent = requests.length;
+    await answers.last().locator('.editable-text').press('Enter');
+    await expect(study.getByText('Wait for this answer to finish, then try again.').first()).toBeVisible();
+    assert.equal(requests.length, sent);
+    await page.evaluate(() => window.finishAnswer());
     await expect(answers.last().locator('.st-send-btn')).toBeVisible();
     await expect(answers.last().locator('.user-input-resubmit .editable-text')).toHaveText(followUp);
     offline = true;
@@ -235,5 +265,34 @@ test('built chat attaches a diagram requested by editing the question', {timeout
     await expect(message.locator('.generated-diagram svg.flowchart')).toBeVisible({timeout: 30000});
     await expect(message.locator('.generated-diagram')).toHaveCount(1);
     await expect(message.getByText('What limits latency?')).toBeVisible();
+  });
+});
+test('built chat never puts a late diagram in a newer answer, and stops waiting for a failed one', {timeout: 90000}, async () => {
+  await fixture(async ({page, study}) => {
+    const message = await ask(study);
+    const waiting = [];
+    await page.route(/mlsysbook\.ai\/api\/socratiq\/ai(?!\/stream)/, route => { waiting.push(route); });
+    const resend = async question => {
+      const box = message.locator('.user-input-resubmit');
+      await box.evaluate(node => { node.open = true; });
+      await box.locator('.editable-text').fill(question);
+      await box.locator('.enter-button').click();
+    };
+    await resend('Draw a diagram of memory bandwidth.');
+    await expect(message.locator('.skeleton-loader, .loader').first()).toBeAttached();
+    await expect(message.getByText('Diagram:')).toBeVisible();
+    await resend('What limits latency?');
+    await expect(message.locator('.editable-text')).toHaveText('What limits latency?');
+    await expect(message.locator('.st-send-btn')).toHaveCount(1);
+    const content = '```mermaid\nflowchart LR\n  A[Memory] --> B[Processor]\n```';
+    await waiting[0].fulfill({json: {choices: [{message: {content}, finish_reason: 'stop'}]}});
+    await page.waitForTimeout(2500);
+    await expect(message.locator('.generated-diagram')).toHaveCount(0);
+    await resend('Draw a diagram of latency.');
+    await expect(message.getByText('Diagram:')).toBeVisible();
+    await expect.poll(() => waiting.length).toBe(2);
+    await waiting[1].fulfill({status: 500, json: {}});
+    await expect(message.locator('.skeleton-loader, .loader')).toHaveCount(0);
+    await expect(message).toContainText(passage);
   });
 });

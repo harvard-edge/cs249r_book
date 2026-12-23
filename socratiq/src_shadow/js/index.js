@@ -10,6 +10,7 @@ import { updateMarkdownPreview } from "./components/markdown/streamdown_markdown
 import { highlight, showQuiz } from "./components/highlight/highlight";
 import {
   alert,
+  ANSWER_IN_PROGRESS,
   scrollToBottom,
   scrollToTopSmooth,
   assignUniqueIdsToElementAndChildren,
@@ -825,6 +826,13 @@ async function loadContentAndRetrieveDetails(shadowEle) {
 }
 
 //  TODO: add user input
+// One answer at a time writes to a message. The lock is a property, so it is
+// never saved with the chat, and an older answer cannot release a newer one.
+function lockMessage(message) {
+  const lock = message.answering = {};
+  return () => { if (message.answering === lock) message.answering = null; };
+}
+
 async function handleGeneralAction(
   text,
   links = ["https://mlsysbook.ai/"],
@@ -884,6 +892,7 @@ async function handleGeneralAction(
   showProgressItem(progress, progressCount);
 
   const userInput = extractQuestion(text);
+  const unlock = lockMessage(clone);
 
   try {
     // Iterate over each chunk yielded by the generator
@@ -918,6 +927,7 @@ async function handleGeneralAction(
   if (!ele) scrollToTopSmooth(shadowRoot);
   replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
 
+  unlock();
   await saveChatHistory();
 }
 
@@ -1221,8 +1231,7 @@ async function handleQueryActionStream(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-  // One answer at a time writes to a message. A resend waits for this one.
-  clone.answering = true;
+  const unlock = lockMessage(clone);
   try {
     for await (let chunk of query_agent(params, token, true, true)) {
       if (count === 0) {
@@ -1253,7 +1262,9 @@ async function handleQueryActionStream(
     // After generating the response, check if we need to update a diagram
     if (diagramId) {
       const diagramData = mermaidCache.get(diagramId);
-      if (diagramData) {
+      if (diagramData?.failed) {
+        mermaidCache.delete(diagramId);
+      } else if (diagramData) {
         // Update the cached diagram data with the new explanation
         const updatedContent = `${new_ans}\n\n### Diagram:\n\n`;
 
@@ -1273,15 +1284,6 @@ async function handleQueryActionStream(
 
         // accumulatedResponse = new_ans + "\n\n---\n---\n---\n";
 
-        // If not in mermaidCache, store in diagramElementMap for later processing
-        diagramElementMap.set(diagramId, {
-          clone: clone,
-          previewId: idsTracked[0],
-          // explanation: accumulatedResponse,
-          text: accumulatedResponse,
-          timestamp: Date.now(),
-        });
-
         // Add diagram generation loader message
         //           const loadingMessage = `
         // ::: loader
@@ -1295,6 +1297,21 @@ async function handleQueryActionStream(
           "\n\n---\n---\n---\n";
 
         await updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
+
+        // The diagram may have arrived, or failed, during that render.
+        const late = mermaidCache.get(diagramId);
+        if (late) {
+          removeSkeletonLoaders(clone);
+          if (!late.failed) insertDiagramElements(late.result, clone);
+          mermaidCache.delete(diagramId);
+        } else {
+          diagramElementMap.set(diagramId, {
+            clone: clone,
+            previewId: idsTracked[0],
+            text: accumulatedResponse,
+            timestamp: Date.now(),
+          });
+        }
       }
     }
 
@@ -1307,16 +1324,18 @@ async function handleQueryActionStream(
     if (!diagramId) {
       replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
     }
-    clone.answering = false; // Saving waits two seconds. A resend need not.
-    await saveChatHistory();
+    // Saving waits two seconds. A resend need not, and a failed save must not
+    // replace this answer, or a newer one, with the offline message.
+    unlock();
+    await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
   } catch (error) {
     console.error("Error processing streamed response:", error);
     alert(shadowRoot, error + ". Network error.", "error");
 
-    await handleOfflineResponse(text, clone);
+    await handleOfflineResponse(text, clone, unlock);
     // alert(shadowRoot, error + ". Please try again.", "error");
   } finally {
-    clone.answering = false;
+    unlock();
   }
 }
 
@@ -1633,7 +1652,10 @@ async function handleMermaidDiagramAction(text, id) {
           const messageContent = `${result.element.outerHTML}`;
           const storedData = diagramElementMap.get(id);
 
-          if (storedData) {
+          // The question may have been edited and sent again in the meantime.
+          if (storedData && !storedData.clone.querySelector(`#${storedData.previewId}`)) {
+            diagramElementMap.delete(id);
+          } else if (storedData) {
             // Remove loaders before inserting diagram
             removeSkeletonLoaders(storedData.clone);
             insertDiagramElements(messageContent, storedData.clone);
@@ -1663,6 +1685,11 @@ async function handleMermaidDiagramAction(text, id) {
     throw new Error(`All providers failed. Last error: ${lastError.message}`);
   } catch (error) {
     console.error("Error in handleMermaidDiagramAction:", error);
+    // Do not leave the answer waiting for a diagram that will not come.
+    const waiting = diagramElementMap.get(id);
+    if (waiting) removeSkeletonLoaders(waiting.clone);
+    else mermaidCache.set(id, { failed: true, timestamp: Date.now() });
+    diagramElementMap.delete(id);
     return {
       success: false,
       error: error.message,
@@ -1797,7 +1824,7 @@ export function setListeners() {
     const diagramId = e.detail.diagramId;
 
     if (ele?.answering) {
-      alert(shadowRoot, "Wait for this answer to finish, then try again.", "info");
+      alert(shadowRoot, ANSWER_IN_PROGRESS, "info");
       return;
     }
 
@@ -2301,7 +2328,7 @@ export async function saveChatHistory() {
   }
 }
 
-async function handleOfflineResponse(text, clone) {
+async function handleOfflineResponse(text, clone, unlock) {
   try {
     const progress = injectProgress(clone);
     addProgress(OFFLINE_PROCESS, progress);
@@ -2366,6 +2393,7 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     // Assign unique IDs and save chat history
     const idsTracked = assignAndTrackUniqueIds(clone, ["markdown-preview"]);
+    unlock();
     await saveChatHistory();
 
     // Scroll to bottom if needed
