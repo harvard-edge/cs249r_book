@@ -10,7 +10,7 @@ Changes beyond file extraction: README inventory counts no longer serve as a sch
 
 ## Verification
 
-The regression run passed 210 tests. [Test output](tests.log), [source/provenance check](check.log), [generated-asset freshness check](build-check.log), [export comparison](export-parity.json), and [coverage data](coverage.json) are retained here. The same test list is in the taxonomy CI workflow. Import-order and undefined-name checks pass. No website presentation files changed in this refactor, so earlier visual checks remain relevant; the refactor did not perform a new accessibility audit.
+The regression run passed 210 tests. The [export comparison](export-parity.json) and [coverage data](coverage.json) are retained here. The same test list is in the taxonomy CI workflow. Import-order and undefined-name checks pass. No website presentation files changed in this refactor, so earlier visual checks remain relevant; the refactor did not perform a new accessibility audit.
 
 ## Measured test coverage
 
