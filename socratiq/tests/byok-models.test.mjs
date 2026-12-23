@@ -341,6 +341,13 @@ test('only the official OpenAI host gets the newer output limit name', () => {
   assert.deepEqual([local.max_completion_tokens, local.max_tokens], [undefined, 2048]);
 });
 
+test('a key entered for a local server is sent to it', () => {
+  const headers = (provider, endpoint, apiKey) => buildByokRequest({ config: { enabled: true, provider, model: 'typed', endpoint, apiKey }, messages }).headers;
+  assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', KEY).Authorization, `Bearer ${KEY}`);
+  assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', '').Authorization, undefined);
+  assert.equal(headers('ollama', 'http://localhost:11434/v1/chat/completions', '').Authorization, undefined);
+});
+
 test('a session-only key never reaches shared storage', () => {
   const sessionStore = makeStore();
   const localStore = makeStore({ userSettings: '{"sliderValue":2}' });

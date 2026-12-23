@@ -825,11 +825,20 @@ async function loadContentAndRetrieveDetails(shadowEle) {
   return lastSavedID;
 }
 
-// Keep the text of an answer that stopped early, with a lasting note. Only
-// follow-up questions are shown after %%%, so the note goes before it.
+// The text to copy of an answer that stopped early, with a lasting note. The
+// follow-up questions come after %%%, so the note goes before it.
 function withIncompleteNote(answer, message) {
   const end = answer.includes("%%%") ? answer.indexOf("%%%") : answer.length;
   return `${answer.slice(0, end)}\n\n> ${message}\n\n---\n---\n---\n${answer.slice(end)}`;
+}
+
+// On screen the note is added after rendering, because Markdown that stops
+// halfway, such as an open link or image, can swallow text that follows it.
+async function showIncompleteAnswer(answer, message, clone) {
+  await updateMarkdownPreview(answer, clone);
+  const note = document.createElement("blockquote");
+  note.textContent = message;
+  clone.querySelector(".streamdown-wrapper")?.append(note);
 }
 
 //  TODO: add user input
@@ -959,8 +968,8 @@ margin-bottom: 1.5rem;
   } catch (error) {
     console.error("Error processing streamed response:", error);
     if (error.incomplete) {
+      await showIncompleteAnswer(accumulatedResponse, error.message, clone);
       accumulatedResponse = withIncompleteNote(accumulatedResponse, error.message);
-      updateMarkdownPreview(accumulatedResponse, clone);
       alert(shadowRoot, error.message, "error");
     } else {
       accumulatedResponse += "\n\n---\n---\n---\n\n";
@@ -1429,7 +1438,7 @@ async function handleQueryActionStream(
       // The connection worked, so keep what arrived instead of going offline.
       const partial = withIncompleteNote(new_ans, error.message);
       alert(shadowRoot, error.message, "error");
-      updateMarkdownPreview(partial, clone);
+      await showIncompleteAnswer(new_ans, error.message, clone);
       add_copy_paste_share_buttons(shadowRoot, clone, get_reference_buttons(shadowRoot, clone, []), partial);
       await removeElementById(clone, "progress");
       assignAndTrackUniqueIds(clone, ["markdown-preview"]);

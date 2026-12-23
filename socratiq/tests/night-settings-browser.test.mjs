@@ -230,7 +230,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
     // The note stays in the answer itself and in its copied text, wherever the text stopped.
     const lastAnswer = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container .markdown-preview-container') ?? []]).at(-1)?.textContent || '');
     const lastCopy = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container [data-markdown]') ?? []]).at(-1)?.dataset.markdown || '');
-    for (const type of ['query', 'general']) for (const [name, rest] of [['plain', ''], ['delimited', `\n\n%%%\n\n${followUps}`], ['undelimited', `\n\n${followUps}`], ['unfinished', '\n\n%%%\n\nWhat is constr']]) {
+    for (const type of ['query', 'general']) for (const [name, rest] of [['plain', ''], ['delimited', `\n\n%%%\n\n${followUps}`], ['undelimited', `\n\n${followUps}`], ['unfinished', '\n\n%%%\n\nWhat is constr'], ['open image', '\n\n![Half of an image descr'], ['question list', '\n\n' + Array.from({ length: 6 }, (_, i) => `Practice question ${i + 1}?`).join('\n')]]) {
       partialAnswer = `Constructed ${type} ${name} answer.${rest}`;
       await page.evaluate(type => {
         window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };

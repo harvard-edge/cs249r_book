@@ -710,7 +710,6 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   }
   const check = validateByokEndpoint(normalized.endpoint, normalized.provider);
   const url = check.url;
-  const isLocal = Boolean(check.isLocal || url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1'));
   const provider = normalized.provider;
   const headers = {
     'Content-Type': 'application/json',
@@ -724,7 +723,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   const conversation = messages.filter(m => m.role !== 'system');
 
   if (provider === 'anthropic') {
-    if (!isLocal && normalized.apiKey) {
+    if (normalized.apiKey) {
       headers['x-api-key'] = normalized.apiKey;
     }
     headers['anthropic-version'] = '2023-06-01';
@@ -749,7 +748,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
 
   if (provider === 'google-gemini' && !url.includes('/openai/')) {
     // Native Gemini REST endpoint using x-goog-api-key header (never URL query param)
-    if (!isLocal && normalized.apiKey) {
+    if (normalized.apiKey) {
       headers['x-goog-api-key'] = normalized.apiKey;
     }
     const baseUrl = url.replace(/\/$/, '');
@@ -771,7 +770,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     };
   }
 
-  if (!isLocal && normalized.apiKey) {
+  if (normalized.apiKey) {
     headers.Authorization = `Bearer ${normalized.apiKey}`;
   }
 

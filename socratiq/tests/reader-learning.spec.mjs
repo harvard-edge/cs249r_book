@@ -302,6 +302,19 @@ test('A key saved in one tab is never redirected or replaced by a model edit in 
     expect(await inStorage()).not.toContain(oldKey);
   }
 
+  // A session-only service here does not forget the key that another tab has remembered since.
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto('/vol1/chapter/');
+  await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+  await page.getByRole('button', {name: 'Connect your own Gemini or Claude', exact: true}).click();
+  await other.evaluate(value => localStorage.setItem('socratiq_byok_persisted_v1', JSON.stringify(value)), record(oldKey, official));
+  await expect(footer).toHaveText('Connected: OpenAI (constructed-model)');
+  await box.locator('.reader-byok-provider').selectOption('ollama');
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  await expect(footer).toContainText('Connected: Ollama');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('socratiq_byok_persisted_v1'))?.apiKey)).toBe(oldKey);
+  await page.evaluate(() => sessionStorage.clear());
+
   // Another tab moves the service to a new address while a key for the old one is being typed.
   const typedKey = 'sk-constructed-typed-key';
   await store(oldKey, official);

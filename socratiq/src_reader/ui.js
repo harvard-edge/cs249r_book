@@ -449,7 +449,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',
     };
-    const keepStored = keepsStoredKey(active, next);
+    const keepStored = keepsStoredKey(loaded, next);
     const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
     refreshByokUI();
     const label = `Selected ${spec.shortLabel} (${saved.model})${isOfficialHost(saved) ? '' : ' at your saved custom address'}.`;
