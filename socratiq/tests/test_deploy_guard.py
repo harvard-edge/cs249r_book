@@ -157,6 +157,8 @@ class LiveWorkflows(unittest.TestCase):
         self.assertEqual((jobs["preview-dev"]["current"]["needs"], jobs["preview-dev"]["preview"]["needs"]), ("build", "current"))
         self.assertEqual(jobs["build-component"]["validate"]["uses"], "./.github/workflows/socratiq-validate-dev.yml")
         self.assertEqual(jobs["build-component"]["package"]["needs"], "validate")
+        for job in jobs["build-component"].values():
+            self.assertFalse({"if", "continue-on-error"} & set(job))
 
     def run_shared_guard(self, gh):
         """Run the shared guard's step as a release calls it, with a stand-in `gh`."""
@@ -198,7 +200,7 @@ class LiveWorkflows(unittest.TestCase):
         for name, (runs, allowed) in cases.items():
             with self.subTest(name):
                 # Answer only the right request, through the workflow's own filter.
-                gh = ('[[ $2 == "repos/owner/repo/actions/workflows/socratiq-validate-dev.yml/runs?branch=dev&"* ]] || exit 1\n'
+                gh = ('[[ $2 == "repos/owner/repo/actions/workflows/socratiq-validate-dev.yml/runs?branch=dev&"* && $2 != *event=* ]] || exit 1\n'
                       f"jq -c \"$4\" <<< '{json.dumps({'workflow_runs': runs})}'")
                 passed, output = self.run_shared_guard(gh)
                 self.assertEqual((passed, "gate_status=ok" in output), (allowed, allowed))
@@ -212,6 +214,7 @@ class LiveWorkflows(unittest.TestCase):
             self.assertFalse({"if", "continue-on-error"} & set(job))
         steps = jobs["preview"]["steps"]
         push = next(i for i, step in enumerate(steps) if "deploy_push.sh main" in step.get("run", ""))
+        self.assertLessEqual(set(steps[push]), {"name", "env", "run"})
         for step in (jobs["current"]["steps"][-1], steps[push - 1]):
             self.assertLessEqual(set(step), {"name", "env", "run"})
             self.assertEqual((step["run"], step["env"]), (run, {"GH_TOKEN": "${{ github.token }}"}))
