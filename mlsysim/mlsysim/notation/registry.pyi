@@ -288,7 +288,7 @@ class NotationRegistry:
     AutomatonTransitionFunction: NotationSymbol  # transition function of an output-constraint automaton, mapping a state and a byte to the next state ($\delta$)
     AutoscalingDecisionTime: NotationSymbol  # time an autoscaler takes to decide on a scaling action once a load change is detected ($T_{\text{decide}}$) [s]
     AutoscalingDetectionTime: NotationSymbol  # time an autoscaler's metrics take to reveal a load change ($T_{\text{detect}}$) [s]
-    AutoscalingResponseTime: NotationSymbol  # time an autoscaler takes from a load change to new capacity serving, detection plus decision plus provisioning plus warmup ($T_{\text{response}}$) [s]
+    AutoscalingResponseTime: NotationSymbol  # time an autoscaler takes from a load change to new capacity serving, detection plus decision plus provisioning plus model loading plus warmup ($T_{\text{response}}$) [s]
     AvailabilityObjective: NotationSymbol  # availability dimension of a service's SLO vector: its indicator, target, window and owner ($S_{\text{availability}}$)
     AvailableBrakingDistance: NotationSymbol  # clear distance minus the localization bound and the protective clearance margin, the distance braking and blind travel may use ($D_{\text{avail}}$) [m]
     AvailableDeceleration: NotationSymbol  # deceleration a machine actually has available, the smaller of its credible braking deceleration and the traction limit friction coefficient times gravity ($a$) [m/s^2]
