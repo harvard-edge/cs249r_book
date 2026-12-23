@@ -415,6 +415,8 @@ test('The form shows where a key would go before the reader pastes one', async (
   await expect(address).toHaveText('');
   await choose('openai');
   await expect(address).toContainText('constructed-proxy.invalid:8443');
+  await useAddress('http://localhost:1234/v1/chat/completions');
+  await expect(address).toHaveText('Your questions go to localhost:1234, the address set in Study tools.');
   await useAddress('<b>not a url</b>');
   await expect(address).toContainText('go to an address that cannot be read');
   await useAddress('https://api.openai.com/v1/chat/completions');

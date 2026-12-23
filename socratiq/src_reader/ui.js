@@ -355,7 +355,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     byokAddressNode.hidden = isOfficialHost({ provider, endpoint });
     let host = 'an address that cannot be read';
     try { host = new URL(endpoint).host || host; } catch { /* Keep the general text. */ }
-    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your questions and key go to ${host}, the address set in Study tools.`;
+    // A server on this computer needs no key, and the reader sends it none.
+    const sent = byokNeedsKey({ provider, endpoint }) ? 'questions and key' : 'questions';
+    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your ${sent} go to ${host}, the address set in Study tools.`;
   }
 
   function refreshByokUI() {
