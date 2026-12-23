@@ -1,7 +1,15 @@
 """Regression tests for format-specific sidenote offset metadata."""
 
 from pathlib import Path
+import shutil
 import subprocess
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("quarto"),
+    reason="Quarto CLI is required for pandoc filter tests",
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]

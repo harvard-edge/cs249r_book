@@ -18,7 +18,7 @@ Usage:
     python extract_figures.py --vol 1 --caption          # Captions only for vol1
 
 Options:
-    --vol N     Required. Volume number (1, 2, etc.)
+    --vol N     Required. Volume number (1, 2, 3, 4)
     --label     Extract just the figure title (bold text from fig-cap)
     --alt-text  Extract fig-alt (visual descriptions for accessibility)
     --caption   Extract full fig-cap (explanatory caption text)
@@ -32,7 +32,6 @@ Output:
 import argparse
 import re
 import sys
-import yaml
 from pathlib import Path
 
 
@@ -242,10 +241,12 @@ def generate_markdown_output(chapters_data: list[dict], output_path: Path,
     Generate the Markdown output file with chapter and figure listings.
     Figures are grouped together with all their attributes.
     """
-    # Get volume title from YAML if possible
+    # Match volume titles in books/config/binder/binder.yaml
     vol_titles = {
-        '1': 'Volume I: Introduction',
-        '2': 'Volume II: Scaling',
+        '1': 'Volume I: Introduction to Machine Learning Systems',
+        '2': 'Volume II: Scaling Machine Learning Systems',
+        '3': 'Volume III: Agentic Machine Learning Systems',
+        '4': 'Volume IV: Physical AI Systems',
     }
     vol_title = vol_titles.get(vol, f'Volume {vol}')
     
@@ -336,7 +337,7 @@ Examples:
     parser.add_argument(
         '--vol',
         required=True,
-        help='Volume number (1, 2, etc.) - REQUIRED'
+        help='Volume number (1, 2, 3, 4) - REQUIRED'
     )
     
     parser.add_argument(

@@ -1,43 +1,26 @@
-# Book contents layout
+# Shared Book Material (`books/shared/`)
 
-**Do not assume content lives only under `vol1/` and `vol2/`.** This directory has shared and front matter that both volumes depend on. Deleting or moving them will break builds.
+Material shared across all four volumes (`books/vol1/`–`books/vol4/`). Paths inside `books/config/_quarto-*.yml` reference these files relative to `books/` (for example `shared/filters/dropcap.lua`, `shared/scripts/clean_svgs.py`, `shared/tex/header-includes.tex`). Deleting or renaming entries here breaks volume builds across the series.
 
-## Directory structure
+## Directory Structure
 
-<table width="100%">
-    <thead>
-    <tr>
-      <th width="25%">Path</th>
-      <th width="75%">Purpose</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><b><code>shared/</code></b></td>
-      <td>Content used by <b>both</b> Volume I and Volume II (e.g. notation, conventions).</td>
-    </tr>
-    <tr>
-      <td><b><code>frontmatter/</code></b></td>
-      <td>Site-level front matter (about, acknowledgements, Socratiq, etc.).</td>
-    </tr>
-    <tr>
-      <td><b><code>index.qmd</code></b></td>
-      <td>Root book index (under <code>frontmatter/</code> in some configs).</td>
-    </tr>
-    <tr>
-      <td><b><code>vol1/</code></b></td>
-      <td>Volume I: Introduction to Machine Learning Systems.</td>
-    </tr>
-    <tr>
-      <td><b><code>vol2/</code></b></td>
-      <td>Volume II: Scaling Machine Learning Systems.</td>
-    </tr>
-  </tbody>
-</table>
+| Path | Purpose |
+| --- | --- |
+| `_includes/` | Reusable Quarto markdown includes (`_ai_use_body.qmd`, `_living_textbook.qmd`, shared `tables/`) |
+| `assets/` | Shared CSL styles, images, scripts (including SocratiQ bundles), and CSS/SCSS stylesheets |
+| `backmatter/` | Shared backmatter templates (`glossary/`) |
+| `calc/` | Shared visualization helper (`viz.py`) used by chapter code |
+| `filters/` | Shared Quarto Lua filters (`dropcap.lua`, `sidenote.lua`, `inject_concept_maps.lua`, `inject_parts.lua`, `inject_quizzes.lua`, `inject_slides.lua`, `reviewed_figure_assets.lua`, etc.) |
+| `frontmatter/` | Shared frontmatter components (`socratiq/`) |
+| `media/` | Shared media metadata (`audio-overviews.json`) |
+| `publish/` | Post-build EPUB compressor (`compress_epub.py`); PDF compression lives in [`shared/scripts/compress_pdf.py`](../../shared/scripts/compress_pdf.py) |
+| [`scripts/`](scripts/README.md) | Quarto pre-render and post-render hooks, book figure/data generators, and MIT Press production helpers (`mit_press/`) |
+| [`studysheet/`](studysheet/README.md) | Study-sheet LaTeX class (`studysheet.cls`) and builder (`build.py`) |
+| `tex/` | Shared LuaLaTeX preambles and hooks (`header-includes.tex`, `after-body-includes.tex`, `unnumbered-chapter-counters.tex`) |
+| [`STRUCTURE.md`](STRUCTURE.md) | Generated canonical chapter reading order across Volumes I–IV (regenerate with `python3 binder/tools/scripts/structure/gen_structure.py`) |
 
-## Required non-volume paths
+## Related
 
-- **`shared/`** — Must exist. Contains `notation.qmd` and any other shared reference material.
-- **`frontmatter/`** — Must exist. Contains about, acknowledgements, and other front matter.
-
-Scripts and tooling that iterate over “all content” should include `shared/` and `frontmatter/` (and the root `index.qmd` where applicable), not only `vol1/` and `vol2/`.
+- [`books/config/README.md`](../config/README.md) — per-volume Quarto configs, shared YAML fragments, and book-owned Binder configuration
+- [`books/config/binder/README.md`](../config/binder/README.md) — `binder.yaml`, editorial rules, and ratchet baselines
+- [`docs/REPO_LAYOUT.md`](../../docs/REPO_LAYOUT.md) — full repository map

@@ -14,13 +14,16 @@ URL, so `mlsysbook.ai/tinytorch/` is `tinytorch/` and `mlsysbook.ai/slides/` is
 
 ```
 books/            textbook sources; the Quarto project root for all four volumes
-binder/           book toolchain: the binder CLI, checks, audits, build scripts, tests
+binder/           MLSysBook book compiler: the ./binder/binder CLI, checks, audits, build scripts, tests
+bibs/             shared master bibliography (references.bib), SHA-256 verification manifest, inbox
+taxonomy/         ML Systems concept taxonomy: LinkML schema, ./taxonomy/taxonomy CLI, scripts/, tests/, web explorer
 
 tinytorch/        TinyTorch build-your-own-framework course, site, and tito CLI
 mlsysim/          MLSys·im analytical modeling library, docs site, paper, tutorial
 mlperf-edu/       MLPerf EDU laptop-scale benchmark suite and site
 labs/             Marimo co-labs (the mlsysbook_labs package), the labs site, and the pinned wheels Pyodide installs
 kits/             hardware kit labs (Arduino, Seeed, Raspberry Pi) and site
+courses/          course tracks and syllabi built around the textbook volumes
 slides/           Beamer lecture decks, one per chapter, and the slides portal
 instructors/      The Blueprint, the instructor site
 staffml/          StaffML interview-prep product
@@ -35,10 +38,10 @@ socratiq/         SocratiQ AI learning widget
 
 shared/           assets several sites use: brand styles, navbar and footer config,
                   redirects, cross-site scripts, the release pill
-docs/             repository-level docs: this file, CI variables, versioning
-scripts/          standalone utilities outside the binder CLI (versioning, cross-reference audits, release smoke tests)
+docs/             repository-level docs: this file, CI variables, versioning, mobile QA
+scripts/          standalone utilities outside the binder CLI (versioning, CI/container infra cleanup, release smoke tests)
 README/           translated READMEs
-.github/          workflows, workflow scripts, issue templates, the dev landing page
+.github/          workflows, workflow scripts, CODEOWNERS, issue templates, the dev landing page
 ```
 
 Root files cover the repository as a whole: `README.md`, `CONTRIBUTING.md`,
@@ -52,37 +55,56 @@ books/
   vol1/ … vol4/       one directory per volume and one subdirectory per chapter
                       (vol1/01_introduction/01_introduction.qmd), plus parts/
   shared/             material more than one volume uses
-    frontmatter/  backmatter/  _partials/  assets/  tex/  filters/
-    scripts/  publish/  calc/
-  config/             _quarto-{html,pdf,epub}-vol{1..4}.yml and shared YAML fragments
+    frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
+    scripts/  publish/  calc/  media/  studysheet/
+  config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
   _extensions/        Quarto extensions (they must sit at the project root)
-  index-vol1.qmd …    per-volume landing pages
-  references*.bib     bibliographies
+  index-vol1.qmd …    per-volume landing pages for Volumes I–III (Volume IV uses vol4/index.qmd for HTML and vol4/frontmatter/about.qmd for PDF/EPUB; there is no books/index-vol4.qmd)
+  references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
 
 Paths inside `books/config/*.yml` are relative to `books/`. Quarto reads only
 `books/_quarto.yml`, so the binder copies the chosen config there before each
-build and copies the volume's `index-volN.qmd` to `books/index.qmd`. Both copies
-are gitignored, and the first line of `_quarto.yml` names the file it came from.
+build and generates `books/index.qmd` from the volume's entry point
+(`books/index-vol1.qmd`–`books/index-vol3.qmd` for Volumes I–III;
+`books/vol4/index.qmd` for Volume IV HTML and `books/vol4/frontmatter/about.qmd`
+for Volume IV PDF/EPUB). Both copies are gitignored, and the first line of
+`_quarto.yml` names the file it came from.
 
 ## binder/
 
 ```
 binder/
   binder              CLI entry point; run ./binder/binder from the repository root
-  cli/                commands/, checks/, core/, formats/, data/
-  tools/              audit/, audits/, scripts/, figures/, dependencies/, git-hooks/, setup/
+  cli/                commands/, checks/ (all native check modules), core/, layout/, data/
+  tools/              audit/, scripts/, figures/, dependencies/, notation/
   tests/              toolchain tests
   docker/             Linux and Windows build containers
-  docs/               toolchain documentation
-  config/  vscode-ext/
+  docs/               toolchain documentation (HTML mobile QA lives in docs/MOBILE_QA.md)
+  vscode-ext/         VS Code / Cursor extension wrapping Binder commands
   postBuild  requirements.txt
 ```
 
 mybinder.org reads its configuration from a top-level `binder/` folder, so the
 Launch Binder links for TinyTorch are configured by `binder/postBuild` and
 `binder/requirements.txt`, next to the toolchain.
+
+## taxonomy/
+
+```
+taxonomy/
+  taxonomy            standalone CLI entry point (./taxonomy/taxonomy check|build|coverage|agreement)
+  schema/             LinkML metamodel (mlsys-taxonomy.linkml.yml)
+  src/                mlsys_taxonomy package (including SHA-256-sealed vocabulary/ and book/ adapters)
+  scripts/            taxonomy automation and audit scripts
+  tests/              taxonomy unit and integration tests
+```
+
+Binder does not wrap taxonomy commands: run `./taxonomy/taxonomy` from the
+repository root for LinkML validation, coverage, agreement, and concept graph
+builds. Binder validates only chapter `*_concepts.yml` maps via
+`./binder/binder check structure --scope concept-maps`.
 
 ## Rules of thumb
 
@@ -91,8 +113,12 @@ Launch Binder links for TinyTorch are configured by `binder/postBuild` and
 - **Adding a book asset?** `books/shared/assets/`, referenced from a config as
   `shared/assets/...`.
 - **Changing a style, navbar, or redirect shared across sites?** `shared/`.
-- **Running a check or a build?** `./binder/binder check refs` or
+- **Running a book check or build?** `./binder/binder check refs` or
   `./binder/binder build pdf --vol1`, from the repository root.
+- **Running taxonomy checks or rebuilding concept graphs?** `./taxonomy/taxonomy check`
+  or `./taxonomy/taxonomy build`, from the repository root (chapter `*_concepts.yml`
+  validation runs in Binder via `./binder/binder check structure --scope concept-maps`).
+- **Checking directory ownership and review routing?** See `.github/CODEOWNERS`.
 - **Importing mlsysim from source?** Put the `mlsysim/` project folder on the Python path.
   The root pytest config, the book configs, and the binder CLI already do.
 - **Writing a workflow?** Write directory paths literally. Repository variables

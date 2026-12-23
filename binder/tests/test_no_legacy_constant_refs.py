@@ -7,8 +7,10 @@ import json
 import re
 from pathlib import Path
 
+from binder.cli.core.project_config import resolve_baseline_path
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MANIFEST_PATH = REPO_ROOT / "binder" / "tools" / "audit" / "artifacts" / "registry_migration_manifest.json"
+MANIFEST_PATH = resolve_baseline_path(REPO_ROOT, "registry_migration_manifest.json")
 CONSTANTS_PATH = REPO_ROOT / "mlsysim" / "mlsysim" / "core" / "constants.py"
 
 SCAN_ROOTS = (
@@ -24,9 +26,6 @@ SKIP_PATH_SUBSTRINGS = (
     "test_registry_parity.py",
     "test_no_legacy_constant_refs.py",
     "test_constants_allowlist.py",
-    "migrate_constants_to_registry.py",
-    "generate_registry_migration_manifest.py",
-    "audit_mlsysim_drift.py",
     "map_constants.py",
     "remove_constants.py",
     "/book/tools/audit/_",

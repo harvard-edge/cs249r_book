@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from binder.tools.scripts.margin_figures import generate_margin_figures as margins
+from books.shared.scripts.margin_figures import generate_margin_figures as margins
 
 
 @pytest.fixture

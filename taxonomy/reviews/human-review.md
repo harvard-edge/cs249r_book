@@ -4,7 +4,7 @@ Status: prepared protocol; no participants recruited and no human results collec
 
 ## Freeze before collecting judgments
 
-Run `./binder/binder concepts build`, then `python3 binder/tools/audit/archive_taxonomy.py OUTPUT_DIR`. Keep the entire snapshot with the coordinator. Record the SHA-256 of its manifest. Use the manifest's `candidate_sha256` for responses. It identifies the exact public ZIP. The separate `revision` identifies the canonical vocabulary. Derived evidence may change even when that vocabulary stays fixed.
+Run `./taxonomy/taxonomy build`, then `python3 taxonomy/scripts/archive_taxonomy.py OUTPUT_DIR`. Keep the entire snapshot with the coordinator. Record the SHA-256 of its manifest. Use the manifest's `candidate_sha256` for responses. It identifies the exact public ZIP. The separate `revision` identifies the canonical vocabulary. Derived evidence may change even when that vocabulary stays fixed.
 
 For a domain review, distribute only the assigned rows from `expert/`, the relevant blank response forms, and licensed supporting passages. Keep the inventory, ledger, provenance, and comparisons private until first judgments are in.
 
