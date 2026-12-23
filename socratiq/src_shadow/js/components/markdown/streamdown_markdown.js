@@ -1258,7 +1258,8 @@ export function initializeSpoilerEditing(preview) {
     
     // Handle enter key press
     editableText.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      // Enter also confirms Japanese, Chinese and Korean input. That is not a send.
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         submitEditedText(editableText.textContent, e);
       }

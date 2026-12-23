@@ -240,6 +240,10 @@ test('built chat shows the question box for follow-up and offline answers', {tim
     await message.locator('.editable-text').press('Enter');
     await page.waitForTimeout(500);
     assert.equal(requests.length, first, 'an emptied question is not sent');
+    await message.locator('.editable-text').fill('帯域幅とは');
+    await message.locator('.editable-text').evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true, cancelable: true})));
+    await page.waitForTimeout(500);
+    assert.equal(requests.length, first, 'Enter that confirms composed characters does not send');
     await page.evaluate(() => window.addEventListener('aiActionCompleted', event => { if (event.detail.type === 'general') window.followUpPrompt = event.detail.text; }));
     await holdNextAnswer(page);
     await message.getByText(followUp).last().click();
