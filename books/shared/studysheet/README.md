@@ -40,7 +40,7 @@ python3 books/shared/studysheet/build.py books/vol1/01_introduction/introduction
 The build regenerates the numbers, runs lualatex, and fails a sheet that is not exactly two pages,
 leaves less than 24 pt free at the foot of any column, runs a key idea past three lines, or has an
 overfull box.
-`binder/tests/test_studysheet.py` checks every sheet without LaTeX.
+`binder/tests/book/test_studysheet.py` checks every sheet without LaTeX.
 
 ## Publishing
 

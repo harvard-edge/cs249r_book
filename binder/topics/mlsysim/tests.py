@@ -16,10 +16,10 @@ _TESTS = (  # relative to mlsysim/
     "tests/registry/test_constants_allowlist.py",
     "tests/registry/test_registry_no_duplicate_specs.py",
     "tests/registry/test_provenance_audit.py",
-    "../binder/tests/test_appendix_constants.py",
-    "../binder/tests/test_appendix_lineage.py",
-    "../binder/tests/test_no_legacy_constant_refs.py",
-    "../binder/tests/test_mlsysim_registry_coverage.py",
+    "../binder/tests/tools/test_appendix_constants.py",
+    "../binder/tests/tools/test_appendix_lineage.py",
+    "../binder/tests/repo/test_no_legacy_constant_refs.py",
+    "../binder/tests/book/test_mlsysim_registry_coverage.py",
 )
 
 

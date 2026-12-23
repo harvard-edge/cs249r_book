@@ -494,7 +494,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 "binder/cli/core/explore_figures.py",
                 "binder/tools/scripts/compile_figure_explore.py",
                 "binder/topics/figures/explore_bindings.py",
-                "binder/tests/test_figure_explore_compiler.py",
+                "binder/tests/book/figures/test_figure_explore_compiler.py",
             ),
             opt_in_precommit=True,
         ),

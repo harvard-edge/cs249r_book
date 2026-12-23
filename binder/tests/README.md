@@ -1,11 +1,25 @@
 # Binder Test Suite (`binder/tests/`)
 
-Unified pytest suite for the `./binder/binder` compiler, validation checks,
-batched pre-commit runner, build mechanics, layout scanners, and monorepo
-boundaries.
+Tests for the `./binder/binder` command, its checks, and the parts of the book it builds.
 
-Pure `mlsysim` package tests live in `mlsysim/tests/`, and standalone taxonomy
-tests live in `taxonomy/tests/`.
+## Where a Test Goes
+
+| Folder | What it tests |
+|---|---|
+| `topics/<topic>/` | One folder for each folder in `binder/topics/`: the checks and formatters |
+| `cli/` | Commands in `binder/cli/commands/` and `binder/cli/layout/`: arguments, help, output, and the commit runner |
+| `core/` | Modules in `binder/cli/core/` |
+| `tools/` | Audit and maintenance scripts in `binder/tools/` |
+| `book/` | What the book itself brings to a build: Quarto filters, configuration, study sheets, shared scripts |
+| `book/figures/` | Interactive figures and reviewed artwork |
+| `repo/` | Rules for the whole repository: workflows, package boundaries, the VS Code extension |
+
+Name the file after what it tests, such as `core/test_pdf.py` for `binder/cli/core/pdf.py`.
+File names must be unique across all folders, because pytest imports them by name.
+`repo/test_test_folders.py` checks these rules.
+
+Tests of the `mlsysim` package are in `mlsysim/tests/`, and tests of the taxonomy are in
+`taxonomy/tests/`.
 
 ## Running Tests
 
@@ -17,14 +31,14 @@ shell environment variables cannot shadow the current checkout or worktree:
 env -u PYTHONPATH python3 -m pytest binder/tests
 
 # Fast iteration sweep (skip full-corpus QMD execution across Volumes I–IV)
-env -u PYTHONPATH python3 -m pytest binder/tests --ignore=binder/tests/test_all_qmd_execution.py
+env -u PYTHONPATH python3 -m pytest binder/tests --ignore=binder/tests/book/test_all_qmd_execution.py
 
 # Exclude tests marked @pytest.mark.slow
 env -u PYTHONPATH python3 -m pytest binder/tests -m "not slow"
 
 # Target a single suite or chapter
-env -u PYTHONPATH python3 -m pytest binder/tests/test_precommit_runner.py
-env -u PYTHONPATH python3 -m pytest binder/tests/test_all_qmd_execution.py -k 01_introduction
+env -u PYTHONPATH python3 -m pytest binder/tests/cli/test_precommit_runner.py
+env -u PYTHONPATH python3 -m pytest binder/tests/book/test_all_qmd_execution.py -k 01_introduction
 ```
 
 ## Import Path Setup (`conftest.py`)

@@ -387,7 +387,7 @@ npm run test:gateway
 npm run test:quizzes  # needs Quarto
 npm run test:reader:browser
 cd ..
-python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests
+python -m pytest -q binder/tests/book/test_socratiq_html_integration.py --confcutdir=binder/tests
 ```
 
 The reader build writes `books/shared/assets/scripts/socratiq/reader.js`. The
