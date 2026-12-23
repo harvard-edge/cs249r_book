@@ -511,16 +511,20 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
       await recover(71, {});
       await recover(72, {reviewHistory: [review]});
       await recover(71, {reviewHistory: [review]});
-      await recover(71, {reviewHistory: [{...review, quality: 5}], tags: ['constructed']});
+      // Each differs from the cards before it in one way only.
+      await recover(71, {reviewHistory: [{...review, quality: 5}]});
+      await recover(71, {reviewHistory: [{...review, interval: 6}]});
+      await recover(71, {reviewHistory: [review, review]});
+      await recover(71, {tags: ['constructed']});
       // Nothing new, so nothing is added.
       await recover(71, {});
       await recover(72, {reviewHistory: [review]});
       const backup = await store.exportToJSON();
       validateFlashcardImport(JSON.parse(JSON.stringify(backup)));
       return backup.chapter_card_sets.flatMap(set => set.cards).filter(card => card.question === text.question)
-        .map(card => [card.chapter, card.reviewHistory.length]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        .map(card => [card.chapter, card.tags.length, ...card.reviewHistory.map(row => `${row.quality}/${row.interval ?? ''}`)].join(' ')).sort();
     }, review);
-    assert.deepEqual(result, [[71, 0], [71, 1], [71, 1], [72, 1]]);
+    assert.deepEqual(result, ['71 0', '71 0 3/', '71 0 3/ 3/', '71 0 3/6', '71 0 5/', '71 1', '72 0 3/']);
   });
 
   check('a backup keeps a selection that only current_chapter holds', async ({page}) => {

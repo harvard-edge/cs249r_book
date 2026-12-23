@@ -731,7 +731,8 @@ export class SettingsManager {
     };
     
     // A key that another tab stored since stays, and this tab keeps its own for the session.
-    const keepStored = typeof keepsStoredKey === "function" && keepsStoredKey(previous, this.settings.customAPI);
+    // A key that this tab failed to erase is not another tab's.
+    const keepStored = !this.keyNotErased && keepsStoredKey(previous, this.settings.customAPI);
     if (keepStored) this.settings.customAPI.saveLocally = false;
     this.saveSettings(keepStored ? undefined : this.settings.customAPI);
     if (typeof saveByokConfig === "function") {
@@ -754,7 +755,10 @@ export class SettingsManager {
     if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
     // If another tab stored a key of its own, that one is meant to stay.
-    if (previous.apiKey && !this.settings.customAPI.apiKey && !keepStored && !isByokCleared()) {
+    // The warning comes again at the next change if the key is still there.
+    const erasesKey = !this.settings.customAPI.apiKey && !keepStored && (previous.apiKey || this.keyNotErased);
+    this.keyNotErased = Boolean(erasesKey) && !isByokCleared();
+    if (this.keyNotErased) {
       showPopover(this.shadowEle, KEY_NOT_CLEARED, "error");
     } else if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");

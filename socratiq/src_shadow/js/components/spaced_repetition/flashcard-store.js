@@ -35,11 +35,16 @@ const needsNumber = ({ chapter }) => typeof chapter === 'string' && deckNumber(c
 // True if stored already holds everything in card: its deck, text, tags and reviews.
 function holdsCard(stored, card) {
   const list = value => (Array.isArray(value) ? value : []);
-  const key = review => `${new Date(review?.date).getTime()} ${review?.quality}`;
-  const reviews = new Set(list(stored.reviewHistory).map(key));
-  const tags = new Set(list(stored.tags));
+  const text = review => JSON.stringify(Object.entries(review ?? {}).sort());
+  const reviews = list(stored.reviewHistory).map(text);
+  // Each stored review counts once, so a review that is there twice stays twice.
+  const holdsReview = review => {
+    const index = reviews.indexOf(text(review));
+    if (index >= 0) reviews.splice(index, 1);
+    return index >= 0;
+  };
   return deckNumber(stored.chapter) === card.chapter && stored.question === card.question && stored.answer === card.answer
-    && card.tags.every(tag => tags.has(tag)) && card.reviewHistory.every(review => reviews.has(key(review)));
+    && card.tags.every(tag => list(stored.tags).includes(tag)) && card.reviewHistory.every(holdsReview);
 }
 
 // Reads JSON from local storage. Returns null if there is none or it cannot be read.

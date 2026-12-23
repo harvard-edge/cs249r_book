@@ -277,6 +277,22 @@ test('two services on one host have different names, and a name holds no key', (
   for (const text of names) assert.match(text, /^openai constructed\.example [0-9a-z]+$/);
 });
 
+test('signing in for one session keeps a key that another tab remembers', async () => {
+  const localStore = makeStore();
+  saveByokConfig({ enabled: true, provider: 'anthropic', apiKey: KEY, saveLocally: true }, { sessionStore: makeStore(), localStore });
+  const before = localStore.getItem(BYOK_PERSISTED_KEY);
+  const sessionStore = makeStore({ 'socratiq_pkce_state_v1': JSON.stringify({ verifier: 'constructed', createdAt: Date.now() }) });
+  const signedIn = await completeOpenRouterPKCE({
+    sessionStore, localStore,
+    locationObj: { href: 'https://mlsysbook.ai/vol1/chapter/?code=constructed' },
+    historyObj: { replaceState() {} },
+    fetchImpl: async () => Response.json({ key: 'constructed-session-key' }),
+  });
+  assert.equal(signedIn.apiKey, 'constructed-session-key');
+  assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), before);
+  assert.equal(readActiveByokConfig({ sessionStore, localStore }).apiKey, 'constructed-session-key');
+});
+
 test('an address with a code is left alone unless a sign-in was started', async () => {
   const replaced = [];
   const result = await completeOpenRouterPKCE({
@@ -551,14 +567,15 @@ test('Study Tools reads the text after a thinking block and rejects a cut-off an
 test('a damaged line in an Ollama answer marks the answer as incomplete', async () => {
   const good = JSON.stringify({ response: 'Text', done: false });
   const end = JSON.stringify({ response: '', done: true, done_reason: 'stop' });
-  const read = async body => {
+  const read = async (body, type = 'application/x-ndjson') => {
     let text = '';
-    for await (const chunk of CustomAPIAdapter._parseStreamingResponse(new Response(body), 'ollama')) text += chunk;
+    const response = new Response(body, { headers: { 'content-type': type } });
+    for await (const chunk of CustomAPIAdapter._parseStreamingResponse(response, 'ollama')) text += chunk;
     return text;
   };
   assert.equal(await read(`${good}\n${end}\n`), 'Text');
   // Comments and other fields of an event stream hold no text.
-  assert.equal(await read(`: keepalive\n\nevent: message\nextension: ignored\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`), 'Text');
+  assert.equal(await read(`: keepalive\n\nevent: message\nextension: ignored\nextension\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`, 'text/event-stream'), 'Text');
   for (const damaged of ['{"response":"lost"', 'garbage']) {
     await assert.rejects(read(`${good}\n${damaged}\n${end}\n`), { incomplete: true });
   }

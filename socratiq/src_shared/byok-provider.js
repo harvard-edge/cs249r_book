@@ -713,7 +713,8 @@ export async function completeOpenRouterPKCE({
       saveLocally: false,
       authMethod: 'oauth-pkce',
     },
-    { sessionStore, localStore },
+    // This sign-in lasts for one session, so a remembered key stays.
+    { sessionStore, localStore, keepStored: true },
   );
 }
 
