@@ -160,6 +160,28 @@ test('legacy storage preserves constructed records through repairs and saves', {
       assert.deepEqual(rows,[]);
     }));
 
+    await t.test('a chat opened while it is being deleted does not come back', () => withPage(async page => {
+      const result=await page.evaluate(async()=>{
+        const storage=await import('/js/libs/utils/save_chats.js');
+        const container=document.getElementById('message-container');
+        const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
+        const manager=await getDBInstance();
+        const run=async(remove,openFirst)=>{
+          const id=42;
+          await manager.put('tinyMLDB_chats',{id,title:'Constructed chat',html_content:'<p>Constructed chat</p>'});
+          storage.clearMessageContainer(document);
+          // The reader clicks the row just before or just after deleting it.
+          const steps=openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
+          await Promise.all(steps);
+          await storage.saveOpenChat(document);
+          return {rows:(await storage.listAllRows('socratiqDB','tinyMLDB_chats')).length,shown:container.textContent};
+        };
+        const one=id=>storage.deleteChat(id,document), all=()=>storage.clearAllRows(document);
+        return [await run(one,false),await run(one,true),await run(all,false),await run(all,true)];
+      });
+      assert.deepEqual(result,Array(4).fill({rows:0,shown:''}));
+    }));
+
     await t.test('corrupt recent preferences restore latest chat through sanitized HTML', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');

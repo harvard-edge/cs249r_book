@@ -169,6 +169,11 @@ export async function listAllRows(dbName, storeName) {
 // so a save that is still waiting cannot write one chat over another.
 let openChat = { id: null, waiting: 0, saved: null };
 
+// Deletions so far, and the one still running, so that a chat cannot be opened
+// while it is being deleted.
+let deletions = 0;
+let deleting = Promise.resolve();
+
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
   const messages = shadowEle.querySelector("#message-container").cloneNode(true);
@@ -255,7 +260,10 @@ export async function loadChat(shadowEle, id) {
 
     // First, so that opening the current chat again shows its latest answer.
     await saveBeforeLeaving(shadowEle);
+    await deleting;
+    const deletionsBefore = deletions;
     const data = await dbManager.getByKey('tinyMLDB_chats', validId);
+    if (deletions !== deletionsBefore) return loadChat(shadowEle, validId);
     if (!data || !data.html_content) {
       console.warn(`No data found for chat ID: ${validId}`);
       return false;
@@ -288,14 +296,24 @@ export async function loadChat(shadowEle, id) {
   }
 }
 
+// Close the open chat if it is being deleted, then run `remove` on the database.
+function deleteChats(shadowEle, remove, isDeleted) {
+  deletions += 1;
+  const closed = forgetOpenChat(shadowEle, isDeleted);
+  const previous = deleting;
+  const work = (async () => {
+    await Promise.all([closed, previous]);
+    const dbManager = await getDBInstance();
+    if (!dbManager) throw new Error('Database not initialized');
+    await remove(dbManager);
+  })();
+  deleting = work.catch(() => {});
+  return work;
+}
+
 export async function deleteChat(key, shadowEle) {
   try {
-    await forgetOpenChat(shadowEle, chat => chat.id === key);
-    const dbManager = await getDBInstance();
-    if (!dbManager) {
-      throw new Error('Database not initialized');
-    }
-    await dbManager.delete('tinyMLDB_chats', key);
+    await deleteChats(shadowEle, db => db.delete('tinyMLDB_chats', key), chat => chat.id === key);
     return true;
   } catch (error) {
     console.error(`Error deleting chat with key ${key}:`, error);
@@ -305,17 +323,9 @@ export async function deleteChat(key, shadowEle) {
 
 export async function clearAllRows(shadowEle) {
   try {
-    await forgetOpenChat(shadowEle);
-    const dbManager = await getDBInstance();
-    if (!dbManager) {
-      throw new Error('Database not initialized');
-    }
-    
-    // Get all entries and delete them one by one
-    const entries = await dbManager.getAll('tinyMLDB_chats');
-    for (const entry of entries) {
-      await dbManager.delete('tinyMLDB_chats', entry.id);
-    }
+    await deleteChats(shadowEle, async db => {
+      for (const chat of await db.getAll('tinyMLDB_chats')) await db.delete('tinyMLDB_chats', chat.id);
+    });
     return true;
   } catch (error) {
     console.error('Error clearing rows:', error);
