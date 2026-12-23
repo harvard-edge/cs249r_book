@@ -5283,7 +5283,7 @@ Standard self-attention\index{Attention!memory bottleneck}\index{Attention!quadr
 
 $$ \text{Attention}(\AttentionQueryMatrix, \AttentionKeyMatrix, \AttentionValuesMatrix) = \text{softmax}\left(\frac{\AttentionQueryMatrix\AttentionKeyMatrix^T}{\sqrt{\AttentionHeadDimension}}\right)\AttentionValuesMatrix$$ {#eq-attention}
 
-Here, $\AttentionQueryMatrix$, $\AttentionKeyMatrix$, and $\AttentionValuesMatrix$ are the query, key, and value matrices for a sequence of length $\SequenceLength$, and $\AttentionHeadDimension$ is the key-vector dimension used to scale the dot products before softmax. Because the intermediate product $\AttentionQueryMatrix\AttentionKeyMatrix^T$ is written out to HBM before softmax and read back immediately afterward, attention becomes an I/O problem even when the matrix products themselves map cleanly onto Tensor Cores.
+Here, $\AttentionQueryMatrix$, $\AttentionKeyMatrix$, and $\AttentionValuesMatrix$ are the query, key, and value matrices for a sequence of length $\SequenceLength$, and $\AttentionHeadDimension$ is the key-vector dimension used to scale the dot products before softmax. Because the intermediate product $\AttentionQueryMatrix\AttentionKeyMatrix^T$ is written out to HBM and then read back by the softmax kernel, attention becomes an I/O problem even when the matrix products themselves map cleanly onto Tensor Cores.
 
 ```{python}
 #| echo: false
@@ -5816,7 +5816,7 @@ The wall-clock penalty relative to processing the effective batch at once is wor
 
 #### Activation checkpointing {#sec-model-training-activation-checkpointing-2ee1}
 
-Where gradient accumulation splits the batch across steps, activation checkpointing\index{Activation checkpointing!memory-compute trade-off}\index{Activation checkpointing!optimal placement} reduces activation memory within a single step by trading additional FLOPs for lower HBM occupancy during backpropagation. Only selected boundary tensors are retained in device memory; intermediate activations are dropped during the forward pass and recomputed on demand as the backward pass traverses in reverse (@fig-activation-checkpointing, where retained tensors are solid green, dropped ones dashed gray, and recomputed ones orange). @Algo-gradient-checkpointing states the schedule layer by layer.
+Where gradient accumulation splits the batch into sequential micro-batches, activation checkpointing\index{Activation checkpointing!memory-compute trade-off}\index{Activation checkpointing!optimal placement} reduces the activation memory of each forward and backward pass by trading additional FLOPs for lower HBM occupancy during backpropagation. Only selected boundary tensors are retained in device memory; intermediate activations are dropped during the forward pass and recomputed on demand as the backward pass traverses in reverse (@fig-activation-checkpointing, where retained tensors are solid green, dropped ones dashed gray, and recomputed ones orange). @Algo-gradient-checkpointing states the schedule layer by layer.
 
 ```pseudocode
 #| label: algo-gradient-checkpointing
@@ -5832,8 +5832,8 @@ Where gradient accumulation splits the batch across steps, activation checkpoint
     \State forward layer $\LayerIndex$; store its activation only if $\LayerIndex \in \CheckpointLayerSet$ \Comment{drop the rest}
 \EndFor
 \For{$\LayerIndex = \LayerCount$ down to $1$}
-    \If{the activation of layer $\LayerIndex$ was dropped}
-        \State recompute the forward segment from the nearest stored checkpoint through layer $\LayerIndex$
+    \If{the input of layer $\LayerIndex$, the activation of layer $\LayerIndex-1$, was dropped}
+        \State recompute the forward segment from the nearest stored checkpoint through layer $\LayerIndex-1$
     \EndIf
     \State compute the layer's gradient; free the activation
 \EndFor
@@ -6265,7 +6265,7 @@ Two techniques close the gap, as accumulating `{python} GPT2WalkthroughCalc.micr
 
 **Step 5**: Read the modeled timeline.
 
-Fitting the model resolves capacity but does not guarantee efficient execution. With single-core tokenization, host preparation takes longer than the device's step (example \ref{exmp-training-gpt-2-language-model-data-pipeline}), so a serial pipeline keeps the accelerator busy only about `{python} GPT2WalkthroughCalc.busy_before_pct_str` of the time (@eq-gpu-utilization). The diagnostic focus shifts from machine memory capacity (M) to the data pipeline (D) in D·A·M terms: reducing accelerator memory further would not touch the dominant exposed delay.
+Fitting the model resolves capacity but does not guarantee efficient execution. With single-core tokenization, host preparation takes longer than the device's step (example \ref{exmp-training-gpt-2-language-model-data-pipeline}), so a serial pipeline keeps the accelerator busy only about `{python} GPT2WalkthroughCalc.busy_before_pct_str` of the time (the device's step time divided by the sum of host preparation and device step times). The diagnostic focus shifts from machine memory capacity (M) to the data pipeline (D) in D·A·M terms: reducing accelerator memory further would not touch the dominant exposed delay.
 
 **Step 6**: Apply prefetching and parallel preparation.
 
@@ -6297,7 +6297,7 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 \endgroup
 ```
 
-**Systems insight**: The order of interventions follows a dependency, not a preference. Memory feasibility comes first because a configuration that does not fit produces no profile at all. Once it runs, the profile decides what comes next; in this scenario exposed input waits made the data pipeline the target ahead of any kernel tuning, because a faster kernel cannot shorten a step spent waiting for its input. After each intervention, re-profiling determines whether input delivery, memory bandwidth, arithmetic throughput, or another execution cost now limits progress.
+**Systems insight**: The order of interventions follows a dependency, not a preference. Memory feasibility comes first because a configuration that does not fit produces no profile at all. Once it runs, the profile decides what comes next; in this scenario exposed input waits made the data pipeline the target ahead of any kernel tuning, because a faster kernel shortens only the compute portion of a serial step and leaves the longer wait for input unchanged. After each intervention, re-profiling determines whether input delivery, memory bandwidth, arithmetic throughput, or another execution cost now limits progress.
 
 :::
 
@@ -7383,7 +7383,7 @@ The third change is failure. Across thousands of accelerators during a multi-day
 ↪ Empirical protocols for quantifying multi-accelerator scaling efficiency and communication loss are developed in @sec-benchmarking-scalability-parallelism-1124.
 :::
 
-### When to scale: The physical ceiling {#sec-model-training-scale-physical-ceiling-e06c}
+### Physical limits of one machine {#sec-model-training-scale-physical-ceiling-e06c}
 
 Because crossing device and node boundaries adds communication traffic, synchronization barriers, and new failure modes that can slow a job that would have fit locally, a disciplined engineering workflow exhausts single-accelerator optimizations before adding hardware\index{Training!scaling threshold}\index{Training!memory exhaustion threshold}. Lower-precision execution (@sec-model-training-mixedprecision-training-9218) applies when numerical stability permits, gradient accumulation (@sec-model-training-gradient-accumulation-checkpointing-0c47) reaches target batch sizes without activation blowup, activation checkpointing (@sec-model-training-gradient-accumulation-checkpointing-0c47) trades redundant forward compute for memory headroom, and overlapped data prefetching (@sec-model-training-data-prefetching-pipeline-overlapping-e984) hides host ingestion when it limits the critical path.
 
