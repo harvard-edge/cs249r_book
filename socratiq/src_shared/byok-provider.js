@@ -179,16 +179,19 @@ export function byokNeedsKey({ provider, endpoint, apiKey } = {}) {
   } catch { return true; }
 }
 
+function storedKey(localStore) {
+  const read = name => { try { return JSON.parse(localStore.getItem(name)); } catch { return null; } };
+  const legacy = read('userSettings')?.customAPI;
+  return read(BYOK_PERSISTED_KEY)?.apiKey || (legacy?.saveLocally === true && legacy.apiKey) || '';
+}
+
 /**
  * True when this browser stores a different key from the one this tab was using,
  * so another tab changed it. Only an explicit request to remember a key replaces it.
  */
 export function keepsStoredKey(previous, next, localStore = getLocalStorage()) {
-  const keyOf = name => { try { return JSON.parse(localStore.getItem(name)); } catch { return null; } };
-  const legacy = keyOf('userSettings')?.customAPI;
-  const stored = keyOf(BYOK_PERSISTED_KEY)?.apiKey || (legacy?.saveLocally === true && legacy.apiKey) || '';
   const asksToRemember = next.saveLocally && !(previous.saveLocally && next.apiKey === previous.apiKey);
-  return Boolean(next.enabled && !asksToRemember && stored !== (previous.saveLocally ? previous.apiKey : ''));
+  return Boolean(next.enabled && !asksToRemember && storedKey(localStore) !== (previous.saveLocally ? previous.apiKey : ''));
 }
 
 export const DECLINED_MESSAGE = 'Your AI provider declined or could not finish this answer. Try rephrasing your question.';
@@ -373,6 +376,7 @@ export function readActiveByokConfig(options = {}) {
   const sharedOrigin = isSharedPublicOrigin(win);
   let sessionAccessSucceeded = false;
   let withoutKey = null;
+  let keylessSession = null;
 
   try {
     if (sessionStore && typeof sessionStore.getItem === 'function') {
@@ -383,8 +387,12 @@ export function readActiveByokConfig(options = {}) {
         // Turned off in this tab leaves the choice to the browser's saved settings.
         if (parsed?.version === 1 && parsed.enabled) {
           const cfg = normalizeByokConfig(migrateSavedModel(parsed));
-          setMemoryByokConfig(cfg);
-          return cfg;
+          // Without its key, this tab uses a complete service that another tab remembered.
+          if (byokNeedsKey(cfg)) keylessSession = cfg;
+          else {
+            setMemoryByokConfig(cfg);
+            return cfg;
+          }
         }
       }
     }
@@ -398,8 +406,10 @@ export function readActiveByokConfig(options = {}) {
           const parsed = JSON.parse(persistedRaw);
           if (parsed?.version === 1 && parsed.saveLocally === true) {
             const cfg = normalizeByokConfig(migrateSavedModel(parsed));
-            setMemoryByokConfig(cfg);
-            return cfg;
+            if (!keylessSession || !byokNeedsKey(cfg)) {
+              setMemoryByokConfig(cfg);
+              return cfg;
+            }
           }
         }
       }
@@ -421,6 +431,11 @@ export function readActiveByokConfig(options = {}) {
     } catch { /* Ignore damaged legacy settings */ }
   }
 
+  if (keylessSession) {
+    setMemoryByokConfig(keylessSession);
+    return keylessSession;
+  }
+
   // A session-only key is gone in a new tab, but the reader's choice of a personal model is not.
   try {
     const saved = JSON.parse(localStore?.getItem('userSettings') || 'null')?.customAPI;
@@ -439,6 +454,8 @@ export function saveByokConfig(input, {
   keepStored = false,
 } = {}) {
   const sharedOrigin = isSharedPublicOrigin();
+  // With no key left to protect, the choice is still recorded for new tabs.
+  if (keepStored) keepStored = Boolean(storedKey(localStore));
   const config = normalizeByokConfig({
     ...input,
     // Never persist API keys to localStorage on shared *.github.io origins
@@ -485,14 +502,15 @@ export function saveByokConfig(input, {
     const rawLegacy = keepStored ? null : localStore?.getItem('userSettings');
     // Without saved settings, still record the choice of a personal model, so a
     // new tab asks for a session-only key instead of using the shared service.
-    const legacy = rawLegacy && rawLegacy.length <= 65536 ? JSON.parse(rawLegacy) : (rawLegacy || keepStored || !config.enabled ? null : {});
+    // Unreadable settings throw here and stay as they are.
+    const legacy = keepStored || rawLegacy?.length > 65536 ? null : JSON.parse(rawLegacy || 'null') ?? (config.enabled ? {} : null);
     if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
       legacy.customAPI = {
         enabled: config.enabled,
         provider: config.provider === 'openrouter' ? 'open-router' : config.provider,
         endpoint: config.endpoint,
         model: config.model,
-        apiKey: config.saveLocally ? config.apiKey : '',
+        apiKey: '', // A remembered key has one place, BYOK_PERSISTED_KEY.
         saveLocally: config.saveLocally,
         modelChecked: true,
       };
@@ -801,7 +819,8 @@ export function parseByokEvent(rawData, format = 'openai') {
 
   if (format === 'gemini-native') {
     const candidate = payload?.candidates?.[0];
-    const finish = candidate?.finishReason;
+    // A blocked question has no candidates, only a reason.
+    const finish = candidate?.finishReason ?? payload?.promptFeedback?.blockReason;
     return {
       content: geminiText(payload),
       finishReason: normalizeFinishReason(finish),

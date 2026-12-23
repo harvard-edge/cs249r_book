@@ -145,13 +145,14 @@ test('constructed legacy settings and import corruption preserve stored data', {
           waiting: messages.includes('Your current settings stay active'),
         });
       }
-      const result = { results, model: field('#api-model').value, endpoint: field('#api-endpoint').value };
+      const { provider, enabled } = JSON.parse(localStorage.getItem('userSettings')).customAPI;
+      const result = { results, choice: `${provider} ${enabled}`, model: field('#api-model').value, endpoint: field('#api-endpoint').value };
       host.remove();
       return result;
     }, { saveLocally, steps, connected, module: byokModule });
 
     for (const saveLocally of [true, false]) {
-      const stored = saveLocally ? 'old,old,old' : 'none,none,old';
+      const stored = saveLocally ? 'old,none,old' : 'none,none,old';
       const current = { study: 'api.anthropic.com old', reader: 'anthropic old', form: `anthropic old ${saveLocally}`, stored, status: 'Connected: Anthropic Claude (claude-haiku-5-5)', waiting: false };
       const unfinished = provider => ({ ...current, form: `${provider} none false`, waiting: true });
       const check = async (label, steps, expected, end = {}) => {
@@ -176,7 +177,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
       await check('a session-only replacement key is not stored', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#show-answers'], ['close']],
         [unfinished('openai'), switched, switched, switched]);
       await check('a replacement key is remembered only on request', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#save-locally']],
-        [unfinished('openai'), switched, { ...switched, form: 'openai new true', stored: 'new,new,new' }]);
+        [unfinished('openai'), switched, { ...switched, form: 'openai new true', stored: 'new,none,new' }]);
       await check('a local service needs no key', [['#ai-provider', 'ollama']],
         [{ study: 'localhost:11434 none', reader: 'ollama none', form: 'ollama none false', stored: 'none,none,none', status: 'Connected: Ollama (gemma3:270m)', waiting: false }]);
 
@@ -188,13 +189,19 @@ test('constructed legacy settings and import corruption preserve stored data', {
       const cleared = { ...current, stored: 'none,none,old' };
       await check('a key cleared in another tab', [['other tab'], ['#show-answers'], ['#api-model', 'claude-haiku-5-5 ']],
         [cleared, cleared, { ...cleared, form: 'anthropic old false', status: 'Connected: Anthropic Claude (claude-haiku-5-5 )' }]);
+      await check('a service chosen after another tab turned personal AI off', [['other tab'], ['#ai-provider', 'openai'], ['#api-key', 'new']],
+        [cleared, { ...cleared, form: 'openai none false', waiting: true }, switched], { choice: 'openai true' });
       // A newer key that another tab remembered survives edits here.
-      const newer = { ...current, stored: 'new,new,old' };
+      const newer = { ...current, stored: 'new,none,old' };
       const edited = { ...newer, form: 'anthropic old false', status: 'Connected: Anthropic Claude (typed)' };
       await check('another tab remembered a newer key', [['other tab', 'new'], ['#api-model', 'typed'], ['#show-answers']], [newer, edited, edited]);
 
+      const adopted = { study: 'api.openai.com new', reader: 'openai new', form: 'openai new true', stored: 'new,none,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
+      await check('erasing this key uses the service another tab remembered', [['other tab', 'new'], ['#api-key', '']], [newer, adopted]);
+
       const erased = { study: 'none', reader: 'anthropic none', form: 'anthropic none false', stored: 'none,none,none', status: 'Anthropic Claude needs its API key', waiting: false };
       await check('an erased key stays erased', [['#api-key', ''], ['close']], [erased, erased]);
+      await check('another tab remembers a key after this one is erased', [['#api-key', ''], ['other tab', 'new'], ['other tab']], [erased, adopted, erased]);
 
       const local = { study: 'localhost:1234 none', reader: 'openai none', form: 'openai none false', stored: 'none,none,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
       await check('a local address needs no key for any provider', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#api-endpoint', 'http://localhost:1234/v1/chat/completions'], ['close']],
@@ -202,34 +209,51 @@ test('constructed legacy settings and import corruption preserve stored data', {
     }
     // Open Study Tools follow another tab, unless they hold a key of their own as above.
     const shared = { study: 'mlsysbook.ai none', reader: 'shared', form: ' none false', stored: 'none,none,none', status: 'Free shared model', waiting: false };
-    const joined = { study: 'api.openai.com new', reader: 'openai new', form: 'openai new true', stored: 'new,new,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
+    const joined = { study: 'api.openai.com new', reader: 'openai new', form: 'openai new true', stored: 'new,none,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
     assert.deepEqual((await scenario(false, [['other tab', 'new'], ['other tab'], ['#custom-api-toggle'], ['#custom-api-toggle'], ['other tab', 'new']], false)).results,
       [shared, joined, shared, { ...shared, form: 'google-gemini none false', waiting: true }, { ...shared, form: 'google-gemini none false' }, joined]);
     await otherTab.close();
 
     // A cut-off reported by the provider is not a network failure.
-    const cutOff = [{ choices: [{ delta: { content: 'Constructed partial answer.' } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }];
+    const followUps = ['What is constructed?', 'Why is it constructed?', 'Who constructed it?'].join('\n');
+    let partialAnswer;
+    const cutOff = () => [{ choices: [{ delta: { content: partialAnswer } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }];
     const quiz = JSON.stringify({ questions: [{ question: 'Constructed paid question', answers: [{ text: 'A', correct: true }, { text: 'B', correct: false }] }] });
     const quizEndings = [{ message: { content: quiz }, finish_reason: 'length' }, { message: { content: null, refusal: 'Declined' }, finish_reason: 'stop' }];
     let quizRequests = 0;
     await page.route('https://api.openai.com/**', route => {
       const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
       if (route.request().method() !== 'POST') return route.fulfill({ headers });
-      if (route.request().postDataJSON().stream) return route.fulfill({ contentType: 'text/event-stream', headers, body: cutOff.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') });
+      if (route.request().postDataJSON().stream) return route.fulfill({ contentType: 'text/event-stream', headers, body: cutOff().map(event => `data: ${JSON.stringify(event)}\n\n`).join('') });
       return route.fulfill({ headers, json: { choices: [quizEndings[quizRequests++ % 2]] } });
     });
-    await page.evaluate(() => {
-      window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
-      window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'query', text: 'Constructed cut-off question' } }));
+    // The note stays in the answer itself, wherever the text stopped.
+    const lastAnswer = () => page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container .markdown-preview-container') ?? []]).at(-1)?.textContent || '');
+    for (const [name, rest] of [['plain', ''], ['delimited', `\n\n%%%\n\n${followUps}`], ['undelimited', `\n\n${followUps}`], ['unfinished', '\n\n%%%\n\nWhat is constr']]) {
+      partialAnswer = `Constructed ${name} answer.${rest}`;
+      await page.evaluate(() => {
+        window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
+        window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'query', text: 'Constructed cut-off question' } }));
+      });
+      let answer = '';
+      for (let attempt = 0; attempt < 50 && !(answer.includes(`Constructed ${name} answer.`) && /stopped before the answer|unable to connect/.test(answer)); attempt++) {
+        await page.waitForTimeout(100);
+        answer = await lastAnswer();
+      }
+      assert.match(answer, new RegExp(`Constructed ${name} answer\\.`));
+      assert.match(answer, /Your AI provider stopped before the answer was complete/, name);
+      assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
+      if (name === 'delimited') assert.match(answer, /Who constructed it\?/);
+    }
+    await page.route('https://generativelanguage.googleapis.com/**', route => {
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (route.request().method() !== 'POST') return route.fulfill({ headers });
+      quizRequests++;
+      return route.fulfill({ headers, json: { promptFeedback: { blockReason: 'SAFETY' } } });
     });
-    const widgetText = () => page.evaluate(() => [...document.querySelectorAll('*')].map(element => element.shadowRoot?.querySelector('#message-container')?.textContent || '').join(' '));
-    for (let attempt = 0; attempt < 100 && !/stopped before the answer|unable to connect/.test(await widgetText()); attempt++) await page.waitForTimeout(100);
-    const answer = await widgetText();
-    assert.match(answer, /Constructed partial answer\./);
-    assert.match(answer, /Your AI provider stopped before the answer was complete/);
-    assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
-    // One quiz request each for a cut-off and a refusal: a retry would charge the reader again.
-    for (const sent of [1, 2]) {
+    // One quiz request each for a cut-off, a refusal and a blocked prompt: a retry would charge the reader again.
+    for (const sent of [1, 2, 3]) {
+      if (sent === 3) await page.evaluate(() => { window.customAPISettings = { ...window.customAPISettings, provider: 'google-gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-3.5-flash-lite' }; });
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'quiz', title: 'Constructed quiz', text: 'Encryption protects constructed data. A constructed key controls access to the protected data.' } })));
       for (let attempt = 0; attempt < 100 && quizRequests < sent; attempt++) await page.waitForTimeout(100);
       await page.waitForTimeout(2500);

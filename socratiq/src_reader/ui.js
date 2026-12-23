@@ -341,11 +341,15 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   // The key this form was filled with, as opposed to one the reader entered.
   let loadedKey = '';
+  // The provider and address it was filled with. Every other provider uses its own address.
+  let loaded = {};
+  const addressFor = (config, provider) => (config.enabled && config.provider === provider ? config.endpoint : BYOK_PROVIDERS[provider].endpoint);
 
   function refreshByokUI() {
     const cfg = readActiveByokConfig();
     const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
     loadedKey = cfg.apiKey;
+    loaded = cfg;
     if (byokProviderSelect) byokProviderSelect.value = cfg.provider;
     if (byokModelInput) byokModelInput.value = cfg.model || spec.defaultModel;
     if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
@@ -401,7 +405,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     // Keep the address saved for this provider, which Study Tools can set.
     const active = readActiveByokConfig();
     const sameProvider = active.enabled && active.provider === provider;
-    const endpoint = sameProvider ? active.endpoint : spec.endpoint;
+    const endpoint = addressFor(active, provider);
+    if (endpoint !== addressFor(loaded, provider)) {
+      refreshByokUI();
+      byokStatusNode.textContent = `Nothing was sent or saved, because another tab changed the address for ${spec.shortLabel}. Check the service in Study tools, then enter your key again.`;
+      return;
+    }
     if (byokNeedsKey({ provider, endpoint, apiKey })) {
       byokStatusNode.textContent = 'Paste an API key or use Sign in with OpenRouter.';
       return;

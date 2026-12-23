@@ -9,6 +9,7 @@ import {
   buildByokRequest,
   byokNeedsKey,
   clearByokConfig,
+  keepsStoredKey,
   parseByokEvent,
   readActiveByokConfig,
   saveByokConfig,
@@ -348,6 +349,89 @@ test('a session-only key never reaches shared storage', () => {
   assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), null);
   const saved = JSON.parse(localStore.getItem('userSettings'));
   assert.deepEqual([saved.sliderValue, saved.customAPI.provider, saved.customAPI.apiKey], [2, 'openai', '']);
+});
+
+test('a remembered key has one place in shared storage', () => {
+  const localStore = globalThis.localStorage = makeStore();
+  globalThis.window = undefined;
+  const save = input => saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY, saveLocally: true, ...input }, { sessionStore: makeStore(), localStore });
+  save();
+  assert.ok(!localStore.getItem('userSettings').includes(KEY));
+  save({ model: 'typed' }); // The record exists by now.
+  assert.ok(!localStore.getItem('userSettings').includes(KEY));
+  assert.equal(JSON.parse(localStore.getItem(BYOK_PERSISTED_KEY)).apiKey, KEY);
+  globalThis.__SOCRATIQ_BYOK_SESSION_STORE__ = makeStore();
+  assert.equal(readActiveByokConfig({ sessionStore: makeStore(), localStore }).apiKey, KEY);
+  const { apiKey, model } = CustomAPIAdapter.getRuntimeSettings().customAPI;
+  assert.deepEqual([apiKey, model], [KEY, 'typed']);
+});
+
+test('empty saved settings record the choice and damaged ones stay as they are', () => {
+  const after = userSettings => {
+    const localStore = makeStore({ userSettings });
+    saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY }, { sessionStore: makeStore(), localStore });
+    return [localStore.getItem('userSettings'), readActiveByokConfig({ sessionStore: makeStore(), localStore }).enabled];
+  };
+  const [saved, enabled] = after('null');
+  assert.deepEqual([JSON.parse(saved).customAPI.provider, enabled], ['openai', true]);
+  assert.ok(!saved.includes(KEY));
+  assert.equal(after('{constructed broken JSON')[0], '{constructed broken JSON');
+  assert.equal(after('[]')[0], '[]');
+});
+
+test('a service chosen after another tab turned personal AI off is recorded without a key', () => {
+  const previous = { enabled: true, provider: 'anthropic', apiKey: 'constructed-removed-key', saveLocally: true };
+  const chosen = [
+    { enabled: true, provider: 'openai', apiKey: KEY, saveLocally: false },
+    { enabled: true, provider: 'ollama', apiKey: '', saveLocally: false },
+    { ...previous, model: 'typed' }, // A plain model edit
+  ];
+  for (const next of chosen) {
+    const localStore = makeStore({ userSettings: '{}' });
+    saveByokConfig(previous, { sessionStore: makeStore(), localStore });
+    clearByokConfig({ sessionStore: makeStore(), localStore });
+    const keepStored = keepsStoredKey(previous, next, localStore);
+    assert.equal(keepStored, true);
+    saveByokConfig({ ...next, saveLocally: false }, { sessionStore: makeStore(), localStore, keepStored });
+    const { enabled, provider, apiKey } = readActiveByokConfig({ sessionStore: makeStore(), localStore });
+    assert.deepEqual([enabled, provider, apiKey], [true, next.provider, '']);
+    assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), null);
+    assert.doesNotMatch(localStore.getItem('userSettings'), /constructed-(removed-)?key/);
+  }
+});
+
+test('a service without its key gives way to a complete one another tab remembered', () => {
+  const sessionStore = makeStore();
+  const localStore = makeStore({ userSettings: '{}' });
+  const active = () => { const { enabled, provider, apiKey } = readActiveByokConfig({ sessionStore, localStore }); return [enabled, provider, apiKey]; };
+  const other = (input, sessionStore = makeStore()) => saveByokConfig({ enabled: true, saveLocally: true, ...input }, { sessionStore, localStore });
+  saveByokConfig({ enabled: true, provider: 'anthropic' }, { sessionStore, localStore });
+  assert.deepEqual(active(), [true, 'anthropic', '']);
+  other({ provider: 'groq' });
+  assert.deepEqual(active(), [true, 'anthropic', '']);
+  other({ provider: 'openai', apiKey: KEY });
+  assert.deepEqual(active(), [true, 'openai', KEY]);
+  globalThis.window = undefined;
+  Object.assign(globalThis, { localStorage: localStore, __SOCRATIQ_BYOK_SESSION_STORE__: sessionStore });
+  assert.equal(CustomAPIAdapter.getRuntimeSettings().customAPI.apiKey, KEY);
+  // A complete service in this tab, with or without a key, stays.
+  other({ provider: 'openai', apiKey: KEY });
+  sessionStore.setItem(BYOK_SESSION_KEY, JSON.stringify({ version: 1, enabled: true, provider: 'ollama' }));
+  assert.deepEqual(active(), [true, 'ollama', '']);
+});
+
+test('a prompt Gemini blocks is a refusal in the reader and Study Tools', async () => {
+  const blocked = { promptFeedback: { blockReason: 'SAFETY' } };
+  const config = { enabled: true, provider: 'google-gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/', apiKey: KEY };
+  saveByokConfig(config, { sessionStore: makeStore(), localStore: makeStore() });
+  await assert.rejects(createExplanationRequest({ fetchImpl: async () => sse([blocked]) })({ source: { quote: 'Passage' }, question: 'Explain this.' }), /^Error: Your AI provider declined/);
+  globalThis.window = { customAPISettings: config };
+  globalThis.fetch = async () => Response.json(blocked);
+  await assert.rejects(tryMultipleProvidersSingle({ prompt: 'Task' }), error => error.incomplete === true);
+  assert.equal((await studyStream('google-gemini', `data: ${JSON.stringify(blocked)}\n\n`)).error?.incomplete, true);
+  // Safety ratings alone are not a refusal.
+  const rated = { ...geminiEvent('STOP', { text: 'Text' }), promptFeedback: { safetyRatings: [] } };
+  assert.deepEqual(await studyStream('google-gemini', `data: ${JSON.stringify(rated)}\n\n`), { seen: 'Text' });
 });
 
 test('a null content delta is an empty one', () => {

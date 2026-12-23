@@ -64,7 +64,7 @@ test('custom API opt-out retains session credential but removes it from every se
     assert.equal(manager.settings.customAPI.apiKey, 'constructed-session-key');
     assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', true, true);
-    assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, 'constructed-session-key');
+    assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', false, true);
     assert.equal(manager.settings.customAPI.apiKey, 'constructed-session-key');
     // Another tab clears a remembered key while this tab saves an unrelated setting.

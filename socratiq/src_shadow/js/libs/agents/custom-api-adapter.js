@@ -1,5 +1,5 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, BYOK_SESSION_KEY, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, redactSecrets } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig, redactSecrets } from '../../../../src_shared/byok-provider.js';
 
 /**
  * Custom API Adapter for handling user-provided API endpoints
@@ -24,22 +24,9 @@ export class CustomAPIAdapter {
         saveLocally: session.saveLocally === true,
       }};
     }
-    try {
-      const byokSessionRaw = globalThis.sessionStorage?.getItem(BYOK_SESSION_KEY);
-      if (byokSessionRaw && byokSessionRaw.length <= 8192) {
-        const byok = JSON.parse(byokSessionRaw);
-        if (byok && typeof byok === 'object' && byok.enabled === true && typeof byok.provider === 'string') {
-          return {...saved, customAPI: {
-            enabled: true,
-            provider: byok.provider === 'openrouter' ? 'open-router' : byok.provider,
-            endpoint: typeof byok.endpoint === 'string' ? byok.endpoint : '',
-            model: typeof byok.model === 'string' ? migrateSavedModel(byok).model : '',
-            apiKey: typeof byok.apiKey === 'string' ? byok.apiKey : '',
-            saveLocally: byok.saveLocally === true,
-          }};
-        }
-      }
-    } catch { /* Ignore blocked sessionStorage */ }
+    // The reader and Study Tools choose between this tab's service and the saved one the same way.
+    const { authMethod, ...active } = readActiveByokConfig();
+    if (active.enabled) return {...saved, customAPI: {...active, provider: active.provider === 'openrouter' ? 'open-router' : active.provider}};
     // Honor an opted-out legacy record even if an older version wrote its key.
     if (saved.customAPI && saved.customAPI.saveLocally !== true) {
       saved = {...saved,customAPI:{...saved.customAPI,apiKey:''}};
@@ -377,7 +364,7 @@ export class CustomAPIAdapter {
   // refusal throws, so a partial answer is never taken for a whole one.
   static _isFinished(parsed) {
     const reason = normalizeFinishReason(parsed.choices?.[0]?.finish_reason ?? parsed.candidates?.[0]?.finishReason
-      ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason);
+      ?? parsed.promptFeedback?.blockReason ?? parsed.delta?.stop_reason ?? parsed.stop_reason ?? parsed.done_reason);
     const choice = parsed.choices?.[0];
     const refused = choice?.delta?.refusal || choice?.message?.refusal;
     if (parsed.error || refused || (reason && reason !== 'stop')) throw this._incompleteError();

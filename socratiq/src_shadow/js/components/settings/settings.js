@@ -296,8 +296,8 @@ export class SettingsManager {
     if (this.isInitializing) return;
     try {
       const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
-      // Read the stored record last, just before the write.
-      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, modelChecked: true} : this.storedCustomAPI()};
+      // Read the stored record last, just before the write. saveByokConfig stores a remembered key.
+      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, apiKey: '', modelChecked: true} : this.storedCustomAPI()};
       if (snapshot.customAPI.saveLocally !== true || isGithubIo) snapshot.customAPI.apiKey = '';
       localStorage.setItem("userSettings", JSON.stringify(snapshot));
     } catch (error) {
@@ -884,12 +884,14 @@ export class SettingsManager {
       }
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
+    // With this tab's key erased, use the service that another tab remembered.
+    if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
     // Show success message
     if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
     } else if (enabled && provider && endpoint) {
-      showPopover(this.shadowEle, `Custom API configured: ${provider}`, "success");
+      showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");
     } else if (!enabled) {
       showPopover(this.shadowEle, "Using SocratiQ default AI providers", "success");
     }
