@@ -4,32 +4,32 @@
 \input{frameworks_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{7}{ML Frameworks}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; per-operation costs are the chapter's model; assumed inputs are marked.}
+\sheetsources{Numbers from mlsysim and the chapter's scenarios; per-operation costs are the chapter's model; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A framework turns a model into \hl{kernels on a machine}. The model fixes the work; the framework
-decides when each operation runs, what training keeps, and which kernel runs where. Those choices set
-each step's \hl{overhead, bytes and efficiency}, often several-fold.
+A framework turns a model into \hl{kernels}, the compiled routines that the hardware runs. The model fixes
+the forward computation. The framework decides when each operation runs, which values training keeps, and
+which kernel runs on which device. These choices can change \hl{speed or memory use} by several times.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Three problems, three terms.}{Execution sets overhead $\Latency$; differentiation adds bytes
-  $\DataVolume$ and work $\Operations$; abstraction (kernel, layout, precision) sets efficiency $\EfficiencyHw$.}
-\idea{A module carries a mode.}{Evaluation mode turns off dropout and freezes batch-norm statistics;
-  no-grad stops saving activations. Validation needs both.}
-\idea{Every operation costs host time.}{Python dispatch plus a kernel launch, microseconds each.
-  Shorter kernels leave the accelerator waiting.}
-\idea{Fusion cuts trips to memory.}{A fused chain reads and writes its tensor once, not once per
-  operation, and launches once; it still stores what backward reads.}
-\idea{Gradients cost memory.}{One reverse sweep yields every weight gradient; its saved activations grow
-  with batch and depth; micro-batches or checkpointing cut the peak.}
-\idea{The host link is slow.}{Pinned memory on a second stream overlaps copies with compute;
-  one shared stream, or a host that waits on each copy, serializes them.}
+\idea{Frameworks solve three problems.}{Execution (when operations run) mainly sets overhead. Differentiation (gradients)
+  adds bytes $\DataVolume$ and operations $\Operations$. Abstraction (kernel, data layout, precision) mainly sets efficiency.}
+\idea{Eager mode is easy to debug.}{It runs each operation as Python calls it, so you can inspect every value. The host (CPU) takes
+  microseconds to issue (dispatch) each one. If kernels finish sooner than that, the device waits.}
+\idea{Compilers need a graph.}{A static graph records every operation before any runs, so a compiler can combine them.
+  Just-in-time (JIT) compilers do this for parts of eager code, but not across code they cannot capture.}
+\idea{Fusion cuts trips to memory.}{Fusion merges a chain of operations into one kernel, with one read, one write,
+  one Python call and one launch. Training must still store what the backward pass reads.}
+\idea{One backward pass gives all gradients.}{It starts at the loss. Each operation multiplies the gradient it receives by its own
+  local derivative and passes the result back, without building the full derivative matrix.}
+\idea{Gradients cost memory.}{The backward pass needs saved activations (layer outputs), which
+  grow with batch size and depth. A smaller batch or checkpointing (recomputing some of them) cuts this memory.}
 \end{ideas}
 
 \vspace{10pt}
@@ -52,111 +52,113 @@ each step's \hl{overhead, bytes and efficiency}, often several-fold.
   \draw[dim] (56,-4) -- (56,30);
 \end{tikzpicture}\par}
 \vspace{3pt}
-{\centering\fontsize{8.6}{11}\selectfont GPT-2 XL, batch \val{dbatchword}, \val{dlayers} blocks $\times$ \val{dperblock} kernels.
-Replaying captured launches as one submission leaves about the weight read.\par}
+{\fontsize{8.6}{11}\selectfont GPT-2 XL generates one token at batch size \val{dbatchword}, using \val{dlayers} blocks $\times$ \val{dperblock}
+kernels. Replay records the launches once and submits them together, as long as
+tensor shapes and memory addresses stay fixed. The step then takes about as long as the weight
+read, plus the device's cost of running the kernels back to back.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Counting rules}
 \fcard{Dispatch ratio}%
   {\text{ratio} = \frac{\HostSoftwareTime}{\IronLawComputeTime + \IronLawMemoryTime}}%
-  {Host time $\HostSoftwareTime$ $=$ Python calls $\times$ \val{pyus} $\mu$s $+$ kernel launches $\times$ \val{lnus} $\mu$s
-   (eager: one of each per operation). Ideal: $\IronLawComputeTime = \Operations/\PeakRate$,
-   $\IronLawMemoryTime = \DataVolume/\Bandwidth$.}%
-  {Ratio $>1$: overhead-bound, dispatch share ratio$/(1+$ratio$)$. Otherwise the larger device term rules.}{}
+  {Host time $\HostSoftwareTime$ is Python calls $\times$ \val{pyus} $\mu$s $+$ kernel launches $\times$ \val{lnus} $\mu$s.
+   Count one call and launch per eager forward operation; one backward call launches many kernels. At best, $\IronLawComputeTime = \Operations/\PeakRate$ (operations over peak rate) and
+   $\IronLawMemoryTime = \DataVolume/\Bandwidth$ (bytes moved over memory bandwidth).}%
+  {Without overlap, the host's share of the step (dispatch share) is ratio$/(1+$ratio$)$.
+   At a ratio above 1, the step is overhead-bound (host-limited). Below 1, the device work takes longer.}{}
 \vspace{8pt}
 \begin{sheettable}{@{}l L@{}}
 \thead{Cost} & \thead{Rule}\\ \midrule
-Fused chain & $2\ChainedOperationCount\TensorElementCount\ElementStorageSize$ bytes unfused, $2\TensorElementCount\ElementStorageSize$ fused\\
+Fused chain & Bytes read and written: $2\ChainedOperationCount\TensorElementCount\ElementStorageSize$ unfused, $2\TensorElementCount\ElementStorageSize$ fused\\
 Compile breakeven & $\CompilationBreakevenCount = \dfrac{\CompilationTime}{\EagerExecutionTime - \CompiledExecutionTime}$ runs\\
 Saved activations & $\ActivationMemory \approx \BatchSize\,\LayerCount\,\SequenceLength\,\HiddenDimension\,\LayerSavedTensorCount\,\ElementStorageSize$\\
-Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$ (startup negligible); per batch, serial compute $+ \BatchTransferTime$, overlapped $\max($compute$, \BatchTransferTime)$\\
+Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$, ignoring startup. Once running, a batch takes compute $+\ \BatchTransferTime$ if copy and compute take turns, or about $\max($compute$, \BatchTransferTime)$ if they overlap. Overlap needs pinned memory (pages that never move) and a separate stream (work queue)\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}$\ChainedOperationCount$ elementwise operations on $\TensorElementCount$ values of $\ElementStorageSize$ bytes;
-times per run $\EagerExecutionTime$, $\CompiledExecutionTime$; batch $\BatchSize$, layers $\LayerCount$,
-sequence $\SequenceLength$, width $\HiddenDimension$, $\LayerSavedTensorCount$ tensors saved per layer; $\HostLinkBandwidth$ host-link bandwidth.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}The chain has $\ChainedOperationCount$ elementwise operations on $\TensorElementCount$ values of
+$\ElementStorageSize$ bytes. $\CompilationTime$ is the time to compile; $\EagerExecutionTime$ and $\CompiledExecutionTime$ are times per run.
+$\BatchSize$ is batch size, $\LayerCount$ layers, $\SequenceLength$ sequence length, $\HiddenDimension$ width, $\LayerSavedTensorCount$ tensors saved per layer,
+$\HostLinkBandwidth$ host-link bandwidth.\par}
 
 \vspace{12pt}
 \sheetsec{Choosing a path}
 \begin{sheettable}{@{}L L@{}}
 \thead{If} & \thead{Then}\\ \midrule
-code changes every few minutes & stay eager\\
-the same graph runs more than $\CompilationBreakevenCount$ times & compile (ahead of time for a fixed target)\\
-ratio $> 1$ & fewer operations (fuse), cheaper launches (replay a captured graph), or a bigger batch (same host cost, more device work)\\
-choosing a framework & drop paths that cannot export every operator to a runtime that fits the target; then weigh team pipeline and migration cost\\
+the code changes often & stay in eager mode\\
+the same operations on the same tensor shapes will run more than $\CompilationBreakevenCount$ times & compile it (ahead of time if the target device is fixed)\\
+the dispatch ratio is above 1 & fuse operations, replay launches, or use a bigger batch\\
+you are choosing a framework & rule out any that cannot run the model on the target device; then weigh team skills\\
 \end{sheettable}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{yentries} $\times$ \val{pyus} $+$ \val{ylaunch} $\times$ \val{lnus} $=$ \val{ythost} $\mu$s;
-  ratio $\val{ythost} \div \val{wtdev} \approx \val{yratio}$, still overhead-bound (\val{yshare}\% dispatch).
-  After replay, memory (\val{wtm} $\mu$s) $>$ compute (\val{wtc} $\mu$s): memory-bound next (dispatch card).}
-\ans{1}{Unfused $\val{q1rw} \times \val{q1k} \times \val{q1n} \times \val{q1bytes}$ bytes $=$ \val{q1unf} MB, \val{q1tunf} $\mu$s; fused
-  \val{q1fus} MB, \val{q1tfus} $\mu$s. \val{q1fewerword} fewer operations save \val{q1saved} $\mu$s of host time.}
-\ans{2}{\val{q2comp} s $\div$ (\val{q2te} $-$ \val{q2tc}) ms $=$ \val{q2be} runs. Serving passes it in
-  \val{q2min} min: compile. A notebook's \val{q2nb} runs never do: stay eager (breakeven).}
+\ans{Finish}{(a) \val{yentries} $\times$ \val{pyus} $+$ \val{ylaunch} $\times$ \val{lnus} $=$ \val{ythost} $\mu$s, and
+  $\val{ythost} \div \val{wtdev} \approx \val{yratio}$. (b) $\val{yratio} \div \val{yratioplus} \approx \val{yshare}$\%. Yes, still overhead-bound.
+  (c) Memory: \val{wtm} $\mu$s against \val{wtc} $\mu$s for compute (worked example).}
+\ans{1}{(a) Unfused: $\val{q1rw} \times \val{q1k} \times$ \val{q1n} $\times$ \val{q1bytes} bytes $=$ \val{q1unf} MB, \val{q1tunf} $\mu$s.
+  Fused: \val{q1fus} MB, \val{q1tfus} $\mu$s. (b) \val{q1fewerword} fewer calls and launches save \val{q1fewer} $\times$ (\val{pyus} $+$ \val{lnus}) $=$ \val{q1saved} $\mu$s.}
+\ans{2}{Breakeven is \val{q2comp} s $\div$ (\val{q2te} $-$ \val{q2tc}) ms $=$ \val{q2be} runs. (a) Yes. The service reaches it in
+  \val{q2min} minutes. (b) No. \val{q2nb} runs do not repay a compile, so stay in eager mode.}
 \columnbreak
-\ans{3}{\val{q3b} $\times$ \val{q3l} $\times$ \val{q3s} $\times$ \val{q3d} $\times$ \val{q3k} $\times$ \val{q3bytes} bytes
-  $=$ \val{q3gb} GB; batch \val{q3b2}: \val{q3gb2} GB $>$ \val{q3free} GB, no. Accumulate gradients over \val{q3micro}
-  micro-batches of \val{q3b}, or checkpoint (saved activations).}
-\ans{4}{\val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. Serial \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms;
-  overlapped \val{q4ovl} ms, set by the copy. No overlap: one shared stream, or a
-  host that waits on each copy (host-link idea).}
+\ans{3}{(a) \val{q3b} $\times$ \val{q3l} $\times$ \val{q3s} $\times$ \val{q3d} $\times$ \val{q3k} $\times$ \val{q3bytes} bytes
+  $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Run \val{q3micro} smaller
+  batches of \val{q3b} and add up their gradients, or use checkpointing (``Gradients cost memory'').}
+\ans{4}{(a) The copy takes \val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. Taking turns: \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms.
+  Overlapped: \val{q4ovl} ms, the longer one. (b) Copy and compute share one stream, or the host waits for each
+  copy, perhaps because the batch is not in pinned memory (``Host copy'').}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Is a small training step limited by dispatch?}
-The chapter's two-layer MLP (\val{win}$\,\to\,$\val{whid}$\,\to\,$\val{wout}, batch \val{wbatch}, \val{wbits}-bit):
-\val{wmflop} MFLOP and \val{wmb} MB per step, on \val{wpeak} TFLOP/s and \val{wbw} TB/s. Eager:
-\val{wentries} Python entries (\val{wfwd} forward operations, one backward call), \val{wlaunch} launches.
+The chapter counts the main forward and backward operations of a two-layer network (\val{win}$\,\to\,$\val{whid}$\,\to\,$\val{wout}, batch \val{wbatch},
+\val{wbits}-bit), without bias additions. They need \val{wmflop} million operations (MFLOP) and move \val{wmb} MB. The device peaks at \val{wpeak} TFLOP/s and \val{wbw} TB/s of memory bandwidth.
+In eager mode, Python makes \val{wentries} calls (\val{wfwd} forward operations, one backward call) that launch \val{wlaunch} kernels.
 \begin{steps}
-\item Device: \val{wmflop} MFLOP $\div$ \val{wpeak} TFLOP/s $=$ \val{wtc} $\mu$s; \val{wmb} MB $\div$ \val{wbw} TB/s
-  $=$ \val{wtm} $\mu$s; together \res{\val{wtdev} $\mu$s} (ideal).
-\item Host: \val{wentries} calls $\times$ \val{pyus} $+$ \val{wlaunch} $\times$ \val{lnus} $=$ \res{\val{wthost} $\mu$s}.
-\item Ratio: \val{wthost} $\div$ \val{wtdev} $\approx$ \res{\val{wratio}}; dispatch share \val{wshare}\%.
+\item Device time: \val{wmflop} MFLOP $\div$ \val{wpeak} TFLOP/s $=$ \val{wtc} $\mu$s of compute, and \val{wmb} MB $\div$ \val{wbw} TB/s
+  $=$ \val{wtm} $\mu$s of memory traffic. Together, at best, \res{\val{wtdev} $\mu$s}.
+\item Host time: \val{wentries} calls $\times$ \val{pyus} $\mu$s $+$ \val{wlaunch} launches $\times$ \val{lnus} $\mu$s $=$ \res{\val{wthost}~$\mu$s}.
+\item Ratio: \val{wthost} $\div$ \val{wtdev} $\approx$ \res{\val{wratio}}. The dispatch share is $\val{wratio}/(1+\val{wratio}) \approx$ \val{wshare}\%.
 \end{steps}
-\takeaway{Count launches before FLOPs: at this size the host sets the time.}
+\takeaway{Host time dominates a step this small, so cut calls and launches first.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Does compiling the step fix it?}
-\assumed{} compiling fuses the step into \val{ylaunch} kernels behind \val{yentries} Python call;
-device time stays \val{wtdev} $\mu$s.\par\vspace{4pt}
-\textbf{Given:} host time $=$ \val{yentries} $\times$ \val{pyus} $+$ \val{ylaunch} $\times$ \val{lnus} $\mu$s.\par
-\textbf{You:} find the ratio and the dispatch share. Still overhead-bound? If replay then made host time
-negligible, which device term would set the step?\par\vspace{50pt}
+\assumed{} compiling turns the step into \val{ylaunch} fused kernels, launched by \val{yentries} Python call.
+Device time stays \val{wtdev}~$\mu$s.\par\vspace{4pt}
+\textbf{Given:} host time $=$ \val{yentries} call $\times$ \val{pyus} $\mu$s $+$ \val{ylaunch} launches $\times$ \val{lnus} $\mu$s.\par
+\textbf{You:} (a) Find the host time and the dispatch ratio. (b) Find the dispatch share. Is the step still overhead-bound?
+(c) Suppose replay then made the host time negligible. Would compute or memory limit the step?\par\vspace{24pt}
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``Same model, same math, so every framework runs it at the same speed.''}%
-  {The eager decoding step spends \val{dhost} ms issuing kernels; replayed as one submission, it
-   falls to about the \val{dread} ms weight read, \val{dratio}$\times$ less time.}{}
+\mistake{``Every framework runs the same model at the same speed.''}%
+  {Frameworks differ in how they fuse and launch the same math. The host takes \val{dhost} ms to issue the eager decoding step,
+   \val{dratio} times the \val{dread} ms weight read. Replay removes most host time.}{}
 \mistake{``Compilation is a one-time cost, so always turn it on.''}%
-  {Illustrative ResNet-50: \val{m2img} images with \val{m2rec} recompilations take
-   \val{m2eager} s eager and \val{m2compiled} s compiled (\val{m2comp} s per compile): \val{m2slow}$\times$ slower.}{}
-\mistake{``I wrapped evaluation in no-grad, so the model is in evaluation mode.''}%
-  {No-grad only stops saving for backward. Dropout still drops until the module is set to evaluation
-   mode, so predictions on fixed inputs vary run to run. The reverse slip, evaluation mode
-   without no-grad, saves activations: peak memory rises.}{}
+  {A code change can force a new compile. In an illustrative ResNet-50 run of \val{m2img} images, eager mode takes
+   \val{m2eager} s. With \val{m2rec} compiles of \val{m2comp} s, compiled mode takes \val{m2compiled} s.}{}
+\mistake{``No-grad puts the model in evaluation mode.''}%
+  {No-grad only turns off recording operations and saving activations. Without evaluation mode, dropout still zeroes random values, so predictions
+   for one input can vary.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} eager bias add, dropout and ReLU on \val{q1n} \val{q1bits}-bit values at \val{wbw} TB/s. Bytes and time,
-  unfused and fused? What else does fusion save?
-\item \assumed{} a model serves in \val{q2te} ms eager and \val{q2tc} ms compiled; compiling takes \val{q2comp} s.
-  Compile for serving at \val{q2rps} requests/s? For a notebook that runs \val{q2nb} times between edits?
-\item \assumed{} training with $\BatchSize =$ \val{q3b}, $\LayerCount =$ \val{q3l}, $\SequenceLength =$ \val{q3s},
-  $\HiddenDimension =$ \val{q3d}, \val{q3k} saved tensors per layer, \val{q3bits}-bit. Saved activations? Does batch
-  \val{q3b2} fit in \val{q3free} GB free for activations? If not, two ways out.
-\item \assumed{} each step copies a \val{q4batch}-image \val{q4bits}-bit batch (\val{q4mb} MB) over a
-  \val{q4link} GB/s host link and computes for \val{q4c} ms. Time per batch after warm-up (no startup), serial and
-  overlapped? A timeline shows copies and kernels never running at once: two causes?
+\item \assumed{} in eager mode, \val{q1kword} elementwise operations run one after another on \val{q1n} \val{q1bits}-bit values: a bias add, dropout, and ReLU (negatives become zero). Memory bandwidth is \val{wbw} TB/s; ignore values saved for backward.
+  (a) How many bytes move, and how long does that take, unfused and fused? (b) How much host time does fusion save?
+\item \assumed{} a model run takes \val{q2te} ms in eager mode and \val{q2tc} ms compiled. Compiling takes \val{q2comp} s. Would you
+  compile it for (a) a service with \val{q2rps} runs per second all day, or (b) a notebook that recompiles every \val{q2nb} runs?
+\item \assumed{} training uses $\BatchSize =$ \val{q3b}, $\LayerCount =$ \val{q3l}, $\SequenceLength =$ \val{q3s},
+  $\HiddenDimension =$ \val{q3d}, and \val{q3k} saved tensors per layer, in \val{q3bits}-bit values. (a) How large are the saved activations? (b) Would batch \val{q3b2} fit in \val{q3free} GB of free memory? (c) If not, name two remedies.
+\item \assumed{} each step copies a \val{q4mb} MB batch over a \val{q4link} GB/s host link and computes for \val{q4c} ms.
+  (a) Once running, how long does each batch take if the two take turns, and if they overlap?
+  (b) A timeline shows no overlap. Give two possible causes.
 \end{qs}
 \end{rightcol}
 \end{document}

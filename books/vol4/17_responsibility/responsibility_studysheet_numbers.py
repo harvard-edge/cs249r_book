@@ -33,24 +33,11 @@ def numbers() -> dict:
     assert abs(travel - over.takeover_travel.to("m").magnitude) < 0.05
     n.update(v=f(v, 1), dclear=f(dclear, 1), window=f(window, 2), takeover=f(take, 2), travel=f(travel, 1))
 
-    # ---- Mistake 1: chain of six links at 0.90 (chapter: DecisionChain)
-    chain = Scenarios.AdmittedCommandDecisionChain
-    p_poor = chain.link_probabilities[2]
-    c = chain.completeness(p_poor)
-    assert abs(c - p_poor ** chain.links) < 1e-12
-    n.update(links=f"{chain.links}", plink=f(p_poor, 2), chain=f(c, 2))
-
-    # ---- Mistake 3: exposure concentration (chapter: ExposureConcentration)
-    cx = Scenarios.WarehouseCrossingExposure
-    n.update(encshare=f(cx.encounter_share * 100, 0), usershare=f(cx.user_share * 100, 0),
-             conc=f(cx.concentration, 0), rest=f(cx.rest_ratio, 2))
-
     # ---- Front card and worked example: detection gap to impact (chapter: DetectionShortfall,
     # nbk-responsibility-detection-shortfall, middle row)
     det = Scenarios.WarehouseGroupDetectionShortfall
     r = det.result
     tf = round(det.frame_period.to("ms").magnitude, 1)
-    fps = (1 / det.frame_period).to("1/s").magnitude
     a = det.site.a_brake.to("m/s^2").magnitude
     m = det.site.machine.loaded_mass.to("kg").magnitude
     pmiss_exp = round(math.log10(det.all_miss_probability))
@@ -73,15 +60,15 @@ def numbers() -> dict:
     assert abs(dd / 1e3 - row.distance_lost.to("m").magnitude) < 5e-4
     assert abs(vimp - row.impact_speed.to("m/s").magnitude) < 6e-3
     assert abs(e - row.impact_energy.to("J").magnitude) < 0.6
-    n.update(tframe=f(tf, 1), fps=f(fps, 0), abrake=f(a, 0), mass=f(m, 0), pmissexp=f"{pmiss_exp}",
+    n.update(tframe=f(tf, 1), abrake=f(a, 0), mass=f(m, 0), pmissexp=f"{pmiss_exp}",
              lnmiss=f(lnmiss, 2), pref=f(det.reference, 2), lnref=f(lnref, 2), qref=f(qref, 2), nref=f"{nref}",
              plow=f(plow, 2), lnlow=f(lnlow, 2), qlow=f(qlow, 2), nlow=f"{nlow}", dn=f"{dn}",
              dnword=f"{fmt_word(row.extra_frames).capitalize()} frames",
-             dd=f(dd, 1), vimp=f(vimp, 2), eimp=f(e, 0),
+             dd=f(dd, 1), ddm=f(dd / 1e3, 4), vimp=f(vimp, 2), eimp=f(e, 0),
              twoa=f(2 * a, 0), dbrake=f(r.braking_travel.to("m").magnitude, 2))
 
-    # picture: speed against distance, 1 m = 260 pt, 1 m/s = 84 pt
-    sx, sy = 260, 84
+    # picture: speed against distance, 1 m = 250 pt, 1 m/s = 42 pt
+    sx, sy = 250, 42
     xb = r.reference_brake_onset.to("m").magnitude
     xp = r.reference_stop.to("m").magnitude
     n.update(pxb=f(xb * sx, 2), pxbl=f((xb + row.distance_lost.to("m").magnitude) * sx, 2),
@@ -100,14 +87,12 @@ def numbers() -> dict:
     assert abs(ydd / 1e3 - yrow.distance_lost.to("m").magnitude) < 5e-4
     assert abs(yv - yrow.impact_speed.to("m/s").magnitude) < 6e-3
     assert abs(ye - yrow.impact_energy.to("J").magnitude) < 0.6
-    n.update(py=f(py, 2), lny=f(lny, 2), qy=f(qy, 2), ny=f"{ny}", ydn=f"{ydn}", ydd=f(ydd, 1),
-             yv=f(yv, 2), ye=f(ye, 0), yratio=f(ye / e, 1))
+    n.update(py=f(py, 2), lny=f(lny, 2), qy=f(qy, 2), ny=f"{ny}", ydn=f"{ydn}", ydd=f(ydd, 1), yddm=f(ydd / 1e3, 4),
+             yv=f(yv, 2), ye=f(ye, 0))
 
     # ---- Front card: the queue (chapter: SupervisorLoad); Q1 uses ASSUMED inputs
     q = Scenarios.WarehouseRemoteAssistantQueue
-    n.update(qmach=f"{q.machines}", qrate=f(q.request_rate.to("1/hour").magnitude, 1),
-             qserv=f(q.service_time.to("minute").magnitude, 0), qrho=f(q.result.utilization, 2),
-             qwait=f(q.result.mean_wait.to("minute").magnitude, 0), qcap=f(q.utilization_cap, 1))
+    n.update(qcap=f(q.utilization_cap, 1))
     q1 = q.variant(machines=16, request_rate=Q_(0.6, "1/hour"), service_time=Q_(4.0, "minute"))  # ASSUMED
     lam1 = round(q1.machines * q1.request_rate.to("1/hour").magnitude, 1)
     rho1 = round(lam1 * q1.service_time.to("hour").magnitude, 2)
@@ -124,22 +109,10 @@ def numbers() -> dict:
     lsweep = round(lab.sweep_total.to("hour").magnitude, 1)
     ltotal = lday + lsweep  # console staffed every operating hour, plus sweeps
     assert abs(ltotal - lab.total.to("hour").magnitude) < 0.05
-    lshift = lab.shift.to("hour").magnitude
-    n.update(lmach=f"{lab.queue.machines}", lrho=f(lrho, 2), lday=f(lday, 0), lreq=f(lreq, 0),
-             lsweep=f(lsweep, 1), ltotal=f(ltotal, 1), lshift=f(lshift, 0), lshifts=f(ltotal / lshift, 1))
-    # ---- Gate note: event-triggered retention (chapter: Retention, Scenarios.WarehouseEventTriggeredRetention)
-    ret = Scenarios.WarehouseEventTriggeredRetention
-    rwin = ret.window.to("s").magnitude
-    rday = ret.operating_day.to("hour").magnitude
-    rkept = ret.events_per_day * rwin / (rday * 3600)
-    assert abs(rkept - ret.kept_share) < 1e-12
-    n.update(rwin=f(rwin, 0), revents=f"{ret.events_per_day}", rday=f(rday, 0), rkept=f(rkept * 100, 0),
-             rred=f(1 / rkept, 0))
-    n.update(aqmach=f"{q1.machines}", aqrate=f(0.6, 1), aqserv=f(4.0, 0), aqlam=f(lam1, 1),
-             aqrho=f(rho1, 2), aqlammin=f(lam1 / 60, 2), aqidle=f(1 - rho1, 2), aqwait=f(w1, 1), aqper=f(0.6 * 4.0 / 60, 2), aqmax=f"{nmax1}")
-    # Q1 labor part: same assistant over the chapter's operating day (from the rounded utilization)
-    q1req = round(rho1, 2) * lday
-    n.update(aqreq=f(q1req, 1), aqwatch=f(lday - round(q1req, 1), 1))
+    n.update(lmach=f"{lab.queue.machines}", lday=f(lday, 0), lreq=f(lreq, 0),
+             lsweep=f(lsweep, 1), ltotal=f(ltotal, 1))
+    n.update(aqmach=f"{q1.machines}", aqrate=f(0.6, 1), aqserv=f(4.0, 0), hourmin=f(Q_(1, "hour").to("minute").magnitude, 0),
+             aqrho=f(rho1, 2), aqlammin=f(lam1 / 60, 2), aqidle=f(1 - rho1, 2), aqwait=f(w1, 1), aqper=f(0.6 * 4.0 / 60, 2), aqcapq=f(q.utilization_cap / round(0.6 * 4.0 / 60, 2), 1), aqmax=f"{nmax1}")
 
     # ---- Front card: leaving a stage (chapter: StageExit); Q2 uses ASSUMED inputs
     st = Scenarios.WarehouseSupervisedStageExit
@@ -148,27 +121,21 @@ def numbers() -> dict:
     target = round(1 / st.rates[0].to("1/hour").magnitude)
     hours = st.exposure(st.rates[0]).to("hour").magnitude
     assert abs(lnalpha * target - hours) < 5
-    n.update(alpha=f(alpha, 2), lnalpha=f(lnalpha, 2), conf=f(st.confidence * 100, 0),
-             starget=f(target, 0), shours=f(lnalpha * target, 0), smach=f"{st.rigs}",
-             sday=f(st.hours_per_day.to("hour/day").magnitude, 0),
-             sdays=f(math.ceil(st.calendar_days(st.rates[0]).to("day").magnitude), 0))
-    st2 = st.variant(rates=[Q_(1 / 2000, "1/hour")], rigs=8)  # ASSUMED
+    n.update(alpha=f(alpha, 2), lnalpha=f(lnalpha, 2), conf=f(st.confidence * 100, 0))
+    st2 = st.variant(rates=[Q_(1 / 2000, "1/hour")])  # ASSUMED
     t2 = round(lnalpha * 2000, 0)
-    days2 = math.ceil(t2 / (8 * 16))
     assert abs(t2 - st2.exposure(st2.rates[0]).to("hour").magnitude) < 20
-    assert days2 == math.ceil(st2.calendar_days(st2.rates[0]).to("day").magnitude)
-    n.update(atarget=f(2000, 0), amach=f"{8}", aday=f(16, 0), afleet=f(8 * 16, 0),
-             ahours=f(t2, 0), adays=f"{days2}", aship=f"{30}")  # ASSUMED day the new build ships
+    n.update(atarget=f(2000, 0), ahours=f(t2, 0))
 
     # ---- Front line and Q3: per-group sample (chapter: SubgroupIntervals); Q3 uses ASSUMED share
     s = Scenarios.PedestrianGroupEvaluationSample
-    n.update(sa=f(s.rate_a, 2), sb=f(s.rate_b, 2), spower=f(s.power * 100, 0), sneed=f(s.per_group_needed, 0),
+    n.update(sa=f(s.rate_a, 2), sb=f(s.rate_b, 2), spower=f(s.power * 100, 0), ssig=f(s.significance * 100, 0), sneed=f(s.per_group_needed, 0),
              stotal=f(s.total, 0))
     s3 = s.variant(small_share=0.03)  # ASSUMED
     lo3, hi3 = s3.small_interval
     assert lo3 < s.rate_b < s.rate_a < hi3
-    n.update(a3share=f(s3.small_share * 100, 0), a3n=f(s3.small, 0), a3lo=f(lo3, 3), a3hi=f(hi3, 3),
-             a3pct=f(s.per_group_needed / s.total * 100, 1))
+    n.update(a3share=f(s3.small_share * 100, 0), a3n=f(s3.small, 0),
+             a3more=f(round(s.per_group_needed) - s3.small, 0))
     return n
 
 

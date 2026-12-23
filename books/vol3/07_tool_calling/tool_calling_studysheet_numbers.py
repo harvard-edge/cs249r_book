@@ -65,13 +65,12 @@ def numbers() -> dict:
     d_half_req = p_duplicate(q_req / 2, q_rep)               # halve request loss
     near(calls * d_half_rep, dup_day / 2, 1e-6)
     assert calls * d_half_req > dup_day                      # halving request loss adds duplicates
-    n.update(wqreq=pct(q_req), wqrep=pct(q_rep), wqreqfrac=fx(q_req, 2), wqrepfrac=fx(q_rep, 2),
+    n.update(wqreq=pct(q_req), wqrepfrac=fx(q_rep, 2),
              wkeep=fx(1 - q_req, 2), workers=ints(workers), perworker=ints(per_worker), wcalls=ints(calls),
              wtimeout=pct(t, 2), wdup=fx(d, 6), wdupday=ints(dup_day),
-             whalfrep=fx(q_rep / 2, 2), whalfreq=fx(q_req / 2, 2), wkeephalf=fx(1 - q_req / 2, 2),
+             whalfrep=fx(q_rep / 2, 2), wkeephalf=fx(1 - q_req / 2, 2),
              wduphalfrep=fx(d_half_rep, 6), wduphalfrepday=ints(calls * d_half_rep),
-             wduphalfreq=fx(d_half_req, 6), wduphalfreqday=ints(calls * d_half_req),
-             wdupratio=fx(d / t, 2), wdupsharepct=pct(d / t))
+             wduphalfreq=fx(d_half_req, 6), wduphalfreqday=ints(calls * d_half_req))
     # bar lengths for the picture (plain numbers)
     n.update(barbase=f"{dup_day:.1f}", barhalfreq=f"{calls * d_half_req:.1f}",
              barhalfrep=f"{calls * d_half_rep:.1f}")
@@ -82,9 +81,9 @@ def numbers() -> dict:
     y_t = p_timeout(y_req, y_rep)
     y_d = p_duplicate(y_req, y_rep)
     y_d_half = p_duplicate(y_req, y_rep / 2)
-    n.update(yqreq=fx(y_req * 100, 1), yqrep=pct(y_rep), yqreqfrac=fx(y_req, 3), yqrepfrac=fx(y_rep, 2),
+    n.update(yqreq=fx(y_req * 100, 1), yqrep=pct(y_rep), yqrepfrac=fx(y_rep, 2),
              ykeep=fx(1 - y_req, 3), ykeeprep=fx(1 - y_rep, 2), ycalls=ints(y_calls), ytimeout=pct(y_t, 2),
-             ydup=fx(y_d, 6), ydupday=ints(y_calls * y_d), yhalfrep=fx(y_rep / 2, 2),
+             ydup=fx(y_d, 6), ydupday=ints(y_calls * y_d),
              yduphalf=fx(y_d_half, 6), yduphalfday=ints(y_calls * y_d_half),
              ysharepct=pct(y_d / y_t))
 
@@ -104,9 +103,7 @@ def numbers() -> dict:
     assert polls == pres.polls
     per_call = (ctx * c_in + out_tok * c_out) / 1e6
     near(polls * per_call, pres.cost.to("USD").magnitude, 1e-9)
-    n.update(pjob=f"{job:.0f}", pevery=f"{every:.0f}", ppolls=f"{polls}", pctx=ints(ctx), pout=f"{out_tok}",
-             pcin=fx(c_in, 3), pcout=fx(c_out, 0), pcache=pct(pb.cache_hit), pcunc=fx(c_unc, 0),
-             pccached=fx(c_cache, 2), pcost=fx(polls * per_call, 2))
+    n.update(pctx=ints(ctx), pout=f"{out_tok}", pcin=fx(c_in, 3), pcout=fx(c_out, 0))
 
     # Q1 ASSUMED: a 600 s job polled every 5 s, then every 30 s; same context, output and prices.
     q_job, q_every, q_every2 = 600, 5, 30
@@ -143,8 +140,7 @@ def numbers() -> dict:
     sel = cb.selected * cb.descriptor_tokens + cb.selection_overhead
     assert full == cres.full_tokens and sel == cres.selected_tokens
     n.update(creg=f"{cb.registered}", csel=f"{cb.selected}", cdesc=f"{cb.descriptor_tokens}",
-             cover=f"{cb.selection_overhead}", cfull=ints(full), cselected=ints(sel),
-             creleased=ints(full - sel))
+             cover=f"{cb.selection_overhead}", cfull=ints(full), cselected=ints(sel))
     return n
 
 

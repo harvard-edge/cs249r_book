@@ -17,7 +17,7 @@ def numbers() -> dict:
     sched = snap.scheduling_goodput
     assert abs(sched - (snap.assigned_share - snap.incomplete_gang_share)) < 1e-12
     n.update(assigned=f"{snap.assigned_share:.2f}", incomplete=f"{snap.incomplete_gang_share:.2f}",
-             unassigned=f"{snap.unassigned_share:.2f}", sched=f"{sched:.2f}")
+             sched=f"{sched:.2f}")
 
     # ---- Runtime goodput: five owners' terms (cell RuntimeGoodputComposition).
     rs = Scenarios.Llama2_70BRuntimeGoodput128
@@ -32,15 +32,9 @@ def numbers() -> dict:
     printed_sum = sum(float(n[f"term{k}"]) for k in terms)
     assert f"{printed_sum:.1f}" == f"{loss * 100:.1f}"
     runtime = r.runtime_goodput
-    n.update(runtimeloss=f"{loss * 100:.1f}", runtime=f"{runtime:.3f}", runtimetwo=f"{runtime:.2f}",
-             tstartup=f"{r.startup_time.to('minute').magnitude:.1f}",
-             trecovery=f"{r.recovery_time.to('minute').magnitude:.1f}",
-             mtbfhours=f"{r.mtbf.to('hour').magnitude:.0f}",
+    n.update(runtimeloss=f"{loss * 100:.1f}", runtime=f"{runtime:.3f}",
              mtbfdays=f"{r.mtbf.to('day').magnitude:.0f}",
-             tpreempt=f"{r.preemption_cost.to('minute').magnitude:.1f}",
-             preemptday=f"{rs.preemption_rate.to('1/day').magnitude:.0f}",
-             windowdays=f"{rs.window.to('day').magnitude:.0f}",
-             ckptinterval=f"{r.interval.to('minute').magnitude:.0f}")
+             tpreempt=f"{r.preemption_cost.to('minute').magnitude:.1f}")
 
     # ---- Program goodput: fleet MFU of the retained steps (cell FleetEfficiencyCalc).
     mf = Scenarios.Llama2_70BFleetMfu128
@@ -52,8 +46,7 @@ def numbers() -> dict:
     assert abs(useful_pflop / budget_pflop - program) < 1e-9
     assert abs(float(f"{useful_pflop:.1f}") / float(f"{budget_pflop:.1f}") - float(f"{program:.2f}")) < 0.005
     n.update(gpus=f"{mf.fleet_devices}", usefulpflop=f"{useful_pflop:.1f}", peaktflops=f"{peak_tflops:.0f}",
-             stepms=f"{step_ms:.0f}", budgetpflop=f"{budget_pflop:.1f}", program=f"{program:.2f}",
-             nodemfu=f"{mf.node_mfu:.2f}", nodestepms=f"{mf.node_step_time.to('millisecond').magnitude:.0f}")
+             stepms=f"{step_ms:.0f}", budgetpflop=f"{budget_pflop:.1f}", program=f"{program:.2f}")
 
     # ---- The product (cell GoodputDecomposition, Scenarios.Llama2_70BSharedPoolGoodput128).
     pool = Scenarios.Llama2_70BSharedPoolGoodput128
@@ -65,12 +58,15 @@ def numbers() -> dict:
     price = pool.device_hour_rate.to("USD/hour").magnitude
     useful = g.useful_rate.to("USD/hour").magnitude
     assert abs(useful - price / mpg) < 1e-9
-    n.update(mpg=f"{mpg:.3f}", mpgpct=f"{mpg * 100:.0f}", jobproduct=f"{g.job_product:.2f}",
-             shares=f"{g.scheduling_share:.2f}", sharer=f"{g.runtime_share:.3f}", sharep=f"{g.program_share:.3f}",
+    n.update(mpg=f"{mpg:.3f}", mpgpct=f"{mpg * 100:.0f}",
+             shares=f"{g.scheduling_share:.2f}", sharer=f"{g.runtime_share:.2f}", sharep=f"{g.program_share:.2f}",
              sharespct=f"{g.scheduling_share * 100:.0f}", sharerpct=f"{g.runtime_share * 100:.0f}",
              sharepppct=f"{g.program_share * 100:.0f}",
-             price=f"{price:.0f}", useful=f"{useful:.2f}", costmult=f"{float(f'{useful:.2f}') / price:.1f}")
+             price=f"{price:.0f}", useful=f"{useful:.2f}")
     assert abs(g.scheduling_share + g.runtime_share + g.program_share + mpg - 1) < 1e-12
+    # Printed shares must reproduce from the printed factors.
+    assert f"{float(n['sched']) * (1 - float(n['runtime'])):.2f}" == n["sharer"]
+    assert f"{float(n['sched']) * float(n['runtime']) * (1 - float(n['program'])):.2f}" == n["sharep"]
 
     # Front picture: one stacked bar of offered capacity, 230 pt = 100 percent.
     width = 230.0
@@ -85,15 +81,16 @@ def numbers() -> dict:
     n.update(ceilsched=f"{ce['S']:.2f}", ceilruntime=f"{ce['R']:.3f}", ceilprogram=f"{ce['P']:.2f}")
     for k, key in (("S", "sched"), ("R", "runtime"), ("P", "program")):
         n[f"mpgceil{key}"] = f"{g.mpg_at_ceiling[k]:.3f}"
-        n[f"ratioceil{key}"] = f"{g.ceiling_ratio[k]:.3f}"
+        if k != "R":                                               # the answer compares program with scheduling
+            n[f"ratioceil{key}"] = f"{g.ceiling_ratio[k]:.3f}"
         n[f"gainceil{key}"] = f"{(g.ceiling_ratio[k] - 1) * 100:.0f}"
     # Printed results reproduce from printed inputs.
     f = lambda k: float(n[k])
     assert f"{f('ceilsched') * f('runtime') * f('program'):.3f}" == n["mpgceilsched"]
     assert f"{f('sched') * f('ceilruntime') * f('program'):.3f}" == n["mpgceilruntime"]
     assert f"{f('sched') * f('runtime') * f('ceilprogram'):.3f}" == n["mpgceilprogram"]
-    n["fullsched"] = f"{g.full_scheduling_gain * 100:.0f}"           # a perfect scheduler, in points of capacity
-    n["mpgperfectsched"] = f"{g.job_product:.3f}"
+    # The scheduling ceiling recovers exactly the share held by incomplete gangs (Finish answer).
+    assert f"{ce['S'] - sched:.2f}" == n["incomplete"]
 
     # ---- Mistake: high MFU. Llama 3 405B's program goodput (MFU) on its dedicated cluster.
     llama = Scenarios.Llama3_405BGoodput16K

@@ -4,32 +4,32 @@
 \input{agent_harness_studysheet_numbers}
 \sheetvolume{3}
 \sheetchapter{10}{The Agent Harness}
-\sheetsources{Numbers from the chapter's mlsysim scenarios (hypothetical prices, rates and allowances); questions marked assumed use new inputs.}
+\sheetsources{Hypothetical prices and rates from the chapter's scenarios; items marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A model asked to pause, wait or stay in budget honors it on almost every turn; over a long
-\hl{horizon} that still fails. So the \hl{harness} decides each next step: it owns the trajectory's
-record, \hl{admits} every model call and tool dispatch, and keeps an owner for every effect in flight.
+A model told to pause or stay within a budget may obey on almost every turn and still slip in a run of many turns
+(a \hl{trajectory}). So the model only proposes, and the \hl{harness}, the program around it, decides whether each step
+goes ahead. It \hl{admits} a call only after a check and tracks it until its outcome and cost are settled.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Continuation lives outside the model.}{A rule kept independently on \val{follow}\% of turns holds
-  over all \val{ruleturns} turns in only \val{hold}\% of runs. Every reply is an untrusted proposal.}
-\idea{One record, one writer.}{The trajectory record (state, grants, reservations, operation table,
-  live plan) is written only by the harness; model text never moves a meter.}
-\idea{Guarded transitions; register before send.}{A legal edge is not enough: under the record
-  lock the check reserves and registers before the request leaves.}
-\idea{Eligibility is not settlement.}{A timeout or interrupt advances the epoch, so a late result skips
-  the current turn; its charge and owner stay until evidence settles them.}
-\idea{Control lands at turn boundaries.}{Before each model call and tool dispatch. Streaming
-  cancellation stops generation; canceled or truncated output never dispatches.}
-\idea{Waits release threads, not resources.}{Lease, cache, reservations and deadline stay. Escrow holds
-  the exact proposal; approval is a precondition, not an order.}
+\idea{The harness decides whether to continue.}{If a model keeps a rule on \val{follow}\% of turns,
+  independently, it does so for all \val{ruleturns} turns in only \val{hold}\% of runs.}
+\idea{Only the harness writes the record.}{The trajectory record holds the run's state, permissions, budget, plan
+  and operation table (each call, its outcome and charge).}
+\idea{Every call must pass an admission check.}{With the record locked, the harness checks operator signals,
+  permissions, capacity and budget, reserves the maximum cost, and registers the call before sending it.}
+\idea{A late result must still be settled.}{A timeout or interrupt advances a counter, the epoch. Results from an earlier
+  epoch cannot enter the current turn, but their charges stay reserved until evidence confirms the cost.}
+\idea{Controls act at turn boundaries.}{A pause or stop is checked just before each model or tool call. In between, streaming
+  cancellation can stop a reply. A canceled or cut-off reply is never acted on.}
+\idea{Waiting frees only the worker thread.}{A waiting run keeps its reservations, a running
+  deadline and an exact copy of any proposal under review. Its workspace and model cache last only as their policies allow.}
 \end{ideas}
 
 \vspace{10pt}
@@ -43,75 +43,78 @@ record, \hl{admits} every model call and tool dispatch, and keeps an owner for e
   \node[nbox, dashed, minimum width=84pt] (A) at (166,14) {AWAITING\_APPROVAL};
   \node[hotbox, minimum width=52pt] (F) at (222,124) {FINALIZING};
   \node[nbox, double, align=center] (T) at (229,66) {COMPLETED\\FAILED\\CANCELED};
-  \draw[arr, line width=0.9pt] (R) -- node[above, small, yshift=1pt] {admit call} (C);
+  \draw[arr, line width=0.9pt] ([yshift=3pt]R.east) -- node[above, small, yshift=1pt] {admit call} ([yshift=3pt]C.west);
+  \draw[arr] ([yshift=-3pt]C.west) -- node[below, small, yshift=-1pt] {no action} ([yshift=-3pt]R.east);
   \draw[arr, line width=0.9pt] ([xshift=10pt]C.south west) -- node[right, small, pos=0.45, xshift=2pt] {admit tool} (W.north east);
-  \draw[arr, line width=0.9pt] (W) -- node[left, small, xshift=-2pt] {wait met} (R);
+  \draw[arr, line width=0.9pt] (W) -- node[left, small, xshift=-2pt] {wait over} (R);
   \draw[arr] ([xshift=20pt]C.south) -- node[right, small, pos=0.4, xshift=2pt] {review} ([xshift=0pt]A.north);
   \draw[arr] (A) -- node[above, small, align=center, yshift=1pt] {approved,\\rechecked} (W);
   \draw[arr] ([xshift=-8pt]R.north) -- ([xshift=-8pt]P.south);
   \draw[arr] ([xshift=8pt]P.south) -- node[right, small, xshift=1pt] {pause / resume} ([xshift=8pt]R.north);
   \draw[arr] ([xshift=-10pt]C.north east) -- node[left, small, xshift=-3pt] {stop or done} (F.south west);
-  \draw[arr] (F) -- node[left, small, align=right, xshift=-2pt] {settled or\\transferred} (T);
+  \draw[arr] (F) -- node[left, small, align=right, xshift=-2pt] {settled or\\handed off} (T);
   \draw[arr] (A.south) -- (166,-6) -- node[below, small, pos=0.35, yshift=-1pt] {denied or expired} (-3,-6) -- (-3,74) -- (R.west);
 \end{tikzpicture}\par}
-\vspace{6pt}
-Any live state can stop into FINALIZING (cancel, kill, budget). A mid-wait pause withdraws the wait
-and any held approval (late decisions become audit only), then steps through READY to PAUSED. Resume
-reruns admission; evidence covers only the revision it tested.\par
+\vspace{4pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}Each arrow has its own checks. A stop (cancel, kill, budget or
+deadline) sends any unfinished run to FINALIZING. A run ends only when every open call is settled or accepted by
+a new owner. A pause goes through READY to PAUSED and withdraws approval requests; a late approval is only logged.
+Calls after a resume need a new check. A test result counts only for the code revision it ran on.\par}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Bounded-liability admission}%
   {\begin{gathered}\text{actual} + \text{reserved} + \text{liability} + \text{final reserve} \le \text{allowance}\\[2pt]
    \text{liability} = \InputTokenPrice\,\SequenceLength + \OutputTokenPrice\,\OutputLimit\end{gathered}}%
-  {Checked for turns, tokens, time and dollars. A call reserves $\SequenceLength$ input tokens at full price
-   $\InputTokenPrice$, cached or not, and its whole output allowance $\OutputLimit$ at $\OutputTokenPrice$; usage settles it.}%
-  {Ceiling: lowest $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ with liabilities
-   in bounds; halts count as unaccepted.}{}
+  {Actual is settled spending; reserved covers open calls. Liability is the next call's maximum cost: $\SequenceLength$ input
+   tokens at full price $\InputTokenPrice$ (no cache discount) plus the output allowance $\OutputLimit$ at $\OutputTokenPrice$.
+   The final reserve covers last checks and cleanup.\par\vspace{4pt}
+   \textbf{The allowance is the whole run's budget.} A loop of failing retries can pass every per-call limit, so the harness tests
+   total turns, tokens and dollars this way, plus a deadline. The largest used fraction, counting reservations, shows the
+   closest limit. As room runs out, the harness steers the model to smaller steps, restricts tools, then finalizes
+   (stops ordinary work).}{}{}
 \fcard{Turn-boundary delay}%
   {\TurnBoundaryDelay \approx \OutputLimit \times \PerTokenDecodeTime}%
-  {Checked only when a reply ends, a pause waits out the call:
-   \val{kmax} tokens at \val{tdec} ms $\approx$ \val{twait} s.}%
-  {Linear in $\OutputLimit$; streaming cancellation removes it.}{}
+  {If pauses are checked only when a reply ends, a pause issued as a full-length reply begins waits for all of it: \val{kmax} tokens
+   at $\PerTokenDecodeTime = \val{tdec}$ ms per token $\approx$ \val{twait} s.}{}{}
 \fcard{Held approvals (Little's law)}%
   {\ApprovalHeldTrajectories = \ArrivalRate\,\ExternalWait}%
-  {Requests at $\ArrivalRate$ waiting $\ExternalWait$ on average. Repair: \val{lam}/h $\times$ \val{waith} h =
-   \val{held} held, each keeping a \val{lease} MiB lease: \val{retgib} GiB (\val{retgb} GB).}%
-  {Mean, not peak: size for bursts.}{}
+  {Requests arrive at a steady rate $\ArrivalRate$ and wait $\ExternalWait$ on average. $\ApprovalHeldTrajectories$ is the mean number
+   held: \val{lam} per hour $\times$ \val{waith} h = \val{held} runs. At \val{lease} MiB of workspace each, that is \val{retgib} GiB (\val{retgb} GB).}%
+  {Bursts hold more than the mean.}{}
 \fcard{Weighted deficit round-robin}%
-  {\text{calls per round} = \frac{\SchedulingClassWeight \times \text{quantum}}{\SequenceLength + \OutputLimit}}%
-  {A class\textquoteright s charge share is $\SchedulingClassWeight$ over the summed weights; a call costs input plus output
-   allowance. Weights \val{wint}:\val{wmnt}, calls of \val{chgint} vs.\ \val{chgmnt}: interactive gets
-   \val{shareint}\% of the charge, \val{callratio}$\times$ the calls.}%
-  {Credit cap $\ge$ largest charge. Quotas and budgets are separate gates.}{}
+  {\text{average calls per round} = \frac{\SchedulingClassWeight \times \text{quantum}}{\SequenceLength + \OutputLimit}}%
+  {Each round, a class of runs earns credit: its weight $\SchedulingClassWeight$ times a quantum (a fixed token count). A call is charged
+   input plus output allowance. A class's share of all charges is its weight
+   over the sum of weights.}%
+  {Assumes fixed-size calls always waiting. Unspent credit carries over up to a cap;
+   a call charged more than that never runs.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{Settled \$\val{settledtwo}, reserved none: headroom \val{allow} $-$ \val{settledtwo} $-$ \val{fin} =
-  \$\val{headtwo} $\ge$ \$\val{liab}: admitted. Largest input (\val{headtwo} $-$ \val{cout}) $\div$ \$\val{pin}/M
-  $\approx$ \val{nmaxtwo} tokens (admission card).}
-\ans{1}{(a) \val{qk} $\times$ \val{qtdec} ms = \val{qwait} s. (b) \val{qtarget} s $\div$ \val{qtdec} ms = \val{qkmax}
-  tokens. (c) Cancellation removes the dependence on $\OutputLimit$; a small cap truncates long proposals,
-  which are never dispatched (key ideas).}
-\ans{2}{(a) \val{qlammin}/min $\times$ \val{qwmin} min = \val{qheld} held $\times$ \val{lease} MiB = \val{qgib} GiB
-  (\val{qgb} GB); twice as fast: \val{qheldfast}, \val{qgibfast} GiB. (b) Lease, cache, reservations, deadline;
-  only the thread is freed. (c) Bursts exceed the mean (Little card).}
+\ans{Finish}{\val{allow} $-$ \val{settledtwo} $-$ \val{fin} (final reserve) = \$\val{headtwo}, above \$\val{liab}: admitted.
+  Largest input: (\val{headtwo} $-$ \val{cout}) $\div$ \$\val{pin}/M = \val{nmaxtwo} tokens.}
+\ans{1}{(a) \val{qk} $\times$ \val{qtdec} ms = \val{qwait} s at most. (b) \val{qtarget} s $\div$ \val{qtdec} ms = \val{qkmax}
+  tokens. (c) Canceling ends the harness's wait at once. A small allowance cuts off long replies, which then go unused (Controls act at turn boundaries).}
+\ans{2}{(a) \val{qlam} per hour $\times$ \val{qwmin}/\val{hourmin} h = \val{qheld} runs; $\times$ \val{lease} MiB = \val{qgib} GiB
+  (\val{qgb} GB). (b) It keeps the proposal, reservations and a running
+  deadline, and the cache while policy allows. Only the thread is freed. (c) Bursts hold more.}
 \columnbreak
-\ans{3}{(a) Charge \val{qshare}\% vs.\ \val{qsharebatch}\%. Support \val{qcreds} $\div$ \val{qcs} = \val{qcalls},
-  batch \val{qq} $\div$ \val{qcb} = \val{qcallsbatch} calls per round. (b) Batch: its \val{qcb} charge never
-  fits the \val{qcap} cap (DRR card).}
-\ans{4}{(a) The operation table: evidence recorded, charge settled. The stale epoch keeps it out of the
-  current turn; the state stays PAUSED. (b) A guarded resume with a fresh admission check; later turns
-  may cite it, for r21 only. (c) No: the request was withdrawn; the late decision is audit only.}
+\ans{3}{(a) Support: \val{qws}/(\val{qws} + \val{qwb}) $\approx$ \val{qshare}\%, \val{qcreds} $\div$ \val{qcs} $\approx$ \val{qcalls} calls.
+  Batch: $\approx$ \val{qsharebatch}\%, \val{qq} $\div$ \val{qcb} $\approx$ \val{qcallsbatch}. (b) Batch: credit stops at \val{qcap}, below its \val{qcb}
+  charge (Weighted deficit round-robin).}
+\ans{4}{(a) The operation table records the result and settles its charge. The run stays PAUSED, and the result cannot enter the current
+  turn because the interrupt advanced the epoch (A late result must still be settled). (b) The run must resume, and the next model call must pass the admission
+  check. The result counts only for r21. (c) No. The pause withdrew the request (Trajectory states).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Does the next repair call fit?}
-Allowance \$\val{allow}; settled \$\val{settled}; an unsettled test job reserves \$\val{reserved}; finalization
-reserve \$\val{fin}. Next call: \val{inputtokens} input tokens, \val{kout}-token output allowance, at \$\val{pin} and
-\$\val{pout} per million input and output tokens.\par\vspace{5pt}
+A repair run may spend \$\val{allow} and has been billed \$\val{settled}. A test job that is not yet settled reserves
+\$\val{reserved}, and \$\val{fin} is the final reserve. The next call has \val{inputtokens} input tokens and a
+\val{kout}-token output allowance, at \$\val{pin} and \$\val{pout} per million tokens.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sc{165/\val{allow}}
@@ -135,50 +138,50 @@ reserve \$\val{fin}. Next call: \val{inputtokens} input tokens, \val{kout}-token
 \begin{steps}
 \item Liability: \val{inputtokens} $\times$ \$\val{pin}/M + \val{kout} $\times$ \$\val{pout}/M = \val{cin} + \val{cout}
   = \res{\$\val{liab}}.
-\item Spend check: \val{allow} $-$ \val{settled} = \res{\$\val{spendhead}}: admits.
-\item Reservation test: \val{spendhead} $-$ \val{reserved} $-$ \val{fin} = \res{\$\val{head}} $<$ \$\val{liab}: refuses;
-  admitted, final checks would be \$\val{short} short.
-\item Fit: input $\le$ (\val{head} $-$ \val{cout}) $\div$ \$\val{pin}/M $\approx$ \res{\val{nmax} tokens}.
+\item Spend check, which counts only bills: \val{allow} $-$ \val{settled} = \res{\$\val{spendhead}}. The call seems to fit.
+\item Reservation test: \val{spendhead} $-$ \val{reserved} $-$ \val{fin} = \res{\$\val{head}}, less than \$\val{liab}. The harness refuses
+  the call. If both it and the test job cost their maximum, the final checks would be \$\val{short} short.
+\item Largest input, same output allowance: (\val{head} $-$ \val{cout}) $\div$ \$\val{pin}/M = \res{\val{nmax} tokens}.
 \end{steps}
-\takeaway{Admission counts what is owed, not just billed.}
+\takeaway{Before admitting a call, count money reserved as well as money billed.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{The test job settles first}
-\assumed{} same call; the test job settles with a \$\val{tcharge} charge, releasing its \$\val{reserved} reservation.\par\vspace{4pt}
-\textbf{Given:} settled \val{settled} + \val{tcharge} = \$\val{settledtwo}; nothing else reserved.\par
-\textbf{You:} is the call admitted? The largest input it could carry?\par\vspace{30pt}
+\assumed{} the test job's verified bill is \$\val{tcharge}, and its \$\val{reserved} reservation is released. The call
+is unchanged.\par\vspace{4pt}
+\textbf{Given:} settled spend is \val{settled} + \val{tcharge} = \$\val{settledtwo}. The
+\$\val{fin} final reserve stays.\par
+\textbf{You:} is the call admitted? What is its largest input at the same output allowance?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Our loop is async, so a pause takes effect at once.''}%
-  {Coroutines free threads, not control. Checking only when a reply ends, a pause waits \val{twait} s behind
-   a \val{kmax}-token allowance; record the pause and cancel the stream.}{}
+  {Async code frees a thread but does not check for a pause. Checking only after a \val{kmax}-token reply can take
+   about \val{twait}~s. A harness should cancel the stream.}{}
 \mistake{``The test timed out, so its reservation is free again.''}%
-  {A timeout ends the wait, not the job. Releasing \$\val{reserved} hands \val{resshare}\% of the allowance
-   to later calls, which overshoot by up to that much when the bill arrives.}{}
-\mistake{``A tighter ceiling is cheaper: each run costs less.''}%
-  {Halted runs cost and count as unaccepted. \assumed{} \$\val{ceilacost} per attempt at \val{ceilaacc}\%
-   accepted gives \$\val{ceilacost} $\div$ \val{ceilaaccfrac} = \$\val{ceilaeff} per accepted repair; a looser
-   ceiling at \$\val{ceilbcost} and \val{ceilbacc}\% gives \$\val{ceilbeff}.}{}
+  {The job may still run and send a bill. If later calls spend its \$\val{reserved}
+   (\val{resshare}\% of the allowance), the run can exceed its budget by that much.}{}
+\mistake{``A tighter budget ceiling is cheaper because each run costs less.''}%
+  {Halted runs cost money but are not accepted, so compare the cost per accepted repair. \assumed{} a tight ceiling gives \$\val{ceilacost} per attempt $\div$ \val{ceilaaccfrac} accepted
+   = \$\val{ceilaeff}. A looser one gives \$\val{ceilbcost} $\div$ \val{ceilbaccfrac} $\approx$ \$\val{ceilbeff}.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} \val{qtdec} ms per output token, a \val{qk}-token allowance; controls checked only when a reply
-  ends. (a) Worst pause delay? (b) Largest allowance for a \val{qtarget} s target? (c) Why prefer streaming
-  cancellation?
-\item \assumed{} \val{qlam} review requests per hour, \val{qwmin}-minute mean decision, \val{lease} MiB leases.
-  (a) Held trajectories and memory? Twice-as-fast reviewers? (b) What do they still hold? (c) Why
-  is the mean not enough?
-\item \assumed{} weights \val{qws}:\val{qwb}, quantum \val{qq}; support calls \val{qsin} + \val{qsout} tokens,
-  batch calls \val{qbin} + \val{qbout}. (a) Charge shares, calls per round? (b) Credit is capped at
-  \val{qcap}. Which class stalls?
-\item A lint job on r21 runs when an operator interrupts, then pauses. The authenticated result arrives.
-  (a) What does it change? (b) What must happen before the model sees it? (c) A withdrawn approval
-  now arrives. Dispatch?
+\item \assumed{} a reply may use \val{qk} tokens at \val{qtdec} ms each, and pauses are checked only when a
+  reply ends. (a) How long can a pause wait? (b) What is the largest output allowance that keeps it to \val{qtarget} s? (c) Why is canceling the stream better than a small allowance?
+\item \assumed{} \val{qlam} review requests arrive per hour, a decision takes \val{qwmin} minutes on average, and a held run keeps a
+  \val{lease} MiB workspace. (a) Find the mean number held and their memory.
+  (b) What else does a held run keep? What is released? (c) Why is the mean not enough to plan for?
+\item \assumed{} support and batch classes have weights \val{qws} and \val{qwb} and a \val{qq}-token quantum. A support call is charged
+  \val{qcs} tokens, a batch call \val{qcb}. Calls are always waiting. (a) Find each charge share
+  and average calls per round. (b) Credit is capped at \val{qcap}. Which class stalls?
+\item A lint job (a code check) runs on code revision r21 when an operator interrupts, then pauses the run. The
+  verified result arrives. (a) What changes in the record, and what does not? (b) What must happen before the model can use it?
+  (c) Another run was paused during its review. Its approval arrives. Is the action sent?
 \end{qs}
 \end{rightcol}
 \end{document}

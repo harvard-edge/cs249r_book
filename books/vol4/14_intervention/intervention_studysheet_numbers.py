@@ -42,7 +42,7 @@ def numbers() -> dict:
     tool = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed.takeover.to("s").magnitude
     chunk = aisle.t_lease.to("ms").magnitude
     n.update(wv=f(v, 1), wtau=f(tau, 1), wa=f(a, 0), wj=f(j, 2), wramp=f(ramp, 1),
-             wclear=f(dclear / 1e3, 2), wclearmm=f(dclear, 0), wover=f(over, 0), wavail=f(avail, 0),
+             wclear=f(dclear / 1e3, 2), wclearmm=f(dclear, 0), wover=f(over, 0),
              wdda=f(dda, 1), tin=f(tin, 0), tool=f(tool, 1), toolms=f(tool * 1e3, 0), chunk=f(chunk, 0),
              vknee=f(a ** 2 / j, 2))
 
@@ -65,7 +65,7 @@ def numbers() -> dict:
     assert abs(wdead - at_aisle.result.deadline.to("ms").magnitude) < 0.06
     wleft = round(wdead - dda, 1)
     assert abs(wleft - at_aisle.result.deadline_after_admission.to("ms").magnitude) < 0.06
-    n.update(wbrake=f(wbrake, 1), wrampt=f(wrampt, 1), wres=f(wres, 1), wroom=f(wroom, 1), wper=f(wper, 1),
+    n.update(wbrake=f(wbrake, 1), wbrakem=f(wbrake / 1e3, 4), wrampt=f(wrampt, 1), wres=f(wres, 1), wroom=f(wroom, 1), wper=f(wper, 1),
              wdead=f(wdead, 1), wleft=f(wleft, 1), wratio=f(tin / wleft, 0))
 
     # ---- Worked-example picture: the complete budget at the aisle speed to scale (1 mm = 0.2 pt)
@@ -119,7 +119,7 @@ def numbers() -> dict:
     assert abs(tleft2 - r.spare_after_admission.to("mm").magnitude) < 0.15
     assert abs(tleft3 - r.spare_after_lease.to("mm").magnitude) < 0.15
     ceil_da = at_aisle.result.with_takeover_and_dispatch.speed_ceiling.to("m/s").magnitude
-    n.update(vin=f(vin, 2), mlease=f(mlease, 0), tspare=f(tspare, 1), ttake=f(ttake, 1), tleft1=f(tleft1, 1),
+    n.update(vin=f(vin, 2), mlease=f(mlease, 0), leaseextra=f(mlease - chunk, 0), tspare=f(tspare, 1), ttake=f(ttake, 1), tleft1=f(tleft1, 1),
              tda=f(tda, 1), tleft2=f(tleft2, 1), tlease=f(tlease, 1), tleft3=f(tleft3, 1),
              ceilda=f(ceil_da, 3), vool=f(aisle.v_takeover_out_of_loop.to("m/s").magnitude, 2))
 
@@ -132,14 +132,15 @@ def numbers() -> dict:
     # below the knee the card's plateau stop overstates the true jerk-limited stop, so this bound is conservative
     true_ceiling = Scenarios.WarehouseOutOfLoopTakeoverAtAisleSpeed.result.with_takeover_and_dispatch.speed_ceiling.to("m/s").magnitude
     assert qv < a ** 2 / j and qv <= true_ceiling and abs(qv - true_ceiling) < 0.005
-    n.update(qb=f(b, 4), qrad=f(rad, 4), qroot=f(root, 4), qceil=f(qv, 3))
+    qslow = round(ceil_da, 3) / round(qv, 3)                # in-loop ceiling over out-of-loop ceiling, printed values
+    n.update(qb=f(b, 4), qrad=f(rad, 4), qroot=f(root, 4), qceil=f(qv, 3), qslow=f(qslow, 1))
 
     # ---- Q2: ASSUMED arm joint-torque change 24 N.m under the chapter's torque-rate ceiling
     smax = 15 / 8                                           # peak slope of the quintic smoothstep
     rate = Scenarios.WarehouseTakeoverBrakingBlend.torque_rate_limit.to("N*m/s").magnitude  # chapter InterventionBlendBudget arm_rate
     dq = 24.0
     qblend = smax * dq / rate * 1e3
-    n.update(smax=f(smax, 3), qrate=f(rate, 0), qdtorque=f(dq, 0), qblend=f(qblend, 0),
+    n.update(smax=f(smax, 3), qrate=f(rate, 0), qdtorque=f(dq, 0), qblend=f(qblend, 0), qblends=f(qblend / 1e3, 2),
              armdelta=f(15, 0), armblend=f(smax * 15 / rate * 1e3, 1))
 
     # ---- Q3: ASSUMED a 150 ms manual lease for a lossy link at the 0.75 m/s slow-down
@@ -165,12 +166,6 @@ def numbers() -> dict:
     trav = at_aisle.result.takeover_travel.to("mm").magnitude
     sp = at_aisle.result.machine_with_dispatch.spare.to("mm").magnitude
     n.update(m2travel=f(trav, 1), m2spare=f(sp, 1), m2ratio=f(trav / sp, 1))
-    # ---- Session table: the reserve the base's braking blend would use (chapter: InterventionBlendBudget.excess_in,
-    # the conservative per-tick check that charges a fresh resident stop at each blended speed)
-    blend = Scenarios.WarehouseTakeoverBrakingBlend.result
-    bover = round(blend.reserve_use.to("mm").magnitude, 1)
-    assert abs(blend.speed.to("m/s").magnitude - vin) < 1e-12 and bover > tleft3
-    n.update(blendover=f(bover, 1), blendshort=f(bover - tleft3, 1))
     return n
 
 

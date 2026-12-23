@@ -11,28 +11,28 @@
 \frontside
 \begin{bigidea}
 Training is judged by work finished per hour; serving is judged by whether \hl{each request meets its deadline}.
-The model is one stage of the request path, live traffic decides when work arrives, and capacity is sized for the
-\hl{slow tail}, not the average.
+The model is one stage of the request path, and live traffic decides when work arrives. Capacity is therefore
+sized for the slowest requests, the \hl{tail}, rather than the average.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Serving inverts training.}{Requests arrive alone, so batch one exposes fixed costs a big batch shared,
-  and the goal shifts from full use to headroom.}
-\idea{The deadline is a budget.}{Network, decoding, queue, copies, model and response spend it in series;
-  a faster model shrinks only its own slice.}
-\idea{Utilization turns into waiting.}{Time in system grows as $1/(1-\ServingUtilization)$ and its p99 is
-  \val{tailfactor}$\times$ the mean: size capacity at the utilization the tail permits.}
-\idea{Batching trades waiting for throughput.}{A batch shares one weight read, but each request waits for it to
-  form; at batch one, compiling beats lower precision.}
-\idea{Replicas start late and can skew.}{Loading, compiling and warmup take seconds, so
-  scale-out lags; preprocessing unlike training's silently changes answers.}
-\idea{Language models.}{Prefill sets time to first token, decode time per output token.
-  Continuous batching refills each step; key-value (KV) memory caps concurrency.}
+\idea{Serving reverses the goal of training.}{Training keeps hardware busy; serving keeps spare
+  capacity (headroom). Alone (batch one), a request bears all fixed costs.}
+\idea{The deadline is a budget.}{Network, image decoding, queue, copies, model and response all use it. A faster model
+  cuts only its own stage and any queue.}
+\idea{High utilization means long waits.}{Utilization is the share of time a server is busy. As it nears one,
+  waits grow without limit.}
+\idea{Batching trades waiting for throughput.}{A batch shares the cost of issuing GPU operations (kernels) and reading
+  the weights, but early requests wait for it to form.}
+\idea{A new replica brings two risks.}{A replica (a running copy of the model) starts late, because it must load, compile and
+  warm up. If it prepares inputs differently from training (skew), accuracy can fall with no error message.}
+\idea{Language models have two phases.}{Prefill processes the prompt and produces the first token. Decode generates the rest and sets the time
+  per token. Continuous batching lets new requests replace finished ones at any step.}
 \end{ideas}
 
-\vspace{10pt}
+\vspace{6pt}
 \sheetsec{Where one request's time goes}
 {\centering
 \begin{tikzpicture}[sheet]
@@ -65,13 +65,16 @@ The model is one stage of the request path, live traffic decides when work arriv
   \draw[dim] ({(\xb+\xe)/2},-1) -- ({(\xb+\xe)/2},-6);
   \node[small, anchor=north] at ({(\xb+\xe)/2+30},-7) {resize, normalize, copy to GPU: \val{restprep} ms};
   \draw[dim] (\xf+1,39) -- (\xf+1,44);
-  \node[small, anchor=south] at (\xf,45) {top-5 \val{topfive}};
+  \node[small, anchor=south] at (\xf,45) {pick top 5 classes \val{topfive}};
 \end{tikzpicture}\par}
 \vspace{6pt}
-Idle gaps on the accelerator's timeline point to the host; waiting that grows with load points to the queue.\par
+{\fontsize{8.6}{11}\selectfont\color{muted}One ResNet-50 request, alone on an H100 GPU. Eager PyTorch runs one operation at a time.
+A \val{speedup}$\times$ faster model makes it only \val{amdahl}$\times$ faster.\par}
+\vspace{3pt}
+Idle gaps on the GPU point to the host CPU. Waiting that grows with load points to the queue.\par
 
-\vspace{12pt}
-\sheetsec{Starting one replica}
+\vspace{9pt}
+\sheetsec{Time until a new replica can answer}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{4.8}
@@ -90,15 +93,20 @@ Idle gaps on the accelerator's timeline point to the host; waiting that grows wi
   \draw[nbox] (\xa,-1) rectangle (\xw,13);
   \node[note, anchor=west] at (\xw+3,6) {\val{cswarm} s};
 \end{tikzpicture}\par}
+\vspace{4pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}For ResNet-50, the engine build compiles the model. A precompiled replica skips it and reads local weights.\par}
 \end{leftcol}%
 \begin{rightcol}
-\fcard{Queueing: utilization against the tail (M/M/1)}%
+\fcard{Queueing: how utilization sets the p99 (M/M/1 model)}%
   {\RequestTimeInSystem = \frac{\BatchServiceTime(1)}{1-\ServingUtilization},\qquad
    \TailRequestLatency \approx \val{tailfactor}\,\RequestTimeInSystem}%
-  {Mean time in system and its p99 (the time 99\% of requests beat), with batch-one service time $\BatchServiceTime(1)$ and utilization $\ServingUtilization = \ArrivalRate/\ServiceRate$ (arrival rate over service rate).}%
-  {To size: $\ServingUtilization \le 1 - \val{tailfactor}\,\BatchServiceTime(1)/\text{p99 budget}$; servers
-   $=\ArrivalRate/(\ServingUtilization\,\ServiceRate)$, round up; apply headroom, round up again. Little's law, $\RequestConcurrency =
-   \ArrivalRate\,\RequestTimeInSystem$, counts requests in flight. Assumes Poisson arrivals.}%
+  {$\RequestTimeInSystem$ is the mean time waiting and being served. $\TailRequestLatency$ is the p99: 99\% of requests
+   finish within it. $\BatchServiceTime(1)$ is the mean service time of one request, and $\ServingUtilization = \ArrivalRate/\ServiceRate$ is the arrival
+   rate over the service rate.}%
+  {To size servers, set $\ServingUtilization = 1 - \val{tailfactor}\,\BatchServiceTime(1)/\text{p99 budget}$. Divide $\ArrivalRate$ by
+   $\ServingUtilization\,\ServiceRate$, round up, multiply by the headroom factor, and round up again.
+   M/M/1 assumes one server, Poisson (random) arrivals and exponential service times. Little's law, $\RequestConcurrency = \ArrivalRate\,\RequestTimeInSystem$,
+   gives the mean number of requests in flight (waiting or being served) in any stable system that drops no requests.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sx{210}
      \pgfmathsetmacro\sy{2}
@@ -108,7 +116,7 @@ Idle gaps on the accelerator's timeline point to the host; waiting that grows wi
        \draw[dim] (20+\t*\sx,0) -- (20+\t*\sx,-2.5);
        \node[small, anchor=north] at (20+\t*\sx,-4) {\t};}
      \node[small, anchor=north] at (20+0.5*\sx,-13) {utilization $\ServingUtilization$};
-     \node[small, anchor=south, rotate=90] at (16,42) {in service times};
+     \node[small, anchor=south, rotate=90] at (16,42) {latency (service times)};
      \draw[gridline] (20,{\val{cbudget}*\sy}) -- (20+\sx,{\val{cbudget}*\sy});
      \draw[accent, dashed, line width=0.6pt] ({20+\val{crho}*\sx},0) -- ({20+\val{crho}*\sx},78);
      \draw[muted, dashed, line width=0.6pt] plot[domain=0:0.975, samples=60] ({20+\x*\sx},{\sy/(1-\x)});
@@ -120,92 +128,91 @@ Idle gaps on the accelerator's timeline point to the host; waiting that grows wi
      \node[lab, text=muted, anchor=north west] at ({20+0.86*\sx},12) {mean};
    \end{tikzpicture}}
 
-\vspace{12pt}
+\vspace{8pt}
 \sheetsec{Rules for batches, tokens and cost}
 \begin{sheettable}{@{}l L@{}}
-\thead{Quantity} & \thead{Rule (example)}\\ \midrule
-Batch service time & $\BatchServiceTime(\BatchSize) \approx$ fixed $+$ per-item $\times\,\BatchSize$
-  (ResNet-50, eager: \val{tfixed} $+$ \val{tper}$\,\BatchSize$ ms)\\
+\thead{Quantity} & \thead{Rule}\\ \midrule
+Batch service time & $\BatchServiceTime(\BatchSize) \approx$ fixed time $+$ time per item $\times\,\BatchSize$, for a batch of $\BatchSize$ items\\
 Batched capacity & $\EffectiveServiceRate(\BatchSize) = \BatchSize/\BatchServiceTime(\BatchSize)$; utilization
   $\ServingUtilization = \ArrivalRate/\EffectiveServiceRate(\BatchSize)$ must stay below one\\
-Batched latency & mean $\BatchingWindow/2 + \BatchServiceTime(\BatchSize)$ (window $\BatchingWindow$, full
-  batches, idle worker); the tail waits the full $\BatchingWindow$\\
-Decode floor & $\DecodeTokenTimeFloor \approx \DataVolume/\AcceleratorMemoryBandwidth$: weight bytes over memory bandwidth\\
-KV cache per token & $2\times$ layers $\times$ KV heads $\times$ head width $\times$ bytes per value;
-  conversations $\le$ (memory $-$ weights) $\div$ KV per conversation\\
-Cost per inference & (replicas $\times$ price per hour) $\div$ requests served per hour within the SLO\\
+Batched latency & Requests collect for a fixed window $\BatchingWindow$. If they arrive evenly over it and a worker is free when it
+  closes, the mean is $\BatchingWindow/2 + \BatchServiceTime(\BatchSize)$.\\
+Decode floor & $\DecodeTokenTimeFloor \approx \DataVolume/\AcceleratorMemoryBandwidth$: at batch one, the least time per output token is
+  weight bytes over memory bandwidth\\
+KV cache per token & Every KV head (a part of each attention layer) stores a key and a value per token:
+  $2\times$ layers $\times$ KV heads $\times$ head width $\times$ bytes per number.
+  Conversations that fit $\le$ (memory $-$ weights) $\div$ (KV per token $\times$ tokens per conversation)\\
+Cost per request & (replicas $\times$ price per hour) $\div$ requests per hour that meet the latency target\\
 \end{sheettable}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{wpeak} $\div$ \val{trho} $\approx$ \val{tneed} req/s; one GPU does \val{tpergpu}/s, so \val{traw} $\to$ \val{tgpus}, and $\times\val{whead} = \val{theadraw} \to$ \val{tfinal} GPUs.
-  A \val{tfaster}$\times$ faster service needs \val{tfewer}$\times$ fewer: it also raises the safe utilization.}
-\ans{1}{Capacity $\BatchSize/\BatchServiceTime$: batch \val{bone}: \val{qcapone}/s (unstable); \val{beight}: \val{qcapeight}/s,
-  $\ServingUtilization=\val{qrhoeight}$ (too hot); \val{bsixteen}: \val{qcapsixteen}/s, $\ServingUtilization=\val{qrhosixteen}$.
-  Mean latency \val{qhalf} $+$ \val{qtsixteen} $=$ \val{qlat} ms; in flight \val{qrate} $\times$ \val{qlat} ms $\approx$
-  \val{qinflight}.}
+\ans{Finish}{Required rate: \val{wpeak} $\div$ \val{trho} $\approx$ \val{tneed} req/s. One GPU serves \val{tpergpu} req/s, so
+  \val{tneed} $\div$ \val{tpergpu} $=$ \val{traw}, rounded up to \val{tgpus}. With headroom, \val{tgpus} $\times$ \val{whead} $=$ \val{theadraw}, rounded up to \val{tfinal} GPUs.
+  Each GPU is \val{tfaster}$\times$ faster, but the plan needs \val{tfewer}$\times$ fewer GPUs, because safe utilization also rises.}
+\ans{1}{(a) Capacity is $\BatchSize/\BatchServiceTime(\BatchSize)$. Size \val{bone}: \val{qcapone}/s, less than the arrival rate. Size \val{beight}:
+  \val{qcapeight}/s, $\ServingUtilization=\val{qrhoeight}$, too high. Size \val{bsixteen}: \val{qcapsixteen}/s, $\ServingUtilization=\val{qrhosixteen}$, so choose \val{bsixteen}.
+  (b) Half the window plus the service time: \val{qhalf} $+$ \val{qtsixteen} $=$ \val{qlat} ms. (c) Little's law: \val{qrate}/s $\times$ \val{qlat} ms $\approx$ \val{qinflight}.}
 \columnbreak
-\ans{2}{\val{lpertok} B $\times$ \val{lctx} $=$ \val{lconv} GB each; \val{lcapgb} $-$ \val{lweights} leaves
-  \val{lfree} GB: about \val{lconvs}. Floor \val{lweights} GB $\div$ \val{hbw} TB/s $\approx$
-  \val{lfloor} ms (\val{ltokrate} tokens/s). Stutter is decode: at batch one more compute cannot lower a bandwidth floor. Continuous batching: waiting requests fill freed slots at each step; paging keeps KV memory unfragmented.}
-\ans{3}{A: host-bound (decode and copy; the gap does not depend on load). B: queueing (wait grows as utilization nears one).}
-\ans{4}{T4: \val{cload}/\val{ct4use} $=$ \val{ct4ratio} $\to$ \val{ct4n}, \$\val{ct4hour}/h, \$\val{ct4million} per
-  million. H100: \val{chbusy}\% busy, \$\val{chmillion} per million (\$\val{chsat} only if full). T4s win at this load.}
+\ans{2}{(a) KV cache per token: $\val{kvpair}\times\val{llayers}\times\val{lkvheads}\times\val{lheaddim}\times\val{kvbytes} = \val{lpertok}$ bytes. Times \val{lctx} tokens is \val{lconv} GB per conversation. \val{lcapgb} $-$ \val{lweights} leaves
+  \val{lfree} GB, and \val{lfree} $\div$ \val{lconv} $\approx$ \val{lconvs}, if nothing else uses memory. (b) \val{lweights} GB $\div$ \val{hbw} TB/s $\approx$
+  \val{lfloor} ms. (c) Decode. No: memory bandwidth limits it.}
+\ans{3}{(a) Slow host work, such as JPEG decoding, because the delay does not depend on load. (b) The queue: waits grow as utilization nears one.}
+\ans{4}{(a) Each T4 may handle \val{ct4use}/s. \val{cload} $\div$ \val{ct4use} $=$ \val{ct4ratio}, rounded up to \val{ct4n}. (b) At \val{cmillions} million images per hour, T4s: $\val{ct4n}\times\$\val{ct4price}$ $\div$ \val{cmillions} $=$ \$\val{ct4million}. H100: \$\val{chprice} $\div$ \val{cmillions} $=$ \$\val{chmillion}. (c) The T4s, because the H100 would be only \val{chbusy}\% busy.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{How many accelerators serve the peak within the p99?}
-The chapter's ResNet-50 plan: \val{wpeak} requests/s at peak, a \val{wbudget} ms p99 budget for queue plus
-accelerator, \val{wservice} ms batch-one service time on one H100, \val{wheadpct}\% headroom.
+\begin{practicebox}\boxtitle{How many GPUs meet the p99 budget at peak?}
+In a ResNet-50 service, \val{wpeak} requests/s arrive at peak. Queue plus GPU time has a p99 budget of \val{wbudget} ms.
+One H100 GPU serves one request at a time (batch one) in \val{wservice} ms. The plan adds \val{wheadpct}\% headroom.
 \begin{steps}
-\item Safe utilization: $1 - \val{tailfactor}\times\val{wservice}/\val{wbudget} = $ \res{\val{wrho}}.
-\item Required rate: \val{wpeak} $\div$ \val{wrho} $\approx$ \res{\val{wneed} req/s}.
-\item One GPU: one request per \val{wservice} ms $\approx$ \val{wpergpu} req/s, so \val{wneed} $\div$ \val{wpergpu} $=$
-  \val{wraw} $\to$ \res{\val{wgpus} GPUs}.
-\item Headroom: \val{wgpus} $\times$ \val{whead} $=$ \val{wheadraw} $\to$ \res{\val{wfinal} GPUs}.
+\item Highest safe utilization: $1 - \val{tailfactor}\times\val{wservice}/\val{wbudget} = $ \res{\val{wrho}}.
+\item Required service rate: \val{wpeak} $\div$ \val{wrho} $\approx$ \res{\val{wneed} req/s}.
+\item One GPU: one request per \val{wservice} ms $\approx$ \val{wpergpu} req/s, and \val{wneed} $\div$ \val{wpergpu} $=$
+  \val{wraw}, rounded up to \res{\val{wgpus} GPUs}.
+\item Headroom: \val{wgpus} $\times$ \val{whead} $=$ \val{wheadraw}, so \res{\val{wfinal} GPUs}.
 \end{steps}
-\takeaway{Size from the tail at a safe utilization, then add headroom; average throughput alone undersizes.}
+\takeaway{Find the utilization the p99 permits, then add headroom. Average throughput alone gives too few GPUs.
+Confirm the plan with a load test.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{What does a faster engine save?}
-Same plan, but TorchScript removes Python dispatch: \val{tservice} ms per request.\par\vspace{4pt}
+The same service now runs its model in TorchScript, which removes the Python overhead of each operation. The service time falls to \val{tservice} ms.\par\vspace{4pt}
 \textbf{Given:} safe utilization $1 - \val{tailfactor}\times\val{tservice}/\val{wbudget} = \val{trho}$.\par
-\textbf{You:} find the required rate, the GPU count with \val{wheadpct}\% headroom, and why the fleet shrinks by
-more than the service time did.
+\textbf{You:} find the required service rate and the number of GPUs with \val{wheadpct}\% headroom. Why does the GPU count fall by a larger factor than
+the service time?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``Make the model \val{speedup}$\times$ faster and requests get \val{speedup}$\times$ faster.''}%
-  {Decode, resize, normalize and copy (\val{hostshare}\% of the \val{total} ms request) are untouched: \val{totalfast} ms,
-   only \val{amdahl}$\times$ faster.}{}
 \mistake{``Cold start only matters for the first request.''}%
-  {A first-deploy replica is dark for \val{cscold} s, \val{csbuild} of them building its engine, while old replicas
-   carry the spike. Precompiled, on local disk: \val{cswarm} s.}{}
+  {Without a precompiled model, a new replica needs \val{cscold}~s to start (a cold start), including \val{csbuild}~s of compiling.
+   Until then, old replicas handle any traffic spike alone.}{}
 \mistake{``INT8 makes batch-one serving \val{fourx}$\times$ faster.''}%
-  {TensorRT compiles the eager model (\val{rteager} ms) into one fused graph: \val{rtfp32} ms, \val{rtcompile}$\times$;
-   INT8 then adds \val{rtprecision}$\times$ (\val{rtint8} ms), because a per-kernel floor dominates one image.}{}
+  {Compiling with TensorRT (a GPU model compiler), even with 32-bit numbers, cuts \val{rteager} ms to \val{rtfp32} ms (\val{rtcompile}$\times$).
+   INT8 (8-bit integers) gives only another \val{rtprecision}$\times$, because fixed costs per GPU operation dominate the time for one image.}{}
 
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} \val{qrate} requests/s reach one ResNet-50 replica with an \val{qwin} ms batching window and
-  $\BatchServiceTime(\BatchSize) = \val{tfixed} + \val{tper}\,\BatchSize$ ms. Which batch cap (\val{bone}, \val{beight} or \val{bsixteen}) keeps
-  utilization at or below \val{qmax}? What is its mean latency, and how many requests are in flight?
-\item Llama 3 8B (\val{llayers} layers, \val{lkvheads} KV heads of width \val{lheaddim}, 16-bit) holds
-  \val{lweights} GB of weights on an \val{lcapgib} GiB (\val{lcapgb} GB) H100 (\val{hbw} TB/s). How many \val{lctx}-token
-  conversations fit? What is the batch-one floor per output token? A fast first token, then a stutter: which phase, and does
-  more compute help? What keeps one weight read shared as conversations end at different times?
-\item Two nodes miss their p99. Trace A: after each request arrives, the host spends \val{hostpre} ms preparing it before the
-  first kernel, at any load. Trace B: enqueue-to-dispatch time rises with request rate. Which cause does each point to?
-\item \assumed{} \val{cload} images/s, kept at or below \val{cutil}\% utilization. T4s (\$\val{ct4price}/h,
-  \val{ct4rate}/s each) or one H100 (\$\val{chprice}/h, \val{chrate}/s)? Cost per million images?
+\item \assumed{} \val{qrate} requests/s arrive evenly at one ResNet-50 replica. The batching window is \val{qwin} ms and the service time is
+  $\BatchServiceTime(\BatchSize) = \val{tfixed} + \val{tper}\,\BatchSize$ ms. (a) Which batch size (\val{bone}, \val{beight} or \val{bsixteen}) keeps
+  utilization at or below \val{qmax}? (b) If every window collects a batch of that size and a worker is free, what is the mean latency? (c) On average, how many requests are in flight?
+\item Llama 3 8B has \val{llayers} layers and \val{lkvheads} KV heads of width \val{lheaddim}, with 16-bit numbers. Its weights take
+  \val{lweights} GB of an H100's \val{lcapgb} GB. Memory bandwidth is \val{hbw} TB/s. (a) About how many \val{lctx}-token
+  conversations fit in the rest? (b) At batch one, what is the least time per output token? (c) At batch one, the first token is quick but the rest are slow. Which phase is
+  slow, and would more computing power help?
+\item Two servers miss their p99 target. What is the likely cause if (a) the GPU sits idle for \val{hostpre} ms before each request at any load, or
+  (b) the wait for the GPU grows with the request rate?
+\item \assumed{} \val{cload} images/s arrive, and utilization must stay at or below \val{cutil}\%. A T4 GPU costs \$\val{ct4price} per hour and
+  handles \val{ct4rate} images/s. An H100 costs \$\val{chprice} and handles \val{chrate}. (a) How many T4s are needed? (b) What do a million images cost with
+  those T4s, and with one H100? (c) Which is cheaper, and why?
 \end{qs}
 \end{rightcol}
 \end{document}

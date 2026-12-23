@@ -4,77 +4,85 @@
 \input{nn_architectures_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{6}{Network Architectures}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; intensities are weight-only proxies; assumed inputs are marked.}
+\sheetsources{Numbers from mlsysim and the chapter's scenarios; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-An architecture is a \hl{bet on the structure of the data}: nearby pixels, word order, links set
-by content, or none at all. The bet also writes the \hl{machine bill}: how many weights to store,
-how many multiply-accumulates to run, and how many bytes to move, which decides what limits it.
+Every neural network architecture \hl{assumes some structure in its data}, such as nearby pixels or
+word order. That choice also shapes \hl{the work the machine must do}: the weights it stores, the
+multiply-accumulates (MACs) it runs, and the bytes it moves. Comparing these counts with the machine
+shows what is likely to limit its speed.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Inductive bias.}{Each family assumes a structure; data that has it needs fewer weights and
-  examples, and data that lacks it fights the model.}
-\idea{Count three things.}{The weights stored, the MACs (multiply-accumulates) run per
-  example, and the bytes moved or kept resident.}
-\idea{Reuse sets the bottleneck.}{A filter reused across an image keeps the math busy; a weight read
-  for one example leaves it waiting on memory. Batching adds reuse.}
-\idea{One transformer, two regimes.}{Prefill reuses each weight across the prompt; decode re-reads
-  every weight, and a growing key-value (KV) cache, per token.}
-\idea{Two limits that are not intensity.}{An RNN's steps run in order. A recommender's tables must
-  fit first: shrink them, move them to host memory, or split them.}
-\idea{Depth needs support.}{Skip connections keep gradients alive; normalization keeps activations
-  in range. Both cost more memory traffic than math.}
+\idea{Inductive bias.}{This is the structure a model assumes. If the data has it, fewer
+  weights and examples can be enough. A poor match can hurt accuracy.}
+\idea{One shared operation.}{All five families mostly multiply matrices. Convolutions can turn image
+  patches into matrix rows to do so. Depthwise filters (one channel each) use matrix hardware poorly and
+  often wait on memory.}
+\idea{Reuse sets the bottleneck.}{A convolution reuses its filter across an image, so arithmetic usually
+  limits it. At batch one (one example), a dense layer uses each weight once and often waits on memory. Batching adds reuse.}
+\idea{One transformer, two regimes.}{Prefill reads the prompt at once, reusing each weight for every
+  token. Decode writes one token per step and, at batch one, re-reads every weight and a growing key-value (KV) cache.}
+\idea{Two other limits.}{A recurrent network (RNN) cannot run its steps in parallel. A recommender
+  copies rows from embedding tables that must first fit in memory.}
+\idea{Aids for deep networks.}{Skip connections add a block's input to its output, which helps gradients reach early layers in training. Normalization keeps layer outputs in range. Both move many bytes for little math.}
 \end{ideas}
-
-
 
 \vspace{10pt}
 \sheetsec{Five families}
-\begin{sheettable}{@{}l L L@{}}
-\thead{Family} & \thead{Assumes} & \thead{Usually limited by}\\ \midrule
-MLP & no structure (tables of features) & bandwidth at small batch\\
-CNN & nearby pixels matter; one detector fits everywhere & compute: filters are reused\\
-RNN & order; history fits a fixed state & steps that must run in order\\
-Transformer & links set by content & long prompts: compute; batch-one decode: bandwidth\\
-DLRM & IDs become learned vectors & memory capacity\\
+\begin{sheettable}{@{}>{\raggedright\arraybackslash}p{70pt} >{\raggedright\arraybackslash}p{84pt} L@{}}
+\thead{Family} & \thead{What it assumes} & \thead{Usually limited by}\\ \midrule
+MLP (multilayer perceptron) & no neighbors or order; suits tabular data & memory bandwidth at small batch\\
+CNN (convolutional) & nearby pixels matter; one detector fits everywhere & compute: filters are reused\\
+RNN (recurrent) & order matters; the past fits in a fixed-size state & steps that must run in order\\
+Transformer & content decides which tokens are linked & compute for long prompts; bandwidth for batch-one decode\\
+DLRM (recommender) & each ID can be turned into a learned vector & memory capacity\\
 \end{sheettable}
+\vspace{3pt}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}DLRM: deep learning recommendation model. If its tables do
+not fit, shrink them (may lose detail on rare items), move them to the host CPU's memory (slower lookups),
+or split them across accelerators (more communication).\par}
+
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Counting rules (per example, inference)}
-\begin{sheettable}{@{}l C C C@{}}
-\thead{Block} & \thead{Weights} & \thead{MACs} & \thead{Writes or keeps}\\ \midrule
+\begin{sheettable}{@{}>{\raggedright\arraybackslash}p{49pt} c c C@{}}
+\thead{Block} & \thead{Weights} & \thead{MACs} & \thead{Written or kept}\\ \midrule
 Dense & $\LayerInputWidth\LayerOutputWidth$ & $\LayerInputWidth\LayerOutputWidth$ & $\LayerOutputWidth$ outputs\\
-Convolution & $\KernelSize^2\InputChannelCount\OutputChannelCount$ & $\FeatureMapHeight\FeatureMapWidth\,\times$ weights & $\FeatureMapHeight\FeatureMapWidth\OutputChannelCount$ outputs\\
-Depthwise separable & $\KernelSize^2\InputChannelCount{+}\InputChannelCount\OutputChannelCount$ & $\FeatureMapHeight\FeatureMapWidth\,\times$ weights & $\FeatureMapHeight\FeatureMapWidth\OutputChannelCount$ outputs\\
-RNN step & $\HiddenDimension^2{+}\HiddenDimension\LayerInputWidth$ & same, $\SequenceLength$ steps in order & state of $\HiddenDimension$\\
-Transformer block & $12\HiddenDimension^2$ & $12\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension$ & KV cache $2\HiddenDimension$ per token, per block\\
-Embedding & rows $\times$ width & almost none & whole table resident\\
+Convolution & $\KernelSize^2\InputChannelCount\OutputChannelCount$ & $\OutputFeatureMapHeight\OutputFeatureMapWidth\,\times$ weights & $\OutputFeatureMapHeight\OutputFeatureMapWidth\OutputChannelCount$ outputs\\
+Depthwise separable & $\KernelSize^2\InputChannelCount{+}\InputChannelCount\OutputChannelCount$ & $\OutputFeatureMapHeight\OutputFeatureMapWidth\,\times$ weights & $\OutputFeatureMapHeight\OutputFeatureMapWidth\InputChannelCount$, then $\OutputFeatureMapHeight\OutputFeatureMapWidth\OutputChannelCount$ outputs\\
+Simple RNN step & $\HiddenDimension^2{+}\HiddenDimension\LayerInputWidth$ & one per weight & state of $\HiddenDimension$ values\\
+Transformer block & $12\HiddenDimension^2$ & $12\SequenceLength\HiddenDimension^2 + 2\SequenceLength^2\HiddenDimension$ & KV cache: $2\HiddenDimension$ per token, per block\\
+Embedding & rows $\times$ width & almost none & whole table\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Widths $\LayerInputWidth, \LayerOutputWidth$; kernel $\KernelSize$; channels
-$\InputChannelCount, \OutputChannelCount$; output $\FeatureMapHeight{\times}\FeatureMapWidth$; tokens $\SequenceLength$; hidden width
-$\HiddenDimension$ (transformer: heads $\times$ head width), feed-forward $4\HiddenDimension$. Counts are values, not bytes; one MAC is 2 FLOPs.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}$\LayerInputWidth, \LayerOutputWidth$: input, output widths.
+$\KernelSize$: a filter covers $\KernelSize{\times}\KernelSize$ positions. $\InputChannelCount, \OutputChannelCount$: input, output channels.
+$\OutputFeatureMapHeight, \OutputFeatureMapWidth$: output height and width. $\SequenceLength$: tokens (words or word pieces) in the context.
+$\HiddenDimension$: hidden width (in a transformer, heads $\times$ head width, feed-forward width $4\HiddenDimension$).
+The table counts values, not bytes. One MAC is a multiply and an add, or 2 FLOPs
+(floating-point operations).\par}
 
 \vspace{10pt}
 \fcard{Arithmetic intensity against balance}%
   {\ArithmeticIntensity = \frac{\Operations}{\DataVolume} \quad\text{vs.}\quad \frac{\PeakRate}{\Bandwidth}}%
-  {FLOPs per byte moved, set against the machine's balance. Below it, the data term
-   $\DataVolume/\Bandwidth$ sets the time; above it, the compute term does.}%
-  {A batch-one dense layer: 2 FLOPs per weight, so $\ArithmeticIntensity = \val{densefp}$ with 32-bit weights and 1 with 16-bit.
-   A batch of $\BatchSize$ reuses each weight $\BatchSize$ times.}%
+  {Intensity $\ArithmeticIntensity$ is FLOPs done, $\Operations$, per byte moved, $\DataVolume$. The machine's
+   balance is its peak rate $\PeakRate$ divided by its memory bandwidth $\Bandwidth$. Below the balance, moving data
+   ($\DataVolume/\Bandwidth$) is slower. Above it, arithmetic ($\Operations/\PeakRate$) is.}%
+  {Counting only weight bytes, a batch-one dense layer does 2 FLOPs per weight, so $\ArithmeticIntensity = \val{densefp}$ with 32-bit weights and \val{densehp}
+   with 16-bit weights. Batch $\BatchSize$ multiplies $\ArithmeticIntensity$ by $\BatchSize$.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (10,0) -- (240,0);
      \foreach \tk/\tl in {0.1/0.1,1/1,10/10,100/100,1000/1000}{
        \pgfmathsetmacro\x{10+(log10(\tk)+1)*57.5}
        \draw[dim] (\x,0) -- (\x,-2.5);
        \node[small, anchor=north] at (\x,-4) {\tl};}
-     \node[small, anchor=north east] at (240,-12) {FLOP per 32-bit weight byte (16-bit doubles each)};
+     \node[small, anchor=north east] at (240,-12) {FLOPs per byte of 32-bit weights (double for 16-bit)};
      \pgfmathsetmacro\xg{10+(log10(\val{igpt})+1)*57.5}
      \pgfmathsetmacro\xm{10+(log10(\val{imobile})+1)*57.5}
      \pgfmathsetmacro\xr{10+(log10(\val{iresnet})+1)*57.5}
@@ -86,7 +94,7 @@ $\HiddenDimension$ (transformer: heads $\times$ head width), feed-forward $4\Hid
      \node[note, anchor=south west] at (\xr-1,5) {ResNet-50 \val{iresnet}};
    \end{tikzpicture}}
 \vspace{12pt}
-\sheetsec{When the context doubles}
+\sheetsec{What grows when the context doubles}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{24}
@@ -95,34 +103,38 @@ $\HiddenDimension$ (transformer: heads $\times$ head width), feed-forward $4\Hid
     \draw[\sty] (74,\y) rectangle ({74+\v*\u},\y+14);
     \node[note, anchor=west] at ({78+\v*\u},\y+7) {\v$\times$, \note};}
 \end{tikzpicture}\par}
+\vspace{3pt}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}The KV cache keeps every head's keys and values for earlier tokens.
+Attention scores compare all pairs of prompt tokens.\par}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{yflop} GFLOP $\div$ \val{ymb} MB $=$ \val{yi} FLOP/byte, below \val{ybal}: memory still sets
-  the time (\val{ytmem} $\mu$s vs.\ \val{ytcmp} $\mu$s, ideal). A batch of about \val{ybal} reaches the
-  balance; a lone decoding request is batch one.}
-\ans{1}{Photos have local structure. ResNet-50: \val{q1rg} $\div$ \val{q1gops} $\to$ at least \val{q1rt} ms even at
-  peak: ruled out. MobileNetV2: at least \val{q1mt} ms, so it fits only if it sustains \val{q1share}\% of peak;
-  FLOPs count work, not time: measure it. Both weight sets fit.}
-\ans{2}{Weights \val{q2w} (\val{q2wkb} KB); MACs \val{q2mac}; outputs \val{q2act} (\val{q2actmb} MB),
-  \val{q2ratio}$\times$ the weights: feature maps, not filters, fill its memory.}
+\ans{Finish}{(a) \val{yflop} GFLOP $\div$ \val{ymb} MB $=$ \val{yi} FLOP/byte. (b) Memory, because \val{yi} is below
+  \val{ybal}.
+  (c) About \val{ybal}, because each example adds \val{wi} FLOP/byte. (d) Each weight is read for only one token.}
+\ans{1}{(a) Nearby pixels are related and one detector works anywhere in the photo, so shared filters need fewer weights.
+  (b) Both sets of weights fit. ResNet-50 needs at least \val{q1rg} $\div$ \val{q1gops} $=$ \val{q1rs} s even at peak, so it is
+  ruled out. MobileNetV2 needs at least \val{q1mt} ms, so it could fit. (c) Its time on the board, because it must sustain
+  \val{q1share}\% of peak (\val{q1mt} $\div$ \val{q1ms}), and its peak memory, including layer outputs.}
 \columnbreak
-\ans{3}{Scores $\times$\val{q3score} (square of the growth), cache $\times$\val{q3kv}
-  (one entry per token), weights unchanged. Keys and values for \val{kvlayers} layers of width \val{kvwidth}, two bytes each, take \val{kvpertokbytes}
-  bytes per token; at \val{q3tok}
-  tokens, \val{q3gb} GB per request.}
-\ans{4}{\val{q4rows} $\times$ \val{q4dim} $\times$ \val{q4bytes} bytes $=$ \val{q4gb} GB $>$ \val{q4capgb} GB: no.
-  Any one: 8-bit values (\val{q4int8} GB, fits; risks accuracy), host memory (slower lookups), or
-  split across accelerators (cross-device lookups).}
+\ans{2}{(a) Weights: \val{q2k}$^2 \times {}$\val{q2cin} $\times$ \val{q2cout} $=$ \val{q2w}. MACs: \val{q2hw}$^2 \times {}$\val{q2w} $=$ \val{q2mac}.
+  Outputs: \val{q2hw}$^2 \times {}$\val{q2cout} $=$ \val{q2act}. (b) The outputs: \val{q2actmb} MB against \val{q2wkb} KB,
+  \val{q2ratio} times as many values.}
+\ans{3}{(a) The context grows \val{q3kv} times, so the scores grow \val{q3kv}$^2 = {}$\val{q3score} times and the KV cache \val{q3kv} times.
+  The weights stay the same. (b) Each token keeps a key and a value per block, two bytes per number:
+  \val{kvpernum} $\times$ \val{kvlayers} $\times$ \val{kvwidth} $\times$ \val{kvbytes} $=$ \val{kvpertokbytes} bytes. For \val{q3tok} tokens: \val{q3gb} GB.}
+\ans{4}{(a) No: \val{q4rows} $\times$ \val{q4dim} $\times$ \val{q4bytes} bytes $=$ \val{q4gb} GB, more than \val{q4capgb} GB.
+  (b) Any fix in the ``Five families'' note, with its cost. For example, shrinking the table to 8-bit values gives
+  \val{q4int8} GB, which fits, but accuracy may drop.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{Is a dense layer limited by math or by memory?}
-\assumed{} a \val{wxw}$\times$\val{wxw} dense layer with 16-bit weights, one example at a time, on a
-data-center accelerator with \val{apeak} TFLOP/s and \val{abw} GB/s.\par\vspace{5pt}
+\begin{practicebox}\boxtitle{Is a dense layer limited by arithmetic or by memory?}
+\assumed{} a data-center accelerator has a peak rate of \val{apeak} TFLOP/s and a memory bandwidth of \val{abw} GB/s.
+For each example, it reads all the 16-bit weights of a \val{wxw}$\times$\val{wxw} dense layer from memory.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \draw[dim] (10,0) -- (222,0);
@@ -137,54 +149,55 @@ data-center accelerator with \val{apeak} TFLOP/s and \val{abw} GB/s.\par\vspace{
   \node[note, anchor=south] at (\xb,17) {balance \val{abal}};
   \filldraw[fill=accent, draw=accent] (\xi,0) circle (2.4pt);
   \node[note, anchor=south] at (\xi,5) {batch one: \val{wi}};
-  \node[small, anchor=south] at ({(\xi+\xb)/2},3) {batching moves right};
+  \node[small, anchor=north east] at (222,-12) {FLOPs per byte of weights};
+  \node[small, anchor=south east] at (\xb-4,3) {batching moves it right};
 \end{tikzpicture}\par}
 \begin{steps}
-\item Count: \val{wcount} weights and MACs, so \val{wflop} FLOPs on \val{wmb} MB of weights.
-\item Intensity (weight-only): \val{wflop} FLOPs $\div$ \val{wmb} MB $=$ \res{\val{wi} FLOP/byte}.
-\item Balance: \val{apeak} TFLOP/s $\div$ \val{abw} GB/s $\approx$ \res{\val{abal} FLOP/byte}. Memory sets
-  the time: at best \val{tmem} $\mu$s of reading against \val{tcmp} $\mu$s of math.
+\item Count. The layer has \val{wxw}$^2 = {}$\val{wcount} weights of 2 bytes, or \val{wmb} MB. One MAC (2 FLOPs) per weight
+  makes \val{wflop} FLOPs.
+\item Find the intensity, counting only weight bytes: \val{wflop} FLOPs $\div$ \val{wmb} MB $=$ \res{\val{wi} FLOP/byte}.
+\item Find the machine's balance: \val{apeak} TFLOP/s $\div$ \val{abw} GB/s $\approx$ \res{\val{abal} FLOP/byte}.
+\item Compare: \val{wi} is far below \val{abal}, so memory sets the time. At peak rates, reading the weights takes \val{tmem} $\mu$s
+  and the arithmetic \val{tcmp} $\mu$s.
 \end{steps}
-\takeaway{Count, divide, compare. One-token decoding is memory bound for the same reason.}
+\takeaway{Compare FLOPs per byte with the balance.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Does batching rescue the dense layer?}
-\assumed{} the same layer and accelerator, now with a batch of \val{ybatch}.\par\vspace{4pt}
-\textbf{Given:} \val{yw} weights $=$ \val{ymb} MB, read once per batch; work
-$=$ 2 $\times$ \val{yw} $\times$ \val{ybatch} $=$ \val{yflop} GFLOP.\par
-\textbf{You:} find the intensity, which term sets the time, the batch that reaches the balance,
-and why one-token decoding is the worst case.
+\begin{practicebox}\boxtitle{Does a larger batch remove the memory limit?}
+\assumed{} the same layer and machine, batch \val{ybatch}.\par\vspace{4pt}
+\textbf{Given:} the \val{yw} weights (\val{ymb} MB) are read once per batch. Work:
+2 $\times$ \val{yw} $\times$ \val{ybatch} $=$ \val{yflop} GFLOP.\par
+\textbf{You:} (a) Find the weight-only intensity. (b) Does memory or arithmetic set the time? (c) What batch size
+reaches the balance? (d) Why is intensity low when decoding at batch one?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``MobileNetV2 has \val{flopratio}$\times$ fewer FLOPs than ResNet-50, so it runs \val{flopratio}$\times$ faster.''}%
-  {FLOPs count work, not time. Its depthwise layers do little math per byte and cannot fill a matrix
-   engine, so on a data-center accelerator it gains far less.}{}
-\mistake{``A transformer has one bottleneck.''}%
-  {A long prompt can reuse each weight enough to make prefill compute-bound. Batch-one decode
-   re-reads the weights for each token and often waits on memory.}{}
+  {FLOPs measure work, not time. MobileNetV2's depthwise layers do little math per byte and cannot keep the matrix-multiply hardware busy, so on a
+   data-center accelerator at small batch the speedup can be far smaller.}{}
 \mistake{``Attention's quadratic cost dominates at any length.''}%
-  {Per block, projections and feed-forward layers cost $12\SequenceLength\HiddenDimension^2$ MACs and
-   attention $2\SequenceLength^2\HiddenDimension$. Attention wins only past $\SequenceLength = 6\HiddenDimension$:
-   \val{crossover} tokens for GPT-2 XL ($\HiddenDimension = \val{gptwidth}$).}{}
+  {In each block, multiplying by the weights costs $12\SequenceLength\HiddenDimension^2$ MACs and
+   the attention products between tokens cost $2\SequenceLength^2\HiddenDimension$. The products cost more only when $\SequenceLength$ is above
+   $6\HiddenDimension$, which is \val{crossover} tokens for GPT-2 XL ($\HiddenDimension = {}$\val{gptwidth}).}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a camera trap classifies photos on a board that peaks at \val{q1gops} GOPS in 8-bit, with
-  \val{q1ram} MB of memory and \val{q1ms} ms per photo. Why a CNN? Which fits: ResNet-50 (\val{q1rg} GFLOP,
-  \val{q1rmb} MB in 8-bit) or MobileNetV2 (\val{q1mg} GFLOP, \val{q1mmb} MB)?
-\item \assumed{} a $\val{q2k}{\times}\val{q2k}$ convolution from \val{q2cin} to \val{q2cout} channels
-  with a $\val{q2hw}{\times}\val{q2hw}$ output, 16-bit values. Count its weights, MACs and output
-  values. Which takes more memory?
-\item A chat model (\val{kvweights} GB, \val{kvlayers} layers, width \val{kvwidth}, 16-bit) grows its context
-  from \val{q3s0} to \val{q3s1} tokens. How do full-prompt attention scores, the KV cache and the weights grow? How
-  big is one request's cache at \val{q3s1}?
-\item \assumed{} an embedding table of \val{q4rows} rows $\times$ \val{q4dim} 32-bit values. Does it fit
-  one \val{q4cap} GiB (\val{q4capgb} GB) accelerator? If not, name one way out and what it costs.
+\item \assumed{} a wildlife camera's board has \val{q1ram} MB of memory, peaks at \val{q1gops} billion 8-bit operations per
+  second (count one FLOP as one operation), and has \val{q1ms} ms per photo. In 8-bit, ResNet-50 needs \val{q1rg} GFLOP and \val{q1rmb} MB of weights;
+  MobileNetV2 needs \val{q1mg} GFLOP and \val{q1mmb} MB. (a) Why does a CNN suit photos?
+  (b) Which model could meet both limits? (c) What must you still measure?
+\item \assumed{} a $\val{q2k}{\times}\val{q2k}$ convolution takes \val{q2cin} channels to \val{q2cout}, with a
+  $\val{q2hw}{\times}\val{q2hw}$ output and 16-bit values. (a) Count its weights, MACs and output values.
+  (b) Which take more memory, the weights or the outputs?
+\item \assumed{} a chat model has \val{kvlayers} blocks (layers), a hidden width of \val{kvwidth}, 16-bit values, and separate keys and values for every attention head. Its context
+  grows from \val{q3s0} to \val{q3s1} tokens. (a) By what factor do the full-prompt attention scores, the KV cache and the
+  weights grow? (b) How big is one request's KV cache then?
+\item \assumed{} an embedding table has \val{q4rows} rows of \val{q4dim} values, 32 bits each. (a) Does it fit on one accelerator with
+  \val{q4cap} GiB (\val{q4capgb} GB) of memory? (b) If not, name one fix and its cost.
 \end{qs}
 \end{rightcol}
 \end{document}

@@ -80,18 +80,15 @@ def numbers() -> dict:
     near(y, res.route_yield, 1e-12)
     save = r(gain, 2) / r(e_o, 2)
     near(save, res.saving, 0.001)
-    per_adm_p, per_adm_o = r(e_p, 2) / r(y, 4), r(e_o, 2) / r(y, 4)
+    per_adm_p = r(e_p, 2) / r(y, 4)
     near(per_adm_p, e_p / y, 0.05)
     n.update(precp=pct(p["record"]), prect=fx(t["record"], 2), pusep=pct(p["use"]), puset=fx(t["use"], 2),
              pprocp=pct(p["process"]), pproct=fx(t["process"], 1), poutp=pct(p["outcome"]), poutt=fx(t["outcome"], 0),
              ptargp=pct(p["target"]), ptargt=fx(t["target"], 0),
-             pprocfrac=fx(p["process"], 1), poutfrac=fx(p["outcome"], 1),
              procmiss=fx(1 - p["process"], 1), outmiss=fx(1 - p["outcome"], 1),
-             rejproc=fx(rej_p, 0), rejout=fx(rej_o, 1), reach=fx(reach, 3), gain=fx(gain, 2),
-             eproc=fx(e_p, 2), eout=fx(e_o, 2), savepct=pct(save, 1), routeyield=fx(y, 4), routeyieldpct=pct(y, 1),
-             admproc=fx(per_adm_p, 1), admout=fx(per_adm_o, 1))
-    # paired bars (s per attempted record)
-    n.update(barproc=fx(e_p, 2), barout=fx(e_o, 2))
+             rejproc=fx(rej_p, 0), rejout=fx(rej_o, 1), reach=fx(reach, 3),
+             eproc=fx(e_p, 2), eout=fx(e_o, 2), routeyield=fx(y, 4),
+             admproc=fx(per_adm_p, 1))
     # the cascade sum term by term, as the sheet prints it: reach of each later check, rounded to 3 places
     head = t["record"] + p["record"] * t["use"]
     r_proc, r_out, r_both = r(reach * p["process"], 3), r(reach * p["outcome"], 3), r(reach * p["process"] * p["outcome"], 3)
@@ -123,8 +120,8 @@ def numbers() -> dict:
     adm_v = r(ev_o, 2) / r(yv, 4)
     near(adm_v, ev_o / yv, 0.05)
     n.update(vprocp=pct(pv["process"]), vproct=fx(tv["process"], 0), vprocmiss=fx(1 - pv["process"], 2),
-             vrejproc=fx(rej_pv, 0), vgain=fx(gainv, 3), veproc=fx(ev_p, 2), veout=fx(ev_o, 2),
-             vsavepct=pct(r(gainv, 3) / r(ev_p, 2), 1), vyield=fx(yv, 4), vadm=fx(adm_v, 1))
+             vrejproc=fx(rej_pv, 0), veproc=fx(ev_p, 2), veout=fx(ev_o, 2),
+             vyield=fx(yv, 4), vadm=fx(adm_v, 1))
     near(r(gainv, 3) / r(ev_p, 2), vres.saving, 0.001)
     # Finish: the outcome-first cascade sum, term by term from rounded reaches
     rv_out, rv_both = r(reach * pv["outcome"], 3), r(reach * pv["outcome"] * pv["process"], 3)
@@ -132,32 +129,19 @@ def numbers() -> dict:
     assert fx(sumv_o, 2) == fx(ev_o, 2), (sumv_o, ev_o)
     n.update(vreachboth=fx(reach * pv["outcome"] * pv["process"], 3),
              vsaveround=pct((r(ev_p, 2) - r(ev_o, 2)) / r(ev_p, 2), 1))
-    assert n["vsaveround"] == n["vsavepct"]
-
-    # ---- Mistake: staging sized from average verifier utilization
-    #      (chapter: VerifierBurstExhaustion, Scenarios.VerifierTimeoutStagingBurst)
-    vb = SC.VerifierTimeoutStagingBurst
-    n.update(burstrho=pct(vb.result.utilization), burstfull=fx(vb.result.time_to_full.to("minute").magnitude, 1),
-             bursttimeout=fx(vb.timeout.to(second).magnitude, 0))
+    assert n["vsaveround"] == pct(r(gainv, 3) / r(ev_p, 2), 1)
 
     # ---- Mistake: accepted run, every token a target (chapter: RecoveryPoolDenominators)
     pool = SC.RecoveryPoolDenominators
     _, l_rec, u_rec = pool.classes["recovery"]
     l_rec, u_rec = l_rec.to(token).magnitude, u_rec.to(token).magnitude
     near(l_rec / u_rec, pool.result.context_per_target["recovery"], 1e-12)
-    n.update(recstored=comma(l_rec), rectarget=comma(u_rec), rectargetpct=pct(u_rec / l_rec, 0))
+    n.update(recstored=comma(l_rec), rectarget=comma(u_rec))
 
     # ---- Mistake: fine-tune on every failure (chapter: InterventionOrderTradeoff, Scenarios.RepairAgentFailureTriage)
     tri = SC.RepairAgentFailureTriage.result
     n.update(failall=comma(tri.failures), failsystem=comma(tri.system_failures), failresidual=comma(tri.residual),
-             systempct=pct(tri.system_share), costall=fx(tri.cost.to(USD).magnitude, 0),
-             costres=fx(tri.residual_cost.to(USD).magnitude, 0))
-
-    # ---- Mistake: drop target review to cut checking time (worked-example route, same inputs)
-    y_drop = y / p["target"]
-    e_drop = e_p - reach * p["process"] * p["outcome"] * t["target"]
-    n.update(dropyield=fx(y_drop, 3), dropadm=fx(r(e_drop, 2) / r(y_drop, 3), 1), dropet=fx(e_drop, 2))
-    near(r(e_drop, 2) / r(y_drop, 3), e_drop / y_drop, 0.05)
+             costall=fx(tri.cost.to(USD).magnitude, 0))
 
     # ---- Front: straddle curve at the chapter's split (chapter: RandomSplitLeakage, Scenarios.EightAttemptRunSplit)
     es = SC.EightAttemptRunSplit
@@ -168,20 +152,19 @@ def numbers() -> dict:
     n.update(chf=fx(fch, 1), chk=f"{kch}", chstraddle=pct(es.result.straddle, 0))
 
     # ---- Check yourself
-    # Q1 ASSUMED: traces split at random, f_train = 0.9; three and then six attempts per task
-    f, k1, k2 = 0.9, 3, 6
+    n["one"] = fx(1, 0)   # certainty, the leading term of each complement in the answers
+    # Q1 ASSUMED: traces split at random, f_train = 0.9; three attempts per task
+    f, k1 = 0.9, 3
     s1 = 1 - f ** k1 - (1 - f) ** k1
-    s2 = 1 - f ** k2 - (1 - f) ** k2
-    n.update(qf=fx(f, 1), qfpct=pct(f), qtestpct=pct(1 - f), qkone=f"{k1}", qktwo=f"{k2}",
-             qfkone=fx(f ** k1, 3), qmkone=fx((1 - f) ** k1, 3), qsone=pct(s1, 0),
-             qfktwo=fx(f ** k2, 3), qsktwo=pct(s2, 0))
-    near(1 - r(f ** k2, 3) - (1 - f) ** k2, s2, 0.001)
+    n.update(qf=fx(f, 1), qkone=f"{k1}",
+             qfkone=fx(f ** k1, 3), qmkone=fx((1 - f) ** k1, 3), qsone=pct(s1, 0))
+    near(1 - r(f ** k1, 3) - r((1 - f) ** k1, 3), s1, 0.001)
 
     # Q3 ASSUMED: four attempts per fixture, fixtures solved half the time and nine times in ten
     k3, pm, pe = 4, 0.5, 0.9
     ym, mm = 1 - (1 - pm) ** k3, 1 - (1 - pm) ** k3 - pm ** k3
     ye, me = 1 - (1 - pe) ** k3, 1 - (1 - pe) ** k3 - pe ** k3
-    n.update(qkthree=f"{k3}", qpmid=fx(pm, 1), qpeasy=fx(pe, 1), qpmidpct=pct(pm), qpeasypct=pct(pe),
+    n.update(qkthree=f"{k3}", qpmid=fx(pm, 1), qpeasy=fx(pe, 1),
              qmidpow=fx(pm ** k3, 4), qeasypow=fx(pe ** k3, 4), qeasymisspow=fx((1 - pe) ** k3, 4),
              qymid=pct(ym, 1), qmmid=pct(mm, 1), qyeasy=pct(ye, 2), qmeasy=pct(me, 1))
 
@@ -190,9 +173,8 @@ def numbers() -> dict:
     nr, sr, wr = 3000, 20000, 2000
     vd, vr, td, tr = nd * sd, nr * sr, nd * wd, nr * wr
     n.update(qnd=comma(nd), qsd=comma(sd), qwd=comma(wd), qnr=comma(nr), qsr=comma(sr), qwr=comma(wr),
-             qrecshare=pct(nr / (nd + nr)), qvd=fx(vd / 1e6, 0), qvr=fx(vr / 1e6, 0), qtd=fx(td / 1e6, 0),
+             qrecshare=pct(nr / (nd + nr)), qvr=fx(vr / 1e6, 0),
              qtr=fx(tr / 1e6, 0), qstoredshare=pct(vr / (vd + vr), 0), qtargetshare=pct(tr / (td + tr)),
-             qratiod=fx(sd / wd, 0), qratior=fx(sr / wr, 0),
              qntot=comma(nd + nr), qvtot=fx((vd + vr) / 1e6, 0), qttot=fx((td + tr) / 1e6, 0))
     return n
 
