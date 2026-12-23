@@ -45,12 +45,12 @@ Requires LaTeX installation (MacTeX or BasicTeX with LuaLaTeX).
 
 ## Key Contributions
 
-1. **Progressive disclosure via monkey-patching** - Novel pedagogical pattern
+1. **Progressive disclosure** - Each operation gets its forward half in Module 01 and its backward half in Module 06
 2. **Systems-first curriculum design** - Memory/FLOPs from Module 01
 3. **Historical milestone validation** - 70 years of ML as learning modules
 4. **Constructionist framework building** - Students build complete ML system
 
-Framed as design contribution with empirical validation planned for Fall 2025.
+Framed as design contribution with empirical validation as future work.
 
 ---
 
