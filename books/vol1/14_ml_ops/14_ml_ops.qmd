@@ -67,7 +67,106 @@ Conventional monitoring often detects crashes, latency regressions, and availabi
 
 A serving cluster can return HTTP 200 on every request, stay well inside its tail-latency budget, and pass every infrastructure health check while the recommendations it serves lose relevance week after week. A **silent failure**\index{Silent failure!definition} is a production model that keeps answering every request on time, raises no error, and passes every health check while its answers grow worse. Any deployed model is exposed to it, because a model is a fit to the data it trained on and the world it serves keeps moving after training ends. @Sec-model-serving built the request path that delivers those answers, a service that meets its latency budget, holds headroom for bursts, and turns throughput into cost per inference. A benchmark establishes performance at a point in time, and serving infrastructure verifies that the required fraction of requests finishes within the latency budget. Neither check asks whether the answers are still right. Operations is the stage of the lifecycle (@sec-ml-workflow) that has no finish line. It keeps a model correct for as long as anyone relies on its decisions.
 
-A team deploys a model to production, and week one looks excellent. In week two, customer behavior shifts, seasonal patterns evolve, and new item categories appear, while a model that succeeded in development often has no postdeployment owner or monitoring to notice. The root cause is an operational mismatch\index{Operational mismatch!ML vs. traditional software}. Availability-focused monitoring tracks server uptime, request latency, and request success rates, whereas ML monitoring must also track statistical health, including accuracy over time, input-distribution shift, and per-segment prediction quality.
+```{python}
+#| echo: false
+#| label: ops-running-cases-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE CHAPTER'S TWO RUNNING CASES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Running-case paragraph of
+# │          @sec-ml-operations-introduction-machine-learning-operations-04c6
+# │          and the chapter map table.
+# │
+# │ Goal:    Show each running case in its home regime: DLRM capacity-bound on
+# │          the reference accelerator, keyword spotting power-bound on a
+# │          microcontroller.
+# │ Show:    DLRM table placement and the flash footprint of the KWS model.
+# │ How:     Registry model sizes divided by registry device capacities.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import GB, GiB, KB, MiB
+from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_word
+
+class OpsRunningCases:
+    """DLRM capacity footprint on the H100 and KWS footprint on a microcontroller."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ranking = Scenarios.DlrmReleaseFootprintH100
+    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    dlrm_bytes = ranking.copy_bytes
+    hbm = ranking.device.memory.capacity
+    dlrm_accels = ranking.accelerators_per_copy
+    kws_bytes = spotter.bank_bytes
+    flash = spotter.flash
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(dlrm_bytes > hbm, "DLRM's tables must exceed one H100's memory for the capacity-bound framing.")
+    check(dlrm_accels > 1, "The tables must span multiple accelerators.")
+    check(kws_bytes < flash, "The INT8 KWS model must fit the microcontroller's flash.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dlrm_accels_word_str = fmt_word(dlrm_accels)
+    dlrm_gb_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
+    hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
+    kws_kb_str = fmt_memory(kws_bytes, unit=KB, precision=0, commas=False)
+    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
+```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RANKING SERVICE DRIFT SCENARIO
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-operations-introduction-machine-learning-operations-04c6
+# │          (the ranking-service story told in the opening),
+# │          @sec-ml-operations-principle-4-observable-degradation-87a9
+# │          (degradation signatures),
+# │          @sec-ml-operations-retraining-decisions-7d3a and
+# │          @sec-ml-operations-scheduled-triggered-retraining-b51e
+# │          (retraining-interval worked example), and
+# │          @sec-ml-operations-incident-response-governance-2c9f.
+# │ Goal:    One source for the observed accuracy slide and the exponential
+# │          decay rate it implies, so the retraining math decays as fast as the
+# │          story does.
+# │ Show:    The launch and week-four accuracies and the size of the slide in
+# │          points.
+# │ How:     Fit A(t) = A0 exp(-gamma t) to the launch and week-four readings
+# │          (Scenarios.RankingServiceAccuracyDrift).
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import fmt, fmt_percent, check, fmt_word
+
+class RankingDriftScenario:
+    """Ranking service: observed accuracy slide and the implied daily decay rate."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    drift = Scenarios.RankingServiceAccuracyDrift
+    acc_initial = drift.initial_accuracy  # click-prediction accuracy at launch
+    acc_week4 = drift.later_accuracy  # accuracy measured four weeks later
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gamma = drift.decay_rate.to("1/day").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.001 < gamma < 0.005, f"A six-point slide over four weeks is a slow drift, got gamma={gamma:.4f}/day.")
+    check(round((acc_initial - acc_week4) * 100) == 6, f"Prose says accuracy slides six points, got {(acc_initial - acc_week4) * 100:.1f}.")
+    # Tolerance, not ==: 28 days is 3.999999999999999 weeks under pint 0.24 (CI lock, 2026-12-20).
+    check(abs(drift.elapsed.to("week").magnitude - 4) < 1e-9, "Prose: four-week slide")
+    check(drift.noticed.to("week").magnitude == 8, "Prose: noticed in week eight")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    elapsed_word_str = fmt_word(drift.elapsed.to("week").magnitude)
+    noticed_word_str = fmt_word(drift.noticed.to("week").magnitude)
+    acc_initial_pct_str = fmt_percent(acc_initial, precision=0, commas=False, style='prose')
+    acc_initial_num_str = fmt(acc_initial * 100, precision=0, commas=False)
+    acc_week4_pct_str = fmt_percent(acc_week4, precision=0, commas=False, style='prose')
+    acc_week4_str = fmt(acc_week4, precision=2, commas=False)
+    slide_points_str = fmt((acc_initial - acc_week4) * 100, precision=0, commas=False)
+```
+
+A ranking service, which chooses the items shown to each user, illustrates how gradually such a failure unfolds. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week `{python} RankingDriftScenario.elapsed_word_str`, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week `{python} RankingDriftScenario.noticed_word_str`, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation weeks earlier, but no system was watching for this degradation. The scenario is illustrative, but the pattern is common, because a model that succeeded in development often has no postdeployment owner or monitoring to notice. The root cause is an operational mismatch\index{Operational mismatch!ML vs. traditional software}. Availability-focused monitoring tracks server uptime, request latency, and request success rates, whereas ML monitoring must also track statistical health, including accuracy over time, input-distribution shift, and per-segment prediction quality.
 
 ```{python}
 #| echo: false
@@ -180,13 +279,30 @@ plt.close()
 
 :::
 
-The discipline that makes these invisible failures visible is **machine learning operations (MLOps)**\index{MLOps!emergence}\index{MLOps!production deployment challenges}. It inherits the automation and operations lineage of DevOps [@kreuzberger2023]\index{MLOps!DevOps comparison}\index{DevOps!MLOps extension}, but addresses a different failure mode. Conventional services can often be tested against deterministic code paths, while ML systems depend on training data distributions, learned parameters, and environmental conditions that shift continuously. Data distributions, learned parameters, slice-level evaluations, and runtime feedback loops therefore all function as release artifacts that govern production behavior, and a release extends far beyond an executable binary or code diff. Because these artifacts pass between traditionally isolated domains (data science, machine learning engineering, and systems operations [@amershi2019]), MLOps also formalizes the interfaces and responsibilities among them through continuous retraining, A/B evaluation, graduated rollout, and standardized artifact tracking that supports reproducibility and auditability.
+The discipline that detects these silent failures and keeps deployed models reliable is **machine learning operations (MLOps)**\index{MLOps!emergence}\index{MLOps!production deployment challenges}. It inherits the automation and operations lineage of DevOps [@kreuzberger2023]\index{MLOps!DevOps comparison}\index{DevOps!MLOps extension}, but addresses a different failure mode. Conventional services can often be tested against deterministic code paths, while ML systems depend on training data distributions, learned parameters, and environmental conditions that shift continuously.
 
-If benchmarking provides the *sensors* for the system, MLOps is the complete *control system*, and the degradation equation\index{Degradation equation!operational implementation} (@eq-degradation) names the quantity it controls. Accuracy falls by a fitted sensitivity $\FittedSensitivity$ times the divergence between the serving and training distributions. Data drift is the movement of live inputs away from the training data, and that divergence measures how far they have moved. Operations must therefore measure that divergence continuously and estimate $\FittedSensitivity$ from paired drift and outcome data, because divergence alone does not prove that accuracy will fall.
+At the center of MLOps is a cycle of five steps that runs on every production model for as long as it serves traffic. This cycle is the **operations loop**\index{Operations loop!definition}. It detects a change in inputs, outputs, or outcomes; diagnoses which layer of the system caused it; decides whether retraining, repair, rollback, or waiting is worth its cost; releases a replacement under controlled exposure; and recovers to a known-good version when a release misbehaves. Each step is a control that a team must build and pay for, and each consumes a concrete machine resource: telemetry bytes for detection, logged requests for diagnosis, accelerator-hours for a retraining run, and a second resident copy of the model for a safe release. The decide step spends those accelerator-hours when it approves a run, and the recover step draws on the same resident copy, because a rollback is immediate only while the previous version stays loaded.
 
-::: {.column-margin .margin-pointer}
-↩ Data drift and the statistics that measure it are established in @sec-data-engineering-detecting-responding-data-drift-509a.
-:::
+The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). The order differs from the order in which the loop runs, because an alarm is useful only to a team that can already rebuild, release, and withdraw a model. The next section describes the loop, the system it acts on, and the two workloads that carry the chapter, a ranking service with large embedding tables and a keyword spotter on small devices. Five operational principles first fix the invariants that govern versioning, layer boundaries, feature parity, observability, and retraining cost. Technical debt then explains why ML systems accumulate the hidden coupling that makes silent failure likely. Development infrastructure builds the pipeline that can rebuild a model reproducibly and trace it to its inputs, and releasing models moves a candidate onto live traffic with a tested path back. Production monitoring watches the deployed model for the evidence the loop runs on, and retraining decisions turn that evidence into a choice to retrain, roll back, or wait. Incident response and governance contain the failures that monitoring surfaces and settle in advance who may change what, operational maturity decides which control a team should add next, and two case studies carry the loop to the edge and into the clinic.
+
+| **Section**                                                                                    | **Loop step**       | **Question it answers**                                    | **Resource, check, or cost**                                                                       |
+|:-----------------------------------------------------------------------------------------------|:--------------------|:-----------------------------------------------------------|:---------------------------------------------------------------------------------------------------|
+| **The Operations Loop** (@sec-ml-operations-operations-loop)                                   | The whole loop      | What the loop acts on, and the two running workloads       | Memory of `{python} OpsRunningCases.dlrm_accels_word_str` accelerators for one copy of the model   |
+| **Five Operational Principles** (@sec-ml-operations-mlops-3ea3)                                | Rules of the loop   | Which invariants govern versioning, parity, and retraining | Artifact hashes, skew checks, and net retraining value                                             |
+| **Technical Debt** (@sec-ml-operations-technical-debt-system-complexity-2762)                  | Why the loop exists | Where hidden coupling accumulates                          | Glue code and unused features that still move bytes                                                |
+| **Development Infrastructure** (@sec-ml-operations-development-infrastructure-automation-de41) | Release (prepare)   | How a model is rebuilt and traced to its inputs            | Versioned copies of data, features, and `{python} OpsRunningCases.dlrm_gb_str` of embedding tables |
+| **Releasing Models** (@sec-ml-operations-production-operations-b76d)                           | Release, recover    | How a candidate reaches traffic and how it is withdrawn    | A second resident copy of the tables for each release control                                      |
+| **Production Monitoring** (@sec-ml-operations-production-monitoring-5e1b)                      | Detect              | Whether predictions are still right                        | Telemetry bytes per second and their retention                                                     |
+| **Retraining Decisions** (@sec-ml-operations-retraining-decisions-7d3a)                        | Decide              | Whether a new model is worth its run                       | Accelerator-hours that contend with serving                                                        |
+| **Incident Response and Governance** (@sec-ml-operations-incident-response-governance-2c9f)    | Diagnose, recover   | Which layer failed, and who acts                           | Replay and slice queries over logged requests                                                      |
+| **Operational Maturity** (@sec-ml-operations-system-design-maturity-framework-9901)            | All steps           | Which control to add next                                  | Operational spend matched to the model's value                                                     |
+| **Case Studies** (@sec-ml-operations-case-studies-641d)                                        | All steps           | How the loop changes at the edge and in the clinic         | Flash banks, radio energy, and clinician review time                                               |
+
+: **Chapter Map**: Each section develops part of the operations loop and names the resource, check, or cost it governs, on the DLRM ranking service unless the row says otherwise. {#tbl-ml-ops-chapter-spine tbl-colwidths="[24,16,30,30]"}
+
+## The Operations Loop {#sec-ml-operations-operations-loop}
+
+The operations loop is the innermost part of a longer cycle that carries a model from requirements to redesign, and MLOps is defined over the whole of it.
 
 ::: {#dfn-ml-ops-mlops .callout-definition title="MLOps"}
 
@@ -239,7 +355,15 @@ $\bullet$ Monitoring \& Triggering};
 
 :::
 
-The MLOps loop spans a model's whole life, from requirements through redesign. Inside its operations stage, a second and much faster cycle of five steps runs on every production model for as long as it serves traffic. This cycle is the **operations loop**\index{Operations loop!definition}. It detects a change in inputs, outputs, or outcomes; diagnoses which layer of the system caused it; decides whether retraining, rollback, or waiting is worth its cost; releases a replacement under controlled exposure; and recovers to a known-good version when a release misbehaves. Each step is a control that a team must build and pay for, and each consumes a concrete machine resource: telemetry bytes for detection, logged requests for diagnosis, accelerator-hours for a retraining run, and a second resident copy of the model for a safe release. The decide step spends those accelerator-hours when it approves a run, and the recover step draws on the same resident copy, because a rollback is immediate only while the previous version stays loaded.
+The MLOps loop spans a model's whole life. The five-step operations loop is the much faster cycle inside its operations stage.
+
+If benchmarking provides the *sensors* for the system, MLOps is the complete *control system*, and the degradation equation\index{Degradation equation!operational implementation} (@eq-degradation) names the quantity it controls. Accuracy falls by a fitted sensitivity $\FittedSensitivity$ times the divergence between the serving and training distributions. Data drift is the movement of live inputs away from the training data, and that divergence measures how far they have moved. Operations must therefore measure that divergence continuously and estimate $\FittedSensitivity$ from paired drift and outcome data, because divergence alone does not prove that accuracy will fall.
+
+::: {.column-margin .margin-pointer}
+↩ Data drift and the statistics that measure it are established in @sec-data-engineering-detecting-responding-data-drift-509a.
+:::
+
+Controlling that decay changes what a release contains. Dataset versions, learned parameters, per-segment evaluations, and monitoring settings all govern production behavior, so a release extends far beyond an executable binary or code diff. Because these artifacts pass between traditionally isolated domains (data science, machine learning engineering, and systems operations [@amershi2019]), MLOps also formalizes the interfaces and responsibilities among them through automated training, A/B evaluation, staged rollout, and standardized artifact tracking that supports reproducibility and auditability.
 
 The operations loop runs on a basic operational unit, the **ML node**\index{ML node!definition}, a complete system comprising data pipelines, feature computation, model training, serving infrastructure, and monitoring for a single machine learning application. Platform operations at larger scale (managing hundreds of models, cross-model dependencies, multi-region coordination, and organization-wide ML platform engineering) constitute advanced topics that build on these single-model foundations.
 
@@ -249,126 +373,11 @@ These three interfaces determine how operational infrastructure partitions respo
 
 [^fn-telemetry-mlops-pipeline]: **Telemetry**\index{Telemetry!ML observability}: The feedback path that can make model degradation visible before it becomes a business failure; crashes and error codes expose some software failures, but semantic errors can remain silent in any application. ML systems add distribution shift, which can go undetected without statistical telemetry such as feature distributions, prediction confidence, and drift indicators.
 
-```{python}
-#| echo: false
-#| label: ops-running-cases-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE CHAPTER'S TWO RUNNING CASES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Running-case paragraph of
-# │          @sec-ml-operations-introduction-machine-learning-operations-04c6
-# │          and the chapter map table.
-# │
-# │ Goal:    Show each running case in its home regime: DLRM capacity-bound on
-# │          the reference accelerator, keyword spotting power-bound on a
-# │          microcontroller.
-# │ Show:    DLRM table placement and the flash footprint of the KWS model.
-# │ How:     Registry model sizes divided by registry device capacities.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.core.units import GB, GiB, KB, MiB
-from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_word
-
-class OpsRunningCases:
-    """DLRM capacity footprint on the H100 and KWS footprint on a microcontroller."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    ranking = Scenarios.DlrmReleaseFootprintH100
-    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    dlrm_bytes = ranking.copy_bytes
-    hbm = ranking.device.memory.capacity
-    dlrm_accels = ranking.accelerators_per_copy
-    kws_bytes = spotter.bank_bytes
-    flash = spotter.flash
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(dlrm_bytes > hbm, "DLRM's tables must exceed one H100's memory for the capacity-bound framing.")
-    check(dlrm_accels > 1, "The tables must span multiple accelerators.")
-    check(kws_bytes < flash, "The INT8 KWS model must fit the microcontroller's flash.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    dlrm_accels_word_str = fmt_word(dlrm_accels)
-    dlrm_gb_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
-    hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
-    kws_kb_str = fmt_memory(kws_bytes, unit=KB, precision=0, commas=False)
-    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
-```
-
 To show how those three interfaces and their controls behave under different hardware constraints, two of the book's lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each end of the deployment spectrum. The cloud half follows a ranking service built on DLRM, the recommendation model that @sec-model-serving set against ResNet-50's compute-bound service. DLRM's home regime is capacity-bound. Its `{python} OpsRunningCases.dlrm_gb_str` of embedding tables exceed the `{python} OpsRunningCases.hbm_gb_str` of one H100, so even its smallest deployment spans `{python} OpsRunningCases.dlrm_accels_word_str` accelerators before throughput enters the calculation. Every operational control that needs a second copy of the model pays for it in memory. A ranking model is also the workload whose world moves fastest. User interests and the item catalog change daily, click labels arrive within hours, and the model's own rankings shape the clicks it later trains on.
 
 The edge half follows the keyword spotter, whose home regime is power-bound. Its `{python} OpsRunningCases.kws_kb_str` INT8 model listens continuously on a microcontroller with `{python} OpsRunningCases.flash_mb_str` of flash, where every radio transmission and flash write draws on a small energy budget. @Sec-data-engineering-data-debt-hidden-liability-3335 left that spotter six months after launch with a detection rate four percentage points below its target, and the edge sections of this chapter pick up the drop. The device cannot be reached by hand, its audio leaves it only after it wakes or through a separate consented collection, and a failed update must not disable it.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ RANKING SERVICE DRIFT SCENARIO
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-ml-operations-introduction-machine-learning-operations-04c6
-# │          (the ranking-service story told in the opening),
-# │          @sec-ml-operations-principle-4-observable-degradation-87a9
-# │          (degradation signatures),
-# │          @sec-ml-operations-retraining-decisions-7d3a and
-# │          @sec-ml-operations-scheduled-triggered-retraining-b51e
-# │          (retraining-interval worked example), and
-# │          @sec-ml-operations-incident-response-governance-2c9f.
-# │ Goal:    One source for the observed accuracy slide and the exponential
-# │          decay rate it implies, so the retraining math decays as fast as the
-# │          story does.
-# │ Show:    The launch and week-four accuracies and the size of the slide in
-# │          points.
-# │ How:     Fit A(t) = A0 exp(-gamma t) to the launch and week-four readings
-# │          (Scenarios.RankingServiceAccuracyDrift).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_percent, check, fmt_word
-
-class RankingDriftScenario:
-    """Ranking service: observed accuracy slide and the implied daily decay rate."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    drift = Scenarios.RankingServiceAccuracyDrift
-    acc_initial = drift.initial_accuracy  # click-prediction accuracy at launch
-    acc_week4 = drift.later_accuracy  # accuracy measured four weeks later
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    gamma = drift.decay_rate.to("1/day").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0.001 < gamma < 0.005, f"A six-point slide over four weeks is a slow drift, got gamma={gamma:.4f}/day.")
-    check(round((acc_initial - acc_week4) * 100) == 6, f"Prose says accuracy slides six points, got {(acc_initial - acc_week4) * 100:.1f}.")
-    # Tolerance, not ==: 28 days is 3.999999999999999 weeks under pint 0.24 (CI lock, 2026-12-20).
-    check(abs(drift.elapsed.to("week").magnitude - 4) < 1e-9, "Prose: four-week slide")
-    check(drift.noticed.to("week").magnitude == 8, "Prose: noticed in week eight")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    elapsed_word_str = fmt_word(drift.elapsed.to("week").magnitude)
-    noticed_word_str = fmt_word(drift.noticed.to("week").magnitude)
-    acc_initial_pct_str = fmt_percent(acc_initial, precision=0, commas=False, style='prose')
-    acc_initial_num_str = fmt(acc_initial * 100, precision=0, commas=False)
-    acc_week4_pct_str = fmt_percent(acc_week4, precision=0, commas=False, style='prose')
-    acc_week4_str = fmt(acc_week4, precision=2, commas=False)
-    slide_points_str = fmt((acc_initial - acc_week4) * 100, precision=0, commas=False)
-```
-
-Silent failure on that ranking service unfolds gradually in an illustrative scenario. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week `{python} RankingDriftScenario.elapsed_word_str`, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week `{python} RankingDriftScenario.noticed_word_str`, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation weeks earlier, but no system was watching for this degradation. MLOps provides the framework to detect such changes, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
-
-The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). Five operational principles first fix the invariants that govern versioning, layer boundaries, feature parity, observability, and retraining cost. Technical debt then explains why ML systems accumulate the hidden coupling that makes silent failure likely. Development infrastructure builds the pipeline that can rebuild and trace any model exactly, and releasing models moves a candidate onto live traffic with a tested path back. Production monitoring watches the deployed model for the evidence the loop runs on, and retraining decisions turn that evidence into a choice to retrain, roll back, or wait. Incident response and governance handle the failures that monitoring surfaces, operational maturity decides which control a team should add next, and two case studies carry the loop to the edge and into the clinic.
-
-| **Section**                          | **Loop step**       | **Question it answers**                                    | **Machine cost on the ranking service**                                                  |
-|:-------------------------------------|:--------------------|:-----------------------------------------------------------|:-----------------------------------------------------------------------------------------|
-| **Five Operational Principles**      | Rules of the loop   | Which invariants govern versioning, parity, and retraining | Artifact hashes, skew checks, and net retraining value                                   |
-| **Technical Debt**                   | Why the loop exists | Where hidden coupling accumulates                          | Glue code and unused features that still move bytes                                      |
-| **Development Infrastructure**       | Release (prepare)   | How a model is rebuilt and traced exactly                  | Versioned copies of data, features, and `{python} OpsRunningCases.dlrm_gb_str` of tables |
-| **Releasing Models**                 | Release, recover    | How a candidate reaches traffic and how it is withdrawn    | A second resident copy of the tables for each release control                            |
-| **Production Monitoring**            | Detect              | Whether predictions are still right                        | Telemetry bytes per second and their retention                                           |
-| **Retraining Decisions**             | Decide              | Whether a new model is worth its run                       | Accelerator-hours that contend with serving                                              |
-| **Incident Response and Governance** | Diagnose, recover   | Which layer failed, and who acts                           | Replay and slice queries over logged requests                                            |
-| **Operational Maturity**             | All steps           | Which control to add next                                  | Operational spend matched to the model's value                                           |
-| **Case Studies**                     | All steps           | How the loop changes at the edge and in the clinic         | Flash banks, radio energy, and clinician review time                                     |
-
-: **Chapter Map**: Each section builds one step of the operations loop and names the machine resource that step consumes on the DLRM ranking service. {#tbl-ml-ops-chapter-spine tbl-colwidths="[24,16,30,30]"}
+Despite these opposite hardware limits, both workloads need the same discipline: detect silent failures, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
 
 Operating this feedback path requires adding statistical controls to the release and reliability practices of DevOps. Technical debt accumulates wherever one of the three interface boundaries erodes. Feature stores, versioning, and CI/CD pipelines restore the reproducibility needed to isolate a fault at those boundaries, while monitoring, drift detection, and staged rollout protect predictive quality once inputs begin to shift. Five foundational principles decide which of these controls a given model needs and when each should act.
 

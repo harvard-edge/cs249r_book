@@ -141,27 +141,11 @@ class HwAccelSetup:
 *Hardware acceleration turns on the machine axis.*
 :::
 
-The same INT8 weights can run far faster on one execution path than on another, because the hardware that executes a model, not the model itself, determines how much of every compression saving survives execution. In @sec-model-compression, converting ResNet-50 to INT8 cut weight storage by a factor of `{python} HwAccelSetup.storage_word_str` (@tbl-resnet50-int8-profile). Its large-batch profile compares measured INT8 throughput on the reference H100 with an FP32 estimate from a different software stack. Measuring the same workload in both precisions on the same stack would establish the throughput change. At batch one, the modeled latency changes little because the host still pays a fixed cost each time it launches a kernel (@sec-hardware-acceleration-compiler-support-172e). Data selection reduced the iron law's Data factor ($\text{Samples/Task}$) and compression reduced the Algorithm factor ($\text{FLOPs/Sample}$) and byte traffic ($\DataVolume$), but whether either saving reaches the wall clock is decided by the Machine factor ($\text{Seconds/FLOP}$). This chapter supplies the machine side of that profile.
+An accelerator is a processor built for a narrow class of work. General-purpose processors allocate silicon area to complex control logic, speculative execution, branch prediction, and multi-level cache hierarchies to handle arbitrary control flow. An accelerator redirects that transistor budget toward dense arithmetic arrays, dedicated register files, and high-bandwidth memory paths tailored to a narrower workload class. When the software exposes enough parallel tensor work, this specialization yields order-of-magnitude improvements in throughput and energy efficiency. The simplest picture of such a machine is a faster calculator, on which a model speeds up in proportion to the arithmetic that the chip advertises.
 
-The explanation starts with the memory wall: arithmetic is cheap relative to data movement, so specialized hardware matters less because it raises compute throughput than because it organizes memory, dataflow, and parallelism so that its arithmetic units stay fed.
+That picture is incomplete because arithmetic needs operands. Every inference and every training step on such a machine is a stream of operand movements that ends in arithmetic, most of it multiply-accumulate operations, and the anatomy decides how far each operand travels before it is used. A matrix unit that can retire thousands of multiply-accumulates per cycle sits idle whenever its next operands are still in flight, and an off-chip access can take many processor cycles and cost orders of magnitude more energy than the low-precision operation it feeds. The arithmetic units are the easy part of the design; the rest of the anatomy exists to keep them fed. Specialized hardware therefore matters less because it raises compute throughput than because it organizes memory, dataflow, and parallelism so that its arithmetic units stay fed.
 
-One workload runs through the chapter. ResNet-50 quantized to INT8 carries the book's compute-bound regime (@tbl-lighthouse-examples): its convolutions reuse each weight across many image positions, so on a data-center accelerator most of its time can go to arithmetic rather than to moving bytes. It reappears at every level of the machine, from the matrix units that execute its convolutions to the compiler that lowers its graph, and each time the question is what the INT8 path changes.
-
-GPT-2 XL decoding one token at a time supplies the single contrast. It carries the bandwidth-bound regime: every generated token streams all of the model's weights from memory for about two operations per parameter, so the machine that keeps ResNet-50 busy spends most of a decode step waiting for bytes. MobileNetV2, whose depthwise layers trade arithmetic for a small parameter footprint, and keyword spotting (KWS), the power-bound lighthouse, return where the chapter reaches phone-class and embedded chips. DLRM appears where its embedding lookups, the capacity-bound regime, break the regular access patterns that accelerators assume. The reference machine is the NVIDIA H100, the data-center accelerator this book uses for training and serving examples; its numbers are one generation's instance of limits that every generation obeys.
-
-::: {#dfn-hw-acceleration-hardware-acceleration .callout-definition title="Hardware acceleration"}
-
-***Hardware acceleration***\index{Hardware acceleration!definition} is the practice of mapping work from general-purpose execution onto specialized processors or functional units optimized for a narrower operation class. For ML workloads, that specialization commonly trades some programmability for the compute density $(\PeakRate)$ and performance-per-watt gains that regular tensor operations can exploit.
-
-1.  **Significance**: An H100 GPU delivers `{python} HwAccelSetup.h100_fp16_tflop_per_s_str` for dense FP16/BF16 matrix multiplication; against this chapter's illustrative `{python} HwAccelSetup.cpu_baseline_range_str` reference-CPU baseline, this is a `{python} HwAccelSetup.cpu_gap_range_mult_str` gap. Its `{python} HwAccelSetup.transistors_str` billion transistors devote far more silicon to parallel arithmetic than to branch prediction, out-of-order scheduling, and large caches [@choquette2023].
-2.  **Distinction**: A general-purpose CPU is designed for flexible execution, low-latency control, and varied workloads. An accelerator instead concentrates resources on a narrower operation class, so it achieves its gains only when the workload exposes the supported operations and enough parallel work to keep its arithmetic units busy.
-3.  **Common pitfall**: A frequent misconception is that an accelerator's advertised peak throughput is the throughput a workload receives. Delivered performance is bounded above by the lower of the compute ceiling and what memory bandwidth can feed (the roofline constraint, developed later in this chapter). A low-arithmetic-intensity kernel can therefore sit at a small fraction of peak FLOP/s no matter how fast the silicon is rated, because it starves for data rather than for arithmetic.
-
-:::
-
-The anatomy of an accelerator\index{Accelerator!anatomy} is the arrangement of parts that every machine learning accelerator shares: arithmetic units built for tensor operations, on-chip memory that holds operands next to those units, a wide path to off-chip memory, and a host interface through which work arrives. Every inference and every training step on such a machine is a stream of operand movements that ends in multiply-accumulate operations, and the anatomy decides how far each operand travels before it is used. A matrix unit that can retire thousands of multiply-accumulates per cycle sits idle whenever its next operands are still in flight, and an off-chip access can take many processor cycles and cost orders of magnitude more energy than the low-precision operation it feeds. The arithmetic units are the easy part of the design; the rest of the anatomy exists to keep them fed.
-
-The definition becomes concrete in the generic chip of @fig-accelerator-anatomy, which serves as this chapter's map. External high-bandwidth memory (HBM) feeds shared on-chip storage (an L2 cache), which distributes operands into rows of processing elements\index{Processing element!accelerator building block}, each equipped with a private scratchpad or cache, a matrix unit, a vector unit, and a special function unit. A host interface connects the chip to the CPU that issues its work.
+The anatomy of an accelerator\index{Accelerator!anatomy} is the arrangement of parts found in a typical machine learning accelerator: arithmetic units built for tensor operations, on-chip memory that holds operands next to those units, a wide path to off-chip memory, and a host interface through which work arrives. The generic chip of @fig-accelerator-anatomy serves as this chapter's map. External high-bandwidth memory (HBM), stacked in the same package as the chip, feeds shared on-chip storage (an L2 cache), which distributes operands into rows of processing elements\index{Processing element!accelerator building block}, each equipped with a private scratchpad or cache, a matrix unit, a vector unit, and a special function unit. A host interface connects the chip to the CPU that issues its work.
 
 ::: {#fig-accelerator-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Anatomy of a Modern AI Accelerator**: This generic schematic combines common components rather than depicting one product. A host interface connects the accelerator to a CPU, a high-bandwidth device-memory interface feeds shared on-chip storage, and processing elements contain matrix, vector, and special-function units with local memory. Real accelerators differ in which units they provide and whether storage is hardware-managed cache or software-managed scratchpad." fig-alt="Generic schematic of an AI accelerator chip linked bidirectionally by a host interface to a host CPU and by a memory interface to high-bandwidth memory. Inside the chip, rows of processing elements connect bidirectionally to shared L2 cache. An enlarged processing element shows an L1 cache or scratchpad connected via a bidirectional local data path to a tensor core, a vector unit, and a special function unit (SFU) in parallel. A separate dashed link connects host DRAM to the host CPU."}
 
@@ -353,251 +337,34 @@ fit=(BB1)(DPE1)(DPE4)(B1),yshift=0mm](BB2){};
 
 Within each processing element, specialized units partition execution across distinct mathematical primitives: dedicated matrix units (Tensor Cores)\index{Tensor Core!matrix multiplication} execute dense matrix multiplication, vector units\index{Vector Unit!element-wise operations} evaluate element-wise arithmetic, and special function units (SFUs)\index{Special Function Unit!activation functions} approximate transcendental operations such as activations and exponentials. Their number, grouping, and names vary by vendor; some designs arrange them into an explicit 2D systolic grid, in which each unit passes its operands directly to its neighbor every cycle (@sec-hardware-acceleration-systolic-arrays-6fa8), and others distribute matrix engines among wide parallel cores.
 
-The memory hierarchy amortizes the cost of data transport across tiers. High-bandwidth memory\index{HBM!throughput requirements} provides off-chip capacity and throughput, while shared on-chip storage and per-element caches or scratchpads cut off-chip traffic. Because moving a tensor tile across the package boundary costs orders of magnitude more energy than keeping it on chip, compilers and kernels must coordinate tile capacity, reuse, and prefetching to keep operands staged locally. More HBM bandwidth raises the off-chip ceiling, but without local reuse the execution units still stall. @Sec-appdx-assumptions-accelerator-specifications-7a21 collects reference specifications for the accelerators this book uses, including the H100.
-
-The host interface links the accelerator to the host CPU, which coordinates execution graphs, asynchronous I/O, and fallback operations while the accelerator executes dispatched kernels. Direct-memory-access engines can overlap host-device transfers with execution, so a well-scheduled transfer need not stall the accelerator.
-
-Work that leaves the matrix units, or the device, can also cap the speedup. An operator unsupported by the accelerator backend may require a CPU round-trip across the host link, whereas an operator merely outside the matrix-unit instruction set can still run on the device as a vector or other device kernel. Every fallback adds launch and synchronization time, a CPU round-trip adds transfer time as well, and kernel execution time matters little if those costs dominate end-to-end latency. The three parts of the figure (the processing elements, the memory tiers, and the host link) are the parts this chapter takes apart in turn.
-
-The anatomy embodies the chapter's central engineering trade-off. General-purpose processors allocate silicon area to complex control logic, speculative execution, branch prediction, and multi-level cache hierarchies to handle arbitrary control flow. An accelerator redirects that transistor budget toward dense arithmetic arrays, dedicated register files, and high-bandwidth memory paths tailored to a narrower workload class. When the software path exposes sufficient tensor parallelism, this specialization yields order-of-magnitude improvements in energy efficiency and throughput per watt. Silicon built for a narrow class of dense tensor operations pays off only because, as the bitter lesson predicts, the general methods that win by exploiting computation keep reducing to those same operations at ever larger scale. The dependence also runs the other way, because scale keeps winning only while accelerators keep lowering the time and energy of each additional operation, so the hardware this chapter studies is part of what sustains the bitter lesson itself.
-
-::: {.column-margin .margin-pointer}
-↩ The bitter lesson, the observation that general methods exploiting computation win as computation grows, is established in @sec-introduction-bitter-lesson-79c7.
-:::
-
-Hardware alone cannot achieve these gains. Algorithms must structure operations to expose data reuse and regular memory access, while silicon architectures must allocate physical units to the mathematical primitives and numeric precisions that algorithms actually execute. That mutual dependence motivates a complementary principle: hardware-software co-design.
-
-::: {#dfn-hw-acceleration-hardware-software-co-design .callout-definition title="Hardware-software co-design"}
-
-***Hardware-Software Co-design***\index{Hardware-Software Co-design!definition} is an ML accelerator development method that crosses conventional abstraction boundaries, allowing algorithm constraints to inform silicon design and hardware capabilities to shape algorithm formulation.
-
-1.  **Significance**: On a supported tensor-core path, 8-bit integer (INT8) quantization can deliver multi-fold throughput gains because hardware executes lower-precision operations more densely and moves fewer bytes than an FP32 path; the exact gain depends on the architecture and workload [@NVIDIA2020; @dally2021; @dally2023].
-2.  **Distinction**: Unlike layered abstraction (where software calls a hardware API without knowing the silicon details), co-design exposes hardware constraints directly to algorithm and compiler authors: data alignment requirements, precision formats, and memory access patterns all become visible inputs to global cross-layer optimization.
-3.  **Common pitfall**: A frequent misconception is that co-design is a one-time hardware design choice. In practice, the supported features continue to evolve: NVIDIA Tensor Cores began with FP16 matrix multiplication, later generations added TF32 and broader integer support, and Ampere added acceleration for 2:4 structured sparsity [@nvidia_tensors_fp16_2017; @NVIDIA2020].
-
-:::
-
-Co-design determines which compression techniques accelerate on real silicon: INT8 quantization\index{Quantization!INT8 co-design} speeds up compute-bound execution only where the hardware offers higher integer throughput, as dense integer matrix units do [@NVIDIA2020], and structured pruning\index{Structured pruning!hardware alignment} pays off when it leaves smaller dense shapes or a silicon-supported sparsity pattern rather than unstructured zeros whose metadata and non-coalesced memory accesses (scattered addresses that the memory system cannot combine into wide transfers) erase the theoretical FLOP cut. Even when an operation maps cleanly onto specialized units, Amdahl's law (principle \ref{pri-amdahl}) bounds the end-to-end gain by whatever work stays outside the accelerated path, with the accelerator's path gain $\AcceleratorGain$ setting how fast the accelerated fraction runs.
-
-::: {.column-margin .margin-pointer}
-↩ Quantization and its effect on weight payload, memory traffic, and compute cost are established in @sec-model-compression-quantization-precision-cd46.
-:::
-
-::: {#thrm-hw-acceleration-fundamental-limit-acceleration-amdahls-law .callout-theorem title="The fundamental limit of acceleration (Amdahl's law)"}
-
-Hardware acceleration *does not speed up the entire system*; it speeds only the baseline-time fraction using the accelerated path. For that fraction $\ParallelFraction$ and path gain $\AcceleratorGain$, **Amdahl's law**\index{Amdahl's law!definition}\index{Parallel Computing!Amdahl's Law} [@amdahl1967] gives the bound in @eq-amdahl.
-$$ \text{Speedup} = \frac{1}{(1 - \ParallelFraction) + \frac{\ParallelFraction}{\AcceleratorGain}} $$ {#eq-amdahl}
-
-*   **Accelerated fraction**\index{Parallel fraction!accelerated path} ($\ParallelFraction$): Share of baseline time receiving the stated gain, often in matrix multiplication or another supported kernel.
-*   **Accelerator gain**\index{Accelerator gain!definition} ($\AcceleratorGain$): The raw speed advantage of the GPU or Tensor Processing Unit (TPU) over the CPU for the accelerated portion of the workload.
-*   **Unaccelerated fraction**\index{Serial fraction!Amdahl bottleneck} ($1-\ParallelFraction$): Work outside the chosen path, such as data loading, host overhead, unsupported operators, and kernel launch latency\index{Kernel Launch Latency!serial overhead}.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ INFINITE GAIN ON THE ACCELERATED PATH
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Amdahl pitfall and heatmap caption.
-# │ Goal:    Bound end-to-end speedup.
-# │ How:     Take the infinite-gain limit.
-# └─────────────────────────────────────────────────────────────────────────────
-import math
-from mlsysim.fmt import MarkdownStr, fmt_multiple
-from mlsysim.physics import calc_amdahls_speedup
-
-class AmdahlLimit:
-    """Infinite gain on the accelerated path."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    fraction = 0.9  # scenario assumption: accelerated share
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    ceiling = calc_amdahls_speedup(fraction, math.inf)
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(math.isclose(1 - fraction, 0.1), "The pitfall leaves ten percent unaffected.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    ceiling_str = MarkdownStr(fmt_multiple(ceiling, precision=0).replace("×", r"$\times$"))
-```
-
-**Pitfall**: *Unaccelerated work caps total speedup.* If 10 percent of baseline time is unaffected ($\ParallelFraction=0.9$), even infinite path gain ($\AcceleratorGain=\infty$) yields at most `{python} AmdahlLimit.ceiling_str` overall. Once the accelerated component is fast enough, unaffected work dominates.
-
-:::
-
-In the iron law of ML systems\index{Iron law of ML systems!hardware acceleration}, the additive form of @eq-intro-iron-law splits end-to-end time into data movement $(\DataVolume/\Bandwidth)$, computation $(\Operations/(\PeakRate \cdot \EfficiencyHw))$, and fixed latency $(\Latency)$. Data selection and compression shrank $\Operations$ and $\DataVolume$; hardware acceleration instead lowers $\text{Seconds/FLOP}$ by improving $\PeakRate$, $\EfficiencyHw$, and $\Bandwidth$, and whichever terms an upgrade improves define its accelerated fraction under Amdahl's law.[^fn-amdahls-law-acceleration] @Fig-iron-law-heatmap charts total speedup across $\AcceleratorGain$ and $\ParallelFraction$, showing how the white contours flatten horizontally toward the $1/(1-\ParallelFraction)$ ceiling\index{Amdahl's law!diminishing returns} whenever a substantial unaccelerated fraction remains.
-
-::: {.column-margin .margin-pointer}
-↩ The decomposition of execution time into data, compute, and latency terms is established in @sec-introduction-iron-law-ml-systems-c32a.
-:::
-
-[^fn-amdahls-law-acceleration]: **Amdahl's law**\index{Amdahl's law!acceleration ceiling}: Maps onto the iron law only after the proposed change is specified. If a faster tensor unit reduces the computation term $(\Operations/(\PeakRate \cdot \EfficiencyHw))$ but leaves data transfer and fixed latency unchanged, those unaffected terms bound total speedup. A different accelerator or memory system may improve bandwidth as well. The unaccelerated fraction is therefore defined by the intervention, not by a permanent classification of each term as serial.
-
-::: {#fig-iron-law-heatmap fig-env="figure" fig-pos="htb" fig-cap="**Amdahl’s Law for an Accelerator Upgrade**: The accelerated fraction is the share of baseline execution time spent in the components the upgrade speeds up. Follow that row to read total system speedup as accelerator gain ($\AcceleratorGain$) increases. High speedup appears only near the top-right corner, where both accelerator gain and accelerated fraction are high. At $\ParallelFraction=0.9$, for example, even an infinite gain on the accelerated path cannot exceed `{python} AmdahlLimit.ceiling_str` end-to-end speedup. Shaded bands span 1$\times$–500$\times$ speedup, with inline contour labels from 2$\times$ to 50$\times$." fig-alt="Heatmap of speedup vs. accelerator gain and accelerated fraction. High speedup in red and orange appears near the top-right corner where the accelerated fraction is near 1.0 and accelerator gain is high; lower-fraction regions remain blue. White contour lines labeled 2x to 50x follow the lower bands, a colorbar at the right labels every band from 1x to 500x, and text labels mark a High Accelerated Fraction region above and an Unaccelerated Bound region below."}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ AMDAHL SPEEDUP FOR AN ACCELERATOR UPGRADE (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-iron-law-heatmap—Amdahl's Law and Acceleration Wall
-# │
-# │ Goal: Visualize speedup = 1/((1-p)+p/S) as function of S and p; show
-# │       diminishing returns when parallel fraction is low.
-# │ Show: Contour heatmap; High Accelerated Fraction vs Unaccelerated Bound regions.
-# │ How: meshgrid S, P; contourf with LogNorm; book_style.setup_plot().
-# │ Provenance: Modeled (exact closed-form Amdahl speedup surface
-# │             1 / ((1 - f_parallel) + f_parallel / G_accel) evaluated via
-# │             mlsysim.physics.calc_amdahls_speedup over G_accel in [1, 1000]
-# │             and f_parallel in [0.80, 0.999]).
-# └─────────────────────────────────────────────────────────────────────────────
-# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Visualize speedup = 1/((1-p)+p/G_accel) as function of accelerator gain and p; show
-import sys
-import os
-import numpy as np
-import matplotlib.colors as mcolors
-
-# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-sys.path.insert(0, ".")
-from binder.tools.figures import style as book_style
-from mlsysim.physics import calc_amdahls_speedup
-
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.8, 4.2))
-
-# =============================================================================
-# PLOT: Amdahl speedup for an accelerator upgrade
-# =============================================================================
-g_accel_vals = np.logspace(0, 3, 100)
-p_vals = np.linspace(0.8, 0.999, 100)
-g_accel_grid, p_grid = np.meshgrid(g_accel_vals, p_vals)
-overall_speedup = np.vectorize(calc_amdahls_speedup)(p_grid, g_accel_grid)
-
-# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
-levels = [1, 2, 5, 10, 20, 50, 100, 200, 500]
-norm = mcolors.LogNorm(vmin=1, vmax=500)
-
-cf = ax.contourf(g_accel_grid, p_grid, overall_speedup, levels=levels, cmap='RdYlBu_r', norm=norm, alpha=0.8)
-# Inline labels only where contours have room; the 100x and 200x contours crowd
-# into the top sliver of the linear f axis, so the colorbar labels every band.
-# The labeled levels get their own contour set: clabel(levels=..., manual=...)
-# on a larger set raises IndexError in matplotlib 3.8 to 3.10.
-ax.contour(g_accel_grid, p_grid, overall_speedup, levels=[levels[0]] + levels[6:], colors='white', linewidths=0.8, alpha=0.6)
-cs = ax.contour(g_accel_grid, p_grid, overall_speedup, levels=levels[1:6], colors='white', linewidths=0.8, alpha=0.6)
-ax.clabel(
-    cs,
-    inline=1,
-    fontsize=9,
-    fmt='%gx',
-    colors='black',
-    manual=[(2.43, 0.85), (9, 0.9), (31, 0.93), (700, 0.951), (150, 0.9866)],
-)
-cbar = fig.colorbar(cf, ax=ax, ticks=levels, pad=0.02, fraction=0.05)
-cbar.ax.set_yticklabels([f"{v:g}×" for v in levels])
-cbar.set_label("Overall speedup")
-
-ax.set_xscale('log')
-ax.set_xlabel(r'Accelerator gain ($G_{\mathrm{accel}}$)')
-ax.set_ylabel(r'Accelerated fraction ($f_{\mathrm{parallel}}$)')
-
-ax.text(
-    100,
-    0.975,
-    "High Accelerated Fraction",
-    color='black',
-    ha='center',
-    va='top',
-    fontweight='bold',
-    fontsize=9,
-    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
-)
-ax.text(
-    100,
-    0.82,
-    "Unaccelerated Bound",
-    color='white',
-    ha='center',
-    va='bottom',
-    fontweight='bold',
-    fontsize=9,
-    bbox=dict(facecolor='black', alpha=0.6, edgecolor='none', pad=0.5),
-)
-plt.show()
-plt.close()
-
-# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-```
-
-:::
-
-::: {.column-margin .margin-pointer}
-↪ Order-of-magnitude throughput, bandwidth, and capacity for each accelerator class are collected for reference in @sec-appdx-machine-foundations-ai-hardware-cheat-sheet-modern-reference-4dc1.
-:::
-
-Even within the accelerated fraction $\ParallelFraction$, whether an operation is limited by compute rate or by data movement dictates how much speedup $\AcceleratorGain$ the hardware path actually delivers. Under the arithmetic intensity law (principle \ref{pri-arithmetic-intensity}), upgrading to an accelerator with $10\times$ higher peak compute yields negligible speedup if data delivery is the bottleneck. The Roofline Model\index{Roofline model!hardware diagnosis}, previewed in @sec-ml-systems-matching-workloads-hardware-bf91, makes this diagnosis [@williams2009]. It compares an operation's arithmetic intensity\index{Arithmetic intensity!roofline diagnostic}, the ratio of operations to bytes of memory traffic (FLOP/byte), with the hardware's ridge point, the peak compute rate divided by memory bandwidth, which is the intensity at which the compute limit and the bandwidth limit meet. An operation below the ridge is bandwidth bound, the regime the roofline literature calls *memory bound*; an operation above it is compute bound. GPT-2 decode and ResNet-50 sit on opposite sides of that line, so bandwidth-boundedness shrinks GPT-2 decode's path gain $\AcceleratorGain$ while its unaccelerated host and sampling fraction caps what any $\AcceleratorGain$ can deliver. @Sec-hardware-acceleration-roofline-model-42ff turns both limits into concrete H100 numbers once the compute units and memory systems that set the two ceilings have been examined.
+The arrangement works only when operands are reused. Off-chip memory is large but far from the arithmetic, and on-chip memory is close but small, so an operand that has been fetched should serve many operations before it is replaced. Arithmetic intensity, the number of operations performed per byte moved, measures that reuse. ResNet-50 has a high intensity because its convolutions reuse each weight across many image positions, so in large batches most of its time can go to arithmetic rather than to moving bytes. GPT-2 XL decoding one token at a time is the opposite case. It carries the bandwidth-bound regime: every generated token streams all of the model's weights from memory for about two operations per parameter, so the machine that large ResNet-50 batches keep busy spends most of a decode step waiting for bytes. The intensity at which one limit gives way to the other is the machine's ridge point.
 
 ::: {.column-margin .margin-pointer}
 ↩ The arithmetic-intensity spectrum that separates the workload signatures of the major architectures is established in @sec-network-architectures-understanding-arithmetic-intensity-ade5.
 :::
 
-The chapter builds the machine from the bottom up (@tbl-hw-acceleration-chapter-spine). Compute primitives and compute units supply the arithmetic side of the anatomy, ending with the INT8 and sparse paths that ResNet-50's profile depends on, and memory systems supply the other side, from registers to host memory. Performance bounds then combine the two into the roofline's ceilings, show which ResNet-50 layers clear the H100's ridge point, and explain why faster INT8 arithmetic can leave a layer below it; this is the chapter's midpoint, marked by a checkpoint. The second half asks how software reaches those ceilings, through hardware mapping and then the compilers and runtimes that make its choices automatically. Three shorter sections widen the view to work beyond one accelerator, heterogeneous systems-on-chip, and the choice of an accelerator for a workload and a budget.
+Keeping the arithmetic units fed does nothing for work that never reaches them. In @sec-model-compression, converting ResNet-50 to INT8 cut weight storage by a factor of `{python} HwAccelSetup.storage_word_str` (@tbl-resnet50-int8-profile). At batch one, the modeled latency changes little because every kernel still pays a fixed cost to be launched and run (@sec-hardware-acceleration-compiler-support-172e). Whatever part of a task stays outside the accelerated path limits the speedup of the whole. Data selection reduced the iron law's Data factor ($\text{Samples/Task}$) and compression reduced the Algorithm factor ($\text{FLOPs/Sample}$) and byte traffic ($\DataVolume$), but whether either saving reaches the wall clock is decided by the Machine factor ($\text{Seconds/FLOP}$).
 
-| **Section**                  | **Part of the accelerator**       | **Question it answers**                                               | **ResNet-50 INT8 thread**                             |
-|:-----------------------------|:----------------------------------|:----------------------------------------------------------------------|:------------------------------------------------------|
-| **Hardware Specialization**  | The whole chip                    | Why silicon is specialized for tensor work, and what a byte costs     | Why its convolutions justify dedicated matrix silicon |
-| **Compute Primitives**       | Operations the hardware executes  | Which operation classes earn dedicated units                          | Its convolutions lower to matrix multiplication       |
-| **Compute Units**            | Vector, matrix, and special units | How each unit executes its primitive, including INT8 and sparse paths | The INT8 tensor path and its arithmetic floor         |
-| **Memory Systems**           | Registers through host memory     | Where operands live and what each tier costs                          | One activation tile's trip from HBM to registers      |
-| **Performance Bounds**       | Compute and bandwidth ceilings    | Which ceiling limits a given kernel                                   | Which layers clear the FP16 and INT8 ridge points     |
-| **Hardware Mapping**         | Placement, dataflow, and tiling   | Which schedule captures the available reuse                           | Weight-stationary tiles and fused epilogues           |
-| **Compilers and Runtimes**   | Software that lowers the graph    | Who makes the mapping decisions, and when                             | Naive versus compiled latency                         |
-| **Beyond One Accelerator**   | Links between accelerators        | What changes when one accelerator is not enough                       | Awareness only; ResNet-50 fits one accelerator        |
-| **Heterogeneous SoC Design** | Phone and embedded chips          | How shared memory and power budgets change the mapping                | MobileNetV2 and KWS take over                         |
-| **Choosing an Accelerator**  | The complete system               | Which machine fits a workload, a latency target, and a budget         | Energy and cost per request                           |
+One workload runs through the chapter. ResNet-50 quantized to INT8 carries the book's compute-bound regime (@tbl-lighthouse-examples). It reappears at every level of the machine, from the matrix units that execute its convolutions to the compiler that lowers its graph, and each time the question is what the INT8 path changes. GPT-2 XL decoding one token at a time supplies the single contrast. MobileNetV2, whose depthwise layers trade reuse per byte for a small footprint, and keyword spotting (KWS), the power-bound lighthouse, return where the chapter reaches phone-class and embedded chips. DLRM appears where its embedding lookups, the capacity-bound regime, break the regular access patterns that accelerators assume. The reference machine is the NVIDIA H100, the data-center accelerator this book uses for training and serving examples; its numbers are one generation's instance of limits that every generation obeys. @Sec-appdx-assumptions-accelerator-specifications-7a21 collects reference specifications for the accelerators this book uses, including the H100.
+
+The chapter builds the machine from the bottom up (@tbl-hw-acceleration-chapter-spine). Hardware specialization first explains why such processors exist and where their gains stop. Compute primitives and compute units then supply the arithmetic side of the anatomy, ending with the INT8 path that ResNet-50's profile depends on and the sparse path for pruned weights, and memory systems supply the other side, from registers to host memory. Performance bounds then set two limits, Amdahl's law on what a faster path can do for the whole task and the roofline on what one kernel can reach, show which ResNet-50 layers clear the H100's ridge point, and explain why faster INT8 arithmetic can leave a layer below it; this is the chapter's midpoint, marked by a checkpoint. The second half asks how software reaches those ceilings, through hardware mapping and then the compilers and runtimes that make its choices automatically. Three shorter sections widen the view to work beyond one accelerator, heterogeneous systems-on-chip, and the choice of an accelerator for a workload and a budget.
+
+| **Section**                                                                                          | **Part of the accelerator**       | **Question it answers**                                               | **ResNet-50 INT8 thread**                             |
+|:-----------------------------------------------------------------------------------------------------|:----------------------------------|:----------------------------------------------------------------------|:------------------------------------------------------|
+| **Hardware Specialization** (@sec-hardware-acceleration-evolution-hardware-specialization-fdb7)      | The whole chip                    | Why silicon is specialized for tensor work, and what a byte costs     | Why its convolutions justify dedicated matrix silicon |
+| **Compute Primitives** (@sec-hardware-acceleration-ai-compute-primitives-2c99)                       | Operations the hardware executes  | Which operation classes earn dedicated units                          | Its convolutions lower to matrix multiplication       |
+| **Compute Units** (@sec-hardware-acceleration-compute-units-execution-models-f406)                   | Vector, matrix, and special units | How each unit executes its primitive, including INT8 and sparse paths | The INT8 tensor path and its arithmetic floor         |
+| **Memory Systems** (@sec-hardware-acceleration-ai-memory-systems-0057)                               | Registers through host memory     | Where operands live and what each tier costs                          | One activation tile's trip from HBM to registers      |
+| **Performance Bounds** (@sec-hardware-acceleration-roofline-model-42ff)                              | Compute and bandwidth ceilings    | Which ceiling limits a given kernel                                   | Which layers clear the FP16 and INT8 ridge points     |
+| **Hardware Mapping** (@sec-hardware-acceleration-hardware-mapping-fundamentals-neural-networks-f9a9) | Placement, dataflow, and tiling   | Which schedule captures the available reuse                           | Filter tiles kept on chip and fused layers            |
+| **Compilers and Runtimes** (@sec-hardware-acceleration-compiler-support-172e)                        | Software that lowers the graph    | Who makes the mapping decisions, and when                             | Naive versus compiled latency                         |
+| **Beyond One Accelerator** (@sec-hardware-acceleration-multichip-scaling-c649)                       | Links between accelerators        | What changes when one accelerator is not enough                       | Awareness only; ResNet-50 fits one accelerator        |
+| **Mobile SoC Design** (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb)            | Phone and embedded chips          | How shared memory and power budgets change the mapping                | MobileNetV2 and KWS take over                         |
+| **Choosing an Accelerator** (@sec-hardware-acceleration-choosing-accelerator-6b2d)                   | The complete system               | Which machine fits a workload, a latency target, and a budget         | Energy and cost per request                           |
 
 : **Chapter Map**: Each section supplies one part of the accelerator's anatomy and follows the chapter's INT8 ResNet-50 workload into it; the first five sections build the machine and its ceilings, and the remaining sections ask how software and system choices reach them. {#tbl-hw-acceleration-chapter-spine tbl-colwidths="[22,22,32,24]"}
 
 The anatomy rests on a prior case, that specialized silicon for tensor math is worth building at all when general-purpose processors can already run the same operations.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK NUMBERS: ANATOMY OF AN ACCELERATOR
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Anatomy of an Accelerator".
-# │ Goal: Keep the questions and answers consistent with the chapter.
-# │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_math
-
-class SelfCheckAiHardwareAcceleration:
-    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    decode = Scenarios.Gpt2DecodeH100OverServerCpu
-    fraction = decode.fraction
-    path_gain = 20  # scenario assumption: quiz premise
-
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    serial = 1 - fraction
-    relative_time = serial + fraction / path_gain
-    speedup = 1 / relative_time
-
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(1 < speedup < path_gain, "Self-check: The serial portion limits the overall speedup.")
-
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    speedup_str = fmt(speedup, precision=1, commas=False)
-    serial_pct_str = fmt_percent(serial, precision=0, commas=False, style='prose')
-    serial_str = fmt(serial, precision=1, commas=False)
-    fraction_str = fmt(fraction, precision=1, commas=False)
-    path_gain_str = fmt_int(round(path_gain), commas=False)
-    path_gain_mult_str = MarkdownStr(fmt_multiple(path_gain, precision=0).replace("×", r"$\times$"))
-    relative_time_str = fmt(relative_time, precision=2, commas=False)
-    ceiling_str = fmt_int(round(decode.ceiling), commas=False)
-    fraction_pct_str = fmt_int(round(fraction * 100))
-    overall_speedup_math = fmt_math(rf"1/({serial_str} + {fraction_str}/{path_gain_str}) = 1/{relative_time_str} \approx {speedup_str}")
-    speedup_ceiling_math = fmt_math(rf"1/{serial_str} = {ceiling_str}\times")
-```
 
 ::: {.quiz type="mcq" answer="B"}
 In the accelerator anatomy, what job do the on-chip memory tiers and the wide HBM path serve?
@@ -614,19 +381,9 @@ The arithmetic units are the easy part; the memory tiers stage operands near the
 :::
 :::
 
-::: {.quiz type="fill"}
-Under Amdahl's law, an upgrade speeds `{python} SelfCheckAiHardwareAcceleration.fraction_pct_str` percent of baseline time by `{python} SelfCheckAiHardwareAcceleration.path_gain_mult_str`, while data loading, the other `{python} SelfCheckAiHardwareAcceleration.serial_pct_str`, is unchanged. End-to-end speedup is about ____$\times$.
-
-::: {.answer}
-`{python} SelfCheckAiHardwareAcceleration.speedup_str`\. `{python} SelfCheckAiHardwareAcceleration.overall_speedup_math`; the unchanged `{python} SelfCheckAiHardwareAcceleration.serial_pct_str` alone caps speedup at `{python} SelfCheckAiHardwareAcceleration.speedup_ceiling_math`, however fast the path.
-
-*Learning Objective*: Calculate end-to-end speedup from an accelerated fraction and path gain.
-:::
-:::
-
 ## Hardware Specialization {#sec-hardware-acceleration-evolution-hardware-specialization-fdb7}
 
-General-purpose processors dedicate substantial silicon area and power to instruction fetch, branch prediction, out-of-order scheduling, and cache coherence, machinery built for arbitrary control flow that yields poor arithmetic density on regular, dense linear algebra. When Google deployed its first Tensor Processing Unit (TPU v1) into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away that general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control hardware with dense arithmetic arrays and software-managed data movement.
+General-purpose processors dedicate substantial silicon area and power to instruction fetch, branch prediction, out-of-order scheduling, and cache coherence, machinery built for arbitrary control flow that yields poor arithmetic density on regular, dense linear algebra. When Google deployed its first Tensor Processing Unit (TPU), the TPU v1, into production data centers alongside contemporary CPUs and NVIDIA K80 GPUs, stripping away that general-purpose control machinery in favor of a dedicated matrix array produced an immediate efficiency jump (example \ref{exmp-hw-acceleration-tpuv1-vs-k80-efficiency-shock}). Whenever an algorithmic pattern becomes sufficiently dominant and structured, specialized hardware\index{Hardware specialization!evolution} outperforms general-purpose platforms by replacing dynamic control hardware with dense arithmetic arrays and software-managed data movement.
 
 ```{python}
 #| echo: false
@@ -688,6 +445,16 @@ class AcceleratorHistory:
 :::
 
 In D·A·M terms, this efficiency gain stems from tailoring machine resources to algorithmic structure. The TPU[^fn-tpu-google-origin] replaced hardware caches with software-managed buffers and routed data directly between neighboring arithmetic units, raising data reuse and cutting off-chip traffic. The cost is rigidity. Irregular memory access, dynamic control flow, or an unsupported numeric precision stalls a fixed-function data path and leaves expensive silicon idle. Every modern ML accelerator, from DianNao-class designs [@chen2014diannao] to GPUs with Tensor Cores, strikes its own balance between specialization and flexibility, following a pattern that began decades before deep learning.
+
+::: {#dfn-hw-acceleration-hardware-acceleration .callout-definition title="Hardware acceleration"}
+
+***Hardware acceleration***\index{Hardware acceleration!definition} is the practice of mapping work from general-purpose execution onto specialized processors or functional units optimized for a narrower operation class. For ML workloads, that specialization commonly trades some programmability for the compute density $(\PeakRate)$ and performance-per-watt gains that regular tensor operations can exploit.
+
+1.  **Significance**: An H100 GPU delivers `{python} HwAccelSetup.h100_fp16_tflop_per_s_str` for dense FP16/BF16 matrix multiplication; against this chapter's illustrative `{python} HwAccelSetup.cpu_baseline_range_str` reference-CPU baseline, this is a `{python} HwAccelSetup.cpu_gap_range_mult_str` gap. Its `{python} HwAccelSetup.transistors_str` billion transistors devote far more silicon to parallel arithmetic than to branch prediction, out-of-order scheduling, and large caches [@choquette2023].
+2.  **Distinction**: A general-purpose CPU is designed for flexible execution, low-latency control, and varied workloads. An accelerator instead concentrates resources on a narrower operation class, so it achieves its gains only when the workload exposes the supported operations and enough parallel work to keep its arithmetic units busy.
+3.  **Common pitfall**: A frequent misconception is that an accelerator's advertised peak throughput is the throughput a workload receives. Delivered performance is bounded above by the lower of the compute ceiling and what memory bandwidth can feed (the roofline constraint, developed later in this chapter). A low-arithmetic-intensity kernel can therefore sit at a small fraction of peak FLOP/s no matter how fast the silicon is rated, because it starves for data rather than for arithmetic.
+
+:::
 
 [^fn-tpu-google-origin]: **TPU (tensor processing unit)**\index{TPU!origin}: The first TPU made a deliberately narrow design choice, centering the design on a single `{python} AcceleratorHistory.array_math` systolic array for 8-bit matrix multiplication and avoiding much of the control machinery required by a general-purpose core [@jouppi2017]. That trade buys high compute density on dense matrix multiplication at the cost of flexibility. Irregular or branch-heavy code remains a poor fit, and compiler tiling, padding, and layer dimensions determine how fully the array is used.
 
@@ -768,6 +535,12 @@ Across five eras from the 1980s to the 2020s (@fig-timeline), specialization mov
 A general-purpose CPU core spends most of its energy on instruction fetch and decode, branch prediction, speculative execution, and cache coherence rather than arithmetic: executing one scalar instruction can burn hundreds of picojoules of control overhead just to perform a floating-point operation that costs a few picojoules. For decades, Moore's law\index{Moore's law!slowdown}[^fn-moores-law-scaling] [@moore1998] and Dennard scaling\index{Dennard Scaling!end of} [@dennard1974] hid that overhead by letting operating voltage fall as transistors shrank, so clock frequencies rose at constant power density. When leakage current halted voltage scaling in the mid-2000s, frequencies stalled against the power wall of @sec-ml-systems-deployment-spectrum-71be. Adding more general-purpose cores then ran into Amdahl's law and **dark silicon**\index{Dark Silicon!specialization driver}, the thermal limit under which only a fraction of a chip's transistors can switch at full speed simultaneously [@esmaeilzadeh2011]. As @hennessy2019 argued in their Turing Lecture, the way past this wall is **domain-specific architectures (DSAs)**\index{DSA!definition}\index{DSA!scaling law breakdown}\index{Domain-Specific Architecture|see{DSA}},[^fn-dsa-domain-efficiency] hardware that gives up general-purpose control machinery to spend its power budget directly on the operations a target domain performs.
 
 A DSA wins by specializing every layer of the machine around the workload's invariants. Its data path\index{Data path!customization} is custom-built around structures such as **systolic arrays**\index{Systolic array!definition}, grid-like networks of processing elements that compute and forward data directly to neighboring units. A value fetched once from on-chip memory is therefore reused across an entire row or column of multiply-accumulate operations instead of returning to a register file after each use. Its memory hierarchy\index{Memory hierarchy!domain-specific} follows the workload's reuse pattern, with software-managed scratchpads and prefetching\index{Prefetching!accelerator optimization} replacing hardware-managed caches for deterministic tensor streams. Its instruction set encodes coarse tensor operations, so one macro-instruction configures thousands of arithmetic units. The same recipe produced smartphone video codecs, genomics aligners, and cryptographic application-specific integrated circuits (ASICs)\index{ASIC!flexibility trade-off} wherever a kernel stabilized [@sullivan2012; @turakhia2018darwin; @bedford_taylor2017].
+
+Silicon built for a narrow class of dense tensor operations pays off only because, as the bitter lesson predicts, the general methods that win by exploiting computation keep reducing to those same operations at ever larger scale. The dependence also runs the other way, because scale keeps winning only while accelerators keep lowering the time and energy of each additional operation, so the hardware this chapter studies is part of what sustains the bitter lesson itself.
+
+::: {.column-margin .margin-pointer}
+↩ The bitter lesson, the observation that general methods exploiting computation win as computation grows, is established in @sec-introduction-bitter-lesson-79c7.
+:::
 
 The pressure to specialize has grown because model demand has outrun single-device hardware scaling. The measured trend is the historical training-compute curve charted in @sec-introduction, whose fitted doubling time runs from `{python} AcceleratorHistory.ai_doubling_months_str` to about `{python} AcceleratorHistory.later_doubling_months_str` months depending on the window, far faster than the roughly `{python} AcceleratorHistory.doubling_str`-year doubling of transistors per chip [@amodei2018ai; @epochai2024compute]. No single chip closes a gap that compounds at that rate; parallelism and co-design must close the rest.
 
@@ -1127,6 +900,24 @@ class HbmVsGddr:
 Because off-chip DRAM transfers\index{DRAM!energy cost} carry that `{python} EnergyGapAnchor.dram_vs_fp32_mult_str` energy penalty over an FP32 multiply, accelerator architects allocate silicon area and thermal budgets to stacked HBM, wide on-chip SRAM, and software-managed scratchpads\index{Scratchpad Memory!accelerator design} rather than packing in additional floating-point logic.[^fn-hbm-bandwidth-cost] Those are the memory tiers drawn in @fig-accelerator-anatomy, and they occupy as much of the design as the arithmetic units they feed.
 
 [^fn-hbm-bandwidth-cost]: **HBM**\index{HBM!bandwidth-cost trade-off}: The A100 and H100 generations provide `{python} HbmVsGddr.hbm_bw_range_str` of device-memory bandwidth through stacked memory and wide interfaces, compared with `{python} HbmVsGddr.gddr6x_bw_str` for the GDDR6X reference used here [@NVIDIA2020; @choquette2023]. Raising the bandwidth ceiling can move some kernels toward the compute-bound side of the roofline, but only if their access pattern and arithmetic intensity can use it. HBM also increases packaging and system cost, so its value depends on the workload's bandwidth demand.
+
+Specialized arrays and memory tiers cannot achieve the gains of specialization alone. Algorithms must structure operations to expose data reuse and regular memory access, while silicon architectures must allocate physical units to the mathematical primitives and numeric precisions that algorithms actually execute. That mutual dependence is the reason for hardware-software co-design.
+
+::: {#dfn-hw-acceleration-hardware-software-co-design .callout-definition title="Hardware-software co-design"}
+
+***Hardware-Software Co-design***\index{Hardware-Software Co-design!definition} is an ML accelerator development method that crosses conventional abstraction boundaries, allowing algorithm constraints to inform silicon design and hardware capabilities to shape algorithm formulation.
+
+1.  **Significance**: On a supported tensor-core path, 8-bit integer (INT8) quantization can deliver multi-fold throughput gains because hardware executes lower-precision operations more densely and moves fewer bytes than an FP32 path; the exact gain depends on the architecture and workload [@NVIDIA2020; @dally2021; @dally2023].
+2.  **Distinction**: Unlike layered abstraction (where software calls a hardware API without knowing the silicon details), co-design exposes hardware constraints directly to algorithm and compiler authors: data alignment requirements, precision formats, and memory access patterns all become visible inputs to global cross-layer optimization.
+3.  **Common pitfall**: A frequent misconception is that co-design is a one-time hardware design choice. In practice, the supported features continue to evolve: NVIDIA Tensor Cores began with FP16 matrix multiplication, later generations added TF32 and broader integer support, and Ampere added acceleration for 2:4 structured sparsity [@nvidia_tensors_fp16_2017; @NVIDIA2020].
+
+:::
+
+Co-design determines which compression techniques accelerate on real silicon: INT8 quantization\index{Quantization!INT8 co-design} speeds up compute-bound execution only where the hardware offers higher integer throughput, as dense integer matrix units do [@NVIDIA2020], and structured pruning\index{Structured pruning!hardware alignment} pays off when it leaves smaller dense shapes or a silicon-supported sparsity pattern rather than unstructured zeros whose metadata and non-coalesced memory accesses (scattered addresses that the memory system cannot combine into wide transfers) erase the theoretical FLOP cut.
+
+::: {.column-margin .margin-pointer}
+↩ Quantization and its effect on weight payload, memory traffic, and compute cost are established in @sec-model-compression-quantization-precision-cd46.
+:::
 
 The specialization evident in processing elements, vector pipelines, and tiered scratchpads reflects the computational profile of neural networks, which repeatedly invoke a compact set of linear-algebraic and element-wise primitives. Within the D·A·M framework, an algorithmic change produces a wall-clock speedup only when its computational structure and memory access pattern map onto these primitives; one that cuts theoretical operations without aligning with the hardware's data paths leaves compute units starved. Designing or targeting specialized silicon therefore begins with the mathematical primitives those units are built to retire, starting from the multiply-accumulate that carries nearly all of ResNet-50's arithmetic.
 
@@ -3201,6 +2992,8 @@ No single storage technology can simultaneously satisfy the operand bandwidth re
 
 At the apex of the hierarchy, register files\index{Register!fastest memory} supply operands to arithmetic units within a cycle at sub-picojoule energy, and on-chip SRAM caches within tens to a few hundred cycles at single-digit picojoule energy costs, but their capacity is strictly limited by silicon die area. At the base, nonvolatile flash storage holds hundreds of gigabytes of model checkpoints and training datasets, but requires milliseconds or microseconds to access. Between these boundaries, software-managed scratchpads stage active tensor tiles, while device-local DRAM (such as HBM or GDDR) provides the primary working memory for parameters and activations.
 
+The memory hierarchy amortizes the cost of data transport across tiers. High-bandwidth memory\index{HBM!throughput requirements} provides off-chip capacity and throughput, while shared on-chip storage and per-element caches or scratchpads cut off-chip traffic. Because moving a tensor tile across the package boundary costs orders of magnitude more energy than keeping it on chip, compilers and kernels must coordinate tile capacity, reuse, and prefetching to keep operands staged locally. More HBM bandwidth raises the off-chip ceiling, but without local reuse the execution units still stall.
+
 This organization establishes an inverse relationship across tiers: as storage capacity expands and physical distance from arithmetic units grows, bandwidth falls, latency lengthens by orders of magnitude, and energy consumption per bit escalates. @Tbl-memory-hierarchy compares these tiers across latency, bandwidth, capacity, and functional roles in deep learning workloads.
 
 | Memory Level                                     | **Relative latency**                |      Bandwidth      | **Relative capacity** | **Example Use in Deep Learning**                                 |
@@ -3314,6 +3107,10 @@ The physical tiers of the memory hierarchy establish the latency floors and capa
 ### Host-accelerator communication {#sec-hardware-acceleration-hostaccelerator-communication-bb7a}
 
 An accelerator rated for hundreds of teraflops sits idle if its input tensors are still crawling across a host PCIe bus an order of magnitude slower than its on-package HBM. In discrete accelerator systems, the host CPU and the accelerator operate as separate computational domains joined by a peripheral bus. The host manages storage I/O, network streams, and runtime orchestration in system DRAM, while the accelerator executes dense mathematical kernels over device memory (HBM or GDDR). Because those two memories occupy separate physical address spaces, computation cannot begin until tensors cross the host-accelerator interconnect\index{Host-Accelerator Communication!transfer bottleneck}, making peripheral bus bandwidth and launch latency a hard limit on end-to-end speedup.
+
+The host interface links the accelerator to the host CPU, which coordinates execution graphs, asynchronous I/O, and fallback operations while the accelerator executes dispatched kernels. Direct-memory-access engines can overlap host-device transfers with execution, so a well-scheduled transfer need not stall the accelerator.
+
+Work that leaves the matrix units, or the device, can also cap the speedup. An operator unsupported by the accelerator backend may require a CPU round-trip across the host link, whereas an operator merely outside the matrix-unit instruction set can still run on the device as a vector or other device kernel. A fallback can add launch and synchronization time, a CPU round-trip adds transfer time as well, and kernel execution time matters little if those costs dominate end-to-end latency.
 
 @Fig-host-accelerator-data-movement sequences the four-stage execution trace across host and device lifelines. Step 1 copies input data across PCIe to device memory via DMA\index{DMA!computation overlap}. Step 2 dispatches kernel instructions from the CPU. Step 3 executes parallel core compute with local writeback. Step 4 copies results back to host memory. In a naive synchronous execution model, every transfer step sits directly on the critical path, stalling either the host or the accelerator until each memory transaction finishes.
 
@@ -3582,6 +3379,163 @@ Each lookup fetches an index before it knows the payload address, so dependent r
 :::
 
 The compute units fix how fast an accelerator can calculate, and the memory system fixes how fast it can be fed. A kernel's performance is bounded by whichever of the two runs out first, while end-to-end speedup is bounded by the work that never reaches the accelerator (@eq-amdahl). Lighthouse \ref{lhs-amdahl-h_h100} puts H100 numbers on both limits at once by contrasting ResNet-50 inference against autoregressive GPT-2 decoding, separating the speedup lost to unaccelerated host work from the speedup lost when memory bandwidth caps the accelerated path itself.
+
+### The limit on end-to-end speedup {#sec-hardware-acceleration-end-to-end-speedup-limit}
+
+Even when an operation maps cleanly onto specialized units, Amdahl's law (principle \ref{pri-amdahl}) bounds the end-to-end gain by whatever work stays outside the accelerated path, with the accelerator's path gain $\AcceleratorGain$ setting how fast the accelerated fraction runs.
+
+::: {#thrm-hw-acceleration-fundamental-limit-acceleration-amdahls-law .callout-theorem title="The fundamental limit of acceleration (Amdahl's law)"}
+
+Hardware acceleration *does not speed up the entire system*; it speeds only the baseline-time fraction using the accelerated path. For that fraction $\ParallelFraction$ and path gain $\AcceleratorGain$, **Amdahl's law**\index{Amdahl's law!definition}\index{Parallel Computing!Amdahl's Law} [@amdahl1967] gives the bound in @eq-amdahl.
+$$ \text{Speedup} = \frac{1}{(1 - \ParallelFraction) + \frac{\ParallelFraction}{\AcceleratorGain}} $$ {#eq-amdahl}
+
+*   **Accelerated fraction**\index{Parallel fraction!accelerated path} ($\ParallelFraction$): Share of baseline time receiving the stated gain, often in matrix multiplication or another supported kernel.
+*   **Accelerator gain**\index{Accelerator gain!definition} ($\AcceleratorGain$): The raw speed advantage of the GPU or TPU over the CPU for the accelerated portion of the workload.
+*   **Unaccelerated fraction**\index{Serial fraction!Amdahl bottleneck} ($1-\ParallelFraction$): Work outside the chosen path, such as data loading, host overhead, unsupported operators, and kernel launch latency\index{Kernel Launch Latency!serial overhead}.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ INFINITE GAIN ON THE ACCELERATED PATH
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Amdahl pitfall and heatmap caption.
+# │ Goal:    Bound end-to-end speedup.
+# │ How:     Take the infinite-gain limit.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import MarkdownStr, fmt_multiple
+from mlsysim.physics import calc_amdahls_speedup
+
+class AmdahlLimit:
+    """Infinite gain on the accelerated path."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    fraction = 0.9  # scenario assumption: accelerated share
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    ceiling = calc_amdahls_speedup(fraction, math.inf)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(math.isclose(1 - fraction, 0.1), "The pitfall leaves ten percent unaffected.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    ceiling_str = MarkdownStr(fmt_multiple(ceiling, precision=0).replace("×", r"$\times$"))
+```
+
+**Pitfall**: *Unaccelerated work caps total speedup.* If 10 percent of baseline time is unaffected ($\ParallelFraction=0.9$), even infinite path gain ($\AcceleratorGain=\infty$) yields at most `{python} AmdahlLimit.ceiling_str` overall. Once the accelerated component is fast enough, unaffected work dominates.
+
+:::
+
+In the iron law of ML systems\index{Iron law of ML systems!hardware acceleration}, the additive form of @eq-intro-iron-law splits end-to-end time into data movement $(\DataVolume/\Bandwidth)$, computation $(\Operations/(\PeakRate \cdot \EfficiencyHw))$, and fixed latency $(\Latency)$. Data selection and compression shrank $\Operations$ and $\DataVolume$; hardware acceleration instead lowers $\text{Seconds/FLOP}$ by improving $\PeakRate$, $\EfficiencyHw$, and $\Bandwidth$, and whichever terms an upgrade improves define its accelerated fraction under Amdahl's law.[^fn-amdahls-law-acceleration] @Fig-iron-law-heatmap charts total speedup across $\AcceleratorGain$ and $\ParallelFraction$, showing how the white contours flatten horizontally toward the $1/(1-\ParallelFraction)$ ceiling\index{Amdahl's law!diminishing returns} whenever a substantial unaccelerated fraction remains.
+
+::: {.column-margin .margin-pointer}
+↩ The decomposition of execution time into data, compute, and latency terms is established in @sec-introduction-iron-law-ml-systems-c32a.
+:::
+
+[^fn-amdahls-law-acceleration]: **Amdahl's law**\index{Amdahl's law!acceleration ceiling}: Maps onto the iron law only after the proposed change is specified. If a faster tensor unit reduces the computation term $(\Operations/(\PeakRate \cdot \EfficiencyHw))$ but leaves data transfer and fixed latency unchanged, those unaffected terms bound total speedup. A different accelerator or memory system may improve bandwidth as well. The unaccelerated fraction is therefore defined by the intervention, not by a permanent classification of each term as serial.
+
+::: {#fig-iron-law-heatmap fig-env="figure" fig-pos="htb" fig-cap="**Amdahl’s Law for an Accelerator Upgrade**: The accelerated fraction is the share of baseline execution time spent in the components the upgrade speeds up. Follow that row to read total system speedup as accelerator gain ($\AcceleratorGain$) increases. High speedup appears only near the top-right corner, where both accelerator gain and accelerated fraction are high. At $\ParallelFraction=0.9$, for example, even an infinite gain on the accelerated path cannot exceed `{python} AmdahlLimit.ceiling_str` end-to-end speedup. Shaded bands span 1$\times$–500$\times$ speedup, with inline contour labels from 2$\times$ to 50$\times$." fig-alt="Heatmap of speedup vs. accelerator gain and accelerated fraction. High speedup in red and orange appears near the top-right corner where the accelerated fraction is near 1.0 and accelerator gain is high; lower-fraction regions remain blue. White contour lines labeled 2x to 50x follow the lower bands, a colorbar at the right labels every band from 1x to 500x, and text labels mark a High Accelerated Fraction region above and an Unaccelerated Bound region below."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ AMDAHL SPEEDUP FOR AN ACCELERATOR UPGRADE (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-iron-law-heatmap—Amdahl's Law and Acceleration Wall
+# │
+# │ Goal: Visualize speedup = 1/((1-p)+p/S) as function of S and p; show
+# │       diminishing returns when parallel fraction is low.
+# │ Show: Contour heatmap; High Accelerated Fraction vs Unaccelerated Bound regions.
+# │ How: meshgrid S, P; contourf with LogNorm; book_style.setup_plot().
+# │ Provenance: Modeled (exact closed-form Amdahl speedup surface
+# │             1 / ((1 - f_parallel) + f_parallel / G_accel) evaluated via
+# │             mlsysim.physics.calc_amdahls_speedup over G_accel in [1, 1000]
+# │             and f_parallel in [0.80, 0.999]).
+# └─────────────────────────────────────────────────────────────────────────────
+# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
+# │ Visualize speedup = 1/((1-p)+p/G_accel) as function of accelerator gain and p; show
+import sys
+import os
+import numpy as np
+import matplotlib.colors as mcolors
+
+# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
+sys.path.insert(0, ".")
+from binder.tools.figures import style as book_style
+from mlsysim.physics import calc_amdahls_speedup
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.8, 4.2))
+
+# =============================================================================
+# PLOT: Amdahl speedup for an accelerator upgrade
+# =============================================================================
+g_accel_vals = np.logspace(0, 3, 100)
+p_vals = np.linspace(0.8, 0.999, 100)
+g_accel_grid, p_grid = np.meshgrid(g_accel_vals, p_vals)
+overall_speedup = np.vectorize(calc_amdahls_speedup)(p_grid, g_accel_grid)
+
+# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
+levels = [1, 2, 5, 10, 20, 50, 100, 200, 500]
+norm = mcolors.LogNorm(vmin=1, vmax=500)
+
+cf = ax.contourf(g_accel_grid, p_grid, overall_speedup, levels=levels, cmap='RdYlBu_r', norm=norm, alpha=0.8)
+# Inline labels only where contours have room; the 100x and 200x contours crowd
+# into the top sliver of the linear f axis, so the colorbar labels every band.
+# The labeled levels get their own contour set: clabel(levels=..., manual=...)
+# on a larger set raises IndexError in matplotlib 3.8 to 3.10.
+ax.contour(g_accel_grid, p_grid, overall_speedup, levels=[levels[0]] + levels[6:], colors='white', linewidths=0.8, alpha=0.6)
+cs = ax.contour(g_accel_grid, p_grid, overall_speedup, levels=levels[1:6], colors='white', linewidths=0.8, alpha=0.6)
+ax.clabel(
+    cs,
+    inline=1,
+    fontsize=9,
+    fmt='%gx',
+    colors='black',
+    manual=[(2.43, 0.85), (9, 0.9), (31, 0.93), (700, 0.951), (150, 0.9866)],
+)
+cbar = fig.colorbar(cf, ax=ax, ticks=levels, pad=0.02, fraction=0.05)
+cbar.ax.set_yticklabels([f"{v:g}×" for v in levels])
+cbar.set_label("Overall speedup")
+
+ax.set_xscale('log')
+ax.set_xlabel(r'Accelerator gain ($G_{\mathrm{accel}}$)')
+ax.set_ylabel(r'Accelerated fraction ($f_{\mathrm{parallel}}$)')
+
+ax.text(
+    100,
+    0.975,
+    "High Accelerated Fraction",
+    color='black',
+    ha='center',
+    va='top',
+    fontweight='bold',
+    fontsize=9,
+    bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
+)
+ax.text(
+    100,
+    0.82,
+    "Unaccelerated Bound",
+    color='white',
+    ha='center',
+    va='bottom',
+    fontweight='bold',
+    fontsize=9,
+    bbox=dict(facecolor='black', alpha=0.6, edgecolor='none', pad=0.5),
+)
+plt.show()
+plt.close()
+
+# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
+```
+
+:::
+
+::: {.column-margin .margin-pointer}
+↪ Order-of-magnitude throughput, bandwidth, and capacity for each accelerator class are collected for reference in @sec-appdx-machine-foundations-ai-hardware-cheat-sheet-modern-reference-4dc1.
+:::
+
+Even within the accelerated fraction $\ParallelFraction$, whether an operation is limited by compute rate or by data movement dictates how much speedup $\AcceleratorGain$ the hardware path actually delivers. Under the arithmetic intensity law (principle \ref{pri-arithmetic-intensity}), upgrading to an accelerator with $10\times$ higher peak compute yields negligible speedup if data delivery is the bottleneck. The Roofline Model\index{Roofline model!hardware diagnosis}, previewed in @sec-ml-systems-matching-workloads-hardware-bf91, makes this diagnosis [@williams2009]. It compares an operation's arithmetic intensity\index{Arithmetic intensity!roofline diagnostic}, the ratio of operations to bytes of memory traffic (FLOP/byte), with the hardware's ridge point, the peak compute rate divided by memory bandwidth, which is the intensity at which the compute limit and the bandwidth limit meet. Below the ridge, memory bandwidth sets the lower ceiling, the regime the roofline literature calls *memory bound*; above it, compute does. Batch-one GPT-2 decode sits far below that line, whereas ResNet-50's large convolutions sit above it, so limited bandwidth shrinks GPT-2 decode's path gain $\AcceleratorGain$ while its unaccelerated host and sampling fraction caps what any $\AcceleratorGain$ can deliver. Lighthouse \ref{lhs-amdahl-h_h100} turns both limits into concrete H100 numbers.
 
 ```{python}
 #| echo: false
@@ -5299,6 +5253,56 @@ class SelfCheckRooflineModel:
     hopper_ridge_point_math = fmt_math(rf"{h100_peak_str}/{h100_bw_str} \approx {RooflineGap.h100_ridge_value_str}")
 ```
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ANATOMY OF AN ACCELERATOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Anatomy of an Accelerator".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_math
+
+class SelfCheckAiHardwareAcceleration:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    decode = Scenarios.Gpt2DecodeH100OverServerCpu
+    fraction = decode.fraction
+    path_gain = 20  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    serial = 1 - fraction
+    relative_time = serial + fraction / path_gain
+    speedup = 1 / relative_time
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < speedup < path_gain, "Self-check: The serial portion limits the overall speedup.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    speedup_str = fmt(speedup, precision=1, commas=False)
+    serial_pct_str = fmt_percent(serial, precision=0, commas=False, style='prose')
+    serial_str = fmt(serial, precision=1, commas=False)
+    fraction_str = fmt(fraction, precision=1, commas=False)
+    path_gain_str = fmt_int(round(path_gain), commas=False)
+    path_gain_mult_str = MarkdownStr(fmt_multiple(path_gain, precision=0).replace("×", r"$\times$"))
+    relative_time_str = fmt(relative_time, precision=2, commas=False)
+    ceiling_str = fmt_int(round(decode.ceiling), commas=False)
+    fraction_pct_str = fmt_int(round(fraction * 100))
+    overall_speedup_math = fmt_math(rf"1/({serial_str} + {fraction_str}/{path_gain_str}) = 1/{relative_time_str} \approx {speedup_str}")
+    speedup_ceiling_math = fmt_math(rf"1/{serial_str} = {ceiling_str}\times")
+```
+
+::: {.quiz type="fill"}
+Under Amdahl's law, an upgrade speeds `{python} SelfCheckAiHardwareAcceleration.fraction_pct_str` percent of baseline time by `{python} SelfCheckAiHardwareAcceleration.path_gain_mult_str`, while data loading, the other `{python} SelfCheckAiHardwareAcceleration.serial_pct_str`, is unchanged. End-to-end speedup is about ____$\times$.
+
+::: {.answer}
+`{python} SelfCheckAiHardwareAcceleration.speedup_str`\. `{python} SelfCheckAiHardwareAcceleration.overall_speedup_math`; the unchanged `{python} SelfCheckAiHardwareAcceleration.serial_pct_str` alone caps speedup at `{python} SelfCheckAiHardwareAcceleration.speedup_ceiling_math`, however fast the path.
+
+*Learning Objective*: Calculate end-to-end speedup from an accelerated fraction and path gain.
+:::
+:::
+
 ::: {.quiz type="mcq" answer="D"}
 A kernel sits on the bandwidth slope of the H100 roofline. Which change can raise its attainable throughput?
 
@@ -6540,7 +6544,7 @@ The layer gets about `{python} SelfCheckMultichipScaling.slowdown_ms_value_str` 
 :::
 :::
 
-## Heterogeneous SoC Design {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
+## Mobile SoC Design {#sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb}
 
 Edge, mobile, and automotive deployments operate under strict physical constraints: sealed enclosures without active fans limit thermal dissipation to a few watts, while battery capacity caps total energy consumption. To deliver machine learning capabilities within these boundaries, heterogeneous system-on-chip (SoC)\index{System-on-chip!heterogeneous AI acceleration} architectures integrate general-purpose CPU cores, GPU shader arrays, digital signal processors (DSPs), and specialized neural processing units (NPUs) onto a single silicon die sharing a unified memory subsystem. The workload mapping problem introduced for discrete accelerators persists, but it expands to include hardware operator coverage, cross-engine transfer overheads, real-time deadlines, and dynamic thermal throttling.
 
@@ -6611,7 +6615,7 @@ On an SoC, speed comes from keeping work and data on the right engine, not from 
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: HETEROGENEOUS SOC DESIGN
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Heterogeneous SoC Design".
+# │ Context: Self-check questions that close "Mobile SoC Design".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.

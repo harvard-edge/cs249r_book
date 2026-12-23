@@ -181,108 +181,25 @@ class LabelingComputeRatio:
     effort_minority_pct_str = fmt_percent(effort_minority_pct / 100, precision=0, commas=False, style='prose')
 ```
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATASET SIZE LANDMARKS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Opening of Data as Code and @fig-dataset-size-growth.
-# │ Goal: Show selected training-data scales without pooling incompatible units.
-# │ Show: Image-corpus sizes and language-model training tokens separately.
-# │ How: Source-resolved landmarks in data/dataset_size_landmarks.csv; no fit.
-# │ Provenance: Published paper values, not a census or measured growth rate.
-# └─────────────────────────────────────────────────────────────────────────────
-import numpy as np
-from mlsysim import viz
-from mlsysim.fmt import check, fmt_int
+Before a model can be trained, its training set has to be built. The raw recordings, images, or records come from several sources in different formats. They must be collected, checked, labeled, and converted into the numerical inputs a model reads, and the finished dataset must then reach the accelerator as fast as training consumes it. Data engineering is the work of building that dataset and delivering it. In the lifecycle that @sec-ml-workflow lays out, the work of building that training set is Stage 2, which ends by handing a versioned dataset to model development; every later stage inherits what that dataset contains and what it lacks.
 
-class DatasetGrowth:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Each row carries its unit, source, and counting convention.
-    rows = viz.load_series("vol1/04_data_engineering/data/dataset_size_landmarks.csv").entries
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Retain publication years and counts without fitting across units.
-    years = np.array([r["year"] for r in rows])
-    model_count = len(rows)
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Unlike units must remain in separate panels.
-    check({r["unit"] for r in rows} == {"images", "tokens"}, "Landmarks require separate image and token panels.")
-    check(
-        all(r["count"] > 0 and r["source_url"] and r["counting_convention"] for r in rows),
-        "Every landmark needs a positive count and source semantics.",
-    )
-    check(sorted(r["model"] for r in rows if r["unit"] == "images") == ["AlexNet", "LeNet-5", "ViT-22B", "ViT-G/14"], "Prose: image panel roster")
-    check(sorted(r["model"] for r in rows if r["unit"] == "tokens") == ["Chinchilla", "DeepSeek-V3", "GPT-3", "Qwen3"], "Prose: token panel roster")
-    check(max(r["count"] for r in rows if r["unit"] == "images") >= 1e9, "Prose: billions of images")
-    check(1e11 <= min(r["count"] for r in rows if r["unit"] == "tokens") < 1e12, "Prose: hundreds of billions at low end")
-    check(1e12 <= max(r["count"] for r in rows if r["unit"] == "tokens") < 1e15, "Prose: trillions at high end")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Prose count derives from the selected rows.
-    model_count_str = fmt_int(model_count)
-```
+Because a machine learning system learns its behavior from data, the trained model is a compressed summary of its training set. It can represent only the evidence that data contains, and it treats the data's labels as the definition of a correct answer. The bitter lesson (@sec-introduction-bitter-lesson-79c7) explains why this dependence on data has grown rather than shrunk. Methods that learn from data at scale have repeatedly overtaken methods built on hand-encoded knowledge, so the knowledge that engineers once wrote into programs must now arrive through data.
 
-A missing accent in a speech corpus, a mislabeled class, or a feature computed one way in training and another in serving becomes a defect in system behavior with no line of code to point to. Because a machine learning system learns its behavior from data, the trained model is a compressed summary of its training set. It can represent only the evidence that data contains, and it treats the data's labels as the definition of a correct answer. In the lifecycle that @sec-ml-workflow lays out, the work of building that training set is Stage 2, which ends by handing a versioned dataset to model development; every later stage inherits what that dataset contains and what it lacks.
+Data as code (principle \ref{pri-data-as-code}) turns the model's dependence on its data into an engineering rule. Changing a dataset changes the trained model just as changing source code changes a program, even when no line of algorithmic code is touched. The pipeline that produces a dataset is therefore the system's build, and every retraining is a rebuild.
 
-The bitter lesson (@sec-introduction-bitter-lesson-79c7) explains why this dependence on data has grown rather than shrunk. Methods that learn from data at scale have repeatedly overtaken methods built on hand-encoded knowledge, so the knowledge that engineers once wrote into programs must now arrive through data. The `{python} DatasetGrowth.model_count_str` selected models in @fig-dataset-size-growth illustrate the resulting range of training-data scales. The image corpora extend from handwritten digits to billions of images, while the language models process hundreds of billions to trillions of tokens. These counts describe different units and counting conventions, so they cannot establish a common doubling time or a common storage requirement.
+Errors in this build are hard to see. A missing accent in a speech corpus, a mislabeled class, or a feature computed one way in training and another in serving becomes a defect in system behavior with no line of code to point to. Each stage between raw input and an ML-ready dataset (acquisition, ingestion and validation, labeling, and processing) can also introduce a defect that no later stage detects. Even a sound dataset ages, because the world it describes keeps changing after deployment while the dataset stands still.
 
-::: {#fig-dataset-size-growth fig-env="figure" fig-pos="htb" fig-cap="**Training Data Scales of Selected Models**: The top panel shows image-corpus sizes; the bottom shows tokens processed during language-model pre-training, which can include repeated text. Both vertical axes are logarithmic, and the panels have different publication-year ranges. These selected landmarks illustrate scale, not a representative sample or fitted growth rate. The dotted line marks the ImageNet-1k training split used by this chapter's ResNet-50 workload. Counts come from the model papers [@lecun1998; @krizhevsky2012imagenet; @zhai2022scaling; @dehghani2023scaling; @brown2020language; @hoffmann2022chinchilla; @deepseek2025v3; @yang2025qwen3]." fig-alt="Two vertically stacked scatter plots with logarithmic vertical axes. The upper panel plots image counts for LeNet-5, AlexNet, ViT-G/14, and ViT-22B against publication year, with a dotted ImageNet-1k reference line. The lower panel plots training-token counts for GPT-3, Chinchilla, DeepSeek-V3, and Qwen3 against publication year. Every point is labeled; no fitted lines connect the points."}
+Data constrains the machine as well as the model. Every training step reads its examples from storage, decodes them, and moves them to the accelerator, and an accelerator waiting on input computes nothing however fast it is. Datasets measured in terabytes also have physical mass. They are slow and expensive to move, and they spend energy at every level of the memory hierarchy they cross. Data therefore occupies two of the pairwise overlaps of the D·A·M taxonomy at once, the ones labeled *what to learn from* and *how to move information* in @fig-ai-triad. Toward the algorithm, it bounds what the model can learn; toward the machine, it bounds how fast learning can proceed.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATASET SIZE LANDMARKS (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-dataset-size-growth.
-# │ Goal: Preserve the historical scale comparison with explicit counting units.
-# │ Show: Selected image corpora above; processed training tokens below.
-# │ How: DatasetGrowth and ResNetTrainingScenario; separate axes and no fit.
-# │ Provenance: Measured corpus image counts and pre-training token counts from
-# │   primary model papers in data/dataset_size_landmarks.csv, with ImageNet-1K
-# │   reference split from mlsysim.Datasets.ImageNet.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.figures import style as book_style
+Both bounds are expensive to meet. Cleaning and organizing data was the most common answer to where data scientists spend their time in the practitioner survey that @sec-ml-workflow presents [@crowdflower2016data]. In the image-classification cost comparison later in this chapter, labeling a dataset costs roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str` as much as one training run on it. Data bounds both capability and throughput and often dominates cost, so it requires the same engineering discipline as the model and the machine: acquisition systems, validation checks, labeling workflows, storage layouts, and governance.
 
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 5.8))
-ax.remove()
-axes = fig.subplots(2, 1)
-_D = DatasetGrowth
-_offsets = {
-    "LeNet-5": (-15, 9, "left"),
-    "AlexNet": (16, 10, "right"),
-    "ViT-G/14": (18, 10, "right"),
-    "ViT-22B": (-16, -16, "left"),
-    "GPT-3": (-14, 8, "left"),
-    "Chinchilla": (-19, -16, "left"),
-    "DeepSeek-V3": (25, 8, "right"),
-    "Qwen3": (-15, 8, "left"),
-}
-for ax, unit, color, marker, xlim, ylim in (
-    (axes[0], "images", COLORS["BlueLine"], "s", (1996, 2027), (1e4, 1e11)),
-    (axes[1], "tokens", COLORS["RedLine"], "o", (2019.5, 2026.7), (1e11, 3e14)),
-):
-    for year, row in zip(_D.years, _D.rows):
-        if row["unit"] != unit:
-            continue
-        ax.scatter(year, row["count"], s=35, color=color, marker=marker, zorder=3)
-        dx, dy, ha = _offsets[row["model"]]
-        ax.annotate(row["model"], (year, row["count"]), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=9)
-    ax.set_yscale("log")
-    ax.set_xlim(*xlim)
-    ax.set_ylim(*ylim)
-    ax.set_xlabel("Publication year")
-    ax.set_ylabel("Images in corpus" if unit == "images" else "Training tokens processed")
-axes[0].axhline(ResNetTrainingScenario.train_images, color=COLORS["secondary"], lw=0.8, ls=":", zorder=1)
-axes[0].text(1997, ResNetTrainingScenario.train_images * 1.5, "ImageNet-1k reference", fontsize=9, va="bottom", color=COLORS["secondary"])
-fig.tight_layout(h_pad=1.2)
-plt.show()
-plt.close()
-```
+Two of the book's recurring lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each bound. Keyword spotting (KWS), the always-on wake-word detector behind phrases such as "Alexa" and "OK Google," carries the question of what the data must contain. It takes over from the diabetic retinopathy screening case of @sec-ml-workflow because its data problems span both a cloud training pipeline and a microcontroller-class device. The model must recognize a few words across accents, microphones, and rooms, stay silent through months of ordinary speech, and fit within a few hundred kilobytes on a TinyML-class device or low-power core. Its reference corpus, the Multilingual Spoken Words Corpus [@mazumder2021multilingual], is real; the smart-speaker requirements and data budget that this chapter sets for it are an illustrative scenario. ResNet-50 image classification on one accelerator carries the question of how fast data must arrive, because image examples are large enough to stress storage, decoding, and transfer in ways that one-second audio clips do not.
 
-:::
+Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first, because a dataset must exist before it can be delivered. It begins with the disciplines that a dataset borrows from code (@sec-data-engineering-dataset-as-build) and the ways data fails when they are missing, which four pillars (quality, reliability, scalability, and governance) are meant to prevent (@sec-data-engineering-four-pillars-framework-4ef1). The requirements of the keyword spotter then set targets (@sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9), and acquisition (@sec-data-engineering-strategic-data-acquisition-418f), ingestion and validation (@sec-data-engineering-data-pipeline-architecture-b527), labeling (@sec-data-engineering-data-labeling-6836), and processing (@sec-data-engineering-systematic-data-processing-aebc) build a dataset to meet them and settle what the model can learn. A release step records exactly what was built (@sec-data-engineering-dataset-release-7c4e). The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte (@sec-data-engineering-physics-data-cdcb), and storage and delivery (@sec-data-engineering-strategic-storage-architecture-1a6b) must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks both halves against the targets they started with (@sec-data-engineering-accepting-the-kws-pipeline), and operation keeps both bounds true after deployment (@sec-data-engineering-data-debt-hidden-liability-3335).
 
-At that scale, data constrains the machine as well as the model. Every training step reads its examples from storage, decodes them, and moves them to the accelerator, and an accelerator waiting on input computes nothing however fast it is. Datasets measured in terabytes also have physical mass. They are slow and expensive to move, and they spend energy at every level of the memory hierarchy they cross. Data therefore occupies two of the pairwise overlaps of the D·A·M taxonomy at once, the ones labeled *what to learn from* and *how to move information* in @fig-ai-triad. Toward the algorithm, it bounds what the model can learn; toward the machine, it bounds how fast learning can proceed.
+## Defining Data Engineering {#sec-data-engineering-dataset-as-build}
 
-Both bounds are expensive to meet. Cleaning and organizing data was the most common answer to where data scientists spend their time in the practitioner survey that @sec-ml-workflow presents [@crowdflower2016data]. In the image-classification cost comparison later in this chapter, labeling a dataset costs roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str` as much as one training run on it. Each stage between raw input and an ML-ready dataset (acquisition, ingestion and validation, labeling, and processing) can also introduce a defect that no later stage detects. Data bounds both capability and throughput and often dominates cost, so it requires the same engineering discipline as the model and the machine: acquisition systems, validation checks, labeling workflows, storage layouts, and governance.
+Treating data as code means giving a dataset the disciplines that code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. These disciplines cover the whole path from source to model, which is how data engineering is defined.
 
 ::: {#dfn-data-engineering-data-engineering .callout-definition title="Data engineering"}
 
@@ -298,11 +215,7 @@ Both bounds are expensive to meet. Cleaning and organizing data was the most com
 ↩ The iron law of ML systems, whose data-movement term this chapter governs, is established in @sec-introduction-iron-law-ml-systems-c32a.
 :::
 
-Two of the book's recurring lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each bound. Keyword spotting (KWS), the always-on wake-word detector behind phrases such as "Alexa" and "OK Google," carries the question of what the data must contain. It takes over from the diabetic retinopathy screening case of @sec-ml-workflow because its data problems span both a cloud training pipeline and a microcontroller-class device. The model must recognize a few words across accents, microphones, and rooms, stay silent through months of ordinary speech, and fit within a few hundred kilobytes on a TinyML-class device or low-power core. Its reference corpus, the Multilingual Spoken Words Corpus [@mazumder2021multilingual], is real; the smart-speaker requirements and data budget that this chapter sets for it are an illustrative scenario. ResNet-50 image classification on one accelerator carries the question of how fast data must arrive, because image examples are large enough to stress storage, decoding, and transfer in ways that one-second audio clips do not.
-
-Across both workloads, data as code (principle \ref{pri-data-as-code}) turns the model's dependence on its data into an engineering rule. Changing a dataset changes the trained model just as changing source code changes a program, even when no line of algorithmic code is touched. The pipeline that produces a dataset is therefore the system's build, and every retraining is a rebuild.
-
-A dataset then needs the disciplines code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. Code also keeps its tests apart from what they test, and a dataset needs the same trust boundary between its splits. The training set is allowed to shape parameters; the validation set is allowed to shape modeling and pipeline choices; the test set is reserved for estimating generalization after those choices have been made.
+Code also keeps its tests apart from what they test, and a dataset needs the same trust boundary between its splits. The training set is allowed to shape parameters; the validation set is allowed to shape modeling and pipeline choices; the test set is reserved for estimating generalization after those choices have been made. Evidence that crosses from one split into another breaks that boundary.
 
 ::: {#dfn-data-engineering-data-leakage .callout-definition title="Data leakage"}
 
@@ -315,8 +228,6 @@ A dataset then needs the disciplines code already has. Its lineage, the record o
 :::
 
 Definition \ref{dfn-data-engineering-data-leakage} governs every boundary in the pipeline, from dataset splitting through feature normalization (@sec-data-engineering-ensuring-trainingserving-consistency-c683) and point-in-time feature joins (@sec-data-engineering-feature-stores-bridging-training-serving-55c8). The keyword spotter shows the split boundary at work before any model exists. Assigning each speaker's utterances to a single split keeps evaluation from rewarding a model that memorizes speaker-specific vocal-tract resonances, so it measures generalization to speakers the model has never heard. The general rule is to assign whole groups to a split rather than individual examples, keyed by whatever unit could carry information across the boundary: a speaker, a household, or the source record behind several modified copies of it.
-
-Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first. After the ways data fails and the requirements of the keyword spotter, acquisition, ingestion and validation, labeling, and processing build the dataset and settle what the model can learn, and a release step records exactly what was built. The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte, and storage and delivery must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks both halves against the targets they started with, and operation keeps both bounds true after deployment.
 
 ::: {.quiz type="mcq" answer="B"}
 A team keeps training, validation, and test splits as trust boundaries. Which split may it use to choose between two feature pipelines?
@@ -343,7 +254,7 @@ A speaker on both sides lets the model be scored on a voice it already memorized
 :::
 :::
 
-## How Data Fails {#sec-data-engineering-four-pillars-framework-4ef1}
+## Data Failures and the Four Pillars {#sec-data-engineering-four-pillars-framework-4ef1}
 
 Unlike a broken software build, which fails loudly at compile or test time, a broken data build often finishes cleanly and fails in production. A credit scoring model starts rejecting every applicant from one region after an upstream database migration silently changes how ZIP codes are typed; a wake-word detector misses more and more spoken commands for months after a device maker changes the microphone in its new models; a fraud detection system misses a new attack vector because its training data was six months stale. Each failure traces to a different root cause (schema drift, distribution shift, data staleness), yet all share a common pattern: a data defect entered early, every later stage treated the data as trustworthy, and the failure surfaced only after deployment. The **four pillars framework**\index{Four pillars framework!definition} of quality, reliability, scalability, and governance gives the checklist that catches them before they ship.
 
@@ -1861,6 +1772,103 @@ This gap between benchmark and deployment is the central failure mode of static 
 
 Curated repositories and small-batch recording studies close coverage gaps one slice at a time, which stops working once a task needs millions of training instances\index{Data acquisition!scale vs. quality}. At large scale, web scraping\index{Web scraping!ML training data}, crowdsourcing, and synthetic generation provide the main routes to very large datasets. Data-acquisition scalability\index{Data acquisition!scalability} is an economic problem: unit labeling costs, ingestion throughput, and storage overhead scale along very different curves, and labeling usually dominates (@sec-data-engineering-labeling-economics-3e91). Approaches that work well at thousands of examples become impractical at millions.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATASET SIZE LANDMARKS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Opening of Data as Code and @fig-dataset-size-growth.
+# │ Goal: Show selected training-data scales without pooling incompatible units.
+# │ Show: Image-corpus sizes and language-model training tokens separately.
+# │ How: Source-resolved landmarks in data/dataset_size_landmarks.csv; no fit.
+# │ Provenance: Published paper values, not a census or measured growth rate.
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim import viz
+from mlsysim.fmt import check, fmt_int
+
+class DatasetGrowth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Each row carries its unit, source, and counting convention.
+    rows = viz.load_series("vol1/04_data_engineering/data/dataset_size_landmarks.csv").entries
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Retain publication years and counts without fitting across units.
+    years = np.array([r["year"] for r in rows])
+    model_count = len(rows)
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Unlike units must remain in separate panels.
+    check({r["unit"] for r in rows} == {"images", "tokens"}, "Landmarks require separate image and token panels.")
+    check(
+        all(r["count"] > 0 and r["source_url"] and r["counting_convention"] for r in rows),
+        "Every landmark needs a positive count and source semantics.",
+    )
+    check(sorted(r["model"] for r in rows if r["unit"] == "images") == ["AlexNet", "LeNet-5", "ViT-22B", "ViT-G/14"], "Prose: image panel roster")
+    check(sorted(r["model"] for r in rows if r["unit"] == "tokens") == ["Chinchilla", "DeepSeek-V3", "GPT-3", "Qwen3"], "Prose: token panel roster")
+    check(max(r["count"] for r in rows if r["unit"] == "images") >= 1e9, "Prose: billions of images")
+    check(1e11 <= min(r["count"] for r in rows if r["unit"] == "tokens") < 1e12, "Prose: hundreds of billions at low end")
+    check(1e12 <= max(r["count"] for r in rows if r["unit"] == "tokens") < 1e15, "Prose: trillions at high end")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Prose count derives from the selected rows.
+    model_count_str = fmt_int(model_count)
+```
+
+The `{python} DatasetGrowth.model_count_str` selected models in @fig-dataset-size-growth show how far modern training sets extend past that point. The image corpora extend from handwritten digits to billions of images, while the language models process hundreds of billions to trillions of tokens. These counts describe different units and counting conventions, so they cannot establish a common doubling time or a common storage requirement.
+
+::: {#fig-dataset-size-growth fig-env="figure" fig-pos="htb" fig-cap="**Training Data Scales of Selected Models**: The top panel shows image-corpus sizes; the bottom shows tokens processed during language-model pre-training, which can include repeated text. Both vertical axes are logarithmic, and the panels have different publication-year ranges. These selected landmarks illustrate scale, not a representative sample or fitted growth rate. The dotted line marks the ImageNet-1k training split used by this chapter's ResNet-50 workload. Counts come from the model papers [@lecun1998; @krizhevsky2012imagenet; @zhai2022scaling; @dehghani2023scaling; @brown2020language; @hoffmann2022chinchilla; @deepseek2025v3; @yang2025qwen3]." fig-alt="Two vertically stacked scatter plots with logarithmic vertical axes. The upper panel plots image counts for LeNet-5, AlexNet, ViT-G/14, and ViT-22B against publication year, with a dotted ImageNet-1k reference line. The lower panel plots training-token counts for GPT-3, Chinchilla, DeepSeek-V3, and Qwen3 against publication year. Every point is labeled; no fitted lines connect the points."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATASET SIZE LANDMARKS (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-dataset-size-growth.
+# │ Goal: Preserve the historical scale comparison with explicit counting units.
+# │ Show: Selected image corpora above; processed training tokens below.
+# │ How: DatasetGrowth and ResNetTrainingScenario; separate axes and no fit.
+# │ Provenance: Measured corpus image counts and pre-training token counts from
+# │   primary model papers in data/dataset_size_landmarks.csv, with ImageNet-1K
+# │   reference split from mlsysim.Datasets.ImageNet.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 5.8))
+ax.remove()
+axes = fig.subplots(2, 1)
+_D = DatasetGrowth
+_offsets = {
+    "LeNet-5": (-15, 9, "left"),
+    "AlexNet": (16, 10, "right"),
+    "ViT-G/14": (18, 10, "right"),
+    "ViT-22B": (-16, -16, "left"),
+    "GPT-3": (-14, 8, "left"),
+    "Chinchilla": (-19, -16, "left"),
+    "DeepSeek-V3": (25, 8, "right"),
+    "Qwen3": (-15, 8, "left"),
+}
+for ax, unit, color, marker, xlim, ylim in (
+    (axes[0], "images", COLORS["BlueLine"], "s", (1996, 2027), (1e4, 1e11)),
+    (axes[1], "tokens", COLORS["RedLine"], "o", (2019.5, 2026.7), (1e11, 3e14)),
+):
+    for year, row in zip(_D.years, _D.rows):
+        if row["unit"] != unit:
+            continue
+        ax.scatter(year, row["count"], s=35, color=color, marker=marker, zorder=3)
+        dx, dy, ha = _offsets[row["model"]]
+        ax.annotate(row["model"], (year, row["count"]), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=9)
+    ax.set_yscale("log")
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_xlabel("Publication year")
+    ax.set_ylabel("Images in corpus" if unit == "images" else "Training tokens processed")
+axes[0].axhline(ResNetTrainingScenario.train_images, color=COLORS["secondary"], lw=0.8, ls=":", zorder=1)
+axes[0].text(1997, ResNetTrainingScenario.train_images * 1.5, "ImageNet-1k reference", fontsize=9, va="bottom", color=COLORS["secondary"])
+fig.tight_layout(h_pad=1.2)
+plt.show()
+plt.close()
+```
+
+:::
+
 Web scraping reduces the cost of collecting raw examples at scale. Supervision remains a separate expense unless the source and task already supply usable labels or training targets. Foundational vision datasets such as ImageNet [@imagenet_website] and OpenImages [@kuznetsova2020] relied on automated scraping, while modern language models depend on multi-terabyte web crawls [@groeneveld2024]. Ingestion pipelines targeting domain-specific corpora, such as public code repositories [@chen2021evaluating], expand coverage at low per-sample acquisition costs. Scrapers are also fragile: page layouts change and break parsers, sites throttle crawlers, and dynamically rendered content goes missing. Raw web crawls also capture anachronistic or irrelevant samples that contaminate supervised targets.
 
 The 1914 street scene in @fig-traffic-light captures this failure mode directly. An uncurated web query for "traffic light" returned a historical Cleveland intersection where streetcars and a roadside control booth surround early manually switched signals. If an autonomous driving model trained on such samples, it would learn spurious correlations with trolley tracks, period attire, and handwritten label annotations rather than modern LED traffic lights.
@@ -1961,7 +1969,7 @@ class TrainingDataSupply:
     crossing_year_str = fmt_int(round(median_crossing_year), commas=False)
 ```
 
-Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.gpt3_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.qwen3_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
+Even a well-governed crawl draws on a finite supply. For the language models plotted in @fig-running-out-of-human-data, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.gpt3_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.qwen3_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. The figure sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
 
 ::: {#fig-running-out-of-human-data fig-env="figure" fig-pos="htb" fig-cap="**Training Data Approaching the Stock of Public Text**: Reported pre-training tokens for landmark language models from 2020 to 2025 on a logarithmic axis, with a least-squares fit, against the modeled effective stock of public human-generated text in 2024 (shaded band, 95 percent interval; dotted line, median). The stock is held fixed as a reference for this chapter's extrapolation, not projected forward as in the cited study. Training-token totals can include repeated text; their crossing does not demonstrate exhaustion of unique data. Stock values are from figure 3 of @villalobos2024will; token counts from the model reports [@brown2020language; @rae2021scaling; @hoffmann2022chinchilla; @chowdhery2022palm; @touvron2023llama; @touvron2023llama2; @dubey2024llama; @qwen2024qwen25; @deepseek2025v3; @yang2025qwen3]." fig-alt="Log-scale scatter plot of training tokens against release date from 2020 to 2028. Ten labeled points rise from GPT-3 and Gopher near `{python} TrainingDataSupply.gpt3_tokens_str` tokens in 2020 and 2021 to Qwen3 near `{python} TrainingDataSupply.qwen3_tokens_str` in 2025, with a dashed fitted line that continues upward. An orange shaded band marks the fixed 2024 effective-stock estimate, with a dotted median line. The dashed fit enters the band and passes its median toward the right of the plot."}
 
@@ -4073,7 +4081,7 @@ Quality validation must enforce identical schemas and validation predicates acro
 
 Transformation techniques\index{Data!transformation, techniques} convert data from its raw form into a model-ready representation, but the systems risk lies in the parameters those transformations learn. Common transformation tasks include normalization\index{Normalization!feature scaling} and standardization\index{Standardization!feature scaling}, which scale numerical features to a common range or distribution. For example, square footage and room count may differ greatly in scale; normalization places them on comparable numerical ranges, though their influence still depends on the model and learned parameters [@bishop2006pattern]. Maintaining training-serving consistency requires that normalization parameters\index{Normalization!parameter persistence} computed on training data be stored and applied identically during serving. Operationally, these parameters must be persisted alongside the model itself and loaded during serving initialization.
 
-Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-data-engineering-dataset-compilation-0496). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every transformation parameter on the training split alone and applies the frozen result to validation, test, and serving inputs. Example \ref{exmp-data-engineering-data-leakage} shows how violating either the group-split rule or the train-only fitting boundary inflates offline KWS accuracy into a false pass.
+Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-dataset-as-build). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every such parameter on the training split alone and applies the frozen result to validation, test, and serving inputs. Example \ref{exmp-data-engineering-data-leakage} shows how violating the group-split rule and the train-only fitting boundary inflates the offline KWS detection rate into a false pass.
 
 ```{python}
 #| echo: false
@@ -4607,7 +4615,7 @@ SELECT * FROM training_data VERSION AS OF 47
 
 :::
 
-Two production components work with these versioning engines to complete end-to-end reproducibility. Feature store point-in-time retrieval\index{Feature store!point-in-time retrieval} evaluates features as they existed at the observation timestamp, preventing the leakage from future observations described in @sec-data-engineering-data-engineering-dataset-compilation-0496. A model registry\index{Model registry!data artifacts}\index{Model registry!provenance tracking} records the lineage manifest for each deployed model: Git commit SHA, data version ID, training configuration, and evaluation metrics. In the keyword spotter's regression, this audit trail turns an open-ended debugging investigation into a set of controlled snapshot comparisons.
+Two production components work with these versioning engines to complete end-to-end reproducibility. Feature store point-in-time retrieval\index{Feature store!point-in-time retrieval} evaluates features as they existed at the observation timestamp, preventing the leakage from future observations described in @sec-data-engineering-dataset-as-build. A model registry\index{Model registry!data artifacts}\index{Model registry!provenance tracking} records the lineage manifest for each deployed model: Git commit SHA, data version ID, training configuration, and evaluation metrics. In the keyword spotter's regression, this audit trail turns an open-ended debugging investigation into a set of controlled snapshot comparisons.
 
 ::: {.column-margin .margin-pointer}
 ↪ How the model registry promotes, holds, or rolls back the exact artifact that was evaluated is developed in @sec-ml-operations-versioning-lineage-b1cf.
@@ -4642,7 +4650,7 @@ It must freeze the software environment and record the processor type, because l
 :::
 :::
 
-## Physics of Data {#sec-data-engineering-physics-data-cdcb}
+## The Cost of Data Movement {#sec-data-engineering-physics-data-cdcb}
 
 Source code is small enough to move freely, whereas a dataset has physical mass. Bandwidth limits and egress tariffs make shipping large datasets expensive, which gives rise to data gravity (principle \ref{pri-data-gravity}, @sec-ml-systems-cloud-infrastructure-scale-f0b1; transfer-time calculations in @sec-appdx-data-foundations-napkin-math-physics-data-gravity-9ae0). Lakehouse architectures[^fn-lakehouse-data-gravity] [@zaharia2021lakehouse] therefore execute queries and feature pipelines directly against shared object storage rather than copying raw corpora repeatedly. Removing redundant or uninformative records early shrinks that byte volume before delivery, while measuring each sample's learning value per unit of training compute belongs to data selection (@sec-data-selection-informationcompute-ratio-8c0b). Inside a training node, the same physical mass appears as a flow-rate problem: whether storage and host preprocessing can deliver bytes as fast as the accelerator consumes them.
 
@@ -4765,7 +4773,7 @@ For the released dataset, these physical costs come due in delivery: every train
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: PHYSICS OF DATA
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Physics of Data".
+# │ Context: Self-check questions that close "The Cost of Data Movement".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -5686,7 +5694,7 @@ plt.close()
 
 With a separate worker pool for each accelerator, eight accelerators require `{python} DataloaderStats.worker_ratio_word_str` times as many workers as one at the same per-worker rate. A shared pool can use fewer workers because it rounds up once for the combined demand. Either arrangement requires enough host capacity. The CPU throughput curve in @fig-dataloader-choke-point flattens just above the demand of one accelerator. Adding workers on that host cannot supply all eight.
 
-Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. Moreover, parallelizing host workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, adding worker processes yields diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28). More host cores or dedicated image decoders can raise that rate. Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
+Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. More host cores or dedicated image decoders can raise that rate, although adding workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, more worker processes yield diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-end-to-end-speedup-limit). Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
 
 ::: {.column-margin .margin-pointer}
 ↪ How asynchronous prefetching and overlapping pipeline stages hide host preparation latency behind accelerator compute is developed in @sec-model-training-data-prefetching-pipeline-overlapping-e984.
@@ -5811,7 +5819,7 @@ No. With full overlap, throughput is the minimum of the compute rate and the dat
 :::
 :::
 
-## Accepting the Pipeline {#sec-data-engineering-accepting-the-kws-pipeline}
+## Pipeline Acceptance Testing {#sec-data-engineering-accepting-the-kws-pipeline}
 
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
 

@@ -63,13 +63,43 @@ Selecting a neural network architecture is both a modeling decision and a contra
 
 :::
 
-## Architectural Principles {#sec-network-architectures-architectural-principles-engineering-tradeoffs-362e}
+## Architectural Assumptions and Their Costs {#sec-network-architectures-architectural-principles-engineering-tradeoffs-362e}
 
-Three requests reach the same accelerator: a camera frame for an image classifier, a prompt for a language model, and a click for a recommender. The silicon is identical, yet the first request keeps the arithmetic units busy, the second leaves them waiting on memory bandwidth, and the third cannot begin until the system decides where its multi-gigabyte embedding tables can live. What differs is the network architecture: how each model arranges the same arithmetic around the structure of its data.
+Three requests reach the same accelerator: a camera frame for an image classifier, a language model's next token, and a click for a recommender. The silicon is identical, yet the first request keeps the arithmetic units busy, the second leaves them waiting on memory bandwidth, and the third cannot begin until the system decides where to hold its multi-gigabyte embedding tables, the stored rows of learned numbers that describe each user and item. What differs is the network architecture: how each model arranges the same arithmetic around the structure of its data.
 
-@Sec-neural-computation built the operations that every network shares (matrix multiplication, activation functions, and gradient computation) and assembled them into a dense multilayer perceptron (MLP) that pays for a weight between every pixel and every hidden unit, including relationships an image rarely needs. Images have spatial locality, language has sequential dependencies, and tabular records often lack a fixed spatial or sequential organization. Architectures remove dense waste by arranging those shared operations into computational graphs\index{Architecture!computational graph} shaped like the data. The structural assumptions that each architecture encodes are its **inductive biases**\index{Inductive bias!unifying concept},[^fn-inductive-bias-architecture] and each family in this chapter is defined by the bias it chooses.
+@Sec-neural-computation built the operations that every network shares (matrix multiplication, activation functions, and gradient computation) and assembled them into a dense multilayer perceptron (MLP) that pays for a weight between every pixel and every hidden unit, including relationships an image rarely needs. In an image, neighboring pixels are closely related, while pixels on opposite sides of a photograph usually have less in common. Sentences have a different structure, because their meaning depends on the order of the words. Images have spatial locality, language has sequential dependencies, and tabular records often lack a fixed spatial or sequential organization. Architectures remove dense waste by arranging those shared operations into computational graphs\index{Architecture!computational graph} shaped like the data.
 
-[^fn-inductive-bias-architecture]: **Inductive bias**\index{Inductive bias!etymology}\index{Inductive bias!systems consequence}: From Latin *inducere*, "to lead into." Encoding a structural assumption "leads" the model toward a smaller solution space, and every architecture discussed here (multilayer perceptron (MLP), convolutional neural network (CNN), recurrent neural network (RNN), and transformer) is defined by its choice of bias. A CNN's locality bias cuts parameters by orders of magnitude vs. an equivalent MLP, directly shrinking the iron law's $\Operations$ and $\DataVolume$ terms, while global attention trades quadratic score computation (one relevance score for every pair of elements) for long-range connectivity.
+A network that looks for edges in a photograph, for example, can apply one small set of weights at every position instead of learning separate weights for each part of the image. The design assumes that an edge looks the same wherever it appears. The structural assumptions that each architecture encodes are its **inductive biases**\index{Inductive bias!unifying concept}, and each family in this chapter is defined by the bias it chooses. Restricting the space of functions a model can represent lets it learn with less data and compute; relaxing those priors assumes that data and compute will grow large enough to compensate, which is the bitter lesson seen from inside a single architecture.
+
+::: {.column-margin .margin-pointer}
+↩ The bitter lesson, that general methods which scale with computation outpace hand-built structure, is established in @sec-introduction-bitter-lesson-79c7.
+:::
+
+The same assumptions set the work the machine must do. A small set of weights applied at every position is stored once and used many times, whereas a dense layer that processes one input uses each weight only once. A network that reads a sequence in order must finish each step before starting the next. Under the silicon contract (principle \ref{pri-silicon-contract}), an architecture's computational graph is also an implicit agreement with hardware, which makes architecture selection a systems engineering problem\index{Architecture!systems engineering}. Choosing an architectural backbone sets the primary memory layout and compute pattern for downstream hardware.
+
+Each family section that follows reads its architecture through the same four questions: the data pattern it targets, the computation it performs, how that computation maps onto hardware, and the bottleneck it exposes. The cost answers reduce to the same three counts for every family: the weights it stores, the multiply-accumulates it performs, and the bytes that must move or stay resident. Together these counts form the family's cost signature, which predicts the iron-law term that dominates.
+
+The sequence begins with the family that assumes the least about its data, the dense multilayer perceptron (@sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11). Convolutional neural networks (CNNs) add the assumption that nearby pixels belong together (@sec-network-architectures-cnns-spatial-pattern-processing-5b8d), and they gain much of their power from stacking many layers, so the skip connections and normalization that make depth trainable (@sec-network-architectures-making-depth-trainable) come next. Recurrent neural networks (RNNs) turn from space to order, at the price of running their steps one after another (@sec-network-architectures-rnns-sequential-pattern-processing-f804). Attention removes that chain wherever the whole sequence is already available, by letting any element draw directly on any other (@sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df), and transformers are the networks built on it (@sec-network-architectures-transformers-attentiononly-architecture-1b56). They process a known sequence in parallel but generate new text one token at a time, and the two regimes stress different parts of the machine. Sparse recommendation models, represented here by the Deep Learning Recommendation Model (DLRM), come last, because their tables may not fit in the accelerator's memory at all, a limit that arises before any question of speed (@sec-network-architectures-sparse-architectures-recommendation-systems-5d19). @Sec-network-architectures-architecture-selection-framework-a442 then compares all five families on one machine, identifies the few operations they share, and turns the comparison into a selection procedure.
+
+@Tbl-architecture-families contrasts the five major neural network families across the data structure each targets, its core innovation, and the system bottleneck it exposes in representative regimes.
+
+| **Architecture** | **Data Type**                 | **Core Innovation**            | **System Bottleneck**                                         |
+|:-----------------|:------------------------------|:-------------------------------|:--------------------------------------------------------------|
+| **MLPs**         | Tabular/Unstructured          | Dense connectivity             | Bandwidth with streamed weights at small batch                |
+| **CNNs**         | Spatial (images)              | Local filters + weight sharing | Compute throughput with sufficient reuse                      |
+| **RNNs**         | Sequential (time series)      | Recurrent state                | Sequential dependencies                                       |
+| **Transformers** | Relational (language)         | Dynamic attention              | Quadratic score compute; optional $\SequenceLength^2$ storage |
+| **DLRM**         | Categorical (recommendations) | Embedding tables               | Capacity when tables exceed device memory                     |
+
+: **Neural Architecture Families**: Each family targets a data structure and exposes characteristic resource demands. The bottleneck column names representative regimes: streamed dense weights stress bandwidth, convolutional reuse raises arithmetic intensity, recurrence creates serial dependencies, dense attention computes quadratic score interactions, and large embedding tables stress capacity. Batch size, precision, kernel implementation, and the target machine determine which demand sets the limit in a deployment. {#tbl-architecture-families}
+
+The five lighthouse models introduced with the iron law return here with their architectures exposed: ResNet-50 for compute throughput, GPT-2 for memory bandwidth, DLRM for memory capacity, MobileNetV2 for single-image latency within a mobile power budget, and keyword spotting (KWS) for an always-on power envelope. Earlier chapters used them as named workloads and mapped them onto workload archetypes (@sec-ml-systems-workload-archetypes-fd10), such as the compute-bound and bandwidth-bound archetypes. This chapter opens each one up inside the family that builds it, to show which architectural choice puts it in its archetype.
+
+::: {.column-margin .margin-pointer}
+↩ The five lighthouse models, and the bottleneck each one isolates, are established in @sec-introduction-lighthouse-models-9b1c.
+:::
+
+## MLPs: Dense Pattern Processing {#sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11}
 
 ```{python}
 #| echo: false
@@ -114,387 +144,6 @@ class InductiveBiasLocalityCalc:
     filter_math = fmt_math(rf"{layer.kernel}{{\times}}{layer.kernel}")
     spatial_locality_reduction_mult_str = fmt_multiple(round(spatial_locality_reduction), precision=0, commas=True)
 ```
-
-```{=latex}
-\vspace*{-1ex}
-```
-::: {#dfn-nn-architectures-inductive-bias .callout-definition title="Inductive bias"}
-
-***Inductive bias***\index{Inductive bias!definition} is a structural constraint built into a model architecture that restricts the hypothesis space, enabling generalization from finite data by encoding domain-specific assumptions (such as spatial locality or sequential ordering) directly into the computational graph.
-
-1.  **Significance**: Inductive bias can reduce the dataset size $(\DatasetSize)$ required for generalization. A detector that looks for a small pattern, such as an edge, can either give every pixel of the image its own weight or apply one small set of weights at every position. For a `{python} InductiveBiasLocalityCalc.rgb_math` RGB image, a shared `{python} InductiveBiasLocalityCalc.filter_math` filter uses roughly `{python} InductiveBiasLocalityCalc.spatial_locality_reduction_mult_str` fewer parameters than one dense feature detector, reducing parameter storage and often the data required to avoid overfitting.
-2.  **Distinction**: Unlike regularization (which penalizes hypothesis complexity at training time via L1/L2 terms), inductive bias restricts the hypothesis space at architecture design time, before any training begins.
-3.  **Common pitfall**: A frequent misconception is that stronger inductive bias is always better. A strong locality bias (CNN) excels on spatial data but represents long-range dependencies in language less directly than global attention.
-
-:::
-
-::: {.column-margin}
-![](images/svg/nn_architectures_inductive_bias.svg){width="100%" fig-alt="Vertical ordinal axis with arrowheads at both ends, labeled Strong prior, less data at the top and Weak prior, more data at the bottom. Three dots sit on the axis from dark to light: CNN near the top, Transformer in the middle, MLP near the bottom."}
-
-*A stronger prior substitutes engineered structure for data and compute.*
-:::
-
-A convolutional neural network (CNN) encodes an inductive bias of spatial locality, assuming nearby pixels matter more than distant ones, whereas a transformer lets each element attend to any other at quadratic score-computation cost. Restricting the space of functions a model can represent lets it learn with less data and compute; relaxing those priors assumes that data and compute will grow large enough to compensate, which is the bitter lesson seen from inside a single architecture.
-
-::: {.column-margin .margin-pointer}
-↩ The bitter lesson, that general methods which scale with computation outpace hand-built structure, is established in @sec-introduction-bitter-lesson-79c7.
-:::
-
-That exchange sets up a core engineering trade-off between **representational power vs. computational efficiency**\index{Architecture!representational power vs. efficiency}. Under the iron law of ML systems (principle \ref{pri-iron-law}), architectural choice is the primary determinant of the algorithmic work per sample ($\text{FLOPs/Sample}$), and thus of the operation-count term $\Operations$. Global attention buys long-range connectivity at quadratic score cost in sequence length $\SequenceLength$ (with optional $\SequenceLength^2$ score storage when attention matrices are materialized rather than tiled), while spatial locality keeps a CNN's operations linear in the number of spatial positions. Architecture selection means matching the bias to the data while staying inside an operation budget, an ordering that @sec-network-architectures-architecture-selection-framework-a442 turns into a selection procedure.
-
-Under the silicon contract (principle \ref{pri-silicon-contract}), an architecture's computational graph is also an implicit agreement with hardware, which makes architecture selection a systems engineering problem\index{Architecture!systems engineering}. Choosing an architectural backbone sets the primary memory layout and compute pattern for downstream hardware. @Tbl-architecture-families contrasts the five major neural network families across the data structure each targets, its core innovation, and the system bottleneck it exposes in representative regimes.
-
-| **Architecture** | **Data Type**                 | **Core Innovation**            | **System Bottleneck**                                         |
-|:-----------------|:------------------------------|:-------------------------------|:--------------------------------------------------------------|
-| **MLPs**         | Tabular/Unstructured          | Dense connectivity             | Bandwidth with streamed weights at small batch                |
-| **CNNs**         | Spatial (images)              | Local filters + weight sharing | Compute throughput with sufficient reuse                      |
-| **RNNs**         | Sequential (time series)      | Recurrent state                | Sequential dependencies                                       |
-| **Transformers** | Relational (language)         | Dynamic attention              | Quadratic score compute; optional $\SequenceLength^2$ storage |
-| **DLRM**         | Categorical (recommendations) | Embedding tables               | Capacity when tables exceed device memory                     |
-
-: **Neural Architecture Families**: Each family targets a data structure and exposes characteristic resource demands. The bottleneck column names representative regimes: streamed dense weights stress bandwidth, convolutional reuse raises arithmetic intensity, recurrence creates serial dependencies, dense attention computes quadratic score interactions, and large embedding tables stress capacity. Batch size, precision, kernel implementation, and the target machine determine which demand sets the limit in a deployment. {#tbl-architecture-families}
-
-The five lighthouse models introduced with the iron law return here with their architectures exposed: ResNet-50 for compute throughput, GPT-2 for memory bandwidth, the Deep Learning Recommendation Model (DLRM) for memory capacity, MobileNetV2 for compute within a mobile power envelope, and keyword spotting (KWS) for an always-on power envelope. Earlier chapters used them as named workloads and mapped them onto workload archetypes (@sec-ml-systems-workload-archetypes-fd10), such as the compute-bound and bandwidth-bound archetypes. This chapter opens each one up inside the family that builds it, to show which architectural choice puts it in its archetype.
-
-MobileNetV2 sits on the empirical Pareto frontier\index{Pareto frontier} plotted in @fig-efficiency-frontier, the set of models that no other plotted model beats on both accuracy and compute at once, while ResNet-50 sits well below it. The frontier bounds ImageNet[^fn-imagenet-scale-nn] top-1 accuracy against logarithmic compute cost, measured in GMACs (billions of multiply-accumulate operations) per image. The other three lighthouses sit off this plot because they were chosen for the bottlenecks they isolate rather than for image-classification accuracy.
-
-```{python}
-#| echo: false
-#| label: lighthouse-table-specs
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ LIGHTHOUSE TABLE SPECS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-lighthouse-comparison comparing five canonical workloads
-# │
-# │ Goal: Establish quantitative reference points for the five canonical workloads.
-# │ Show: The diverse bottleneck profiles (Compute vs Memory) of lighthouse models.
-# │ How: Retrieve model specs from Models and mlsysim constants.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim import Hardware, Models
-from mlsysim.fmt import fmt_int, fmt, check, fmt_flops, fmt_memory, fmt_params, fmt_ratio
-from mlsysim.physics import model_memory
-
-class LighthouseSpecs:
-    """
-    Namespace for Lighthouse Model Comparison Table.
-    Aggregates specs for ResNet, GPT-2, DLRM, MobileNet, and KWS.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    imagenet = Datasets.ImageNet
-    m_resnet = Models.Vision.ResNet50
-    m_gpt2 = Models.Language.GPT2
-    m_dlrm = Models.Recommendation.DLRM
-    m_mobilenet = Models.Vision.MobileNetV2
-    m_kws = Models.Tiny.DS_CNN
-
-    hw_a100 = Hardware.Cloud.A100
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Step 1: ResNet-50
-    resnet_params = m_resnet.parameters.to(Mparam).magnitude
-    resnet_flops = m_resnet.inference_flops.to(GFLOPs).magnitude
-    resnet_mem = m_resnet.size_in_bytes(BYTES_FP32)
-
-    # Step 2: GPT-2 XL
-    gpt2_params = m_gpt2.parameters.to(Bparam).magnitude
-    gpt2_flops_token = m_gpt2.inference_flops.to(GFLOPs).magnitude
-    gpt2_mem = m_gpt2.size_in_bytes(BYTES_FP32)
-
-    # Step 3: DLRM
-    dlrm_entries_b = m_dlrm.embedding_entries.to(count).magnitude / BILLION
-    dlrm_mem = m_dlrm.model_size
-
-    # Step 4: MobileNetV2
-    mobilenet_params = m_mobilenet.parameters.to(Mparam).magnitude
-    mobilenet_flops = m_mobilenet.inference_flops
-    mobilenet_mem = m_mobilenet.size_in_bytes(BYTES_FP32)
-
-    # Step 5: KWS (DS-CNN)
-    kws_params_k = m_kws.parameters.to(Kparam).magnitude
-    kws_flops = m_kws.inference_flops
-    kws_mem = m_kws.size_in_bytes(BYTES_FP32)
-
-    # Step 6: Ratios
-    mobilenet_size_ratio = m_resnet.parameters.to(param).magnitude / m_mobilenet.parameters.to(param).magnitude
-    mobilenet_flops_ratio = (m_resnet.inference_flops / m_mobilenet.inference_flops).to("").magnitude
-
-    # Step 7: Reference Hardware
-    a100_mem = hw_a100.memory.capacity
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Ensure numbers match the book's narrative
-    check(abs(resnet_flops - 8.2) <= 0.1, f"ResNet FLOPs {resnet_flops} != 8.2")
-    check(abs(gpt2_params - 1.5) <= 0.1, f"GPT-2 Params {gpt2_params} != 1.5 billion")
-    check(abs(mobilenet_params - 3.5) <= 0.1, f"MobileNet Params {mobilenet_params} != 3.5M")
-    check(kws_mem.to("KB").magnitude > 500, "Prose: FP32 exceeds even 500 KB")
-    check(kws_mem.to("KB").magnitude / 4 <= 500, "Prose: 8-bit weights fit within a few hundred KB")
-    check(imagenet.image_width == imagenet.image_height, "Reference crops must be square.")
-    check(dlrm_mem > a100_mem, "Prose: DLRM exceeds the A100")
-    check(dlrm_mem <= Hardware.Cloud.H200.memory.capacity, "Prose: DLRM fits in H200 memory")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    crop_pixels_str = fmt_int(imagenet.image_width)
-    resnet_params_m_str = fmt_params(m_resnet.parameters, scale="M", precision=1, commas=False)
-    resnet_gflop_str = fmt_flops(m_resnet.inference_flops, unit=GFLOPs, precision=1)
-    resnet_fp32_mb_str = fmt_memory(resnet_mem, unit=MB, precision=1, commas=True)
-
-    gpt2_params_b_str = fmt_params(m_gpt2.parameters, scale="B", precision=1, commas=False)
-    gpt2_fp32_gb_str = fmt_memory(gpt2_mem, unit=GB, precision=0, commas=True)
-    gpt2_gflop_per_token_str = fmt_flops(m_gpt2.inference_flops, unit=GFLOPs, precision=0, per="token")
-
-    # GPT-3 context
-    gpt3_fp16_gb_str = fmt_memory(Models.Language.GPT3.size_in_bytes(BYTES_FP16), unit=GB, precision=0)
-
-    dlrm_entries_b_str = fmt_params(m_dlrm.embedding_entries, scale="B", precision=0, commas=False)
-    dlrm_model_size_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=True)
-
-    mobilenet_params_m_str = fmt_params(m_mobilenet.parameters, scale="M", precision=1, commas=False)
-    mobilenet_mflop_str = fmt_flops(mobilenet_flops, unit=MFLOPs, precision=0)
-    mobilenet_fp32_mb_str = fmt_memory(mobilenet_mem, unit=MB, commas=True)
-    mobilenet_size_ratio_mult_str = fmt_ratio(mobilenet_size_ratio, precision=1)
-    mobilenet_flops_ratio_mult_str = fmt_ratio(mobilenet_flops_ratio, precision=1)
-
-    kws_params_k_str = fmt_params(m_kws.parameters, scale="K", precision=0, commas=False)
-    kws_mflop_str = fmt_flops(kws_flops, unit=MFLOPs, precision=0)
-    kws_fp32_kb_str = fmt_memory(kws_mem, unit=KB, precision=0, commas=True)
-```
-
-::: {.column-margin .margin-pointer}
-↩ The five lighthouse models, and the bottleneck each one isolates, are established in @sec-introduction-lighthouse-models-9b1c.
-:::
-
-::: {#fig-efficiency-frontier fig-env="figure" fig-pos="htb" fig-cap="**The Efficiency Frontier**: Single-crop ImageNet-1K top-1 accuracy plotted against computational cost in GMACs per image. Representative points are compiled from published reports and standard single-crop benchmark tables for AlexNet, VGG-16, ResNet-50, Inception-v3, MobileNetV2, EfficientNet, ViT-B/16, Swin Transformer, and ConvNeXt [@krizhevsky2012imagenet; @simonyan2014very; @he2016; @szegedy2016rethinking; @sandler2018; @tan2019efficientnet; @dosovitskiy2021image; @liu2021swin; @liu2022convnet]. AlexNet is the single-model ILSVRC-2012 result, while VGG-16 (71.5 percent, 15.5 GMACs) and ResNet-50 v1.5 (76.0 percent, 4.1 GMACs) reflect standard single-crop 224-pixel evaluations (TorchVision and @tan2019efficientnet, Table 2) rather than original multi-crop recipes; input resolution is `{python} LighthouseSpecs.crop_pixels_str` pixels except for Inception-v3 (299 pixels), ViT-B/16 (384 pixels), and EfficientNet-B7 (600 pixels). The dashed Pareto frontier is an illustrative trade-off curve across these ten points rather than a matched-recipe benchmark rerun; the legend distinguishes legacy CNNs (gray), dense CNNs (blue), mobile architectures (green), EfficientNet-class models (violet), modern CNNs (orange), and Vision Transformers (red)." fig-alt="Scatter plot of ImageNet top-1 accuracy against compute cost on a logarithmic horizontal axis. Ten labeled model points use six colors for architecture families, and a gray dashed line connects MobileNetV2, EfficientNet-B0, ConvNeXt-T, and EfficientNet-B7."}
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ EFFICIENCY FRONTIER (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-efficiency-frontier—model evolution and Pareto frontier
-# │
-# │ Goal: Plot ImageNet accuracy vs GMACs; show Dense CNN, Mobile, Transformer
-# │       families; dashed Pareto frontier.
-# │ Show: Scatter by family; model labels; log-scale x-axis.
-# │ How: MODELS_DATA; pandas groupby; book_style.setup_plot().
-# │ Provenance: Measured single-crop ImageNet-1K top-1 accuracy and analytical
-# │   GMAC counts per image from published model reports in
-# │   vol1/06_nn_architectures/data/imagenet_efficiency_frontier.csv.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
-# │ Plot ImageNet accuracy vs GMACs; show Dense CNN, Mobile, Transformer
-import pandas as pd
-from binder.tools.figures import style as book_style
-
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.5))
-
-# =============================================================================
-# DATA
-# =============================================================================
-
-# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-MODELS_DATA = book_style.load_series("vol1/06_nn_architectures/data/imagenet_efficiency_frontier.csv").entries
-
-# =============================================================================
-# PLOT: The Efficiency Frontier
-# =============================================================================
-df = pd.DataFrame(MODELS_DATA)
-
-color_map = {
-    'Legacy': COLORS['grid'],
-    'Dense CNN': COLORS['BlueLine'],
-    'Mobile': COLORS['GreenLine'],
-    'Efficient': COLORS['VioletLine'],
-    'Transformer': COLORS['RedLine'],
-    'Modern CNN': COLORS['OrangeLine'],
-}
-
-# Individual label settings
-label_styles = {
-    'AlexNet': {
-        'xytext': (8, 2),
-        'ha': 'left',
-        'va': 'top',
-    },
-    'VGG-16': {
-        'xytext': (8, 2),
-        'ha': 'left',
-        'va': 'top',
-    },
-    'ResNet-50': {
-        'xytext': (0, -12),
-        'ha': 'center',
-        'va': 'center',
-    },
-    'Inception-v3': {
-        'xytext': (0, -12),
-        'ha': 'center',
-        'va': 'center',
-    },
-    'MobileNetV2': {
-        'xytext': (8, 2),
-        'ha': 'left',
-        'va': 'top',
-    },
-    'EfficientNet-B0': {
-        'xytext': (8, -3),
-        'ha': 'left',
-        'va': 'top',
-    },
-    'EfficientNet-B7': {
-        'xytext': (19, -14),
-        'ha': 'right',
-        'va': 'center',
-    },
-    'ViT-B/16': {
-        'xytext': (4, -12),
-        'ha': 'right',
-        'va': 'center',
-    },
-    'Swin-T': {
-        'xytext': (0, -12),
-        'ha': 'center',
-        'va': 'center',
-    },
-    'ConvNeXt-T': {
-        'xytext': (0, 12),
-        'ha': 'center',
-        'va': 'center',
-    },
-}
-
-default_label_style = {
-    'xytext': (5, 5),
-    'ha': 'left',
-    'va': 'bottom',
-    'fontsize': 9,
-    'bbox': dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
-}
-
-# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
-for family, group in df.groupby('Family'):
-    ax.scatter(
-        group['GMACs'],
-        group['Accuracy'],
-        label=family,
-        c=color_map.get(family, COLORS['primary']),
-        s=120,
-        alpha=0.9,
-        edgecolors='white',
-        linewidth=1.2,
-        zorder=3,
-    )
-
-for _, row in df.iterrows():
-    model = row['Model']
-
-    style = default_label_style.copy()
-    style.update(label_styles.get(model, {}))
-
-    ax.annotate(
-        model,
-        (row['GMACs'], row['Accuracy']),
-        xytext=style['xytext'],
-        textcoords='offset points',
-        ha=style['ha'],
-        va=style['va'],
-        fontsize=style.get('fontsize', 9),
-        bbox=style.get('bbox', None),
-    )
-
-pareto_models = ['MobileNetV2', 'EfficientNet-B0', 'ConvNeXt-T', 'EfficientNet-B7']
-pareto_points = df[df['Model'].isin(pareto_models)].sort_values('GMACs')
-
-ax.plot(pareto_points['GMACs'], pareto_points['Accuracy'], '--', color=COLORS['grid'], linewidth=1.5, zorder=1)
-
-# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.set_xscale('log')
-ax.set_xlabel('Compute Cost (GMACs per Image)')
-ax.set_ylabel('ImageNet Top-1 Accuracy (%)')
-ax.legend(
-    loc='lower right', title='Family', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6
-)
-plt.show()
-plt.close()
-```
-
-:::
-
-Across the frontier plotted in @fig-efficiency-frontier, successive architecture families occupy distinct computational cost regimes, from dense CNNs that prioritized accuracy regardless of operation count, through compact mobile networks engineered to minimize GMACs, to vision transformers, which apply the attention mechanism developed later in this chapter to images and spend more compute on each one. The plotted models are historical milestones rather than case studies; only ResNet-50 and MobileNetV2 receive detailed architectural breakdowns in this chapter. Architectural choices made at design time dictate where a system lands along this frontier.
-
-Each family section that follows reads its architecture through the same four questions: the data pattern it targets, the computation it performs, how that computation maps onto hardware, and the bottleneck it exposes. The cost answers reduce to the same three counts for every family: the weights it stores, the multiply-accumulates it performs, and the bytes that must move or stay resident. Together these counts form the family's cost signature, which predicts the iron-law term that dominates.
-
-The sequence begins with the family that assumes the least about its data, the dense multilayer perceptron, then moves through spatial CNNs and the skip connections and normalization that make depth trainable, on to recurrent networks, the attention primitive and the transformers built on it, and sparse recommendation models, before the closing section compares all five families on one machine and turns the comparison into a selection procedure.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK NUMBERS: ARCHITECTURAL PRINCIPLES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Architectural Principles".
-# │ Goal: Keep the questions and answers consistent with the chapter.
-# │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import check, fmt_int, MarkdownStr, fmt_math, fmt_word
-
-class SelfCheckArchitecturalPrinciplesEngineering:
-    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    rgb = Scenarios.ImageNetRgbFilterVersusDense
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    reduction = round(rgb.sharing_ratio)
-
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(rgb.width == rgb.height, "The quiz assumes a square RGB image.")
-
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    width_str = fmt_int(rgb.width)
-    height_str = fmt_int(rgb.height)
-    channels_word_str = fmt_word(rgb.in_channels)
-    channels_str = fmt_int(rgb.in_channels)
-    kernel_str = fmt_int(rgb.kernel)
-    dense_weights_str = MarkdownStr(fmt_int(rgb.dense_weights).replace(",", "{,}"))
-    filter_weights_str = fmt_int(rgb.weights)
-    reduction_str = fmt_int(reduction)
-    reduction_tex_str = MarkdownStr(reduction_str.replace(",", "{,}"))
-    input_image_shape_math = fmt_math(rf"{width_str}{{\times}}{height_str}")
-    kernel_shape_math = fmt_math(rf"{kernel_str}{{\times}}{kernel_str}")
-    dense_weight_count_math = fmt_math(rf"{width_str} \times {height_str} \times {channels_str} = {dense_weights_str}")
-    filter_weight_count_math = fmt_math(rf"{kernel_str} \times {kernel_str} \times {channels_str} = {filter_weights_str}")
-    weight_reduction_factor_math = fmt_math(rf"{dense_weights_str} / {filter_weights_str} \approx {reduction_tex_str}")
-```
-
-::: {.quiz type="mcq" answer="A"}
-When does an architecture's inductive bias limit which functions the model can represent?
-
-a. At design time, when the computational graph fixes the hypothesis space
-b. During training, when an L1 or L2 penalty discourages complex hypotheses
-c. During training, when gradient descent settles on one set of weights
-d. After training, when validation data shows which hypotheses generalize
-
-::: {.answer}
-An inductive bias is built into the computational graph, so excluded functions are never representable. The penalty choice describes regularization, which discourages complex hypotheses only while training runs and leaves them representable.
-
-*Learning Objective*: Distinguish inductive bias from training-time regularization.
-:::
-:::
-
-::: {.quiz type="fill"}
-One dense detector weights every value of a `{python} SelfCheckArchitecturalPrinciplesEngineering.input_image_shape_math` RGB image; a shared `{python} SelfCheckArchitecturalPrinciplesEngineering.kernel_shape_math` filter spans all `{python} SelfCheckArchitecturalPrinciplesEngineering.channels_word_str` channels. The filter needs about ____ times fewer weights.
-
-::: {.answer}
-`{python} SelfCheckArchitecturalPrinciplesEngineering.reduction_str`\. `{python} SelfCheckArchitecturalPrinciplesEngineering.dense_weight_count_math` weights against `{python} SelfCheckArchitecturalPrinciplesEngineering.filter_weight_count_math`, and `{python} SelfCheckArchitecturalPrinciplesEngineering.weight_reduction_factor_math`.
-
-*Learning Objective*: Calculate the parameter saving of a shared convolutional filter.
-:::
-:::
-
-## MLPs: Dense Pattern Processing {#sec-network-architectures-multilayer-perceptrons-dense-pattern-processing-bc11}
 
 ```{python}
 #| echo: false
@@ -609,7 +258,9 @@ Although the UAT guarantees that a wide enough MLP can approximate any continuou
 
 [^fn-manifold-hypothesis-dimensionality]: **Manifold hypothesis**\index{Manifold hypothesis}: The assumption that high-dimensional data lies near a low-dimensional surface embedded within the full space; a `{python} MLPDim.standard_math` image lives in a `{python} MLPDim.mlp_256_dim_str`-dimensional space, but "valid cat images" may occupy a much smaller structured region. Learned representations can expose that structure. The systems consequence is a potential reduction in the data and computation needed for learning; useful structure can also take other forms, such as a target depending on only a few input features. \index{Manifold hypothesis!learnability}
 
-This distinction resolves the apparent paradox between universal approximation and architectural progress. Specialized architectures such as CNNs and their deep ResNet descendants improve learnability by embedding inductive biases that match the structure of the data, even when doing so restricts representational capacity. Two factors create this *learnability gap*\index{Learnability gap}:
+This distinction resolves the apparent paradox between universal approximation and architectural progress. Specialized architectures such as CNNs and their deep ResNet descendants improve learnability by embedding inductive biases[^fn-inductive-bias-architecture] that match the structure of the data, even when doing so restricts representational capacity. Two factors create this *learnability gap*\index{Learnability gap}:
+
+[^fn-inductive-bias-architecture]: **Inductive bias**\index{Inductive bias!etymology}\index{Inductive bias!systems consequence}: From Latin *inducere*, "to lead into." Encoding a structural assumption "leads" the model toward a smaller solution space, and every architecture in this chapter is defined by its choice of bias. A CNN's locality bias cuts parameters by orders of magnitude vs. an equivalent MLP, directly shrinking the iron law's $\Operations$ and $\DataVolume$ terms, while global attention trades quadratic score computation (one relevance score for every pair of elements) for long-range connectivity.
 
 1. **Sample complexity**\index{Sample complexity}\index{Architecture!parameter efficiency}: The UAT bounds neither the training examples nor the width needed, and some function classes require widths that grow rapidly with input dimension. For `{python} MLPDim.mnist_math` images, an MLP receives `{python} MLPDim.mlp_28_dim_str` pixel values without built-in local connectivity or spatial weight sharing. It can learn spatial correlations, as the digit classifier of @sec-neural-computation shows, but must learn relationships that a CNN encodes structurally. When those priors match the task, a CNN can reach a target accuracy with fewer examples and represent the function more compactly. The sample requirement depends on the target function, data distribution, and learning procedure.
 2. **Optimization difficulty**\index{Optimization difficulty}: Even when optimal weights exist, gradient descent may not find them. Without architectural constraints to narrow the search, gradient descent must discover structure that a matching architecture supplies from the start, so training an MLP on images or sequences is typically slower and less reliable. Specialized architectures narrow the search space and introduce symmetries that gradient descent can exploit.
@@ -712,6 +363,28 @@ On the classic MNIST\index{MNIST} handwritten digit benchmark, the first of thes
 :::
 
 The learnability gap motivates the core design principle of this chapter: embedding inductive biases that match data structure sacrifices theoretical generality for practical learnability. The No Free Lunch theorem[^fn-nfl-theorem-optimization]\index{No free lunch theorem} [@wolpert1997] formalizes this trade-off, because the bias that helps one task may hurt another. A bias that ignores where a pattern appears in an image aids image classification\index{Translation invariance} but impairs tasks where absolute position matters, such as locating an object. Choosing an architecture means choosing a bias that fits the data\index{Architecture!selection as bias matching}.
+
+```{=latex}
+\vspace*{-1ex}
+```
+
+::: {#dfn-nn-architectures-inductive-bias .callout-definition title="Inductive bias"}
+
+***Inductive bias***\index{Inductive bias!definition} is a structural constraint built into a model architecture that restricts the hypothesis space, enabling generalization from finite data by encoding domain-specific assumptions (such as spatial locality or sequential ordering) directly into the computational graph.
+
+1.  **Significance**: Inductive bias can reduce the dataset size $(\DatasetSize)$ required for generalization. A detector that looks for a small pattern, such as an edge, can either give every pixel of the image its own weight or apply one small set of weights at every position. For a `{python} InductiveBiasLocalityCalc.rgb_math` RGB image, a shared `{python} InductiveBiasLocalityCalc.filter_math` filter uses roughly `{python} InductiveBiasLocalityCalc.spatial_locality_reduction_mult_str` fewer parameters than one dense feature detector, reducing parameter storage and often the data required to avoid overfitting.
+2.  **Distinction**: Unlike regularization (which penalizes hypothesis complexity at training time via L1/L2 terms), inductive bias restricts the hypothesis space at architecture design time, before any training begins.
+3.  **Common pitfall**: A frequent misconception is that stronger inductive bias is always better. A strong locality bias (CNN) excels on spatial data but represents long-range dependencies in language less directly than global attention.
+
+:::
+
+::: {.column-margin}
+![](images/svg/nn_architectures_inductive_bias.svg){width="100%" fig-alt="Vertical ordinal axis with arrowheads at both ends, labeled Strong prior, less data at the top and Weak prior, more data at the bottom. Three dots sit on the axis from dark to light: CNN near the top, Transformer in the middle, MLP near the bottom."}
+
+*A stronger prior substitutes engineered structure for data and compute.*
+:::
+
+A CNN encodes an inductive bias of spatial locality, assuming nearby pixels matter more than distant ones, whereas a transformer lets each element attend to any other at quadratic score-computation cost. That exchange is a core engineering trade-off, **representational power vs. computational efficiency**\index{Architecture!representational power vs. efficiency}. Under the iron law of ML systems (principle \ref{pri-iron-law}), architectural choice is the primary determinant of the algorithmic work per sample ($\text{FLOPs/Sample}$), and thus of the operation-count term $\Operations$. Global attention buys long-range connectivity at quadratic score cost in sequence length $\SequenceLength$, while spatial locality keeps a CNN's operations linear in the number of spatial positions. Architecture selection means matching the bias to the data while staying inside the machine's compute, memory, latency, and power budgets, a balance that @sec-network-architectures-architecture-selection-framework-a442 turns into a selection procedure.
 
 [^fn-nfl-theorem-optimization]: **No free lunch theorem**\index{No free lunch theorem!architecture selection}: Wolpert and Macready [-@wolpert1997] showed that, averaged over every conceivable problem, no optimization algorithm outperforms any other, random search included. The ML systems consequence is that an inductive bias (locality, equivariance, attention) can improve performance on problems matching that bias while hurting performance when its assumptions do not hold, making architecture selection an engineering commitment to a problem class.
 
@@ -1381,6 +1054,21 @@ class SelfCheckMultilayerPerceptronsDense:
     unscaled_flops_str = fmt_int(unscaled_flops)
     batch_arithmetic_intensity_math = fmt_math(rf"({batch_str} \times {flops_per_mac_str})/{word_bytes_str} = {batch_intensity_str}")
 ```
+
+::: {.quiz type="mcq" answer="A"}
+When does an architecture's inductive bias limit which functions the model can represent?
+
+a. At design time, when the computational graph fixes the hypothesis space
+b. During training, when an L1 or L2 penalty discourages complex hypotheses
+c. During training, when gradient descent settles on one set of weights
+d. After training, when validation data shows which hypotheses generalize
+
+::: {.answer}
+An inductive bias is built into the computational graph, so excluded functions are never representable. The penalty choice describes regularization, which discourages complex hypotheses only while training runs and leaves them representable.
+
+*Learning Objective*: Distinguish inductive bias from training-time regularization.
+:::
+:::
 
 ::: {.quiz type="mcq" answer="A"}
 A wide MLP can approximate a target function, by the universal approximation theorem. Which question does that guarantee leave open?
@@ -2704,6 +2392,272 @@ MobileNet [@howard2017mobilenets]\index{MobileNet}\index{Depthwise separable con
 ```
 :::
 
+MobileNetV2 sits on the empirical Pareto frontier\index{Pareto frontier} plotted in @fig-efficiency-frontier, the set of models that no other plotted model beats on both accuracy and compute at once, while ResNet-50 sits well below it. The frontier bounds ImageNet[^fn-imagenet-scale-nn] top-1 accuracy against logarithmic compute cost, measured in GMACs (billions of multiply-accumulate operations) per image. The other three lighthouses sit off this plot because they were chosen for the bottlenecks they isolate rather than for image-classification accuracy.
+
+```{python}
+#| echo: false
+#| label: lighthouse-table-specs
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LIGHTHOUSE TABLE SPECS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-lighthouse-comparison comparing five canonical workloads
+# │
+# │ Goal: Establish quantitative reference points for the five canonical workloads.
+# │ Show: The diverse bottleneck profiles (Compute vs Memory) of lighthouse models.
+# │ How: Retrieve model specs from Models and mlsysim constants.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import Hardware, Models
+from mlsysim.fmt import fmt_int, fmt, check, fmt_flops, fmt_memory, fmt_params, fmt_ratio
+from mlsysim.physics import model_memory
+
+class LighthouseSpecs:
+    """
+    Namespace for Lighthouse Model Comparison Table.
+    Aggregates specs for ResNet, GPT-2, DLRM, MobileNet, and KWS.
+    """
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    imagenet = Datasets.ImageNet
+    m_resnet = Models.Vision.ResNet50
+    m_gpt2 = Models.Language.GPT2
+    m_dlrm = Models.Recommendation.DLRM
+    m_mobilenet = Models.Vision.MobileNetV2
+    m_kws = Models.Tiny.DS_CNN
+
+    hw_a100 = Hardware.Cloud.A100
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Step 1: ResNet-50
+    resnet_params = m_resnet.parameters.to(Mparam).magnitude
+    resnet_flops = m_resnet.inference_flops.to(GFLOPs).magnitude
+    resnet_mem = m_resnet.size_in_bytes(BYTES_FP32)
+
+    # Step 2: GPT-2 XL
+    gpt2_params = m_gpt2.parameters.to(Bparam).magnitude
+    gpt2_flops_token = m_gpt2.inference_flops.to(GFLOPs).magnitude
+    gpt2_mem = m_gpt2.size_in_bytes(BYTES_FP32)
+
+    # Step 3: DLRM
+    dlrm_entries_b = m_dlrm.embedding_entries.to(count).magnitude / BILLION
+    dlrm_mem = m_dlrm.model_size
+
+    # Step 4: MobileNetV2
+    mobilenet_params = m_mobilenet.parameters.to(Mparam).magnitude
+    mobilenet_flops = m_mobilenet.inference_flops
+    mobilenet_mem = m_mobilenet.size_in_bytes(BYTES_FP32)
+
+    # Step 5: KWS (DS-CNN)
+    kws_params_k = m_kws.parameters.to(Kparam).magnitude
+    kws_flops = m_kws.inference_flops
+    kws_mem = m_kws.size_in_bytes(BYTES_FP32)
+
+    # Step 6: Ratios
+    mobilenet_size_ratio = m_resnet.parameters.to(param).magnitude / m_mobilenet.parameters.to(param).magnitude
+    mobilenet_flops_ratio = (m_resnet.inference_flops / m_mobilenet.inference_flops).to("").magnitude
+
+    # Step 7: Reference Hardware
+    a100_mem = hw_a100.memory.capacity
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Ensure numbers match the book's narrative
+    check(abs(resnet_flops - 8.2) <= 0.1, f"ResNet FLOPs {resnet_flops} != 8.2")
+    check(abs(gpt2_params - 1.5) <= 0.1, f"GPT-2 Params {gpt2_params} != 1.5 billion")
+    check(abs(mobilenet_params - 3.5) <= 0.1, f"MobileNet Params {mobilenet_params} != 3.5M")
+    check(kws_mem.to("KB").magnitude > 500, "Prose: FP32 exceeds even 500 KB")
+    check(kws_mem.to("KB").magnitude / 4 <= 500, "Prose: 8-bit weights fit within a few hundred KB")
+    check(imagenet.image_width == imagenet.image_height, "Reference crops must be square.")
+    check(dlrm_mem > a100_mem, "Prose: DLRM exceeds the A100")
+    check(dlrm_mem <= Hardware.Cloud.H200.memory.capacity, "Prose: DLRM fits in H200 memory")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    crop_pixels_str = fmt_int(imagenet.image_width)
+    resnet_params_m_str = fmt_params(m_resnet.parameters, scale="M", precision=1, commas=False)
+    resnet_gflop_str = fmt_flops(m_resnet.inference_flops, unit=GFLOPs, precision=1)
+    resnet_fp32_mb_str = fmt_memory(resnet_mem, unit=MB, precision=1, commas=True)
+
+    gpt2_params_b_str = fmt_params(m_gpt2.parameters, scale="B", precision=1, commas=False)
+    gpt2_fp32_gb_str = fmt_memory(gpt2_mem, unit=GB, precision=0, commas=True)
+    gpt2_gflop_per_token_str = fmt_flops(m_gpt2.inference_flops, unit=GFLOPs, precision=0, per="token")
+
+    # GPT-3 context
+    gpt3_fp16_gb_str = fmt_memory(Models.Language.GPT3.size_in_bytes(BYTES_FP16), unit=GB, precision=0)
+
+    dlrm_entries_b_str = fmt_params(m_dlrm.embedding_entries, scale="B", precision=0, commas=False)
+    dlrm_model_size_gb_str = fmt_memory(dlrm_mem, unit=GB, precision=0, commas=True)
+
+    mobilenet_params_m_str = fmt_params(m_mobilenet.parameters, scale="M", precision=1, commas=False)
+    mobilenet_mflop_str = fmt_flops(mobilenet_flops, unit=MFLOPs, precision=0)
+    mobilenet_fp32_mb_str = fmt_memory(mobilenet_mem, unit=MB, commas=True)
+    mobilenet_size_ratio_mult_str = fmt_ratio(mobilenet_size_ratio, precision=1)
+    mobilenet_flops_ratio_mult_str = fmt_ratio(mobilenet_flops_ratio, precision=1)
+
+    kws_params_k_str = fmt_params(m_kws.parameters, scale="K", precision=0, commas=False)
+    kws_mflop_str = fmt_flops(kws_flops, unit=MFLOPs, precision=0)
+    kws_fp32_kb_str = fmt_memory(kws_mem, unit=KB, precision=0, commas=True)
+```
+
+::: {#fig-efficiency-frontier fig-env="figure" fig-pos="htb" fig-cap="**The Efficiency Frontier**: Single-crop ImageNet-1K top-1 accuracy plotted against computational cost in GMACs per image. Representative points are compiled from published reports and standard single-crop benchmark tables for AlexNet, VGG-16, ResNet-50, Inception-v3, MobileNetV2, EfficientNet, ViT-B/16, Swin Transformer, and ConvNeXt [@krizhevsky2012imagenet; @simonyan2014very; @he2016; @szegedy2016rethinking; @sandler2018; @tan2019efficientnet; @dosovitskiy2021image; @liu2021swin; @liu2022convnet]. AlexNet is the single-model ILSVRC-2012 result, while VGG-16 (71.5 percent, 15.5 GMACs) and ResNet-50 v1.5 (76.0 percent, 4.1 GMACs) reflect standard single-crop 224-pixel evaluations (TorchVision and @tan2019efficientnet, Table 2) rather than original multi-crop recipes; input resolution is `{python} LighthouseSpecs.crop_pixels_str` pixels except for Inception-v3 (299 pixels), ViT-B/16 (384 pixels), and EfficientNet-B7 (600 pixels). The dashed Pareto frontier is an illustrative trade-off curve across these ten points rather than a matched-recipe benchmark rerun; the legend distinguishes legacy CNNs (gray), dense CNNs (blue), mobile architectures (green), EfficientNet-class models (violet), modern CNNs (orange), and Vision Transformers (red)." fig-alt="Scatter plot of ImageNet top-1 accuracy against compute cost on a logarithmic horizontal axis. Ten labeled model points use six colors for architecture families, and a gray dashed line connects MobileNetV2, EfficientNet-B0, ConvNeXt-T, and EfficientNet-B7."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ EFFICIENCY FRONTIER (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-efficiency-frontier—model evolution and Pareto frontier
+# │
+# │ Goal: Plot ImageNet accuracy vs GMACs; show Dense CNN, Mobile, Transformer
+# │       families; dashed Pareto frontier.
+# │ Show: Scatter by family; model labels; log-scale x-axis.
+# │ How: MODELS_DATA; pandas groupby; book_style.setup_plot().
+# │ Provenance: Measured single-crop ImageNet-1K top-1 accuracy and analytical
+# │   GMAC counts per image from published model reports in
+# │   vol1/06_nn_architectures/data/imagenet_efficiency_frontier.csv.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+# ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
+# │ Plot ImageNet accuracy vs GMACs; show Dense CNN, Mobile, Transformer
+import pandas as pd
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.5))
+
+# =============================================================================
+# DATA
+# =============================================================================
+
+# ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
+MODELS_DATA = book_style.load_series("vol1/06_nn_architectures/data/imagenet_efficiency_frontier.csv").entries
+
+# =============================================================================
+# PLOT: The Efficiency Frontier
+# =============================================================================
+df = pd.DataFrame(MODELS_DATA)
+
+color_map = {
+    'Legacy': COLORS['grid'],
+    'Dense CNN': COLORS['BlueLine'],
+    'Mobile': COLORS['GreenLine'],
+    'Efficient': COLORS['VioletLine'],
+    'Transformer': COLORS['RedLine'],
+    'Modern CNN': COLORS['OrangeLine'],
+}
+
+# Individual label settings
+label_styles = {
+    'AlexNet': {
+        'xytext': (8, 2),
+        'ha': 'left',
+        'va': 'top',
+    },
+    'VGG-16': {
+        'xytext': (8, 2),
+        'ha': 'left',
+        'va': 'top',
+    },
+    'ResNet-50': {
+        'xytext': (0, -12),
+        'ha': 'center',
+        'va': 'center',
+    },
+    'Inception-v3': {
+        'xytext': (0, -12),
+        'ha': 'center',
+        'va': 'center',
+    },
+    'MobileNetV2': {
+        'xytext': (8, 2),
+        'ha': 'left',
+        'va': 'top',
+    },
+    'EfficientNet-B0': {
+        'xytext': (8, -3),
+        'ha': 'left',
+        'va': 'top',
+    },
+    'EfficientNet-B7': {
+        'xytext': (19, -14),
+        'ha': 'right',
+        'va': 'center',
+    },
+    'ViT-B/16': {
+        'xytext': (4, -12),
+        'ha': 'right',
+        'va': 'center',
+    },
+    'Swin-T': {
+        'xytext': (0, -12),
+        'ha': 'center',
+        'va': 'center',
+    },
+    'ConvNeXt-T': {
+        'xytext': (0, 12),
+        'ha': 'center',
+        'va': 'center',
+    },
+}
+
+default_label_style = {
+    'xytext': (5, 5),
+    'ha': 'left',
+    'va': 'bottom',
+    'fontsize': 9,
+    'bbox': dict(facecolor='white', alpha=0.8, edgecolor='none', pad=0.5),
+}
+
+# ┌── 3. RENDER ────────────────────────────────────────────────────────────────
+for family, group in df.groupby('Family'):
+    ax.scatter(
+        group['GMACs'],
+        group['Accuracy'],
+        label=family,
+        c=color_map.get(family, COLORS['primary']),
+        s=120,
+        alpha=0.9,
+        edgecolors='white',
+        linewidth=1.2,
+        zorder=3,
+    )
+
+for _, row in df.iterrows():
+    model = row['Model']
+
+    style = default_label_style.copy()
+    style.update(label_styles.get(model, {}))
+
+    ax.annotate(
+        model,
+        (row['GMACs'], row['Accuracy']),
+        xytext=style['xytext'],
+        textcoords='offset points',
+        ha=style['ha'],
+        va=style['va'],
+        fontsize=style.get('fontsize', 9),
+        bbox=style.get('bbox', None),
+    )
+
+pareto_models = ['MobileNetV2', 'EfficientNet-B0', 'ConvNeXt-T', 'EfficientNet-B7']
+pareto_points = df[df['Model'].isin(pareto_models)].sort_values('GMACs')
+
+ax.plot(pareto_points['GMACs'], pareto_points['Accuracy'], '--', color=COLORS['grid'], linewidth=1.5, zorder=1)
+
+# ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
+ax.set_xscale('log')
+ax.set_xlabel('Compute Cost (GMACs per Image)')
+ax.set_ylabel('ImageNet Top-1 Accuracy (%)')
+ax.legend(
+    loc='lower right', title='Family', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6
+)
+plt.show()
+plt.close()
+```
+
+:::
+
+Across the frontier plotted in @fig-efficiency-frontier, successive architecture families occupy distinct computational cost regimes, from dense CNNs that prioritized accuracy regardless of operation count, through compact mobile networks engineered to minimize GMACs, to vision transformers, which apply the attention mechanism developed later in this chapter to images and spend more compute on each one. The plotted models are historical milestones rather than case studies; only ResNet-50 and MobileNetV2 receive detailed architectural breakdowns in this chapter. Architectural choices made at design time dictate where a system lands along this frontier.
+
 Set side by side, the ResNet-50 and MobileNetV2 profiles show that a model with `{python} CNNLighthouseProfile.mobilenet_flops_ratio_mult_str` fewer FLOPs does not automatically run `{python} CNNLighthouseProfile.mobilenet_flops_ratio_mult_str` faster. Whether operational reduction translates into wall-clock speedup depends on arithmetic intensity, operator dispatch overhead, and the hardware's roofline balance. A standard convolution reuses each loaded input patch across all output filters in a single matrix multiplication. Splitting that pass into depthwise and pointwise stages removes cross-channel reuse from the spatial step. Each depthwise filter operates on one channel in isolation, which cannot form a wide matrix product to fill GPU Tensor Cores, and the split writes and re-reads an extra intermediate feature map while performing roughly eight to nine times less arithmetic on those bytes. On data center GPUs engineered for high arithmetic intensity, MobileNetV2 therefore achieves only a modest speedup. Architectural efficiency techniques like depthwise separable convolutions and pruning (removing redundant weights or channels) alter this hardware mapping balance\index{Convolution!hardware optimization}, which is why operation counts alone cannot predict latency (perspective \ref{psp-nn-architectures-flops-speed}).
 
 ::: {#psp-nn-architectures-flops-speed .callout-perspective title="Misconception: FLOPs equal speed"}
@@ -2752,6 +2706,55 @@ class SelfCheckCnnsSpatialPattern:
     times_math = fmt_math(rf"\times")
     mobile_ratio_str = MarkdownStr(f"{fmt_ratio(mobile_ratio, precision=1)}{times_math}")
 ```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: ARCHITECTURAL PRINCIPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Architectural Principles".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, MarkdownStr, fmt_math, fmt_word
+
+class SelfCheckArchitecturalPrinciplesEngineering:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    rgb = Scenarios.ImageNetRgbFilterVersusDense
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    reduction = round(rgb.sharing_ratio)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(rgb.width == rgb.height, "The quiz assumes a square RGB image.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    width_str = fmt_int(rgb.width)
+    height_str = fmt_int(rgb.height)
+    channels_word_str = fmt_word(rgb.in_channels)
+    channels_str = fmt_int(rgb.in_channels)
+    kernel_str = fmt_int(rgb.kernel)
+    dense_weights_str = MarkdownStr(fmt_int(rgb.dense_weights).replace(",", "{,}"))
+    filter_weights_str = fmt_int(rgb.weights)
+    reduction_str = fmt_int(reduction)
+    reduction_tex_str = MarkdownStr(reduction_str.replace(",", "{,}"))
+    input_image_shape_math = fmt_math(rf"{width_str}{{\times}}{height_str}")
+    kernel_shape_math = fmt_math(rf"{kernel_str}{{\times}}{kernel_str}")
+    dense_weight_count_math = fmt_math(rf"{width_str} \times {height_str} \times {channels_str} = {dense_weights_str}")
+    filter_weight_count_math = fmt_math(rf"{kernel_str} \times {kernel_str} \times {channels_str} = {filter_weights_str}")
+    weight_reduction_factor_math = fmt_math(rf"{dense_weights_str} / {filter_weights_str} \approx {reduction_tex_str}")
+```
+
+::: {.quiz type="fill"}
+One dense detector weights every value of a `{python} SelfCheckArchitecturalPrinciplesEngineering.input_image_shape_math` RGB image; a shared `{python} SelfCheckArchitecturalPrinciplesEngineering.kernel_shape_math` filter spans all `{python} SelfCheckArchitecturalPrinciplesEngineering.channels_word_str` channels. The filter needs about ____ times fewer weights.
+
+::: {.answer}
+`{python} SelfCheckArchitecturalPrinciplesEngineering.reduction_str`\. `{python} SelfCheckArchitecturalPrinciplesEngineering.dense_weight_count_math` weights against `{python} SelfCheckArchitecturalPrinciplesEngineering.filter_weight_count_math`, and `{python} SelfCheckArchitecturalPrinciplesEngineering.weight_reduction_factor_math`.
+
+*Learning Objective*: Calculate the parameter saving of a shared convolutional filter.
+:::
+:::
 
 ::: {.quiz type="mcq" answer="B"}
 A vertical edge moves two columns right, and a stride-1 convolutional layer's edge response moves two columns with it. Which property produces that shift?
@@ -3496,7 +3499,7 @@ Backpropagation through time keeps every hidden state for the reverse Jacobian p
 :::
 :::
 
-## Attention: Dynamic Processing {#sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df}
+## Attention: Dynamic Pattern Processing {#sec-network-architectures-attention-mechanisms-dynamic-pattern-processing-22df}
 
 In a sentence such as "The cat, which was sitting by the window overlooking the garden, was sleeping," the subject "cat" and predicate "sleeping" are separated by ten intervening words, yet they form the core syntactic and semantic relationship. Because a recurrent network must step through all ten intervening tokens in order and compress them into one fixed-capacity hidden state (@sec-network-architectures-system-implications-18c3), linking "cat" to "sleeping" without serial transitions or information loss requires an operation that directly computes relevance between any two positions regardless of distance.
 
@@ -4290,7 +4293,7 @@ Attention replaces the serialized hidden-state bottleneck of recurrent models wi
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: ATTENTION: DYNAMIC PROCESSING
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Attention: Dynamic Processing".
+# │ Context: Self-check questions that close "Attention: Dynamic Pattern Processing".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.

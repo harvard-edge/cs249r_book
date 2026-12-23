@@ -63,7 +63,7 @@ Training pays to acquire, label, score, move, and process examples even though t
 
 :::
 
-## The Data Wall {#sec-data-selection-data-selection-fundamentals-e839}
+## The Data Selection Problem {#sec-data-selection-data-selection-fundamentals-e839}
 
 ```{python}
 #| echo: false
@@ -191,7 +191,11 @@ class GPT2DataWall:
     node_energy_kwh_str = fmt_energy(round(node_energy.to(kWh).magnitude, -1) * kWh, unit=kWh, precision=0, commas=True)
 ```
 
-Every example a training run processes costs the same forward pass, backward pass, and optimizer update, whether it teaches the model something new or repeats what the model already knows. A duplicated image, a mislabeled record, and a rare boundary case cost the same arithmetic while contributing very different learning signals. @Sec-model-training made each of those steps as cheap as one machine allows and accounted for a whole run as roughly `{python} GPT2DataWall.training_cost_math` floating-point operations for $\Parameters$ parameters and $\DatasetSize$ tokens. Once each step is cheap, the next saving lies upstream, in choosing which examples deserve a step at all. This waste becomes acute at the **data wall**\index{Data wall!definition}, the point at which the compute available for training grows faster than the supply of novel, high-quality examples to spend it on.[^fn-data-wall-scaling]
+Data selection decides which examples a model trains on, and when. A simple training run makes no such decision, because it takes its dataset as given and visits every example, epoch after epoch. Every example it processes costs the same forward and backward pass, whether it teaches the model something new or repeats what the model already knows. A duplicated image, a mislabeled record, and a rare boundary case cost the same arithmetic while contributing very different learning signals.
+
+Data engineering makes data correct; data selection asks which correct examples are worth training on. @Sec-model-training made each training step as cheap as one machine allows. Once each step is cheap, the next saving lies upstream, in choosing which examples deserve a step at all.
+
+This waste becomes acute at the **data wall**\index{Data wall!definition}, the point at which the compute available for training outruns the supply of novel, high-quality examples to spend it on.[^fn-data-wall-scaling] Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin] [@kaplan2020scaling; @hoffmann2022chinchilla] quantify how model performance improves with dataset size, and teams have responded by collecting ever larger corpora, yet accelerator capacity expands faster than human-generated text and expert annotations. Much of the accessible public web has already been incorporated into large training sets, and specialist labeling grows slowly.
 
 ::: {.column-margin}
 ![](images/svg/data_selection_scaling_saturation.svg){width="100%" fig-alt="Two trend lines labeled compute and data diverge, opening a red-shaded gap labeled wall."}
@@ -199,107 +203,25 @@ Every example a training run processes costs the same forward pass, backward pas
 *Compute outruns high-quality data supply; the widening gap is the data wall.*
 :::
 
-Scaling laws\index{Scaling laws!data-compute asymmetry}[^fn-scaling-laws-origin] [@kaplan2020scaling; @hoffmann2022chinchilla] quantify how model performance improves with dataset size, and teams have responded by collecting ever larger corpora, yet accelerator capacity expands faster than human-generated text and expert annotations. Much of the accessible public web has already been incorporated into large training sets, and specialist labeling grows slowly. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. Their fitted intersection is a constraint scenario, not a forecast of when unique text will run out. That is the wall at frontier scale, on fleets far larger than one machine, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
-
 [^fn-scaling-laws-origin]: **Scaling laws**\index{Scaling laws!power-law origin}: Jared Kaplan and colleagues at Johns Hopkins and OpenAI empirically demonstrated in 2020 that language model loss follows power-law relationships with model size, dataset size, and compute budget over the regimes they studied [@kaplan2020scaling]. Their fitted data exponent was approximately `{python} GPT2DataWall.data_exponent_math` in $\LossFunction \propto \DataScalingLossFactor$. The value is not universal, but the diminishing-return shape makes it possible to reason about when selection becomes more cost-effective than collection.
 
 [^fn-data-wall-scaling]: **Data wall**\index{Data wall!scaling constraint}: Unlike compute (which scales with capital expenditure) or algorithms (which improve through research), the stock of high-quality human-generated text grows slowly; Epoch AI's updated projections estimated that, under the paper's modeled consumption assumptions, models could use datasets roughly equal in size to the stock of public human-generated text between 2026 and 2032 [@villalobos2024will]. The point for systems design is not a fixed calendar deadline; it is that data can become a supply constraint rather than merely an economic one. The wall does not change how many operations $(\Operations)$ a run performs. It lowers the learning each of those operations yields, because once quality data runs short, additional compute spent on repeated or weaker data yields diminishing accuracy regardless of hardware throughput.
+
+The full GPT-2 XL\index{GPT-2!data selection} run that @sec-model-training costed shows the same wall on a single machine. WebText, GPT-2's training corpus [@radford2019language], holds `{python} GPT2DataWall.corpus_gb_str` of text, about `{python} GPT2DataWall.unique_tokens_str` tokens at roughly `{python} GPT2DataWall.bytes_per_token_str` bytes per token. On one machine with `{python} GPT2DataWall.node_accelerators_word_str` accelerators, the estimated training budget completes in about `{python} GPT2DataWall.node_days_str` and is equivalent to roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText.
 
 ::: {.column-margin .margin-pointer}
 ↩ GPT-2, the bandwidth-bound lighthouse for decoder-only language models, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
 :::
 
-The full GPT-2 XL\index{GPT-2!data selection} run that @sec-model-training costed shows the same wall on a single machine. WebText, GPT-2's training corpus [@radford2019language], holds `{python} GPT2DataWall.corpus_gb_str` of text, about `{python} GPT2DataWall.unique_tokens_str` tokens at roughly `{python} GPT2DataWall.bytes_per_token_str` bytes per token. The compute-optimal balance fitted by the Chinchilla study, about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter (developed in @sec-data-selection-computeoptimal-frontier-24ba), gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for GPT-2's `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds.
-
-At `{python} GPT2DataWall.flops_word_str` FLOPs per parameter per token, the estimated training budget of `{python} GPT2DataWall.training_flops_str` corresponds to about `{python} GPT2DataWall.tokens_processed_str` token presentations, equivalent to roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText. This chapter places the same run on one machine with `{python} GPT2DataWall.node_accelerators_str` H100 accelerators running at `{python} GPT2DataWall.mfu_pct_str` model FLOPs utilization (MFU), the fraction of peak arithmetic a training run actually delivers (definition \ref{dfn-training-model-flops-utilization-mfu}), where it completes that budget in about `{python} GPT2DataWall.node_days_str` and `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy.
-
 Less than a week of one machine's compute therefore passes over the whole corpus many times. An engineering team in that position can repeat epochs over the same text, where gradient updates on familiar tokens yield diminishing loss reductions, or it can lower quality thresholds to admit uncurated web text, where noisy and misaligned tokens degrade downstream evaluation. Instead of accepting either penalty, the team can invest in data selection (refining quality filters, constructing difficulty curricula, and synthesizing missing edge cases) to raise the learning return per FLOP.
 
 When *compute* is abundant and *quality data* is scarce, the optimization priority inverts. Selection, not faster kernels, then extracts more learning per dollar, and for teams whose accelerator budget exceeds their curated corpus, the bottleneck shifts from accelerator access to the quality, legality, and diversity of the training data.
 
-The bitter lesson applies here in data terms. A filter written from human intuition about which examples matter is the hand-built expertise the lesson warns against, whereas selection that uses the model's own signals, such as loss, gradient norms, or embedding similarity, scales with compute. Either way, improved rankings must be established against downstream quality and coverage.
+ResNet-50 on ImageNet, the chapter's other running case, shows the opposite pressure: more examples than the training schedule can use well, so that selection saves training time and labels.
 
-::: {.column-margin .margin-pointer}
-↩ The bitter lesson, that general methods using more computation outperform encoded human expertise, is established in @sec-introduction-bitter-lesson-79c7.
-:::
+Yet selection is not free. Every selection strategy incurs its own runtime overhead to score, filter, shuffle, or coordinate samples. An online selection algorithm that executes additional forward passes to rank sample difficulty can consume more accelerator cycles than it saves if its selection overhead exceeds the subsequent reduction in training time. A pipeline claiming a training-time saving must make filtering plus subset training faster than full-data training at the same target quality, the selection inequality of @sec-data-selection-selection-inequality-3b7e. A smaller dataset can also lose what the model needs, because removing the few examples of a rare class may leave average accuracy unchanged while the model fails on that class.
 
-Data engineering makes data correct; data selection asks which correct examples are worth training on. When selection removes processing at matched quality, it shrinks the Data factor ($\text{Samples/Task}$) and therefore the total operations $(\Operations)$ term in the iron law\index{Iron law of ML systems!total operations reduction via data selection} (principle \ref{pri-iron-law}). Selection therefore needs sample value stated relative to compute cost, and the information-compute ratio of @sec-data-selection-informationcompute-ratio-8c0b measures that value as learning signal gained per unit of training compute.
-
-::: {#dfn-data-selection-data-selection .callout-definition title="Data selection"}
-
-***Data selection***\index{Data selection!definition} is the process of retaining, prioritizing, or generating training examples to minimize the end-to-end cost of reaching target quality while preserving required coverage.
-
-1.  **Significance**: Each excluded example removes a forward pass and a backward pass, and excluding a batch of them removes an optimizer update, so selection reduces $\text{Samples/Task}$ and therefore total operations $(\Operations)$ directly.
-2.  **Distinction**: A dataset can pass every data engineering check and still contain many examples that teach the model nothing new; selection judges informativeness and diversity, not correctness.
-3.  **Common pitfall**: Minimizing dataset size instead of end-to-end cost. Scoring, labeling, and lost coverage can erase the savings of a smaller set.
-
-:::
-
-```{python}
-#| echo: false
-#| label: data-selection-savings-calc
-
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ IRON LAW SAVINGS CALCULATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: "Data Selection and the Iron Law" callout
-# │
-# │ Goal: Demonstrate the multiplicative impact of data selection.
-# │ Show: That dataset reduction compounds with hardware and model optimizations.
-# │ How: Contrast additive vs. multiplicative speedup factors for an 8x total gain.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.fmt import fmt_percent, fmt, fmt_usd, check
-from mlsysim import Infrastructure
-from mlsysim.core.units import MILLION, USD, hour
-
-class IronLawSavings:
-    """
-    Namespace for Iron Law Multiplicative Savings.
-    Scenario: 2x Data Selection * 2x Compression * 2x Hardware = 8x Total.
-    """
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Optimization factors
-    factor_data = 2.0
-    factor_model = 2.0
-    factor_hw = 2.0
-
-    # Derived
-    data_pruning_pct = (1 - (1 / factor_data)) * 100
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Step 1: Multiplicative effect
-    total_speedup = factor_data * factor_model * factor_hw
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    additive_sum = factor_data + factor_model + factor_hw
-    check(total_speedup > additive_sum, f"Multiplicative speedup ({total_speedup}x) should exceed additive sum ({additive_sum}).")
-    check(factor_data == 2, "Prose: selection halves the passes")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    dataset_reduction_pct_str = fmt_percent(data_pruning_pct / 100, precision=0, commas=False, style='prose')
-    combined_factor_mult_str = fmt_multiple(round(total_speedup), precision=0, commas=False)
-    factor_data_mult_str = fmt_multiple(round(factor_data), precision=0, commas=False)
-    factor_model_mult_str = fmt_multiple(round(factor_model), precision=0, commas=False)
-    factor_hw_mult_str = fmt_multiple(round(factor_hw), precision=0, commas=False)
-```
-
-Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, a cut that removes repeated and weak tokens rather than unique, useful ones would halve both the `{python} GPT2DataWall.node_days_str` on one `{python} GPT2DataWall.node_accelerators_word_str`-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided quality holds and the training schedule does not compensate by adding optimization steps.
-
-When data selection is combined with model compression and hardware acceleration, those reductions compound\index{Iron law of ML systems!multiplicative savings from data selection} across the multiplicative D·A·M form of the iron law (@eq-intro-dam-iron-law). Data selection reduces $\text{Samples/Task}$ before downstream stages execute it, model-level optimizations reduce $\text{FLOPs/Sample}$, and machine-level optimizations reduce $\text{Seconds/FLOP}$. A `{python} IronLawSavings.factor_data_mult_str` reduction in dataset size paired with `{python} IronLawSavings.factor_model_mult_str` fewer operations per sample and `{python} IronLawSavings.factor_hw_mult_str` higher effective machine throughput yields an `{python} IronLawSavings.combined_factor_mult_str` reduction in run time because each axis divides the work or time the next axis sees. Unpacking the machine factor into the three physical terms of @eq-intro-iron-law ($\Time = \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$) states when that full product holds: once the loader skips discarded records, each removed step drops its bytes, its arithmetic, and its launch overhead together, whereas algorithmic and hardware speedups accelerate the remaining steps only when they shrink whichever physical term dominates.
-
-These compute savings propagate throughout the hardware hierarchy. By decreasing total data volume ($\DataVolume$), deduplication\index{Deduplication!storage and I/O cost reduction} and coreset selection (keeping a small subset that stands in for the full dataset) alleviate storage bandwidth demands, network fabric ingress, and host-to-accelerator PCIe transfers that otherwise leave the accelerator's arithmetic units waiting on input. Upstream, active learning\index{Active learning!labeling cost reduction} curbs annotation budgets by directing human labeling to samples chosen for uncertainty, diversity, or other task-relevant query criteria.
-
-Yet selection is not free. Every selection strategy incurs its own runtime overhead to score, filter, shuffle, or coordinate samples. An online selection algorithm that executes additional forward passes to rank sample difficulty can consume more accelerator cycles than it saves if its selection overhead exceeds the subsequent reduction in training time. A pipeline claiming a training-time saving must make filtering plus subset training faster than full-data training at the same target quality, the selection inequality of @sec-data-selection-selection-inequality-3b7e. Labeling savings and reusable representations require the broader cost accounting of @sec-data-selection-decision-framework-0261.
-
-A learning-theory view of this problem counts the samples needed to reach a test error and treats each sample as free. The systems view counts the FLOPs, bytes, labels, seconds, and joules needed to reach the same quality, including the cost of choosing the samples. In the D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!data selection}, data selection works on the data axis, deciding whether an example warrants processing at all before the algorithm fixes the operations each example costs and the machine fixes how fast those operations run. Removing an example therefore helps at both boundaries of the data axis. At the boundary with the machine, fewer bytes need to be stored, read, and moved to the accelerator. At the boundary with the algorithm, the operations that remain go to examples that still teach the model something, so each one returns more learning.
-
-::: {.column-margin .margin-pointer}
-↩ The D·A·M taxonomy and its three diagnostic axes are established in @sec-introduction-defining-ml-systems-d4af.
-:::
-
-Capturing those savings at both boundaries follows a deliberate optimization ordering\index{Data selection!optimization ordering}, first asking whether a sample is worth processing and only then how to process the remaining workload efficiently. Static pruning\index{Static pruning!definition} acts first by fixing the retained subset before target-model training begins, even when its scoring step uses a smaller proxy model, a cheap stand-in for the model being trained. Because a sample's usefulness changes as the model learns, dynamic selection\index{Dynamic selection!definition} then adapts the training stream (curriculum learning) and the choice of examples for human labels (active learning) as training proceeds. When the available data leaves gaps, synthetic generation\index{Synthetic data generation!definition} creates missing high-value samples on demand through augmentation, simulation, or distillation, in which a larger trained model (a *teacher*) labels the examples.
+Capturing the savings without losing what the model needs relies on levers that act at successive stages of the run\index{Data selection!optimization ordering}. Static pruning\index{Static pruning!definition} acts first by fixing the retained subset before target-model training begins, even when its scoring step uses a smaller proxy model, a cheap stand-in for the model being trained. Because a sample's usefulness changes as the model learns, dynamic selection\index{Dynamic selection!definition} then adapts the training stream (curriculum learning) and the choice of examples for human labels (active learning) as training proceeds. When the available data leaves gaps, synthetic generation\index{Synthetic data generation!definition} creates missing high-value samples on demand through augmentation, generative models, or simulation, and distillation enriches the labels of existing samples with the outputs of a larger trained model (a *teacher*).
 
 Learning from unlabeled data complements these three levers by redefining what counts as a supervision signal. Rather than selecting among labeled examples, semi-supervised and self-supervised methods derive learning targets from the structure of unannotated data. Which levers to use, and in what order, depends on the workload (@fig-data-selection-pipeline).
 
@@ -523,23 +445,106 @@ filllcolor=cyan!90!,Linewidth=0.7pt, filllcirclecolor=cyan!20}};
 
 :::
 
-To make those workload-dependent choices concrete, two lighthouses carry the chapter, each in its own role. GPT-2 XL illustrates the data wall, the compute-optimal diagnosis of whether a run is data-starved, and token-level deduplication. Although GPT-2 XL is bandwidth-bound when it decodes one token at a time, it is compute-bound when it trains on long batches (@sec-model-training), and training is the regime this chapter studies. ResNet-50 on ImageNet\index{ResNet-50!data selection}, the book's compute-bound lighthouse, carries coresets, labels, augmentation, the input pipeline that must feed it, and the decision of which lever to fund.
+Every lever in the chapter removes work at one stage of the machine and adds work of its own, so each must pass a test before it is accepted (@tbl-data-selection-chapter-spine). The next section follows a removed example through the machine to count the work that disappears with it. The tests depend on measuring what examples are worth per unit of compute and on knowing whether a run is short of data or short of compute, which is the subject of the section after it. The levers then follow in the order above, and the closing sections run them on the machine and choose among them.
 
-Both lighthouses run on the book's reference machine, the H100, so every saving can be stated in accelerator seconds and joules, and the measures of value in the next section use both lighthouses. Those seconds are compute-bound figures, which assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them (@sec-model-training-staged-pipeline), and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
-
-Every lever in the chapter removes work at one stage of the machine and adds work of its own, so each must pass a test before it is accepted (@tbl-data-selection-chapter-spine). Each test in the right-hand column depends on measuring what an example is worth, which is the subject of the next section.
-
-| **Section**                       | **Lever and when it acts**                                  | **Work it removes**                          | **Work it adds**                                             | **Test it must pass**                                         |
-|:----------------------------------|:------------------------------------------------------------|:---------------------------------------------|:-------------------------------------------------------------|:--------------------------------------------------------------|
-| **Measuring Data Value**          | Yardsticks for every lever                                  | None                                         | Pilot runs at several data sizes                             | Defines the tests below                                       |
-| **Static Pruning**                | Deduplication, quality filtering, coreset; before training  | Tokens and examples processed in every epoch | Hashing and proxy scoring passes                             | Selection inequality at matched quality and coverage          |
-| **Dynamic Selection**             | Curriculum learning, active learning; during training       | Warmup FLOPs; labels                         | Difficulty scoring, pool scoring rounds, retraining          | Time to target quality; label cost against a random baseline  |
-| **Synthetic Data Generation**     | Augmentation, generative synthesis, distillation; on demand | Collection and labeling of scarce cases      | Host transforms, generator inference, stored teacher targets | Validation on real deployment data                            |
-| **Learning from Unlabeled Data**  | Semi-supervised and self-supervised learning                | Task-specific labels                         | Extra training compute; pretraining                          | Total label and compute cost; reuse across tasks              |
-| **Selection Engineering**         | Running any lever on the machine                            | Accelerator idle time                        | Scoring latency, random reads, worker coordination           | The accelerator stays fed and the inequality holds end to end |
-| **Choosing a Selection Strategy** | Costing the levers and picking among them                   | Investment in levers that do not pay         | Engineering and infrastructure investment                    | Return on investment over the runs that share it              |
+| **Section**                                                                         | **Lever and when it acts**                                  | **Work it removes**                          | **Work it adds**                                             | **Test it must pass**                                         |
+|:------------------------------------------------------------------------------------|:------------------------------------------------------------|:---------------------------------------------|:-------------------------------------------------------------|:--------------------------------------------------------------|
+| **Savings from Data Selection** (@sec-data-selection-what-selection-saves)          | Accounting for every lever                                  | Passes, bytes, and energy per example        | None                                                         | Quality holds on the smaller dataset                          |
+| **Measuring Data Value** (@sec-data-selection-measurement-framework-733b)           | Yardsticks for every lever                                  | None                                         | Pilot runs at several data sizes                             | Defines the tests below                                       |
+| **Static Pruning** (@sec-data-selection-static-pruning-a390)                        | Deduplication, quality filtering, coreset; before training  | Tokens and examples processed in every epoch | Hashing and proxy scoring passes                             | Selection inequality at matched quality and coverage          |
+| **Dynamic Selection** (@sec-data-selection-dynamic-selection-edaa)                  | Curriculum learning, active learning; during training       | Warmup FLOPs; labels                         | Difficulty scoring, pool scoring rounds, retraining          | Time to target quality; label cost against a random baseline  |
+| **Synthetic Data Generation** (@sec-data-selection-synthetic-data-generation-415c)  | Augmentation, generative synthesis, distillation; on demand | Collection and labeling of scarce cases      | Host transforms, generator inference, stored teacher targets | Validation on real deployment data                            |
+| **Learning from Unlabeled Data** (@sec-data-selection-learning-unlabeled-data-5c1e) | Semi-supervised and self-supervised learning                | Task-specific labels                         | Extra training compute; pretraining                          | Total label and compute cost; reuse across tasks              |
+| **Selection Engineering** (@sec-data-selection-selection-engineering-a4eb)          | Running any lever on the machine                            | Scoring stalls, random reads, idle time      | Shards, shuffle-buffer memory, coordination                  | The accelerator stays fed and the inequality holds end to end |
+| **Choosing a Selection Strategy** (@sec-data-selection-decision-framework-0261)     | Costing the levers and picking among them                   | Investment in levers that do not pay         | Cost modeling and pilot runs                                 | Return on investment over the runs that share it              |
 
 : **Chapter Map**: Each section of the chapter, the work its lever removes and adds on the machine, and the test the lever must pass before it is accepted. {#tbl-data-selection-chapter-spine tbl-colwidths="[18,22,20,20,20]"}
+
+## Savings from Data Selection {#sec-data-selection-what-selection-saves}
+
+Leaving an example out of a training run saves more than its arithmetic, and deciding what to leave out costs something of its own. The definition of data selection therefore counts end-to-end cost rather than dataset size.
+
+::: {#dfn-data-selection-data-selection .callout-definition title="Data selection"}
+
+***Data selection***\index{Data selection!definition} is the process of retaining, prioritizing, or generating training examples to minimize the end-to-end cost of reaching target quality while preserving required coverage.
+
+1.  **Significance**: Each excluded example removes a forward pass and a backward pass, and excluding a batch of them removes an optimizer update, so selection reduces $\text{Samples/Task}$ and therefore total operations $(\Operations)$ directly.
+2.  **Distinction**: A dataset can pass every data engineering check and still contain many examples that teach the model nothing new; selection judges informativeness and diversity, not correctness.
+3.  **Common pitfall**: Minimizing dataset size instead of end-to-end cost. Scoring, labeling, and lost coverage can erase the savings of a smaller set.
+
+:::
+
+When selection removes processing at matched quality, it shrinks the Data factor ($\text{Samples/Task}$) and therefore the total operations $(\Operations)$ term in the iron law\index{Iron law of ML systems!total operations reduction via data selection} (principle \ref{pri-iron-law}).
+
+```{python}
+#| echo: false
+#| label: data-selection-savings-calc
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ IRON LAW SAVINGS CALCULATION
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: "Data Selection and the Iron Law" callout
+# │
+# │ Goal: Demonstrate the multiplicative impact of data selection.
+# │ Show: That dataset reduction compounds with hardware and model optimizations.
+# │ How: Contrast additive vs. multiplicative speedup factors for an 8x total gain.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import fmt_percent, fmt, fmt_usd, check
+from mlsysim import Infrastructure
+from mlsysim.core.units import MILLION, USD, hour
+
+class IronLawSavings:
+    """
+    Namespace for Iron Law Multiplicative Savings.
+    Scenario: 2x Data Selection * 2x Compression * 2x Hardware = 8x Total.
+    """
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Optimization factors
+    factor_data = 2.0
+    factor_model = 2.0
+    factor_hw = 2.0
+
+    # Derived
+    data_pruning_pct = (1 - (1 / factor_data)) * 100
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Step 1: Multiplicative effect
+    total_speedup = factor_data * factor_model * factor_hw
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    additive_sum = factor_data + factor_model + factor_hw
+    check(total_speedup > additive_sum, f"Multiplicative speedup ({total_speedup}x) should exceed additive sum ({additive_sum}).")
+    check(factor_data == 2, "Prose: selection halves the passes")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dataset_reduction_pct_str = fmt_percent(data_pruning_pct / 100, precision=0, commas=False, style='prose')
+    combined_factor_mult_str = fmt_multiple(round(total_speedup), precision=0, commas=False)
+    factor_data_mult_str = fmt_multiple(round(factor_data), precision=0, commas=False)
+    factor_model_mult_str = fmt_multiple(round(factor_model), precision=0, commas=False)
+    factor_hw_mult_str = fmt_multiple(round(factor_hw), precision=0, commas=False)
+```
+
+For the GPT-2 XL run, at `{python} GPT2DataWall.flops_word_str` FLOPs per parameter per token, the estimated training budget of `{python} GPT2DataWall.training_flops_str` corresponds to about `{python} GPT2DataWall.tokens_processed_str` token presentations, equivalent to roughly `{python} GPT2DataWall.corpus_passes_str` passes through WebText. This chapter places the same run on one machine with `{python} GPT2DataWall.node_accelerators_str` H100 accelerators running at `{python} GPT2DataWall.mfu_pct_str` model FLOPs utilization (MFU), the fraction of peak arithmetic a training run actually delivers (definition \ref{dfn-training-model-flops-utilization-mfu}), where it completes that budget in about `{python} GPT2DataWall.node_days_str` and `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy.
+
+Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawSavings.dataset_reduction_pct_str` reduction in dataset size directly halves the required forward passes, backward passes, and gradient updates. For the GPT-2 run above, a cut that removes repeated and weak tokens rather than unique, useful ones would halve both the `{python} GPT2DataWall.node_days_str` on one `{python} GPT2DataWall.node_accelerators_word_str`-H100 machine and the `{python} GPT2DataWall.node_energy_kwh_str` of accelerator energy, provided quality holds and the training schedule does not compensate by adding optimization steps.
+
+When data selection is combined with model compression and hardware acceleration, those reductions compound\index{Iron law of ML systems!multiplicative savings from data selection} across the multiplicative D·A·M form of the iron law (@eq-intro-dam-iron-law). Data selection reduces $\text{Samples/Task}$ before downstream stages execute it, model-level optimizations reduce $\text{FLOPs/Sample}$, and machine-level optimizations reduce $\text{Seconds/FLOP}$. A `{python} IronLawSavings.factor_data_mult_str` reduction in dataset size paired with `{python} IronLawSavings.factor_model_mult_str` fewer operations per sample and `{python} IronLawSavings.factor_hw_mult_str` higher effective machine throughput yields an `{python} IronLawSavings.combined_factor_mult_str` reduction in run time because each axis divides the work or time the next axis sees. Unpacking the machine factor into the three physical terms of @eq-intro-iron-law ($\Time = \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$) states when that full product holds: once the loader skips discarded records, each removed step drops its bytes, its arithmetic, and its launch overhead together, whereas algorithmic and hardware speedups accelerate the remaining steps only when they shrink whichever physical term dominates.
+
+These compute savings propagate throughout the hardware hierarchy. By decreasing total data volume ($\DataVolume$), deduplication\index{Deduplication!storage and I/O cost reduction} and coreset selection (keeping a small subset that stands in for the full dataset) alleviate storage bandwidth demands, network fabric ingress, and host-to-accelerator PCIe transfers that otherwise leave the accelerator's arithmetic units waiting on input. Upstream, active learning\index{Active learning!labeling cost reduction} curbs annotation budgets by directing human labeling to samples chosen for uncertainty, diversity, or other task-relevant query criteria.
+
+A learning-theory view of this problem counts the samples needed to reach a test error and treats each sample as free. The systems view counts the FLOPs, bytes, labels, seconds, and joules needed to reach the same quality, including the cost of choosing the samples. In the D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!data selection}, data selection works on the data axis, deciding whether an example warrants processing at all before the algorithm fixes the operations each example costs and the machine fixes how fast those operations run. Removing an example therefore helps at both boundaries of the data axis. At the boundary with the machine, fewer bytes need to be stored, read, and moved to the accelerator. At the boundary with the algorithm, the operations that remain go to examples that still teach the model something, so each one returns more learning.
+
+::: {.column-margin .margin-pointer}
+↩ The D·A·M taxonomy and its three diagnostic axes are established in @sec-introduction-defining-ml-systems-d4af.
+:::
+
+The work that selection adds has to be counted in the same units. Labeling savings and reusable representations require the broader cost accounting of @sec-data-selection-decision-framework-0261. Within the training budget itself, selection needs sample value stated relative to compute cost, and the information-compute ratio of @sec-data-selection-informationcompute-ratio-8c0b measures that value as learning signal gained per unit of training compute.
+
+Because the resource worth saving depends on the workload, two lighthouses carry the chapter, each in its own role. GPT-2 XL illustrates the data wall, the compute-optimal diagnosis of whether a run is data-starved, and token-level deduplication. Although GPT-2 XL is bandwidth-bound when it decodes one token at a time, it is compute-bound when it trains on long batches (@sec-model-training), and training is the regime this chapter studies. ResNet-50 on ImageNet\index{ResNet-50!data selection}, the book's compute-bound lighthouse, carries coresets, labels, augmentation, the input pipeline that must feed it, and the decision of which lever to fund.
+
+Both lighthouses run on the book's reference machine, the H100, so every saving can be stated in accelerator seconds and joules, and the measures of value in the next section use both lighthouses. Those seconds are compute-bound figures, which assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them (@sec-model-training-staged-pipeline), and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
 
 ```{python}
 #| echo: false
@@ -975,7 +980,9 @@ class ChinchillaDiagnostic:
 
 Within the fitted Chinchilla regime, compute-optimal model parameters and training tokens grew at roughly equal rates.[^fn-chinchilla-token-ratio] Training a dense transformer costs approximately `{python} GPT2DataWall.training_cost_math` FLOPs for $\Parameters$ parameters and $\DatasetSize$ tokens, the forward-plus-backward accounting derived for the GPT-2 lighthouse in @sec-model-training-iron-law-training-performance-a53f. Under an equal scaling regime where parameters and tokens grow proportionally ($\Parameters \propto \DatasetSize$), total compute scales quadratically ($\Operations \propto \DatasetSize^2$), directly implying that optimal token count scales as the square root of the compute budget ($\ComputeOptimalTokenCount \propto \sqrt{\Operations}$). Doubling compute therefore corresponds to about $\sqrt{2} - 1$, or `{python} ChinchillaDiagnostic.doubling_token_growth_pct_str`, more tokens under those assumptions. The study's fitted balance, commonly quoted as about `{python} ChinchillaDiagnostic.tokens_per_param_opt_str` tokens per parameter, is the reference value for the diagnostic that follows, not a universal optimum.
 
-GPT-2 sits well short of that reference. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
+The supply of tokens limits how far a run can follow the compute-optimal balance. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. Their fitted intersection is a constraint scenario, not a forecast of when unique text will run out. For the largest runs, on fleets far larger than one machine, that supply is the data wall, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
+
+GPT-2 XL sits well short of that balance. The Chinchilla fit of about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for its `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
 
 [^fn-chinchilla-token-ratio]: [offset=-1mm] **Tokens per parameter**\index{Chinchilla!tokens-per-parameter diagnostic}: The ratio $\DatasetSize/\Parameters$ compares training tokens with model parameters; GPT-3 used approximately `{python} ChinchillaDiagnostic.gpt3_dn_ratio_str` tokens per parameter [@brown2020language], while Llama 2 70B used approximately `{python} ChinchillaDiagnostic.llama2_dn_ratio_str` [@touvron2023llama2]. These descriptive ratios do not establish whether either run is compute-optimal under a different architecture, corpus, objective, or hardware budget. Controlled model-size and token-count sweeps are required for that diagnosis.
 
@@ -1725,6 +1732,12 @@ Because hand-written heuristics can miss subtler quality differences across bill
 ### Coreset selection algorithms {#sec-data-selection-coreset-selection-algorithms-2c74}
 
 Once duplicates and defective records are gone, the remaining samples are unique and valid but still unequal in value, which is the heterogeneity described in @sec-data-selection-case-smaller-datasets-215e. Ranking them requires systematic selection criteria. **Coreset selection**\index{Coreset!definition}\index{Static pruning!coreset selection}[^fn-coreset-geometry-selection] turns the static pruning decision into a coverage problem, in which the goal is the smallest subset that preserves the statistical properties of the entire dataset. The systems decision is where to spend the selection budget, whether on cheap coverage metrics that preserve distributional structure or on costlier training-dynamics scores that better target the decision boundary. That decision also needs a guardrail before any score is applied. Classes, demographic groups, time windows, and rare failure modes that matter at deployment each require a coverage floor, a minimum number of retained examples, because the highest-average-ICR subset can still remove the examples that define production risk. Each floor is chosen from evidence about that slice; one defensible choice is the smallest number of examples at which the slice's held-out accuracy stops improving on its own learning curve (@sec-data-selection-core-metrics-32e9).
+
+The bitter lesson applies here in data terms. A filter written from human intuition about which examples matter is the hand-built expertise the lesson warns against, whereas selection that uses the model's own signals, such as loss, gradient norms, or embedding similarity, scales with compute. Either way, improved rankings must be established against downstream quality and coverage.
+
+::: {.column-margin .margin-pointer}
+↩ The bitter lesson, that general methods using more computation outperform encoded human expertise, is established in @sec-introduction-bitter-lesson-79c7.
+:::
 
 [^fn-coreset-geometry-selection]: **Coreset (core set)**\index{Coreset!etymology}\index{Coreset!geometry origins}: In computational geometry, a small subset can approximate a specified geometric objective within a controlled error factor [@agarwal2005geometric]. Machine learning adapts this idea as a selection principle, but a guarantee for an embedding and distance objective does not by itself guarantee neural-network accuracy. The retained subset must still be validated on the target task.
 

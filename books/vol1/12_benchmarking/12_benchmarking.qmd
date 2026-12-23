@@ -65,10 +65,6 @@ Every optimization claim must eventually face deployment-representative conditio
 
 ## The Benchmark–Production Gap {#sec-benchmarking-machine-learning-benchmarking-framework-70b8}
 
-A model quantized to INT8 can post a large speedup on a synthetic workload and show none under real traffic with variable input sizes and concurrent requests. A pruned model may hold its accuracy on the test set and fail on the edge cases the benchmark never covered. Every engineering claim about speed, size, or energy is a number measured somewhere: on a warm accelerator or a cold one, at a batch of 256 or a batch of one, on curated test images or on whatever a camera returns at night. The **benchmark–production gap**\index{Benchmark-production gap!definition} is the difference between how a machine learning system performs under the conditions a measurement fixed and how it performs under the conditions it meets in deployment. Benchmarking is the engineering discipline that measures this gap before a deployment pays for it, and that narrows it by making the measured conditions match the deployed ones.
-
-@Sec-hardware-acceleration ended on predictions. Its roofline placed ResNet-50's layers against an accelerator's compute and bandwidth ceilings. At INT8 the doubled ridge point (the arithmetic intensity where the compute and bandwidth ceilings meet) moved some of those layers off the compute roof. Before it, @sec-model-compression produced an INT8 artifact a quarter of the FP32 size, and @sec-data-selection reached target accuracy on fewer examples. Each is a favorable local number, computed for one stage in isolation, and the stages interact once they run together on a real machine under real load. Benchmarking measures which of those numbers survive. It comes before serving and operations because every later decision, from how many accelerators to provision to when to roll a model back, rests on measurements made the way this chapter prescribes.
-
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
@@ -87,6 +83,73 @@ from mlsysim import Hardware, Engine, Models
 from mlsysim.core.units import TFLOP, second
 from mlsysim.fmt import fmt_flop_rate, fmt_percent, fmt_time, fmt_multiple, fmt_multiple_range, check
 ```
+
+A model quantized to INT8 can post a large speedup on a synthetic workload and show none under real traffic with variable input sizes and concurrent requests. A pruned model may hold its accuracy on the test set and fail on the edge cases the benchmark never covered. Every measured claim about speed, size, or energy holds under particular conditions: on a warm accelerator or a cold one, at a batch of 256 or a batch of one, on curated test images or on whatever a camera returns at night. A benchmark is a test that produces such a number under stated conditions, so that a claim about a system can be checked. The **benchmark–production gap**\index{Benchmark-production gap!definition} is the difference between how a machine learning system performs under the conditions a measurement fixed and how it performs under the conditions it meets in deployment. Benchmarking is the engineering discipline that exposes this gap before a deployment pays for it, by making the measured conditions match the deployed ones.
+
+A wildlife camera trap shows how the gap opens. The camera runs on battery power, and its low-power host CPU and attached accelerator must classify each frame within a deadline. An engineer who times only the model can find that the accelerator is much faster than the CPU, while timing the whole path, which includes preparing each frame on the CPU, shows a smaller advantage on the same board. A short test also misses the slowdown that begins once the chip heats up, and accuracy measured on daytime photographs says little about frames recorded after dark. Each measurement can be correct and still answer a narrower question than the one the deployment asks.
+
+@Sec-hardware-acceleration ended on predictions. Its roofline placed ResNet-50's layers against an accelerator's compute and bandwidth ceilings. At INT8 the doubled ridge point (the arithmetic intensity where the compute and bandwidth ceilings meet) moved some of those layers off the compute roof. Before it, @sec-model-compression produced an INT8 artifact a quarter of the FP32 size, and @sec-data-selection reached target accuracy on fewer examples. Each is a favorable local number, computed for one stage in isolation, and the stages interact once they run together on a real machine under real load. Benchmarking measures which of those numbers survive. It comes before serving and operations because every later decision, from how many accelerators to provision to when to roll a model back, rests on measurements made the way this chapter prescribes.
+
+ML benchmarking operates across three interdependent dimensions that map directly to the components of any deployed system. **System benchmarking**\index{Benchmarking!system, definition} measures whether the hardware delivers promised performance under realistic workloads or whether memory bandwidth saturation and software dispatch overhead erode the gains. **Model benchmarking**\index{Model benchmarking!definition} measures whether optimization techniques preserve model quality across the full input distribution, not just on curated test sets. **Data benchmarking**\index{Data benchmarking!definition} measures whether the model generalizes to real-world data with all its noise, bias, and distributional shift. Each dimension can independently reveal problems invisible to the others, and a system that passes all three provides far stronger deployment confidence than one evaluated along any single axis.
+
+The three dimensions do not receive equal space. System benchmarking carries most of the chapter, because its measurement problems (how a benchmark is built, at what granularity it measures, which standardized suite it follows, and how it measures training, inference, and power) also shape how models and data are evaluated. Model and data evaluation follow once that machinery is in place, and the summary asks whether all three survive live traffic.
+
+```{python}
+#| echo: false
+#| label: mlperf-resnet50-quality
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MLPERF RESNET-50 QUALITY TARGET
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Every place the chapter names ResNet-50's MLPerf Training quality
+# │          floor, and the FP32 accuracy it is compared with.
+# │ Goal: One source for both, so the chapter's six mentions cannot drift.
+# │ Show: 75.9 percent target; 76.1 percent FP32 top-1.
+# │ How: Literature.Benchmarks (MLPerf Training rules) and the INT8 deployment
+# │      profile scenario. (Added 2026-11-20; these were typed in prose.)
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature, Scenarios
+from mlsysim.fmt import check, fmt_percent
+
+class MLPerfQuality:
+    """ResNet-50's MLPerf Training quality target and FP32 reference accuracy."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    target = Literature.Benchmarks.MLPerfResNet50QualityTarget  # fraction, MLPerf Training rules
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    fp32_top1 = Scenarios.ResNet50Int8ProfileH100.float_top1_pct / 100
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(fp32_top1 > target, "A standard FP32 ResNet-50 must clear the MLPerf quality target.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    target_pct_str = fmt_percent(target, precision=1, commas=False, style="prose")
+    fp32_top1_pct_str = fmt_percent(fp32_top1, precision=1, commas=False, style="prose")
+```
+
+Three lighthouse workloads carry the chapter, each chosen because one resource usually limits it and because it arrives with claims from the preceding chapters. ResNet-50\index{ResNet-50!benchmarking lighthouse}, the book's compute-bound lighthouse, carries the measurement and training half. It is a reference workload of MLPerf Training, an industry benchmark suite, with a published quality target (`{python} MLPerfQuality.target_pct_str` top-1 on ImageNet) and published results from which per-accelerator throughput follows, and its INT8 profile is the one @sec-model-compression modeled and @sec-hardware-acceleration placed on the roofline. MobileNetV2 carries the deployment half. It does far less arithmetic per image than ResNet-50 and is judged by whether each frame meets its deadline within the memory and heat limits of the device. It runs on one edge board in an illustrative scenario assembled from typical parts, a wildlife camera trap whose low-power host CPU and attached INT8 accelerator must classify each frame within its deadline on battery power. The modeled results for that board recur through the chapter. Keyword spotting (KWS), the power-bound lighthouse, carries the power section, where the question is the energy a wake-word detector spends listening rather than how fast it answers.
+
+Three terms recur from here on. A service-level objective (SLO)\index{SLO!first use} is the target a deployed service commits to meet for a measured quantity, such as answering 99 percent of requests within a stated time. A service-level agreement (SLA) is the contract built on such targets. It adds the consequences of missing them, and @sec-benchmarking-latency-tail-latency-5cde defines both formally. The 99th-percentile latency (p99)\index{P99!first use} is the response time that 99 percent of requests meet or beat, so it describes the slowest 1 percent of requests rather than the typical one.
+
+The chapter first asks what a single measurement can establish, and it builds the measurement before it applies it (@tbl-benchmarking-chapter-spine). Benchmark carpentry turns a claim into a test that fixes the task, data, model, metrics, harness, and run rules. Granularity decides how much of the system a test spans, from one kernel to the whole request path, and it is where the roofline's prediction for ResNet-50 meets a measurement. Benchmark suites standardize those choices across organizations. The training and inference sections apply them to ResNet-50, to language models that answer one token at a time, and to MobileNetV2 on its edge board, and power measurement adds the joules, with keyword spotting as the case. Best practices supply the statistics that decide whether a measured difference is real, the rules that let others reproduce it, and the ways incentives distort it. Model and data evaluation test the two dimensions that a hardware result cannot certify, including what a finite test set can and cannot establish and whether a model's confidence matches how often it is right, scored as expected calibration error (ECE). The fallacies and the summary close by asking whether the evidence survives production traffic.
+
+| **Section**                                                                                      | **Claim it tests**                                    | **What is measured**                                                      | **Granularity**                    | **Unit**                   | **Trap it guards against**                                     |
+|:-------------------------------------------------------------------------------------------------|:------------------------------------------------------|:--------------------------------------------------------------------------|:-----------------------------------|:---------------------------|:---------------------------------------------------------------|
+| **Benchmarks as Evidence** (@sec-benchmarking-what-measurement-establishes)                      | A specification predicts delivered performance        | Sustained arithmetic rate against the advertised peak                     | Model on one accelerator           | FLOP/s, percent            | A benchmark score treated as the goal itself                   |
+| **Benchmark Carpentry** (@sec-benchmarking-benchmark-components-97cc)                            | ResNet-50 at INT8 is faster than at FP32              | The claim restated as task, data, model, metric, harness, and run rules   | Set by the claim                   | Stated per metric          | A number reported without its conditions                       |
+| **Benchmarking Granularity** (@sec-benchmarking-benchmarking-granularity-3855)                   | A kernel speedup speeds up the request                | Kernel, model, and request-path time; predicted against measured roofline | Micro, macro, end to end           | s, FLOP/s, B/s             | A component speedup diluted by untouched stages                |
+| **Benchmark Suites** (@sec-benchmarking-system-benchmarking-suites-e946)                         | Two vendors' numbers are comparable                   | A reference workload under shared divisions, scenarios, and run rules     | Model and system                   | Time to quality, queries/s | Favorable conditions chosen separately by each vendor          |
+| **Training Benchmarks** (@sec-benchmarking-training-benchmarks-96da)                             | More accelerators train a model proportionally faster | Time to target accuracy, throughput, scaling efficiency, MFU              | Model on one to eight accelerators | s, images/s, percent       | Throughput that never reaches the quality target               |
+| **Inference Benchmarks** (@sec-benchmarking-inference-benchmarks-2c1f)                           | MobileNetV2 meets its frame deadline on the board     | Latency percentiles, throughput, memory, cold start                       | End to end on one board            | ms (p50, p99), FPS, B      | A mean that hides the tail; a burst that hides throttling      |
+| **Power and Energy Measurement** (@sec-benchmarking-power-measurement-techniques-bcc2)           | The device lasts on its battery                       | Energy over a matched window; average power across the duty cycle         | Device or system boundary          | J per inference, W         | Efficiency quoted at an operating point the device never holds |
+| **Benchmarking Best Practices** (@sec-benchmarking-benchmarking-limitations-best-practices-9d65) | A measured difference is real                         | Repeated runs, paired tests, confidence intervals                         | Any                                | Interval                   | A one-point gap inside sampling noise                          |
+| **Model and Data Evaluation** (@sec-benchmarking-model-data-benchmarking-e0ca)                   | The compressed model is still right on deployed data  | Confidence calibration, slices, coverage, label quality, shift            | Model and dataset                  | ECE, percent per slice     | Aggregate accuracy that hides calibration and subgroup loss    |
+
+: **Chapter Map**: Each section turns one optimization claim into a measurement, names the granularity and unit the measurement uses, and names the trap that a careless version of the measurement falls into. {#tbl-benchmarking-chapter-spine tbl-colwidths="[16,18,22,13,12,19]"}
+
+## Benchmarks as Evidence {#sec-benchmarking-what-measurement-establishes}
+
+A measured rate and an advertised rate can differ widely on the same machine, and the definition of benchmarking rests on that difference.
 
 ```{python}
 #| echo: false
@@ -158,155 +221,17 @@ The iron law predicts how long a workload should take from the data it moves, th
 ↩ The iron law, whose utilization term $\EfficiencyHw$ benchmarks measure against peak, is established in @sec-introduction-iron-law-ml-systems-c32a.
 :::
 
-ML benchmarking operates across three interdependent dimensions that map directly to the components of any deployed system. **System benchmarking**\index{Benchmarking!system, definition} measures whether the hardware delivers promised performance under realistic workloads or whether memory bandwidth saturation and software dispatch overhead erode the gains. **Model benchmarking**\index{Model benchmarking!definition} measures whether optimization techniques preserve model quality across the full input distribution, not just on curated test sets. **Data benchmarking**\index{Data benchmarking!definition} measures whether the model generalizes to real-world data with all its noise, bias, and distributional shift. Each dimension can independently reveal problems invisible to the others, and a system that passes all three provides far stronger deployment confidence than one evaluated along any single axis.
-
-The three dimensions do not receive equal space. System benchmarking carries most of the chapter, because its measurement problems (how a benchmark is built, at what granularity it measures, which standardized suite it follows, and how it measures training, inference, and power) also shape how models and data are evaluated. Model and data evaluation follow once that machinery is in place, and the summary asks whether all three survive live traffic.
-
-```{python}
-#| echo: false
-#| label: mlperf-resnet50-quality
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MLPERF RESNET-50 QUALITY TARGET
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Every place the chapter names ResNet-50's MLPerf Training quality
-# │          floor, and the FP32 accuracy it is compared with.
-# │ Goal: One source for both, so the chapter's six mentions cannot drift.
-# │ Show: 75.9 percent target; 76.1 percent FP32 top-1.
-# │ How: Literature.Benchmarks (MLPerf Training rules) and the INT8 deployment
-# │      profile scenario. (Added 2026-11-20; these were typed in prose.)
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Literature, Scenarios
-from mlsysim.fmt import check, fmt_percent
-
-class MLPerfQuality:
-    """ResNet-50's MLPerf Training quality target and FP32 reference accuracy."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    target = Literature.Benchmarks.MLPerfResNet50QualityTarget  # fraction, MLPerf Training rules
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    fp32_top1 = Scenarios.ResNet50Int8ProfileH100.float_top1_pct / 100
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(fp32_top1 > target, "A standard FP32 ResNet-50 must clear the MLPerf quality target.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    target_pct_str = fmt_percent(target, precision=1, commas=False, style="prose")
-    fp32_top1_pct_str = fmt_percent(fp32_top1, precision=1, commas=False, style="prose")
-```
-
-Three lighthouse workloads carry the chapter, each chosen because one resource usually limits it and because it arrives with claims from the preceding chapters. ResNet-50\index{ResNet-50!benchmarking lighthouse}, the book's compute-bound lighthouse, carries the measurement and training half. It is the MLPerf Training reference workload, with a published quality target (`{python} MLPerfQuality.target_pct_str` top-1 on ImageNet) and a published per-accelerator throughput, and its INT8 profile is the one @sec-model-compression modeled and @sec-hardware-acceleration placed on the roofline. MobileNetV2 carries the deployment half. It does far less arithmetic per image than ResNet-50 yet is still compute-bound in its efficient regime. It runs on one edge board in an illustrative scenario assembled from typical parts, a wildlife camera trap whose low-power host CPU and attached INT8 accelerator must classify each frame within its deadline on battery power. The modeled results for that board recur from the harness through the energy budget. Keyword spotting (KWS), the power-bound lighthouse, carries the power section, where the question is the energy a wake-word detector spends listening rather than how fast it answers. @Tbl-benchmarking-lighthouse-footprints lists each workload's operations and bytes, the quantities every later benchmark either confirms or refutes.
-
-```{python}
-#| echo: false
-#| label: lighthouse-footprints
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ LIGHTHOUSE FOOTPRINTS: OPERATIONS AND BYTES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-benchmarking-lighthouse-footprints immediately below.
-# │
-# │ Goal:    Give the chapter's three workloads equal compute and memory
-# │          accounting before any benchmark is run.
-# │ Show:    Parameters, forward FLOPs, FP32 and INT8 weight bytes, and the
-# │          training state at 16 B/param.
-# │ How:     Registry parameter and FLOP counts; byte widths from units;
-# │          16 B/param mixed-precision Adam convention from model training.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import BYTES_TRAINING_STATE_MIXED_PRECISION, Models
-from mlsysim.core.units import BYTES_FP32, BYTES_INT8, GFLOPs, MFLOPs, MB, KB, param
-from mlsysim.fmt import check, fmt_flops, fmt_memory, fmt_params, fmt_multiple, fmt_int
-
-class LighthouseFootprints:
-    """Operations and bytes for ResNet-50, MobileNetV2, and the DS-CNN keyword spotter."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    resnet = Models.Vision.ResNet50
-    mobilenet = Models.Vision.MobileNetV2
-    kws = Models.Tiny.DS_CNN
-    # convention: FP16 weights and gradients, FP32 master weights and two Adam moments
-    training_bytes = BYTES_TRAINING_STATE_MIXED_PRECISION
-    training_bytes_per_param = training_bytes / param
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
-    resnet_int8 = resnet.size_in_bytes(BYTES_INT8)
-    resnet_train = resnet.parameters * training_bytes_per_param
-    mobilenet_fp32 = mobilenet.size_in_bytes(BYTES_FP32)
-    mobilenet_int8 = mobilenet.size_in_bytes(BYTES_INT8)
-    mobilenet_train = mobilenet.parameters * training_bytes_per_param
-    kws_fp32 = kws.size_in_bytes(BYTES_FP32)
-    kws_int8 = kws.size_in_bytes(BYTES_INT8)
-    kws_train = kws.parameters * training_bytes_per_param
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(training_bytes.to("B").magnitude == 16, "Prose: training state uses 16 bytes per parameter")
-    check((resnet_fp32 / resnet_int8).to("").magnitude == 4, "INT8 weights must be a quarter of FP32.")
-    check(resnet.inference_flops > 10 * mobilenet.inference_flops, "ResNet-50 should cost over 10x MobileNetV2 per image.")
-    check(kws_int8.to(KB).magnitude < 300, "The INT8 keyword spotter should fit in a few hundred kilobytes.")
-    check(mobilenet_int8.to(MB).magnitude < 10, "Prose: MobileNetV2 INT8 fits in a few MB")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    training_bytes_str = fmt_int(training_bytes.to("B").magnitude)
-    resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
-    resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
-    resnet_fp32_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=False)
-    resnet_int8_str = fmt_memory(resnet_int8, unit=MB, precision=1, commas=False)
-    resnet_train_str = fmt_memory(resnet_train, unit=MB, precision=1, commas=False)
-    mobilenet_params_str = fmt_params(mobilenet.parameters, scale="M", precision=1, commas=False)
-    mobilenet_mflop_str = fmt_flops(mobilenet.inference_flops, unit=MFLOPs, precision=0, commas=False)
-    mobilenet_fp32_str = fmt_memory(round(mobilenet_fp32.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
-    mobilenet_int8_str = fmt_memory(round(mobilenet_int8.to(MB).magnitude, 1) * MB, unit=MB, precision=1, commas=False)
-    mobilenet_train_str = fmt_memory(round(mobilenet_train.to(MB).magnitude, 1) * MB, unit=MB, precision=1, commas=False)
-    kws_params_str = fmt_params(kws.parameters, scale="K", precision=0, commas=False)
-    kws_mflop_str = fmt_flops(kws.inference_flops, unit=MFLOPs, precision=0, commas=False)
-    kws_fp32_str = fmt_memory(kws_fp32, unit=KB, precision=0, commas=False)
-    kws_int8_str = fmt_memory(kws_int8, unit=KB, precision=0, commas=False)
-    kws_train_str = fmt_memory(kws_train, unit=MB, precision=1, commas=False)
-    flops_ratio_mult_str = fmt_multiple((resnet.inference_flops / mobilenet.inference_flops).to("").magnitude, precision=1, commas=False)
-```
-
-| **Workload**     |                    **Parameters**                    |                  **Forward FLOPs**                  |                 **Weights (FP32)**                 |                 **Weights (INT8)**                 | **Training state (`{python} LighthouseFootprints.training_bytes_str` B/param)** |
-|:-----------------|:----------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------:|:-------------------------------------------------------------------------------:|
-| **ResNet-50**    |  `{python} LighthouseFootprints.resnet_params_str`   |   `{python} LighthouseFootprints.resnet_gflop_str`  |  `{python} LighthouseFootprints.resnet_fp32_str`   |  `{python} LighthouseFootprints.resnet_int8_str`   |                 `{python} LighthouseFootprints.resnet_train_str`                |
-| **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` |               `{python} LighthouseFootprints.mobilenet_train_str`               |
-| **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |                  `{python} LighthouseFootprints.kws_train_str`                  |
-
-: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, so that every later measurement can be checked against what the workload must compute and move. The DS-CNN row uses an illustrative keyword spotter. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
-
-The table already separates the halves of the chapter. ResNet-50 does `{python} LighthouseFootprints.flops_ratio_mult_str` MobileNetV2's arithmetic per image, so its training benchmarks are about whether an accelerator sustains its rate; MobileNetV2's INT8 weights fit in a few megabytes, so its deployment benchmarks are about latency, sustained thermal state, and energy on a small board.
-
-::: {.column-margin .margin-pointer}
-↩ MobileNetV2, the lighthouse model for edge latency, is established in @sec-network-architectures-efficient-architectures-keyword-spotting-0625.
-:::
-
 Each stage of a deployment pipeline arrives with a favorable number from its own chapter, such as a smaller quantized model file or a faster accelerator kernel. The benchmarking question is which of those local numbers still hold once the stages run together on the target device, and three principles guide how the chapter answers it.
 
 First, *benchmarks are proxies, not truth.*\index{Benchmarking!benchmarks as proxies} In traditional computing benchmarks such as SPEC CPU, correctness is a rigid functional specification (a sorting routine either sorts the list or fails), whereas an ML benchmark is a soft empirical proxy defined over a finite dataset such as ImageNet while the deployed world keeps shifting. Every benchmark also fixes operating conditions that may not match deployment: a system can achieve high sample throughput when every input is available at once and far fewer queries per second (QPS) when requests arrive over time under a latency bound, the two regimes MLPerf calls Offline and Server (@sec-benchmarking-mlperf-execution-scenarios-89f0). Designing solely for the benchmark is therefore a form of overfitting, and the critical question is always what the benchmark does not measure.
 
 Second, Goodhart's law governs benchmark rankings.[^fn-goodharts-law-metric]\index{Goodhart's law!metric trap} "When a measure becomes a target, it ceases to be a good measure." Teams that optimize for benchmark rankings often produce systems that excel in evaluation but fail in production. Benchmark-specific optimizations frequently degrade characteristics that matter for deployment: robustness, calibration, and efficiency.
 
-Third, end-to-end beats component metrics\index{Benchmarking!end-to-end vs. component metrics}. A component speedup is diluted by every stage of the request it does not touch, and the dilution follows Amdahl's law; @sec-benchmarking-benchmarking-granularity-3855 quantifies it on a vision pipeline. These principles reappear throughout the methodology and return as misconceptions in @sec-benchmarking-fallacies-pitfalls-9781.
-
-Three terms recur from here on. A service-level objective (SLO)\index{SLO!first use} is the target a deployed service commits to meet for a measured quantity, such as answering 99 percent of requests within a stated time. A service-level agreement (SLA) is the contract built on such targets. It adds the consequences of missing them, and @sec-benchmarking-latency-tail-latency-5cde defines both formally. The 99th-percentile latency (p99)\index{P99!first use} is the response time that 99 percent of requests meet or beat, so it describes the slowest 1 percent of requests rather than the typical one.
-
 [^fn-goodharts-law-metric]: **Goodhart's law**\index{Goodhart's law!etymology}: @goodhart1984 articulated the original 1975 Bank of England observation on monetary policy; @strathern1997improving generalized it into the form quoted above. The original context was macroeconomics: once a monetary aggregate became an official policy target, banks changed behavior to game the metric, destroying its predictive value. In ML, the same failure mode recurs structurally: BLEU rewards n-gram overlap [@papineni2001], ImageNet rewards performance on a fixed visual distribution [@deng2009; @recht2019imagenet], and benchmark leaderboards can incentivize test-set-specific tuning.
 
-The chapter builds the measurement before it applies it (@tbl-benchmarking-chapter-spine). Benchmark carpentry turns a claim into a test that fixes the task, data, model, metrics, harness, and run rules. Granularity decides how much of the system a test spans, from one kernel to the whole request path, and it is where the roofline's prediction for ResNet-50 meets a measurement. Benchmark suites standardize those choices across organizations. The training and inference sections apply them to ResNet-50 and to MobileNetV2 on its edge board, and power measurement adds the joules, with keyword spotting as the case. Best practices supply the statistics that decide whether a measured difference is real, and model and data evaluation test the two dimensions that a hardware result cannot certify, including whether a model's confidence matches how often it is right, scored as expected calibration error (ECE). The fallacies and the summary close by asking whether the evidence survives production traffic.
+Third, end-to-end beats component metrics\index{Benchmarking!end-to-end vs. component metrics}. A component speedup is diluted by every stage of the request it does not touch, and the dilution follows Amdahl's law; @sec-benchmarking-benchmarking-granularity-3855 quantifies it on a vision pipeline. These principles reappear throughout the methodology and return as misconceptions in @sec-benchmarking-fallacies-pitfalls-9781.
 
-| **Section**                      | **Claim it tests**                                    | **What is measured**                                                      | **Granularity**                    | **Unit**               | **Trap it guards against**                                     |
-|:---------------------------------|:------------------------------------------------------|:--------------------------------------------------------------------------|:-----------------------------------|:-----------------------|:---------------------------------------------------------------|
-| **Benchmark Carpentry**          | ResNet-50 at INT8 is faster than at FP32              | The claim restated as task, data, model, metric, harness, and run rules   | Set by the claim                   | Stated per metric      | A number reported without its conditions                       |
-| **Benchmarking Granularity**     | A kernel speedup speeds up the request                | Kernel, model, and request-path time; predicted against measured roofline | Micro, macro, end to end           | s, FLOP/s, B/s         | A component speedup diluted by untouched stages                |
-| **Benchmark Suites**             | Two vendors' numbers are comparable                   | A reference workload under shared divisions, scenarios, and run rules     | Model and system                   | Time to quality, QPS   | Favorable conditions chosen separately by each vendor          |
-| **Training Benchmarks**          | More accelerators train a model proportionally faster | Time to target accuracy, throughput, scaling efficiency, MFU              | Model on one to eight accelerators | s, images/s, percent   | Throughput that never reaches the quality target               |
-| **Inference Benchmarks**         | MobileNetV2 meets its frame deadline on the board     | Latency percentiles, throughput, memory, cold start                       | End to end on one board            | ms (p50, p99), FPS, B  | A mean that hides the tail; a burst that hides throttling      |
-| **Power and Energy Measurement** | The device lasts on its battery                       | Energy over a matched window; average power across the duty cycle         | Device or system boundary          | J per inference, W     | Efficiency quoted at an operating point the device never holds |
-| **Benchmarking Best Practices**  | A measured difference is real                         | Repeated runs, paired tests, confidence intervals                         | Any                                | Interval               | A one-point gap inside sampling noise                          |
-| **Model and Data Evaluation**    | The compressed model is still right on deployed data  | Confidence calibration, slices, coverage, label quality, shift            | Model and dataset                  | ECE, percent per slice | Aggregate accuracy that hides calibration and subgroup loss    |
-
-: **Chapter Map**: Each section turns one optimization claim into a measurement, names the granularity and unit the measurement uses, and names the trap that a careless version of the measurement falls into. {#tbl-benchmarking-chapter-spine tbl-colwidths="[16,18,22,13,12,19]"}
-
-Knowing *what* to measure is only half of the problem. Measuring incorrectly, with the wrong workload, a biased baseline, or an uncontrolled variable, produces numbers that look precise and mislead the decision they inform. The history of computing benchmarks[^fn-benchmark-etymology-surveying] is full of technically sound metrics applied with flawed methodology, from compiler-gamed Whetstone scores to throughput claims that predict nothing about sustained workloads (@sec-benchmarking-historical-context-7350). The defense is construction. A benchmark must be built so that it measures what its claim says, and that construction is where the chapter begins.
+Knowing *what* to measure is only half of the problem. Measuring incorrectly, with the wrong workload, a biased baseline, or an uncontrolled variable, produces numbers that look precise and mislead the decision they inform. The history of computing benchmarks[^fn-benchmark-etymology-surveying] is full of technically sound metrics applied with flawed methodology, from compiler-gamed Whetstone scores to throughput claims that predict nothing about sustained workloads (@sec-benchmarking-historical-context-7350). The defense is construction. A benchmark must be built so that it measures what its claim says, and the next section begins that construction.
 
 [^fn-benchmark-etymology-surveying]: **Benchmark**\index{Benchmark!etymology}: From surveying, where a "bench mark" was a horizontal cut in stone serving as a fixed elevation reference. The term entered computing in the 1970s to describe standardized comparison points, and the surveying metaphor carries a systems lesson. Just as an elevation measurement is meaningless without a calibrated reference, an ML throughput number is meaningless without controlled workloads, thermal state, and precision settings.
 
@@ -527,6 +452,90 @@ class BertModelSpecs:
 ```
 
 Even on the same ImageNet validation split, two ResNet-50 benchmarks cannot be compared if one team alters layer widths or swaps the runtime while the other changes the accelerator. In systems benchmarking, the model defines the execution workload because its computational graph sets arithmetic intensity, memory footprint, and communication topology. Selecting and fixing the benchmark model determines whether measured performance variations reflect architectural efficiency, software runtime optimizations, or raw accelerator capacity. Evaluating an architectural modification requires holding the runtime and hardware target constant. Conversely, evaluating hardware platforms or software execution engines requires standardizing on a fixed, representative model graph so that throughput differences isolate execution efficiency rather than mathematical changes to the workload.
+
+For the chapter's three lighthouse workloads, @tbl-benchmarking-lighthouse-footprints lists the operations and bytes that those fixed graphs imply, the reference against which later measurements are read.
+
+```{python}
+#| echo: false
+#| label: lighthouse-footprints
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ LIGHTHOUSE FOOTPRINTS: OPERATIONS AND BYTES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-benchmarking-lighthouse-footprints immediately below.
+# │
+# │ Goal:    Give the chapter's three workloads equal compute and memory
+# │          accounting before any benchmark is run.
+# │ Show:    Parameters, forward FLOPs, FP32 and INT8 weight bytes, and the
+# │          training state at 16 B/param.
+# │ How:     Registry parameter and FLOP counts; byte widths from units;
+# │          16 B/param mixed-precision Adam convention from model training.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import BYTES_TRAINING_STATE_MIXED_PRECISION, Models
+from mlsysim.core.units import BYTES_FP32, BYTES_INT8, GFLOPs, MFLOPs, MB, KB, param
+from mlsysim.fmt import check, fmt_flops, fmt_memory, fmt_params, fmt_multiple, fmt_int
+
+class LighthouseFootprints:
+    """Operations and bytes for ResNet-50, MobileNetV2, and the DS-CNN keyword spotter."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    resnet = Models.Vision.ResNet50
+    mobilenet = Models.Vision.MobileNetV2
+    kws = Models.Tiny.DS_CNN
+    # convention: FP16 weights and gradients, FP32 master weights and two Adam moments
+    training_bytes = BYTES_TRAINING_STATE_MIXED_PRECISION
+    training_bytes_per_param = training_bytes / param
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    resnet_fp32 = resnet.size_in_bytes(BYTES_FP32)
+    resnet_int8 = resnet.size_in_bytes(BYTES_INT8)
+    resnet_train = resnet.parameters * training_bytes_per_param
+    mobilenet_fp32 = mobilenet.size_in_bytes(BYTES_FP32)
+    mobilenet_int8 = mobilenet.size_in_bytes(BYTES_INT8)
+    mobilenet_train = mobilenet.parameters * training_bytes_per_param
+    kws_fp32 = kws.size_in_bytes(BYTES_FP32)
+    kws_int8 = kws.size_in_bytes(BYTES_INT8)
+    kws_train = kws.parameters * training_bytes_per_param
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(training_bytes.to("B").magnitude == 16, "Prose: training state uses 16 bytes per parameter")
+    check((resnet_fp32 / resnet_int8).to("").magnitude == 4, "INT8 weights must be a quarter of FP32.")
+    check(resnet.inference_flops > 10 * mobilenet.inference_flops, "ResNet-50 should cost over 10x MobileNetV2 per image.")
+    check(kws_int8.to(KB).magnitude < 300, "The INT8 keyword spotter should fit in a few hundred kilobytes.")
+    check(mobilenet_int8.to(MB).magnitude < 10, "Prose: MobileNetV2 INT8 fits in a few MB")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    training_bytes_str = fmt_int(training_bytes.to("B").magnitude)
+    resnet_params_str = fmt_params(resnet.parameters, scale="M", precision=1, commas=False)
+    resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
+    resnet_fp32_str = fmt_memory(resnet_fp32, unit=MB, precision=1, commas=False)
+    resnet_int8_str = fmt_memory(resnet_int8, unit=MB, precision=1, commas=False)
+    resnet_train_str = fmt_memory(resnet_train, unit=MB, precision=1, commas=False)
+    mobilenet_params_str = fmt_params(mobilenet.parameters, scale="M", precision=1, commas=False)
+    mobilenet_mflop_str = fmt_flops(mobilenet.inference_flops, unit=MFLOPs, precision=0, commas=False)
+    mobilenet_fp32_str = fmt_memory(round(mobilenet_fp32.to(MB).magnitude) * MB, unit=MB, precision=0, commas=False)
+    mobilenet_int8_str = fmt_memory(round(mobilenet_int8.to(MB).magnitude, 1) * MB, unit=MB, precision=1, commas=False)
+    mobilenet_train_str = fmt_memory(round(mobilenet_train.to(MB).magnitude, 1) * MB, unit=MB, precision=1, commas=False)
+    kws_params_str = fmt_params(kws.parameters, scale="K", precision=0, commas=False)
+    kws_mflop_str = fmt_flops(kws.inference_flops, unit=MFLOPs, precision=0, commas=False)
+    kws_fp32_str = fmt_memory(kws_fp32, unit=KB, precision=0, commas=False)
+    kws_int8_str = fmt_memory(kws_int8, unit=KB, precision=0, commas=False)
+    kws_train_str = fmt_memory(kws_train, unit=MB, precision=1, commas=False)
+    flops_ratio_mult_str = fmt_multiple((resnet.inference_flops / mobilenet.inference_flops).to("").magnitude, precision=1, commas=False)
+```
+
+| **Workload**     |                    **Parameters**                    |                  **Forward FLOPs**                  |                 **Weights (FP32)**                 |                 **Weights (INT8)**                 | **Training state (`{python} LighthouseFootprints.training_bytes_str` B/param)** |
+|:-----------------|:----------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------:|:--------------------------------------------------:|:-------------------------------------------------------------------------------:|
+| **ResNet-50**    |  `{python} LighthouseFootprints.resnet_params_str`   |   `{python} LighthouseFootprints.resnet_gflop_str`  |  `{python} LighthouseFootprints.resnet_fp32_str`   |  `{python} LighthouseFootprints.resnet_int8_str`   |                 `{python} LighthouseFootprints.resnet_train_str`                |
+| **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` |               `{python} LighthouseFootprints.mobilenet_train_str`               |
+| **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |                  `{python} LighthouseFootprints.kws_train_str`                  |
+
+: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, so that every later measurement can be checked against what the workload must compute and move. The DS-CNN row uses an illustrative keyword spotter. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
+
+The table already separates the halves of the chapter. ResNet-50 does `{python} LighthouseFootprints.flops_ratio_mult_str` MobileNetV2's arithmetic per image, so its training benchmarks are about whether an accelerator sustains its rate; MobileNetV2's INT8 weights fit in a few megabytes, so its deployment benchmarks are about latency, sustained thermal state, and energy on a small board.
+
+::: {.column-margin .margin-pointer}
+↩ MobileNetV2, the lighthouse model for edge latency, is established in @sec-network-architectures-efficient-architectures-keyword-spotting-0625.
+:::
 
 Baseline models\index{Baseline model!reference point selection} establish the empirical reference point for a target domain. Rather than toy algorithms, systems benchmarks rely on canonical workloads whose computational profiles and memory access patterns are well-characterized. In vision, ResNet-50 plays this role, which is why the chapter's claim is stated on it. In language processing, BERT[^fn-bert-benchmark-evaluation] serves as a standard baseline because its multi-head self-attention and dense feed-forward blocks exercise both compute-bound matrix multiplications and memory-bandwidth-bound reduction operations.
 
@@ -1867,7 +1876,7 @@ Widening the beam by `{python} GoodhartBLEUCalc.candidate_ratio_mult_str` multip
 
 ### System benchmarks {#sec-benchmarking-system-benchmarks-393c}
 
-Hardware specifications advertise peak arithmetic rates that application workloads do not sustain. ResNet-50 training, for example, achieves far less model arithmetic than an H100's dense FP16 peak (@sec-benchmarking-machine-learning-benchmarking-framework-70b8). System benchmarks expose that gap by running standardized ML workloads across hardware architectures, memory systems, and interconnects rather than relying on spec-sheet peaks alone.
+Isolating what the hardware and its software contribute starts from the peak rates that specifications advertise, which application workloads do not sustain. ResNet-50 training, for example, achieves far less model arithmetic than an H100's dense FP16 peak (@sec-benchmarking-what-measurement-establishes). System benchmarks expose that gap by running standardized ML workloads across hardware architectures, memory systems, and interconnects rather than relying on spec-sheet peaks alone.
 
 ```{python}
 #| echo: false
@@ -3033,7 +3042,7 @@ Unlike data centers with kilowatt-scale power delivery and active cooling infras
 \endgroup
 ```
 
-Consider a smartphone camera executing real-time object detection at 30 frames per second within a 3 W to 5 W thermal envelope. In this setting, an efficient architecture such as MobileNet serves as a realistic benchmark target where a larger ResNet model would violate thermal limits, despite the larger model's superior accuracy in cloud evaluations. An edge benchmark must therefore evaluate accuracy jointly with sustained power and thermal dissipation. The peak-versus-sustained gap (@sec-benchmarking-machine-learning-benchmarking-framework-70b8) is especially acute at the edge, because a passively cooled device sheds heat poorly. As junction temperatures rise, the dynamic thermal management (DTM) controller scales down operating voltage and clock frequency, causing sustained throughput to drop sharply below burst-mode peaks. That thermal mechanism makes the cooling configuration part of the benchmark specification.
+Consider a smartphone camera executing real-time object detection at 30 frames per second within a 3 W to 5 W thermal envelope. In this setting, an efficient architecture such as MobileNet serves as a realistic benchmark target where a larger ResNet model could exceed the thermal limits even if it scored higher in cloud evaluations. An edge benchmark must therefore evaluate accuracy jointly with sustained power and thermal dissipation. The peak-versus-sustained gap (@sec-benchmarking-what-measurement-establishes) is especially acute at the edge, because a passively cooled device sheds heat poorly. As junction temperatures rise, the dynamic thermal management (DTM) controller scales down operating voltage and clock frequency, causing sustained throughput to drop sharply below burst-mode peaks. That thermal mechanism makes the cooling configuration part of the benchmark specification.
 
 ::: {#exmp-benchmarking-benchmarking-edge .callout-example title="Benchmarking the edge"}
 
@@ -3617,7 +3626,7 @@ class PowerClaimGapCalc:
 
 Estimating device energy from a vendor datasheet is unreliable because energy is the one benchmark quantity that cannot be read off a clock or inferred from isolated peak ratings. A chip vendor may advertise "`{python} PowerClaimGapCalc.datasheet_tops_str` at `{python} PowerClaimGapCalc.datasheet_w_str`," yet under sustained inference load it delivers only `{python} PowerClaimGapCalc.sustained_tops_str` while drawing `{python} PowerClaimGapCalc.sustained_w_str`. The datasheet watts were read at a lighter operating point than the one the workload holds, and thermal throttling lowers throughput once the chip heats. That `{python} PowerClaimGapCalc.efficiency_gap_mult_str` efficiency gap between the datasheet and reality goes undetected until deployment unless power is integrated over a stated measurement boundary and window under load. For a duty-cycled device, total energy also depends on how the hardware spends the idle intervals between inferences. KWS, the book's power-bound lighthouse, carries the measurement of energy in this section because a wake-word detector is judged by how long it listens on a battery rather than by how fast it answers, while the edge board's frames and the data center's racks serve as high-duty-cycle contrasts.
 
-The gap between datasheet and sustained efficiency matters because @sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28 defines acceleration by its compute-density and performance-per-watt gains, making TOPS/W\index{TOPS/W!primary design objective} a primary design objective alongside raw TOPS. Power benchmarks validate whether efficiency-optimized accelerators deliver their promised energy savings. TOPS/W is particularly susceptible to gaming because it is a ratio of two separately quotable peaks. A vendor can read the numerator (operations) at the batch size and precision that maximize throughput and the denominator (watts) at a near-idle operating point. The advertised efficiency then describes a state the chip never occupies under real load. Power benchmarks close that loophole by fixing the workload and the measurement window, forcing the numerator and denominator to be read at the same operating point.
+The gap between datasheet and sustained efficiency matters because @sec-hardware-acceleration-evolution-hardware-specialization-fdb7 defines acceleration by its compute-density and performance-per-watt gains, making TOPS/W\index{TOPS/W!primary design objective} a primary design objective alongside raw TOPS. Power benchmarks validate whether efficiency-optimized accelerators deliver their promised energy savings. TOPS/W is particularly susceptible to gaming because its two halves can be quoted from different operating points. A vendor can read the numerator (operations) at the batch size and precision that maximize throughput and the denominator (watts) at a near-idle operating point. The advertised efficiency then describes a state the chip never occupies under real load. Power benchmarks close that loophole by fixing the workload and the measurement window, forcing the numerator and denominator to be read at the same operating point.
 
 ::: {.column-margin}
 ```{=latex}
@@ -4758,7 +4767,7 @@ While the hardware lottery is an unintended consequence of hardware specializati
 
 Benchmark engineering occurs when developers tune hyperparameters, preprocessing pipelines, or execution paths specifically to maximize benchmark scores rather than generalizable performance. Legitimate optimization respects the run rules and declared workload; misleading benchmark engineering exploits restricted test conditions while making broader claims that the evidence cannot support. For example, an inference pipeline might hardcode input tensor dimensions and pad batches specifically to match the memory stride of an accelerator's GEMM tile configuration. Such a pipeline achieves peak throughput on fixed benchmark shapes while triggering costly kernel fallbacks and memory reallocations on arbitrary production inputs. Similarly, fine-tuning an evaluation pipeline to match the formatting biases of an automated evaluation model produces high leaderboard rankings that fail when interacting with unstructured human dialogue.
 
-Procurement contracts and marketing claims reward exactly this tuning. It is Goodhart's law (@sec-benchmarking-machine-learning-benchmarking-framework-70b8) acting on an organization rather than on a single team's choice of metric.
+Procurement contracts and marketing claims reward exactly this tuning. It is Goodhart's law (@sec-benchmarking-what-measurement-establishes) acting on an organization rather than on a single team's choice of metric.
 
 To keep this benchmark gaming\index{Benchmark gaming!distorting performance metrics} from corrupting procurement and engineering evaluations, standardized suites enforce strict run rules backed by reference implementations, submission audits, and division boundaries. Their rules forbid three classes of non-generalizable shortcuts:
 
@@ -5842,7 +5851,7 @@ The apparent clarity of isolated benchmark numbers\index{Benchmarking!fallacy of
 
 **Pitfall**: *Optimizing exclusively for benchmark metrics without considering broader system requirements.*
 
-Benchmark leaderboards incentivize aggressive optimization, but the optimizations that climb rankings often degrade the very characteristics production demands. This exemplifies Goodhart's law (@sec-benchmarking-machine-learning-benchmarking-framework-70b8), whose organizational form @sec-benchmarking-organizational-strategic-issues-d25a examined. In one illustrative scenario, a team reduces inference latency from `{python} FallaciesPitfallsSetup.pre_quant_latency_ms_str` to `{python} FallaciesPitfallsSetup.post_quant_latency_ms_str` through aggressive quantization, improving MLPerf ranking by `{python} FallaciesPitfallsSetup.ranking_improvement_str` positions while degrading calibration such that prediction confidence scores become unreliable for downstream decision-making. Another team improves ImageNet accuracy by `{python} FallaciesPitfallsSetup.accuracy_improvement_pp_str` percentage points through extensive hyperparameter tuning, yet the optimized model consumes `{python} FallaciesPitfallsSetup.energy_increase_pct_str` more energy and suffers `{python} FallaciesPitfallsSetup.ood_degradation_pct_str` worse performance on out-of-distribution images from production cameras.
+Benchmark leaderboards incentivize aggressive optimization, but the optimizations that climb rankings often degrade the very characteristics production demands. This exemplifies Goodhart's law (@sec-benchmarking-what-measurement-establishes), whose organizational form @sec-benchmarking-organizational-strategic-issues-d25a examined. In one illustrative scenario, a team reduces inference latency from `{python} FallaciesPitfallsSetup.pre_quant_latency_ms_str` to `{python} FallaciesPitfallsSetup.post_quant_latency_ms_str` through aggressive quantization, improving MLPerf ranking by `{python} FallaciesPitfallsSetup.ranking_improvement_str` positions while degrading calibration such that prediction confidence scores become unreliable for downstream decision-making. Another team improves ImageNet accuracy by `{python} FallaciesPitfallsSetup.accuracy_improvement_pp_str` percentage points through extensive hyperparameter tuning, yet the optimized model consumes `{python} FallaciesPitfallsSetup.energy_increase_pct_str` more energy and suffers `{python} FallaciesPitfallsSetup.ood_degradation_pct_str` worse performance on out-of-distribution images from production cameras.
 
 :::
 

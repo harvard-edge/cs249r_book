@@ -136,88 +136,37 @@ class GPT2DecodeDispatch:
     batch_word_str = fmt_word(decode.batch_size)
 ```
 
-A few lines of Python can express one decoding step of a language model: embed the newest token, pass it through every transformer block, and project the result onto the vocabulary. The accelerator never sees those lines. It sees a stream of kernels,[^fn-kernel-gpu-dispatch] the compiled routines it executes one launch at a time, together with memory allocations and copies, and the machine learning framework is the software that turns the first into the second. @Sec-network-architectures fixed *what* work each architecture performs, but it left open *when* each operation runs, *how* its gradients are computed, and *which* kernel on which device executes it.
+A few lines of Python can express one decoding step of a language model: embed the newest token, pass it through every transformer block, and project the result onto the vocabulary. The accelerator never sees those lines. It sees a stream of kernels, the compiled routines it executes one launch at a time, together with memory allocations and copies, and the machine learning framework is the software that turns the first into the second. The framework\index{ML framework!compiler analogy} plays the role for a model that a compiler plays for a C program. @Sec-network-architectures fixed *what* work each architecture performs, but it left open *when* each operation runs, *how* its gradients are computed, and *which* kernel on which device executes it.
 
-[^fn-kernel-gpu-dispatch]: **Kernel (GPU)**\index{Operator kernel!GPU definition}: In GPU programming, a kernel is the function dispatched to execute in parallel across thousands of threads. Each kernel launch costs about `{python} GPT2DecodeDispatch.launch_value_str` $\MicroUnitPrefix$s of CPU-side overhead for parameter assembly and GPU signaling, and an eager framework's Python dispatch adds about `{python} GPT2DecodeDispatch.dispatch_value_str` $\MicroUnitPrefix$s more before the launch, the split this chapter's overhead model uses. Small, unfused operations therefore spend more time on launch overhead $(\Latency)$ than on useful arithmetic. Kernel fusion, which merges several operations into one kernel (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8), reduces the kernel count and is therefore a direct attack on the overhead term of the iron law.
+GPT-2 XL, the book's bandwidth-bound lighthouse (one of the recurring reference workloads of @sec-ml-systems-workload-archetypes-fd10), shows what those open questions cost. One batch-`{python} GPT2DecodeDispatch.batch_word_str` decoding step takes about `{python} GPT2DecodeDispatch.weight_read_ms_str` to read the model's weights from the memory of an H100, the book's reference accelerator. The kernels, however, are launched by the host, the CPU that runs the Python program. Issued one operation at a time, they occupy the host for about `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} GPT2DecodeDispatch.host_mult_str` the time of the weight read. The accelerator spends most of the step waiting for its next instruction. Whether the step costs one millisecond or ten depends on what the framework does with those few lines of Python: run each operation as it is called, or capture the sequence, fuse it into fewer kernels, and launch it as a unit.
 
-GPT-2 XL, the book's bandwidth-bound lighthouse (one of the recurring reference workloads of @sec-ml-systems-workload-archetypes-fd10), shows what those open questions cost. One batch-`{python} GPT2DecodeDispatch.batch_word_str` decoding step reads `{python} GPT2DecodeDispatch.weights_gb_str` of FP16 weights, which takes about `{python} GPT2DecodeDispatch.weight_read_ms_str` at the `{python} GPT2DecodeDispatch.hbm_bw_tb_per_s_str` memory bandwidth of an H100, the book's reference accelerator. Executed one operation at a time, the same step issues about `{python} GPT2DecodeDispatch.kernels_per_block_str` kernels in each of its `{python} GPT2DecodeDispatch.layers_str` transformer blocks, `{python} GPT2DecodeDispatch.n_kernels_str` launches in all. At `{python} GPT2DecodeDispatch.launch_us_str` of driver overhead per launch, launching alone takes `{python} GPT2DecodeDispatch.launch_ms_str`, about `{python} GPT2DecodeDispatch.launch_mult_str` the weight read. An eager Python framework adds `{python} GPT2DecodeDispatch.python_us_str` of dispatch to every operation, which raises the host's time to issue the step to `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} GPT2DecodeDispatch.host_mult_str` the time the accelerator needs to read its weights. The accelerator spends most of the step waiting for its next instruction. Whether the step costs one millisecond or ten depends on what the framework does with those few lines of Python: run each operation as it is called, or capture the sequence, fuse it into fewer kernels, and launch it as a unit.
+Every ML framework\index{ML framework!execution problem}\index{ML framework!differentiation problem}\index{ML framework!hardware abstraction problem}, regardless of API or design philosophy, must solve three core problems. The first is the *execution problem*: deciding when and how computation runs. A framework can execute operations immediately as written (eager execution\index{Eager execution!definition}) or first construct a computational graph\index{Computational graph!graph execution}\index{Deferred execution!graph construction} (a record of operations and their data dependencies, developed in @sec-ml-frameworks-computational-graph-00f7) to optimize before launching device kernels (graph execution). The decoding step above is an execution problem, and this choice sets the trade-off between interactive debugging and whole-program compiler optimization. Modern frameworks also combine the two, compiling selected regions of an eager program when they will run often enough to repay the cost of compilation.
 
-Every ML framework\index{ML framework!execution problem}\index{ML framework!differentiation problem}\index{ML framework!hardware abstraction problem}, regardless of API or design philosophy, must solve three core problems. The first is the *execution problem*: deciding when and how computation runs. A framework can execute operations immediately as written (eager execution\index{Eager execution!definition}[^fn-eager-execution-tradeoff]) or first construct a computational graph\index{Computational graph!graph execution}[^fn-computational-graph-frameworks]\index{Deferred execution!graph construction} (a record of operations and their data dependencies, developed in @sec-ml-frameworks-computational-graph-00f7) to optimize before launching device kernels (graph execution). The decoding step above is an execution problem, and this choice sets the trade-off between interactive debugging and whole-program compiler optimization.
-
-With an execution strategy in place, the framework must solve the *differentiation problem*: computing gradients automatically. Because gradient-based training requires derivatives of a scalar loss with respect to millions or billions of parameters, manual calculus is impossible at scale. Frameworks implement automatic differentiation\index{Automatic differentiation!framework role} by registering a derivative rule for every supported operator and chaining those rules backward from the loss. Each step of that chain multiplies the gradient arriving from later operations by one operation's local derivatives, a step that @sec-ml-frameworks-reverse-mode-d328 names a vector-Jacobian product. Along the way the framework must manage numerical precision and the memory overhead of intermediate activations retained for backward passes.
+With an execution strategy in place, the framework must solve the *differentiation problem*: computing gradients automatically. Because gradient-based training requires derivatives of a scalar loss with respect to millions or billions of parameters, manual calculus is impossible at scale. Frameworks implement automatic differentiation\index{Automatic differentiation!framework role} by registering a derivative rule for every supported operator and chaining those rules backward from the loss. Along the way the framework must manage numerical precision and the memory overhead of intermediate activations retained for backward passes.
 
 ::: {.column-margin .margin-pointer}
 ↩ Backpropagation over saved activations, which reverse-mode automatic differentiation mechanizes here, is established in @sec-neural-computation-gradient-computation-backpropagation-dacf.
 :::
 
-The third problem is *hardware abstraction*: targeting diverse hardware from a single interface. The same model definition should be expressible across CPUs, GPUs, Tensor Processing Units (TPUs), and mobile accelerators, even though each target presents distinct memory hierarchies, instruction sets, and interconnect bandwidths. For every operation the framework must choose which kernel runs on which device, with which memory layout and precision. Within the GPU domain, framework ecosystems increasingly expose custom-kernel languages such as Triton [@tillet2019], allowing developers to write high-performance, block-level kernels without hand-crafting low-level CUDA (NVIDIA's GPU programming platform [@nickolls2008]) or device assembly.
+The third problem is *hardware abstraction*: targeting diverse hardware from a single interface. The same model definition should be expressible across CPUs, GPUs, Tensor Processing Units (TPUs), and mobile accelerators, even though each target presents distinct memory hierarchies, instruction sets, and interconnect bandwidths. For every operation the framework must choose which kernel runs on which device, with which memory layout and precision, and it must move data from host to device quickly enough to keep those kernels supplied.
 
-[^fn-computational-graph-frameworks]: **Computational graph**\index{Computational graph!framework optimization}: Optimizing before executing is the design choice that separates graph execution from eager execution. Capturing the program as a data structure lets a framework fuse compatible operations into fewer GPU kernels before execution, reducing launch overhead and intermediate memory traffic. The engineering cost of this visibility is that the executed program differs from the source code, making debugging harder, a trade-off every graph-based framework must justify against the performance gain.
+These three problems are tightly coupled: the execution model dictates when differentiation data structures are recorded, while the hardware abstraction layer determines which graph transformations can be lowered to the target, that is, translated into a representation closer to the target's hardware instructions. In the terms of the iron law of ML systems (principle \ref{pri-iron-law}), the model architecture fixes the forward operation count $\Operations$, and the framework shapes the remaining terms. Execution strategy bears most directly on the fixed overhead $\Latency$, because it sets how many launches the host must issue. Differentiation bears on the bytes moved $\DataVolume$, because every activation saved for backward is written to memory during the forward pass and read back during the backward pass, and on $\Operations$, since the backward pass adds work. Abstraction bears on the hardware efficiency $\EfficiencyHw$, because the kernel, layout, and precision it selects decide how fully an operation uses the device's arithmetic units. These are emphases rather than exclusive assignments, since combining several operations into one kernel, for example, cuts both launches and traffic, and the chapter uses this one mapping throughout.
 
-[^fn-eager-execution-tradeoff]: **Eager execution**\index{Eager execution!optimization trade-off}: This mode executes each operation immediately, which enables direct debugging with standard tools but sacrifices the global view needed for graph-level optimizations. Without capturing a larger region of computation, an eager runtime cannot fuse across that region or preplan its memory, leaving workload-dependent optimization opportunities for compilers such as `torch.compile`.
+This chapter follows a model's graph downward, one level at a time, and then back up (@tbl-frameworks-chapter-spine): the decoding step above carries the execution level, and a two-layer MNIST training step later brings the levels together. After a brief look at how the layers of the stack came to exist, the execution section takes the graph to kernels and decides when each operation runs. The differentiation section builds the backward graph that training adds and accounts for the values it must keep. The abstraction section reaches the bottom of the descent, where tensors occupy device memory and kernels operate on them. Modules then assemble those pieces back into a model, and the anatomy of one training step traces a single step through every level. The chapter closes with the major frameworks and how to choose among them.
 
-These three problems are tightly coupled: the execution model dictates when differentiation data structures are recorded, while the hardware abstraction layer determines which graph transformations can be lowered to the target, that is, translated into a representation closer to the target's hardware instructions. In the terms of the iron law of ML systems (principle \ref{pri-iron-law}), the model architecture fixes the forward operation count $\Operations$, and the framework shapes the remaining terms. Execution strategy bears most directly on the fixed overhead $\Latency$, because it sets how many launches the host must issue. Differentiation bears on the bytes moved $\DataVolume$, because every activation saved for backward is written to memory during the forward pass and read back during the backward pass, and on $\Operations$, since the backward pass adds work. Abstraction bears on the hardware efficiency $\EfficiencyHw$, because the kernel, layout, and precision it selects decide how fully an operation uses the device's arithmetic units. These are emphases rather than exclusive assignments, since fusion, for example, cuts both launches and traffic, and the chapter uses this one mapping throughout.
+| **Section**                                                                                                                                                 | **Level of the graph**                                  | **Question it answers**                                   | **Iron law term most affected**              |
+|:------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------|:----------------------------------------------------------|:---------------------------------------------|
+| **The Evolution of Framework Abstractions** (@sec-ml-frameworks-frameworks-evolved-ac68)                                                                    | Libraries, autodiff, compilers                          | How the levels of the stack came to exist                 | (context)                                    |
+| **Execution: From Graphs to Kernels** (@sec-ml-frameworks-execution-problem-e1e1)                                                                           | Graph to kernels                                        | When each operation runs, and how many launches it costs  | Fixed overhead $\Latency$                    |
+| **Differentiation: Automatic Gradient Computation** (@sec-ml-frameworks-differentiation-problem-8b8a)                                                       | Forward graph to backward graph                         | How gradients are computed, and which values must be kept | Bytes moved $\DataVolume$, and $\Operations$ |
+| **Abstraction: Tensors, Devices, and Operations** (@sec-ml-frameworks-abstraction-problem-37a5)                                                             | Tensors in device memory                                | Where each value lives and which kernel runs on it        | Hardware efficiency $\EfficiencyHw$          |
+| **Modules: From Operations to Models** (@sec-ml-frameworks-nnmodule-abstraction-2622)                                                                       | Operations to a model                                   | How parameters and training state are organized           | (organization)                               |
+| **Anatomy of a Training Step** (@sec-ml-frameworks-putting-together-anatomy-training-step-c7f1)                                                             | Execution, differentiation, and abstraction in one step | Where one step's time and bytes go                        | All terms                                    |
+| **Major Frameworks** (@sec-ml-frameworks-major-framework-platform-analysis-fe96) and **Choosing a Framework** (@sec-ml-frameworks-selecting-framework-2949) | Complete systems                                        | Which framework fits a given constraint                   | All terms                                    |
 
-The framework\index{ML framework!compiler analogy} plays the role for a model that a compiler plays for a C program. The correspondence is literal: modern frameworks include optimizing compilers, such as Accelerated Linear Algebra (XLA) [@GoogleXLA] and TorchInductor [@ansel2024], that lower a captured graph to machine code for the target accelerator. That compiler role is also what separates a framework from a numerical library such as NumPy.
+: **Chapter Map**: The sections follow a model's computational graph down to the hardware and back up to a complete training step, each with the iron law term it most affects. {#tbl-frameworks-chapter-spine tbl-colwidths="[25,27,27,21]"}
 
-::: {#dfn-frameworks-machine-learning-frameworks .callout-definition title="Machine learning frameworks"}
-
-***Machine learning frameworks***\index{ML framework!definition} are software systems that translate high-level mathematical model definitions into hardware-optimized execution plans by managing the computational graph, automatic differentiation, kernel dispatch, and memory allocation across the hardware hierarchy.
-
-1.  **Significance**: Frameworks shape every iron law term that the model itself does not fix: the bytes moved $(\DataVolume)$, the hardware efficiency achieved $(\EfficiencyHw)$, and the fixed overhead paid $(\Latency)$. Compiler-backed kernel fusion, for example, can eliminate writes and subsequent reads of intermediate values between compatible operations. Fusing a matrix multiplication, bias add, and rectified linear unit (ReLU) changes how the same mathematics reaches hardware without changing the model.
-2.  **Distinction**: Unlike a numerical library such as NumPy, which normally evaluates each operation as it is called, an ML framework can capture or defer execution to analyze a larger computational graph and apply cross-operation optimizations: kernel fusion, memory layout transformations, and parallel scheduling. Those optimizations require visibility beyond separately dispatched operations.
-3.  **Common pitfall**: A frequent misconception is that frameworks are interchangeable API wrappers. Framework choice determines which compiler paths are available. PyTorch can recover graph-level optimization from eager code through `torch.compile()`, while TensorFlow and JAX commonly rely on XLA-backed compilation paths that lower operations to target hardware. Moving from eager execution to a compiler path can change throughput materially, but the gain depends on model structure, shapes, operator support, and hardware.
-
-:::
-
-Within the iron law, a framework works on whichever term dominates (data movement $\DataVolume$, arithmetic computation, or launch latency $\Latency$), partitioning computation across memory hierarchies, trading numerical precision for throughput, and scheduling operations to shrink that term. The framework is where the governing physics developed throughout this book becomes executable code.
-
-This chapter follows a model's graph downward, one level at a time (@tbl-frameworks-chapter-spine): the decoding step above carries the execution level, and a two-layer MNIST training step, traced at the end, gathers every level. After a brief look at how the layers of the stack came to exist, the execution section takes the graph to kernels and decides when each operation runs. The differentiation section builds the backward graph that training adds and accounts for the values it must keep. The abstraction section reaches the bottom of the descent, where tensors occupy device memory and kernels operate on them. Modules then assemble those pieces back into a model, and the anatomy of one training step traces a single step through every level. The chapter closes with the major frameworks and how to choose among them.
-
-| **Section**                                         | **Level of the graph**                                  | **Question it answers**                                   | **Iron law term most affected**              |
-|:----------------------------------------------------|:--------------------------------------------------------|:----------------------------------------------------------|:---------------------------------------------|
-| **Evolution of Framework Abstractions**             | Libraries, autodiff, compilers                          | How the levels of the stack came to exist                 | (context)                                    |
-| **Execution: From Graphs to Kernels**               | Graph to kernels                                        | When each operation runs, and how many launches it costs  | Fixed overhead $\Latency$                    |
-| **Differentiation: Automatic Gradient Computation** | Forward graph to backward graph                         | How gradients are computed, and which values must be kept | Bytes moved $\DataVolume$, and $\Operations$ |
-| **Abstraction: Tensors, Devices, and Operations**   | Tensors in device memory                                | Where each value lives and which kernel runs on it        | Hardware efficiency $\EfficiencyHw$          |
-| **Modules: From Operations to Models**              | Operations to a model                                   | How parameters and training state are organized           | (organization)                               |
-| **Anatomy of a Training Step**                      | Execution, differentiation, and abstraction in one step | Where one step's time and bytes go                        | All terms                                    |
-| **Major Frameworks** and **Choosing a Framework**   | Complete systems                                        | Which framework fits a given constraint                   | All terms                                    |
-
-: **Chapter Map**: Each section of the chapter lowers the model's computational graph one level closer to the hardware and names the iron law term that level most affects. {#tbl-frameworks-chapter-spine}
-
-Automating this machinery (recording operation graphs, allocating gradient buffers, traversing dependencies in reverse, and dispatching hardware kernels) did not happen all at once. Execution, differentiation, and abstraction emerged sequentially as earlier numerical tools hit scaling bottlenecks they could not cross.
-
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SELF-CHECK NUMBERS: THREE FRAMEWORK PROBLEMS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Three Framework Problems".
-# │ Goal: Keep the questions and answers consistent with the chapter.
-# │ Show: The values the questions below print.
-# │ How: Apply each question's premises to the chapter's scenarios.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import microsecond
-from mlsysim.fmt import check, fmt_int, fmt_time, fmt_word, fmt_math
-
-class SelfCheckThreeProblemsEvery:
-    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
-    decode = GPT2DecodeDispatch
-    fusion = Scenarios.ElementwisePairFusion
-
-    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
-    python_only = decode.host_time - decode.launch_time
-
-    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
-    check(fusion.fused_trips * 2 == fusion.unfused_trips, "Quiz: fusion halves the traffic.")
-
-    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
-    per_kernel_us_str = fmt_int(Scenarios.SmallKernelDispatch.per_op_cost.to(microsecond).magnitude)
-    python_only_ms_str = fmt_time(python_only, "millisecond", precision=1, commas=False)
-    host_ratio_word_str = fmt_word(round(decode.host_ratio))
-    kernel_launch_overhead_math = fmt_math(rf"{GPT2DecodeDispatch.n_kernels_str} \times {per_kernel_us_str}")
-```
+Automating this machinery (recording operation graphs, allocating gradient buffers, traversing dependencies in reverse, and dispatching hardware kernels) did not happen all at once. Each capability emerged as earlier numerical tools hit scaling bottlenecks they could not cross.
 
 ::: {.quiz type="mcq" answer="C"}
 In the iron law, which term does a framework's execution strategy affect most directly?
@@ -234,22 +183,7 @@ Running operations one at a time or as a captured unit decides how many launches
 :::
 :::
 
-::: {.quiz type="mcq" answer="D"}
-An eager framework issues GPT-2 XL's `{python} GPT2DecodeDispatch.n_kernels_str` decode kernels one at a time, paying `{python} GPT2DecodeDispatch.launch_us_str` of launch and `{python} GPT2DecodeDispatch.python_us_str` of Python dispatch each. About how long does issuing take?
-
-a. `{python} GPT2DecodeDispatch.weight_read_ms_str`
-b. `{python} GPT2DecodeDispatch.launch_ms_str`
-c. `{python} SelfCheckThreeProblemsEvery.python_only_ms_str`
-d. `{python} GPT2DecodeDispatch.host_ms_str`
-
-::: {.answer}
-Each kernel pays both host costs: `{python} SelfCheckThreeProblemsEvery.kernel_launch_overhead_math` μs $\approx$ `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} SelfCheckThreeProblemsEvery.host_ratio_word_str` times the `{python} GPT2DecodeDispatch.weight_read_ms_str` weight read. The `{python} GPT2DecodeDispatch.launch_ms_str` figure counts only driver launches and omits Python dispatch.
-
-*Learning Objective*: Calculate the host issue time of an eager decoding step.
-:::
-:::
-
-## Evolution of Framework Abstractions {#sec-ml-frameworks-frameworks-evolved-ac68}
+## The Evolution of Framework Abstractions {#sec-ml-frameworks-frameworks-evolved-ac68}
 
 In 1979, writing a matrix multiplication in Fortran that used the hardware efficiently required deep knowledge of cache lines, register scheduling, and vector units. By the late 2010s, a single line of Python (`torch.matmul(A, W)`) could dispatch to a tuned implementation without the programmer knowing the details of the hardware. Four decades of abstraction\index{ML framework!historical evolution} closed that gap, each layer removing a bottleneck that made the previous generation impractical at scale.\index{Ladder of abstraction} History built a ladder of abstraction from the bottom up in four layers (tuned kernels, array libraries, automatic differentiation, and graph compilers), and each layer automates what the one below left to the programmer. The rest of this chapter walks the ladder from the top down, starting from the graph a model defines.
 
@@ -263,7 +197,7 @@ The third layer automated gradient computation. NumPy users still derived and co
 ↩ The bitter lesson, that general methods which exploit growing computation outlast hand-engineered approaches, is established in @sec-introduction-bitter-lesson-79c7.
 :::
 
-The fourth layer automated kernel construction. With one tuned kernel per operation, speeding up a chain of small operations still meant writing a combined kernel by hand. Graph compilers such as XLA and TorchInductor take over that work by capturing a region of the program and generating kernels fused for the target device.
+The fourth layer automated kernel construction. With one tuned kernel per operation, speeding up a chain of small operations still meant writing a combined kernel by hand. Graph compilers such as Accelerated Linear Algebra (XLA) and TorchInductor take over that work by compiling a captured region of the program into kernels fused for the target device.
 
 [^fn-blas-routine-acceleration]: **BLAS (basic linear algebra subprograms)**\index{BLAS!performance foundation}: The 1979 API specification at the bottom layer of the stack; it fixed a set of Fortran-callable vector operations and separated the public routine names from the machine-specific implementation beneath them. Every framework above it inherits the same division: call a standard linear-algebra routine from any language and let a tuned vendor library target the processor. On NVIDIA GPUs, the tuned path for general matrix multiply (GEMM), a Level 3 routine added in 1990, is cuBLAS [@nvidia_cublas].
 
@@ -354,6 +288,20 @@ arrows = {-Latex[width'=0pt .5, length=10pt]}](B\x.south)--(BB\x.north);
 ```
 
 :::
+
+The compiler in the fourth layer completes the comparison between a framework and a C compiler (@sec-ml-frameworks-three-problems-every-framework-must-solve-317d). The correspondence is literal: modern frameworks include optimizing compilers, such as XLA [@GoogleXLA] and TorchInductor [@ansel2024], that lower a captured graph to machine code for the target accelerator. Together with automatic differentiation, that compiler role separates a framework from a numerical library such as NumPy.
+
+::: {#dfn-frameworks-machine-learning-frameworks .callout-definition title="Machine learning frameworks"}
+
+***Machine learning frameworks***\index{ML framework!definition} are software systems that translate high-level mathematical model definitions into hardware-optimized execution plans by managing the computational graph, automatic differentiation, kernel dispatch, and memory allocation across the hardware hierarchy.
+
+1.  **Significance**: Frameworks shape every iron law term that the model itself does not fix: the bytes moved $(\DataVolume)$, the hardware efficiency achieved $(\EfficiencyHw)$, and the fixed overhead paid $(\Latency)$. Compiler-backed kernel fusion, for example, can eliminate writes and subsequent reads of intermediate values between compatible operations. Fusing a matrix multiplication, bias add, and rectified linear unit (ReLU) changes how the same mathematics reaches hardware without changing the model.
+2.  **Distinction**: Unlike a numerical library such as NumPy, which normally evaluates each operation as it is called, an ML framework can capture or defer execution to analyze a larger computational graph and apply cross-operation optimizations: kernel fusion, memory layout transformations, and parallel scheduling. Those optimizations require visibility beyond separately dispatched operations.
+3.  **Common pitfall**: A frequent misconception is that frameworks are interchangeable API wrappers. Framework choice determines which compiler paths are available. PyTorch can recover graph-level optimization from eager code through `torch.compile()`, while TensorFlow and JAX commonly rely on XLA-backed compilation paths that lower operations to target hardware. Moving from eager execution to a compiler path can change throughput materially, but the gain depends on model structure, shapes, operator support, and hardware.
+
+:::
+
+Within the iron law, a framework works on whichever term dominates (data movement $\DataVolume$, arithmetic computation, or launch latency $\Latency$), partitioning computation across memory hierarchies, trading numerical precision for throughput, and scheduling operations to shrink that term. The framework is where the governing physics developed throughout this book becomes executable code.
 
 Each generation hid details that consumed engineering effort in the previous one, and each introduced new trade-offs. BLAS hid assembly-level optimization but fixed the interface. NumPy hid memory management but left differentiation manual. Modern frameworks hide gradient computation but force a choice among execution models. Every layer also hides assumptions about the data it passes along: each operation expects its inputs to have a particular shape, data type, device, and, for physical quantities, unit. When nothing checks those expectations at the boundary, correct components can compose into a wrong system.
 
@@ -683,7 +631,9 @@ The computational graph enables global optimization, but the timing of its const
 
 ### Eager execution with dynamic graphs {#sec-ml-frameworks-eager-execution-dynamic-graphs-29c2}
 
-When a tensor shape mismatches or an activation turns to `NaN` mid-layer, a deferred graph fails far from the Python line that created the operation, hiding the intermediate values that caused the fault. Eager execution\index{Eager execution!define-by-run model}, also called define-by-run, avoids that disconnect by evaluating each operation as soon as the program calls it and building the computation graph dynamically\index{Dynamic graph!eager execution} at runtime.
+When a tensor shape mismatches or an activation turns to `NaN` mid-layer, a deferred graph fails far from the Python line that created the operation, hiding the intermediate values that caused the fault. Eager execution\index{Eager execution!define-by-run model},[^fn-eager-execution-tradeoff] also called define-by-run, avoids that disconnect by evaluating each operation as soon as the program calls it and building the computation graph dynamically\index{Dynamic graph!eager execution} at runtime.
+
+[^fn-eager-execution-tradeoff]: **Eager execution**\index{Eager execution!optimization trade-off}: This mode executes each operation immediately, which enables direct debugging with standard tools but sacrifices the global view needed for graph-level optimizations. Without capturing a larger region of computation, an eager runtime cannot fuse across that region or preplan its memory, leaving workload-dependent optimization opportunities for compilers such as `torch.compile`.
 
 ::: {#exmp-frameworks-eager-vs-graph-execution-code-comparison .callout-example title="Eager vs. graph execution code comparison"}
 
@@ -977,7 +927,11 @@ That throughput ceiling appears whenever a kernel finishes in a few microseconds
 *Fixed dispatch dominates small ops and fades behind large ones.*
 :::
 
-In the illustrative eager-execution model used here, every operation pays a fixed cost of approximately `{python} DispatchOverhead.per_op_overhead_us_str` for Python-side dispatch and driver launch combined, the same per-operation cost as the decoding step that opened the chapter. Actual overhead varies by framework, backend, and hardware, but its relative weight still depends on operation size. For a small operation such as a ReLU on a small vector, the kernel might execute in only `{python} DispatchOverhead.small_kernel_us_str`. Dispatch then takes `{python} DispatchOverhead.small_tax_pct_str` of the modeled step time, the dispatch overhead ratio sits far above 1, and the GPU spends most of its time waiting for the next command. For a large operation such as a large matrix multiply, the kernel executes for `{python} DispatchOverhead.large_kernel_us_str`, dispatch drops to `{python} DispatchOverhead.large_tax_pct_str` of the modeled step time, and the dispatch overhead ratio falls well below 1. The operation is device-work dominated; distinguishing compute from memory limits still requires comparing its work and traffic.
+The GPT-2 XL decoding step that opened the chapter has a ratio far above 1. One batch-`{python} GPT2DecodeDispatch.batch_word_str` decoding step reads `{python} GPT2DecodeDispatch.weights_gb_str` of FP16 weights, which takes about `{python} GPT2DecodeDispatch.weight_read_ms_str` at the `{python} GPT2DecodeDispatch.hbm_bw_tb_per_s_str` memory bandwidth of an H100, the book's reference accelerator. Executed one operation at a time, the same step issues about `{python} GPT2DecodeDispatch.kernels_per_block_str` kernels in each of its `{python} GPT2DecodeDispatch.layers_str` transformer blocks, `{python} GPT2DecodeDispatch.n_kernels_str` launches in all. Each kernel[^fn-kernel-gpu-dispatch] is launched separately. At `{python} GPT2DecodeDispatch.launch_us_str` of driver overhead per launch, launching alone takes `{python} GPT2DecodeDispatch.launch_ms_str`, about `{python} GPT2DecodeDispatch.launch_mult_str` the weight read. An eager Python framework adds `{python} GPT2DecodeDispatch.python_us_str` of dispatch to every operation, which raises the host's time to issue the step to `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} GPT2DecodeDispatch.host_mult_str` the time the accelerator needs to read its weights.
+
+[^fn-kernel-gpu-dispatch]: **Kernel (GPU)**\index{Operator kernel!GPU definition}: In GPU programming, a kernel is the function dispatched to execute in parallel across thousands of threads. Each kernel launch costs about `{python} GPT2DecodeDispatch.launch_value_str` $\MicroUnitPrefix$s of CPU-side overhead for parameter assembly and GPU signaling, and an eager framework's Python dispatch adds about `{python} GPT2DecodeDispatch.dispatch_value_str` $\MicroUnitPrefix$s more before the launch, the split this chapter's overhead model uses. Small, unfused operations therefore spend more time on launch overhead $(\Latency)$ than on useful arithmetic. Kernel fusion, which merges several operations into one kernel (@sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8), reduces the kernel count and is therefore a direct attack on the overhead term of the iron law.
+
+In the illustrative eager-execution model used here, every operation pays a fixed cost of approximately `{python} DispatchOverhead.per_op_overhead_us_str` for Python-side dispatch and driver launch combined, the same per-operation cost as in the decoding step above. Actual overhead varies by framework, backend, and hardware, but its relative weight still depends on operation size. For a small operation such as a ReLU on a small vector, the kernel might execute in only `{python} DispatchOverhead.small_kernel_us_str`. Dispatch then takes `{python} DispatchOverhead.small_tax_pct_str` of the modeled step time, the dispatch overhead ratio sits far above 1, and the GPU spends most of its time waiting for the next command. For a large operation such as a large matrix multiply, the kernel executes for `{python} DispatchOverhead.large_kernel_us_str`, dispatch drops to `{python} DispatchOverhead.large_tax_pct_str` of the modeled step time, and the dispatch overhead ratio falls well below 1. The operation is device-work dominated; distinguishing compute from memory limits still requires comparing its work and traffic.
 
 Dispatch overhead explains why models with many small layers run significantly slower than their raw FLOP count predicts. @Sec-appdx-dam-taxonomy-bottleneck-diagnostic-3fc9 places this symptom in the bottleneck taxonomy, classifying a dispatch-dominated workload as overhead-bound rather than compute-bound and showing which optimizations actually move it. Removing that per-operation interpreter work requires moving from *kernel-by-kernel dispatch* to *graph-level execution*, either by defining a static computation graph ahead of time or by capturing and compiling regions just in time (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954). A captured graph can still launch multiple kernels, so how much launch overhead remains depends on fusion and on whether a runtime resubmits the captured launch sequence as one unit.
 
@@ -987,7 +941,9 @@ Dispatch overhead explains why models with many small layers run significantly s
 
 ### Static computation graphs {#sec-ml-frameworks-static-computation-graphs-e100}
 
-Because an eager runtime sees only one operation at a time, it cannot fuse a chain of small kernels or plan buffer reuse across a whole layer before launching work on the accelerator. Static graph execution\index{Static graph!define-then-run model} solves this visibility problem by defining the complete computational graph\index{Computational graph!static} as a symbolic representation first and executing it in a separate phase. This "define-then-run" execution model means the graph exists before any computation occurs, enabling ahead-of-time analysis, transformation, and global optimization that separate eager calls cannot support unless a compiler captures them.
+Because an eager runtime sees only one operation at a time, it cannot fuse a chain of small kernels or plan buffer reuse across a whole layer before launching work on the accelerator. Static graph execution\index{Static graph!define-then-run model} solves this visibility problem by defining the complete computational graph\index{Computational graph!static}[^fn-computational-graph-frameworks] as a symbolic representation first and executing it in a separate phase. This "define-then-run" execution model means the graph exists before any computation occurs, enabling ahead-of-time analysis, transformation, and global optimization that separate eager calls cannot support unless a compiler captures them.
+
+[^fn-computational-graph-frameworks]: **Computational graph**\index{Computational graph!framework optimization}: Optimizing before executing is the design choice that separates graph execution from eager execution. Capturing the program as a data structure lets a framework fuse compatible operations into fewer GPU kernels before execution, reducing launch overhead and intermediate memory traffic. The engineering cost of this visibility is that the executed program differs from the source code, making debugging harder, a trade-off every graph-based framework must justify against the performance gain.
 
 Static graphs implement a clear separation between graph construction and execution. TensorFlow 1.x, which exemplified this approach, makes the two phases explicit in code (@lst-tf-static-graph). It deliberately runs the same `x * 2` then `+ 1` computation shown under eager execution in @lst-autograd-tape-example, holding the arithmetic fixed so that the only thing that changes is *when* it executes. Symbolic definition creates placeholders and operations without computation, while explicit execution triggers actual arithmetic.
 
@@ -2081,7 +2037,7 @@ Applying @eq-dispatch-overhead means comparing the software overhead $\HostSoftw
 *   **Compute**: Huge matrix multiplications.
 *   **Assumptions**: Both times below are illustrative round values for one GPT-3-scale layer over a large batch, not derived from a specific accelerator. The conclusion does not hinge on them, because at the chapter's `{python} DispatchOverheadScales.dispatch_us_per_op_str` the ratio would reach 1 only if the layer issued thousands of separately dispatched kernels.
 *   **Hardware time**: $\DeviceHardwareTime\approx$ `{python} DispatchOverheadScales.gpt3_hw_time_ms_str` = `{python} DispatchOverheadScales.gpt3_hw_time_us_str`.
-*   **Software overhead**: `{python} DispatchOverheadScales.t_sw_math`, one transformer block's `{python} GPT2DecodeDispatch.kernels_per_block_str` eager kernels at `{python} DispatchOverheadScales.dispatch_us_per_op_str`. The kernel count is the GPT-2 XL count from the chapter opening, a fair proxy because GPT-3 builds each block from the same attention and feed-forward operations, only wider.
+*   **Software overhead**: `{python} DispatchOverheadScales.t_sw_math`, one transformer block's `{python} GPT2DecodeDispatch.kernels_per_block_str` eager kernels at `{python} DispatchOverheadScales.dispatch_us_per_op_str`. The kernel count is the GPT-2 XL count from @sec-ml-frameworks-dispatch-tax, a fair proxy because GPT-3 builds each block from the same attention and feed-forward operations, only wider.
 *   **Ratio**: `{python} DispatchOverheadScales.gpt3_sw_time_us_str`/`{python} DispatchOverheadScales.gpt3_hw_time_us_str` ≈ `{python} DispatchOverheadScales.dispatch_ratio_large_str`.
 *   **Large-model outcome**: Modeled Python overhead is negligible. Compilation may still improve fusion, layout, or backend specialization; dispatch elimination contributes little.
 
@@ -2214,6 +2170,52 @@ class SelfCheckExecutionProblem:
         rf"{compile_s_value_str} / (1/{eager_rate_plain_str} - 1/{compiled_rate_plain_str}) \approx {breakeven_tex_str}"
     )
 ```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THREE FRAMEWORK PROBLEMS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Three Framework Problems".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import microsecond
+from mlsysim.fmt import check, fmt_int, fmt_time, fmt_word, fmt_math
+
+class SelfCheckThreeProblemsEvery:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    decode = GPT2DecodeDispatch
+    fusion = Scenarios.ElementwisePairFusion
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    python_only = decode.host_time - decode.launch_time
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(fusion.fused_trips * 2 == fusion.unfused_trips, "Quiz: fusion halves the traffic.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    per_kernel_us_str = fmt_int(Scenarios.SmallKernelDispatch.per_op_cost.to(microsecond).magnitude)
+    python_only_ms_str = fmt_time(python_only, "millisecond", precision=1, commas=False)
+    host_ratio_word_str = fmt_word(round(decode.host_ratio))
+    kernel_launch_overhead_math = fmt_math(rf"{GPT2DecodeDispatch.n_kernels_str} \times {per_kernel_us_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+An eager framework issues GPT-2 XL's `{python} GPT2DecodeDispatch.n_kernels_str` decode kernels one at a time, paying `{python} GPT2DecodeDispatch.launch_us_str` of launch and `{python} GPT2DecodeDispatch.python_us_str` of Python dispatch each. About how long does issuing take?
+
+a. `{python} GPT2DecodeDispatch.weight_read_ms_str`
+b. `{python} GPT2DecodeDispatch.launch_ms_str`
+c. `{python} SelfCheckThreeProblemsEvery.python_only_ms_str`
+d. `{python} GPT2DecodeDispatch.host_ms_str`
+
+::: {.answer}
+Each kernel pays both host costs: `{python} SelfCheckThreeProblemsEvery.kernel_launch_overhead_math` μs $\approx$ `{python} GPT2DecodeDispatch.host_ms_str`, about `{python} SelfCheckThreeProblemsEvery.host_ratio_word_str` times the `{python} GPT2DecodeDispatch.weight_read_ms_str` weight read. The `{python} GPT2DecodeDispatch.launch_ms_str` figure counts only driver launches and omits Python dispatch.
+
+*Learning Objective*: Calculate the host issue time of an eager decoding step.
+:::
+:::
 
 ::: {.quiz type="mcq" answer="B"}
 A function branching on `x.sum() > 0` is captured by plain tracing, without guards, on a positive example. What happens on a negative-sum input?
@@ -4052,7 +4054,7 @@ class KernelDispatchAnchor:
     h100_fp16_tflop_per_s_str = fmt_flop_rate(h100_fp16, unit=TFLOP / second, precision=0, commas=False)
 ```
 
-The kernel manager dispatches\index{Kernel dispatch!hardware selection} each supported operation to an implementation for the current backend. For matrix multiplication, this may be a CPU BLAS backend such as Intel oneMKL or OpenBLAS [@intelOneMKL; @openblasDocs], cuBLAS\index{cuBLAS!kernel selection} on NVIDIA GPUs [@nvidia_cublas], or accelerator-specific tensor instructions. Selection depends on dimensions, dtype, layout, backend, and library heuristics. A $4096{\times}4096$ FP16 GEMM on an H100\index{H100!Tensor Core throughput} may use a Tensor Core path whose published dense peak is `{python} KernelDispatchAnchor.h100_fp16_tflop_per_s_str` [@choquette2023; @nvidia2022h100]. If the backend has no implementation for an operator, execution may fall back, be partitioned, or fail, depending on the framework and runtime.
+The kernel manager dispatches\index{Kernel dispatch!hardware selection} each supported operation to an implementation for the current backend. For matrix multiplication, this may be a CPU BLAS backend such as Intel oneMKL or OpenBLAS [@intelOneMKL; @openblasDocs], cuBLAS\index{cuBLAS!kernel selection} on NVIDIA GPUs [@nvidia_cublas], or accelerator-specific tensor instructions. Selection depends on dimensions, dtype, layout, backend, and library heuristics. A $4096{\times}4096$ FP16 GEMM on an H100\index{H100!Tensor Core throughput} may use a Tensor Core path whose published dense peak is `{python} KernelDispatchAnchor.h100_fp16_tflop_per_s_str` [@choquette2023; @nvidia2022h100]. If the backend has no implementation for an operator, execution may fall back, be partitioned, or fail, depending on the framework and runtime. Within the GPU domain, framework ecosystems increasingly expose custom-kernel languages such as Triton [@tillet2019], allowing developers to write high-performance, block-level kernels without hand-crafting low-level CUDA (NVIDIA's GPU programming platform [@nickolls2008]) or device assembly.
 
 The memory abstraction layer moves tensors among pageable or pinned host memory, device memory, and unified memory (a single address space shared across CPU and GPU), and transforms data layouts to match hardware preferences. Because physical memory is the one-dimensional byte array of @sec-ml-frameworks-tensor-structure-dimensions-4a14, layout formats dictate how 4D image dimensions map to linear addresses: *channels-first* NCHW\index{Memory layout!NCHW vs. NHWC} places all spatial pixels of one channel contiguously before storing the next channel, whereas *channels-last* NHWC groups all channel values for a single spatial coordinate consecutively. Accelerator matrix units often prefer NHWC because convolution lowered to matrix multiplication reduces over the channel dimension, and channel values stored contiguously for each pixel can be fetched in full, aligned memory transactions. A framework may therefore execute kernels in NHWC for peak hardware utilization while preserving NCHW for user-facing APIs.
 
