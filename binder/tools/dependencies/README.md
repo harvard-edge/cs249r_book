@@ -12,6 +12,7 @@ This directory holds the canonical Python, R, and TeX Live dependency manifests 
 | `requirements.lock.txt` | Fully pinned Python lockfile (compiled for Linux x86_64 / Python 3.12) used by CI validation and the Linux build container (refreshed via `.github/workflows/infra-deps-resolve.yml`). |
 | `install_packages.R` | Installs the R packages required by Quarto chapters with R code chunks. |
 | `required_r_packages.R` | Canonical list of required R packages consumed by `install_packages.R` and container verification scripts. |
+| `verify_r_packages.R` | Fails if a package in that list is not installed. Both container images run it. |
 | `tl_packages` | Canonical list of TeX Live packages installed in Linux (`binder/docker/linux/install-tl-collections.sh`) and Windows (`binder/docker/windows/install_texlive.ps1`) containers. |
 
 ## Usage

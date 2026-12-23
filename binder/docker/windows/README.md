@@ -10,11 +10,10 @@ For GHCR registry paths, workflow triggers, weekly schedules, image size notes, 
 binder/docker/windows/
 ├── Dockerfile             # Windows Server 2022 LTSC container definition (Phases 0–15)
 ├── README.md              # This file
-├── install_texlive.ps1    # Direct CTAN install-tl runner + tl_packages + cleanup
-└── verify_r_packages.R    # Post-install R package verification
+└── install_texlive.ps1    # Direct CTAN install-tl runner + tl_packages + cleanup
 ```
 
-All shared dependency manifests (`requirements.txt`, `install_packages.R`, `required_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
+All shared dependency manifests (`requirements.txt`, `install_packages.R`, `required_r_packages.R`, `verify_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
 
 ## Key Toolchain Details
 
