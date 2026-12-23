@@ -250,11 +250,11 @@ def ranks():
     gaps = [100 * (a['mean_score'] - b['mean_score']) for a, b in pairs]
     half_widths = [100 * z * hypot(a['stderr'], b['stderr']) for a, b in pairs]
 
-    fig, ax = plt.subplots(figsize=(5.9, 2.5))
+    fig, ax = plt.subplots(figsize=(4.3, 2.5))
     ax.errorbar(range(1, len(pairs) + 1), gaps, yerr=half_widths, fmt='o',
                 color=BLUE, elinewidth=1.8, capsize=2.5, ms=4.5)
     ax.axhline(0, color=PURPLE, linestyle='--', linewidth=1.5)
-    ticks = [1, 5, 10, 15, 20, len(pairs)]
+    ticks = [1, 8, 16, len(pairs)]
     ax.set_xticks(ticks, [f'{i}–{i + 1}' for i in ticks])
     ax.set(xlim=(0, len(pairs) + 1), ylim=(-7, 9), yticks=[-5, 0, 5])
     ax.set_xlabel('Neighboring leaderboard ranks')
