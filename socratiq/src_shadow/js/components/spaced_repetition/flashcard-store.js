@@ -35,7 +35,7 @@ const needsNumber = ({ chapter }) => typeof chapter === 'string' && deckNumber(c
 // True if stored already holds everything in card: its deck, text, tags and reviews.
 function holdsCard(stored, card) {
   const list = value => (Array.isArray(value) ? value : []);
-  const text = review => JSON.stringify(Object.entries(review ?? {}).sort());
+  const text = review => JSON.stringify(Object.entries(review ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
   const reviews = list(stored.reviewHistory).map(text);
   // Each stored review counts once, so a review that is there twice stays twice.
   const holdsReview = review => {

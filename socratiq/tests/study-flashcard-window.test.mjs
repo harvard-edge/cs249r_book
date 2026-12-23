@@ -499,7 +499,8 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     local: {chapter_card_sets: [{chapter: 12, cards: [{question: 'Constructed local question', answer: 'A'}]}]}});
 
   check('recovery keeps a card that differs from the stored one only in deck, tags or reviews', async ({page}) => {
-    const review = {date: '2026-01-02T00:00:00.000Z', quality: 3};
+    // The odd field is valid JSON that breaks code which turns it into text.
+    const review = {date: '2026-01-02T00:00:00.000Z', quality: 3, note: {toString: null}};
     const result = await page.evaluate(async review => {
       const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
       const {validateFlashcardImport} = await import('/js/components/spaced_repetition/utils/import-validation.js');

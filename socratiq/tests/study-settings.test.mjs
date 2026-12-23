@@ -89,7 +89,8 @@ test('constructed legacy settings and import corruption preserve stored data', {
       const { setItem, removeItem } = Storage.prototype;
       const seen = {};
       for (const blocked of [false, true]) {
-        for (const enabled of [true, false]) {
+        for (const first of ['erased', 'off', 'reset']) {
+          const enabled = first === 'erased';
           localStorage.setItem('userSettings', '{}');
           const host = document.createElement('div');
           const root = host.attachShadow({ mode: 'open' });
@@ -103,8 +104,10 @@ test('constructed legacy settings and import corruption preserve stored data', {
           if (blocked) Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException('Constructed blocked storage', 'QuotaExceededError'); };
           // The second time, the form holds no key, but a stored one can remain.
           const heard = [];
-          try { for (let i = 0; i < 2; i++) { update(''); heard.push(/could not be removed/.test(lastMessage())); } } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
-          seen[`${blocked ? 'blocked' : 'working'} ${enabled ? 'erased' : 'off'}`] = heard;
+          try { for (let i = 0; i < 2; i++) { root.querySelectorAll('.popover-socratiq').forEach(message => message.remove()); if (first === 'reset' && !i) manager.resetCustomAPISettings(); else update(''); heard.push(/could not be removed/.test(lastMessage())); } } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
+          seen[`${blocked ? 'blocked' : 'working'} ${first}`] = heard;
+          // The page also keeps a key in memory while storage is blocked.
+          manager.resetCustomAPISettings();
           host.remove();
           localStorage.clear();
           sessionStorage.clear();
@@ -112,7 +115,32 @@ test('constructed legacy settings and import corruption preserve stored data', {
       }
       return seen;
     });
-    assert.deepEqual(messages, { 'working erased': [false, false], 'working off': [false, false], 'blocked erased': [true, true], 'blocked off': [true, true] });
+    assert.deepEqual(messages, { 'working erased': [false, false], 'working off': [false, false], 'working reset': [false, false],
+      'blocked erased': [true, true], 'blocked off': [true, true], 'blocked reset': [true, true] });
+    // A key that another tab remembers after a failed removal is that tab's own.
+    const kept = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { setItem, removeItem } = Storage.prototype;
+      localStorage.setItem('userSettings', '{}');
+      const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+      root.innerHTML = htmlContent;
+      const manager = new SettingsManager(root);
+      manager.init();
+      const update = (model, key) => manager.updateCustomAPI('anthropic', 'https://api.anthropic.com/v1/messages', model, key, true, true);
+      update('claude-haiku-5-5', 'sk-ant-constructed-first-key');
+      const [name] = Object.keys(localStorage).filter(name => localStorage.getItem(name).includes('sk-ant-constructed-first-key'));
+      Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException('Constructed blocked storage', 'QuotaExceededError'); };
+      try { update('claude-haiku-5-5', ''); } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
+      localStorage.setItem(name, localStorage.getItem(name).replace('first', 'newer'));
+      update('claude-sonnet-5-6', '');
+      const stored = localStorage.getItem(name);
+      root.host.remove();
+      localStorage.clear();
+      sessionStorage.clear();
+      return stored;
+    });
+    assert.match(kept ?? '', /sk-ant-constructed-newer-key/);
     // Each scenario starts from a working Anthropic key and records, after every step,
     // what Study sends, what the reader panel would use, the form, and stored keys.
     const otherTab = await context.newPage();

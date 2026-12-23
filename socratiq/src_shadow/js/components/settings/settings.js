@@ -688,6 +688,7 @@ export class SettingsManager {
   }
 
   resetCustomAPISettings() {
+    const erased = this.settings.customAPI.apiKey || this.unerasedKey;
     this.settings.customAPI = {
       provider: "",
       endpoint: "",
@@ -702,7 +703,9 @@ export class SettingsManager {
     try { clearByokConfig(); } finally { this.isSyncingByok = false; }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     
-    if (isByokCleared()) showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
+    const cleared = isByokCleared();
+    this.unerasedKey = cleared ? null : erased;
+    if (cleared) showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
     else showPopover(this.shadowEle, KEY_NOT_CLEARED, "error", 8000);
   }
 
@@ -727,8 +730,12 @@ export class SettingsManager {
     };
     
     // A key that another tab stored since stays, and this tab keeps its own for the session.
-    // A key that this tab failed to erase is not another tab's.
-    const keepStored = !this.keyNotErased && keepsStoredKey(previous, this.settings.customAPI);
+    // A key that this tab failed to erase is not another tab's: compare as if it were
+    // still in use here.
+    const { unerasedKey } = this;
+    const keepStored = unerasedKey
+      ? keepsStoredKey({ ...previous, apiKey: unerasedKey, saveLocally: true }, { ...this.settings.customAPI, apiKey: apiKey || unerasedKey })
+      : keepsStoredKey(previous, this.settings.customAPI);
     if (keepStored) this.settings.customAPI.saveLocally = false;
     this.saveSettings(keepStored ? undefined : this.settings.customAPI);
     this.isSyncingByok = true;
@@ -750,9 +757,9 @@ export class SettingsManager {
     
     // If another tab stored a key of its own, that one is meant to stay.
     // The warning comes again at the next change if the key is still there.
-    const erasesKey = !this.settings.customAPI.apiKey && !keepStored && (previous.apiKey || this.keyNotErased);
-    this.keyNotErased = Boolean(erasesKey) && !isByokCleared();
-    if (this.keyNotErased) {
+    const erased = !this.settings.customAPI.apiKey && !keepStored && (previous.apiKey || this.unerasedKey);
+    this.unerasedKey = erased && !isByokCleared() ? erased : null;
+    if (this.unerasedKey) {
       showPopover(this.shadowEle, KEY_NOT_CLEARED, "error");
     } else if (enabled && previous.apiKey && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");

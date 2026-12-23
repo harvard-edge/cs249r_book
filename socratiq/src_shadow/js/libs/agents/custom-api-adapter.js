@@ -256,7 +256,8 @@ export class CustomAPIAdapter {
     let buffer = '';
     let pending = '';
     let finished = false;
-    let sendsEvents = /event-stream/i.test(response.headers?.get('content-type') ?? '');
+    let sendsEvents = false;
+    let strayLine = false;
     // An event that cannot be read may have held part of the answer.
     const checkComplete = () => {
       if (pending && !finished) throw this._incompleteError();
@@ -278,7 +279,10 @@ export class CustomAPIAdapter {
           // Ollama sends one JSON object per line, without a "data:" prefix.
           // Its other endpoint sends events, whose other lines hold no text.
           sendsEvents ||= isEvent;
-          const isObject = !sendsEvents && provider === 'ollama' && line;
+          const isObject = !sendsEvents && provider === 'ollama' && line.startsWith('{');
+          // Among JSON lines, any other line is damage.
+          if (isObject && strayLine) throw this._incompleteError();
+          strayLine ||= !isObject && line !== '';
           if (!isEvent && !isObject) continue;
           const data = isEvent ? line.slice(5).trim() : line;
           if (data === '[DONE]') { checkComplete(); return; }
