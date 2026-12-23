@@ -14,7 +14,7 @@ A deep learning model is an organized dataflow pipeline where tensors fulfill th
 
 1. **Input Data (Sensory Coordinates)**: How real-world phenomena enter the network. An image batch is a 4D tensor of shape $(B, C, H, W)$, with batch size $B$, color channels $C$ (such as RGB), height $H$, and width $W$. A batch of natural language text is a 3D tensor of shape $(B, S, D)$, with batch size $B$, sequence length $S$ tokens, and embedding hidden dimension $D$.
 2. **Model Parameters (Persistent Learned Knowledge)**: The weights and biases that define the network's transformations. A linear projection layer (@sec-layers) stores a 2D weight tensor of shape $(D_{\text{in}}, D_{\text{out}})$ and a 1D bias vector of shape $(D_{\text{out}},)$. A convolutional layer (@sec-convolutions) stores a 4D weight tensor of shape $(C_{\text{out}}, C_{\text{in}}, K, K)$ holding spatial filter banks.
-3. **Intermediate Activations (Ephemeral Lifetimes)**: As inputs cascade forward through layers, each intermediate transformation produces an *activation tensor*. Unlike persistent parameters that remain allocated throughout execution, activations are ephemeral: they exist solely to convey information forward to subsequent layers and loss metrics (@sec-losses), after which their allocated memory buffers can be reclaimed or overwritten.
+3. **Intermediate Activations (Ephemeral Lifetimes)**: As inputs cascade forward through layers, each intermediate transformation produces an *activation tensor*. Unlike persistent parameters that remain allocated throughout execution, activations are ephemeral. They convey information forward to subsequent layers and loss metrics (@sec-losses). At inference their buffers can then be reclaimed or overwritten. During training they are kept until the backward pass has used them (@sec-autograd).
 
 ![The three roles of tensors in a machine learning system. Input data, model parameters, and intermediate activations/gradients all use the tensor as their common medium of exchange, projecting logical coordinate axes onto a single physical substrate: a flat 1D byte ribbon in physical DRAM.](assets/images/diagrams/01_tensor-roles.svg){#fig-tensor-roles width="100%" fig-alt="Left panel shows input data (Vision and Language tensors). Center panel shows model parameters (Linear and Conv weights). Right panel shows activations and gradients. Vertical dashed lines project down to a shared 1D DRAM byte ribbon."}
 
@@ -27,19 +27,19 @@ import torch
 
 # Create a 2D tensor and inspect its memory layout
 x = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
-y = x.t()  # Transpose: rows become columns[^fn-fortran-blas-strides]
-
-[^fn-fortran-blas-strides]: Historical stride conventions originate in Fortran BLAS and LAPACK, where matrices are stored in column-major order with a leading dimension stride (`LDA`). Modern C and C++ libraries (such as NumPy and PyTorch ATen) use row-major order by default, where the rightmost coordinate varies fastest in memory. TinyTorch inherits row-major contiguous memory from NumPy ndarray buffers.
+y = x.t()  # Transpose: rows become columns
 
 print("x shape:", x.shape, "strides:", x.stride())        # (2, 3), strides: (3, 1)
 print("y shape:", y.shape, "strides:", y.stride())        # (3, 2), strides: (1, 3)
 print("Shares storage?", x.data_ptr() == y.data_ptr())    # True! Zero-copy view
 ```
 
+[^fn-fortran-blas-strides]: Historical stride conventions originate in Fortran BLAS and LAPACK, where matrices are stored in column-major order with a leading dimension stride (`LDA`). Modern C and C++ libraries (such as NumPy and PyTorch ATen) use row-major order by default, where the rightmost coordinate varies fastest in memory. TinyTorch inherits row-major contiguous memory from NumPy ndarray buffers.
+
 Underneath that simple snippet, a sophisticated memory management engine is operating:
 
 1. **Flat 1D physical storage:** The physical DRAM or GPU memory subsystem has no concept of multidimensional grids. Memory is a flat, one-dimensional ribbon of sequential byte addresses. The framework allocates a contiguous block of six 32-bit floats (24 bytes) in physical memory.
-2. **Strided coordinate translation:** Instead of rearranging numbers in memory when transposing `x` to `y`, the framework performs **zero data copies**. It merely swaps the *strides* from `(3, 1)` to `(1, 3)`. The transposed tensor is an ephemeral view pointing to the identical underlying memory address (`data_ptr`).
+2. **Strided coordinate translation:** Instead of rearranging numbers in memory when transposing `x` to `y`, the framework performs **zero data copies**. It merely swaps the *strides* from `(3, 1)` to `(1, 3)`.[^fn-fortran-blas-strides] The transposed tensor is an ephemeral view pointing to the identical underlying memory address (`data_ptr`).
 3. **Storage vs. view decoupling:** The logical coordinate system $(i, j)$ is completely decoupled from the physical byte layout. Stride arithmetic translates logical coordinates into physical byte offsets on the fly.
 
 Module 01 builds this mechanism from first principles. NumPy describes arrays with shapes and strides; its **views** are array objects that reinterpret existing storage. TinyTorch wraps arrays in `Tensor` objects, and its constructor copies into a fresh float32 buffer. Consequently, `np.transpose(x.data)` shares storage with `x`, while `x.transpose()` does not. The operation path in @fig-tensor-strides locates this copying boundary. Following addition and transpose through `Function.apply` will give us the interface that every later chapter uses.
@@ -115,7 +115,7 @@ Store the numbers in a single flat buffer, in row order, and keep three pieces o
 
 ### Row-major layout and strides
 
-Take a matrix of shape $(2, 3)$ and write its rows one after another into the buffer, so the buffer is contiguous[^fn-contiguous-flat-buffer] and row-major.[^fn-row-major-strides] Moving one column to the right means moving one slot in the buffer. Moving one row down means skipping a whole row, three slots. The strides are therefore $(3, 1)$.
+Take a matrix of shape $(2, 3)$ and write its rows one after another into the buffer, so the buffer is contiguous[^fn-contiguous-flat-buffer] and row-major.[^fn-row-major-strides] Moving one column to the right means moving one slot in the buffer. Moving one row down means skipping a whole row, three slots. The strides are therefore $(3, 1)$, counted in elements. NumPy reports the same strides in bytes, `(12, 4)` for float32.
 
 [^fn-contiguous-flat-buffer]: **Contiguous** memory occupies consecutive addresses. In this chapter, a C-contiguous array is one whose logical entries occur consecutively when visited in row-major order. Owning a consecutive block of memory does not by itself establish that traversal order.
 
@@ -127,17 +127,17 @@ $$S_{N-1} = 1, \qquad S_k = S_{k+1} \times D_{k+1} \quad \text{for } k = N-2, \d
 
 For shape $(2, 3, 4)$ this gives $S_2 = 1$, $S_1 = 4$, and $S_0 = 12$. Advancing one matrix in the batch skips 12 elements, one row skips 4, one column skips 1.
 
-::: {.column-margin}
-![](assets/images/diagrams/01_tensor-margin-strides.svg){width="100%" fig-alt="Strided coordinate indexing card showing 2D matrix coordinate (1, 2) mapped to 1D DRAM buffer slot 5 via offset plus row times stride 0 plus col times stride 1."}
-
-*Strided Coordinate Mapping: Logical coordinate (1, 2) projects directly to 1D DRAM buffer slot 5 with zero memory allocation.*
-:::
-
 ### The coordinate mapping equation
 
 With strides in hand, locating any coordinate $(i_0, i_1, \dots, i_{N-1})$ in the buffer is one dot product:
 
 $$\text{index} = \text{offset} + \sum_{k=0}^{N-1} i_k \times S_k$$
+
+::: {.column-margin}
+![](assets/images/diagrams/01_tensor-margin-strides.svg){width="100%" fig-alt="Strided coordinate indexing card showing 2D matrix coordinate (1, 2) mapped to 1D DRAM buffer slot 5 via offset plus row times stride 0 plus col times stride 1."}
+
+*Strided Coordinate Mapping: Logical coordinate (1, 2) projects directly to 1D DRAM buffer slot 5 with zero memory allocation.*
+:::
 
 This equation describes an array view. We first use it to explain what NumPy can do without moving values, then follow the module's wrapper to see when TinyTorch copies those values. Shape describes the logical coordinates; strides describe their physical layout. Neither alone tells us whether another object shares the storage.
 
@@ -163,13 +163,17 @@ $$\text{index} = i \times 0 + j \times 1 = j$$
 
 and the row index $i$ has no effect on where we read. Every row maps onto the same $D$ values. The vector now *behaves* as a $(B, D)$ matrix at zero extra memory, and it did so through the same equation that handles every other tensor. NumPy and PyTorch call this **broadcasting**.
 
-For the forward pass, the contract is simple: compatible dimensions either agree or one of them is 1, and each output coordinate reads the corresponding value from each operand. The `Add` listing below relies on this rule when it adds one bias vector to several rows. A later consequence, developed in @sec-autograd, is that contributions from those rows must be summed when computing the bias's gradient; no backward machinery is needed to use broadcasting here. Specifically, the multivariable chain rule mandates that any axis expanded via stride 0 in the forward pass must be summed along that same axis in the backward pass via `_reduce_broadcast_grad`.
+For the forward pass, shapes are compared from the right, and a missing leading dimension counts as 1. Dimensions are compatible when they agree or one of them is 1, and each output coordinate reads the corresponding value from each operand. The `Add` listing below relies on this rule when it adds one bias vector to several rows. A later consequence, developed in @sec-autograd, is that contributions from those rows must be summed when computing the bias's gradient; no backward machinery is needed to use broadcasting here. Specifically, the multivariable chain rule mandates that any axis expanded via stride 0 in the forward pass must be summed along that same axis in the backward pass via `_reduce_broadcast_grad`.
 
 ![**Broadcasting with stride zero**: An operand vector of shape `(3,)` is broadcast across batch rows by assigning stride `0` along the row axis. The coordinate mapping equation reads the identical memory buffer `[10, 20, 30]` across multiple rows without allocating or duplicating any physical storage.](assets/images/diagrams/01_stride-zero-broadcast.svg){#fig-stride-zero-broadcast width="100%" fig-alt="Left panel shows matrix A of shape (2, 3) with strides (3, 1). Right panel shows vector B broadcast to (2, 3) with stride 0 along axis 0, sharing buffer storage without duplication."}
 
 ### Contiguity is a property you can check
 
-High-performance numerical backends (such as cuBLAS GEMM kernels and vectorized SIMD loops) require tensor elements to be laid out sequentially in physical memory to maximize memory bus bandwidth. When zero-copy operations like transpositions or broadcasts disrupt this linear order, frameworks must inspect buffer layout before dispatching optimized routines. After a transpose or a broadcast, the buffer is unchanged but the view no longer walks it in plain row order. Our transposed matrix has shape $(3, 2)$ and strides $(1, 3)$, whereas row-major strides for that new shape would be $(2, 1)$. The broadcast view repeats locations because its row stride is zero. For arrays whose dimensions all exceed one, matching the formula for the array's own shape establishes C-contiguity. A dimension of length one is an exception because we never step along it; its stride does not affect the traversal. Empty arrays are another special case. NumPy's [array flags documentation](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.flags.html) describes these cases, so `C_CONTIGUOUS` is the authoritative check. NumPy can read these layouts through their strides. Writes need more care: a broadcast view can map several coordinates to one location,[^fn-stride0-write-hazard] and `np.broadcast_to` returns a read-only view. TinyTorch avoids sharing the returned tensor with its input by copying at construction. Its `contiguous()` method additionally requests row-major layout, which is a separate property from owning the buffer.
+High-performance numerical backends (such as cuBLAS GEMM kernels and vectorized SIMD loops) require tensor elements to be laid out sequentially in physical memory to maximize memory bus bandwidth. When zero-copy operations like transpositions or broadcasts disrupt this linear order, frameworks must inspect buffer layout before dispatching optimized routines. After a transpose or a broadcast, the buffer is unchanged but the view no longer walks it in plain row order. Our transposed matrix has shape $(3, 2)$ and strides $(1, 3)$, whereas row-major strides for that new shape would be $(2, 1)$. The broadcast view repeats locations because its row stride is zero.
+
+For arrays whose dimensions all exceed one, matching the formula for the array's own shape establishes C-contiguity. A dimension of length one is an exception because we never step along it; its stride does not affect the traversal. Empty arrays are another special case. NumPy's [array flags documentation](https://numpy.org/doc/stable/reference/generated/numpy.ndarray.flags.html) describes these cases, so `C_CONTIGUOUS` is the authoritative check.
+
+NumPy can read non-contiguous layouts through their strides. Writes need more care: a broadcast view can map several coordinates to one location,[^fn-stride0-write-hazard] and `np.broadcast_to` returns a read-only view. TinyTorch avoids sharing the returned tensor with its input by copying at construction. Its `contiguous()` method additionally requests row-major layout, which is a separate property from owning the buffer.
 
 [^fn-stride0-write-hazard]: Writing to a stride-0 array is illegal in production systems because multiple logical coordinates resolve to the identical physical address. Concurrent parallel writes cause non-deterministic race conditions; PyTorch explicitly forbids in-place writes on stride-0 views.
 
@@ -185,13 +189,14 @@ per column, shape $(C,)$. `axis=1` collapses the columns and leaves one value pe
 row, shape $(R,)$. `axis=None`, the default, collapses everything to a scalar.
 The axis you name is the axis that disappears.
 
-That disappearance is the source of a shape error that recurs across deep learning implementations. When calculating layer normalizations or subtracting per-row maximum values in activation functions (@sec-activations), the reduced tensor must broadcast back across the original input shape. If a matrix of shape $(R, C)$ reduces along axis 1 to rank-1 shape $(R,)$, standard array broadcasting rules align dimensions from right to left: $(R,)$ aligns with the trailing column dimension $C$, triggering an immediate shape mismatch $(R, C) - (R,)$. Setting `keepdims=True` retains the collapsed axis with length one, so $(R, C)$ reduces to $(R, 1)$ rather than $(R,)$, ensuring the result broadcasts cleanly across the original dimensions without transposition. @sec-losses relies directly on this rank preservation when centering logits.
+That disappearance is the source of a shape error that recurs across deep learning implementations. When calculating layer normalizations or subtracting per-row maximum values in activation functions (@sec-activations), the reduced tensor must broadcast back across the original input shape. If a matrix of shape $(R, C)$ reduces along axis 1 to rank-1 shape $(R,)$, standard array broadcasting rules align dimensions from right to left: $(R,)$ aligns with the trailing column dimension $C$, so the subtraction $(R, C) - (R,)$ raises a shape error when $R \neq C$ and both are larger than 1. When $R = C$ it raises nothing and subtracts the maximum of row $j$ from column $j$. Setting `keepdims=True` retains the collapsed axis with length one, so $(R, C)$ reduces to $(R, 1)$ rather than $(R,)$, ensuring the result broadcasts cleanly across the original dimensions without transposition. @sec-losses relies directly on this rank preservation when centering logits.
 
 The arithmetic cost is linear in the entries read, since every element is touched
 once whichever axis is named. What changes is the access pattern: collapsing the
 last axis of a row-major array walks contiguous memory, while collapsing the
-first walks with a stride, reading one element per row. Same arithmetic, a
-different number of cache lines.
+first, done one output at a time, would walk with a stride. NumPy avoids that by
+sweeping the rows in memory order and adding each into a running output row,
+which is why its `axis=0` sum is usually the faster of the two.
 
 ---
 
@@ -448,5 +453,5 @@ Module 01 gives later code two contracts. A `Tensor` holds float32 data with a d
 ## Further Reading
 
 - **Harris et al.** (2020). "[Array programming with NumPy](https://doi.org/10.1038/s41586-020-2649-2)." *Nature*. The design behind the strides, views, and broadcasting this chapter rests on.
-- **Lawson et al.** (1979). "[Basic Linear Algebra Subprograms for Fortran usage](https://doi.org/10.1145/355841.355847)." *ACM TOMS*. The Level 1/2/3 split that explains why matrix multiplication is the operation the whole stack is tuned around.
+- **Lawson et al.** (1979). "[Basic Linear Algebra Subprograms for Fortran usage](https://doi.org/10.1145/355841.355847)." *ACM TOMS*. The original vector routines, now called Level 1 BLAS; the matrix routines the whole stack is tuned around came later as Levels 2 and 3.
 - **Baydin et al.** (2018). "[Automatic differentiation in machine learning: a survey](https://www.jmlr.org/papers/v18/17-468.html)." *JMLR*. Background for @sec-autograd, including why reverse mode makes memory the binding constraint.

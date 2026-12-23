@@ -9,7 +9,7 @@
 
 ### The History and the Problem
 
-In 1958, Frank Rosenblatt introduced the perceptron, sparking initial optimism for trainable artificial intelligence. But in 1969, Marvin Minsky and Seymour Papert proved mathematically that single-layer perceptrons could not learn the non-linear XOR (exclusive or) decision boundary. A single linear hyperplane cannot separate points whose positive labels sit on opposite diagonals in coordinate space. Because real-world classification boundaries are fundamentally non-linear, this limitation paralyzed neural network research and precipitated the first "AI Winter," halting funding and progress for more than a decade.
+In 1958, Frank Rosenblatt introduced the perceptron, sparking initial optimism for trainable artificial intelligence. But in 1969, Marvin Minsky and Seymour Papert proved mathematically that single-layer perceptrons could not learn the non-linear XOR (exclusive or) decision boundary. A single linear hyperplane cannot separate points whose positive labels sit on opposite diagonals in coordinate space. Because many real-world classification boundaries are non-linear, this limitation weighed heavily on the field, and their 1969 book, *Perceptrons*, is often credited with contributing to a decline in neural network funding.
 
 ### The Multi-Layer Breakthrough
 
@@ -17,7 +17,7 @@ The resolution required folding the coordinate space itself. In 1986, Rumelhart,
 
 ### What Was Solved
 
-By chaining affine projections with non-linear activations and executing exact reverse-mode gradient updates through computational graphs, neural networks acquired the capacity to learn non-linear decision boundaries autonomously. Synthesis I integrates Modules 01 through 08 (`tinytorch/core/tensor` through `tinytorch/core/training`) to construct and train that complete multi-layer network, verifying that our foundational engine resolves the historical crisis that once halted the field.
+By chaining affine projections with non-linear activations and executing exact reverse-mode gradient updates through computational graphs, neural networks acquired the capacity to learn non-linear decision boundaries autonomously. Synthesis I integrates Modules 01 through 07 (`tinytorch/core/tensor` through `tinytorch/core/optimizers`) to construct and train that complete multi-layer network, verifying that our foundational engine solves the problem that a single-layer perceptron could not.
 
 In modern deep learning, creating a multi-layer perceptron to learn non-linear decision surfaces is trivial:
 
@@ -156,9 +156,9 @@ def evaluate_on_xor(model):
 # in main(), the first four of ten hand-picked lines:
 model = SingleLayerPerceptron()
 configurations = [
-    (1.0, 1.0, -0.5, "Diagonal line (positive slope)"),
+    (1.0, 1.0, -0.5, "Diagonal line (negative slope)"),
     (1.0, 1.0, -1.5, "Diagonal line (shifted)"),
-    (-1.0, 1.0, 0.0, "Diagonal line (negative slope)"),
+    (-1.0, 1.0, 0.0, "Diagonal line (positive slope)"),
     (1.0, -1.0, 0.0, "Diagonal line (other direction)"),
 ]
 for i, (w1, w2, b, description) in enumerate(configurations):
@@ -291,7 +291,7 @@ model = train_network(XORNetwork(hidden_size=4), X, y)
 The trailing `zero_grad()` is valid here because the freshly constructed parameters begin with `grad=None`, and every iteration clears after its update. Calling this function on a model with existing gradients would require clearing before the first forward pass as well. The printed predictions and loss belong to the forward pass before the update; measuring the updated model would require another forward pass. The script also reseeds the random number generator that `Linear` uses for its initial weights.[^fn-seed-xor-init] Initialization determines which ReLU paths are initially active. With only four hidden units, some random starts put a unit permanently on the dead side of its ReLU, and a run can settle at 75 percent accuracy with one corner near probability 0.5. Inspecting hidden pre-activations and gradients distinguishes the dying ReLU failure from a broken backward path. The default seed, 11, is chosen so that the output layer alone cannot solve the task: its initial hidden features do not separate the four corners, so the hidden layer has to learn. The script therefore passes only when the trained model gets all four truth-table rows right, the hidden layer received a nonzero gradient, and the hidden weights moved by at least a quarter of their initial norm. A seeded run repeats exactly, so a failure at the default seed points at the code, not at luck. Only a run started with a different `--seed` can land on the 75 percent plateau with correct code, which happens for about one seed in six.
 
 ::: {#chk-symmetry-breaking-initialization .callout-checkpoint title="Checkpoint: Symmetry breaking in hidden layer initialization"}
-If all weights in a hidden layer are initialized to identical values (such as all zeros or all ones), every hidden unit computes the exact same forward pre-activation and receives the exact same gradient during `backward()`. The units update identically and remain clones forever, effectively reducing an $N$-unit hidden layer to a single unit.
+If all weights in a hidden layer start at one value and all weights in the output layer start at one value, every hidden unit computes the exact same forward pre-activation and receives the exact same gradient during `backward()`. The units update identically and remain clones forever, effectively reducing an $N$-unit hidden layer to a single unit. Identical hidden weights alone do not cause this, because each unit's gradient is multiplied by its own output weight.
 
 Nonzero randomized initialization (such as He/Kaiming normal) is required to break permutation symmetry across neurons.
 :::
@@ -414,7 +414,7 @@ optimizer.step()
 print(trace_model.hidden.weight.data)      # [[1.05, 0.95], [1.0, 1.0]]
 ```
 
-The output matmul multiplies the incoming $-0.5$ gradient by its saved weights, yielding hidden gradients of $-0.5$ and $+0.5$. Both ReLU inputs are positive, so both gradients pass through. The hidden matmul forms the outer product with the saved input $(1, 0)$: the first row updates while the second receives zero. The hidden layer needs no target of its own; its derivative follows the exact path influencing the supervised output. Increasing the first hidden activation raises the output through its positive weight, whereas decreasing the second raises it through its negative weight. Gradient descent applies both adjustments, verifying graph composition and parameter identity before extended training.
+Both hidden units output $1$, so the score is $1 - 1 = 0$ and the probability is $0.5$. The loss rule returns $-1/0.5 = -2$, and the sigmoid rule multiplies it by $0.5 \times (1 - 0.5) = 0.25$, which gives $-0.5$. The output matmul multiplies the incoming $-0.5$ gradient by its saved weights, yielding hidden gradients of $-0.5$ and $+0.5$. Both ReLU inputs are positive, so both gradients pass through. The hidden matmul forms the outer product with the saved input $(1, 0)$: the first row updates while the second receives zero. The hidden layer needs no target of its own; its derivative follows the exact path influencing the supervised output. Increasing the first hidden activation raises the output through its positive weight, whereas decreasing the second raises it through its negative weight. Gradient descent applies both adjustments, verifying graph composition and parameter identity before extended training.
 
 The trained four-unit network finds a fold of its own. Feeding the four exact corners through the seeded model gives the hidden activations in @tbl-xor-learned-fold; they differ from the hand-built construction while preserving its labels.
 
@@ -459,16 +459,16 @@ for epoch in range(500):
 
 : **The same update contract in two frameworks**: The XOR and digits experiments in TinyTorch and in PyTorch. {#tbl-milestone1-production-bridge tbl-colwidths="[18,42,40]"}
 
+The loss comparison in @tbl-milestone1-production-bridge reveals a crucial trade-off between pedagogical modularity and systems performance. To maintain clear abstraction boundaries, TinyTorch separates the `Sigmoid` activation from the `BCELoss` module. However, executing them as separate operations introduces two significant runtime vulnerabilities:
+
+1. **Numerical instability**: Evaluating $\sigma(z) = 1/(1+e^{-z})$ directly in float32 causes exponentials to saturate for large magnitudes, forcing TinyTorch to manually clip probabilities to $[10^{-7}, 1 - 10^{-7}]$ to prevent $\log(0)$ crashes. While clipping avoids `NaN`, it creates zero gradients on clipped activations, permanently stalling weight updates in saturated regimes.
+2. **Intermediate memory traffic**: Separating the operations writes an intermediate probability tensor of shape $(B, 1)$ out to main memory, only to immediately read it back across the bus into the loss kernel.
+
 ::: {.column-margin}
 ![](assets/images/diagrams/milestone_01-margin-bce.svg){width="100%" fig-alt="Modular loss vs. fused BCEWithLogitsLoss comparison showing memory traffic and gradient stability."}
 
 *Modular vs. Fused Loss: Separating Sigmoid and BCELoss writes an intermediate probability tensor and clips gradients, whereas BCEWithLogits evaluates one log-sum-exp formula that stays finite without clipping.*
 :::
-
-The loss comparison in @tbl-milestone1-production-bridge reveals a crucial trade-off between pedagogical modularity and systems performance. To maintain clear abstraction boundaries, TinyTorch separates the `Sigmoid` activation from the `BCELoss` module. However, executing them as separate operations introduces two significant runtime vulnerabilities:
-
-1. **Numerical instability**: Evaluating $\sigma(z) = 1/(1+e^{-z})$ directly in float32 causes exponentials to saturate for large magnitudes, forcing TinyTorch to manually clip probabilities to $[10^{-7}, 1 - 10^{-7}]$ to prevent $\log(0)$ crashes. While clipping avoids `NaN`, it creates zero gradients on clipped activations, permanently stalling weight updates in saturated regimes.
-2. **Intermediate memory traffic**: Separating the operations writes an intermediate probability tensor of shape $(B, 1)$ out to main memory, only to immediately read it back across the bus into the loss kernel.
 
 Production engines address these issues by merging the two operations: `torch.nn.BCEWithLogitsLoss` combines the sigmoid and binary cross-entropy algebra into a single numerically stable expression:
 $$\mathcal{L} = \max(z, 0) - z \cdot y + \log(1 + e^{-|z|})$$
@@ -486,7 +486,7 @@ The core training contract remains invariant: forward passes evaluate parameters
 
 ## Summary
 
-Eight core modules now participate in a single unified training loop. The XOR experiment shows how multi-layer networks solve linearly inseparable tasks via non-linear space folding, while the backward trace verifies exact gradient flow across layers without explicit intermediate targets. In @sec-transformers, we discover that the two-layer multi-layer perceptron built in this synthesis never disappears in modern foundation models: it serves as the Feedforward Network (FFN) sublayer in every transformer block, projecting token representations into expanded dimensions before non-linear gating. @sec-convolutions preserves this identical training contract while introducing spatial weight sharing for images.
+Seven core modules now participate in a single unified training loop. The XOR experiment shows how multi-layer networks solve linearly inseparable tasks via non-linear space folding, while the backward trace verifies exact gradient flow across layers without explicit intermediate targets. In @sec-transformers, we discover that the two-layer multi-layer perceptron built in this synthesis never disappears in modern foundation models: it serves as the Feedforward Network (FFN) sublayer in every transformer block, projecting token representations into expanded dimensions before non-linear gating. @sec-convolutions preserves this identical training contract while introducing spatial weight sharing for images.
 
 ## Further Reading
 

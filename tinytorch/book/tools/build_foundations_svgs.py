@@ -67,7 +67,7 @@ def gen_00_physical_stack():
   <rect x="25" y="82" width="630" height="50" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="25" y="82" width="140" height="50" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
   <text x="95" y="112" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1f2937">2. TENSOR OBJECT</text>
-  <text x="180" y="104" font-size="9" font-family="monospace" font-weight="bold" fill="#1f2937">Tensor(data, shape=(B, D), strides=(D, 1), requires_grad=True)</text>
+  <text x="180" y="104" font-size="9" font-family="monospace" font-weight="bold" fill="#1f2937">Tensor(data, shape=(B, D), strides=(4D, 4), requires_grad=True)</text>
   <text x="180" y="120" font-size="8.5" fill="#6b7280">Metadata container holding shape, byte strides, and gradient accumulator references</text>
 
   <path d="M340 132 V144" stroke="#ff8246" stroke-width="1.2" marker-end="url(#arrow-orange)"/>
@@ -95,7 +95,7 @@ def gen_00_physical_stack():
   <rect x="25" y="270" width="140" height="50" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
   <text x="95" y="300" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1f2937">5. HARDWARE EXEC</text>
   <text x="180" y="292" font-size="9" font-family="monospace" fill="#1f2937">CPU BLAS GEMM / SIMD AVX2 / CUDA Kernels (Production Bridge)</text>
-  <text x="180" y="308" font-size="8.5" fill="#6b7280">Hardware execution units where numerical verification matches PyTorch bit-for-bit</text>
+  <text x="180" y="308" font-size="8.5" fill="#6b7280">Compiled routines that perform the arithmetic</text>
 
   <!-- Bottom Annotation -->
   <text x="340" y="344" text-anchor="middle" font-size="9" fill="#6b7280">The TinyTorch execution stack lowers Python user scripts into strided memory buffers and topological autograd tapes.</text>
@@ -249,7 +249,7 @@ def gen_02_space_folding_relu():
     <text x="12" y="15" font-size="8.5" font-family="monospace" fill="#1f2937">h₂</text>
 
     <!-- Successful Linear Separator -->
-    <line x1="25" y1="35" x2="155" y2="125" stroke="#ff8246" stroke-width="2"/>
+    <line x1="55" y1="130" x2="163" y2="76" stroke="#ff8246" stroke-width="2"/>
     <text x="65" y="28" font-size="8" font-weight="bold" fill="#ff8246">Hyperplane: h₁ - 2h₂ = 0.5</text>
 
     <!-- Transformed Points -->
@@ -257,12 +257,13 @@ def gen_02_space_folding_relu():
     <text x="35" y="142" font-size="7.5" font-family="monospace" fill="#1f2937">(0,0) → [0, 0]</text>
 
     <!-- Collapsed (0,1) and (1,0) -> (1, 0) -->
-    <circle cx="105" cy="130" r="5.5" fill="#ff8246" stroke="#1f2937" stroke-width="1.5"/>
-    <text x="105" y="118" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">(0,1) &amp; (1,0) Folded to [1, 0]</text>
+    <circle cx="85" cy="130" r="5.5" fill="#ff8246" stroke="#1f2937" stroke-width="1.5"/>
+    <text x="110" y="116" font-size="7.5" font-family="monospace" font-weight="bold" fill="#c85a17">(0,1), (1,0)</text>
+<text x="110" y="125" font-size="7.5" font-family="monospace" font-weight="bold" fill="#c85a17">→ [1, 0]</text>
 
     <!-- (1,1) -> (2, 1) -->
-    <circle cx="150" cy="70" r="4.5" fill="#ffffff" stroke="#1f2937" stroke-width="1.5"/>
-    <text x="150" y="88" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#1f2937">(1,1) → [2, 1]</text>
+    <circle cx="145" cy="70" r="4.5" fill="#ffffff" stroke="#1f2937" stroke-width="1.5"/>
+    <text x="135" y="60" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#1f2937">(1,1) → [2, 1]</text>
   </g>
 
   <text x="357" y="232" font-size="8.5" font-weight="bold" fill="#1f2937">Space-Folding Invariant:</text>
@@ -288,16 +289,16 @@ def gen_03_variance_waterfall():
 
   <g transform="translate(35, 60)">
     <text x="10" y="15" font-size="9" font-weight="700" fill="#1f2937">Input (L=0):</text>
-    <text x="110" y="15" font-size="9" font-family="monospace" fill="#1f2937">σ² = 1.0</text>
+    <text x="92" y="15" font-size="9" font-family="monospace" fill="#1f2937">σ² = 1.0</text>
 
     <text x="10" y="45" font-size="9" font-weight="700" fill="#1f2937">Layer 5:</text>
-    <text x="110" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 10³</text>
+    <text x="92" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 6.8×10¹³</text>
 
     <text x="10" y="75" font-size="9" font-weight="700" fill="#1f2937">Layer 10:</text>
-    <text x="110" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 10²⁰</text>
+    <text x="92" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 2.3×10²⁷</text>
 
     <text x="10" y="105" font-size="9" font-weight="700" fill="#1f2937">Layer 15:</text>
-    <text x="110" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 10⁴⁰</text>
+    <text x="92" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 8.5×10⁴⁰</text>
 
     <rect x="10" y="130" width="155" height="26" rx="1" fill="#f8fafc" stroke="#9ca3af" stroke-width="1"/>
     <text x="87" y="147" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#1f2937">Explosion → NaN Overflow</text>
@@ -306,20 +307,20 @@ def gen_03_variance_waterfall():
   <!-- Column 2: Small Initialization -->
   <rect x="240" y="20" width="195" height="255" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="240" y="20" width="195" height="24" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
-  <text x="250" y="36" font-size="9.5" font-weight="700" fill="#1f2937">2. UNDERSCALED: Var=10⁻⁴</text>
+  <text x="250" y="36" font-size="9.5" font-weight="700" fill="#1f2937">2. UNDERSCALED: Var=10⁻⁶</text>
 
   <g transform="translate(250, 60)">
     <text x="10" y="15" font-size="9" font-weight="700" fill="#1f2937">Input (L=0):</text>
-    <text x="110" y="15" font-size="9" font-family="monospace" fill="#1f2937">σ² = 1.0</text>
+    <text x="92" y="15" font-size="9" font-family="monospace" fill="#1f2937">σ² = 1.0</text>
 
     <text x="10" y="45" font-size="9" font-weight="700" fill="#1f2937">Layer 5:</text>
-    <text x="110" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 10⁻⁴</text>
+    <text x="92" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 6.8×10⁻¹⁷</text>
 
     <text x="10" y="75" font-size="9" font-weight="700" fill="#1f2937">Layer 10:</text>
-    <text x="110" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 10⁻¹²</text>
+    <text x="92" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 2.3×10⁻³³</text>
 
     <text x="10" y="105" font-size="9" font-weight="700" fill="#1f2937">Layer 15:</text>
-    <text x="110" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² → 0.0</text>
+    <text x="92" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 8.5×10⁻⁵⁰</text>
 
     <rect x="10" y="130" width="155" height="26" rx="1" fill="#f8fafc" stroke="#9ca3af" stroke-width="1"/>
     <text x="87" y="147" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#1f2937">Collapse → Vanishing Grad</text>
@@ -335,20 +336,20 @@ def gen_03_variance_waterfall():
     <text x="110" y="15" font-size="9" font-family="monospace" font-weight="bold" fill="#ff8246">σ² = 1.00</text>
 
     <text x="10" y="45" font-size="9" font-weight="700" fill="#1f2937">Layer 5:</text>
-    <text x="110" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 1.01</text>
+    <text x="110" y="45" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 1.9</text>
 
     <text x="10" y="75" font-size="9" font-weight="700" fill="#1f2937">Layer 10:</text>
-    <text x="110" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 0.99</text>
+    <text x="110" y="75" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 1.9</text>
 
     <text x="10" y="105" font-size="9" font-weight="700" fill="#1f2937">Layer 15:</text>
-    <text x="110" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 1.02</text>
+    <text x="110" y="105" font-size="9" font-family="monospace" fill="#1f2937">σ² ≈ 2.0</text>
 
     <rect x="10" y="130" width="160" height="26" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
     <text x="90" y="147" text-anchor="middle" font-size="8.5" font-weight="bold" fill="#ff8246">Invariant Signal Preserved</text>
   </g>
 
   <!-- Bottom Annotation -->
-  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Under ReLU, half the pre-activations are zeroed out; scaling variance by 2/D_in preserves unit signal variance across arbitrary network depth.</text>
+  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Under ReLU, half the pre-activations are zeroed out; scaling variance by 2/D_in holds the pre-activation variance near 2 in this run.</text>
 {FOOTER}"""
     write_svg("03_variance-waterfall.svg", body)
 
@@ -390,7 +391,7 @@ def gen_04_index_gather_memory():
   <rect x="25" y="150" width="630" height="125" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
   <rect x="25" y="150" width="630" height="24" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
   <text x="35" y="166" font-size="9.5" font-weight="700" fill="#c85a17">2. PRODUCTION SYSTEMS REALITY: DIRECT INDEX GATHER (1 KB)</text>
-  <text x="440" y="166" font-size="8.5" font-family="monospace" font-weight="bold" fill="#c85a17">16,384x memory reduction</text>
+  <text x="440" y="166" font-size="8.5" font-family="monospace" font-weight="bold" fill="#c85a17">16,000x memory reduction</text>
 
   <g transform="translate(40, 185)">
     <!-- Integer ID Vector -->
@@ -409,7 +410,7 @@ def gen_04_index_gather_memory():
   </g>
 
   <!-- Bottom Annotation -->
-  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Production cross-entropy bypasses multi-gigabyte one-hot matrix materialization by indexing directly into predicted log-probabilities.</text>
+  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Production cross-entropy bypasses large one-hot matrix materialization by indexing directly into predicted log-probabilities.</text>
 {FOOTER}"""
     write_svg("04_index-gather-memory.svg", body)
 
@@ -656,7 +657,7 @@ def gen_08_microbatch_memory_timeline():
     <!-- Axes -->
     <line x1="40" y1="170" x2="570" y2="170" stroke="#1f2937" stroke-width="1.2" marker-end="url(#arrow)"/>
     <line x1="40" y1="170" x2="40" y2="15" stroke="#1f2937" stroke-width="1.2" marker-end="url(#arrow)"/>
-    <text x="560" y="184" font-size="8.5" font-family="monospace" fill="#1f2937">Time (t) -&gt;</text>
+    <text x="600" y="184" text-anchor="end" font-size="8.5" font-family="monospace" fill="#1f2937">Time (t) -&gt;</text>
     <text x="20" y="15" font-size="8.5" font-family="monospace" fill="#1f2937">VRAM</text>
 
     <!-- OOM Limit Line -->
@@ -671,31 +672,31 @@ def gen_08_microbatch_memory_timeline():
 
     <!-- Path B: Micro-Batching 4x64 (ACCENT) -->
     <!-- Micro-batch 1 -->
-    <path d="M40 170 Q70 85 100 85 Q130 85 160 160" fill="none" stroke="#ff8246" stroke-width="2"/>
-    <text x="100" y="125" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">μB 1 (4 GB)</text>
+    <path d="M40 170 Q70 100 100 100 Q130 100 160 160" fill="none" stroke="#ff8246" stroke-width="2"/>
+    <text x="100" y="125" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">μB 1 (8 GB)</text>
 
     <!-- Micro-batch 2 -->
-    <path d="M160 160 Q190 80 220 80 Q250 80 280 155" fill="none" stroke="#ff8246" stroke-width="2"/>
+    <path d="M160 160 Q190 100 220 100 Q250 100 280 160" fill="none" stroke="#ff8246" stroke-width="2"/>
     <text x="220" y="125" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">μB 2</text>
 
     <!-- Micro-batch 3 -->
-    <path d="M280 155 Q310 75 340 75 Q370 75 400 150" fill="none" stroke="#ff8246" stroke-width="2"/>
+    <path d="M280 160 Q310 100 340 100 Q370 100 400 160" fill="none" stroke="#ff8246" stroke-width="2"/>
     <text x="340" y="125" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">μB 3</text>
 
     <!-- Micro-batch 4 -->
-    <path d="M400 150 Q430 70 460 70 Q490 70 520 145" fill="none" stroke="#ff8246" stroke-width="2"/>
+    <path d="M400 160 Q430 100 460 100 Q490 100 520 160" fill="none" stroke="#ff8246" stroke-width="2"/>
     <text x="460" y="125" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">μB 4</text>
 
-    <!-- Accumulator baseline drift -->
-    <line x1="40" y1="170" x2="520" y2="145" stroke="#ff8246" stroke-width="1.2" stroke-dasharray="2,2"/>
+    <!-- Gradient buffers: parameter-sized, so flat across micro-batches -->
+    <line x1="160" y1="160" x2="520" y2="160" stroke="#ff8246" stroke-width="1.2" stroke-dasharray="2,2"/>
 
     <!-- Optimizer Step -->
-    <path d="M520 145 V168" stroke="#1f2937" stroke-width="1.8" marker-end="url(#arrow)"/>
-    <text x="520" y="136" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">opt.step()</text>
+    <path d="M520 146 V168" stroke="#1f2937" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="527" y="156" text-anchor="start" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">opt.step()</text>
   </g>
 
   <text x="45" y="238" font-size="8.5" fill="#1f2937">Intermediate activations are freed immediately after the backward pass of each micro-batch.</text>
-  <text x="45" y="254" font-size="8.5" fill="#6b7280">Only parameter gradients accumulate (dashed orange baseline): effective batch size 256 achieved in 4 GB budget.</text>
+  <text x="45" y="254" font-size="8.5" fill="#6b7280">Only parameter gradients accumulate (dashed orange baseline): effective batch size 256 achieved in an 8 GB activation budget.</text>
 
   <!-- Bottom Annotation -->
   <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Gradient accumulation decouples mathematical batch size from hardware VRAM constraints via sequential micro-batch activation clearing.</text>
@@ -820,7 +821,7 @@ def gen_05_dataloader_diag_1():
     <text x="85" y="28" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">perm = [7, 8, 1, 5, ...]</text>
     <text x="0" y="55" font-size="8" fill="#1f2937">• Shuffles index array</text>
     <text x="0" y="70" font-size="8" fill="#1f2937">• Chunks into slices of size B</text>
-    <text x="0" y="85" font-size="8" font-family="monospace" fill="#6b7280">drop_last drops remainder</text>
+    <text x="0" y="85" font-size="8" font-family="monospace" fill="#6b7280">last slice may be short</text>
   </g>
 
   <!-- Arrow 2 to 3 -->
@@ -874,7 +875,7 @@ def gen_06_autograd_diag_1():
     <text x="400" y="30" text-anchor="middle" font-size="8" font-family="monospace" fill="#6b7280">L.data: 12.0</text>
 
     <!-- Direct arc from x to Add -->
-    <path d="M55 0 V-10 H400 V0" stroke="#9ca3af" stroke-width="1" stroke-dasharray="2,2" fill="none"/>
+    <path d="M55 38 V45 H400 V39" stroke="#9ca3af" stroke-width="1.2" fill="none" marker-end="url(#arrow-gray)"/>
   </g>
 
   <!-- Container 2: Reverse Topological Propagation (ACCENT) -->
@@ -901,6 +902,8 @@ def gen_06_autograd_diag_1():
     <rect x="430" y="0" width="160" height="38" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
     <text x="510" y="16" text-anchor="middle" font-size="8.5" font-weight="700" fill="#c85a17">3. Leaf x Accumulation</text>
     <text x="510" y="30" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#c85a17">dx = 1.0 + 6.0 = 7.0 ✓</text>
+    <!-- Direct contribution from the addition to x -->
+    <path d="M85 38 V45 H510 V39" stroke="#ff8246" stroke-width="1.2" fill="none" marker-end="url(#arrow-orange)"/>
   </g>
 
   <!-- Bottom Annotation -->
@@ -1254,13 +1257,13 @@ def gen_05_dataloader_margin_permutation():
     <text x="40" y="14" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#c85a17">7  8  1  5</text>
     <text x="40" y="34" text-anchor="middle" font-size="7" fill="#c85a17">Batch 0 (B=4)</text>
 
-    <rect x="85" y="0" width="80" height="22" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-    <text x="125" y="14" text-anchor="middle" font-size="8" font-family="monospace" fill="#1f2937">0  3  2  4</text>
-    <text x="125" y="34" text-anchor="middle" font-size="7" fill="#6b7280">Batch 1 (B=4)</text>
+    <rect x="85" y="0" width="70" height="22" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+    <text x="120" y="14" text-anchor="middle" font-size="8" font-family="monospace" fill="#1f2937">3  4  2  0</text>
+    <text x="120" y="34" text-anchor="middle" font-size="7" fill="#6b7280">Batch 1 (B=4)</text>
 
-    <rect x="170" y="0" width="20" height="22" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1"/>
-    <text x="180" y="14" text-anchor="middle" font-size="8" font-family="monospace" fill="#6b7280">6</text>
-    <text x="180" y="34" text-anchor="middle" font-size="7" fill="#6b7280">drop</text>
+    <rect x="160" y="0" width="30" height="22" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1"/>
+    <text x="175" y="14" text-anchor="middle" font-size="8" font-family="monospace" fill="#6b7280">9  6</text>
+    <text x="175" y="34" text-anchor="middle" font-size="7" fill="#6b7280">short</text>
   </g>
 </svg>
 """
@@ -1361,6 +1364,11 @@ def gen_milestone_01_margin_xor():
     body = f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="220" height="{h}" viewBox="0 0 220 {h}" font-family="'TeX Gyre Heros', 'Helvetica Neue', Arial, sans-serif">
 <rect width="220" height="{h}" fill="#ffffff"/>
+<defs>
+  <marker id="arrow-orange" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+    <polygon points="0 0, 8 3, 0 6" fill="#ff8246"/>
+  </marker>
+</defs>
   <rect x="5" y="5" width="210" height="100" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="5" y="5" width="210" height="20" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
   <text x="12" y="19" font-size="8.5" font-weight="700" fill="#1f2937">XOR SPACE FOLDING VIA RELU</text>
@@ -1378,9 +1386,9 @@ def gen_milestone_01_margin_xor():
 
     <rect x="106" y="5" width="75" height="55" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
     <circle cx="118" cy="50" r="3" fill="#64748b"/>
-    <circle cx="168" cy="50" r="3" fill="#64748b"/>
-    <circle cx="143" cy="18" r="3" fill="#ff8246"/>
-    <line x1="112" y1="34" x2="174" y2="34" stroke="#c85a17" stroke-width="1.2" stroke-dasharray="2,2"/>
+    <circle cx="168" cy="25" r="3" fill="#64748b"/>
+    <circle cx="143" cy="50" r="3" fill="#ff8246"/>
+    <line x1="120.5" y1="55" x2="175.5" y2="28" stroke="#c85a17" stroke-width="1.2" stroke-dasharray="2,2"/>
     <text x="143" y="69" text-anchor="middle" font-size="6.5" font-weight="bold" fill="#c85a17">Separable Space</text>
   </g>
 </svg>

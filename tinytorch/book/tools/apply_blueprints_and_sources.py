@@ -68,7 +68,7 @@ CHAPTER_DATA = {
         "bp_name": "09_framework-you-are-here",
         "src_name": "09_conv-margin-source",
         "bp_caption": "Module 09 exploits 2D spatial locality by lowering sliding receptive field convolutions to optimized GEMM matrix multiplication.",
-        "src_caption": "Module 09 extracts Conv2d spatial convolution, im2col buffer unrolling, and MaxPool2d downsampling directly from the working repository.",
+        "src_caption": "Module 09 extracts Conv2d spatial convolution, BatchNorm2d, and MaxPool2d downsampling directly from the working repository.",
     },
     "10_tokenization.qmd": {
         "title": "Module 10 Tokenization",
@@ -103,7 +103,7 @@ CHAPTER_DATA = {
         "bp_name": "m02_framework-you-are-here",
         "src_name": "m02_gen-margin-source",
         "bp_caption": "Milestone II closes the generative loop: prompting TinyGPT, shaping probability distributions, and streaming autoregressive tokens.",
-        "src_caption": "Milestone II extracts the autoregressive token generation loop, temperature scaling, and top-k sampling directly from the working repository.",
+        "src_caption": "Milestone II extracts the autoregressive token generation loop and temperature scaling directly from the working repository.",
     },
     "14_profiling.qmd": {
         "title": "Module 14 Profiling",
@@ -117,7 +117,7 @@ CHAPTER_DATA = {
         "bp_name": "15_framework-you-are-here",
         "src_name": "15_quant-margin-source",
         "bp_caption": "Module 15 compresses 32-bit floats into 8-bit integers, quadrupling cache line density while maintaining numerical precision.",
-        "src_caption": "Module 15 extracts affine INT8 quantization, dynamic range calibration, and integer matrix multiplication directly from the working repository.",
+        "src_caption": "Module 15 extracts affine INT8 quantization, dynamic range calibration, and a simulated quantized Linear layer directly from the working repository.",
     },
     "16_compression.qmd": {
         "title": "Module 16 Compression",
@@ -159,7 +159,7 @@ CHAPTER_DATA = {
         "bp_name": "m03_framework-you-are-here",
         "src_name": "m03_edge-margin-source",
         "bp_caption": "Milestone III deploys optimized TinyGPT to edge hardware constraints, charting the multi-objective Pareto frontier.",
-        "src_caption": "Milestone III benchmarks the combined impact of INT8 quantization, KV caching, and operator fusion under strict hardware ceilings.",
+        "src_caption": "Milestone III benchmarks INT8 quantization, pruning, and KV caching, each against its own baseline.",
     },
     "21_extensions.qmd": {
         "title": "Chapter 21 Extensions",

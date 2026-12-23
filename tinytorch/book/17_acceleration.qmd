@@ -26,7 +26,7 @@ bias = torch.randn(2048)
 out = compiled_op(x, bias)
 ```
 
-Underneath that simple compilation decorator, the runtime executes two fundamental hardware optimizations:
+TorchInductor can fuse this addition and ReLU into one pass. Three optimizations reduce memory traffic across the workloads in this chapter:
 
 1. **Operator fusion:** In eager execution, `x + bias` writes an entire 16 MB float32 tensor to DRAM, only for `relu` to immediately read those bytes back. Fusing the two operations keeps values in processor registers, eliminating the round-trip memory traffic entirely.
 2. **Cache tiling for data reuse:** For matrix multiplication, partitioning large matrices into small blocks (for example $32 \times 32$ for a 32 KB budget) that fit within high-speed L1/L2 cache prevents cache lines from being prematurely evicted to main memory.
@@ -44,7 +44,7 @@ This chapter writes a GELU expressed with fewer temporary Tensors and a tiled ma
 
 ::: {.column-margin}
 **↩ Jump back:** @sec-activations
-*The tanh GELU form introduced in Module 02, re-expressed here to compare intermediate-array lifetimes.*
+*The tanh GELU form quoted beside Module 02's sigmoid form, used here to compare intermediate-array lifetimes.*
 :::
 
 In eager execution, deep learning frameworks evaluate expressions statement by statement. When evaluating a compound expression, such as an activation function or a sequence of linear layers, the runtime allocates a fresh buffer for each intermediate result, writes it to main memory, and reads it back for the subsequent operation. For elementwise operations with low arithmetic intensity, memory bus bandwidth rather than floating-point compute capacity becomes the primary bottleneck. Moving transient values back and forth across the memory bus consumes substantial latency and energy even when the underlying mathematical operations are trivial.
@@ -87,7 +87,7 @@ A cache stores recently accessed data near the processor. Main memory transfers 
 
 [^fn-prefetcher-tlb-stride]: **Hardware prefetchers and TLB thrashing in strided traversals**: Modern processor memory controllers incorporate hardware stream prefetchers that detect sequential cache line access patterns and proactively stream adjacent lines from DRAM into L2 and L1 caches ahead of execution demand. In a row-major traversal, contiguous access maximizes prefetcher accuracy. In a column-major traversal of a $2048 \times 2048$ float32 matrix, each consecutive step jumps by 8,192 bytes (two full 4 KB virtual memory pages). This strided access defeats stream prefetchers and exhausts the Translation Lookaside Buffer (TLB), inducing frequent hardware page table walks for virtual-to-physical address translation.
 
-Now look at what a framework does when you write a GELU. @sec-activations introduced the tanh form,
+Now look at what a framework does when you write a GELU. @sec-activations built the sigmoid form and quoted the tanh form that PyTorch offers. This chapter uses the tanh form, so its values differ slightly from those of Module 02's `GELU`. The tanh form is
 
 $$\text{GELU}(x) \approx 0.5\,x\left(1 + \tanh\!\left(\sqrt{2/\pi}\,\left(x + 0.044715\,x^3\right)\right)\right),$$
 
@@ -135,7 +135,7 @@ The analytical model counts requested data separately from measured time. A logi
 
 ::: {.column-margin}
 ![](assets/images/diagrams/17_acceleration-margin-fusion.svg){width="100%" fig-alt="Kernel fusion memory traffic ledger showing 8 unfused DRAM round-trips collapsing into 1 streaming fused pass."}
-*Kernel fusion memory ledger: 8 unfused DRAM round-trips ($360\text{ B}$) collapse into 1 streaming fused pass ($40\text{ B}$).*
+*Kernel fusion memory ledger: for five float32 inputs, 8 unfused operations move $360\text{ B}$ in the model and 1 fused pass moves $40\text{ B}$.*
 :::
 
 In deep learning compilers like PyTorch Inductor (`torch.compile`), Triton, and XLA, operator fusion serves as the frontline defense against the memory bandwidth saturation caused by eager execution. When evaluating multi-step mathematical expressions without fusion, frameworks allocate and stream transient intermediate arrays to and from main memory, incurring severe DRAM traffic penalties. At $x=1$, the first three GELU steps produce $1$, $0.044715$, and $1.044715$. In `unfused_gelu`, each value occupies the corresponding position in a different array. Naming `temp1`, `temp2`, and `temp3` keeps their `Tensor` objects reachable even after the next step has consumed their values. `Tensor` construction copies the incoming NumPy array, so these are separate owned buffers.
@@ -152,7 +152,7 @@ The compact expression avoids retaining seven named `Tensor` wrapper objects, bu
 *2D cache block tiling: Partitioning matrix multiplication into $T \times T$ sub-blocks keeps three tiles ($A$, $B$, and $C$) in on-chip L1 cache ($3T^2 \times 4\text{ B} \le \text{cache size}$). Each float is reused $T$ times, cutting modeled input loads by $T\times$.*
 :::
 
-High-performance linear algebra libraries—such as NVIDIA cuBLAS, CUTLASS, and Intel oneMKL—rely on cache tiling to transform memory-bound matrix multiplications into compute-bound throughput. By partitioning large matrix operands into compact 2D sub-blocks that fit snugly within fast L1/L2 caches or GPU shared memory, hardware units reuse loaded data elements repeatedly before they are evicted back to high-latency DRAM. A matrix multiply has the opposite structure. Every output element needs a whole row of $A$ and a whole column of $B$, so the data cannot be consumed in one streaming pass. It can, however, be reused. $C_{ij} = \sum_k A_{ik} B_{kj}$ uses $A_{ik}$ in the computation of every $C_{ij}$ for all $N$ values of $j$, and $B_{kj}$ in every $C_{ij}$ for all $M$ values of $i$. The question is whether those reuses happen while the value is still in fast memory or after it has been evicted and must be fetched again.
+High-performance linear algebra libraries, such as NVIDIA cuBLAS, CUTLASS, and Intel oneMKL, rely on cache tiling to transform memory-bound matrix multiplications into compute-bound throughput. By partitioning large matrix operands into compact 2D sub-blocks that fit snugly within fast L1/L2 caches or GPU shared memory, hardware units reuse loaded data elements repeatedly before they are evicted back to high-latency DRAM. A matrix multiply has the opposite structure to the GELU chain. Every output element needs a whole row of $A$ and a whole column of $B$, so the data cannot be consumed in one streaming pass. It can, however, be reused. $C_{ij} = \sum_k A_{ik} B_{kj}$ uses $A_{ik}$ in the computation of every $C_{ij}$ for all $N$ values of $j$, and $B_{kj}$ in every $C_{ij}$ for all $M$ values of $i$. The question is whether those reuses happen while the value is still in fast memory or after it has been evicted and must be fetched again.
 
 Tiling answers by changing the loop order. Instead of computing $C$ one element at a time, compute it one $T \times T$ block at a time. To produce block $(I, J)$ of $C$, walk along $k$ in steps of $T$: fetch the $T \times T$ block of $A$ at $(I, K)$ and the $T \times T$ block of $B$ at $(K, J)$, multiply them, and add the product into the block of $C$. While those two input blocks sit in fast memory, every one of their $T^2$ elements is used $T$ times.
 
@@ -168,7 +168,7 @@ For a hypothetical cache budget of 32,768 bytes, the inequality gives $T \le 52$
 
 ### Why libraries route through matrix multiply
 
-Deep learning engines like PyTorch, cuDNN, and TensorRT systematically lower diverse operations—including 2D convolutions via `im2col` and multi-head attention projections—into standard General Matrix Multiplies (GEMM). Because dense matrix-matrix multiplication possesses an operational intensity that scales with matrix dimension, transforming neural network workloads into GEMM kernels allows hardware accelerators to reach near-peak arithmetic throughput. The BLAS interface that NumPy calls groups its routines into three levels by the shapes they combine, and the levels differ in how much arithmetic each moved value can support. Count float32 values and assume each operand is read once and each result written once.
+Deep learning engines like PyTorch, cuDNN, and TensorRT systematically lower diverse operations, including 2D convolutions via `im2col` and multi-head attention projections, into standard General Matrix Multiplies (GEMM). Because dense matrix-matrix multiplication possesses an operational intensity that scales with matrix dimension, transforming neural network workloads into GEMM kernels allows hardware accelerators to reach near-peak arithmetic throughput. The BLAS interface that NumPy calls groups its routines into three levels by the shapes they combine, and the levels differ in how much arithmetic each moved value can support. Count float32 values and assume each operand is read once and each result written once.
 
 - **Level 1, vector with vector**, such as AXPY ($y \leftarrow \alpha x + y$) on $n$ elements: $2n$ FLOPs over $3n$ values, or $12n$ bytes, which is $1/6$ FLOP per byte whatever $n$ is.
 - **Level 2, matrix with vector**, such as GEMV ($y \leftarrow A x$) with an $n \times n$ matrix: $2n^2$ FLOPs over about $n^2$ values, or $4n^2$ bytes, which is about $1/2$ FLOP per byte.
@@ -182,7 +182,7 @@ Only Level 3 has an intensity that grows with problem size. That growth is what 
 
 ### The two GELUs
 
-In modern Transformer architectures like GPT and BERT, the Gaussian Error Linear Unit (GELU) serves as the standard feed-forward activation function, commonly optimized in production engines via fused CUDA or Triton kernels. Because its mathematical approximation chains multiple transcendental and polynomial operations, measuring how GELU is structured reveals the stark performance difference between retaining intermediate tensor buffers and evaluating arithmetic in a single pass. The entry point receives a `Tensor` and reads `x.data`. Every intermediate has the same shape as that input because the operations act element by element. `unfused_gelu` first computes `x.data**3`, constructs a new `Tensor` from that array, and binds it to `temp1`. Each following line reads either that temporary's `.data` or the original input. The last line wraps the halved result and returns it; no input is mutated.
+In modern Transformer architectures like GPT and BERT, the Gaussian Error Linear Unit (GELU) serves as the standard feed-forward activation function, commonly optimized in production engines via fused CUDA or Triton kernels. Because its mathematical approximation chains multiple transcendental and polynomial operations, the way GELU is written decides how many intermediate Tensor buffers stay alive. The two helpers below evaluate the same formula, but only `unfused_gelu` wraps each intermediate in a `Tensor`. Neither runs as a single compiled pass. The entry point receives a `Tensor` and reads `x.data`. Every intermediate has the same shape as that input because the operations act element by element. `unfused_gelu` first computes `x.data**3`, constructs a new `Tensor` from that array, and binds it to `temp1`. Each following line reads either that temporary's `.data` or the original input. The last line wraps the halved result and returns it; no input is mutated.
 
 {{< include _listings/17_acceleration/unfused_gelu.qmd >}}
 
@@ -256,14 +256,14 @@ This extra Python loop structure can cost more than one whole-matrix library cal
 
 ### Convolution as one matrix multiply
 
+@sec-convolutions ended with a trade it could only describe. Module 09's `Conv2d` computes every multiply-add as a separate Python operation, and the chapter modeled im2col as the way out: copy each patch into a row, flatten each filter into a column, and let one matrix multiply do every dot product. Module 17 builds that path into the package, and it is the one place in the module where acceleration reaches a layer a model actually uses.
+
 ::: {.column-margin}
 **↩ Jump back:** @sec-convolutions
 *The seven nested loops of Conv2d and the high-performance im2col lowering promise.*
 :::
 
-@sec-convolutions ended with a trade it could only describe. Module 09's `Conv2d` computes every multiply-add as a separate Python operation, and the chapter modeled im2col as the way out: copy each patch into a row, flatten each filter into a column, and let one matrix multiply do every dot product. Module 17 builds that path into the package, and it is the one place in the module where acceleration reaches a layer a model actually uses.
-
-The chapter model in @sec-convolutions filled the patch matrix one output position at a time, which is still a Python loop over $N H_{\text{out}} W_{\text{out}}$ positions. `im2col` turns the loop around. For kernel element $(i, j)$, the input values it touches at every output position form one strided slice of the padded input, so the function copies $K^2$ slices instead of $N H_{\text{out}} W_{\text{out}}$ patches. For a $3 \times 3$ kernel that is nine copies whatever the image size.
+The chapter model in @sec-convolutions filled the patch matrix one output position at a time, which is still a Python loop over $N H_{\text{out}} W_{\text{out}}$ positions. `im2col` turns the loop around. For kernel element $(i, j)$, the input values it touches at every output position form one strided slice of the padded input, so the function copies $K^2$ slices instead of $N H_{\text{out}} W_{\text{out}}$ patches. On a $3 \times 3$ image holding 1 through 9 with a $2 \times 2$ kernel, for example, kernel element $(0, 0)$ touches the slice `[[1,2],[4,5]]`, one value for each of the four output positions; the worked trace lists the slices for the other three kernel elements. For a $3 \times 3$ kernel that is nine copies whatever the image size.
 
 {{< include _listings/17_acceleration/im2col.qmd >}}
 
@@ -464,7 +464,7 @@ PyTorch 2.0 addresses this with `torch.compile` and **TorchInductor**:
 
 : The production alternative changes who schedules the operations and where intermediates can live. It does not make NumPy expression syntax a fusion guarantee. {#tbl-fusion-tiling-production tbl-colwidths="[22,39,39]"}
 
-The alternatives in @tbl-fusion-tiling-production preserve the need to validate outputs. The load models establish a performance hypothesis, but hardware limits dictate realized speedups. A roofline ridge occurs at peak arithmetic throughput divided by memory bandwidth: a 10 TFLOP/s processor with 100 GB/s bandwidth yields a ridge of 100 FLOPs per byte. Workloads operating below that ridge remain memory bound regardless of nominal intensity.
+The alternatives in @tbl-fusion-tiling-production preserve the need to validate outputs. The load models establish a performance hypothesis, but hardware limits dictate realized speedups. A roofline ridge occurs at peak arithmetic throughput divided by memory bandwidth: a 10 TFLOP/s processor with 100 GB/s bandwidth yields a ridge of 100 FLOPs per byte. A workload whose intensity is below that ridge is memory bound.
 
 Tiling and fusion also incur overheads: larger blocks demand working storage, fused chains increase register pressure, and Python dispatch can offset cache savings. The core methodology remains invariant: establish numerical equivalence within a stated tolerance, quantify modeled memory reductions, and benchmark identical workloads on target hardware.
 
@@ -474,7 +474,7 @@ Tiling and fusion also incur overheads: larger blocks demand working storage, fu
 
 `tiled_matmul` accumulates block products across shared-dimension tiles into a preallocated buffer, maintaining the invariant that every block contributes exactly once. Timing against `vectorized_matmul` highlights interpreter loop overhead relative to BLAS routines.
 
-`im2col` lowers 2D convolutions into matrix multiplication by extracting $K^2$ strided slices into a patch matrix. Inverting this mapping via `col2im` provides exact backward gradients through scatter-add accumulation, enabling end-to-end training via BLAS kernels.
+`im2col` lowers 2D convolutions into matrix multiplication by extracting $K^2$ strided slices into a patch matrix. Its transpose, `col2im`, adds each patch gradient back into the pixel it came from, which gives exact backward gradients, enabling end-to-end training via BLAS kernels.
 
 @sec-memoization advances from within-operator reuse to cross-step caching. During autoregressive generation, previous keys and values remain invariant as tokens arrive, shifting the memory bottleneck from recomputation to cache management.
 

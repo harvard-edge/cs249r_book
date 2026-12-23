@@ -305,9 +305,9 @@ def gen_milestone_02_margin_temperature():
     <path d="M 20 55 Q 60 55 80 40 Q 95 24 110 40 Q 130 55 180 55" fill="none" stroke="#1f2937" stroke-width="1.2" stroke-dasharray="2,2"/>
     <text x="135" y="32" font-size="6.5" fill="#1f2937">T=1.0 (standard)</text>
 
-    <!-- T = 2.0 (Flattened/uniform) -->
-    <line x1="20" y1="46" x2="180" y2="46" stroke="#9ca3af" stroke-width="1.2"/>
-    <text x="145" y="44" font-size="6.5" fill="#6b7280">T=2.0 (uniform)</text>
+    <!-- T = 2.0 (Lower and wider) -->
+    <path d="M 20 53 Q 50 52 70 46 Q 95 38 120 46 Q 140 52 180 53" fill="none" stroke="#9ca3af" stroke-width="1.2"/>
+    <text x="135" y="43" font-size="6.5" fill="#6b7280">T=2.0 (flatter)</text>
   </g>
 </svg>
 """

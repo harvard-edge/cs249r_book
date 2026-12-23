@@ -75,7 +75,7 @@ The first batch is entirely class 0. Its loss measures only performance on that 
 **Problem**: An accelerator consumes batches of size $B=64$ with $D=768$ float32 values every $2.5\text{ ms}$ ($400\text{ steps/s}$). What host data bandwidth is required to prevent GPU starvation?
 
 **Data consumption rate**:
-$$\text{Batch size} = 64 \times 768 \times 4\text{ bytes} = 196{,}608\text{ bytes} \approx 192\text{ KB}$$
+$$\text{Batch size} = 64 \times 768 \times 4\text{ bytes} = 196{,}608\text{ bytes} \approx 197\text{ KB}$$
 $$\text{Throughput} = 196{,}608\text{ bytes} \times 400\text{ steps/s} \approx 78.6\text{ MB/s}$$
 
 **The I/O bottleneck**: If samples are read individually from non-contiguous storage (random SSD reads at $0.1\text{ ms}$ per sample), loading $64$ samples sequentially takes $64 \times 0.1\text{ ms} = 6.4\text{ ms}$, starving the $2.5\text{ ms}$ GPU step and dropping GPU utilization to $\frac{2.5}{2.5 + 6.4} \approx 28\%$. Production profilers such as PyTorch Profiler and Nsight Systems (see the production bridge of @sec-profiling) expose this condition as periodic idle gaps on the accelerator timeline while the host prepares the next batch.
@@ -112,7 +112,7 @@ An **epoch** is one complete pass over the dataset, every sample visited exactly
 
 [^fn-fisher-yates]: In Python's standard library, `random.shuffle` implements the Durstenfeld-Knuth-Fisher-Yates in-place shuffle algorithm. It operates in $O(N)$ time complexity and guarantees that each of the $N!$ possible permutations has equal probability $(1/N!)$ under ideal pseudo-random generator entropy.
 
-[^fn-coupon-collector]: Under sampling with replacement, the probability that a specific sample is not drawn in $N$ independent uniform selections is $(1 - 1/N)^N \to 1/e \approx 0.3679$. Thus, $\approx 36.8\%$ of the dataset remains completely unvisited in each epoch. By the coupon collector's problem, observing all $N$ distinct samples with replacement requires on average $\approx N \ln N + \gamma N$ draws, making permutation shuffling without replacement vastly more sample-efficient.
+[^fn-coupon-collector]: Under sampling with replacement, the probability that a specific sample is not drawn in $N$ independent uniform selections is $(1 - 1/N)^N \to 1/e \approx 0.3679$. Thus, $\approx 36.8\%$ of the dataset remains completely unvisited in each epoch. By the coupon collector's problem, observing all $N$ distinct samples with replacement requires on average $\approx N \ln N + \gamma N$ draws (with $\gamma \approx 0.577$, Euler's constant), making permutation shuffling without replacement vastly more sample-efficient.
 
 Shuffling removes the fixed class ordering. Under an ideal uniform shuffle, a batch at a fixed position is a uniformly selected subset of the dataset. Write $\ell_i$ for the loss on sample $i$ and $\mathcal{B}$ for the set of $B$ indices in one batch. The batch loss is the average $\frac{1}{B}\sum_{i \in \mathcal{B}} \ell_i$. For example, with losses `[1, 3, 5]` and batch size two, the possible subset means are 2, 3, and 4. Their average is 3, the full-dataset mean. The symbol $\mathbb{E}$ expresses this average over possible selections. For a uniform subset,
 
@@ -128,7 +128,7 @@ with model parameters held fixed. Actual training changes the parameters between
 
 ::: {#chk-dataloader-epoch-invariants .callout-checkpoint title="Checkpoint: DataLoader epoch invariants"}
 
-**Invariant 1: Exact coverage**: Under `shuffle=True`, the loader constructs a permutation $\pi \in S_N$. Across all $\lceil N/B \rceil$ batches, every sample $i \in \{0, \dots, N-1\}$ is visited exactly once per epoch without replacement.
+**Invariant 1: Exact coverage**: Under `shuffle=True`, the loader constructs a permutation $\pi$ of the $N$ indices. Across all $\lceil N/B \rceil$ batches, every sample $i \in \{0, \dots, N-1\}$ is visited exactly once per epoch without replacement.
 
 **Invariant 2: Alignment**: Collation must never detach inputs from targets. Row $k$ of batch feature tensor $\mathbf{X}$ must correspond strictly to index $k$ of batch label tensor $\mathbf{Y}$.
 
@@ -258,7 +258,7 @@ The short batch exposes a contract that the training loop must preserve. If the 
 
 ### A transform belongs at sample lookup
 
-In vision and multimodal pipelines, data augmentation libraries such as `torchvision.transforms` apply stochastic alterations—like flips, crops, and color jitter—on the fly rather than expanding dataset size on disk. Executing these operations inside sample lookup ensures that the network encounters unique, randomly perturbed views of each sample across different training epochs without ballooning memory footprint. Up to this point, datasets have supplied flat feature vectors of shape $(D,)$ collated into $(B, D)$ batches. Perception tasks, by contrast, operate on multi-dimensional tensors like images with spatial dimensions and color channels. An image adds axes to the same contract. In a channels-last image, shape `(2, 3, 2)` means two rows, three columns, and two values per pixel. Flipping horizontally must reverse the three columns while keeping each pixel's two values together. Shape alone cannot identify the channel axis: the same tuple could describe two channels of height three and width two. The explicit `layout="HWC"` argument resolves that ambiguity.
+In vision and multimodal pipelines, data augmentation libraries such as `torchvision.transforms` apply random changes such as flips, crops, and color jitter on the fly rather than expanding dataset size on disk. Executing these operations inside sample lookup lets the network see a freshly perturbed view of a sample on each visit without storing extra copies. Up to this point, datasets have supplied flat feature vectors of shape $(D,)$ collated into $(B, D)$ batches. Perception tasks, by contrast, operate on multi-dimensional tensors like images with spatial dimensions and color channels. An image adds axes to the same contract. In a channels-last image, shape `(2, 3, 2)` means two rows, three columns, and two values per pixel. Flipping horizontally must reverse the three columns while keeping each pixel's two values together. Shape alone cannot identify the channel axis: the same tuple could describe two channels of height three and width two. The explicit `layout="HWC"` argument resolves that ambiguity.
 
 ```python
 from tinytorch.core.dataloader import RandomHorizontalFlip, RandomCrop, Compose
@@ -339,17 +339,17 @@ Worker processes also need to hand completed tensors back to the caller. **Share
 
 :::
 
-A later transfer to an accelerator introduces a critical hardware boundary. Standard host memory allocated via `malloc` or NumPy is pageable: the operating system can swap pages out to disk or migrate physical pages across virtual addresses at any time. When an accelerator (such as a GPU) copies data over PCIe, it uses Direct Memory Access (DMA) engines that require fixed physical page addresses. If host memory is pageable, the driver must first copy the batch into an internal, page-locked staging buffer before initiating the DMA transfer over PCIe, paying a double-copy penalty. **Pinned memory** (page-locked memory) avoids this by locking host pages to fixed physical DRAM addresses; the CUDA driver allocates or registers such buffers itself (`cudaHostAlloc`, `cudaHostRegister`), much as the POSIX `mlock` call locks pages.[^fn-posix-mlock-pinned] With `pin_memory=True`, a PyTorch loader thread copies each collated batch into page-locked host memory, so a later `.to(device, non_blocking=True)` can be served by the GPU's DMA engine without an extra staging copy. Neither option exists in TinyTorch's synchronous NumPy loader, which isolates memory mechanics before physical hardware transfer boundaries. [PyTorch pinned-memory and nonblocking-transfer guide](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html).
+A later transfer to an accelerator introduces a critical hardware boundary. Standard host memory allocated via `malloc` or NumPy is pageable: the operating system can swap pages out to disk or move them to different physical addresses at any time. When an accelerator (such as a GPU) copies data over PCIe, it uses Direct Memory Access (DMA) engines that require fixed physical page addresses. If host memory is pageable, the driver must first copy the batch into an internal, page-locked staging buffer before initiating the DMA transfer over PCIe, paying a double-copy penalty. **Pinned memory** (page-locked memory) avoids this by locking host pages to fixed physical DRAM addresses; the CUDA driver allocates or registers such buffers itself (`cudaHostAlloc`, `cudaHostRegister`), much as the POSIX `mlock` call locks pages.[^fn-posix-mlock-pinned] With `pin_memory=True`, a PyTorch loader thread copies each collated batch into page-locked host memory, so a later `.to(device, non_blocking=True)` can be served by the GPU's DMA engine without an extra staging copy. Neither option exists in TinyTorch's synchronous NumPy loader, which isolates memory mechanics before physical hardware transfer boundaries. [PyTorch pinned-memory and nonblocking-transfer guide](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html).
 
 ::: {#ws-dataloader-fork-cow-explosion .callout-war-story title="War Story: Fork-based copy-on-write memory explosion"}
 
-**The Linux fork hazard**: On Linux/POSIX systems, starting workers via `fork` causes child processes to inherit parent address space marked Copy-on-Write (CoW).
+**The Linux fork hazard**: On Linux/POSIX systems, starting workers via `fork` causes child processes to inherit parent address space marked Copy-on-Write (CoW). Under copy-on-write, parent and child share the same memory pages until one of them writes to a page, and only then does the kernel make a private copy of it.
 
 **CPython refcount thrashing**: Every time a worker process touches a Python object (e.g., iterating a large in-memory dataset list), CPython increments its internal reference count. This in-place integer mutation triggers Linux page-fault handlers, copying entire $4\text{ KB}$ memory pages from parent to child.[^fn-cow-refcount-pages] A parent process with $30\text{ GB}$ of RAM can quickly trigger Out-Of-Memory (OOM) fatal kills across 8 workers despite allocating no new data structures. Using `spawn` or flat byte buffers (like `numpy.memmap`) prevents refcount-induced memory duplication.
 
 :::
 
-[^fn-posix-mlock-pinned]: The POSIX \texttt{mlock()} system call instructs the operating system kernel to disable paging for a specified virtual address range, locking pages into physical RAM. GPU DMA engines require physical address stability because PCIe bus transfers bypass the CPU memory management unit (MMU).
+[^fn-posix-mlock-pinned]: The POSIX `mlock()` system call instructs the operating system kernel to disable paging for a specified virtual address range, locking pages into physical RAM. GPU DMA engines require physical address stability because PCIe bus transfers bypass the CPU memory management unit (MMU).
 
 [^fn-cow-refcount-pages]: Because Python's reference counts are stored inline in object headers, even read-only iteration mutates refcounts, triggering Linux kernel copy-on-write page faults that duplicate memory pages across every forked worker.
 
@@ -367,7 +367,7 @@ The comparison in @tbl-dataloader-vs-pytorch locates each extension at the bound
 
 : What the two loaders share and where they differ. The same indexed-dataset pattern supports configurable sampling and scheduling; TinyTorch keeps the request synchronous. {#tbl-dataloader-vs-pytorch tbl-colwidths="[18,36,46]"}
 
-This architectural comparison provides a framework to diagnose data bottlenecks. First measure whether time is spent reading samples, collating them, or copying tensors. Increasing workers resolves I/O bottlenecks but cannot fix excessive buffer copies. Discarding a short batch guarantees fixed shapes, but permanently drops valid training data. Reproducibility requires controlling every random seed across indexing and transformations.
+This architectural comparison provides a framework to diagnose data bottlenecks. First measure whether time is spent reading samples, collating them, or copying tensors. Increasing workers resolves I/O bottlenecks but cannot fix excessive buffer copies. Discarding a short batch guarantees fixed shapes, but leaves some training samples out of each epoch. Reproducibility requires controlling every random seed across indexing and transformations.
 
 ---
 
