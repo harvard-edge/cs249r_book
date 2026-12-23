@@ -145,8 +145,7 @@ def deck_info(deck: Path, tex: Path) -> dict:
 
 def lecture_links(vol: str, deck: str) -> dict:
     name = f"{vol}_{deck}"
-    # notes: the student notes PDF (each slide with its notes below, without
-    # the instructor-only "In class" cues), released since 2026-11-23.
+    # notes: the student notes PDF (each slide with its notes below), released since 2026-11-23.
     return {"pdf": f"{RELEASE}/{name}.pdf", "notes": f"{RELEASE}/{name}-student-notes.pdf",
             "pptx": f"{RELEASE}/{name}.pptx", "source": f"{SOURCE}/{vol}/{deck}"}
 
