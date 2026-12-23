@@ -199,7 +199,7 @@ def stop_bar():
             ax.annotate('', xy=(0, 0.55), xytext=(used, 0.55), arrowprops=dict(arrowstyle='<->', color=INK, lw=1.1, shrinkA=0, shrinkB=0))
             ax.text(used / 2, 0.62, 'the stop needs 762.9 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=INK)
         ax.barh(0, clear - used, left=used, color='white', edgecolor='#D1D5DB', lw=1.0, height=0.7)
-        ax.text((used + clear) / 2, 0, f'spare {clear - used:.1f}', ha='center', va='center', fontsize=10, color=GRAY)
+        ax.text((used + clear) / 2, 0, f'remaining {clear - used:.1f}', ha='center', va='center', fontsize=10, color=GRAY)
         ax.plot([clear, clear], [-0.45, 0.6], color=RED, lw=1.8, ls='--')
         ax.text(clear, 0.62, 'clear distance 1,100 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=RED)
         ax.set_xlim(0, 1300)

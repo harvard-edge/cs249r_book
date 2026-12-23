@@ -580,7 +580,7 @@ def quota():
 
 def tiers(k):
     rows = [('Allocated', 500.0, C['neutral'], 'held'), ('Active', 350.0, C['compute'], 'busy (70%)'), ('Productive', 280.0, C['data'], 'useful (56%)')]
-    fig, ax = plt.subplots(figsize=(3.2, 2.1))
+    fig, ax = plt.subplots(figsize=(4.4, 2.0))
     for i, (lab, v, col, note) in enumerate(rows):
         y = 2 - i
         shown = i < k
@@ -588,7 +588,7 @@ def tiers(k):
         ax.text(v - 8, y, f'{v:.0f}', ha='right', va='center', fontsize=13, color='white', fontweight='bold', alpha=1.0 if shown else 0.0)
         ax.text(v + 8, y, note, va='center', fontsize=12, color=col, alpha=1.0 if shown else 0.0)
         ax.text(-8, y, lab, ha='right', va='center', fontsize=13, fontweight='bold')
-    ax.set_xlim(0, 730)
+    ax.set_xlim(0, 680)
     ax.set_ylim(-0.6, 2.6)
     ax.set_yticks([])
     ax.set_xticks([0, 250, 500])

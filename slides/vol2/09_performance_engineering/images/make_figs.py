@@ -143,7 +143,7 @@ def ladder(path, step):
     sp.save(fig, path)
 for k in (1, 2, 3):
     ladder(out / f'ladder_step{k}.svg', k)
-sp.hbars(out / 'trace_volume.svg', [('1 GPU, 5 s', 500.0 / 10 ** 3, 'memory', '500 MB'), ('1,024 GPUs, 5 s', 512.0, 'danger', '512 GB')], 'GB', log=True, size=(3.0, 1.3), xlabel='Nsight Systems trace volume (GB, log)')
+sp.hbars(out / 'trace_volume.svg', [('1 GPU, 5 s', 500.0 / 10 ** 3, 'memory', '500 MB'), ('1,024 GPUs, 5 s', 512.0, 'danger', '512 GB')], 'GB', log=True, size=(5.6, 1.15), xlabel='Nsight Systems trace volume (GB, log)')
 
 def pool(path, step):
     fig, ax = plt.subplots(figsize=(4.4, 2.0))

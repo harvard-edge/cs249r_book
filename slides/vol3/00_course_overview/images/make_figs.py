@@ -100,7 +100,7 @@ def course_map():
             ('Part IV', 'The Agent Runtime', [('L10', 'Agent Harness', False), ('L11', 'Durable Execution', False), ('L12', 'Failure Recovery', False), ('L13', 'Agent Evaluation', False), ('L14', 'Operating Agents', False)]),
             ('Part V', 'Learning', [('L15', 'Trajectory Curation', False), ('L16', 'Fine-Tuning', False), ('L17', 'RLVR', False)]),
             ('Part VI', 'Agents at Scale', [('L18', 'Multi-Agent', False), ('L19', 'Agent Economics', False)]),
-            ('Close', None, [('L20', 'Conclusion', True)]),
+            ('Part VII', 'Synthesis', [('L20', 'Conclusion', True)]),
         ],
     ]
     answers = {'L2': 'a', 'L11': 'b', 'L14': 'c'}
@@ -121,7 +121,7 @@ def course_map():
                     y += sec_gap
                 parts.append(f'<text x="{x + 3}" y="{y + 13}" font-family="{FONT}" font-size="19" font-weight="700" fill="#475569">{part}</text>')
                 if sub:
-                    dx = 74 if part in ('Part I', 'Part V') else 82 if part in ('Part II', 'Part IV', 'Part VI') else 86
+                    dx = 74 if part in ('Part I', 'Part V') else 82 if part in ('Part II', 'Part IV', 'Part VI') else 92 if part == 'Part VII' else 86
                     parts.append(f'<text x="{x + dx}" y="{y + 13}" font-family="{FONT}" font-size="17" font-weight="600" fill="#64748b">{sub}</text>')
                 y += hdr_h
                 for code, name, soft in items:
@@ -140,9 +140,24 @@ def course_map():
         (OUT / f'course_map_step{step}.svg').write_text('\n'.join(parts))
 
 
+def course_order():
+    """The kit's course-order figure, with Lecture 20 under the book's name
+    for its part (Table 4 of the Introduction): Part VII, Synthesis."""
+    import make_kit as mk
+    v = mk.VOLUMES[3]
+    mk.COURSE = [('Part VII  Synthesis', lectures) if part == 'Close' else (part, lectures)
+                 for part, lectures in v['course']]
+    mk.COURSE_COLS, mk.COURSE_SLOT = v['course_cols'], v['course_slot']
+    mk.CARD_LABELS, mk.CARD_TAGS = v.get('card_labels', {}), v['card_tags']
+    path = OUT / 'course_order.svg'
+    path.write_text(mk.course_columns(mk.ACCENT[3]))
+    mk.to_pdf(path)
+
+
 if __name__ == '__main__':
     trend_plot()
     loop_bars()
     context_bars()
     course_map()
+    course_order()
     print('figures written')

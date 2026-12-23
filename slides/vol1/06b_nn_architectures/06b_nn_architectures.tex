@@ -548,14 +548,14 @@ x = x + self.mlp(self.ln_2(x))
   \vspace{-0.28cm}
   {\small
   \begin{tabular}{@{}l@{}}
-    \textbf{1.} BERT could read 4,096 tokens on an accelerator with enough memory.\\[0.06cm]
+    \textbf{1.} No amount of accelerator memory would let BERT read 4,096 tokens at once.\\[0.06cm]
     \textbf{2.} FlashAttention never stores the scores, so attention's runtime grows linearly.
   \end{tabular}}\\[0.25cm]
   \centering
   \safeimg[width=11.0cm]{flash_measured.pdf}\\[0.08cm]
   \uncover<2->{%
     \begin{mlsyscard}{mlsysaccent}\raggedright\footnotesize
-      \textbf{1.\ \textcolor{mlsysaccent}{False.}} BERT learned 512 position embeddings (and 4,096 tokens need $8^2{=}64\times$ score memory).\\
+      \textbf{1.\ \textcolor{GreenLine}{True.}} BERT learned embeddings for only 512 positions, and memory cannot add more.\\
       \textbf{2.\ \textcolor{mlsysaccent}{False.}} Tiling removes $S^2$ storage (memory $\times 2$/doubling); all $S^2$ MACs remain (runtime $\times 4$).
     \end{mlsyscard}}
   \mlsyscredit{Network Architectures, Example 6.3 (Devlin et al. 2019) and \S6.6.4. Plot: Dao et al., NeurIPS 2022, Tables 20 and 21 (A100, batch 16, 8 heads of 64, FP16).}
@@ -563,7 +563,7 @@ x = x + self.mlp(self.ln_2(x))
     \mlsysnotemeta{2.5 min}{Optional}%
     FlashAttention, published by Dao and colleagues in 2022, is a kernel that computes scores in tiles and never stores the full table. These charts compare it with a PyTorch version that does store it. Runtime is on the left and memory is on the right, both on logarithmic axes. The PyTorch line stops at 4,000 tokens because the GPU runs out of memory, while FlashAttention continues to 64,000. Use the charts to judge the two claims.
 
-    \notecue{Check}{Both are false. BERT learned one vector for each of 512 positions, so a later position means nothing to it, however much memory we add. For the second claim, compare the two blue lines. When a long input doubles, FlashAttention's memory doubles, but its runtime goes up about four times. It avoids storing the scores, yet it still computes every one of them.}
+    \notecue{Check}{The first is true and the second is false. BERT learned one vector for each of 512 positions, so a later position means nothing to it, however much memory we add. For the second claim, compare the two blue lines. When a long input doubles, FlashAttention's memory doubles, but its runtime goes up about four times. It avoids storing the scores, yet it still computes every one of them.}
 
     \notecue{Teach}{Poll thumbs up or down after students read both charts. For a 50-minute class, skip this slide and say that tiling saves the memory but not the arithmetic.}
   }
@@ -1071,13 +1071,34 @@ x = x + self.mlp(self.ln_2(x))
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.3cm}
-    \item Attention compares every pair of tokens, so doubling the input makes four times as many scores.
-    \item At ordinary lengths, a transformer spends most of its work on its weights, not on comparing tokens.
-    \item Writing each new token reads every weight and a cache that grows with the text.
-    \item A recommender needs little arithmetic, but it must first find memory for its tables.
-  \end{itemize}
+  \begin{takerows}{4}
+    \take{Quadratic}{Attention compares every pair of tokens, so doubling the input makes four times as many scores.}{\takepic{%
+      \draw[midgray,line width=0.8pt] (0.05,1) -- (0.05,0.03) -- (2.58,0.03);
+      \draw[OrangeLine,line width=1.8pt] plot[domain=0:1,samples=40] ({0.05+2.1*\x},{0.04+0.86*\x*\x});
+      \draw[GreenLine,line width=0.9pt,densely dashed] (1.1,0.03) -- (1.1,0.255); \draw[RedLine,line width=0.9pt,densely dashed] (2.15,0.03) -- (2.15,0.9);
+      \fill[GreenLine] (1.1,0.255) circle (0.09); \fill[RedLine] (2.15,0.9) circle (0.09);
+      \node[font=\scriptsize\bfseries,text=RedLine,inner sep=0pt] at (1.72,0.86) {4$\times$};}}
+    \take{Weights}{At ordinary lengths, a transformer spends most of its work on its weights, not on comparing tokens.}{\takepic{%
+      \draw[BlueLine,fill=BlueL,line width=1.1pt] (0.03,0.12) rectangle (0.277,0.6);
+      \draw[OrangeLine,fill=OrangeL,line width=1.1pt] (0.277,0.12) rectangle (2.57,0.6);
+      \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.42,0.36) {weights: 90\%};
+      \node[font=\tiny\bfseries,text=BlueLine,anchor=west,inner sep=0pt] at (0.03,0.8) {attention};}}
+    \take{Decode}{Writing each new token reads every weight and a cache that grows with the text.}{\takepic{%
+      \foreach \y in {0.24,0.42,0.6,0.78} {
+        \draw[RedLine,fill=RedL,line width=0.7pt] (0.12,\y) rectangle ++(0.42,0.16);
+        \draw[GreenLine,fill=GreenL,line width=0.7pt] (0.6,\y) rectangle ++(0.42,0.16);
+        \draw[->,BlueLine,line width=0.8pt] (2.03,0.5) -- (1.2,\y+0.08);}
+      \fill[RedLine] (0.12,0.06) rectangle ++(0.42,0.16); \fill[GreenLine] (0.6,0.06) rectangle ++(0.42,0.16);
+      \draw[->,BlueLine,line width=0.8pt] (2.03,0.5) -- (1.2,0.14);
+      \draw[VioletLine,line width=1.1pt,densely dashed] (0.04,0.01) rectangle (1.1,0.99);
+      \draw[BlueLine,fill=BlueL,line width=1pt] (2.05,0.33) rectangle (2.55,0.67); \node[inner sep=0pt] at (2.3,0.49) {$q$};}}
+    \take{Embeddings}{A recommender needs little arithmetic, but it must first find memory for its tables.}{\takepic{%
+      \draw[BlueLine,fill=BlueL!50,line width=1.1pt,rounded corners=2pt] (0.03,0.02) rectangle (2.57,0.7);
+      \foreach \x/\y in {0.18/0.38,0.68/0.15,1.18/0.5,1.68/0.27,2.18/0.44} {
+        \draw[BlueLine,fill=white,line width=0.9pt] (\x,0.09) rectangle ++(0.24,0.54);
+        \fill[OrangeLine] (\x,\y) rectangle ++(0.24,0.09);
+        \draw[->,OrangeLine,line width=1.1pt] (\x+0.12,0.72) -- ++(0,0.26);}}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     These four points explain why memory limits both kinds of model. Attention compares every pair of tokens. On long inputs, the scores soon become too large to store, and computing them becomes the largest share of the work.

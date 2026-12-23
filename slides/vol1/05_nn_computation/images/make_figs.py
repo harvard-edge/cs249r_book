@@ -22,6 +22,9 @@ rendered chapter (Neural Computation) unless noted:
   - One epoch on two machines (modeled estimate, no longer in the chapter): work 46 ms (CPU) against
     0.7 ms (accelerator); fixed per-operation overhead 225 ms against
     337.5 ms; totals about 271 ms and 338 ms.
+    Work = 1,875 x 14,540,800 FLOP / (intensity x bandwidth), with the batch-32
+    forward intensity 7,000,704 FLOP / 588,328 B = 11.9 FLOP/byte and bandwidth
+    50 GB/s (CPU) or 3.35 TB/s (accelerator).
   - Training against inference memory at batch 32, FP32 (Table 6):
     parameters 437.5 KB, saved activations 126 KB (training) or 117 KB
     (inference, rolling pair), gradients 437.5 KB, Adam state 875.1 KB;

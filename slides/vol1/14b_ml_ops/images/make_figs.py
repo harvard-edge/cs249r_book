@@ -172,7 +172,7 @@ for k in (1, 2):
     for i, nm in enumerate(LOOP):
         loop_arc(p, i)
         cx, cy = loop_pt(-90 + 72 * i)
-        done = i >= 3
+        done = k == 2 and i >= 3
         lit = k == 2 and i < 3
         if done:
             fill, stroke = (C['data_l'], C['data'])
@@ -181,7 +181,8 @@ for k in (1, 2):
         else:
             fill, stroke = ('#F4F4F4', '#999999')
         p.append(rect(cx - LW / 2, cy - LH / 2, LW, LH, fill, stroke, 3, 10))
-        p.append(text(cx, cy - 3, nm, 34, C['text'], 'bold'))
+        # Step 1 asks for the names, so it shows empty boxes.
+        p.append(text(cx, cy - 3, nm, 34, C['text'], 'bold') if k == 2 else text(cx, cy + 12, '?', 36, C['neutral'], 'bold'))
         if done or lit:
             p.append(text(cx, cy + 32, 'Part 1' if done else 'today', 28, stroke, 'bold'))
     save_svg(p, f'loopring_step{k}.svg')
@@ -575,26 +576,28 @@ for k in (1, 2, 3):
 T = np.linspace(0.6, 10, 300)
 run = CR / T
 stale = 0.5 * SLOPE * T
-fig, ax = plt.subplots(figsize=(3.5, 2.1))
-ax.plot(T, run, color=C['memory'], lw=3)
-ax.plot(T, stale, color=C['danger'], lw=3)
-ax.text(5.0, 1000, 'run cost C/T', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
-ax.text(10.2, 5300, 'staleness', color=C['danger'], fontsize=11, fontweight='bold', va='center')
-ax.plot(T, run + stale, color=C['text'], lw=2.5, ls='--')
-ax.plot([TSTAR], [CR / TSTAR + 0.5 * SLOPE * TSTAR], 'o', ms=10, color=C['text'], zorder=5)
-ax.axvline(TSTAR, color=C['neutral'], lw=1.2, ls=':')
-ax.text(TSTAR + 0.3, 7400, 'T* = 3.01 days', fontsize=12, fontweight='bold', color=C['text'])
-ax.text(10.2, 6600, 'total', fontsize=11, color=C['text'], fontweight='bold', va='center')
-ax.set_xlim(0, 10)
-ax.set_ylim(0, 8500)
-ax.tick_params(labelsize=10)
-ax.set_xlabel('Retraining interval T (days)', fontsize=11)
-ax.set_ylabel('Cost per day ($)', fontsize=11)
-ax.set_yticks([0, 4000, 8000])
-ax.set_yticklabels(['0', '4,000', '8,000'])
-ax.grid(color=C['grid'], linewidth=0.6)
-ax.set_axisbelow(True)
-sp.save(fig, out / 'tstar.svg')
+for name in ('tstar_blank', 'tstar'):
+    fig, ax = plt.subplots(figsize=(3.5, 2.1))
+    ax.plot(T, run, color=C['memory'], lw=3)
+    ax.plot(T, stale, color=C['danger'], lw=3)
+    ax.text(5.0, 1000, 'run cost C/T', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
+    ax.text(10.2, 5300, 'staleness', color=C['danger'], fontsize=11, fontweight='bold', va='center')
+    ax.plot(T, run + stale, color=C['text'], lw=2.5, ls='--')
+    if name == 'tstar':  # the answer; tstar_blank is shown while the question is open
+        ax.plot([TSTAR], [CR / TSTAR + 0.5 * SLOPE * TSTAR], 'o', ms=10, color=C['text'], zorder=5)
+        ax.axvline(TSTAR, color=C['neutral'], lw=1.2, ls=':')
+        ax.text(TSTAR + 0.3, 7400, 'T* = 3.01 days', fontsize=12, fontweight='bold', color=C['text'])
+    ax.text(10.2, 6600, 'total', fontsize=11, color=C['text'], fontweight='bold', va='center')
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 8500)
+    ax.tick_params(labelsize=10)
+    ax.set_xlabel('Retraining interval T (days)', fontsize=11)
+    ax.set_ylabel('Cost per day ($)', fontsize=11)
+    ax.set_yticks([0, 4000, 8000])
+    ax.set_yticklabels(['0', '4,000', '8,000'])
+    ax.grid(color=C['grid'], linewidth=0.6)
+    ax.set_axisbelow(True)
+    sp.save(fig, out / f'{name}.svg')
 fig, ax = plt.subplots(figsize=(3.7, 1.55))
 cad = [(1, 5553.575801), (3, 3327.39407), (7, 4589.316322), (30, 16773.9407)]
 names = {1: 'Daily', 7: 'Weekly', 30: 'Monthly'}

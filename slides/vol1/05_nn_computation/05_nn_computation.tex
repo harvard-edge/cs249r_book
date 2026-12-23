@@ -785,13 +785,16 @@ loss = 0.5 * (y - 1.0)**2
 \begin{frame}{Predict: which trains MNIST faster, CPU or accelerator?}
   \mlsysactivity{Predict}{3 min}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{epoch_step}{2}\\[0.15cm]
+  \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{epoch_step}{2}\\[0.1cm]
+  {\small The 27 GFLOP of one epoch take 46 ms at 595 GFLOP/s (CPU) and 0.7 ms at 40 TFLOP/s.}\\[0.1cm]
   \only<1|handout:0>{\normalsize Now add a fixed cost of about 10 to 15 $\mu$s per operation launched.}%
   \only<2-|handout:1>{\normalsize The CPU wins: these operations are too small to repay their launch cost.}
-  \mlsyscredit{Modeled estimate: 12 operations per step, 1,875 steps; 10 $\mu$s of dispatch per operation, plus 5 $\mu$s per launch on the accelerator (Frameworks, Chapter 7).}
+  \mlsyscredit{Modeled estimate: 1,875 steps of 14.5 MFLOP and 12 operations; rates from the batch-32 roofline; 10 $\mu$s of dispatch per operation, plus 5 $\mu$s per launch on the accelerator (Frameworks, Chapter 7).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
     A training step on 32 digits takes 14.5 million operations, which is a small job for a modern processor. An accelerator does arithmetic much faster than a CPU, so it seems the obvious choice. But starting an operation also takes time, however small the operation is. Suppose each one costs 10~$\mu$s to launch on the CPU and 15~$\mu$s on the accelerator. Which machine finishes an epoch first?
+
+    The computing times on the slide are also calculated. An epoch has 1,875 steps of 14.5 million operations. We divide that work by the rates that the roofline allowed at batch 32, 595 GFLOP/s on the CPU and 40 TFLOP/s on the accelerator, and get about 46 ms and 0.7 ms. This assumes that a training step runs at the rate of a forward pass.
 
     \notecue{Check}{The CPU does. A step launches 12 operations and an epoch has 1,875 steps, so launching alone takes 225 ms on the CPU and 337.5 ms on the accelerator. The accelerator's arithmetic is so quick that it hardly shows on the chart, yet it cannot win back the time spent on launches. Its speed pays off when each launch carries more work, which happens with larger batches and larger models.}
 
@@ -955,14 +958,38 @@ loss = 0.5 * (y - 1.0)**2
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item A dense layer performs one multiply-add for each weight, for every example.
-    \item Over 99\% of the work is matrix multiplication, and batching lets one weight read serve many examples.
-    \item Backpropagation reuses the activations saved in the forward pass, so training must store them.
-    \item Training also holds gradients and optimizer state, which brings our network to 3.4 times its inference memory.
-    \item Networks usually fail when a number leaves its range or a tensor exceeds memory.
-  \end{itemize}
+  \begin{takerows}{5}
+    \take{Neuron to Network}{A dense layer performs one multiply-add for each weight, for every example.}{\takepic{%
+      \foreach \y in {0.08,0.36,0.64,0.92} \foreach \z in {0.18,0.5,0.82} \draw[midgray!70,line width=0.4pt] (0.12,\y) -- (0.92,\z);
+      \foreach \y in {0.18,0.5,0.82} \foreach \z in {0.18,0.5,0.82} \draw[midgray!70,line width=0.4pt] (0.92,\y) -- (1.7,\z);
+      \foreach \y in {0.18,0.5,0.82} \foreach \z in {0.32,0.68} \draw[midgray!70,line width=0.4pt] (1.7,\y) -- (2.48,\z);
+      \foreach \x/\y in {0.12/0.08,0.12/0.36,0.12/0.64,0.12/0.92,0.92/0.18,0.92/0.5,0.92/0.82,1.7/0.18,1.7/0.5,1.7/0.82,2.48/0.32,2.48/0.68}
+        \draw[BlueLine,fill=white,line width=1.1pt] (\x,\y) circle (0.075);}}
+    \take{Forward Pass}{Over 99\% of the work is matrix multiplication, and batching lets one weight read serve many examples.}{\takepic{%
+      \draw[BlueLine,fill=BlueL,line width=1pt] (0.02,0.2) rectangle (0.82,0.8);
+      \draw[OrangeLine,fill=OrangeL,line width=1pt] (1.05,0.02) rectangle (1.55,0.98);
+      \draw[GreenLine,fill=GreenL,line width=1pt] (2.0,0.2) rectangle (2.55,0.8);
+      \node[inner sep=0pt] at (0.42,0.5) {$X$};\node[inner sep=0pt] at (1.3,0.5) {$W$};\node[inner sep=0pt] at (2.275,0.5) {$Y$};
+      \fill[darktext] (0.935,0.5) circle (0.03); \draw[darktext,line width=0.8pt] (1.69,0.54) -- ++(0.17,0) (1.69,0.46) -- ++(0.17,0);}}
+    \take{Backprop}{Backpropagation reuses the activations saved in the forward pass, so training must store them.}{\takepic{%
+      \foreach \x in {0.02,0.97,1.92} {
+        \draw[OrangeLine,fill=OrangeL,line width=1pt,rounded corners=1.5pt] (\x,0.62) rectangle ++(0.64,0.36);
+        \draw[->,BlueLine,line width=0.9pt,densely dashed] (\x+0.32,0.6) -- ++(0,-0.2);
+        \draw[BlueLine,fill=BlueL,line width=1pt,densely dashed,rounded corners=1.5pt] (\x,0.03) rectangle ++(0.64,0.34);
+        \node[text=BlueLine,inner sep=0pt] at (\x+0.32,0.2) {$a$};}
+      \foreach \x in {0.69,1.64} \draw[->,midgray,line width=1pt] (\x,0.8) -- ++(0.25,0);}}
+    \take{Memory}{Training also holds gradients and optimizer state, which brings our network to 3.4 times its inference memory.}{\takepic{%
+      \fill[BlueLine] (0.03,0.58) rectangle ++(0.59,0.34); \fill[GreenLine] (0.62,0.58) rectangle ++(0.17,0.34);
+      \fill[RedLine] (0.79,0.58) rectangle ++(0.59,0.34); \fill[VioletLine] (1.38,0.58) rectangle ++(1.18,0.34);
+      \fill[BlueLine] (0.03,0.08) rectangle ++(0.59,0.34); \fill[GreenLine] (0.62,0.08) rectangle ++(0.16,0.34);
+      \node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.97,0.75) {3.4$\times$};}}
+    \take{Failures}{Networks usually fail when a number leaves its range or a tensor exceeds memory.}{\takepic{%
+      \fill[BlueLine] (0.06,0.72) rectangle (2.55,0.94);
+      \fill[OrangeLine] (1.07,0.38) rectangle (1.46,0.6);
+      \fill[midgray] (1.3,0.04) rectangle (1.45,0.26);
+      \draw[RedLine,line width=1.4pt,densely dashed] (0.91,0) -- (0.91,1);
+      \node[font=\tiny\bfseries,text=OrangeLine,anchor=west,inner sep=0pt] at (1.54,0.49) {FP16};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     These five lines follow the order of the lecture. The layer widths fix the cost of a network, because every weight does one MAC for every example. Nearly all of that work is matrix multiplication, and batching speeds it up by using each weight many times for one fetch. To learn, the network must run backward, and for that it needs the values that the forward pass saved. This is why training costs two to three times the arithmetic of a forward pass and, for our network, 3.4 times the memory of inference. Finally, a network has almost no logic to get wrong, so the failures to expect are numbers that leave their range and tensors that do not fit. Choose the line you would find hardest to explain tomorrow, and reread that part of the chapter first. Later lectures build on all five.

@@ -48,11 +48,12 @@ def recall_bar():
     """The kit's step 4 stopping-budget bar, with the brake onset row that the
     kit adds at step 5, so all four segments named so far carry a label."""
     kit = Path(__file__).resolve().parents[3] / 'assets' / 'kit' / 'vol4'
+    out = Path(__file__).resolve().parent
     five = (kit / 'budget_bar_step5.svg').read_text().splitlines()
     i = next(k for k, line in enumerate(five) if 'brake onset' in line)
     bar = (kit / 'budget_bar_step4.svg').read_text()
     row = '\n'.join(five[i - 1:i + 1])
-    (Path(__file__).resolve().parent / 'recall_bar.svg').write_text(bar.replace('</svg>', row + '\n</svg>'))
+    (out / 'recall_bar.svg').write_text(bar.replace('</svg>', row + '\n</svg>'))
 
 def cm(w, h):
     return (w / 2.54, h / 2.54)

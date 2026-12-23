@@ -296,7 +296,7 @@ for k in (1, 2, 3):
 BLOOM_NAMES = {'BLOOM-176B (final run)': ('176B (final run)', 'danger'), 'Miscellaneous processes': ('Misc. processes', 'neutral'), 'Evaluation': ('Evaluation', 'neutral')}
 BLOOM = [('176B (final run)', 'danger', 24.69), ('104B', 'memory', 15.19), ('1B', 'memory', 9.06), ('13B', 'memory', 4.97), ('Other models', 'memory', 3.66), ('Misc. processes', 'neutral', 3.3), ('6B', 'memory', 2.95), ('Evaluation', 'neutral', 2.46)]
 BLOOM = [(n, v, ck) for n, ck, v in BLOOM]
-value_bars(out / 'bloom_dev.svg', [(n, v, ck, f'{v:g} t') for n, v, ck in BLOOM], size=(3.5, 3.4), fs=13.5)
+sp.hbars(out / 'bloom_dev.svg', [(n, v, ck, f'{v:g} t') for n, v, ck in BLOOM], 't', log=False, size=(5.8, 2.7), xlabel='t CO$_2$eq, dynamic GPU energy, French grid 57 g/kWh')
 
 def crossover_fig(k, size=(4.3, 2.9), fs=14):
     fig, ax = plt.subplots(figsize=size)

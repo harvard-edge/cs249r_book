@@ -790,19 +790,19 @@ torch.backends.cudnn.allow_tf32 = True
     \uncover<2->{\small\textcolor{RedLine}{\textbf{False.}} Ansor beat the best earlier tools by up to 3.8$\times$.}
   \end{mlsyscard}\par\vspace{0.05cm}
   \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-    {\normalsize\textbf{A larger tile is always faster.}}\\[0.05cm]
-    \uncover<2->{\small\textcolor{RedLine}{\textbf{False.}} It must fit on chip, and fewer tiles can leave SMs idle.}
+    {\normalsize\textbf{Widening a layer from 128 to 129 cuts the use of a 128-wide array by about half.}}\\[0.05cm]
+    \uncover<2->{\small\textcolor{GreenLine}{\textbf{True.}} Column 129 needs a second tile, so 129 of 256 columns do work.}
   \end{mlsyscard}\par\vspace{0.05cm}
   \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
     {\normalsize\textbf{The right stationary operand speeds up batch-one decode.}}\\[0.05cm]
     \uncover<2->{\small\textcolor{RedLine}{\textbf{False.}} Each weight is used once per token, so there is nothing to reuse.}
   \end{mlsyscard}
-  \mlsyscredit{Hardware Acceleration, Definition 11.4, equation 6, Systems Perspective 11.1, \S11.12; Zheng et al. 2020; NVIDIA guide \S2.3.}
+  \mlsyscredit{Hardware Acceleration, Definition 11.4, \S11.7.5, Systems Perspective 11.1, \S11.12; Zheng et al. 2020.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     Before returning to the opening question, test yourself on three claims that sound reasonable. For each one, decide whether it is true, and name the slide that settles it.
 
-    \notecue{Check}{All three are false. The first fails because a compiler searches only part of an enormous space. Ansor found schedules up to 3.8 times faster than earlier tools had, and on specialized chips compilers can still trail hand-tuned code. The second is true only up to a point. A larger tile gives more reuse, but it must fit on the chip, and larger tiles are also fewer, so some SMs may receive none. The third looks for reuse that is not there. Generating one token for one user reads each weight once, whichever operand stays in place.}
+    \notecue{Check}{The second is true, and the other two are false. The first fails because a compiler searches only part of an enormous space. Ansor found schedules up to 3.8 times faster than earlier tools had, and on specialized chips compilers can still trail hand-tuned code. The second follows from counting tiles. At width 128 one tile fills the array. At width 129 the last column needs a second tile, which leaves 127 of its 128 columns empty, so the array is used about half as well. The third looks for reuse that is not there. Generating one token for one user reads each weight once, whichever operand stays in place.}
 
     \notecue{Teach}{Have the class vote individually, discuss for one minute, and revote. For a 50-minute class, skip this vote or cover claims 2 and 3 only.}
   }
@@ -825,12 +825,38 @@ torch.backends.cudnn.allow_tf32 = True
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item A systolic array needs hundreds of input rows to outweigh the time spent filling and draining.
-    \item Keeping a tile on the chip lets each loaded value serve many multiplications.
-    \item A layer slightly larger than a whole number of tiles pays for one more full tile.
-    \item The compiler makes these choices for you, so check which kernel actually ran.
-  \end{enumerate}\endgroup
+  \begin{takerows}{4}
+    \take{The Array}{A systolic array needs hundreds of input rows to outweigh the time spent filling and draining.}{\takepic{%
+      \foreach \i in {0,1,2,3} \foreach \j in {0,1,2,3} {
+        \pgfmathtruncatemacro{\s}{\i+\j}
+        \ifnum\s<3 \def\u{OrangeLine}\else\def\u{white}\fi \draw[fill=\u,draw=midgray,line width=0.6pt] (0.02+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);
+        \draw[fill=OrangeLine,draw=midgray,line width=0.6pt] (0.92+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);
+        \ifnum\s>3 \def\u{OrangeLine}\else\def\u{midgray!35}\fi \draw[fill=\u,draw=midgray,line width=0.6pt] (1.82+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);}}}
+    \take{The Tile}{Keeping a tile on the chip lets each loaded value serve many multiplications.}{\takepic{%
+      \draw[fill=midgray!20,draw=midgray,line width=0.9pt] (0.1,0.75) rectangle (0.95,0.98);
+      \draw[OrangeLine,line width=0.9pt] (0.1,0.02) rectangle (0.95,0.5); \draw[OrangeLine,line width=0.9pt] (0.1,0.26) -- (0.95,0.26);
+      \draw[fill=OrangeLine!55,draw=OrangeLine,line width=1.4pt] (0.1,0.5) rectangle (0.95,0.75);
+      \draw[darktext,line width=1.2pt] (1.1,0.55) -- (1.24,0.69) (1.1,0.69) -- (1.24,0.55);
+      \draw[fill=BlueL,draw=BlueLine,line width=1.1pt] (1.4,0.5) rectangle (1.65,0.98);
+      \draw[darktext,line width=1.2pt] (1.82,0.59) -- (1.98,0.59) (1.82,0.66) -- (1.98,0.66);
+      \draw[GreenLine,line width=0.9pt] (2.15,0.02) rectangle (2.4,0.98);
+      \draw[fill=GreenLine!45,draw=GreenLine,line width=1.4pt] (2.15,0.5) rectangle (2.4,0.75);}}
+    \take{Tile edge}{A layer slightly larger than a whole number of tiles pays for one more full tile.}{\takepic{%
+      \fill[RedL] (0.76,0.02) rectangle (2.05,0.98);
+      \draw[midgray,line width=0.8pt] (0.1,0.98) -- (0.1,0.02) -- (2.58,0.02);
+      \draw[darktext,line width=1.5pt] (0.1,0.44) -- (0.76,0.88) -- (0.76,0.45) -- (2.05,0.88) -- (2.05,0.59) -- (2.55,0.7);
+      \fill[darktext] (0.76,0.88) circle (0.09); \fill[RedLine] (0.76,0.45) circle (0.09);
+      \node[font=\tiny\bfseries,text=darktext,inner sep=0pt,anchor=west] at (0.92,0.87) {128};
+      \node[font=\tiny\bfseries,text=RedLine,inner sep=0pt,anchor=west] at (0.92,0.27) {129};}}
+    \take{The Compiler}{The compiler makes these choices for you, so check which kernel actually ran.}{\takepic{%
+      \foreach \y in {0.7,0.38,0.06} \draw[draw=midgray,line width=0.9pt,rounded corners=1pt] (0.02,\y) rectangle ++(0.55,0.24);
+      \draw[-{Stealth[length=1.7mm,width=1.5mm]},midgray,line width=1.2pt] (0.66,0.5) -- (1.02,0.5);
+      \draw[fill=OrangeL,draw=OrangeLine,line width=1.4pt,rounded corners=1pt] (1.12,0.68) rectangle (2.57,0.96);
+      \draw[draw=midgray,line width=0.9pt,rounded corners=1pt] (1.12,0.36) rectangle (2.57,0.62) (1.12,0.04) rectangle (2.57,0.3);
+      \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.845,0.82) {Tensor Core};
+      \node[font=\tiny,text=midgray,inner sep=0pt] at (1.845,0.49) {CUDA cores};
+      \node[font=\tiny,text=midgray,inner sep=0pt] at (1.845,0.17) {fallback};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     Each of these four points answers a question we asked along the way. The first is about time, because an array must fill before it is useful. The second is about space, since keeping data close is what saves the traffic. The third is a warning about shapes, where a small change in size can cost a whole extra unit of work. The last is a habit. The compiler does most of this for you, so your part is to check what it did. As a test, try to name the example behind each point without looking back.

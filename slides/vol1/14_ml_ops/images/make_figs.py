@@ -468,11 +468,12 @@ for k in (1, 2):
             p.append(line(x + 262, 78, x + 296, 78, '#555555', 3))
     if k == 2:
         checks = ['same outputs, slice by slice', 'peak memory at load', 'warm-up and startup time', 'runtime version pinned']
-        p.append(text(450, 206, 'Check the engine, not the checkpoint:', 28, C['danger'], 'bold'))
+        p.append(text(450, 186, 'Check the engine, not the checkpoint:', 25, C['danger'], 'bold'))
         for i, c_ in enumerate(checks):
-            x = 90 + i % 2 * 420
-            y = 268 + i // 2 * 54
-            p.append(text(x, y, '• ' + c_, 27, C['text'], anchor='start'))
+            x = 40 + i % 2 * 440
+            y = 236 + i // 2 * 56
+            p.append(rect(x, y - 34, 400, 48, 'white', C['danger'], 2.5, 8))
+            p.append(text(x + 200, y - 2, c_, 24, C['text'], 'bold'))
     save_svg(p, f'artifact_step{k}.svg')
 fig, ax = plt.subplots(figsize=(6.2, 1.7))
 rows = (('Needed', 745643.5748, 'danger', '745,644'), ('Have', 25000.0, 'data', '25,000'))

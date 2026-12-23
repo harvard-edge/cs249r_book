@@ -55,7 +55,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Part 1 ended with a problem it did not solve. One training step of GPT-2 XL, run entirely in 32-bit arithmetic, needs 598 GB of memory, and the accelerator we have holds 80 GB. Today we bring that number down until the step fits. We take the largest piece of memory each time, ask which technique removes it, and then ask what the technique took in return.
 
-  \notecue{Teach}{The full lecture runs 72.5 minutes. Skipping the slides marked Optional leaves a 54-minute core path.}
+  \notecue{Teach}{The full lecture runs 72.5 minutes. Skipping the slides marked Optional leaves a 54-minute core path, so a 50-minute class must also trim 4 minutes. Work through the softmax example yourself instead of in pairs, which takes it from 4.5 to 2.5 minutes, and shorten the vote on accumulation and checkpointing and the true-or-false vote from 2.5 to 1.5 minutes each.}
 }
 \mlsystitle{Model Training, Part~2}{A step that needs seven accelerators' memory shrinks as each memory term meets the technique that removes it, at a cost the engineer must name.}{cover_training_blueprint.png}
 
@@ -720,18 +720,18 @@
     \toprule
     \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
     \midrule
-    FlashAttention reduces attention's FLOPs. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Slightly more FLOPs, far fewer bytes.} \\
+    FlashAttention does more FLOPs in less time. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} It moves far fewer bytes.} \\
     Accumulating $K$ micro-batches multiplies activation memory by $K$. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} One micro-batch is resident at a time.} \\
     BF16 needs no FP32 master weights. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} BF16 fixes range and leaves precision coarse.} \\
     Mixed precision makes training 15$\times$ faster on an H100. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 15$\times$ is the peak ratio; Amdahl bounds it.} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Model Training, \S8.6 self-check and \S8.8.}
+  \mlsyscredit{Model Training, \S8.6 and \S8.8. FlashAttention: Dao et al.\ 2022.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Each of these claims is close to something true, which is why they are common. Mark each one true or false, and be ready to say what the technique really changes.
+    These claims are common, and even the false ones are close to something true. Mark each one true or false, and be ready to say what the technique really changes.
 
-    \notecue{Check}{All four are false. FlashAttention does slightly more arithmetic, and it is faster because it moves far fewer bytes. Accumulation frees each micro-batch before the next one starts, so memory holds one of them, however large $K$ is. BF16 solves the problem of range, but its values are widely spaced, and small updates would still round away without a 32-bit master copy. Finally, 15 times is the ratio of two peak rates. Work that does not use the 16-bit units runs no faster, so the whole run gains less.}
+    \notecue{Check}{Only the first is true. FlashAttention does slightly more arithmetic, and it is faster because it moves far fewer bytes. The second is false because accumulation frees each micro-batch before the next one starts, so memory holds one of them, however large $K$ is. The third is false. BF16 solves the problem of range, but its values are widely spaced, and small updates would still round away without a 32-bit master copy. The fourth is also false, because 15 times is the ratio of two peak rates. Work that does not use the 16-bit units runs no faster, so the whole run gains less.}
 
     \notecue{Teach}{Students mark T or F alone, compare in pairs, and then see the verdicts. If many accept the third claim, return briefly to the weight of 0.5.}
   }
@@ -759,13 +759,23 @@
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item Sixteen-bit numbers halve the activations, but accumulated values need 32 bits.
-    \item Attention can be computed exactly in small tiles, without ever storing all the scores.
-    \item To hold fewer activations, run smaller batches in turn or recompute some layers during the backward pass.
-    \item Every technique that saves memory has a cost that an engineer should state.
-  \end{itemize}
+  \begin{takerows}{4}
+  \take{Precision}{Sixteen-bit numbers halve the activations, but accumulated values need 32 bits.}{\takepic{\fill[midgray] (0,0.58) rectangle (0.08,0.92); \fill[BlueLine] (0.08,0.58) rectangle (0.73,0.92); \fill[OrangeLine] (0.73,0.58) rectangle (2.6,0.92);
+    \fill[midgray] (0,0.08) rectangle (0.08,0.42); \fill[BlueLine] (0.08,0.08) rectangle (0.73,0.42); \fill[OrangeLine] (0.73,0.08) rectangle (1.3,0.42);
+    \node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.66,0.75) {FP32}; \node[font=\tiny\bfseries,text=OrangeLine,anchor=west,inner sep=0pt] at (1.38,0.25) {BF16};}}
+  \take{Tiling}{Attention can be computed exactly in small tiles, without ever storing all the scores.}{\takepic{\fill[RedL] (0.02,0.02) rectangle (0.98,0.98); \fill[BlueLine] (0.26,0.74) rectangle (0.5,0.98);
+    \draw[RedLine!55,line width=0.5pt] (0.26,0.02) -- (0.26,0.98) (0.5,0.02) -- (0.5,0.98) (0.74,0.02) -- (0.74,0.98) (0.02,0.26) -- (0.98,0.26) (0.02,0.5) -- (0.98,0.5) (0.02,0.74) -- (0.98,0.74);
+    \draw[RedLine,densely dashed,line width=1pt] (0.02,0.02) rectangle (0.98,0.98);
+    \draw[->,BlueLine,line width=1.2pt] (1.08,0.6) -- (1.68,0.6);
+    \draw[GreenLine,fill=GreenL,line width=1.1pt,rounded corners=1.5pt] (1.78,0.26) rectangle (2.56,0.94); \fill[BlueLine] (2.05,0.48) rectangle (2.29,0.72);
+    \node[font=\tiny\bfseries,text=GreenLine,inner sep=0pt] at (2.17,0.1) {on chip};}}
+  \take{Activations}{To hold fewer activations, run smaller batches in turn or recompute some layers during the backward pass.}{\takepic{\foreach \x in {0.02,1.64} {\draw[GreenLine,fill=GreenL,line width=1pt,rounded corners=1.5pt] (\x,0.62) rectangle ++(0.36,0.34); \draw[GreenLine,line width=1pt] (\x+0.18,0.6) -- (\x+0.18,0.21); \draw[-{Stealth[length=3.5pt,width=4pt]},OrangeLine,line width=1pt] (\x+0.18,0.21) -- (\x+0.52,0.21);}
+    \foreach \x in {0.56,1.1,2.18} {\draw[midgray!70,densely dashed,line width=0.8pt,rounded corners=1.5pt] (\x,0.62) rectangle ++(0.36,0.34); \draw[OrangeLine,fill=OrangeL,line width=1pt,rounded corners=1.5pt] (\x,0.04) rectangle ++(0.36,0.34);}
+    \draw[-{Stealth[length=3pt,width=3.6pt]},OrangeLine,line width=1pt] (0.93,0.21) -- (1.09,0.21);}}
+  \take{Trade-offs}{Every technique that saves memory has a cost that an engineer should state.}{\takepic{\fill[GreenLine] (0.12,0.02) rectangle (0.54,0.97); \fill[GreenLine] (0.76,0.02) rectangle (1.18,0.51); \fill[GreenLine] (1.4,0.02) rectangle (1.82,0.19); \fill[GreenLine] (2.04,0.02) rectangle (2.46,0.126);
+    \draw[midgray,line width=0.8pt] (0,0.02) -- (2.6,0.02); \draw[BlueLine,line width=1.1pt,densely dashed] (0,0.157) -- (2.6,0.157);
+    \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (0.97,0.64) {cost}; \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.61,0.33) {cost}; \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (2.25,0.33) {cost};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
     Four sentences are worth keeping, one from each part of the lecture. Sixteen-bit formats save memory and time, provided that values which accumulate stay in 32 bits. Attention can be computed exactly without ever storing its score matrix. When activations still do not fit, we can hold fewer sequences or recompute some layers, and the two have different prices. The last point is about price. Every technique we used to make the step fit cost something in precision, in arithmetic, or in how often the weights update.

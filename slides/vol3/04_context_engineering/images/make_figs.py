@@ -156,7 +156,7 @@ def hook():
     sp.save(fig, out / 'hook_strip.svg')
 
 def recall_fig():
-    fig, ax = plt.subplots(figsize=(4.0, 2.0))
+    fig, ax = plt.subplots(figsize=(4.2, 1.5))
     for y, lab, key, ck in [(1, 'Resend', 'rs_resent', 'danger'), (0, 'Reuse prefix', 'rs_fresh', 'memory')]:
         v = {'Resend': 892500.0, 'Reuse prefix': 51500.0}[lab]
         ax.barh(y, v / 1000, color=C[ck], height=0.6)
