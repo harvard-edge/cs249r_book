@@ -24,6 +24,9 @@ name: '🌐 All · 🚀 Publish (Live)'
 #   8. MLPERF EDU  — mlperf-edu-publish-live.yml  (independent preview docs)
 #   9. SITE        — site-publish-live.yml        (landing + about + community)
 #  10. INSTRUCTORS — instructors-publish-live.yml
+#  11. SOCRATIQ    — socratiq-publish-live.yml  (explicit opt-in; started as its
+#                    own run on main, because the book step moves main and
+#                    SocratiQ publishes only the newest commit there)
 #
 # Triggers:
 #   - workflow_dispatch: Manual with per-site toggles + shared release knobs
@@ -108,6 +111,10 @@ on:
         description: 'Deploy Instructors?'
         type: boolean
         default: true
+      deploy_socratiq:
+        description: 'Release SocratiQ from main? Off by default. Needs a matching dev preview and a fresh dev validation.'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -379,11 +386,48 @@ jobs:
       confirm: PUBLISH
 
   # ==========================================================================
+  # Step 11: SocratiQ, after everything that can move main or publish pages.
+  # It is a separate run, not a reusable call: a call would keep the branch and
+  # commit of this run, and the cache purge that checks the released files
+  # follows only a run of the SocratiQ workflow itself.
+  # ==========================================================================
+  deploy-socratiq:
+    name: '💬 Release SocratiQ'
+    needs: [deploy-book, deploy-kits, deploy-tinytorch, deploy-mlsysim, deploy-labs, deploy-taxonomy, deploy-staffml, deploy-slides, deploy-studysheets, deploy-mlperf-edu, deploy-site, deploy-instructors]
+    if: ${{ !cancelled() && inputs.deploy_socratiq && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW: socratiq-publish-live.yml
+    steps:
+      - name: Start the SocratiQ release on main and wait for it
+        run: |
+          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run "$WORKFLOW" --ref main -f confirm=PUBLISH
+          run=''
+          for _ in $(seq 24); do
+            sleep 5
+            run=$(gh run list --workflow "$WORKFLOW" --branch main --event workflow_dispatch \
+              --created ">=$since" --json databaseId --jq 'last.databaseId // empty')
+            [[ -z "$run" ]] || break
+          done
+          if [[ -z "$run" ]]; then
+            echo "::error::The SocratiQ release did not start. Look for it under Actions."
+            exit 1
+          fi
+          echo "SocratiQ release: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run" --interval 30 --exit-status > /dev/null
+
+  # ==========================================================================
   # Summary
   # ==========================================================================
   summary:
     name: '📋 Deployment Summary'
-    needs: [deploy-book, deploy-kits, deploy-tinytorch, deploy-mlsysim, deploy-labs, deploy-taxonomy, deploy-staffml, deploy-slides, deploy-studysheets, deploy-mlperf-edu, deploy-site, deploy-instructors]
+    needs: [deploy-book, deploy-kits, deploy-tinytorch, deploy-mlsysim, deploy-labs, deploy-taxonomy, deploy-staffml, deploy-slides, deploy-studysheets, deploy-mlperf-edu, deploy-site, deploy-instructors, deploy-socratiq]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 0.1 min over 21 runs (measured 2026-12-05)
@@ -413,6 +457,7 @@ jobs:
             echo "| 🎓 MLPerf EDU Preview | ${{ needs.deploy-mlperf-edu.result }} |"
             echo "| 🌐 Landing Site | ${{ needs.deploy-site.result }} |"
             echo "| 🎓 Instructors | ${{ needs.deploy-instructors.result }} |"
+            echo "| 💬 SocratiQ | ${{ needs.deploy-socratiq.result }} |"
             echo ""
             echo "### 🌐 Live URLs"
             echo "- 📖 [Volume I](https://mlsysbook.ai/${{ vars.VOL1_DEPLOY_PATH }}/)"
