@@ -475,13 +475,6 @@ function sampleTextContentWithSources(sources, maxTokens = TEXT_EXTRACTION_CONFI
   };
 }
 
-// Logs only a failed extraction.
-export function logTextExtraction(extractionResult) {
-  if (extractionResult.error) {
-    console.error('Extraction Error:', extractionResult.error);
-  }
-}
-
 export function getCurrentPageUrl() {
   // Citations need the page identity only. Query strings and fragments may
   // contain personal parameters or temporary authorization state.

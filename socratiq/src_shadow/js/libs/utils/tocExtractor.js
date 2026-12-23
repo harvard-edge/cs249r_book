@@ -252,7 +252,7 @@ export async function saveTOCToChapterMap(tocData, url, title) {
 }
 
 // Returns the page's record, or null if there is none or the database fails.
-export async function getTOCFromChapterMap(url) {
+async function getTOCFromChapterMap(url) {
   try {
     const db = await getDBInstance();
     if (!db) {
