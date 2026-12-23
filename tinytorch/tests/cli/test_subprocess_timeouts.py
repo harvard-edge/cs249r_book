@@ -197,6 +197,9 @@ def test_module_test_run_prints_the_timeout_diagnostic(tmp_path, monkeypatch):
     """Through `tito module test 01`: a timed-out phase says why and how to raise the limit."""
     from tito.commands.module import test as module_test
     (tmp_path / "tests" / "01_tensor").mkdir(parents=True)
+    # Phase 2 runs only for a module that has been exported.
+    (tmp_path / "tinytorch" / "core").mkdir(parents=True)
+    (tmp_path / "tinytorch" / "core" / "tensor.py").touch()
 
     def run(args, **kwargs):
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])

@@ -27,9 +27,9 @@ print("Cached layers count:", len(past_key_values))
 print("Key cache shape per layer:", past_key_values[0][0].shape)  # (B, H, S, d_k)
 ```
 
-Underneath that simple flag, the runtime manages a dedicated memory buffer system:
+That flag stores keys and values in a cache that grows by default. A preallocated cache, the design this chapter builds, works in three parts:
 
-1. **Static buffer pre-allocation:** The runtime pre-allocates contiguous memory buffers for Key and Value projections up to the maximum context window, avoiding expensive dynamic memory reallocations at every generated token.
+1. **Static buffer pre-allocation:** It pre-allocates contiguous memory buffers for Key and Value projections up to the maximum context window, avoiding expensive dynamic memory reallocations at every generated token.
 2. **Single-token projection and moving write cursor:** At each decode step, only the newest single token is projected through $W_Q, W_K, W_V$. The new key and value vectors are written into the cache at the current sequence index cursor, leaving previous keys and values untouched.
 3. **Asymptotic projection reduction:** Caching cuts per-step projection cost from $O(t)$ rows to a single row, dropping cumulative sequence projection work from $O(S^2)$ to $O(S)$; attention still reads the growing prefix.
 
@@ -128,7 +128,7 @@ Nothing in steps 1 through 4 touches an old key or value except to read it. The 
 ::: {.column-margin}
 ![](assets/images/diagrams/18_memoization-margin-kvcache.svg){width="100%" fig-alt="Diagram of KV cache static buffer showing past cached slots, write head at index t, and decode arithmetic reduction."}
 
-*KV Cache Buffer Reuse: Keys and values for previous tokens are retained in preallocated memory, converting O(S²) autoregressive projection FLOPs into an O(1) write per decode step.*
+*KV Cache Buffer Reuse: Keys and values for previous tokens are retained in preallocated memory, so each decode step projects one row instead of $t$.*
 :::
 
 The KV cache represents the quintessential systems trade-off in deep learning infrastructure: exchanging memory footprint for arithmetic throughput. While eliminating redundant projection FLOPs accelerates generation, the accumulating cache shifts the execution profile into a memory-bandwidth-bound regime and dictates the serving concurrency of GPU clusters. Per step, the projection work drops from $t$ rows to one and the score work from $t^2$ entries to $t$. Summed over a generation of $S$ tokens, the projections go from $O(S^2)$ to $O(S)$ and the scores from $O(S^3)$ to $O(S^2)$. The step still grows with $t$ through the score row, so caching does not make decode constant-time. The two columns of @tbl-kv-complexity count work for the same final output row. How much of the step this growing read consumes depends on the context length and model width.
@@ -229,7 +229,7 @@ The tempting way to build that is two paths, the full-sequence attention of @sec
 ::: {.column-margin}
 ![](assets/images/diagrams/18_memoization-margin-prefill-decode.svg){width="100%" fig-alt="Comparison card contrasting prefill phase compute-bound parallel GEMM against decode phase memory-bandwidth-bound sequential GEMV."}
 
-*Prefill vs. Decode Phases: Prefill processes prompt tokens in parallel (S_q = P) saturating compute via GEMM, whereas decode generates single tokens (S_q = 1) bound by memory bandwidth.*
+*Prefill vs. Decode in Production: Prefill processes prompt tokens in parallel (S_q = P) saturating compute via GEMM, whereas decode generates single tokens (S_q = 1) bound by memory bandwidth. TinyTorch's module prefills one token per call.*
 :::
 
 The module therefore runs both phases inside one generation scope, with one token per call, `advance` once per token, and `reset` once at the top. Attaching the cache is a loop over the blocks.
@@ -367,7 +367,7 @@ The memory budget follows directly from the reference layout. For $L$ layers, $H
 A different allocation strategy can preserve all the rows while reserving less unused space. [PagedAttention](https://arxiv.org/abs/2309.06180), introduced by Kwon and colleagues, divides a request's keys and values into blocks that need not be contiguous in physical memory.[^fn-virtual-memory-paged-kv] A block table maps a logical position to its allocated block. New blocks arrive as the sequence grows, and completed requests release blocks for reuse. This changes where attention finds the keys, rather than which keys the query can see, as analyzed in the production bridge below. Prefix sharing can additionally reuse blocks containing identical earlier context.
 
 ::: {#psp-memoization-paged-attention-vllm .callout-perspective title="Production Bridge: vLLM and PagedAttention Memory Management"}
-In naive serving engines, allocating contiguous memory buffers for `max_seq_len` up front wastes up to 60 to 80% of high-bandwidth GPU memory due to three forms of fragmentation:
+In naive serving engines, contiguous buffers for `max_seq_len` are allocated up front. Kwon et al. measured that about 60 to 80% of the memory set aside for the KV cache in such systems held no tokens, due to three forms of fragmentation:
 
 - **Internal Fragmentation**: Unused reserved slots when requests finish before reaching `max_seq_len`.
 - **External Fragmentation**: Memory gaps between requests of varying length.
@@ -377,7 +377,7 @@ The **PagedAttention** algorithm (Kwon et al., 2023, powering **vLLM**) adopts o
 
 - **Non-Contiguous KV Blocks**: Keys and values are partitioned into fixed-size physical blocks (typically 16 or 32 tokens).
 - **Block Tables**: A dynamic page table maps logical token positions $(0, \dots, t)$ to non-contiguous physical GPU memory pages.
-- **Zero-Waste Allocation**: Memory blocks are allocated on demand as tokens are generated, reducing memory waste to under 4%.
+- **On-Demand Allocation**: Memory blocks are allocated on demand as tokens are generated, reducing memory waste to under 4%.
 - **Copy-on-Write Prefix Sharing**: Parallel beams in beam search or shared system prompts reference the same physical KV blocks, enabling instantaneous prefix reuse.
 :::
 

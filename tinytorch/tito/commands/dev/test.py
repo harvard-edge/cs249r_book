@@ -859,7 +859,7 @@ class DevTestCommand(BaseCommand):
 
         Milestone checkpoints (based on required_modules):
         - After Module 03: Milestones 01, 02 (Perceptron, XOR Crisis)
-        - After Module 08: Milestone 03 (MLP Revival)
+        - After Module 07: Milestone 03 (MLP Revival)
         - After Module 09: Milestone 04 (CNN Revolution)
         - After Module 13: Milestone 05 (Transformer Era - TinyGPT)
         - After Module 19: Milestone 06 (MLPerf)

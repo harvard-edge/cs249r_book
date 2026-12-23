@@ -5,13 +5,13 @@ notebook: memoization
 slides: 18_kvcache
 ---
 
-Autoregressive inference recomputes the same attention keys and values for every new token, billions of times across a production fleet. The KV cache is the memoization trick that turns that O(N^2) redundancy into O(N) by trading GPU HBM for saved compute. This module builds a contiguous, preallocated cache and explains the fragmentation problem at long context that makes production systems reach for PagedAttention.
+When a transformer generates a new token, it needs the keys and values of all the tokens before it. The `generate` method from Module 13 recomputes them at every step. A key-value cache stores them so the model can use them again. In this module you build that cache and measure whether it saves time.
 
 :::{.callout-note title="Module Info"}
 
-**OPTIMIZATION TIER** | Difficulty: ●●○○ | Time: 3-5 hours | Prerequisites: 01-14
+**OPTIMIZATION TIER** | Difficulty: ●●○○ | Time: 3-5 hours | Prerequisites: 01-17
 
-**Prerequisites: Modules 01-14** means you should be comfortable with:
+**Prerequisites: Modules 01-17** are required to open this module. You will draw most on:
 
 - Tensor operations, matrix multiplication, and shape manipulation (Module 01)
 - Transformer architectures and attention (Modules 12-13)
@@ -24,11 +24,11 @@ If you understand how transformers compute attention and why it is expensive, yo
 
 ## Overview
 
-When ChatGPT writes a 100-word response, the naive transformer would recompute the keys and values for every previous token at every step, doing 5,050 K,V projections to produce 100 tokens. Almost all of that work is duplicate. Memoize it once and the cost collapses to 100.
+Suppose you process prefixes of lengths 1 through 100. Recomputing every prefix projects 5,050 token positions into keys and values. With a cache, you project each of the 100 positions once.
 
-KV caching stores the key and value matrices from past tokens so each new token only computes its own. Across n token positions, this reduces K,V projection work from O(n²) to O(n). Attention still reads the growing history: its work per new token is O(n), and total attention work remains O(n²). End-to-end speedup depends on the workload and implementation.
+KV caching stores the key and value matrices from past tokens so each new token only computes its own. Across n token positions, this reduces K,V projection work from O(n²) to O(n). Each new token still attends to the whole history, which is O(n) work per token and O(n²) over the whole run. Without a cache, every step repeats attention for all earlier positions, and the total is O(n³). End-to-end speedup depends on the workload and implementation.
 
-In this module you build that cache. By the end you will have a `KVCache` class with O(1) updates, a non-invasive hook that retrofits caching onto an existing transformer, and a quantitative grasp of the memory-versus-compute trade you just bought.
+You write the cache's `update` and `get` methods. Supplied code connects the cache to a trained transformer without changing the transformer's own classes.
 
 ## Commands
 
@@ -38,10 +38,10 @@ In this module you build that cache. By the end you will have a `KVCache` class 
 
 :::{.callout-tip title="By completing this module, you will:"}
 
-- **Implement** the KVCache update and lookup methods that give the cache its O(1) append and its efficient memory reuse
+- **Implement** the KVCache `update` and `get` methods, which write each new token's key and value into preallocated arrays and return the ones stored so far
 - **Measure** the memory-compute trade-off: accepting O(n) cache storage to reduce K,V projection work from O(n²) to O(n)
 - **Understand** why attention still reads a growing history after K,V projections are cached
-- **Connect** your implementation to production systems like ChatGPT and Claude that rely on KV caching
+- **Check** that cached and uncached generation produce the same outputs before comparing their times
 :::
 
 ## What you'll build
@@ -57,10 +57,13 @@ In this module you build that cache. By the end you will have a `KVCache` class 
 from tinytorch.perf.memoization import enable_kv_cache, _cached_generate
 
 cache = enable_kv_cache(model)
-# The teaching helper resets the cache and opens its generation context.
-output = _cached_generate(model, prompt_tokens, max_new_tokens=100,
-                          temperature=0.0, cache=cache)
+# prompt_ids is a list of token IDs, such as [5, 12, 7].
+# The helper resets the cache and returns only the new token IDs.
+new_ids = _cached_generate(model, prompt_ids, max_new_tokens=100,
+                           temperature=0.0, cache=cache)
 ```
+
+The cache reserves room for a fixed number of positions. A run fits when `len(prompt_ids) + max_new_tokens - 1 <= cache.max_seq_len`; the last generated token is never fed back, so it needs no slot.
 
 ### What you're not building yet
 
@@ -71,7 +74,6 @@ To keep this module focused, you will **not** implement:
 - GPU memory optimization (production uses memory pools and paging)
 - Speculative decoding (advanced technique that builds on KV caching)
 
-**You are building the core memoization mechanism.** Advanced cache management comes in production deployment.
 
 ## What you write
 
@@ -97,12 +99,7 @@ To keep this module focused, you will **not** implement:
 
 ## What's next
 
-You have eliminated repeated K,V projections. Measuring total generation time will establish whether those savings outweigh cache overhead. To measure what you just built, and to compare it against the other optimizations in this tier, you need disciplined measurement.
-
-:::{.callout-note title="Up next: Module 19, Benchmarking"}
-
-Module 19 builds the measurement infrastructure that lets you say "this optimization gave us 12.4x speedup with 95% confidence" instead of "it seems faster". You will implement statistical timing, warm-up handling, and Pareto-frontier analysis, the same tools production teams use to validate every optimization in this book, including the KV cache you just wrote.
-:::
+You have removed the repeated K,V projections. Whether that makes generation faster depends on how the saved work compares with the cost of managing the cache. In Module 19 you time repeated runs, examine how much the measurements vary, and compare candidates on more than one measure.
 
 **Next:** [Module 19: Benchmarking](19_benchmarking.qmd)
 
@@ -112,6 +109,6 @@ Module 19 builds the measurement infrastructure that lets you say "this optimiza
 |--------|--------------|------------------------|
 | **15: Quantization** | Reduce precision to save memory | Lower-precision caches are an extension; this cache stores float32 |
 | **17: Acceleration** | Optimize computation kernels | Compare kernel improvements with saved projection work |
-| **19: Benchmarking** | Measure end-to-end performance | Profile cache hit rates and speedup gains |
+| **19: Benchmarking** | Measure end-to-end performance | Compare cached and uncached generation on the same token sequence |
 
 : **How memoization stacks with quantization, acceleration, and benchmarking.** {#tbl-18-memoization-downstream-usage}

@@ -27,7 +27,7 @@ Underneath that single call, the runtime protects computation from the hazards o
 
 1. **The LogSumExp max-subtraction shift:** In raw float32, $e^{1000}$ immediately overflows to `+inf`, causing division to produce `nan`. The runtime subtracts the row maximum ($\max_j z_j$) before exponentiation, bounding all exponents to $\le 0$ so they never overflow.
 2. **Operator fusion across softmax and log-likelihood:** Rather than materializing a probability tensor and then taking its logarithm, the runtime computes log-softmax directly, so no probability array is formed.
-3. **Scalar reduction invariant:** A loss function must collapse high-dimensional prediction arrays across batch and class coordinates into a single 0-D scalar. This reduction guarantees that the training objective represents a global scalar potential, preventing downstream memory explosions during graph execution.
+3. **Scalar reduction invariant:** A loss function must collapse high-dimensional prediction arrays across batch and class coordinates into a single 0-D scalar. Training needs a single number to lower, and @sec-autograd starts its backward pass from that number.
 
 This chapter constructs TinyTorch's loss library, defusing the numerical traps of cross-entropy to provide stable scalar objectives that @sec-autograd and @sec-optimizers turn into parameter updates. Before building the stable implementation, we must inspect how textbook mathematical recipes immediately fail in float32.
 
@@ -79,7 +79,7 @@ So the need is concrete. We want a loss for classification that avoids preventab
 
 ### A loss is one number, and lower is better
 
-Every supervised training pipeline—from continuous noise prediction in diffusion models to coordinate regression in robotics—culminates in an objective function that quantifies task performance. By reducing multidimensional batch predictions into a single scalar value, this objective defines the scalar potential that drives reverse-mode gradient updates. A loss function compares predictions with targets and returns an error score. The losses here are nonnegative, with smaller values indicating better agreement. MSE can reach zero exactly; classification loss approaches zero as the probability of the correct answer approaches one. For regression, where the target is a number, the natural choice is **mean squared error**:
+Every supervised training pipeline, from continuous noise prediction in diffusion models to coordinate regression in robotics, culminates in an objective function that quantifies task performance. By reducing multidimensional batch predictions into a single scalar value, this objective defines the scalar potential that drives reverse-mode gradient updates. A loss function compares predictions with targets and returns an error score. The losses here are nonnegative, with smaller values indicating better agreement. MSE can reach zero exactly; classification loss approaches zero as the probability of the correct answer approaches one. For regression, where the target is a number, the natural choice is **mean squared error**:
 
 $$\mathcal{L}_{\text{MSE}} = \frac{1}{N} \sum_{i=1}^{N} (\hat{y}_i - y_i)^2$$
 
@@ -103,7 +103,7 @@ A few values make the shape of this function clear. If the model gives the right
 
 [^fn-nll-cross-entropy]: **Negative log-likelihood** (NLL): the negative logarithm of the probability a model assigns to the outcome that actually occurred. For class-index targets without additional weighting or smoothing, this is the log-softmax, select, negate, and average computation implemented below.
 
-[^fn-kl-divergence-cross-entropy]: Mathematically, cross-entropy relates to Kullback-Leibler (KL) divergence by $H(p, q) = H(p) + D_{\text{KL}}(p \parallel q)$, where $p$ is the target distribution and $q$ is the model prediction. Because one-hot targets have zero entropy ($H(p) = 0$), minimizing cross-entropy directly minimizes the KL divergence between predictions and true labels.
+[^fn-kl-divergence-cross-entropy]: Mathematically, cross-entropy relates to Kullback-Leibler (KL) divergence by $H(y, p) = H(y) + D_{\text{KL}}(y \parallel p)$, where $y$ is the target distribution and $p$ is the model prediction. Because one-hot targets have zero entropy ($H(y) = 0$), minimizing cross-entropy directly minimizes the KL divergence between predictions and true labels.
 
 The three loss functions in TinyTorch partition the core supervised learning workloads as summarized in @tbl-loss-taxonomy.
 
@@ -116,7 +116,7 @@ The three loss functions in TinyTorch partition the core supervised learning wor
 : **Loss function taxonomy**: Architectural contracts, input domains, and numerical stabilization strategies across TinyTorch losses. {#tbl-loss-taxonomy tbl-colwidths="[33,16,17,20,14]"}
 
 ::: {.callout-tip title="Pause & Predict: The Silent Log-Softmax Cancellation"}
-Before deriving the max-shift stabilization, consider what happens when evaluating $\log(\text{softmax}(\mathbf{z}))$ for extreme logits $\mathbf{z} = [1000, 1002, 1001]$. If intermediate probabilities underflow to $0.0$ or overflow to `inf`, what happens when you take the logarithm? Can mathematical rearrangement compute the exact logarithm without ever materializing an intermediate exponential?
+Before deriving the max-shift stabilization, consider what happens when evaluating $\log(\text{softmax}(\mathbf{z}))$ for extreme logits $\mathbf{z} = [1000, 1002, 1001]$. If intermediate probabilities underflow to $0.0$ or overflow to `inf`, what happens when you take the logarithm? Can mathematical rearrangement compute the logarithm without ever forming an exponential that overflows?
 :::
 
 ### The fix: shift before you exponentiate
@@ -160,16 +160,16 @@ Module 04 follows the pattern @sec-activations set. Each loss is a pair of class
 
 The loss is the boundary between scoring predictions and deciding how to improve them. This module enforces a strict architectural contract: the loss must collapse multi-dimensional predictions into a single 0-dimensional scalar `Tensor` of shape `()`.
 
-This scalar reduction is not merely a design preference; it is a foundational systems imperative for scalable automatic differentiation. If a loss function returned a vector of per-sample errors of shape $(B,)$ for a batch size $B=128$ evaluating a modest model with $P = 100 \times 10^6$ parameters, reverse-mode automatic differentiation would be forced to compute and materialize a full Jacobian matrix of partial derivatives of shape $(B, P)$. That Jacobian would require $128 \times 100{,}000{,}000 \times 4\text{ bytes} \approx 51.2\text{ GB}$ of DRAM allocations! By collapsing the objective to a single scalar through batch averaging ($\frac{1}{B}\sum_{i=1}^B \mathcal{L}_i$), reverse-mode accumulation collapses the entire backward pass to a single vector-Jacobian product, reducing the required gradient memory from $51.2\text{ GB}$ to a single parameter-sized buffer of $400\text{ MB}$.
+The scalar tells training what to lower. Training asks how much the loss changes when each parameter changes, and one loss value gives one number per parameter. With $P = 100 \times 10^6$ parameters that is $P$ float32 numbers, or $400\text{ MB}$. Keeping separate answers for each of $B = 128$ samples would take $B \times P$ numbers, or about $51.2\text{ GB}$, so TinyTorch averages the batch into one loss first.
 
-In @sec-autograd, we formalize this through the **scalar loss contract**: because the objective function $\mathcal{L}$ evaluates to a 0-D scalar, reverse accumulation seeds the backward graph traversal with the scalar identity seed $\partial \mathcal{L} / \partial \mathcal{L} = 1.0$. This allows TinyTorch to propagate gradient vectors directly backward through every layer without allocating multi-gigabyte Jacobian matrices.
+@sec-autograd builds on this **scalar loss contract**. Its backward pass starts from the fact that the loss changes one for one with itself, $\partial \mathcal{L} / \partial \mathcal{L} = 1.0$, and it rejects a loss with more than one entry unless the caller supplies a weight for each.
 
 The cheaper thing to return would be a bare Python float, and for this chapter a float would work. It stops working in @sec-autograd, where `backward()` walks from the loss back through every operation that produced it, and a float has no place to record where it came from. So every loss returns a `Tensor` holding a single value, and `apply` guarantees it: whatever the operation's `forward` returns, even a NumPy scalar, comes back wrapped. `MSELoss` is the smallest pair that satisfies the contract.
 
 ::: {.column-margin}
-![](assets/images/diagrams/04_losses-margin-jacobian.svg){width="100%" fig-alt="Comparison of vector loss allocating a 51.2 GB Jacobian matrix vs. scalar loss using a 400 MB vector-Jacobian product buffer."}
+![](assets/images/diagrams/04_losses-margin-jacobian.svg){width="100%" fig-alt="Separate gradients for 128 samples take 51.2 GB; the gradient of one averaged loss takes 400 MB."}
 
-*Scalar Loss Reduction Invariant: Collapsing multi-sample predictions to a scalar prevents materializing a 51.2 GB Jacobian during reverse-mode autograd.*
+*Scalar Loss Reduction: averaging the batch into one loss needs one 400 MB gradient; keeping one gradient per sample would need 51.2 GB.*
 :::
 
 {{< include _listings/04_losses/MSEFunction.qmd >}}
@@ -206,7 +206,7 @@ The textbook formula does not say "pick." It says $-\sum_i y_i \log p_i$, where 
 
 NumPy can. Indexing an array with two integer arrays of the same length pairs them up elementwise, so `log_probs[np.arange(N), target_idx]` pairs row `i` with column `target_idx[i]` and selects `N` entries into a new vector of shape `(N,)`. For `N=2` and targets `[0, 1]`, the pairs are `(row 0, column 0)` and `(row 1, column 1)`. Computing the log-probabilities still visits all `N*C` logits; the saving is in avoiding hundreds of megabytes of intermediate one-hot memory traffic and eliminating redundant arithmetic.
 
-![**Sparse index gathering vs. one-hot expansion**: Expanding target labels into dense one-hot vectors allocates $O(B \times C)$ memory and performs $B \times C$ redundant multiplications by zero. Direct integer index gathering ($O(B)$ memory) fetches the target logit via row-offset indexing without constructing intermediate matrices.](assets/images/diagrams/04_index-gather-memory.svg){#fig-index-gather-memory width="100%" fig-alt="Left panel shows wasteful dense one-hot matrix multiplication allocating B by C elements. Right panel shows direct sparse index gathering indexing row pointers directly."}
+![**Sparse index gathering vs. one-hot expansion**: Expanding target labels into dense one-hot vectors allocates $O(B \times C)$ memory and performs $B \times C$ redundant multiplications by zero. Direct integer index gathering ($O(B)$ memory) fetches the target logit via row-offset indexing without constructing intermediate matrices. The figure uses a batch of 128.](assets/images/diagrams/04_index-gather-memory.svg){#fig-index-gather-memory width="100%" fig-alt="Left panel shows wasteful dense one-hot matrix multiplication allocating B by C elements. Right panel shows direct sparse index gathering indexing row pointers directly."}
 
 {{< include _listings/04_losses/CrossEntropyFunction.qmd >}}
 

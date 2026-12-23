@@ -85,3 +85,47 @@ def test_inline_command_rejects_tests_that_are_never_called(tmp_path):
     passed, output = command.run_inline_tests("01_tensor", "01")
     assert not passed
     assert "Required inline tests did not run" in output
+
+
+def test_module_test_before_first_export_stops_after_notebook_tests(tmp_path, monkeypatch):
+    """A correct notebook must not fail because its package file does not exist yet."""
+    command = ModuleTestCommand(CLIConfig.from_project_root(tmp_path))
+    monkeypatch.setattr(command, "run_inline_tests", lambda *a, **k: (True, "ok"))
+    ran = []
+    monkeypatch.setattr(command, "run_module_pytest", lambda *a, **k: (ran.append("module"), (True, ""))[1])
+    monkeypatch.setattr(command, "run_integration_tests", lambda *a, **k: (ran.append("integration"), (True, ""))[1])
+
+    assert command.test_module("01_tensor", "01")[0]
+    assert ran == []
+
+    exported = tmp_path / "tinytorch" / "core" / "tensor.py"
+    exported.parent.mkdir(parents=True)
+    exported.write_text("class Tensor: pass\n", encoding="utf-8")
+    assert command.test_module("01_tensor", "01")[0]
+    assert ran == ["module", "integration"]
+
+    # A completed module whose package file has disappeared is a failure to
+    # report, not a module that was never exported.
+    (tmp_path / ".tito").mkdir(exist_ok=True)
+    (tmp_path / ".tito" / "progress.json").write_text('{"completed_modules": ["01"]}', encoding="utf-8")
+    exported.unlink()
+    ran.clear()
+    passed, output = command.test_module("01_tensor", "01")
+    assert not passed
+    assert "missing" in output
+    assert ran == []
+
+
+def test_all_passes_the_phase_flags_to_every_module(tmp_path, monkeypatch):
+    """`tito module test --all --unit-only` used to run every phase."""
+    from argparse import Namespace
+
+    command = ModuleTestCommand(CLIConfig.from_project_root(tmp_path))
+    seen = []
+    monkeypatch.setattr(
+        command, "test_module",
+        lambda name, number, verbose=False, unit_only=False, no_integration=False:
+            (seen.append((unit_only, no_integration)) or True, ""))
+    args = Namespace(all=True, verbose=False, stop_on_fail=False, unit_only=True, no_integration=True)
+    assert command.run(args) == 0
+    assert seen and set(seen) == {(True, True)}
