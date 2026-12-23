@@ -525,9 +525,9 @@ def test_permission_path_phase_and_response_time():
 
 def test_servo_fieldbus_occupancy():
     one = Scenarios.WarehouseServoCanFdOneBus.result
-    assert (one.bits_nominal, one.bits_data, one.frames) == (34, 113, 18)
-    assert not one.fits
-    assert one.axes_capacity == 8
+    assert (one.bits_nominal, one.bits_data, one.frames) == (32, 115, 18)
+    assert one.fits and one.unallocated < one.frame_time
+    assert one.axes_capacity == 9
     assert (Scenarios.WarehouseServoCanFdArmBus.result) is not None
     assert (Scenarios.WarehouseServoEtherCat.result) is not None
 

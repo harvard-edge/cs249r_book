@@ -58,18 +58,18 @@ def gen_14_profiling():
   <rect x="25" y="20" width="300" height="255" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="25" y="20" width="300" height="24" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
   <text x="35" y="36" font-size="9.5" font-weight="700" fill="#1f2937">1. AUTOREGRESSIVE DECODE (BATCH=1)</text>
-  <text x="35" y="58" font-size="8.5" fill="#6b7280">Memory-Bound Regime: R = 1 FLOP / Byte</text>
+  <text x="35" y="58" font-size="8.5" fill="#6b7280">Memory-Bound Regime: I = 0.5 FLOP / Byte</text>
 
   <!-- Flow in DRAM -->
   <rect x="35" y="74" width="280" height="46" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="43" y="91" font-size="8" font-family="monospace" fill="#1f2937">Stream 7B Weights from VRAM (14 GB / token)</text>
+  <text x="43" y="91" font-size="8" font-family="monospace" fill="#1f2937">Stream 7B float32 Weights from VRAM (28 GB / token)</text>
   <text x="43" y="107" font-size="7.5" font-family="monospace" fill="#6b7280">Memory bus saturated at 100% capacity (1000 GB/s)</text>
 
   <line x1="175" y1="124" x2="175" y2="138" stroke="#9ca3af" stroke-width="1.2" marker-end="url(#arrow-gray)"/>
 
   <!-- ALU Utilization -->
   <rect x="35" y="142" width="280" height="48" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="43" y="159" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">Hardware Tensor Cores: 97% IDLE</text>
+  <text x="43" y="159" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">Hardware Tensor Cores: MOSTLY IDLE</text>
   <text x="43" y="175" font-size="7.5" font-family="monospace" fill="#6b7280">Each weight byte used exactly ONCE before eviction</text>
 
   <text x="35" y="214" font-size="8.5" font-weight="bold" fill="#1f2937">Bottleneck: Memory Bandwidth</text>
@@ -80,7 +80,7 @@ def gen_14_profiling():
   <rect x="345" y="20" width="310" height="255" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
   <rect x="345" y="20" width="310" height="24" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
   <text x="357" y="36" font-size="9.5" font-weight="700" fill="#c85a17">2. BATCHED PREFILL / TRAINING (BATCH=64)</text>
-  <text x="357" y="58" font-size="8.5" fill="#6b7280">Compute-Bound Regime: R = 64 FLOPs / Byte</text>
+  <text x="357" y="58" font-size="8.5" fill="#6b7280">Compute-Bound Regime: I = 32 FLOPs / Byte</text>
 
   <!-- Stream in DRAM -->
   <rect x="357" y="74" width="286" height="46" rx="1" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
@@ -91,7 +91,7 @@ def gen_14_profiling():
 
   <!-- ALU Utilization -->
   <rect x="357" y="142" width="286" height="48" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1"/>
-  <text x="365" y="159" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">Hardware Tensor Cores: 95% SATURATED</text>
+  <text x="365" y="159" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">Hardware Tensor Cores: NEAR SATURATION</text>
   <text x="365" y="175" font-size="7.5" font-family="monospace" fill="#374151">Each weight multiplied across 64 token vectors</text>
 
   <text x="357" y="214" font-size="8.5" font-weight="bold" fill="#1f2937">Peak FLOP Efficiency</text>
@@ -209,7 +209,7 @@ def gen_16_compression():
   <text x="218" y="140" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">(r x N)</text>
 
   <rect x="35" y="162" width="290" height="44" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="43" y="178" font-size="8" font-family="monospace" fill="#1f2937">Dense Params: M * N = 4096 * 4096 = 16.7M</text>
+  <text x="43" y="178" font-size="8" font-family="monospace" fill="#1f2937">Dense Params: M * N = 4096 * 4096 = 16.8M</text>
   <text x="43" y="194" font-size="8" font-family="monospace" fill="#1f2937">Low-Rank Params: r * (M + N)</text>
 
   <text x="35" y="228" font-size="8.5" fill="#6b7280">FLOPs scale linearly with rank r.</text>
@@ -271,21 +271,21 @@ def gen_17_acceleration():
 
   <!-- DRAM round trips -->
   <rect x="35" y="74" width="280" height="110" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="43" y="90" font-size="8" font-family="monospace" fill="#1f2937">Kernel 1: Mul (x^3)   -&gt; DRAM Read, DRAM Write</text>
-  <text x="43" y="106" font-size="8" font-family="monospace" fill="#1f2937">Kernel 2: Mul + Add   -&gt; DRAM Read, DRAM Write</text>
-  <text x="43" y="122" font-size="8" font-family="monospace" fill="#1f2937">Kernel 3: Tanh        -&gt; DRAM Read, DRAM Write</text>
-  <text x="43" y="138" font-size="8" font-family="monospace" fill="#1f2937">Kernel 4: Add (1+)    -&gt; DRAM Read, DRAM Write</text>
-  <text x="43" y="154" font-size="8" font-family="monospace" fill="#1f2937">Kernel 5: Mul (0.5*x) -&gt; DRAM Read, DRAM Write</text>
-  <text x="43" y="172" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">Total DRAM Traffic: 8 Round-trips (16 transfers)</text>
+  <text x="43" y="90" font-size="8" font-family="monospace" fill="#1f2937">Op 1: x^3            -&gt; DRAM Read, DRAM Write</text>
+  <text x="43" y="106" font-size="8" font-family="monospace" fill="#1f2937">Ops 2-3: Mul, Add    -&gt; DRAM Read, DRAM Write</text>
+  <text x="43" y="122" font-size="8" font-family="monospace" fill="#1f2937">Ops 4-5: Mul, Tanh   -&gt; DRAM Read, DRAM Write</text>
+  <text x="43" y="138" font-size="8" font-family="monospace" fill="#1f2937">Op 6: Add (1+)       -&gt; DRAM Read, DRAM Write</text>
+  <text x="43" y="154" font-size="8" font-family="monospace" fill="#1f2937">Ops 7-8: Mul, Mul    -&gt; DRAM Read, DRAM Write</text>
+  <text x="43" y="172" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">Total DRAM Traffic: 10 reads + 8 writes</text>
 
   <text x="35" y="206" font-size="8.5" font-weight="bold" fill="#1f2937">Bandwidth Choke:</text>
-  <text x="35" y="222" font-size="8.5" fill="#6b7280">CPUs spend 80% of execution time waiting for</text>
-  <text x="35" y="238" font-size="8.5" fill="#6b7280">intermediate tensors to travel across memory bus.</text>
+  <text x="35" y="222" font-size="8.5" fill="#6b7280">Every intermediate crosses the memory bus</text>
+  <text x="35" y="238" font-size="8.5" fill="#6b7280">when it does not fit in cache.</text>
 
   <!-- Right: Fused Single Kernel (ACCENT) -->
   <rect x="345" y="20" width="310" height="255" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
   <rect x="345" y="20" width="310" height="24" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
-  <text x="357" y="36" font-size="9.5" font-weight="700" fill="#c85a17">2. FUSED CUSTOM KERNEL (TINYTORCH)</text>
+  <text x="357" y="36" font-size="9.5" font-weight="700" fill="#c85a17">2. FUSED COMPILED KERNEL (C++ / TRITON)</text>
   <text x="357" y="58" font-size="8.5" fill="#6b7280">Single loop over CPU / GPU registers</text>
 
   <!-- Fused Register pipeline -->
@@ -297,9 +297,9 @@ def gen_17_acceleration():
   <text x="365" y="154" font-size="8" font-family="monospace" font-weight="bold" fill="#1f2937">5. Store r3 to DRAM Out (ONCE)</text>
   <text x="365" y="172" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">Total DRAM Traffic: Exactly 1 Load, 1 Store</text>
 
-  <text x="357" y="206" font-size="8.5" font-weight="bold" fill="#1f2937">8x Bandwidth Reduction:</text>
+  <text x="357" y="206" font-size="8.5" font-weight="bold" fill="#1f2937">9x Modeled Traffic Reduction:</text>
   <text x="357" y="222" font-size="8.5" fill="#6b7280">Intermediate values never leave CPU registers.</text>
-  <text x="357" y="238" font-size="8.5" fill="#6b7280">Delivers 3x-6x wall-clock speedup for activation blocks.</text>
+  <text x="357" y="238" font-size="8.5" fill="#6b7280">Speedup must be measured; NumPy does not fuse.</text>
 
   <!-- Bottom Annotation -->
   <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Operator fusion collapses multi-step DAG pipelines into a single kernel execution loop, eliminating high-latency memory round-trips.</text>
@@ -317,7 +317,7 @@ def gen_18_memoization():
   <rect x="25" y="20" width="630" height="120" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
   <rect x="25" y="20" width="630" height="24" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
   <text x="35" y="36" font-size="9.5" font-weight="700" fill="#c85a17">PREALLOCATED STATIC KV BUFFER: [BATCH=1, HEADS=4, MAX_SEQ=8, DIM=16]</text>
-  <text x="440" y="36" font-size="8.5" font-family="monospace" font-weight="bold" fill="#c85a17">Zero malloc per step</text>
+  <text x="440" y="36" font-size="8.5" font-family="monospace" font-weight="bold" fill="#c85a17">No buffer reallocation per step</text>
 
   <!-- Token Slots in Buffer -->
   <!-- Active Slots 0..3 -->
@@ -340,7 +340,7 @@ def gen_18_memoization():
 
   <!-- Write cursor arrow -->
   <line x1="288" y1="124" x2="288" y2="105" stroke="#ff8246" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
-  <text x="288" y="134" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">curr_pos = 3</text>
+  <text x="288" y="134" text-anchor="middle" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">seq_pos = 3</text>
 
   <!-- Inactive Slots 4..7 (Preallocated capacity) -->
   <rect x="327" y="55" width="68" height="44" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,2"/>
@@ -358,16 +358,16 @@ def gen_18_memoization():
   <!-- Bottom Panel: Slicing Mechanics -->
   <rect x="25" y="152" width="630" height="115" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="25" y="152" width="630" height="24" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
-  <text x="35" y="168" font-size="9.5" font-weight="700" fill="#1f2937">ZERO-COPY SLICING &amp; ATTENTION QUERY</text>
-  <text x="320" y="168" font-size="8.5" font-family="monospace" fill="#6b7280">Valid Attention Range = cache[:, :, :curr_pos+1]</text>
+  <text x="35" y="168" font-size="9.5" font-weight="700" fill="#1f2937">PREFIX READ &amp; ATTENTION QUERY</text>
+  <text x="320" y="168" font-size="8.5" font-family="monospace" fill="#6b7280">get() returns cache[:, :, :seq_pos]; step appends new row</text>
 
-  <text x="35" y="196" font-size="8.5" font-family="monospace" fill="#1f2937">1. Write step: k_cache[:, :, curr_pos:curr_pos+1] = new_k (zero copy insert)</text>
+  <text x="35" y="196" font-size="8.5" font-family="monospace" fill="#1f2937">1. Write step: k_cache[:, :, seq_pos:seq_pos+1] = new_k (in-place insert)</text>
   <text x="35" y="212" font-size="8.5" font-family="monospace" fill="#1f2937">2. Query step: Q (1 token) @ K[:, :, :4].T -&gt; Attention shape: [Batch, Heads, 1, 4]</text>
   <text x="35" y="234" font-size="8.5" font-weight="bold" fill="#ff8246">FLOP Complexity per token generation drops from O(N²) to O(N).</text>
-  <text x="35" y="250" font-size="8.5" fill="#6b7280">Eliminates Python runtime allocations and memory fragmentation completely.</text>
+  <text x="35" y="250" font-size="8.5" fill="#6b7280">The K/V buffers are never reallocated; get() still copies the active prefix.</text>
 
   <!-- Bottom Annotation -->
-  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">KV caching replaces quadratic recomputation with static ring-buffer pointers, reducing incremental token generation to linear O(N) cost.</text>
+  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">KV caching replaces quadratic recomputation with a fixed buffer and a write cursor, making each new token O(N).</text>
 {FOOTER}"""
     write_svg("18_kv-cache-state-machine.svg", body)
 
@@ -412,7 +412,7 @@ def gen_19_benchmarking():
   <text x="35" y="180" font-size="8.5" font-weight="bold" fill="#1f2937">Warmup Sources Discarded:</text>
   <text x="35" y="196" font-size="8.5" fill="#6b7280">1. OS Page Faults (allocating physical frames)</text>
   <text x="35" y="212" font-size="8.5" fill="#6b7280">2. CPU Branch Predictor / Instruction cache warming</text>
-  <text x="35" y="228" font-size="8.5" fill="#6b7280">3. cuBLAS / Framework runtime workspace init</text>
+  <text x="35" y="228" font-size="8.5" fill="#6b7280">3. BLAS / Framework runtime workspace init</text>
 
   <!-- Right: Asymmetric Latency PDF (ACCENT) -->
   <rect x="345" y="20" width="310" height="255" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
@@ -434,7 +434,7 @@ def gen_19_benchmarking():
 
   <!-- P95 Line -->
   <line x1="490" y1="150" x2="490" y2="165" stroke="#1f2937" stroke-dasharray="2,2"/>
-  <text x="490" y="141" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#1f2937">P95: 2.8ms</text>
+  <text x="502" y="136" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#1f2937">P95: 2.8ms</text>
 
   <!-- P99 Tail Line -->
   <line x1="570" y1="153" x2="570" y2="165" stroke="#1f2937" stroke-dasharray="2,2"/>
@@ -524,19 +524,19 @@ def gen_21_extensions():
   <!-- Stage 1: Eager Python AST -->
   <rect x="25" y="20" width="190" height="255" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="25" y="20" width="190" height="24" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
-  <text x="35" y="36" font-size="9.5" font-weight="700" fill="#1f2937">1. PYTHON SOURCE / AST</text>
-  <text x="35" y="58" font-size="8.5" fill="#6b7280">Eager expression syntax tree</text>
+  <text x="35" y="36" font-size="9.5" font-weight="700" fill="#1f2937">1. PYTHON SOURCE</text>
+  <text x="35" y="58" font-size="8.5" fill="#6b7280">Eager elementwise chain</text>
 
   <rect x="35" y="74" width="170" height="68" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="43" y="90" font-size="8" font-family="monospace" fill="#1f2937">def gelu(x):</text>
-  <text x="43" y="104" font-size="7.5" font-family="monospace" fill="#1f2937">  t1 = x * 0.5</text>
-  <text x="43" y="118" font-size="7.5" font-family="monospace" fill="#1f2937">  t2 = tanh(0.797 * x)</text>
-  <text x="43" y="132" font-size="7.5" font-family="monospace" fill="#1f2937">  return t1 * (1.0 + t2)</text>
+  <text x="43" y="90" font-size="7.5" font-family="monospace" fill="#1f2937">def shift_scale(x, bias, scale):</text>
+  <text x="55" y="107" font-size="7.5" font-family="monospace" fill="#1f2937">t = x + bias</text>
+  <text x="55" y="121" font-size="7.5" font-family="monospace" fill="#1f2937">y = t * scale</text>
+  <text x="55" y="135" font-size="7.5" font-family="monospace" fill="#1f2937">return y</text>
 
-  <text x="35" y="166" font-size="8.5" fill="#6b7280">Interpreted statement-by-statement.</text>
-  <text x="35" y="182" font-size="8.5" fill="#6b7280">Produces 4 separate C API calls,</text>
-  <text x="35" y="198" font-size="8.5" fill="#6b7280">4 DRAM allocation events, and</text>
-  <text x="35" y="214" font-size="8.5" fill="#6b7280">heavy Python GIL overhead.</text>
+  <text x="35" y="166" font-size="8.5" fill="#6b7280">Runs one statement at a time.</text>
+  <text x="35" y="182" font-size="8.5" fill="#6b7280">Two NumPy calls make two arrays.</text>
+  <text x="35" y="198" font-size="8.5" fill="#6b7280">The first call writes t to memory</text>
+  <text x="35" y="214" font-size="8.5" fill="#6b7280">and the second reads it back.</text>
 
   <!-- Arrow -->
   <line x1="215" y1="147" x2="235" y2="147" stroke="#9ca3af" stroke-width="1.2" marker-end="url(#arrow-gray)"/>
@@ -544,21 +544,19 @@ def gen_21_extensions():
   <!-- Stage 2: Computational Graph IR (ACCENT) -->
   <rect x="240" y="20" width="220" height="255" rx="2" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
   <rect x="240" y="20" width="220" height="24" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
-  <text x="252" y="36" font-size="9.5" font-weight="700" fill="#c85a17">2. FUSED COMPUTATIONAL IR</text>
-  <text x="252" y="58" font-size="8.5" fill="#6b7280">Operator fusion cluster</text>
+  <text x="252" y="36" font-size="9.5" font-weight="700" fill="#c85a17">2. CAPTURED EXPRESSION</text>
+  <text x="252" y="58" font-size="8.5" fill="#6b7280">What compile_graph returns</text>
 
   <!-- Fused Cluster Box -->
   <rect x="250" y="74" width="200" height="88" rx="1" fill="#ffffff" stroke="#ff8246" stroke-width="1.2"/>
-  <text x="258" y="90" font-size="8" font-family="monospace" font-weight="bold" fill="#ff8246">[FusedPointwiseCluster_0]</text>
-  <text x="258" y="105" font-size="7.5" font-family="monospace" fill="#1f2937">Input: %0 = Tensor(float32, [N])</text>
-  <text x="258" y="119" font-size="7.5" font-family="monospace" fill="#1f2937">Ops: [Mul, Tanh, Add, Mul]</text>
-  <text x="258" y="133" font-size="7.5" font-family="monospace" fill="#1f2937">Output: %1 = Tensor(float32, [N])</text>
-  <text x="258" y="150" font-size="7.5" font-family="monospace" font-weight="bold" fill="#ff8246">Dead Stores Eliminated: t1, t2</text>
+  <text x="258" y="90" font-size="7.5" font-family="monospace" fill="#1f2937">def fused_kernel(x, bias, scale):</text>
+  <text x="270" y="107" font-size="7.5" font-family="monospace" fill="#1f2937">return ((x + bias) * scale)</text>
+  <text x="258" y="150" font-size="7.5" font-family="monospace" font-weight="bold" fill="#ff8246">One expression; t has no name</text>
 
-  <text x="252" y="184" font-size="8.5" fill="#6b7280">Passes performed by compiler:</text>
-  <text x="252" y="200" font-size="8.5" fill="#6b7280">1. Common Subexpression Elimination</text>
-  <text x="252" y="216" font-size="8.5" fill="#6b7280">2. Loop tiling and affine fusion</text>
-  <text x="252" y="232" font-size="8.5" fill="#6b7280">3. Constant folding (0.79788)</text>
+  <text x="252" y="184" font-size="8.5" fill="#6b7280">compile_graph stops here. Run with</text>
+  <text x="252" y="200" font-size="8.5" fill="#6b7280">NumPy, this function still makes t.</text>
+  <text x="252" y="216" font-size="8.5" fill="#6b7280">A fusing compiler would see that t is</text>
+  <text x="252" y="232" font-size="8.5" fill="#6b7280">used once and need not be stored.</text>
 
   <!-- Arrow -->
   <line x1="460" y1="147" x2="480" y2="147" stroke="#ff8246" stroke-width="1.2" marker-end="url(#arrow-orange)"/>
@@ -566,24 +564,22 @@ def gen_21_extensions():
   <!-- Stage 3: Low-Level C / SIMD Kernel -->
   <rect x="485" y="20" width="170" height="255" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
   <rect x="485" y="20" width="170" height="24" rx="2" fill="#f1f5f9" stroke="#9ca3af" stroke-width="1.2"/>
-  <text x="495" y="36" font-size="9.5" font-weight="700" fill="#1f2937">3. LOWERED C / SIMD</text>
-  <text x="495" y="58" font-size="8.5" fill="#6b7280">Hardware vector instructions</text>
+  <text x="495" y="36" font-size="9.5" font-weight="700" fill="#1f2937">3. FUSED LOOP</text>
+  <text x="495" y="58" font-size="8.5" fill="#6b7280">What a fusing backend would emit</text>
 
   <rect x="495" y="74" width="150" height="88" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="501" y="89" font-size="7.5" font-family="monospace" fill="#1f2937">#pragma omp simd</text>
-  <text x="501" y="102" font-size="7.5" font-family="monospace" fill="#1f2937">for(int i=0; i&lt;N; i+=8) {{</text>
-  <text x="501" y="115" font-size="7.5" font-family="monospace" fill="#1f2937">  __m256 vx = _load(x+i);</text>
-  <text x="501" y="128" font-size="7.5" font-family="monospace" fill="#1f2937">  __m256 vy = gelu(vx);</text>
-  <text x="501" y="141" font-size="7.5" font-family="monospace" fill="#1f2937">  _store(out+i, vy);</text>
-  <text x="501" y="154" font-size="7.5" font-family="monospace" fill="#1f2937">}}</text>
+  <text x="501" y="89" font-size="7.5" font-family="monospace" fill="#1f2937">for (i = 0; i &lt; N; i++) {{</text>
+  <text x="501" y="134" font-size="7.5" font-family="monospace" fill="#1f2937">}}</text>
+  <text x="510" y="104" font-size="7.5" font-family="monospace" fill="#1f2937">float t = x[i] + bias[i];</text>
+  <text x="510" y="119" font-size="7.5" font-family="monospace" fill="#1f2937">y[i] = t * scale[i];</text>
 
-  <text x="495" y="184" font-size="8.5" fill="#6b7280">AVX2 / NEON 8-wide vectors.</text>
-  <text x="495" y="200" font-size="8.5" fill="#6b7280">Zero Python interpreter</text>
-  <text x="495" y="216" font-size="8.5" fill="#6b7280">overhead inside inner loop.</text>
-  <text x="495" y="232" font-size="8.5" fill="#6b7280">Bypasses GIL entirely.</text>
+  <text x="495" y="184" font-size="8.5" fill="#6b7280">One loop over the elements.</text>
+  <text x="495" y="200" font-size="8.5" fill="#6b7280">t stays in a register, so its</text>
+  <text x="495" y="216" font-size="8.5" fill="#6b7280">write and reread are gone.</text>
+  <text x="495" y="232" font-size="8.5" fill="#6b7280">TinyTorch does not emit this.</text>
 
   <!-- Bottom Annotation -->
-  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">The machine learning compiler pipeline lowers high-level eager expressions into intermediate graph representations before emitting fused SIMD assembly.</text>
+  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">Tracing turns the eager chain into one expression. A fusing backend would then lower that expression into one loop.</text>
 {FOOTER}"""
     write_svg("21_compiler-lowering-fusion.svg", body)
 
@@ -607,37 +603,47 @@ def gen_milestone_03():
   <text x="60" y="85" font-size="8" font-family="monospace" fill="#1f2937">Compression Ratio -&gt;</text>
 
   <!-- Ticks -->
-  <text x="55" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">1x</text>
-  <text x="120" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">5x</text>
-  <text x="190" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">15x</text>
-  <text x="260" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">35x</text>
-  <text x="330" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">70x</text>
+  <text x="90" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">1x</text>
+  <text x="125" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">2x</text>
+  <text x="195" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">4x</text>
+  <text x="265" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">6x</text>
+  <text x="335" y="242" text-anchor="middle" font-size="7.5" font-family="monospace" fill="#6b7280">8x</text>
+  <text x="50" y="217" text-anchor="end" font-size="7.5" font-family="monospace" fill="#6b7280">1x</text>
+  <text x="50" y="201.5" text-anchor="end" font-size="7.5" font-family="monospace" fill="#6b7280">2x</text>
+  <text x="50" y="170.5" text-anchor="end" font-size="7.5" font-family="monospace" fill="#6b7280">4x</text>
+  <text x="50" y="108.5" text-anchor="end" font-size="7.5" font-family="monospace" fill="#6b7280">8x</text>
 
   <!-- Pareto Frontier Curve -->
-  <path d="M 65 220 Q 135 175, 210 125 T 320 90" fill="none" stroke="#ff8246" stroke-width="2.5"/>
+  <path d="M 125 106 C 136.7 116.3, 171.7 152.5, 195 168 C 218.3 183.5, 241.7 191.2, 265 199 C 288.3 206.8, 323.3 211.9, 335 214.5" fill="none" stroke="#ff8246" stroke-width="2.5"/>
 
-  <!-- Config 1: Baseline -->
-  <circle cx="65" cy="220" r="4" fill="#ffffff" stroke="#1f2937" stroke-width="1.5"/>
-  <text x="75" y="224" font-size="7" font-family="monospace" fill="#1f2937">FP32 (1x, 1x)</text>
+  <!-- Frontier: smallest -->
+  <circle cx="125" cy="106" r="4" fill="#ffffff" stroke="#ff8246" stroke-width="2"/>
+  <text x="133" y="103" font-size="7" font-family="monospace" font-weight="bold" fill="#c85a17">INT4 (2x, 8x)</text>
 
-  <!-- Config 2: Fused FP16 -->
-  <circle cx="135" cy="175" r="4" fill="#ffffff" stroke="#1f2937" stroke-width="1.5"/>
-  <text x="143" y="170" font-size="7" font-family="monospace" fill="#1f2937">Fused FP16 (6x, 2x)</text>
+  <!-- Frontier -->
+  <circle cx="195" cy="168" r="4" fill="#ffffff" stroke="#ff8246" stroke-width="2"/>
+  <text x="203" y="164" font-size="7" font-family="monospace" font-weight="bold" fill="#c85a17">INT8 (4x, 4x)</text>
 
-  <!-- Config 3: INT8 Quantized -->
-  <circle cx="210" cy="125" r="4" fill="#ffffff" stroke="#ff8246" stroke-width="2"/>
-  <text x="202" y="113" text-anchor="end" font-size="7" font-family="monospace" font-weight="bold" fill="#ff8246">INT8 (18x, 4x)</text>
+  <!-- Frontier -->
+  <circle cx="265" cy="199" r="4" fill="#ffffff" stroke="#ff8246" stroke-width="2"/>
+  <text x="272" y="192" font-size="7" font-family="monospace" font-weight="bold" fill="#c85a17">Fused FP16 (6x, 2x)</text>
 
-  <!-- Config 4: INT8 + KV Cache (on the illustrative frontier) -->
-  <circle cx="320" cy="90" r="5" fill="#ff8246" stroke="#ffffff" stroke-width="1.5"/>
-  <text x="320" y="80" text-anchor="middle" font-size="7.5" font-family="monospace" font-weight="bold" fill="#ff8246">INT8 + KV Cache (65x, 4.2x)</text>
+  <!-- Frontier: fastest -->
+  <circle cx="335" cy="214.5" r="4" fill="#ffffff" stroke="#ff8246" stroke-width="2"/>
+  <text x="328" y="225.5" text-anchor="end" font-size="7" font-family="monospace" font-weight="bold" fill="#c85a17">KV Cache + Fusion (8x, 1x)</text>
 
-  <!-- Suboptimal points inside curve -->
-  <circle cx="155" cy="205" r="3" fill="#9ca3af"/>
-  <text x="163" y="208" font-size="6" font-family="monospace" fill="#9ca3af">Naive INT8 (no fusion)</text>
+  <!-- Dominated points below the curve -->
+  <!-- Baseline -->
+  <circle cx="90" cy="214.5" r="3" fill="#9ca3af"/>
+  <text x="97" y="217.5" font-size="6" font-family="monospace" fill="#6b7280">FP32 (1x, 1x)</text>
 
-  <circle cx="230" cy="165" r="3" fill="#9ca3af"/>
-  <text x="238" y="168" font-size="6" font-family="monospace" fill="#9ca3af">Over-pruned SVD (r=64)</text>
+  <!-- Dominated by INT8 -->
+  <circle cx="107.5" cy="168" r="3" fill="#9ca3af"/>
+  <text x="105.5" y="180" font-size="6" font-family="monospace" fill="#6b7280">Naive INT8 (no fusion)</text>
+
+  <!-- Dominated by Fused FP16 and INT8 -->
+  <circle cx="160" cy="206.75" r="3" fill="#9ca3af"/>
+  <text x="167" y="208.75" font-size="6" font-family="monospace" fill="#6b7280">Over-pruned SVD (r=64)</text>
 
   <!-- Right: Legend and Rules -->
   <rect x="425" y="20" width="230" height="255" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1.2"/>
@@ -652,16 +658,17 @@ def gen_milestone_03():
 
   <rect x="435" y="132" width="210" height="50" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
   <text x="443" y="148" font-size="8" font-weight="bold" fill="#1f2937">Dominated Solutions:</text>
-  <text x="443" y="162" font-size="7.5" fill="#6b7280">Sub-frontier points are discarded:</text>
-  <text x="443" y="174" font-size="7.5" fill="#6b7280">a frontier point beats them on both axes.</text>
+  <text x="443" y="162" font-size="7.5" fill="#6b7280">Discarded, because a frontier point is</text>
+  <text x="443" y="174" font-size="7.5" fill="#6b7280">as good or better on both axes.</text>
 
   <text x="435" y="204" font-size="8.5" font-weight="bold" fill="#1f2937">Reading the Frontier:</text>
-  <text x="435" y="220" font-size="8.5" fill="#6b7280">All four curve points are Pareto; none</text>
-  <text x="435" y="236" font-size="8.5" fill="#6b7280">beats another on both axes. Values are</text>
-  <text x="435" y="252" font-size="8.5" fill="#6b7280">illustrative; your run computes its own.</text>
+  <text x="435" y="219" font-size="8.5" fill="#6b7280">Moving along the curve trades speed</text>
+  <text x="435" y="233" font-size="8.5" fill="#6b7280">for size. No curve point beats another</text>
+  <text x="435" y="247" font-size="8.5" fill="#6b7280">on both axes. Values are illustrative;</text>
+  <text x="435" y="261" font-size="8.5" fill="#6b7280">your run computes its own.</text>
 
   <!-- Bottom Annotation -->
-  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">The frontier holds the candidates no other candidate beats on every axis, among those that clear the accuracy gate.</text>
+  <text x="340" y="296" text-anchor="middle" font-size="9" fill="#6b7280">The frontier holds the candidates that no other candidate matches or beats on every axis, among those that clear the accuracy gate.</text>
 {FOOTER}"""
     write_svg("milestone_03_pareto-frontier.svg", body)
 

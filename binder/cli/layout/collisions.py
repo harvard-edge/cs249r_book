@@ -11,8 +11,7 @@ from typing import Dict, List, Optional
 from rich.console import Console
 from rich.panel import Panel
 
-from binder.cli.core.pdf import chapter_for_sheet, load_pdf_chapter_map
-from binder.cli.layout.margin_boxes import FOOTER_FRAC
+from binder.cli.core.pdf import FOOTER_FRAC, chapter_for_sheet, load_pdf_chapter_map
 from binder.cli.layout.page_break_cause import HEADER_FRAC
 from binder.cli.layout.source_map import matches_chapter
 from binder.cli.layout.whitespace import MAIN_COL_RIGHT_FRAC

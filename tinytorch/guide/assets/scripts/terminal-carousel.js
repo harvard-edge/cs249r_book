@@ -9,8 +9,8 @@
   const slidesData = [
     {
       index: 0,
-      title: "Tito CLI Companion & Environment Diagnostics",
-      tagline: "First-time setup, 100% green health checks, and module workflow companion",
+      title: "Checking the installation with tito",
+      tagline: "First-time setup, the installation check, and the commands for a module",
       command: "tito && tito system health",
       gif: "assets/images/demos/tinytorch-06-tito-companion.gif",
       mp4: "assets/images/demos/tinytorch-06-tito-companion.mp4",
@@ -18,8 +18,8 @@
     },
     {
       index: 1,
-      title: "One-Line Install & Your First Module",
-      tagline: "The real installer, then tito setup and Module 01 built, tested, and exported",
+      title: "Installing TinyTorch and completing Module 01",
+      tagline: "Install TinyTorch, run tito setup, and complete Module 01",
       command: "curl -fsSL https://mlsysbook.ai/tinytorch/install.sh | bash",
       gif: "assets/images/demos/tinytorch-01-install-and-run.gif",
       mp4: "assets/images/demos/tinytorch-01-install-and-run.mp4",
@@ -27,7 +27,7 @@
     },
     {
       index: 2,
-      title: "Module Mastery & Milestone Progress Grid",
+      title: "Completing a module and viewing progress",
       tagline: "Completing a module, then a student's progress: 20/20 modules and 7 milestones earned",
       command: "tito module complete 06 && tito module status",
       gif: "assets/images/demos/tinytorch-02-modules-mastery.gif",
@@ -36,8 +36,8 @@
     },
     {
       index: 3,
-      title: "TinyGPT Conversational Streaming Chat",
-      tagline: "Decoder transformer streaming answers token by token on CPU, with the Overfitting Detective",
+      title: "Asking TinyGPT questions",
+      tagline: "A small transformer answers one token at a time on a CPU (Milestone 05, optional Part 4)",
       command: "tito milestone run 05 --part 4",
       gif: "assets/images/demos/tinytorch-03-tinygpt-chat.gif",
       mp4: "assets/images/demos/tinytorch-03-tinygpt-chat.mp4",
@@ -45,8 +45,8 @@
     },
     {
       index: 4,
-      title: "TinyCopilot: Code Generation on TinyPy",
-      tagline: "Completing Python for function names it never saw, each completion checked by the AST parser",
+      title: "Completing Python code with TinyCopilot",
+      tagline: "Completions for function names absent from training, each checked for valid syntax (Milestone 05, optional Part 3)",
       command: "tito milestone run 05 --part 3",
       gif: "assets/images/demos/tinytorch-04-tinycopilot.gif",
       mp4: "assets/images/demos/tinytorch-04-tinycopilot.mp4",
@@ -54,8 +54,8 @@
     },
     {
       index: 5,
-      title: "MLPerf Benchmarking",
-      tagline: "Gated INT8 quantization, pruning, im2col, and KV-cache measurements with a computed Pareto frontier",
+      title: "Comparing optimized models",
+      tagline: "Quantized, pruned, and cached models measured against their baselines (Milestone 06)",
       command: "tito milestone run 06",
       gif: "assets/images/demos/tinytorch-05-mlperf-opt.gif",
       mp4: "assets/images/demos/tinytorch-05-mlperf-opt.mp4",
@@ -63,8 +63,8 @@
     },
     {
       index: 6,
-      title: "TinyTorch Olympics & Competition Events",
-      tagline: "Speed, compression, and accuracy events, coming soon",
+      title: "The Torch Olympics screen",
+      tagline: "Module 20 defines five classroom events for comparing models",
       command: "tito olympics",
       gif: "assets/images/demos/tinytorch-07-tito-olympics.gif",
       mp4: "assets/images/demos/tinytorch-07-tito-olympics.mp4",
@@ -101,10 +101,10 @@
     dots.forEach((dot, idx) => {
       if (idx === currentSlide) {
         dot.classList.add("active");
-        dot.setAttribute("aria-current", "true");
+        dot.setAttribute("aria-selected", "true");
       } else {
         dot.classList.remove("active");
-        dot.removeAttribute("aria-current");
+        dot.setAttribute("aria-selected", "false");
       }
     });
 

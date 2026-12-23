@@ -17,7 +17,7 @@ TESTS = (
     "binder/tests/book/test_pdf_compression.py",
     "binder/tests/core/test_margin_geometry.py",
     "binder/tests/core/test_pdf.py",
-    "binder/tests/cli/test_layout_margins.py",
+    "binder/tests/cli/test_layout_collisions.py",
     "binder/tests/cli/test_layout_plan.py",
     "binder/tests/cli/test_layout_release.py",
     "binder/tests/cli/test_layout_tables.py",

@@ -154,7 +154,7 @@ def test_layout_help_reconciles_margins_and_overlaps_and_drops_dead_figures():
     assert code == 0
     assert "anchor-based 'margins' scan is blind to" not in out
     assert "margins" in out and "overlaps" in out
-    assert "--legacy" in out
+    assert "--legacy" not in _run_binder("layout", "margins", "--help")[1]
     assert "--strict" in out
     assert "{chapter,collisions,check,margins,overlaps,release,purpose,tables}" in out
 

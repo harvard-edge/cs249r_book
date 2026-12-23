@@ -72,7 +72,8 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('tito-cli.log', encoding='utf-8'),
+        # delay: create the file only when there is something to log
+        logging.FileHandler('tito-cli.log', encoding='utf-8', delay=True),
         logging.StreamHandler(sys.stderr)
     ]
 )
@@ -387,6 +388,7 @@ The learning cycle for each module:
 
             if hasattr(parsed_args, 'no_color') and parsed_args.no_color:
                 self.config.no_color = True
+                self.console.no_color = True
 
             # Guard against running outside a virtual environment unless explicitly allowed
             if parsed_args.command not in ['setup', None]:

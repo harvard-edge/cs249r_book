@@ -80,8 +80,8 @@ class TestAccelerationBasics:
         # GELU should be smooth (no NaN/Inf)
         assert np.all(np.isfinite(result.data)), "GELU should produce finite values"
 
-        # GELU(x) should have positive bias for positive x
-        assert result.data[3] > 0.8, f"GELU(1) should be close to 1, got {result.data[3]}"
+        # GELU(1) is about 0.841
+        assert result.data[3] > 0.8, f"GELU(1) should be about 0.841, got {result.data[3]}"
 
     def test_tiled_matmul_correctness(self):
         """

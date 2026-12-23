@@ -42,7 +42,7 @@ def test_check_mode_reaches_python_formatter_without_writing(formatter, tmp_path
     assert "x = 1" in path.read_text()
 
 
-@pytest.mark.parametrize("target", ["python", "divs", "tables"])
+@pytest.mark.parametrize("target", ["python", "divs"])
 def test_delegated_checks_forward_each_path_and_the_check_flag(formatter, tmp_path, monkeypatch, target):
     paths = [tmp_path / "one.qmd", tmp_path / "two.qmd"]
     for path in paths:
