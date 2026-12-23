@@ -76,4 +76,4 @@ TinyDigits should not be used as a high-capacity production computer vision benc
 Shipped directly inside the TinyTorch git repository under `tinytorch/datasets/tinydigits/`.
 
 ### What is the dataset license?
-BSD 3-Clause License (inherited from scikit-learn and the original Bogazici University digit distribution).
+CC BY 4.0, the license under which the UCI Machine Learning Repository distributes the source dataset.

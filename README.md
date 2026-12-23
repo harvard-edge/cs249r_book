@@ -701,9 +701,9 @@ This is a multi-component repository, and **each component is released under its
     </tr>
     <tr>
       <td align="center">🔢</td>
-      <td><a href="tinytorch/LICENSE"><b>TinyDigits dataset</b></a></td>
-      <td>BSD 3-Clause</td>
-      <td>Permissive (matches sklearn ancestry).</td>
+      <td><a href="tinytorch/datasets/tinydigits/LICENSE"><b>TinyDigits dataset</b></a></td>
+      <td>CC BY 4.0</td>
+      <td>Permissive with attribution (matches its UCI source).</td>
     </tr>
     <tr>
       <td align="center">🗣️</td>

@@ -86,7 +86,7 @@ Bundled directly within the `tinytorch/datasets/` directory of the official Tiny
 - Available programmatically through `from milestones.data_manager import DatasetManager`.
 
 ### How is the dataset licensed?
-- **TinyDigits**: Open educational release (scikit-learn / BSD-compatible).
+- **TinyDigits**: CC BY 4.0 (included in `datasets/tinydigits/LICENSE`).
 - **TinyPy**: MIT License (included in `datasets/tinypy/LICENSE`).
 - **TinyShakespeare**: Public Domain (included in `datasets/tinyshakespeare/LICENSE`).
 - **TinyTalks**: CC BY 4.0 (included in `datasets/tinytalks/LICENSE`).

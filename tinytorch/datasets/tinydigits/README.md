@@ -134,7 +134,7 @@ TinyDigits is curated from the sklearn digits dataset for educational use in Tin
 **Original Source**:
 - sklearn.datasets.load_digits()
 - Derived from UCI ML hand-written digits datasets
-- License: BSD 3-Clause (sklearn)
+- License: CC BY 4.0 (UCI Machine Learning Repository)
 
 **TinyTorch Curation**:
 ```bibtex
@@ -158,4 +158,4 @@ This ensures reproducibility and allows customization for specific educational n
 
 ## License
 
-See [LICENSE](LICENSE) for details. TinyDigits inherits the BSD 3-Clause license from sklearn.
+See [LICENSE](LICENSE) for details. TinyDigits is distributed under CC BY 4.0, the license of its UCI source dataset.
