@@ -861,7 +861,7 @@ async function handleGeneralAction(
   const params = getConfig_explain.return_all_fields();
   params.model = llm_model;
 
-  accumulatedResponse = "";
+  let accumulatedResponse = "";
   const tempAcummulatedMarkdown = accumulatedResponse + loaderMarkdown;
 
   const clone = get_message_element(shadowRoot, "ai");
@@ -1221,6 +1221,8 @@ async function handleQueryActionStream(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
+  // One answer at a time writes to a message. A resend waits for this one.
+  clone.answering = true;
   try {
     for await (let chunk of query_agent(params, token, true, true)) {
       if (count === 0) {
@@ -1257,7 +1259,7 @@ async function handleQueryActionStream(
 
         accumulatedResponse = updatedContent;
 
-        updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0], text);
+        await updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0], text);
 
         const messageContent = `
           ${diagramData.result}
@@ -1292,7 +1294,7 @@ async function handleQueryActionStream(
           loaderMarkdown +
           "\n\n---\n---\n---\n";
 
-        updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
+        await updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
       }
     }
 
@@ -1305,6 +1307,7 @@ async function handleQueryActionStream(
     if (!diagramId) {
       replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
     }
+    clone.answering = false; // Saving waits two seconds. A resend need not.
     await saveChatHistory();
   } catch (error) {
     console.error("Error processing streamed response:", error);
@@ -1312,6 +1315,8 @@ async function handleQueryActionStream(
 
     await handleOfflineResponse(text, clone);
     // alert(shadowRoot, error + ". Please try again.", "error");
+  } finally {
+    clone.answering = false;
   }
 }
 
@@ -1790,6 +1795,11 @@ export function setListeners() {
     const quadrantChart = e.detail.quadrantChart;
     // const selectedNodeDataForSummative = e.detail.selectedNodesData
     const diagramId = e.detail.diagramId;
+
+    if (ele?.answering) {
+      alert(shadowRoot, "Wait for this answer to finish, then try again.", "info");
+      return;
+    }
 
     if (!ele) {
       scrollToBottom(shadowRoot);

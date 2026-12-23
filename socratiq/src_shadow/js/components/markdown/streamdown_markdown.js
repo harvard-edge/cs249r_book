@@ -1300,7 +1300,7 @@ function submitEditedText(text, e) {
   }
 
   let diagramId = '';
-  if (containsWordReference(text)) {
+  if (!aiMessageElement.answering && containsWordReference(text)) {
     diagramId = generateUniqueId();
     generateDiagramId("aiActionCompleted", text, "mermaid_diagram", diagramId);
   }

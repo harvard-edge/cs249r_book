@@ -178,6 +178,11 @@ test('built chat keeps an edit in progress while the answer streams, and sends i
     await message.locator('.user-input-resubmit summary').click();
     const editable = message.locator('.editable-text');
     await editable.fill('What limits latency');
+    // Sending it now would put two answers in one message, so it waits.
+    const before = requests.length;
+    await editable.press('Enter');
+    await expect(study.getByText('Wait for this answer to finish, then try again.').first()).toBeVisible();
+    assert.equal(requests.slice(before).filter(body => body.includes('What limits latency')).length, 0);
     await page.evaluate(() => window.finishAnswer());
     await expect(message).toContainText('Second part.');
     await expect(message.locator('.st-send-btn')).toBeVisible();
@@ -192,7 +197,7 @@ test('built chat keeps an edit in progress while the answer streams, and sends i
     await expect(message).toContainText('Source passage');
     assert.equal(resent(), 1);
     await expect(message.locator('.editable-text')).toHaveText('What limits latency instead?');
-    assert.doesNotMatch(await message.getAttribute('data-markdown'), /Second part/);
+    await expect(message).not.toHaveAttribute('data-markdown', /Second part/);
   });
 });
 test('built chat shows the question box for follow-up and offline answers', {timeout: 90000}, async () => {
@@ -216,5 +221,19 @@ test('built chat shows the question box for follow-up and offline answers', {tim
     await expect(last).toBeVisible({timeout: 30000});
     await expect(last.locator('.user-input-resubmit .editable-text')).toHaveText('Explain memory bandwidth again.');
     await expect(last).not.toContainText('class="user-input-resubmit"');
+  });
+});
+test('built chat attaches a diagram requested by editing the question', {timeout: 90000}, async () => {
+  await fixture(async ({page, study}) => {
+    const message = await ask(study);
+    const content = '```mermaid\nflowchart LR\n  A[Memory] --> B[Processor]\n```';
+    await page.route(/mlsysbook\.ai\/api\/socratiq\/ai(?!\/stream)/, route => route.fulfill({json: {choices: [{message: {content}, finish_reason: 'stop'}]}}));
+    await page.route(/\/ai\/stream/, route => route.fulfill({status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({choices: [{delta: {content: `${passage}\n\n%%%\nWhat limits latency?`}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`}));
+    await message.locator('.user-input-resubmit summary').click();
+    await message.locator('.editable-text').fill('Draw a diagram of memory bandwidth.');
+    await message.locator('.enter-button').click();
+    await expect(message.locator('.generated-diagram svg.flowchart')).toBeVisible({timeout: 30000});
+    await expect(message.locator('.generated-diagram')).toHaveCount(1);
+    await expect(message.getByText('What limits latency?')).toBeVisible();
   });
 });
