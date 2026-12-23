@@ -42,7 +42,7 @@ new book then removes.
 
 This order needs a live reader that works on the new pages. Check out the
 branch with the new book, before it reaches `main`. Install Quarto and the
-test tools (`cd socratiq && npm ci && npx playwright install chromium`), then
+test tools (`(cd socratiq && npm ci && npx playwright install chromium)`), then
 run the commands from the repository root.
 
 1. Download the live reader and run the self-check test against it:
@@ -64,14 +64,17 @@ run the commands from the repository root.
 2. List the published sections that the new book drops or moves:
 
    ```sh
-   git fetch origin gh-pages:refs/remotes/origin/gh-pages
-   python3 socratiq/scripts/dropped_sections.py vol1 vol2
+   git fetch origin gh-pages:refs/remotes/origin/gh-pages &&
+     python3 socratiq/scripts/dropped_sections.py vol1 vol2 vol3 vol4
    ```
 
-   Name every volume you publish. Progress saved for a listed section no
-   longer matches. Restore an anchor that was renamed by accident, commit it
-   and check again.
-3. Merge the new book into `dev`, so that the tests and the preview use it.
+   Leave out a volume that you do not publish. A heading inside a comment
+   still counts as present, so delete retired sections.
+
+   Progress saved for a listed section no longer matches. Restore an anchor
+   that was renamed by accident, commit it and check again.
+3. Merge the new book into `dev` and wait until the book preview has been
+   published, so that the tests and the SocratiQ preview use the new pages.
    Then prepare SocratiQ up to the last step before going live: version,
    tests, preview on `dev`, merge to `main`, and an approver who is available.
    The sections below describe each step.
