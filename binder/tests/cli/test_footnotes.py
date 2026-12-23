@@ -25,6 +25,21 @@ def reorganize(folder, text):
             "One.[^a]\n\nNext.\n\n[^a]: Note.\n\n    More.\n",
             "One.[^a]\n\n[^a]: Note.\n\n    More.\n\nNext.\n",
         ),
+        # So does one whose first paragraph is wrapped.
+        ("One.[^a]\n\nNext.\n\n[^a]: Note\nwraps.\n", "One.[^a]\n\n[^a]: Note\nwraps.\n\nNext.\n"),
+        # A list stays whole, and so does a table with its caption.
+        ("1. A[^a]\n\n2. B\n\nNext.\n\n[^a]: Note.\n", "1. A[^a]\n\n2. B\n\n[^a]: Note.\n\nNext.\n"),
+        (
+            "A | B\n---|---\n1[^a] | 2\n| 3 | 4 |\n\n: Caption\n\nNext.\n\n[^a]: Note.\n",
+            "A | B\n---|---\n1[^a] | 2\n| 3 | 4 |\n\n: Caption\n\n[^a]: Note.\n\nNext.\n",
+        ),
+        # Indented code after the paragraph does not become part of the note.
+        ("A.[^a]\n\n    code\n\nNext.\n\n[^a]: N.\n", "A.[^a]\n\n    code\n\n[^a]: N.\n\nNext.\n"),
+        # A mention in a cell or a comment is not a citation.
+        (
+            "```{python}\n# [^a]\n```\n\n<!-- [^a]\n\n-->\n\nOne.[^a]\n\nNext.\n\n[^a]: Note.\n",
+            "```{python}\n# [^a]\n```\n\n<!-- [^a]\n\n-->\n\nOne.[^a]\n\n[^a]: Note.\n\nNext.\n",
+        ),
         # A table is not split.
         (
             "| A[^a] |\n|---|\n| B |\n\nNext.\n\n[^a]: Note.\n",

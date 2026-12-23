@@ -8,27 +8,43 @@ from pathlib import Path
 
 from rich.console import Console
 
-from binder.cli.core.qmd import iter_qmd_files
+from binder.cli.core.qmd import fenced_line_mask, iter_qmd_files
 
 console = Console()
 
 _REFERENCE = re.compile(r"\[\^([^\]]+)\]")
 _DEFINITION = re.compile(r"\[\^([^\]]+)\]:")
+_STARTS_A_BLOCK = re.compile(r"\[\^[^\]]+\]:|:::|```|~~~|#")
+
+# Indented text, a list item, or a caption, which belongs with what is above it.
+_CONTINUES = re.compile(r"\s|(?:[-*+:]|Table:|\(?(?:\w{1,4}|@\w*|#)[.)])\s")
 
 
-def _definitions(lines: list[str]) -> dict[str, range]:
-    """Return the lines of each footnote definition, with its indented continuation."""
+def _is_code_or_comment(lines: list[str]) -> list[bool]:
+    """Mark the lines of fenced code and of HTML comments, where nothing is a footnote."""
+    mask = fenced_line_mask(lines)
+    inside = False
+    for i, line in enumerate(lines):
+        if mask[i]:
+            continue
+        opened = inside or "<!--" in line
+        inside = opened and "-->" not in line.rpartition("<!--")[2]
+        mask[i] = opened
+    return mask
+
+
+def _definitions(lines: list[str], skipped: list[bool]) -> dict[str, range]:
+    """Return the lines of each footnote definition, up to the end of its last paragraph."""
     found: dict[str, range] = {}
-    fenced = False
     for start, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
         match = _DEFINITION.match(line)
-        if fenced or not match or match[1] in found:
+        if skipped[start] or not match or match[1] in found:
             continue
         end = start + 1
-        for i in range(start + 1, len(lines)):
-            if lines[i].startswith(("    ", "\t")):
+        while end < len(lines) and lines[end].strip() and not _STARTS_A_BLOCK.match(lines[end]):
+            end += 1
+        for i in range(end, len(lines)):  # further paragraphs are indented
+            if lines[i].startswith(("    ", "\t")) and lines[i].strip():
                 end = i + 1
             elif lines[i].strip():
                 break
@@ -36,31 +52,22 @@ def _definitions(lines: list[str]) -> dict[str, range]:
     return found
 
 
-def _ends_paragraph(line: str, following: str) -> bool:
-    """Tell whether the paragraph or table that *line* belongs to ends before *following*."""
-    following = following.strip()
-    if following.startswith("|"):
-        return not line.strip().startswith("|")
-    return not following or following.startswith(("#", ":::", "```"))
-
-
 def _reorganize(text: str) -> str:
-    """Put each definition after the paragraph that first cites it.
+    """Put each definition after the paragraph, list, or table that first cites it.
 
     A definition that nothing cites stays where it is.
     """
     lines = text.split("\n")
-    definitions = _definitions(lines)
+    skipped = _is_code_or_comment(lines)
+    definitions = _definitions(lines, skipped)
     inside = {i for span in definitions.values() for i in span}
-    cited = {
-        note
+    cites = {
+        i: [note for note in _REFERENCE.findall(line) if note in definitions]
         for i, line in enumerate(lines)
-        if i not in inside
-        for note in _REFERENCE.findall(line)
-        if note in definitions
+        if i not in inside and not skipped[i]
     }
     moved: set[int] = set()
-    for note in cited:
+    for note in {note for notes in cites.values() for note in notes}:
         span = definitions[note]
         moved.update(span)
         if span.stop < len(lines) - 1 and not lines[span.stop].strip():
@@ -70,17 +77,24 @@ def _reorganize(text: str) -> str:
     result: list[str] = []
     pending: list[str] = []
     placed: set[str] = set()
-    for i, following in zip(kept, [*kept[1:], None]):
+    for position, i in enumerate(kept):
         result.append(lines[i])
-        if i not in inside:
-            for note in _REFERENCE.findall(lines[i]):
-                if note in cited and note not in placed:
-                    pending.append(note)
-                    placed.add(note)
-        if pending and _ends_paragraph(lines[i], "" if following is None else lines[following]):
+        for note in cites.get(i, []):
+            if note not in placed:
+                pending.append(note)
+                placed.add(note)
+        rest = kept[position + 1 :]
+        if not pending or skipped[i] or (rest and lines[rest[0]].strip()):
+            continue
+        # Here a definition would swallow indented text, split a list, or part a table from
+        # its caption, so wait for the next gap.
+        following = next((lines[j] for j in rest if lines[j].strip()), "")
+        if not _CONTINUES.match(following):
             for note in pending:
                 result += ["", *(lines[j] for j in definitions[note])]
             pending = []
+    for note in pending:
+        result += ["", *(lines[j] for j in definitions[note])]
     text = "\n".join(result)
     return text.rstrip("\n") + "\n" if moved and text.endswith("\n") else text
 

@@ -41,11 +41,12 @@ if __package__ in (None, "") and str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from binder.cli.core.bib_mechanical import apply_mechanical_fixes_to_file  # noqa: E402
-from binder.cli.core.bib_parser import format_entry, parse_bib  # noqa: E402
+from binder.cli.core.bib_parser import format_entry, parse_bib, replace_entries  # noqa: E402
 
 
 TEXT_EXTS = {".qmd", ".tex", ".md", ".markdown", ".mkd"}
-CITE_KEY_CHARS = r"A-Za-z0-9_.:\-"
+# A key as Pandoc reads it: punctuation belongs to it only between letters or digits.
+_CITED_KEY = re.compile(r"(?<=(?<!\w)@)\w(?:\w|[:.#$%&+?<>~/-](?=\w))*")
 VOLUME_CHUNK_SIZE = 40
 # `books/references.bib` is a symlink to this file, which the chapters in `books/` cite.
 SHARED_BIB = REPO / "bibs" / "references.bib"
@@ -133,7 +134,7 @@ def _entry_signatures(entry) -> set[str]:
     authors = _normalize_authors(_field(entry, "author"))
     venue = _norm_token(_field(entry, "journal", "booktitle", "publisher"))
     doi = _normalize_doi(_field(entry, "doi"))
-    arxiv = _norm_token(_field(entry, "eprint", "arxiv", "archiveprefix"))
+    arxiv = _norm_token(_field(entry, "eprint", "arxiv"))
 
     sigs: set[str] = {f"type:{entry.entry_type}"}
     if doi:
@@ -314,8 +315,7 @@ def _review_entry_pairs(
     when that still fails lint. A changed citekey is accepted as a ``Rename``
     unless the new key is in ``reserved_keys`` or collides with another key in
     ``global_original_keys``, in which case the original entry is kept. Every
-    chosen key is added to ``reserved_keys`` (a fresh set when the argument is
-    empty or omitted).
+    chosen key is added to ``reserved_keys``.
 
     Returns:
         ``(merged_entries, renames, diagnostics)``; each diagnostic line starts
@@ -337,7 +337,7 @@ def _review_entry_pairs(
         raise RuntimeError("original file contains duplicate citekeys")
 
     merged_key_set: set[str] = set()
-    reserved_keys = reserved_keys or set()
+    reserved_keys = set() if reserved_keys is None else reserved_keys
     global_original_keys = global_original_keys or set()
     for i, (old, new) in enumerate(zip(original_entries, synced_entries)):
         if _same_work(old, new):
@@ -354,7 +354,7 @@ def _review_entry_pairs(
                     start_line=new.start_line,
                 )
                 fallback_errors = _entry_error_messages(fallback, entry_validator=entry_validator)
-            if new_errors and fallback_errors:
+            if new_errors and (fallback is None or fallback_errors):
                 if old.key != new.key:
                     if new.key in reserved_keys or (
                         new.key in global_original_keys and new.key != old.key
@@ -379,7 +379,7 @@ def _review_entry_pairs(
                         f"(changed fields: {', '.join(_entry_diff_summary(old, new)) or 'none'}, "
                         f"lint={'; '.join(new_errors)})"
                     )
-            elif new_errors and fallback is not None:
+            elif new_errors:
                 merged_new = fallback
                 new_errors = fallback_errors
                 if old.key != new.key:
@@ -454,7 +454,10 @@ def _same_work(orig, new) -> bool:
     """
     if _normalize_doi(_field(orig, "doi")) and _normalize_doi(_field(orig, "doi")) == _normalize_doi(_field(new, "doi")):
         return True
-    if _norm_token(_field(orig, "eprint", "arxiv", "archiveprefix")) and _norm_token(_field(orig, "eprint", "arxiv", "archiveprefix")) == _norm_token(_field(new, "eprint", "arxiv", "archiveprefix")):
+    dois = {_normalize_doi(_field(entry, "doi")) for entry in (orig, new)} - {""}
+    if len(dois) == 2 and not any(doi.startswith("10.48550/") for doi in dois):
+        return False  # only a preprint, whose DOI is arXiv's, gets another when it is published
+    if _norm_token(_field(orig, "eprint", "arxiv")) and _norm_token(_field(orig, "eprint", "arxiv")) == _norm_token(_field(new, "eprint", "arxiv")):
         return True
     shared = _entry_signatures(orig) & _entry_signatures(new)
     if any(
@@ -537,13 +540,8 @@ def _run_betterbib_sync(temp_bib: Path) -> subprocess.CompletedProcess[str]:
 
 def _replace_qmd_md(text: str, renames: Sequence[Rename]) -> str:
     """Rewrite exact ``@oldkey`` citation tokens to ``@newkey`` for each rename."""
-    out = text
-    for rename in renames:
-        pattern = re.compile(
-            rf"(?<![{CITE_KEY_CHARS}])@{re.escape(rename.old)}(?![{CITE_KEY_CHARS}])"
-        )
-        out = pattern.sub(f"@{rename.new}", out)
-    return out
+    new = {rename.old: rename.new for rename in renames}
+    return _CITED_KEY.sub(lambda match: new.get(match[0], match[0]), text)
 
 
 _TEX_CITE_RE = re.compile(
@@ -675,7 +673,7 @@ def sync_one(
         return False
 
     original = bib_path.read_text(encoding="utf-8")
-    original_entries, original_preamble = parse_bib(original)
+    original_entries, _ = parse_bib(original)
     global_original_keys = {e.key for e in original_entries}
     batches = [list(original_entries)]
     if bib_path == SHARED_BIB.resolve():
@@ -726,10 +724,7 @@ def sync_one(
         return True
 
     try:
-        merged = ""
-        if original_preamble and original_preamble[0].strip():
-            merged = original_preamble[0].rstrip() + "\n\n"
-        merged += _render_entries(merged_entries).rstrip() + "\n"
+        merged = replace_entries(original, [format_entry(entry) for entry in merged_entries])
         if merged != original:
             bib_path.write_text(merged, encoding="utf-8")
         _run_bib_mechanical_fix(bib_path)

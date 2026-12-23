@@ -139,3 +139,8 @@ def test_structure_manifest_is_current() -> None:
     gen = REPO / "binder" / "tools" / "scripts" / "structure" / "gen_structure.py"
     r = subprocess.run(["python3", str(gen), "--check"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr or r.stdout
+
+
+def test_concept_maps_end_in_yml() -> None:
+    """Binder and the taxonomy look for `_concepts.yml`, so they would never read another name."""
+    assert not list(CONTENTS.glob("vol*/**/*_concepts.yaml"))

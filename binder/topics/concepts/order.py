@@ -21,7 +21,7 @@ def find_in_volume(pages: Sequence[Page], volume: Sequence[Page]) -> Iterator[tu
     """Report touches of concepts that a later chapter owns."""
     root = pages[0].root
     for folder in sorted({page.file.parent for page in pages}):
-        for path in sorted(folder.glob("*_concepts.y*ml")):
+        for path in sorted(folder.glob("*_concepts.yml")):
             found = read_concept_map(path)
             page = Page(path.relative_to(root).as_posix(), found.text, path)
             for mention in found.mentions():

@@ -265,7 +265,7 @@ class ValidateCommand:
         if check.suffix == ".qmd":
             if root.suffix == ".bib" and root.resolve() == self._shared_bibliography().resolve():
                 root = self.config_manager.book_dir  # a bibliography stands for what cites it
-            elif root.name.endswith(("_concepts.yml", "_concepts.yaml")):
+            elif root.name.endswith("_concepts.yml"):
                 root = root.parent  # a concept map stands for its chapter
             files, read_text = self._qmd_files(root), self._read_text
         elif check.suffix == ".bib":

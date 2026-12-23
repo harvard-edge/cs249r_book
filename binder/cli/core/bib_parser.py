@@ -15,7 +15,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 # Fields forbidden by §5 (MIT Press round 1 cleanup)
 FORBIDDEN_FIELDS: set[str] = {
@@ -172,6 +172,28 @@ def parse_bib(text: str) -> tuple[list[Entry], list[str]]:
         last_chunk_start = i
 
     return entries, preamble_chunks
+
+
+def replace_entries(text: str, entries: Sequence[str]) -> str:
+    """Return *text* with its entries replaced, in order, and everything between them kept.
+
+    Entries with only white space between them end up one blank line apart. After comments
+    there is no blank line, because bibtex-tidy removes it.
+    """
+    old, _ = parse_bib(text)
+    if len(old) != len(entries):
+        raise ValueError(f"{len(entries)} entries cannot replace {len(old)}")
+    result, end = "", 0
+    for before, after in zip(old, entries):
+        start = text.index(before.raw, end)
+        between = text[end:start]
+        if between.strip():
+            result += between.rstrip() + "\n"
+        elif result:
+            result += "\n\n"
+        result += after
+        end = start + len(before.raw)
+    return (result + text[end:]).rstrip() + "\n"
 
 
 def _parse_entry_body(

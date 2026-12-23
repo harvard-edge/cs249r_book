@@ -1,5 +1,6 @@
 """Every check that runs by default also runs on the commits that can break it."""
 
+import os
 import re
 import shlex
 import subprocess
@@ -93,5 +94,15 @@ def test_a_commit_that_only_deletes_rechecks_the_book(tmp_path, command, checks)
     assert hook["always_run"] and not hook["pass_filenames"]
     run = subprocess.run(
         shlex.split(hook["entry"]), cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+    assert run.stdout == ("checked\n" if checks else "")
+
+    # GitHub checks the commits of a pull request, where nothing is staged.
+    subprocess.run([*git, "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "delete"], cwd=tmp_path, check=True)
+    refs = {"PRE_COMMIT_FROM_REF": "HEAD~1", "PRE_COMMIT_TO_REF": "HEAD"}
+    run = subprocess.run(
+        shlex.split(hook["entry"]), cwd=tmp_path, check=True, capture_output=True, text=True,
+        env={**os.environ, **refs},
     )
     assert run.stdout == ("checked\n" if checks else "")

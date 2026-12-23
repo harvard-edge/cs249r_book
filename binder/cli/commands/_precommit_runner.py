@@ -275,7 +275,7 @@ class StagedPartition:
                     touched_vols.add(vol)
                 if rel_book.endswith("frontmatter/notation.qmd"):
                     notation_qmds.append(path)
-            elif path.name.endswith("_concepts.yml") or path.name.endswith("_concepts.yaml"):
+            elif path.name.endswith("_concepts.yml"):
                 concept_ymls.append(path)
                 if vol in _VOLUME_SET:
                     touched_vols.add(vol)
