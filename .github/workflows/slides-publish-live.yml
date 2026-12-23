@@ -120,7 +120,7 @@ jobs:
   # ===========================================================================
   build-pdfs:
     name: '📄 Build PDFs'
-    needs: [guard]
+    needs: [guard, prepare]
     if: inputs.confirm == 'PUBLISH'
     runs-on: ubuntu-latest
     timeout-minutes: 90  # longest successful run 44.8 min over 15 runs (measured 2026-12-05)
@@ -149,6 +149,14 @@ jobs:
 
       - name: 📦 Install PPTX dependencies
         run: pip install python-pptx Pillow
+
+      # Every deck, notes PDF, and PPTX carries this version (title slide, notes
+      # footer, file properties).
+      - name: 🏷️ Stamp the release version
+        working-directory: slides
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: make stamp VERSION="$NEW_RELEASE_ID"
 
       - name: 📄 Build All Slides
         working-directory: slides
@@ -267,6 +275,27 @@ jobs:
             exit 1
           fi
           echo "✅ Every deck has instructor and student notes"
+
+      - name: 🔍 Verify every PDF carries the release version
+        working-directory: slides
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: |
+          bad=0
+          for vol in $LIVE_VOLUMES; do
+            for f in _build/$vol/*.pdf; do
+              subject=$(pdfinfo "$f" | grep '^Subject:' || true)
+              case "$subject" in
+                *"v$NEW_RELEASE_ID ("*) ;;
+                *) echo "   - $f: ${subject:-no Subject}"; bad=$((bad + 1)) ;;
+              esac
+            done
+          done
+          if [ "$bad" -gt 0 ]; then
+            echo "❌ $bad PDF(s) do not carry v$NEW_RELEASE_ID"
+            exit 1
+          fi
+          echo "✅ Every PDF carries v$NEW_RELEASE_ID"
 
       - name: 📦 Upload slide artifacts
         uses: actions/upload-artifact@v7

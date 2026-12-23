@@ -37,6 +37,13 @@ Each `<project>-publish-live` workflow run produces:
 4. **A footer pill on the live site** — small inline "v0.1.1 · Apr 28,
    2026" element. Click to copy hash. Best-effort chrome.
 
+Slides also carry the version inside every downloaded file, because decks
+are copied and shared away from the site. The publish workflow runs
+`make stamp VERSION=X.Y.Z` in `slides/`, which puts the version on the title
+slide, in the notes footer, and in the PDF and PowerPoint file properties. A
+deck built without the stamp says "development copy" in its properties. All
+volumes share one slides version.
+
 Tier A projects additionally produce:
 
 5. **A `release_hash`** — Merkle-style SHA-256 over input bytes,
