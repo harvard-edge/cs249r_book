@@ -1066,7 +1066,7 @@ def note_minutes(text):
     return float(m.group(1) or m.group(2))
 
 
-CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Read and explore|Read, practice|Five things)", re.I)
+CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Further reading|Five things)", re.I)
 
 
 def is_structural(f):
