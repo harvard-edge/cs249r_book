@@ -111,7 +111,6 @@ The scan runs these checks from [`binder/topics/`](../../topics/README.md), whic
 | `abbreviation-first-use` | `topics/prose/abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
 | `latin-running-text` | `topics/prose/latin_abbrevs.py` | Latin abbreviations in running prose |
 | `alt-text-style` | `topics/prose/alt_text_style.py` | Figure alt-text style |
-| `notation-consistency` | `topics/notation/consistency.py` | Bandwidth, bytes moved, peak rate, and latency are not bare letters |
 | `index-placement` | `topics/index/forbidden_contexts.py` | Index marker placement |
 
 ---
