@@ -12,8 +12,7 @@ from typing import List, Optional, Tuple
 
 from rich.console import Console
 
-from binder.cli.core.pdf import chapter_for_sheet, load_pdf_chapter_map
-from binder.cli.layout.margin_boxes import FOOTER_FRAC
+from binder.cli.core.pdf import FOOTER_FRAC, chapter_for_sheet, load_pdf_chapter_map
 from binder.cli.layout.page_break_cause import HEADER_FRAC, guess_cause
 from binder.cli.layout.source_map import (
     build_source_map,
