@@ -551,9 +551,9 @@ Together, the five inversions collected in @tbl-storage-assumptions reduce, for 
 Consider the storage subsystem for a new ML training cluster with 512 GPUs. The primary workload will train large language models on a 10 TB text dataset.
 
 - [ ] **Database heuristics**: use the five storage workload inversions to name at least three database optimization strategies that would be counterproductive for this workload.
-- [ ] **Epoch reads**: calculate the total data volume read when each training epoch reads the full 10 TB dataset once and the cluster trains for 100 epochs, then compare it to a typical database workload.
+- [ ] **Epoch reads**: calculate the total data volume read when each training epoch reads the full 10 TB dataset once and the cluster trains for 100 epochs, then explain how reuse within each epoch differs from reuse in a database with a frequently accessed working set.
 - [ ] **Checkpoint bandwidth**: calculate the minimum write bandwidth required when the model saves a 500 GB checkpoint every 15 minutes and each save must complete within 30 seconds.
-- [ ] **Write duty cycle**: calculate the percentage of time the storage system spends in "write mode" vs. "read mode" under bursty checkpoints every 15 minutes.
+- [ ] **Write duty cycle**: assume that each checkpoint write takes the full 30 seconds and that no input reads occur during a write. Calculate the percentage of each 15-minute interval spent writing and the percentage available for reading.
 
 :::
 
@@ -2163,7 +2163,7 @@ The data path scales with the number of object storage servers, but every file s
 
 :::
 
-At production scale, the metadata bottleneck can collapse an otherwise high-bandwidth file system. When a cluster migrates from aggregated containers back to individual sample files, metadata request queues saturate long before the underlying storage servers or network links reach their byte-rate limits.
+A file system sized by its bandwidth rating gives no protection against this limit, so a change in dataset packaging alone can stall a cluster whose storage hardware has not changed.
 
 ```{python}
 #| echo: false
@@ -2215,7 +2215,7 @@ Striping\index{Striping!data distribution} and aggregation\index{Aggregation!sma
 
 Parallel file systems provide a shared namespace and lock management that support coordinated checkpoints\index{Checkpointing!shared namespace coordination} [@schmuck2002gpfs], but the two ML write patterns need different guarantees from them. Immutable training shards remove conflicts with concurrent writers once the dataset version has been published, so readers need only agree on which completed version belongs to the run. A checkpoint needs more. File-system locks coordinate individual writes, and a completed write to one file does not establish that the other shards are complete, so a multi-file generation needs an application-level publication protocol (@sec-fault-tolerance-reliability-checkpoint-coordination-patterns-f670) built on the storage tier's atomic commit primitives.
 
-The performance of a parallel file system depends on the *balance* of load across OSS nodes as well as their *number*. If a shard uses `{python} PfsStriping.active_oss_str` of `{python} PfsStriping.large_oss_str` equally provisioned OSS nodes, those servers offer at most `{python} PfsStriping.active_share_pct_str` of the system's aggregate server bandwidth. Realized delivery can be lower because of client limits, request size, or insufficient concurrency. Conversely, when many concurrent readers draw on shards striped across all `{python} PfsStriping.large_oss_str` servers, demand spreads over every server and realized bandwidth can approach the system's rating, provided the clients and network keep pace. Placement and access scheduling therefore matter alongside the number of storage servers, and a simple shard-assignment calculation shows how readers can bunch on one shard even when aggregate storage capacity looks ample.
+The performance of a parallel file system depends on the *balance* of load across OSS nodes as well as their *number*. If a shard uses `{python} PfsStriping.active_oss_str` of `{python} PfsStriping.large_oss_str` equally provisioned OSS nodes, those servers offer at most `{python} PfsStriping.active_share_pct_str` of the system's aggregate server bandwidth. Realized delivery can be lower because of client limits, request size, or insufficient concurrency. Conversely, when many concurrent readers draw on shards striped across all `{python} PfsStriping.large_oss_str` servers, demand spreads over every server and realized bandwidth can approach the system's rating, provided the clients and network keep pace. Placement and access scheduling therefore matter alongside the number of storage servers. When workers choose their starting shards independently, the likelihood of simultaneous requests for the same shard depends on both the worker count and the shard count.
 
 ```{python}
 #| echo: false
@@ -2378,7 +2378,7 @@ Consider a training cluster with 512 nodes, each running 8 GPUs. The training jo
 
 - [ ] **OSS count**: calculate the number of OSS nodes required when each Lustre OSS delivers 10 GB/s.
 - [ ] **Metadata cost**: calculate the time required to open 200 million `{python} TextImageBandwidth.image_size_kb_str` image files sequentially when each `open()` call takes 50 $\MicroUnitPrefix$s on the MDS, then state the practical implication.
-- [ ] **Shard count**: calculate the number of metadata operations needed to read the full dataset when images are bundled into 4 GB tar files.
+- [ ] **Shard count**: calculate the number of file opens needed to read the full dataset when images are bundled into 4 GB tar files. Assume each shard is opened once, the loader uses a precomputed manifest, and archive headers occupy negligible space.
 
 :::
 
@@ -2433,7 +2433,7 @@ class ObjectProtection:
 
 Behind that key-value interface, services such as Amazon S3 publish an "eleven nines"[^fn-durability-nines-availability] annual durability target (99.999999999 percent). Erasure coding,[^fn-reedsolomon-erasure-coding] replication, placement, and repair contribute to storage protection, but a coding scheme alone does not establish a service's durability target. Selecting a source-of-truth tier for training data and checkpoint archives requires checking the chosen service's failure model alongside versioning, lifecycle policy, access control, and recovery testing.
 
-Three different guarantees govern whether that source of truth is usable. Durability\index{Durability!storage} asks whether acknowledged data survives failures; availability\index{Availability!storage} asks whether the storage service responds when a client needs it; and consistency\index{Consistency!storage} asks which version a read is allowed to observe when writes overlap or replicas disagree. Replication can improve durability and availability without by itself guaranteeing that a reader sees the newest committed checkpoint. A recovery design must therefore state all three properties instead of treating a durability percentage as a complete reliability contract.
+Three different guarantees govern whether that source of truth is usable. Durability\index{Durability!storage} asks whether acknowledged data survives failures; availability\index{Availability!storage} asks whether the storage service responds when a client needs it; and consistency\index{Consistency!storage} asks which version a read is allowed to observe when writes overlap or replicas disagree. Replication can improve durability and availability without by itself guaranteeing that a reader sees the newest committed checkpoint. A recovery design must therefore state all three properties instead of treating a durability percentage as a complete reliability contract. Of the three, durability depends most directly on how the service lays out redundant data, and at petabyte scale keeping several full copies of every object is an expensive way to obtain it.
 
 [^fn-reedsolomon-erasure-coding]: **Erasure coding**\index{Erasure coding!Reed-Solomon codes}: Built on Reed-Solomon codes [@reed1960], which use maximum-distance-separable coding to recover the original data from any sufficient subset of encoded fragments. In storage systems, Reed-Solomon-style codes and later local-reconstruction variants trade storage overhead against repair bandwidth and degraded-read cost [@plank1997; @huang2012erasure]. Local-reconstruction codes, for example, read fewer surviving fragments to rebuild a lost one, cutting repair traffic at the price of a little extra capacity.
 
@@ -4602,7 +4602,7 @@ class CheckpointStormDefinition:
 
 :::
 
-The severity of a checkpoint storm depends on two factors: the per-node shard size, determined by the model size and the sharding strategy, and the throughput of the first write tier, typically local NVMe. A concrete `{python} CheckpointModelIntro.gpt3_params_b_str` example shows why the local-write phase, rather than the durable copy to the parallel file system, governs the exposed training pause.
+The severity of a checkpoint storm depends on two factors: the per-node shard size, determined by the model size and the sharding strategy, and the throughput of the first write tier, typically local NVMe. For the `{python} CheckpointModelIntro.gpt3_params_b_str` running example, the storage plan must distinguish the time until training can resume from the time until the parallel file system holds a complete copy.
 
 ```{python}
 #| echo: false
@@ -4856,7 +4856,7 @@ A training cluster of `{python} CheckpointStorageDesignPrompt.ex_nodes_str` (the
 - [ ] **Per-node state**: calculate the per-node checkpoint size.
 - [ ] **Local write**: calculate $\CheckpointWriteTime$ for the local write when each node writes to local NVMe at `{python} CheckpointStorageDesignPrompt.ex_local_nvme_bw_gb_per_s_str`.
 - [ ] **Async copy**: calculate the per-node write bandwidth and async-copy time when the parallel file system provides `{python} CheckpointStorageDesignPrompt.ex_pfs_bw_gb_per_s_str` aggregate and all `{python} CheckpointStorageDesignPrompt.ex_nodes_str` write simultaneously.
-- [ ] **Tiered staging**: explain why tiered staging (local NVMe first, then async PFS copy) is faster than writing directly to PFS.
+- [ ] **Tiered staging**: compare the exposed training pause under tiered staging with the pause under a direct PFS write. Explain when the new checkpoint becomes recoverable in each design.
 
 :::
 
@@ -5077,7 +5077,7 @@ Failures near the commit boundary raise a correctness question, and three guaran
 
 :::
 
-The two replays differ only in how the output is addressed. An append gives every attempt its own row, while a write under a stable key sends every attempt to the same row, so reprocessing uncertain work leaves the stored result unchanged (@fig-storage-commit-boundary).
+@Fig-storage-commit-boundary contrasts the two replay paths. Its stable key includes the feature version, so a retry overwrites the original row, while a later version of the transformation writes a separate row for the same event.
 
 ::: {#fig-storage-commit-boundary fig-env="figure" fig-pos="htb" fig-cap="**The Acknowledgment Gap at a Commit Boundary**: A worker stores the output row for event e42 and crashes before it records the commit, so its replacement cannot tell whether the row exists and must replay the event. (a) Appending the replayed row duplicates it, and the click counts twice in every training set built from the table. (b) Writing under the stable key (feature_version, e42) makes the replay an overwrite of the same row, so at-least-once replay produces an effectively exactly-once result." fig-alt="Schematic with two lanes. Worker lane: a gray read e42 box, an arrow to a green write row box labeled output stored, a red X labeled crash, and a dashed violet record commit box labeled never reached; a red bracket under the crash and the commit box is labeled acknowledgment gap, written but not committed. Replacement lane: a gray replay e42 box labeled commit unknown, branching to two panels. Panel a, append the row: a white row e42 click first write above a red row e42 click replay marked duplicate, with the note the click counts twice. Panel b, write under a stable key: one green row (feature_version, e42) click, with the notes replay overwrites the same row and the click counts once."}
 ![](images/svg/data_storage_commit_boundary.svg)
@@ -5159,7 +5159,7 @@ class SyntheticStorage:
 
 :::
 
-Generated data therefore makes lineage part of the payload, so the store must budget retained provenance and verification traffic alongside the samples themselves.
+An additional verification pass increases the read bandwidth required to meet a fixed processing deadline, even when the retained dataset grows only by the size of the new scores.
 
 ```{python}
 #| echo: false
@@ -5378,7 +5378,7 @@ The economically rational strategy often invests more in storage (local NVMe cac
 
 :::
 
-The cost iceberg reveals that raw storage capacity can account for less than half of the total expenditure; replication, metadata operations, API calls, and cross-region transfers can collectively dominate the bill at scale. Among those hidden line items, egress is the one that often flips the architecture decision. Unlike capacity charges, which scale with the volume of data stored, egress charges scale with the volume of data read, and ML training reads the full dataset on every epoch.
+The cost iceberg reveals that raw storage capacity can account for less than half of the total expenditure; egress, request, and retrieval fees, together with idle accelerators, can collectively dominate the bill at scale. For a full-corpus training job that crosses a billing boundary, the staging decision depends on whether the transfer fees avoided over repeated epochs exceed the cost of maintaining a local copy.
 
 ```{python}
 #| echo: false
@@ -5850,7 +5850,7 @@ Once the weights are resident and requests begin arriving, autoregressive genera
 
 ### Retrieval indexes {#sec-data-storage-retrieval-infrastructure}
 
-An inference request that needs supporting documents cannot wait for a sequential scan of the training corpus. A retrieval system first converts documents into vectors that represent semantic meaning, then finds nearby vectors and returns their source documents as context. The same storage analysis still applies, but the unit of demand becomes a query and its index accesses, and the deadline becomes the serving latency budget. With a graph-based approximate nearest-neighbor (ANN) index, which links each vector to a few of its neighbors, the storage system traverses a high-dimensional vector graph instead of streaming sequential blobs via formats such as TFRecord or Parquet. Other index families shift the storage demand elsewhere. Exact flat search scans every stored vector and is bound by scan bandwidth. Inverted-file (IVF) partitioning groups vectors into clusters and probes only the few nearest the query, so each query reads a small part of the index. Product quantization (PQ) compresses each vector into short codes so that more of the index fits in memory, at some cost in accuracy.
+An inference request that needs supporting documents cannot wait for a sequential scan of the training corpus. A retrieval system first converts documents into vectors that represent semantic meaning, then finds nearby vectors and returns their source documents as context. The same storage analysis still applies, but the unit of demand becomes a query and its index accesses, and the deadline becomes the serving latency budget. With a graph-based approximate nearest-neighbor (ANN) index, which links each vector to a few of its neighbors, the storage system traverses a high-dimensional vector graph instead of streaming sequential blobs via formats such as TFRecord or Parquet. Other index families shift the storage demand elsewhere. Exact flat search scans every stored vector and is bound by scan bandwidth. Inverted-file (IVF) partitioning groups vectors into clusters and probes only the few nearest the query, so each query reads a small part of the index. Product quantization (PQ) compresses each vector into short codes so that more of the index fits in memory, at some cost in accuracy. A graph-based search, by contrast, follows links from one vector to its neighbors, so each step depends on the result of the step before it.
 
 ```{python}
 #| echo: false

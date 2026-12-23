@@ -1086,7 +1086,7 @@ Tracking those example and token counts across partitions requires keeping three
 
 ::: {#chk-distributed-training-data-parallelism-mechanics .callout-checkpoint title="Data parallelism mechanics"}
 
-Verify your understanding of how data parallelism distributes work:
+These checks assume the replicated synchronous baseline, with equal local batch sizes and one local batch per update. For the limiting constraint, the global batch is held fixed as nodes are added, and coordination delays are negligible.
 
 - [ ] **State placement**: determine whether data parallelism shards or replicates the model state (weights) across GPUs.
 - [ ] **Global batch size**: calculate the effective global batch size for 8 GPUs with a per-GPU batch size of 32.
@@ -1843,7 +1843,7 @@ Weak scaling pays off when the larger global batch still reaches the target accu
 
 Replicated data parallelism retains the model's local operators, and frameworks can trigger gradient reductions as backward computation produces them. Each replica executes a complete forward and backward pass, avoiding the bubbles of pipeline parallelism, the idle slots while layer stages fill with work and drain. Input stalls, imbalance, and exposed reductions can still leave devices idle.
 
-These advantages hold only until replication runs into memory capacity, communication bandwidth, or statistical diminishing returns. The memory wall\index{Memory wall!data parallelism} arrives first on large models because a replicated worker holds every parameter, gradient, and optimizer state, demanding more than 1 TB per replica for the `{python} FrontierTrainingContext.frontier_params_b_str`-parameter example before activations. Even when the state fits, communication\index{AllReduce!scaling ceiling} limits useful scaling once its exposed cost grows relative to local work. As $\DeviceCount$ increases, the ideal ring bandwidth term $\frac{2(\DeviceCount-1)}{\DeviceCount} \frac{\GradientPayload}{\LinkBandwidth}$ approaches a constant for a fixed gradient payload $\GradientPayload$ and link bandwidth $\LinkBandwidth$, while startup latency, topology, and shrinking local computation worsen the balance. Statistical efficiency\index{Critical batch size!data-parallel ceiling} then sets the ceiling under weak scaling, because growing $\GlobalBatchSize= \DeviceCount\times \LocalBatchSize$ with $\DeviceCount$ eventually yields diminishing reductions in update count. Strong scaling avoids that batch-size ceiling only by shrinking each worker's local batch, which exposes the communication trade-off sooner.
+These advantages hold only until replication runs into memory capacity, communication bandwidth, or statistical diminishing returns. The memory wall\index{Memory wall!data parallelism} arrives first on large models because a replicated worker holds every parameter, gradient, and optimizer state, demanding more than 1 TB per replica for the `{python} FrontierTrainingContext.frontier_params_b_str`-parameter example before activations. Even when the state fits, communication\index{AllReduce!scaling ceiling} limits useful scaling once its exposed cost grows relative to local work. As $\DeviceCount$ increases, the ideal ring bandwidth term $\frac{2(\DeviceCount-1)}{\DeviceCount} \frac{\GradientPayload}{\LinkBandwidth}$ approaches a constant for a fixed gradient payload $\GradientPayload$ and link bandwidth $\LinkBandwidth$, while startup latency, topology, and shrinking local computation worsen the balance. Statistical efficiency\index{Critical batch size!data-parallel ceiling} then sets the ceiling under weak scaling, because growing $\GlobalBatchSize= \DeviceCount\times \LocalBatchSize$ with $\DeviceCount$ eventually yields diminishing reductions in update count. Strong scaling avoids that batch-size ceiling only by shrinking each worker's local batch, which exposes the communication trade-off sooner. Under either regime, how soon communication becomes the limit depends on the link that carries the gradients. A model small enough to replicate on every GPU, run at a fixed local batch, separates that effect from the memory limit.
 
 ::: {#nbk-distributed-training-gpt-2-data-parallel-scaling .callout-notebook title="GPT-2 data parallel scaling: Single node"}
 
@@ -1945,7 +1945,7 @@ class Scaling8GPU:
 
 :::
 
-Inside the node, NVLink keeps gradient exchange small relative to compute, so efficiency stays near `{python} Scaling8GPU.efficiency_8gpu_pct_str`. The picture inverts once the same model must synchronize across nodes over a commodity network.
+The single-node efficiency of `{python} Scaling8GPU.efficiency_8gpu_pct_str` provides a baseline for testing whether the same local workload scales beyond the NVLink domain. Across nodes, gradient synchronization must also cross a commodity network link, and that transfer time enters the step budget.
 
 ::: {#nbk-distributed-training-gpt-2-scale-out .callout-notebook title="GPT-2 data parallel scaling: Commodity scale-out"}
 
@@ -2057,7 +2057,7 @@ class Scaling32GPU:
 
 :::
 
-The scale-out run bought its larger global batch with `{python} Scaling32GPU.nodes_word_str` nodes on a slow network. A single node can reach the same global batch another way, by running several local microsteps and accumulating their gradients before one AllReduce. The comparison below is therefore between two placements, `{python} Scaling32GPU.accumulation_nodes_word_str` node with accumulation against `{python} Scaling32GPU.nodes_word_str` nodes without it. Accumulation's job is to keep the global batch equal, while the saving comes from never leaving the NVLink domain.
+The scale-out run bought its larger global batch with `{python} Scaling32GPU.nodes_word_str` nodes on a slow network. A single node can reach the same global batch another way, by running several local microsteps and accumulating their gradients before one AllReduce. The comparison below is therefore between two placements, `{python} Scaling32GPU.accumulation_nodes_word_str` node with accumulation against `{python} Scaling32GPU.nodes_word_str` nodes without it. Accumulation keeps the global batch equal, so the two placements can be compared on the cost of processing the same samples.
 
 ::: {#nbk-distributed-training-gradient-accumulation-speedup .callout-notebook title="Gradient accumulation speedup"}
 
@@ -2152,7 +2152,7 @@ class GradAccumScenario:
 
 :::
 
-In this GPT-2 scenario, changing the communication domain drops efficiency from `{python} Scaling8GPU.efficiency_8gpu_pct_str` to `{python} Scaling32GPU.efficiency_32gpu_pct_str`. Accumulation can preserve the effective batch while avoiding the slow scale-out link, at the cost of additional local computation between updates. It leaves each worker's replicated model state unchanged, however; reducing that memory burden requires sharding.
+The less expensive single-node configuration remains feasible only while each GPU can store a complete replica. Gradient accumulation leaves that storage requirement unchanged, so reducing it requires sharding.
 
 ### Memory-efficient data parallelism with ZeRO and FSDP {#sec-distributed-training-systems-systems-memoryefficient-data-parallelism-zero-fsdp-0e69}
 
@@ -2273,7 +2273,7 @@ class DistTrainA100Memory:
     zero3_per_gpu_display_math = fmt_display_math(_z3_body)
 ```
 
-Replicated data parallelism stores an identical copy of weights, gradients, and optimizer state on every GPU, so a `{python} DistTrainA100Memory.params_b_str`-parameter model demands `{python} DistTrainA100Memory.total_state_gb_str` on each device and overflows an `{python} DistTrainA100Memory.a100_mem_gb_str` accelerator before a single activation is allocated. The Zero Redundancy Optimizer (ZeRO) [@rajbhandari2020] and PyTorch's Fully Sharded Data Parallel (FSDP)\index{FSDP!memory reduction}\index{Fully Sharded Data Parallel|see{FSDP}} [@zhao2023] remove that duplication by sharding training state across workers while keeping each worker's full forward and backward computation.[^fn-zero-redundancy-optimizer] Sharding can make a model fit in memory without splitting its layer computations across devices.
+Replicated data parallelism stores an identical copy of weights, gradients, and optimizer state on every GPU, so a `{python} DistTrainA100Memory.params_b_str`-parameter model demands `{python} DistTrainA100Memory.total_state_gb_str` on each device and overflows an `{python} DistTrainA100Memory.a100_mem_gb_str` accelerator before a single activation is allocated. The Zero Redundancy Optimizer (ZeRO) [@rajbhandari2020] and PyTorch's Fully Sharded Data Parallel (FSDP)\index{FSDP!memory reduction}\index{Fully Sharded Data Parallel|see{FSDP}} [@zhao2023] remove that duplication.[^fn-zero-redundancy-optimizer]
 
 [^fn-zero-redundancy-optimizer]: **ZeRO (Zero Redundancy Optimizer)**\index{ZeRO!memory optimization}\index{Zero Redundancy Optimizer|see{ZeRO}}: Introduced by Microsoft researchers in 2019 and released in the DeepSpeed library [@rasley2020], ZeRO's stages progressively partition optimizer states, gradients, and parameters. FSDP draws on the fully sharded approach associated with ZeRO's deepest stage; the shared partitioning principle does not imply identical implementations or communication schedules.
 
@@ -3352,7 +3352,7 @@ The theorem isolates the benefit that follows from the assumptions. With equal l
 
 ### Staleness impact across synchronization models {#sec-distributed-training-systems-systems-staleness-impact-bsp-vs-ssp-vs-asp-e153}
 
-When a slow worker applies a gradient computed on an older parameter version, the update pushes the model along a direction that the current parameters may have already outgrown. The staleness parameter $\GradientStaleness$ counts how many updates occur between computing and applying a gradient, tying the barrier savings of BSP, SSP, and ASP (@sec-distributed-training-systems-systems-synchronization-models-396f) to solution quality [@ho2013more; @dutta2018slow]. Because the damage from stale gradients depends on the objective, step-size schedule, worker count, and delay distribution, no single additive penalty applies across all runs.
+When a slow worker applies a gradient computed on an older parameter version, the update pushes the model along a direction that the current parameters may have already outgrown. The size of that lag, the staleness $\GradientStaleness$, ties the barrier savings of BSP, SSP, and ASP (@sec-distributed-training-systems-systems-synchronization-models-396f) to solution quality [@ho2013more; @dutta2018slow]. Because the damage from stale gradients depends on the objective, step-size schedule, worker count, and delay distribution, no single additive penalty applies across all runs.
 
 ::: {#dfn-distributed-training-gradient-staleness .callout-definition title="Gradient staleness"}
 
@@ -3392,7 +3392,7 @@ The rule rests on an approximation that compares one large-batch step at learnin
 $$
 \LearningRate_t = \BaseLearningRate+ \frac{\OptimizerStepIndex}{\WarmupStepCount}(\BatchScalingFactor\cdot \BaseLearningRate- \BaseLearningRate) \quad \text{for } \OptimizerStepIndex< \WarmupStepCount$$
 
-The rule and the warmup were introduced together, and the run that introduced them shows why the scaled learning rate needs the warmup. A learning-rate schedule tuned for an eight-GPU run need not reach the same accuracy at `{python} ImageNetOneHourRun.gpus_str` once the global batch grows with the worker count.
+The first epochs provide a particularly demanding test of the assumption that gradients change little between successive updates. A learning-rate schedule tuned for an eight-GPU run need not reach the same accuracy at `{python} ImageNetOneHourRun.gpus_str` once the global batch grows with the worker count.
 
 ::: {#ws-distributed-training-imagenet-one-hour .callout-war-story title="The one-hour ImageNet run (2017)"}
 
@@ -3425,7 +3425,7 @@ Here $\WeightPenaltyStrength$ is the weight-decay coefficient in the illustrated
 
 ### Critical batch size and diminishing returns {#sec-distributed-training-systems-systems-critical-batch-size-parallelism-hurt-4961}
 
-Even when layer-wise adaptive scaling keeps large-batch updates stable, expanding the global batch cannot reduce the optimization steps needed to reach a fixed target quality indefinitely. The critical batch size $\CriticalBatchSize$ marks the transition point beyond which increasing batch size yields diminishing returns in convergence per sample seen.
+Even when layer-wise adaptive scaling keeps large-batch updates stable, expanding the global batch cannot reduce the optimization steps needed to reach a fixed target quality indefinitely. Planning a larger run therefore requires an estimate of where that benefit starts to fade for the workload at hand, a quantity called the critical batch size $\CriticalBatchSize$.
 
 ::: {#dfn-distributed-training-critical-batch-size .callout-definition title="Critical batch size"}
 
@@ -4910,7 +4910,7 @@ Tracing the schedule grid in @fig-pipeline-parallelism column by column reveals 
 *Enough microbatches shrink the bubble even as stages double.*
 :::
 
-The same bubble term becomes concrete in the following worked example, where an 8-stage pipeline and 32 microbatches still leave a measurable amount of idle time.
+The four-stage schedule pairs a shallow pipeline with only four microbatches. Larger training runs may use more stages, which lengthen fill and drain, together with more microbatches, which spread that idle time over more work, so the bubble they pay depends on which change dominates.
 
 ::: {.column-margin .margin-pointer}
 ↪ The bubble fraction across stage and microbatch counts, and its interleaved-schedule variant, are developed in @sec-appdx-comm-foundations-pipeline-arithmetic.
@@ -5412,7 +5412,7 @@ Verify your understanding of model sharding:
 - [ ] **Memory relief**: determine whether model parallelism reduces the memory footprint per GPU for a given model.
 - [ ] **Sequential dependency**: identify whether sequential dependencies between layer-wise model shards arise in the forward pass, the backward pass, or both.
 - [ ] **Pipeline bubble**: explain why unscheduled layer-wise model parallelism can lead to lower GPU utilization than data parallelism through the "pipeline bubble."
-- [ ] **Layer vs. tensor split**: distinguish layer-based and tensor-based ways to split a transformer layer.
+- [ ] **Layer vs. tensor split**: distinguish partitioning a transformer between whole layers from partitioning the matrix operations within a layer.
 
 :::
 
@@ -5738,7 +5738,7 @@ In a distributed setting, experts are partitioned across workers, with each rank
 
 :::
 
-This routing pattern's primary advantage is decoupling model size from per-token compute, which lets parameter count grow within feasible hardware budgets. Its primary constraint is the AllToAll\index{AllToAll!expert parallelism} communication, which is bandwidth-intensive and sensitive to load imbalance.
+The balanced assignment in the routing diagram is only one possible outcome, because the gate decides at run time which ranks receive tokens during the AllToAll\index{AllToAll!expert parallelism} exchange.
 
 ::: {#dfn-distributed-training-expert-parallelism .callout-definition title="Expert parallelism"}
 
@@ -6959,7 +6959,7 @@ PPO alternates generation and parameter updates. If generation consumes `{python
 
 ### Sequence length variance and batching challenges {#sec-distributed-training-rlhf-batching}
 
-The throughput comparison in napkin math \ref{nbk-distributed-training-rlhf-infrastructure-budget-ppo-vs-dpo} noted that even after DPO removes online generation, realized step time still depends on sequence-length variance. Pretraining often packs documents into fixed-length blocks, such as 2,048 or 4,096 tokens, whereas alignment batches combine prompts and responses whose lengths can span a 10--50$\times$ range within a single minibatch. Those variable lengths directly govern activation residency, padding waste, and load balance across workers.
+The throughput comparison in napkin math \ref{nbk-distributed-training-rlhf-infrastructure-budget-ppo-vs-dpo} identifies sequence length as a remaining determinant of DPO throughput. Variation in length within a batch can increase step time even when online generation is absent. Pretraining often packs documents into fixed-length blocks, such as 2,048 or 4,096 tokens, whereas alignment batches combine prompts and responses whose lengths can span a 10--50$\times$ range within a single minibatch. Those variable lengths directly govern activation residency, padding waste, and load balance across workers.
 
 ```{python}
 #| echo: false
@@ -7008,7 +7008,7 @@ Sequence packing\index{Sequence packing!padding elimination} combines short sequ
 
 The alignment methods of this section form a progression of fleet workload profiles. Supervised fine-tuning, which trains the model to reproduce curated demonstration responses, is shaped like pretraining: one trainable model, fixed data, and the partitioning of earlier sections unchanged. Offline preference optimization adds a frozen reference but keeps the data fixed. Online RL places an inference service inside the training loop, so the fleet generates, scores, and updates in sequence, and the longest of those phases dominates the step time. GRPO with a verifier sits at the far end of that progression. It frees the critic memory that PPO carried, but it lengthens the phase whose duration depends on the longest response rather than the average one.
 
-In synchronous on-policy training, the update cannot begin until every rollout in the batch has finished, because each response's advantage needs its whole group scored. A batch of responses therefore decodes for as many steps as its longest response, and the sequence slots of shorter responses sit idle once they finish (@fig-grpo-rollout-tail). When rollout replicas run separately from the trainer, each update also ends with a weight synchronization\index{Weight synchronization!online RL}, in which the new policy weights must reach every rollout replica before the next batch is sampled, or the next batch is generated by a stale policy.
+In synchronous on-policy training, the update cannot begin until every rollout in the batch has finished, because each response's advantage needs its whole group scored. A batch of responses therefore decodes for as many steps as its longest response, and the sequence slots of shorter responses sit idle once they finish (@fig-grpo-rollout-tail). When rollout replicas run separately from the trainer, each update also ends with a weight synchronization\index{Weight synchronization!online RL}, in which the new policy weights must reach every rollout replica before the next batch is sampled, or the next batch is generated by a stale policy. Whether dropping the critics relieves the fleet therefore depends on how much cache the longer responses hold and on how the idle tail and the weight transfer compare in time.
 
 ::: {#fig-grpo-rollout-tail fig-env="figure" fig-pos="htb" fig-cap="**One Synchronous GRPO Step**: Eight sampled responses decode in parallel sequence slots, and the generation phase ends only when the longest response finishes, so the slots of shorter responses idle (hatched) until it does. The verifier then scores the group, the policy takes one gradient step, and the new weights are synchronized to the rollout replicas before the next batch. Response lengths and phase widths are schematic, not to scale." fig-alt="Timeline of one training step. Eight horizontal sequence-slot rows share a Generate phase: each row has a blue decode bar of a different length followed by a hatched idle region, and the eighth row's red bar spans the whole phase, labeled longest response sets the phase. A dashed line marks the end of generation, followed by three full-height blocks in order: Score (gray, verifier), Update (blue, policy gradient step), and Sync (amber, weights). A time arrow runs along the bottom."}
 ![](images/svg/grpo-rollout-tail.svg)

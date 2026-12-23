@@ -2048,7 +2048,7 @@ Every lost interval is charged once, at the first boundary it fails to cross, an
 - [ ] **Which factor**: For a gang that holds half its devices while it waits, a zombie job, an input wait inside a retained step, and a straggling rank, can you name the factor each lowers and the layer whose lever removes it?
 - [ ] **Which record**: A job retains fewer steps than planned. Can you explain why the scheduler records and the job timeline are read before any step trace, and what each can and cannot establish?
 - [ ] **Which window**: Why can a one-day measurement report a runtime goodput near one for a job that loses a tenth of its held time over a month?
-- [ ] **Composing runtime loss**: Given a data stall ratio, a checkpoint interval, a failure rate with its recovery time, and a preemption budget, can you add the runtime loss terms and name the interval that must not be counted twice?
+- [ ] **Composing runtime loss**: Given the startup time, held duration, data stall ratio, checkpoint interval and write time, failure rate, recovery time, preemption rate, and overhead per eviction, add the five runtime loss terms and explain why rework after a failure is counted only once.
 
 :::
 
@@ -2135,7 +2135,7 @@ The serving replica applies the exact same decomposition to a single decode step
 Program goodput falls only through the terms of a step, and a change helps only through the term it shortens.
 
 - [ ] **Iron-law estimate**: For a step that is 60 percent data movement, 30 percent compute, and 10 percent overhead, can you estimate which single change buys the most wall-clock time, and what the iron law predicts once that dominant term is halved?
-- [ ] **Fleet Law term**: Can you name the Fleet Law term a fused kernel shortens, and explain why its fleet gain shrinks as $\DeviceCount$ grows?
+- [ ] **Fleet Law term**: Can you name the Fleet Law term a faster kernel shortens, and explain why its fleet gain shrinks as $\DeviceCount$ grows?
 - [ ] **Barrier waits**: Can you explain why a rank that waits at a barrier for a slow peer is charged to program goodput, while a job that waits for a failed node to be replaced is charged to runtime goodput?
 
 :::
@@ -2237,7 +2237,7 @@ Each lower level is collected only for the specific ranks and time windows flagg
 
 The constructed diagnosis of our running example descends three of the four levels. First, distributed traces across a data-parallel group show that no rank lags consistently behind its peers, which rules out a hardware straggler, and they reveal collective intervals that widen with device count. Next, a kernel timeline on a representative rank shows those collectives executing on the communication stream with no concurrent kernels on the compute stream during the latter part of the backward pass.
 
-That timeline establishes that those collectives are exposed, but not whether a poor launch schedule left them uncovered or the transfer itself exceeds the backward compute window (@sec-communication-overlap-limits). For the job's data-axis gradient reduction that comparison is decisive, because the transfer takes longer than the entire microbatch step. No schedule can hide it within one step, so the job runs it once per optimizer step after accumulating gradients over many microbatches (@sec-performance-engineering-overlap). The exposed intervals on every microbatch step are, by assumption of the constructed example, per-microbatch synchronization across the nodes and the collective waits it causes, not a transfer the example sizes. Hardware counters, the lowest level, are unnecessary because the compute kernels flanking the exposed collectives already run at their expected rates, and the descent stops as soon as the responsible Fleet Law term is identified.
+That timeline establishes that those collectives are exposed, but not whether a poor launch schedule left them uncovered or the transfer itself exceeds the backward compute window (@sec-communication-overlap-limits). For the job's data-axis gradient reduction that comparison is decisive, because the transfer takes longer than the entire microbatch step. No schedule can hide it within one step, so the job runs it once per optimizer step after accumulating gradients over many microbatches (@sec-performance-engineering-overlap). The exposed intervals on every microbatch step are, by assumption of the constructed example, per-microbatch synchronization across the nodes and the collective waits it causes, not a transfer the example sizes. Hardware counters, the lowest level, are unnecessary because the compute kernels flanking the exposed collectives already run at their expected rates, and the descent stops as soon as the responsible Fleet Law term is identified. The diagnosis still depends on whether the recorded steps represent ordinary execution.
 
 ::: {#psp-performance-engineering-physics-profiling-heisenberg-effect .callout-perspective title="The cost of tracing a step"}
 
@@ -3111,7 +3111,7 @@ A program fix recovers goodput only through the exposed term it shortens, and on
 
 - [ ] **Decode at low MBU**: The serving replica's decode step runs well above its bandwidth floor. Can you name the trace evidence that would separate a dispatch-bound step, a step that streams more bytes than the weights require, and a step that exposes its tensor-parallel exchanges, and the lever each points to?
 - [ ] **FP8 on a communication-bound step**: Can you explain why faster lower-precision arithmetic alone may leave the running example's fleet step nearly unchanged, and identify what would have to be true of its exposed term for lower precision to help?
-- [ ] **Annotation change**: After an annotation change, which collectives should a step trace show, on which mesh axis, and what does an unexpected AllGather in every layer indicate?
+- [ ] **Annotation change**: After a sharding annotation changes, describe how to check the collective types, counts, and mesh axes in a step trace against the intended layout. Explain what an unexpected AllGather in every layer indicates.
 
 **Composing and measuring**
 
@@ -3601,7 +3601,7 @@ Instead, the product equation gives the marginal value of a lever directly. One 
 
 The gains a lever can achieve are also bounded by its own structural ceiling, and those ceilings reinforce the ranking. Removing every partial-gang hold and filling every freed device raises scheduling goodput to at most `{python} GoodputDecomposition.sched_ceiling_str` (@sec-performance-engineering-scheduling-evidence). Eliminating input waits—the largest runtime term in @sec-performance-engineering-runtime-composition—raises runtime goodput to `{python} GoodputDecomposition.runtime_ceiling_str`. Eliminating every loss the fleet adds beyond a single node's baseline—mostly exposed communication (@sec-performance-engineering-exposed-communication)—raises program goodput to the single-node baseline of `{python} GoodputDecomposition.program_ceiling_str`. Because each lever multiplies MPG by its factor's relative gain,[^fn-goodput-gain-order] reaching those ceilings raises MPG by `{python} GoodputDecomposition.s_ceiling_rel_pct_str` (to `{python} GoodputDecomposition.mpg_s_ceiling_str`) for the scheduling lever, by `{python} GoodputDecomposition.r_ceiling_rel_pct_str` (to `{python} GoodputDecomposition.mpg_r_ceiling_str`) for the input pipeline, and by `{python} GoodputDecomposition.p_ceiling_rel_pct_str` (to `{python} GoodputDecomposition.mpg_p_ceiling_str`) for the program lever. For this workload, the program lever yields the largest gain even though scheduling loses a larger share of the pool's total capacity, and the input pipeline yields the smallest gain of the three.
 
-These ceilings are optimistic, since no communication overlap hides all exposed transfers and no packer fills every freed device, yet the priority order holds unless one team's practical reach falls far short of the others'. Even so, that ranking is a property of this workload's constructed factors rather than a universal law of goodput accounting, and a fleet running a different model archetype will arrive at a different priority order (lighthouse \ref{lhs-performance-engineering-archetype-b-dlrm-at-scale-goodput-profile}).
+These ceilings are optimistic, since no communication overlap hides all exposed transfers and no packer fills every freed device, yet the priority order holds unless one team's practical reach falls far short of the others'. Even so, that ranking is a property of this workload's constructed factors rather than a universal law of goodput accounting, and a fleet running a different model archetype must derive its order from its own factors, because its losses arise from different mechanisms and answer to different levers (lighthouse \ref{lhs-performance-engineering-archetype-b-dlrm-at-scale-goodput-profile}).
 
 [^fn-goodput-gain-order]: **Relative gains and boundary order**\index{ML productivity goodput!relative gain of a lever}: Raising one factor multiplies MPG by the ratio of its new value to its old one, whatever the other two factors are, so the ranking of levers at their ceilings does not depend on the order in which the boundaries are drawn. The loss shares of @eq-perf-goodput-loss-shares do depend on that order, because each later factor's loss is measured on what the earlier factors passed. A ranking by loss share can therefore differ from a ranking by relative gain, and only the second gives what a lever is worth.
 
@@ -4502,7 +4502,7 @@ A lever that raises one goodput factor and lowers another is judged by the produ
 
 **Judging the trade**
 
-- [ ] **Ratios, not points**: A change raises program goodput by a tenth of its value and lowers runtime goodput by a twelfth of its value. Can you decide whether the product rose without knowing scheduling goodput, and explain why?
+- [ ] **Ratios, not points**: A change raises program goodput by a tenth of its value and lowers runtime goodput by a twelfth of its value while scheduling goodput remains fixed. Determine whether MPG rises and explain why the initial value of scheduling goodput is unnecessary.
 - [ ] **Whose product**: Why must a preemption be judged on the pool's product rather than on the product of the job it admits?
 - [ ] **Within one factor**: Why is the checkpoint interval a trade inside runtime goodput, and how does a preemption budget change it?
 

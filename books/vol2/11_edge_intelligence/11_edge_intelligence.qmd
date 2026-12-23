@@ -295,7 +295,7 @@ More local compute can reduce the frequency of communication, but devices then n
 
 :::
 
-Keeping raw examples local reduces one source of exposure, but an update can still reveal information about the examples that produced it. Secure aggregation lets the coordinator obtain a combined update without inspecting each client's contribution under the protocol's trust assumptions. Differential privacy[^fn-dp-federated-privacy] bounds how much a specified user's or record's participation can change the released result, usually by limiting contributions and adding calibrated noise. Neither protection follows automatically from federation. Their costs and assumptions belong in the round design alongside dropout handling and communication.
+Secure aggregation and differential privacy guard different boundaries. Secure aggregation lets the coordinator obtain a combined update without inspecting each client's contribution under the protocol's trust assumptions. Differential privacy[^fn-dp-federated-privacy] bounds how much a specified user's or record's participation can change the released result, usually by limiting contributions and adding calibrated noise. Neither protection follows automatically from federation. Their costs and assumptions belong in the round design alongside dropout handling and communication.
 
 ::: {.column-margin .margin-pointer}
 ↪ Differential privacy definitions, noise mechanisms, and privacy accounting are developed in @sec-security-privacy-differential-privacy-8c2b.
@@ -1204,14 +1204,6 @@ class EdgeNpuSpeedup:
     npu_energy_gain_mult_str = fmt_multiple(energy_gain, commas=False, precision=0)
 ```
 
-::: {#psp-edge-intelligence-npu-silicon-dividend .callout-perspective title="The silicon dividend of a dedicated NPU"}
-
-The gap between running a model on a generic mobile CPU and on a dedicated NPU\index{Neural processing unit!silicon dividend} is best understood as a "silicon dividend" rather than a marginal speedup. Published NPU profiles vary by silicon generation and workload, so this callout uses explicit scenario assumptions rather than a benchmark: a `{python} EdgeNpuSpeedup.npu_speedup_mult_str` latency improvement and a `{python} EdgeNpuSpeedup.npu_energy_gain_mult_str` energy-efficiency improvement relative to a modeled FP32 MobileNetV2 baseline on a mobile CPU (`{python} EdgeNpuSpeedup.npu_cpu_lat_ms_str` per inference).
-
-The dividend belongs to the operators the NPU actually executes. An update adds backward and optimizer work that costs roughly one to two more forward passes, because the backward pass computes gradients with respect to both activations and weights. If the runtime cannot place those operators on the NPU, they fall back to the CPU. The forward pass may still collect its `{python} EdgeNpuSpeedup.npu_speedup_mult_str` dividend, but CPU backward work and transfers between processors can dominate the complete update. The resulting speed and energy depend on that mixed execution path. An inference-dominated product and an adaptation-dominated one can therefore see very different returns from the same silicon, and only the traced update path says which case a deployment is in.
-
-:::
-
 ```{python}
 #| echo: false
 #| label: edge-inference-energy-span
@@ -1545,6 +1537,14 @@ Training adds gradient and optimizer traffic to the tensor reads and writes alre
 
 Accelerator choice depends on the training primitives that the device's software stack exposes. Apple Neural Engine, Qualcomm Hexagon DSP\index{Hexagon DSP!training runtime support}, and Google Tensor devices have different compiler and runtime contracts, so the same update can follow different paths on each. A useful execution plan identifies where feature extraction, head or adapter training, and optimizer updates run. A dedicated engine may accelerate the frozen forward path while another processor handles learning, but transfers and duplicate representations then enter the cost. The supported operators and data movement must be established for the actual device and runtime version.
 
+::: {#psp-edge-intelligence-npu-silicon-dividend .callout-perspective title="The silicon dividend of a dedicated NPU"}
+
+The gap between running a model on a generic mobile CPU and on a dedicated NPU\index{Neural processing unit!silicon dividend} is best understood as a "silicon dividend" rather than a marginal speedup. Published NPU profiles vary by silicon generation and workload, so this callout uses explicit scenario assumptions rather than a benchmark: a `{python} EdgeNpuSpeedup.npu_speedup_mult_str` latency improvement and a `{python} EdgeNpuSpeedup.npu_energy_gain_mult_str` energy-efficiency improvement relative to a modeled FP32 MobileNetV2 baseline on a mobile CPU (`{python} EdgeNpuSpeedup.npu_cpu_lat_ms_str` per inference).
+
+The dividend belongs to the operators the NPU actually executes. An update adds backward and optimizer work that costs roughly one to two more forward passes, because the backward pass computes gradients with respect to both activations and weights. If the runtime cannot place those operators on the NPU, they fall back to the CPU. The forward pass may still collect its `{python} EdgeNpuSpeedup.npu_speedup_mult_str` dividend, but CPU backward work and transfers between processors can dominate the complete update. The resulting speed and energy depend on that mixed execution path. An inference-dominated product and an adaptation-dominated one can therefore see very different returns from the same silicon, and only the traced update path says which case a deployment is in.
+
+:::
+
 A local update may therefore execute on a CPU or GPU even when inference uses the dedicated neural accelerator. On a real device, the update-path test that opened the discussion of compute constraints becomes a short procedure.
 
 1. List the update's operators in execution order: the forward pass, each backward operator that the trainable subset requires, and the optimizer step.
@@ -1624,8 +1624,6 @@ $$ {#eq-edge-background-admission}
 
 Charging can enlarge the energy allowance, but it does not waive the thermal or foreground-latency tests. The quantities must come from device- and workload-specific profiling, and the runtime must revoke admission when the measured envelope changes. Shorter update windows, a lower duty cycle, or a smaller trainable parameter set can make a rejected update feasible; allowing background learning to consume the foreground deadline cannot.
 
-The same test also decides who teaches a shared model. Passing it correlates with hardware class, charging habits, and connectivity, so devices that are old, rarely charged, or thermally tight contribute few updates. As a result, the population a federated model learns from is the admitted population rather than the deployed one (principle \ref{pri-participation-selects-population}). The admission policy that protects each device is therefore also a sampling policy, and @sec-edge-intelligence-client-scheduling-f675 measures the skew it creates.
-
 ::: {#exmp-edge-intelligence-device-keyboard-learning .callout-example title="On-device keyboard learning"}
 
 **Scenario**: Consider a mobile keyboard that trains its next-word predictor locally and contributes updates to a shared model through federated averaging [@mcmahan2017communication].
@@ -1635,6 +1633,8 @@ The same test also decides who teaches a shared model. Passing it correlates wit
 **Systems lesson**: A federated keyboard must satisfy all three terms of @eq-edge-background-admission (energy $\AdaptationWindowEnergy\le \AdaptationEnergyAllowance$, sustained power under $\ThermalPowerLimit$, and typing latency under its deadline), fit $\AdaptationPeakMemory$ within its memory allowance, respect uplink bandwidth $\Bandwidth$, and meet its declared privacy guarantees together. Differential privacy adds a specific release guarantee and its associated costs; it is not implied by keeping raw text local.
 
 :::
+
+The same test also decides who teaches a shared model. Passing it correlates with hardware class, charging habits, and connectivity, so devices that are old, rarely charged, or thermally tight contribute few updates. As a result, the population a federated model learns from is the admitted population rather than the deployed one (principle \ref{pri-participation-selects-population}). The admission policy that protects each device is therefore also a sampling policy, and @sec-edge-intelligence-client-scheduling-f675 measures the skew it creates.
 
 ### Matching edge constraints to adaptation pillars {#sec-edge-intelligence-holistic-resource-management-strategies-9e4b}
 

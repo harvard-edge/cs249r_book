@@ -1497,6 +1497,20 @@ In that central-server schedule, organized as a parameter-server star topology w
 
 This naive approach captures the pressure that early distributed ML frameworks had to manage. Parameter-server systems receive, aggregate, and redistribute model updates through a server tier, and practical implementations shard the parameter space to spread that load [@dean2012large; @li2014]. Sharding reduces the per-server traffic from $\DeviceCount\times \CollectivePayloadSize$ to $\DeviceCount\times \CollectivePayloadSize/\ParameterServerCount$ (where $\ParameterServerCount$ is the number of servers). The server tier still grows as workers and model state grow, and it introduces additional complexity in parameter partitioning and consistency management.
 
+::: {#ws-collective-communication-horovod-ring-allreduce .callout-war-story title="When the parameter server became the bottleneck (2017)"}
+
+**Context**: In 2017, Alexander Sergeev and Mike Del Balso's team at Uber open-sourced Horovod as part of Uber's Michelangelo ML\index{ML}\index{Machine learning|see{ML}} platform, where TensorFlow\index{TensorFlow} training jobs needed to scale across many GPUs without forcing every model author to rewrite large portions of training code [@sergeev2018horovod].
+
+**Mechanism**: TensorFlow's stock distributed training relied on a parameter-server pattern that concentrated gradient traffic through a central tier. As worker count $\DeviceCount$ grew, the central server link saturated, degrading scaling efficiency.
+
+**Impact**: Scaling training beyond a single node resulted in severe throughput bottlenecks and required complex, model-specific parameter partitioning.
+
+**Fix**: Uber adopted Baidu's ring AllReduce algorithm [@gibiansky2017baidu], wrapping bandwidth-optimal collective reduction behind a lightweight API that replaced parameter servers with ring communication.
+
+**Systems lesson**: A collective algorithm is also a developer interface. Scaling improves when the communication primitive is both bandwidth efficient and easy enough that teams actually use it correctly.
+
+:::
+
 ```{python}
 #| echo: false
 #| label: star-ring-byte-ratio-calc
@@ -1534,20 +1548,6 @@ class StarRingByteRatio:
 ```
 
 The bottleneck comes from concentration, not from total traffic. Every AllReduce algorithm moves more total data as workers are added, because every worker's contribution must be combined and every worker must receive the result. A star, however, routes all of that traffic through one endpoint, so the server's time grows as $\DeviceCount\times \CollectivePayloadSize/\LinkBandwidth$. A ring spreads the same work so that each rank sends about $2\CollectivePayloadSize$ and its time stays near $2\CollectivePayloadSize/\LinkBandwidth$ however large $\DeviceCount$ becomes. The ratio of the two is about $\DeviceCount/2$, so at `{python} StarRingByteRatio.n_workers_str` workers the server's byte time is roughly `{python} StarRingByteRatio.ratio_mult_str` the ring's, before startup, arithmetic, or contention are counted. Bandwidth optimality\index{Bandwidth!optimality} makes that comparison precise by measuring an algorithm's required byte movement against a lower bound under a stated communication model, which the next derivation supplies for AllReduce.
-
-::: {#ws-collective-communication-horovod-ring-allreduce .callout-war-story title="When the parameter server became the bottleneck (2017)"}
-
-**Context**: In 2017, Alexander Sergeev and Mike Del Balso's team at Uber open-sourced Horovod as part of Uber's Michelangelo ML\index{ML}\index{Machine learning|see{ML}} platform, where TensorFlow\index{TensorFlow} training jobs needed to scale across many GPUs without forcing every model author to rewrite large portions of training code [@sergeev2018horovod].
-
-**Mechanism**: TensorFlow's stock distributed training relied on a parameter-server pattern that concentrated gradient traffic through a central tier. As worker count $\DeviceCount$ grew, the central server link saturated, degrading scaling efficiency.
-
-**Impact**: Scaling training beyond a single node resulted in severe throughput bottlenecks and required complex, model-specific parameter partitioning.
-
-**Fix**: Uber adopted Baidu's ring AllReduce algorithm [@gibiansky2017baidu], wrapping bandwidth-optimal collective reduction behind a lightweight API that replaced parameter servers with ring communication.
-
-**Systems lesson**: A collective algorithm is also a developer interface. Scaling improves when the communication primitive is both bandwidth efficient and easy enough that teams actually use it correctly.
-
-:::
 
 ### The bandwidth-optimal lower bound {#sec-communication-bandwidth-lower-bound}
 
@@ -1949,7 +1949,7 @@ Verify your understanding of bandwidth-optimal reduction:
 
 - [ ] **Step count**: calculate the number of sequential steps\index{Ring AllReduce!sequential steps} required for a ring of $\DeviceCount$ GPUs to complete the full AllReduce.
 - [ ] **Bandwidth optimality**: explain why Ring AllReduce is bandwidth-optimal, including how many times each byte of the total message $\CollectivePayloadSize$ traverses the network per GPU.
-- [ ] **Straggler impact**: determine the impact on total collective completion time when one GPU in the ring is 50 percent slower than the others.
+- [ ] **Straggler impact**: determine how the collective completion time changes when one ring link delivers 50 percent less bandwidth than the others and every step is bandwidth-bound.
 - [ ] **Send/receive duality**: assess the True or False claim that every GPU is both a sender and a receiver in every step of Ring AllReduce.
 
 :::
@@ -2386,7 +2386,7 @@ This crossover separates only Ring from the simple Tree. Butterfly pays Ring's b
 
 NCCL's algorithm selection is more nuanced than a two-way split. The double binary tree offers logarithmic latency with near-optimal bandwidth, so it competes with both Ring and Tree across a broad range of message sizes. The library also weighs the number of channels (parallel communication streams), the network topology, and whether a hop is inter-node or intra-node. The effective selection logic resembles a multi-way decision indexed by message size, GPU count, and topology type rather than a single crossover point. The crossover formula nevertheless explains the shape of those choices, because every candidate trades startup rounds against bytes moved. The model therefore names a candidate worth benchmarking rather than proving the library wrong, and an override is retained only after measured collective duration and exposed training-step time confirm it.
 
-Training frameworks decide which payloads reach that analysis. PyTorch DistributedDataParallel (DDP) groups gradient tensors into buckets (@sec-communication-bucket-fusion), while FSDP groups parameter gathers and gradient reductions according to its sharding units. A bucket size alone does not locate a crossover, because rank count, effective startup cost, and available bandwidth also enter the comparison. NCCL's algorithm selection\index{NCCL!algorithm selection} must therefore be evaluated for the actual invocation and topology rather than inferred from a nominal bucket-size range, so the worked comparison that follows states its group size, payload, and fabric.
+Training frameworks decide which payloads reach that analysis. PyTorch DistributedDataParallel (DDP) groups gradient tensors into buckets (@sec-communication-bucket-fusion), while FSDP groups parameter gathers and gradient reductions according to its sharding units. A bucket size alone does not locate a crossover, because rank count, effective startup cost, and available bandwidth also enter the comparison. NCCL's algorithm selection\index{NCCL!algorithm selection} must therefore be evaluated for the actual invocation and topology rather than inferred from a nominal bucket-size range.
 
 ```{python}
 #| echo: false
@@ -4302,7 +4302,7 @@ Verify your understanding of when and how to apply gradient compression:
 
 - [ ] **Error feedback**: explain why uncorrected 1-bit SGD can fail to converge and why 1-bit Adam introduces warmup and residual correction, comparing how each method handles information loss.
 - [ ] **Compression payoff**: under the serial step model with negligible encoding overhead, determine whether 4$\times$ gradient compression that requires 20 percent more steps to reach target quality improves total training time when compute takes 800 ms per step and AllReduce takes either 200 ms or 2,000 ms.
-- [ ] **Error accumulator**: derive the steady-state behavior of the error accumulator $\ErrorFeedbackResidualElement_t$ when the true gradient is constant at $\LossGradient= 0.3$ and the compression threshold is 0.5.
+- [ ] **Error accumulator**: derive the steady-state behavior of the error accumulator $\ErrorFeedbackResidualElement_t$ when the true gradient is constant at $\LossGradient= 0.3$, the residual starts at zero, and the compressor of @tbl-error-feedback rounds each corrected value to the nearest whole unit, with halfway cases rounded away from zero.
 - [ ] **Top-k vs. quantization**: choose between Top-k sparsification and quantization for a workload, accounting for compression ratio and sparse-index encoding overhead.
 
 :::
@@ -4456,7 +4456,7 @@ class LogPOverlap:
 
 :::
 
-The $\MessageStartupLatency$-$\LinkBandwidth$ model estimates transfer duration from latency and bandwidth measurements. LogP adds the processor/network distinction needed to estimate exposed delay in pipelined execution\index{Pipelined execution}. Choosing a communication schedule therefore requires both a transfer budget and the independent computation available to overlap it.
+The $\MessageStartupLatency$-$\LinkBandwidth$ model alone would charge the whole transfer in napkin math \ref{nbk-collective-communication-hiding-communication-behind-computation} to the step, whereas LogP charges only the processor overhead, because the backward pass outlasts the network time. In pipelined execution\index{Pipelined execution}, a transfer that outlasts the available computation also exposes the remainder of its network time. Choosing a communication schedule therefore requires both a transfer budget and the independent computation available to overlap it.
 
 When messages are large and pipelined across the network, the LogGP model\index{LogGP model!large message transfer} [@alexandrov1995] extends LogP with a gap-per-byte parameter $\LongMessageGapPerByte$, modeling the streaming cost of long messages. These models describe multiprocessor communication with endpoint rate and capacity limits; they are not restricted to one flow on one link. Their compact parameters do not explicitly represent every shared path, oversubscribed cut, or routing hotspot. For congestion-sensitive workloads, particularly AllToAll for MoE, measurements on the target placement must test whether the model captures the active bottleneck.
 

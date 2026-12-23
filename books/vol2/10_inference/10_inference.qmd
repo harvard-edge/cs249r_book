@@ -2885,7 +2885,7 @@ Scheduler work moves into the decode loop as well. A fixed-membership policy che
 
 : **Traditional vs. Continuous Batching Trade-Offs**: Continuous batching provides significant throughput gains for variable-length workloads at the cost of implementation complexity. For uniform-length workloads, the complexity overhead may not justify adoption. {#tbl-batching-tradeoffs}
 
-Because continuous batching carries this implementation cost, some services still run request-level batching, and its barrier can surface as a tail-latency regression whose cause is not obvious. A constructed p99 regression shows how to investigate infrastructure, execution, and serving layers to find that cause. Its latency observations and mitigation outcome are scenario assumptions; only the transfer-time estimates are computed from payload and bandwidth.
+Because continuous batching carries this implementation cost, some services still run request-level batching, and its barrier can surface as a tail-latency regression whose cause is not obvious. A slow interconnect can produce the same symptom, so transfer time and queueing delay must be traced separately before either is blamed. In example \ref{exmp-inference-debugging-high-p99-latency}, the latency observations and mitigation outcome are scenario assumptions; only the transfer-time estimates are computed from payload and bandwidth.
 
 ```{python}
 #| echo: false
@@ -3260,7 +3260,7 @@ class RecsysLatencyBreakdown:
     shard_rate_str = fmt_count(lookups_per_shard_per_second, scale="M", precision=0)
 ```
 
-At hyperscale request rates, grouping these per-shard lookups within a short accumulation window determines both the lookup rate each shard must sustain and the remaining latency budget for dense ranking (example \ref{exmp-inference-recsys-batching-at-meta-scale}).
+At hyperscale request rates, request volume, lookups per request, and shard count set the lookup rate each shard must sustain, while the accumulation window sets the size of each lookup batch and the time spent waiting to form it (example \ref{exmp-inference-recsys-batching-at-meta-scale}).
 
 ::: {#exmp-inference-recsys-batching-at-meta-scale .callout-example title="RecSys batching at hyperscale"}
 
@@ -3431,18 +3431,6 @@ Variable work per request closes the batching story: continuous and adaptive bat
 
 Each batching mechanism trades scheduler overhead against slot utilization, so a fixed-shape vision classifier needs a different policy than an autoregressive chat endpoint or a sparse recommendation ranker. Selecting a batching strategy starts by matching the mechanism to the model's work shape, traffic variance, and where the request path spends its latency budget.
 
-::: {#chk-inference-batching-strategy-trade-offs .callout-checkpoint title="Batching strategy trade-offs"}
-
-Verify your understanding of different batching mechanics:
-
-- [ ] **Static vs. continuous**: for a vision service with highly uniform input sizes and predictable traffic, select static batching or continuous batching.
-- [ ] **Waste ratio**: explain when refilling completed slots can eliminate the static-batch padding waste ($1 - \BatchMeanOutputLength/\BatchMaxOutputLength$), and why low arrivals or KV-cache pressure prevent perfect slot reuse.
-- [ ] **Adaptive batching**: explain when shrinking the formation window reduces waiting without sacrificing throughput, and why it cannot resolve overload when arrivals exceed service capacity.
-- [ ] **RecSys bottleneck**: in feature-parallel batching for RecSys, identify whether the primary fleet-stack bottleneck is the GPU's Tensor Cores or the distributed Embedding Store's memory bandwidth.
-- [ ] **Test-time compute**: explain how parallel candidate search during test-time reasoning increases a replica's concurrent slot demand even when arrival rate stays fixed.
-
-:::
-
 Noncompute stages such as host serialization, queuing, and network routing consume a substantial fraction of the latency budget traced in @fig-inference-lifecycle, so batch formation and execution must be budgeted across the full pipeline rather than against accelerator runtime alone. The decision tree's first branch names chunked prefill, which splits a long prompt into chunks interleaved with ongoing decode steps (@sec-inference-chunked-prefill). The following questions identify candidate policies; memory admission, arrivals, and the remaining latency budget determine their usable settings:
 
 ```
@@ -3468,6 +3456,18 @@ Each resulting strategy has a typical batch range, a constraint that binds it, a
 : **Batching Strategy by Model Type**: Each model class pairs a batching policy (from static or dynamic batching in vision to continuous batching in LLM decode and feature-parallel batching in recommendation) with its dominant constraint and the parameter that tunes it. Typical batch sizes are operating ranges set by latency budgets and KV-cache capacity; they may fall below or above the overhead-amortization knees of napkin math \ref{nbk-inference-batching-efficiency-curve}, which mark where fixed costs stop dominating rather than where batching stops paying. {#tbl-batching-by-model tbl-colwidths="[15,15,16,16,19,19]"}
 
 Batching policy and memory admission are coupled. In a full-attention deployment that retains active KV state on the GPU, every admitted sequence consumes cache capacity as its context grows. A schedule with room for more decode work can therefore run out of memory before it reaches its execution limit. Managing that state is the next step in determining useful concurrency.
+
+::: {#chk-inference-batching-strategy-trade-offs .callout-checkpoint title="Batching strategy trade-offs"}
+
+Verify your understanding of different batching mechanics:
+
+- [ ] **Static vs. continuous**: for a vision service with highly uniform input sizes and predictable traffic, select static batching or continuous batching.
+- [ ] **Waste ratio**: explain when refilling completed slots can eliminate the static-batch padding waste ($1 - \BatchMeanOutputLength/\BatchMaxOutputLength$), and why low arrivals or KV-cache pressure prevent perfect slot reuse.
+- [ ] **Adaptive batching**: explain when shrinking the formation window reduces waiting without sacrificing throughput, and why it cannot resolve overload when arrivals exceed service capacity.
+- [ ] **RecSys bottleneck**: in feature-parallel batching for RecSys, identify whether the primary fleet-stack bottleneck is the GPU's Tensor Cores or the distributed Embedding Store's memory bandwidth.
+- [ ] **Test-time compute**: explain how parallel candidate search during test-time reasoning increases a replica's concurrent slot demand even when arrival rate stays fixed.
+
+:::
 
 ```{python}
 #| echo: false
@@ -4095,7 +4095,7 @@ In an LLM serving engine, each guest's directory becomes a per-sequence block ta
 
 :::
 
-In vLLM\index{vLLM!PagedAttention integration}\index{vLLM!paged KV cache} [@kwon2023], this paged memory layout\index{Paged memory management}\index{KV cache!paged memory allocation} divides the KV cache into fixed-size pages, using 16-token blocks in the original paper's default configuration, and allocates them on demand. Whereas contiguous reservation strands non-adjacent free slots when earlier sequences finish, each sequence's block table maps logical token pages to scattered physical HBM slots as generation proceeds (@fig-paged-attention). The block size\index{PagedAttention!block size trade-off} fixes how many tokens each page holds, so a sequence's pages need not form one contiguous allocation run.
+In vLLM\index{vLLM!PagedAttention integration}\index{vLLM!paged KV cache} [@kwon2023], this paged memory layout\index{Paged memory management}\index{KV cache!paged memory allocation} divides the KV cache into fixed-size pages, using 16-token blocks in the original paper's default configuration, and allocates them on demand. In the earlier eight-slot example, a block table lets the allocator admit sequence E by placing its pages in the two separate gaps beside C and D (@fig-paged-attention). The block size\index{PagedAttention!block size trade-off} determines how much space can remain unused in the final page of each sequence.
 
 ::: {#fig-paged-attention data-explore="original-v2-paged-attention" data-explore-key="vol2:fig-paged-attention" fig-env="figure" fig-pos="htb" fig-cap="**KV Cache Fragmentation and the PagedAttention Solution**: The panels replay the eight-slot example from the text. (a) Contiguous reservation holds the maximum length of four slots per sequence, so the slots Seq A and Seq B never fill sit idle (internal fragmentation). (b) After sequences finish, four slots are free but the largest contiguous gap is two, so Seq E, which needs four contiguous slots, cannot be admitted (external fragmentation). (c) PagedAttention maps Seq E's logical pages through a block table onto any free physical blocks, so the same memory now holds it; only the unfilled tail of its final block remains unused." fig-alt="Three panels built from eight memory slots. Panel a: Seq A uses two of its four reserved slots and Seq B uses three of four; the unused reserved slots are hatched. Panel b: slots 2 and 3 hold Seq C and slots 6 and 7 hold Seq D, leaving two 2-slot gaps; four dashed red cells for Seq E, which needs four contiguous slots, do not fit. Panel c: Seq E's logical pages 0 to 3 pass through a block table mapping them to physical slots 0, 1, 4 and 5 among the C and D slots; page 3's slot is only partly filled. A legend identifies in-use entries, reserved but unused slots, free slots and other sequences."}
 ![](images/svg/kv-cache-fragmentation.svg)
@@ -4862,7 +4862,7 @@ where $\LayerInputVector\in \mathbb{R}^{1 \times \LayerInputWidth}$ is a row vec
 ↪ How low-rank adapters are trained, and how their rank is chosen under a device's memory and energy budget, is developed in @sec-edge-intelligence-lowrank-techniques-4570.
 :::
 
-Packing requests with different adapters into one batch lets the base projection $\LayerInputMatrix\WeightMatrix_0^T$ execute as one shared dense general matrix multiply (GEMM), but a naive implementation then launches a separate small kernel for each request's adapter $(\AdapterDownProjectionMatrix, \AdapterUpProjectionMatrix)$. Hundreds of such launches per layer make host dispatch and launch latency significant even when each adapter performs little arithmetic, and the small kernels leave GPU streaming multiprocessors (SMs) underused. The following batched operation removes the need for one launch per request.
+Packing requests with different adapters into one batch lets the base projection $\LayerInputMatrix\WeightMatrix_0^T$ execute as one shared dense general matrix multiply (GEMM), but a naive implementation then launches a separate small kernel for each request's adapter $(\AdapterDownProjectionMatrix, \AdapterUpProjectionMatrix)$. Hundreds of such launches per layer make host dispatch and launch latency significant even when each adapter performs little arithmetic, and the small kernels leave GPU streaming multiprocessors (SMs) underused. Sharing a launch across requests requires a way to select a different adapter matrix for each input row.
 
 ::: {#dfn-inference-multi-lora-bgmv .callout-definition title="Batched gather-matrix-vector multiplication (BGMV)"}
 
@@ -4874,7 +4874,7 @@ Packing requests with different adapters into one batch lets the base projection
 
 :::
 
-Systems such as Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] and S-LoRA\index{S-LoRA!multi-tenant LoRA} [@lin2023slora] address launch overhead and adapter memory through two architectural mechanisms (definition \ref{dfn-inference-multi-lora-bgmv}):
+Systems such as Punica\index{Punica!multi-tenant LoRA} [@chen2023punica] and S-LoRA\index{S-LoRA!multi-tenant LoRA} [@lin2023slora] address launch overhead with batched kernels (definition \ref{dfn-inference-multi-lora-bgmv}) and adapter memory with paged storage:
 
 ##### Batched gather-matrix-vector (BGMV) kernels {#sec-inference-bgmv-kernel}
 
@@ -5588,7 +5588,7 @@ class HardwareSetupSharding:
 *INT4 turns a `{python} HardwareSetupSharding.minimum_word_str`-GPU model into a `{python} HardwareSetupSharding.int4_word_str`-GPU candidate.*
 :::
 
-Keeping a 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights intact forces every replica across at least `{python} HardwareSetupSharding.minimum_word_str` `{python} InferenceSetup.h100_mem_gb_str` GPUs and makes every decode step wait on streaming `{python} InferenceSetup.llama70b_fp16_gb_str` from HBM. Weight quantization for serving is therefore a bottleneck-selection decision: reducing precision turns that `{python} InferenceSetup.llama70b_fp16_gb_str` FP16 weight payload into a `{python} InferenceSetup.llama70b_int4_gb_str` INT4 payload, allowing a model that previously required multiple GPUs to fit on one (perspective \ref{psp-inference-quantization-serving-constraint}). The ideal payload reduction is `{python} HardwareSetupSharding.payload_mult_str`, although metadata, runtime buffers, and KV state still enter the deployment's memory budget. Because neither quality loss nor speedup is fixed by nominal bit width, both must be measured for the deployed representation and workload.
+Keeping a 70B model's `{python} InferenceSetup.llama70b_fp16_gb_str` of FP16 weights intact forces every replica across at least `{python} HardwareSetupSharding.minimum_word_str` `{python} InferenceSetup.h100_mem_gb_str` GPUs and makes every decode step wait on streaming `{python} InferenceSetup.llama70b_fp16_gb_str` from HBM. Weight quantization for serving is therefore a bottleneck-selection decision: reducing precision turns that `{python} InferenceSetup.llama70b_fp16_gb_str` FP16 weight payload into a `{python} InferenceSetup.llama70b_int4_gb_str` INT4 payload, allowing a model that previously required multiple GPUs to fit on one. The choice of quantization method then depends on the binding resource and the permitted quality loss (perspective \ref{psp-inference-quantization-serving-constraint}). The ideal payload reduction is `{python} HardwareSetupSharding.payload_mult_str`, although metadata, runtime buffers, and KV state still enter the deployment's memory budget. Because neither quality loss nor speedup is fixed by nominal bit width, both must be measured for the deployed representation and workload.
 
 ::: {#psp-inference-quantization-serving-constraint .callout-perspective title="Quantization as a serving constraint"}
 
@@ -5596,7 +5596,7 @@ In serving systems, quantization changes the binding resource as well as the mod
 
 :::
 
-Choosing a quantized representation starts with deciding which quantity should shrink: resident weights for fit, bytes moved per decode step for bandwidth, activations for prefill throughput, or the precision path supported by target hardware. Serving at scale also introduces distinct operational constraints: a deployment team may need post-training quantization without the original training corpus, quality must be preserved across diverse inputs, and hardware deployment targets vary from data center GPUs to edge accelerators. Lack of the original corpus does not imply data-free calibration; the methods that follow may still require representative deployment inputs. Production inference therefore starts from a decision model rather than from the methods. @Tbl-serving-quantization-decision-model ties each method family to the serving constraint it relaxes; what changes for each when it is deployed is its calibration cost, kernel path, and the evaluation a serving team must run. Method names such as W4A16 and W8A8 give the bit widths of the weights (W) and of the activations (A).
+Once the binding resource is identified, operational constraints further narrow the choice of quantization method: a deployment team may need post-training quantization without the original training corpus, quality must be preserved across diverse inputs, and hardware deployment targets vary from data center GPUs to edge accelerators. Lack of the original corpus does not imply data-free calibration; the methods that follow may still require representative deployment inputs. Production inference therefore starts from a decision model rather than from the methods. @Tbl-serving-quantization-decision-model ties each method family to the serving constraint it relaxes; what changes for each when it is deployed is its calibration cost, kernel path, and the evaluation a serving team must run. Method names such as W4A16 and W8A8 give the bit widths of the weights (W) and of the activations (A).
 
 | **Binding serving constraint** | **Representation change**                       | **Method family**       | **Risk to test before rollout**             |
 |:-------------------------------|:------------------------------------------------|:------------------------|:--------------------------------------------|
@@ -6569,20 +6569,6 @@ This comparison uses a conservative decimal budget of `{python} MoECapacityPlan.
 
 Expert parallelism carries over from training unchanged in mechanism. Each GPU holds a subset of experts, and each token travels to the devices holding the experts its gate selects. What changes in serving is who pays for imbalance, because an overloaded expert now delays live requests rather than a training step. In an MoE layer, a gating network selects $\RoutedExpertCount$ of the $\ExpertCount$ experts for each token and sums their outputs weighted by its gate probabilities. An even expert placement assigns each device $\ExpertCount/\DeviceCount$ experts, where $\DeviceCount$ is the number of expert-parallel devices, and each token then makes the round trip of @fig-moe-all-to-all-routing. One AllToAll dispatches its representation to the ranks hosting its experts, and a second returns their outputs for the weighted sum.
 
-The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device, so per-link traffic is fixed by the message size. Expert parallelism uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices, and the host of a popular expert becomes an incast point whose completion time the other hosts wait on (@sec-collective-communication-moe-dynamic-routing). Balancing the number of stored experts does not balance token traffic.
-
-Serving inherits training's balance controls without their guarantees. The auxiliary balancing loss\index{Auxiliary loss} shapes routing on training data, not on future traffic. The expert capacity factor\index{Capacity factor} caps accepted tokens per expert (1.25$\times$ is an illustrative setting), leaving the server to decide what happens to the excess. Dropping or rerouting it changes the model computation and needs quality validation, while expert buffering\index{Expert buffering} retains it at the cost of latency and queue capacity.
-
-::: {.column-margin .margin-pointer}
-↩ The capacity factor, the auxiliary load-balancing loss, and the hot-expert skew they bound during training are established in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45.
-:::
-
-#### Routing failure modes {#sec-inference-scale-moe-routing-failures}
-
-Router behavior affects both system performance and model quality. Expert collapse\index{Expert collapse!routing failure} during training concentrates traffic on a few experts, and at serving time a shifted input distribution can create hotspots without any change to the stored model. Token dropping\index{Token dropping!capacity factor overflow} under a capacity limit makes the computation differ from the uncapped model, so its quality impact must be evaluated together with any throughput gain. Because routing selects experts dynamically,[^fn-moe-expert-serving] the routing pattern becomes a systems workload rather than only a model-internal choice.
-
-[^fn-moe-expert-serving]: **MoE (mixture-of-experts) serving trade-off**\index{MoE!serving}: Only a subset of experts activates per token (`{python} MoEEconomics.mixtral_active_experts_str` of `{python} MoEEconomics.mixtral_experts_str` in Mixtral, `{python} MoEEconomics.deepseek_active_experts_str` of `{python} MoEEconomics.deepseek_experts_str` routed experts in DeepSeek-V3). Keeping all weights accelerator-resident gives a total-to-active weight ratio of roughly `{python} MoEEconomics.mixtral_resident_mult_str` (Mixtral) to `{python} MoEEconomics.deepseek_resident_mult_str` (DeepSeek-V3). Expert parallelism distributes that storage while adding token-routing communication; offloading is an alternative that trades resident capacity for weight transfers.
-
 ```{python}
 #| echo: false
 #| label: mixtral-8x7b-registry-spec
@@ -6646,6 +6632,20 @@ class Mixtral8x7BSpec:
 **Systems lesson**: Expert parallelism trades AllToAll communication for per-GPU parameter memory. The trade pays only when the collective, repeated at every MoE layer, fits inside the decode budget that the smaller resident footprint makes possible.
 
 :::
+
+The communication pattern differs from tensor parallelism. AllReduce delivers one combined result to every device, so per-link traffic is fixed by the message size. Expert parallelism uses AllToAll\index{AllToAll!expert parallelism} to deliver different routed tokens to different devices, so link and receiver load depend on the router's choices, and the host of a popular expert becomes an incast point whose completion time the other hosts wait on (@sec-collective-communication-moe-dynamic-routing). Balancing the number of stored experts does not balance token traffic.
+
+Serving inherits training's balance controls without their guarantees. The auxiliary balancing loss\index{Auxiliary loss} shapes routing on training data, not on future traffic. The expert capacity factor\index{Capacity factor} caps accepted tokens per expert (1.25$\times$ is an illustrative setting), leaving the server to decide what happens to the excess. Dropping or rerouting it changes the model computation and needs quality validation, while expert buffering\index{Expert buffering} retains it at the cost of latency and queue capacity.
+
+::: {.column-margin .margin-pointer}
+↩ The capacity factor, the auxiliary load-balancing loss, and the hot-expert skew they bound during training are established in @sec-distributed-training-systems-systems-expert-parallelism-mixture-experts-bc45.
+:::
+
+#### Routing failure modes {#sec-inference-scale-moe-routing-failures}
+
+Router behavior affects both system performance and model quality. Expert collapse\index{Expert collapse!routing failure} during training concentrates traffic on a few experts, and at serving time a shifted input distribution can create hotspots without any change to the stored model. Token dropping\index{Token dropping!capacity factor overflow} under a capacity limit makes the computation differ from the uncapped model, so its quality impact must be evaluated together with any throughput gain. Because routing selects experts dynamically,[^fn-moe-expert-serving] the routing pattern becomes a systems workload rather than only a model-internal choice.
+
+[^fn-moe-expert-serving]: **MoE (mixture-of-experts) serving trade-off**\index{MoE!serving}: Only a subset of experts activates per token (`{python} MoEEconomics.mixtral_active_experts_str` of `{python} MoEEconomics.mixtral_experts_str` in Mixtral, `{python} MoEEconomics.deepseek_active_experts_str` of `{python} MoEEconomics.deepseek_experts_str` routed experts in DeepSeek-V3). Keeping all weights accelerator-resident gives a total-to-active weight ratio of roughly `{python} MoEEconomics.mixtral_resident_mult_str` (Mixtral) to `{python} MoEEconomics.deepseek_resident_mult_str` (DeepSeek-V3). Expert parallelism distributes that storage while adding token-routing communication; offloading is an alternative that trades resident capacity for weight transfers.
 
 Expert parallelism couples state placement to input-dependent access. Embedding-heavy recommendation models face a related problem: entity popularity determines which stored vectors receive traffic. Their sharding strategy must therefore balance storage and lookup load, just as expert placement must account for both resident weights and routed tokens.
 
@@ -6711,7 +6711,7 @@ class MetaEmbeddingScaleCheck:
     tp_parallelism_str = fmt_int(8, commas=False)
 ```
 
-The following scenario uses Archetype B (DLRM at Scale), a recommendation model built around large embedding tables, and combines row-wise, column-wise, and hybrid sharding. A single Archetype B model's embedding tables occupy `{python} MetaEmbeddingScaleCheck.table_size_tb_str` or more. The platform-wide resident budget of `{python} MetaEmbeddingScaleCheck.storage_tb_str` is deliberately set well above that, so that the sharding arithmetic is stressed at the upper end of the regime.
+Archetype B (DLRM at Scale), a recommendation model built around large embedding tables, needs more than one of these layouts at once because its hot, warm, and cold entries face different limits. A single Archetype B model's embedding tables occupy `{python} MetaEmbeddingScaleCheck.table_size_tb_str` or more. The platform-wide resident budget of `{python} MetaEmbeddingScaleCheck.storage_tb_str` is deliberately set well above that, so that the sharding arithmetic is stressed at the upper end of the regime.
 
 ::: {#lhs-inference-embedding-sharding-at-meta .callout-lighthouse title="Archetype B (DLRM at Scale): Embedding sharding budget"}
 
