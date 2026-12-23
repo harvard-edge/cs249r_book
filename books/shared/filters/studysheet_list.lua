@@ -37,18 +37,18 @@ local function load_volume(vol)
   return data[vol]["_volume"]
 end
 
-local function sheet_item(sheet)
+local function sheet_item(sheet, draft)
   return { pandoc.Plain({
     pandoc.Link(sheet.title, sheet.url),
     pandoc.Space(),
-    pandoc.Span({ pandoc.Str("(PDF)") }, pandoc.Attr("", { "text-muted" })),
+    pandoc.Span({ pandoc.Str(draft and "(draft PDF)" or "(PDF)") }, pandoc.Attr("", { "text-muted" })),
   }) }
 end
 
 local function list_blocks(volume)
   local blocks = pandoc.List({
     pandoc.Para({
-      pandoc.Strong({ pandoc.Link(string.format("Download all %d study sheets", math.floor(volume.count)),
+      pandoc.Strong({ pandoc.Link(string.format("Download all %d %sstudy sheets", math.floor(volume.count), volume.draft and "draft " or ""),
         volume.url) }),
       pandoc.Space(),
       pandoc.Span({ pandoc.Str(string.format("(one PDF, %d pages, in book order)", math.floor(volume.pages))) },
@@ -71,7 +71,7 @@ local function list_blocks(volume)
       end
       current = part
     end
-    items:insert(sheet_item(sheet))
+    items:insert(sheet_item(sheet, volume.draft))
   end
   flush()
   return blocks

@@ -5,6 +5,7 @@ Runs without LaTeX. The full build and layout check is books/shared/studysheet/b
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -99,6 +100,17 @@ def test_live_volumes_link_to_the_live_release_and_others_to_dev():
         tag = build.LIVE_TAG if vol in build.LIVE_VOLUMES else build.DEV_TAG
         assert build.sheet_url(tex).endswith(f"/{tag}/{vol}_{tex.stem}.pdf")
     assert set(build.LIVE_VOLUMES) <= set(build.VOLUMES)
+
+
+def test_only_released_volumes_drop_the_draft_mark(tmp_path):
+    """An unreleased volume's sheets carry the DRAFT mark, and the book's links say so."""
+    manifest = tmp_path / "manifest.json"
+    build.write_manifest(manifest)
+    data = json.loads(manifest.read_text())
+    for vol in build.VOLUMES:
+        draft = vol not in build.LIVE_VOLUMES
+        assert build.is_draft(int(vol[3:])) == draft
+        assert all(entry["draft"] == draft for entry in data[vol].values())
 
 
 def test_release_asset_names_are_unique():
