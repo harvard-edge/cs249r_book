@@ -1,0 +1,89 @@
+"""Tests for the check that interactive figures match what was reviewed."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from binder.topics.check import Page
+from binder.topics.figures import explore_bindings
+from binder.topics.figures.explore_bindings import CHECK, FOLDER, REGISTRY, REVIEWED_ART
+
+REAL_BOOKS = explore_bindings.BOOKS
+
+
+@pytest.fixture
+def books(tmp_path: Path, monkeypatch) -> Path:
+    """Copy the players' records and files, and every chapter that has a player."""
+    copy = tmp_path.resolve() / "books"
+    shutil.copytree(REAL_BOOKS / FOLDER, copy / FOLDER)
+    for entry in json.loads((copy / REGISTRY).read_text()).values():
+        chapter = copy.parent / entry["source"]
+        chapter.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REAL_BOOKS.parent / entry["source"], chapter)
+    monkeypatch.setattr(explore_bindings, "BOOKS", copy)
+    return copy
+
+
+def check(books: Path, *names: str) -> list[tuple[str, str]]:
+    files = [books / name for name in names] or sorted(books.glob("vol*/**/*.qmd"))
+    pages = [Page(str(file.relative_to(books)), file.read_text(), file) for file in files]
+    return [(page.path, found.message) for page, found in CHECK.find_across(pages)]
+
+
+def first(books: Path) -> tuple[str, dict, str]:
+    """Return the key and record of one enrolled figure, and its chapter."""
+    key, entry = next(iter(json.loads((books / REGISTRY).read_text()).items()))
+    return key, entry, entry["source"].removeprefix("books/")
+
+
+def test_the_book_matches_its_records(books):
+    assert check(books) == []
+
+
+def test_an_edited_chapter_needs_a_review(books):
+    key, _, name = first(books)
+    chapter = books / name
+    chapter.write_text(chapter.read_text() + "\nChanged example.\n")
+    found = check(books, name)
+    assert (name, f"{key} needs a review of the changed chapter and artwork") in found
+    assert all("changed chapter" in message for _, message in found)
+
+
+def test_an_edited_player_needs_a_review(books):
+    key, entry, name = first(books)
+    (books / FOLDER / entry["script"]).write_text("changed")
+    assert (name, f"{key} needs a review of the changed player or data bundle") in check(
+        books, name
+    )
+
+
+def test_a_figure_must_keep_its_enrollment_and_its_name(books):
+    key, entry, name = first(books)
+    chapter = books / name
+    text = chapter.read_text()
+    chapter.write_text(text.replace(f' data-explore-key="{key}"', ""))
+    assert (name, f"{key} has a different figure enrollment") in check(books, name)
+    chapter.write_text(text.replace("{#" + entry["figure_id"], "{#fig-renamed"))
+    assert any("expected one exact figure wrapper" in message for _, message in check(books, name))
+
+
+def test_reviewed_artwork_must_match_its_chapter(books):
+    chapter = json.loads((books / REVIEWED_ART).read_text())["owning_source"]
+    file = books.parent / chapter
+    file.write_text(file.read_text() + "\n")
+    paths = [path for path, _ in check(books, chapter.removeprefix("books/"))]
+    assert REVIEWED_ART in paths
+
+
+def test_a_missing_player_file_is_reported_at_the_registry(books):
+    _, entry, name = first(books)
+    (books / FOLDER / entry["script"]).unlink()
+    assert [path for path, _ in check(books, name)] == [REGISTRY]
+
+
+def test_chapters_without_players_pass(books):
+    other = books / "vol1" / "other.qmd"
+    other.write_text("# Other\n")
+    assert check(books, "vol1/other.qmd") == []

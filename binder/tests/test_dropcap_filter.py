@@ -1,7 +1,15 @@
 """Regression tests for chapter-level drop-cap placement."""
 
 from pathlib import Path
+import shutil
 import subprocess
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("quarto"),
+    reason="Quarto CLI is required for dropcap filter tests",
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]

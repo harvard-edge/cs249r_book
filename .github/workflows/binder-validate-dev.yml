@@ -1,0 +1,116 @@
+name: '🛠️ Binder · ✅ Validate (Dev)'
+
+# =============================================================================
+# BINDER — Toolchain & VS Code Extension Validation
+# =============================================================================
+#
+# Runs the Binder pytest suite and compiles/tests the MLSysBook Workbench
+# VS Code extension on changes to Binder code, rules/baselines, or config.
+#
+# Flow:
+#   1. BINDER_PYTEST — pytest on binder/tests/
+#   2. VSCODE_EXT    — TypeScript compile + headless palette check in binder/vscode-ext/
+#
+# Triggers:
+#   - push: dev and main branches, binder/** + config paths
+#   - pull_request: dev and main branches, binder/** + config paths
+#   - workflow_dispatch: manual
+#
+# Deploys to: N/A (validate only)
+#
+# Related:
+#   - book-validate-dev.yml — Full pre-commit + containerized book builds
+#   - ci-sanity.yml         — Fork safety and actionlint checks
+#
+# =============================================================================
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - 'binder/**'
+      - 'books/config/binder/**'
+      - 'pyproject.toml'
+      - '.pre-commit-config.yaml'
+      - '.github/workflows/binder-validate-dev.yml'
+  push:
+    branches: [dev, main]
+    paths:
+      - 'binder/**'
+      - 'books/config/binder/**'
+      - 'pyproject.toml'
+      - '.pre-commit-config.yaml'
+      - '.github/workflows/binder-validate-dev.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  # `head_ref || run_id` keeps PR cancel-on-amend behavior while making
+  # push runs unique per-run. See mlsysim-validate-dev.yml.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  binder-pytest:
+    name: '🧪 Binder Pytest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # test_static_figure_provenance.py reads reviewed historical commits via `git show`.
+          fetch-depth: 0
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          # Node 24 enables unflagged TypeScript stripping for
+          # test_precommit_config_ts_parser_via_node.
+          node-version: '24'
+
+      - name: 📦 Install dependencies
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends graphviz
+          python -m pip install --upgrade pip
+          pip install -r binder/tools/dependencies/requirements.txt
+          pip install -r taxonomy/requirements.txt
+          pip install pymupdf beautifulsoup4 pytest
+          pip install -e ./mlsysim
+
+      - name: 🧪 Run Binder test suite
+        run: MPLBACKEND=Agg pytest binder/tests/ -q --tb=short
+
+  vscode-ext:
+    name: '🧩 VS Code Extension'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: 🔧 Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: binder/vscode-ext/package-lock.json
+
+      - name: 🔨 Compile and test VS Code extension
+        working-directory: binder/vscode-ext
+        run: |
+          npm ci
+          # `test:palette` runs `npm run compile && node ./scripts/verify-highlight-palette.js`.
+          npm run test:palette

@@ -7,7 +7,7 @@ Every Tier-2 CSV in this directory conforms to the Tier-2 Data Provenance Standa
 Both historical scaling figures in Section 15.1 derive deterministically from the Epoch AI Notable AI Models snapshot (`notable_ai_models.csv`, CC BY 4.0, snapshot `2026-10-12`, raw SHA-256 `bacde4f9af388703ceebd01cf71a14854f93b8995e425141b016e48f21d4e7df`):
 
 ```bash
-python3 binder/tools/scripts/extract_epoch_sustainability_data.py \
+python3 books/shared/scripts/extract_epoch_sustainability_data.py \
   --download --write-compute-csv \
   --manifest books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json
 ```

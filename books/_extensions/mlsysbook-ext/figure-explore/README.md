@@ -302,7 +302,7 @@ Recheck the shared controller and packaged chapter endpoints with:
 python3 binder/tools/scripts/check_original_player.py
 python3 binder/tools/scripts/check_original_player_speed.py
 python3 binder/tools/scripts/check_original_figures.py --build-root books/_build/parallel/RUN
-python3 binder/tools/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
+python3 books/shared/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
 ```
 
 The endpoint checker opens the targeted Explore view without autoplay, visits
