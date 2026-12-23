@@ -228,7 +228,7 @@ plt.close()
 
 Testing the two-speed design takes five steps. Classical pipelines built on hand-authored geometry and rigid state machines show why a learned proposer is needed at all, because open-world variability exhausts manual rule sets (@sec-brain-classical-wall). Learned representations restore semantic breadth but pay for it in tokens, cache, and bus traffic (@sec-brain-learned-representations). Pricing one fresh evaluation of the intent model on the application processor then exposes the memory wall and what quantization can and cannot do about it (@sec-brain-cognitive-pipeline). Sizing the chunks that keep the arm supplied next separates the motion a chunk supplies from the time its evidence stays true (@sec-brain-chunk-supply). Because a proposal can arrive on schedule and still be wrong, the last step examines the failures that leave the permission path to refuse an on-time proposal (@sec-brain-cognitive-vulnerabilities).
 
-## The Classical Wall {#sec-brain-classical-wall}
+## Limits of Classical Robotics {#sec-brain-classical-wall}
 
 In a fixed industrial workcell, a robotic gripper can approach the exact same fixture along an identical trajectory on every production cycle. Engineers can specify such repetitive motions through analytical geometry, rigid-body equations of motion, and deterministic state transitions. Classical control theory and traditional robotics flourish within this analytical formulation [@wiener1948cybernetics; @kalman1960new; @craig2005introduction]. The engineering challenge sharpens, however, when the work moves from a rigid fixture to an unconstrained scenario, such as retrieving a randomly oriented mug from a moving conveyor belt. There the engineer cannot enumerate every combination of object geometry, pose, and physical contact in advance.
 
@@ -536,7 +536,7 @@ To grasp the mug, the model turns camera images and a language instruction into 
 
 The choice of sensory representation and action decoder dictates the memory traffic and latency profile of every control cycle. Maintaining historical token context accumulates KV cache overhead that consumes memory bus bandwidth, while running multi-billion-parameter backbones on resource-constrained embedded systems demands heavy weight streaming from off-chip DRAM. An embodied machine needs both open-world semantic breadth and rapid trajectory renewal, and those hardware costs decide whether a single model on an embedded processor can deliver both.
 
-## The Cost of a Fresh Evaluation {#sec-brain-cognitive-pipeline}
+## The Cost of Onboard Inference {#sec-brain-cognitive-pipeline}
 
 At the pick station the mobile manipulator's arm consumes a new setpoint every few tens of milliseconds, while the mug keeps moving along the conveyor. Whether one large model could supply those setpoints depends on how long one fresh evaluation of it takes on the application processor, and that time depends on which resource the evaluation exhausts first, the memory bus or the arithmetic units. The intent model's evaluation is priced first, together with what quantization can buy back; @sec-brain-chunk-supply then checks the motion buffer that the selected split relies on against the target's drift. The single large-model cases below are alternatives used to expose the trade-off, not changes to the selected machine.
 
@@ -1414,7 +1414,7 @@ class ChunkSchedule:
     horizon_str = fmt_int(horizon)
 ```
 
-If a proposer emits only one future setpoint per evaluation and takes longer than one setpoint step to finish the next inference pass, the controller runs out of planned motion while the processor is still computing. To keep dense waypoints flowing despite slow full-model inference, modern physical AI policies employ **action chunking**\index{Action chunking!temporal trajectory} (definition \ref{dfn-brain-action-chunking}), predicting a multi-step trajectory segment in a single pass [@zhao2023learning; @chi2024diffusionpolicy]. Each chunk crosses the proposal boundary as one packet, reusing one evaluation across several outputs, though it does not make the next fresh camera observation arrive any sooner.
+If a proposer emits only one future setpoint per evaluation and takes longer than one setpoint step to finish the next inference pass, the controller runs out of planned motion while the processor is still computing. To keep dense waypoints flowing despite slow full-model inference, modern physical AI policies employ **action chunking**\index{Action chunking!temporal trajectory} (definition \ref{dfn-brain-action-chunking}), predicting a multi-step trajectory segment from one observation in a single evaluation [@zhao2023learning; @chi2024diffusionpolicy]. Each chunk crosses the proposal boundary as one packet, reusing one evaluation across several outputs, though it does not make the next fresh camera observation arrive any sooner.
 
 ::: {#dfn-brain-action-chunking .callout-definition title="Temporal action chunking"}
 
@@ -1539,7 +1539,7 @@ The decoder choice spans `{python} DecoderFamilies.spread_mult_str` in latency o
 
 Whatever the decoder, chunking creates one more problem, **chunk seam continuity**\index{Chunk seam continuity!jerk}. Because each action chunk is generated independently from rolling sensory observations, the tail of chunk $\ActionChunkIndex$ and the head of chunk $\ActionChunkIndex+1$ may show slight positional and velocity discrepancies. If a controller concatenated these chunks directly, the resulting step-discontinuities in acceleration would inject large jerk ($\GeneralizedJerk$) into the physical linkages, inducing mechanical shock, acoustic vibration, gear-tooth wear, and motor overcurrent faults. To reduce discontinuities between overlapping chunks, systems can implement **temporal ensembling**\index{Temporal ensembling!trajectory smoothing}, blending overlapping trajectory predictions via exponentially weighted averaging:
 
-$$\CognitivePolicyAction_{t} = \frac{\sum_{k=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_k \, \CognitivePolicyAction_{t}^{(\ActionChunkIndex)}}{\sum_{k=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_k}, \quad \ChunkEnsemblingWeight_k = \exp(-\EnsemblingDecayRate \cdot \ActionChunkIndex)$$
+$$\CognitivePolicyAction_{t} = \frac{\sum_{\ActionChunkIndex=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_{\ActionChunkIndex} \, \CognitivePolicyAction_{t}^{(\ActionChunkIndex)}}{\sum_{\ActionChunkIndex=0}^{\EnsemblingWindowLength-1} \ChunkEnsemblingWeight_{\ActionChunkIndex}}, \quad \ChunkEnsemblingWeight_{\ActionChunkIndex} = \exp(-\EnsemblingDecayRate \cdot \ActionChunkIndex)$$
 
 where $\CognitivePolicyAction_{t}^{(\ActionChunkIndex)}$ is the action for step $\ControlStepIndex$ predicted by the $\ActionChunkIndex$-th oldest of the $\EnsemblingWindowLength$ chunks that cover step $\ControlStepIndex$ ($\ActionChunkIndex = 0$ is the oldest), and $\EnsemblingDecayRate > 0$ is a tunable weighting rate. Following ACT, the oldest prediction receives the largest weight, which favors smoothness over responsiveness; a smaller $\EnsemblingDecayRate$ lets new observations enter the blend faster [@zhao2023learning]. In ACT's original schedule, the policy is queried at every control step, giving $\EnsemblingWindowLength = \min(\ControlStepIndex + 1, \ActionChunkHorizon)$.
 
@@ -2519,7 +2519,7 @@ Before analyzing runtime failure modes, check that you can separate what a chunk
 
 :::
 
-## Cognitive Vulnerabilities {#sec-brain-cognitive-vulnerabilities}
+## Failure Modes of Learned Proposals {#sec-brain-cognitive-vulnerabilities}
 
 A chunk proposed by a mobile manipulator's policy can arrive within its `{python} ActionChunkingLPDDR5.chunk_latency_str` p99 inference budget, with every joint setpoint smooth and within kinematic limits, and yet still collide the gripper into the rim of the mug. The trajectory meets its real-time deadline, but its physical content is wrong, and the most consequential failures of learned physical AI systems sit in that gap. Learned foundation models expand task coverage across open-world environments, but no general proof of their integrated, closed-loop behavior across unconstrained state spaces is available. Engineering practice must instead analyze verified components within explicitly bounded operating regions.
 
@@ -2756,7 +2756,7 @@ The conveyor pick separates two kinds of inadequacy that call for different fixe
 
 ## Historical Perspective and Further Reading {#sec-brain-historical-perspective}
 
-The two-speed architecture developed throughout this chapter, which couples a slow deliberative proposer with a high-frequency execution loop that continuously services the actuators, is robotics' recurring answer to a timing constraint. Physical machines have wrestled with this division since Shakey's deliberative planning [@nilsson1984shakey], Brooks' reactive subsumption layers [@brooks1986robust], and ALVINN's direct learned steering [@pomerleau1989alvinn]. The classical industrial pipelines examined in @sec-brain-classical-wall retained explicit geometric representations by restricting robot operation to structured, calibrated workcells where rigid kinematic models hold, while end-to-end learning gained broad behavioral coverage from data at the cost of formal analytical guarantees.
+The two-speed architecture developed throughout this chapter, which places a slow intent model above a fast chunk policy that keeps the drives supplied with setpoints, is robotics' recurring answer to a timing constraint. Physical machines have wrestled with this division since Shakey's deliberative planning [@nilsson1984shakey], Brooks' reactive subsumption layers [@brooks1986robust], and ALVINN's direct learned steering [@pomerleau1989alvinn]. The classical industrial pipelines examined in @sec-brain-classical-wall retained explicit geometric representations by restricting robot operation to structured, calibrated workcells where rigid kinematic models hold, while end-to-end learning gained broad behavioral coverage from data at the cost of formal analytical guarantees.
 
 ::: {.column-margin .margin-pointer}
 ↩ The lineage from Shakey's deliberative planning through Brooks' subsumption layers to ALVINN's learned steering is established in @sec-boundary-prediction-to-action.
