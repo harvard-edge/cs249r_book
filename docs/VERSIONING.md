@@ -34,6 +34,9 @@ Each `<project>-publish-live` workflow run produces:
    readable by anyone, parseable by tools.
 3. **A draft GitHub Release** — for the human-facing changelog with
    generated commit context and curated release notes.
+   The Slides draft also holds that version's PDF, PowerPoint, and notes
+   archives. The site links `slides-latest`, which each publish replaces, so
+   the numbered release is where an older version can still be downloaded.
 4. **A footer pill on the live site** — small inline "v0.1.1 · Apr 28,
    2026" element. Click to copy hash. Best-effort chrome.
 
