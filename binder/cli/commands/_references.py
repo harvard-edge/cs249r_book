@@ -223,8 +223,11 @@ def _fingerprint(ref: Any) -> str:
 
 
 def _verified_fingerprints(cache: Dict[str, dict]) -> set:
-    """Return the fingerprints that the cache has as verified."""
-    return {entry.get("fingerprint") for entry in cache.values() if entry.get("status") == "verified"}
+    """Return the fingerprints that the cache has as verified for every entry that shares them."""
+    verified, failed = set(), set()
+    for entry in cache.values():
+        (verified if entry.get("status") == "verified" else failed).add(entry.get("fingerprint"))
+    return verified - failed
 
 
 def _load_cache(cache_path: Path) -> Dict[str, dict]:
@@ -251,12 +254,16 @@ def parse_report(report_path: Path) -> Dict[str, str]:
     """Return the message for each citation key in a reference-check report.
 
     Raises:
-        ValueError: If the file is not such a report.
+        ValueError: If the file is not such a report, or not all of one.
     """
     text = report_path.read_text(encoding="utf-8")
     if not text.startswith(REPORT_TITLE + "\n"):
         raise ValueError("not a report of check references")
-    return dict(re.findall(r"^\s+\[([^\]]+)\]\s(.*)$", text, re.M))
+    rows = re.findall(r"^  \[(.+?)\] (.*)$", text, re.M)
+    counts = re.search(r"^Verified: \d+, Not found: (\d+), Author mismatch: (\d+), Error: (\d+)", text, re.M)
+    if not counts or len(rows) < sum(map(int, counts.groups())):
+        raise ValueError("the report is incomplete")
+    return dict(rows)
 
 
 def run(

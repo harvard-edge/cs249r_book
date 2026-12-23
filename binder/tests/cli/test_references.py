@@ -10,7 +10,9 @@ from binder.cli.commands import _references
 
 pytest.importorskip("bibtexparser")
 
-REPORT = "Hallucinator reference check report\n"
+REPORT = """Hallucinator reference check report
+Verified: 0, Not found: 1, Author mismatch: 0, Error: 0, Total: 1
+"""
 BIB = r"""@article{good2020,
   title = {A Study of {Large} Training Systems},
   author = {Hébert, Ann and {Google Research} and Lee, Bo},
@@ -191,14 +193,16 @@ def test_nothing_to_look_up_does_not_pass(lookup, bib):
     assert not report.exists()
 
 
-@pytest.mark.parametrize("keys", ["good2020\nnone2020\n", "none2020\n"])
-def test_an_unknown_key_is_in_the_report(lookup, keys):
+@pytest.mark.parametrize("key", ["none2020", "[@good2020]"])
+@pytest.mark.parametrize("others", ["good2020\n", ""])
+def test_an_unknown_key_is_in_the_report(lookup, key, others):
+    keys = others + key + "\n"
     (lookup.root / "keys.txt").write_text(keys)
     report = lookup.root / "report.txt"
     result = check(lookup, refs_only_keys_file="keys.txt", refs_output=str(report))
-    assert [issue.file for issue in result.issues] == ["none2020"]
+    assert [issue.file for issue in result.issues] == [key]
     again = check(lookup, refs_only_from_report=str(report))
-    assert [issue.file for issue in again.issues] == ["none2020"]
+    assert [issue.file for issue in again.issues] == [key]
 
 
 def test_a_chosen_twin_is_checked_and_an_unknown_key_is_an_error(lookup):
@@ -221,6 +225,21 @@ def test_a_failed_twin_stays_in_the_report_of_a_full_check(lookup):
     bib.write_text(BIB[BIB.index("@misc"):], encoding="utf-8")  # without good2020
     again = check(lookup, refs_only_from_report=str(report))
     assert [issue.file for issue in again.issues] == ["twin2020"]
+
+
+def test_an_incomplete_report_is_an_error(lookup):
+    (lookup.root / "report.txt").write_text(REPORT)
+    [issue] = check(lookup, refs_only_from_report="report.txt").issues
+    assert "incomplete" in issue.message
+
+
+def test_a_failure_counts_more_than_an_older_success_of_a_twin(lookup):
+    check(lookup)
+    (lookup.root / "keys.txt").write_text("good2020\n")
+    lookup.answers["A"] = "not_found"
+    check(lookup, refs_only_keys_file="keys.txt")
+    again = check(lookup, refs_skip_verified=True)
+    assert [issue.file for issue in again.issues] == ["good2020", "twin2020"]
 
 
 def test_only_a_report_can_be_replayed(lookup):
