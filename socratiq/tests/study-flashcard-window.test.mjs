@@ -45,7 +45,12 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     const context = await browser.newContext({viewport: {width: 1280, height: 900}});
     const firstPage = await context.newPage(), page = firstPage;
     const errors = [];
-    context.on('weberror', error => errors.push(error.error().message));
+    // WebKit reports an error if a page is left while it still imports a module.
+    let leaving = false;
+    context.on('weberror', error => {
+      const {message} = error.error();
+      if (!(leaving && /Importing a module script failed/.test(message))) errors.push(message);
+    });
     context.on('dialog', dialog => dialog.accept());
     await page.route('**/api/socratiq/**', route => route.abort());
     await page.route('**/blank', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><title>Constructed flashcard library</title>'}));
@@ -63,9 +68,10 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
         for (const [key, value] of Object.entries(local)) localStorage.setItem(key, JSON.stringify(value));
       }, {data, local});
       const open = async (page = firstPage) => {
-        // Leaving a page while it still imports modules is an error in WebKit.
-        await page.waitForLoadState('networkidle');
-        await page.goto(`${origin}/test_website/encryption_textbook/index.html`);
+        leaving = true;
+        await page.goto(`${origin}/test_website/encryption_textbook/index.html`, {waitUntil: 'commit'});
+        leaving = false;
+        await page.waitForLoadState();
         await page.locator('#flashcards-button').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#newDeckBtn').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#flashcards-button').evaluate(button => button.click());
