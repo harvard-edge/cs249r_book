@@ -7875,6 +7875,7 @@ class ColdStartTimeline:
         f"Header and prose quote ~6.7 min cold start; ReplicaColdStartProfile moved ({t_cold.to('minute').magnitude:.2f} min)",
     )
     check(6.5 <= t_cold.to("minute").magnitude < 7, "Prose: nearly seven minutes")
+    check((t_provision + t_fetch).to("minute").magnitude > 5, "Prose: node acquisition and weight loading exceed five minutes")
     check(round(artifact.to("GB").magnitude) == 140, "Prose: cold-start artifact matches the 140 GB FP16 figure")
     check(lead_min == 30, "Prose: 05:30 and 08:30 starts precede ramps by 30 minutes")
     check(predictive_peak_replicas == 30, "Prose: 30 replicas at peak")
@@ -7908,22 +7909,23 @@ class ColdStartTimeline:
     overnight_change_str = fmt_int(overnight - late)
 ```
 
-If a traffic spike hits a serving pool in 10 seconds but acquiring a GPU node and loading `{python} ColdStartTimeline.artifact_gb_str` of weights takes five minutes, the autoscaler cannot add capacity during the gap, and the queue can grow unless existing headroom or admission limits absorb the spike. The scaling response budget is the sum of the control loop's detection, decision, provisioning, and warmup delays, as @eq-scaling-response makes explicit:
+If a traffic spike hits a serving pool in 10 seconds but acquiring a GPU node and loading `{python} ColdStartTimeline.artifact_gb_str` of weights takes more than five minutes, the autoscaler cannot add capacity during the gap, and the queue can grow unless existing headroom or admission limits absorb the spike. The scaling response budget is the sum of the control loop's detection and decision delays and the new replica's provisioning, model loading, and warmup delays, as @eq-scaling-response makes explicit:
 
-$$\AutoscalingResponseTime= \AutoscalingDetectionTime+ \AutoscalingDecisionTime+ \ReplicaProvisioningTime+ \ReplicaWarmupTime$$ {#eq-scaling-response}
+$$\AutoscalingResponseTime= \AutoscalingDetectionTime+ \AutoscalingDecisionTime+ \ReplicaProvisioningTime+ \ReplicaModelLoadTime+ \ReplicaWarmupTime$$ {#eq-scaling-response}
 
-Each term has its own typical duration and its own primary lever, from a shorter metrics interval for detection to warm pools for provisioning and precompilation for warmup (@tbl-scaling-response-components).
+Each term has its own typical duration and its own primary lever, from a shorter metrics interval for detection to warm pools for provisioning, cached artifacts for model loading, and precompilation for warmup (@tbl-scaling-response-components).
 
-| **Component**    | **Duration** |     **Optimization**    |
-|:-----------------|:------------:|:-----------------------:|
-| **Detection**    |   10--60s    | Reduce metrics interval |
-| **Decision**     |    1--5s     |    Faster autoscaler    |
-| **Provisioning** |  30s--5min   |        Warm pools       |
-| **Warmup**       |    5--30s    |      Precompilation     |
+| **Component**     | **Duration** |     **Optimization**    |
+|:------------------|:------------:|:-----------------------:|
+| **Detection**     |   10--60s    | Reduce metrics interval |
+| **Decision**      |    1--5s     |    Faster autoscaler    |
+| **Provisioning**  |  30s--5min   |        Warm pools       |
+| **Model loading** |  30s--5min   |     Cached artifacts    |
+| **Warmup**        |    5--30s    |      Precompilation     |
 
-: **Scaling Response Time Components**: The four phases of a scaling event with illustrative durations and their primary optimization lever. Provisioning dominates this example; a deployment must measure its own critical path, which may instead be dominated by artifact loading. {#tbl-scaling-response-components}
+: **Scaling Response Time Components**: The five phases of a scaling event with illustrative durations and their primary optimization lever. Provisioning and model loading dominate this example, but a deployment must measure its own critical path. {#tbl-scaling-response-components}
 
-Provisioning can dominate the illustrated budget, making already allocated capacity valuable. The large-model example that follows shows that artifact loading can instead dominate startup; the relevant term is the one measured on the deployment's critical path. Finer-grained metrics can reduce detection delay but increase noise, while prepared scaling decisions and precompiled engines reduce other costs. A warm pool removes only the phases already completed at its stated readiness level.
+Provisioning can dominate the illustrated budget, making already allocated capacity valuable. The large-model example that follows shows that model loading can instead dominate startup; the relevant term is the one measured on the deployment's critical path. Finer-grained metrics can reduce detection delay but increase noise, while prepared scaling decisions and precompiled engines reduce other costs. A warm pool removes only the phases already completed at its stated readiness level.
 
 ### Cold start and predictive scaling {#sec-inference-scale-cold-start-predictive}
 

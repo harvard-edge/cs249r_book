@@ -2253,7 +2253,7 @@ class NotationRegistry:
     JobAvailability: NotationSymbol  # probability that every component a job needs is up at the same instant ($A_{\text{all}}$) [dimensionless]
     JobDuration: NotationSymbol  # wall-clock time one job or run spends executing, from start to finish ($T_{\text{job}}$) [s]
     JobIndex: NotationSymbol  # index of one job in a scheduler's workload ($j$)
-    JobQueueWaitTime: NotationSymbol  # time one job waits in the scheduler's queue before it starts running ($W$) [s]
+    JobQueueWaitTime: NotationSymbol  # time one job waits in the scheduler's queue before it starts running ($T^{\text{queue}}$) [s]
     JobReleaseTime: NotationSymbol  # instant at which one job of a periodic real-time task is released ($r$) [s]
     JobRestartTime: NotationSymbol  # time for the scheduler to allocate resources and launch replacement processes after a failure ($T_{\text{restart}}$) [s]
     JobSlowdown: NotationSymbol  # ratio of a job's queueing-plus-running time to its isolated runtime ($S$) [dimensionless]
@@ -3298,7 +3298,7 @@ class NotationRegistry:
     PowerRailResistance: NotationSymbol  # lumped resistance of the supply path feeding the inverter: battery cells, harness and switch ($R_{\text{bus}}$) [Ohm]
     PoweredHoldCommand: NotationSymbol  # resident fallback command that holds the machine at standstill under energized position control ($\mathbf{u}_{\text{hold}}$)
     PoweredHoldState: NotationSymbol  # plant state the drives maintain under closed-loop position control during a powered hold at standstill ($\mathbf{x}_{\text{hold}}$)
-    PoweredServerCount: NotationSymbol  # number of servers a facility keeps powered and active at the same time ($N$)
+    PoweredServerCount: NotationSymbol  # number of servers a facility keeps powered and active at the same time ($N_{\text{server}}$)
     PpoClippedSurrogateObjective: NotationSymbol  # clipped surrogate objective proximal policy optimization maximizes, the empirical mean of the smaller of the ratio-weighted advantage and its clipped counterpart ($\mathcal{L}^{\text{CLIP}}$) [dimensionless]
     PqApproximateDistance: NotationSymbol  # approximate squared distance between a search query embedding and a product-quantized stored vector, summed from per-subspace lookup-table entries ($\tilde{d}$)
     PqCentroidCode: NotationSymbol  # index of one centroid in a product-quantization subspace codebook, stored as the one-byte code of the subvector it is nearest ($c^{\text{pq}}$)
@@ -4896,7 +4896,7 @@ class NotationRegistry:
     VolumetricFlowRate: NotationSymbol  # volume of fluid passing a valve or line per unit time ($\dot{V}$) [m^3/s]
     VoxelBlockCoordinate: NotationSymbol  # integer coordinates of the voxel block that contains a point ($\mathbf{b}$)
     VoxelBlockEdgeLength: NotationSymbol  # edge length of one cubic voxel block, the voxel pitch times the voxels per edge ($L_{\text{blk}}$) [m]
-    VoxelCenterPosition: NotationSymbol  # position of the center of one voxel of a volumetric map, the point at which a signed-distance field is evaluated ($\mathbf{p}_{\text{vox}}$)
+    VoxelCenterPosition: NotationSymbol  # position of the center of one voxel of a volumetric map, the point at which a signed-distance field is evaluated ($\mathbf{p}_{\text{vox}}$) [m]
     VoxelIndex: NotationSymbol  # index of one voxel of a volumetric grid ($i_{\text{vox}}$)
     VoxelOccupancyState: NotationSymbol  # binary occupancy state of one voxel, one when occupied and zero when free ($m$) [dimensionless]
     VoxelPitch: NotationSymbol  # edge length of one cubic voxel or grid cell ($r$) [m]
