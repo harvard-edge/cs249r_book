@@ -201,8 +201,10 @@ def _lego_focal(qmd: Path) -> tuple[bool | None, str]:
     )
     if done.returncode == 0 and not done.stdout.strip():
         return True, "no inline Python refs"
-    summary = re.search(r"ok=\d+/\d+ .*issues=\d+", done.stdout)
-    if not summary or done.returncode not in (0, 1) or "Traceback" in done.stderr:
+    # It prints a summary and then each issue, so with all of them there it got to the end.
+    summary = re.search(r"ok=\d+/\d+ .*issues=(\d+)", done.stdout)
+    listed = len(re.findall(r"^  - ", done.stdout, re.M))
+    if not summary or int(summary[1]) != listed or done.returncode not in (0, 1):
         return None, (done.stderr or done.stdout).strip()[-200:]
     return done.returncode == 0, summary[0]
 

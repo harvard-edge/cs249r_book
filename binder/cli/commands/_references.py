@@ -196,10 +196,10 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
             if console:
                 console.print(f"  [{i+1:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  ! error (crash)")
             continue
-        status, _, rest = proc.stdout.strip().partition("\t")
-        source, _, title_out = rest.partition("\t")
-        if status not in ("verified", "not_found", "author_mismatch") or not title_out:
-            status, title_out = "error", ref.title
+        answer = re.fullmatch(
+            r"(verified|not_found|author_mismatch)\t([^\t\n]*)\t([^\n]*\S)", proc.stdout.strip("\n")
+        )
+        status, source, title_out = answer.groups() if answer else ("error", "", ref.title)
         results.append(SimpleNamespace(status=status, title=title_out, source=source))
         if console:
             icon = {"verified": "\u2713", "not_found": "?", "author_mismatch": "~"}.get(status, "!")
@@ -324,9 +324,8 @@ def run(
                 message = "no entry with this key and a title that can be looked up"
                 issues.append({"file": key, "line": 0, "code": "references", "message": message, "severity": "error"})
         all_refs = [(k, r) for k, r in all_refs if k in only_keys]
-
-    # After the keys are chosen, so that a chosen entry is not dropped for its twin.
-    all_refs = _dedupe_refs(all_refs)
+    else:  # each chosen key gets its own answer, also when two entries are the same
+        all_refs = _dedupe_refs(all_refs)
 
     if skip_verified and not thorough and cache_path:
         cache = _load_cache(cache_path)
@@ -339,10 +338,7 @@ def run(
     keys = [k for k, _ in all_refs]
     n = len(refs)
 
-    if n == 0:  # none was chosen, or all were verified before
-        return not issues, int((time.time() - t0) * 1000), issues, 0
-
-    if console:
+    if console and n:
         if only_keys is not None:
             console.print(f"Validating {n} references (only keys with issues from report/file)...")
         else:

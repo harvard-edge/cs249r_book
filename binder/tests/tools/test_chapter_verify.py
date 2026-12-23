@@ -135,9 +135,10 @@ def test_the_verdict_of_the_cell_placement_check(tmp_path):
     assert chapter_html_verify._lego_focal(tmp_path / "none.qmd")[0] is None
 
 
-@pytest.mark.parametrize(("code", "error"), [(1, "Traceback (most recent call last)"), (-9, "")])
-def test_a_cell_placement_check_that_dies_after_its_summary(monkeypatch, code, error):
-    done = subprocess.CompletedProcess([], code, "FAIL a.qmd  ok=0/1  cross=0  issues=1", error)
+@pytest.mark.parametrize(("code", "issues"), [(1, ""), (-9, "\n  - A: no_prose_refs")])
+def test_a_cell_placement_check_that_dies_after_its_summary(monkeypatch, code, issues):
+    summary = "FAIL a.qmd  ok=0/1  cross=0  issues=1"
+    done = subprocess.CompletedProcess([], code, summary + issues, "")
     monkeypatch.setattr(chapter_html_verify.subprocess, "run", lambda *a, **k: done)
     assert chapter_html_verify._lego_focal(chapter_verify.BOOK_DIR / "a.qmd")[0] is None
 

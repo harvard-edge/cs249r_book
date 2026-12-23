@@ -149,10 +149,13 @@ def test_entries_with_other_authors_are_both_looked_up(lookup):
     assert check(lookup).files_checked == 3
 
 
-def test_an_incomplete_answer_is_an_error(lookup, monkeypatch):
+@pytest.mark.parametrize(
+    "answer", ["verified\n", "verified\tDBLP\t \n", "verified\tDBLP\t\nnot_found\tDBLP\tTitle\n"]
+)
+def test_an_incomplete_answer_is_an_error(lookup, monkeypatch, answer):
     monkeypatch.setattr(
         _references.subprocess, "run",
-        lambda command, **k: subprocess.CompletedProcess(command, 0, "verified\n"))
+        lambda command, **k: subprocess.CompletedProcess(command, 0, answer))
     assert [message[:6] for _, message in found(check(lookup))] == ["error:", "error:"]
 
 
@@ -163,8 +166,16 @@ def test_a_key_in_an_empty_bibliography_is_an_error(lookup):
         "good2020"]
 
 
-def test_an_unknown_key_is_in_the_report(lookup):
-    (lookup.root / "keys.txt").write_text("good2020\nnone2020\n")
+def test_each_chosen_twin_is_reported(lookup):
+    (lookup.root / "keys.txt").write_text("good2020\ntwin2020\n")
+    lookup.answers["A"] = "not_found"
+    result = check(lookup, refs_only_keys_file="keys.txt")
+    assert [issue.file for issue in result.issues] == ["good2020", "twin2020"]
+
+
+@pytest.mark.parametrize("keys", ["good2020\nnone2020\n", "none2020\n"])
+def test_an_unknown_key_is_in_the_report(lookup, keys):
+    (lookup.root / "keys.txt").write_text(keys)
     report = lookup.root / "report.txt"
     result = check(lookup, refs_only_keys_file="keys.txt", refs_output=str(report))
     assert [issue.file for issue in result.issues] == ["none2020"]
