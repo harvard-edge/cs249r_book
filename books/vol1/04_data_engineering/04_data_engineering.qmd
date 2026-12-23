@@ -203,7 +203,7 @@ Like a build, the pipeline that produces a dataset runs in stages, and the chapt
 
 ## Defining Data Engineering {#sec-data-engineering-dataset-as-build}
 
-Treating data as code means giving a dataset the disciplines that code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. These disciplines cover the whole path from source to model, which is how data engineering is defined.
+Treating data as code means giving a dataset the disciplines that code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. These disciplines cover the whole path from source to model.
 
 ::: {#dfn-data-engineering-data-engineering .callout-definition title="Data engineering"}
 
@@ -265,6 +265,16 @@ Unlike a broken software build, which fails loudly at compile or test time, a br
 ### Data cascades {#sec-data-engineering-data-cascades-systematic-foundations-matter-2efe}
 
 An upstream defect can produce a data cascade, in which poor data quality in an early stage amplifies through later stages of the pipeline [@sambasivan2021]. Some invalid inputs trigger immediate software errors, but data can also pass schemas and tests while degrading learned behavior silently until quality issues become severe enough to require expensive investigation, rework, or retraining. In the lifecycle progression sequenced in @fig-cascades, early defects in problem framing and collection bypass intermediate validation and surface only at evaluation and deployment.
+
+::: {#dfn-data-engineering-data-cascade .callout-definition title="Data cascade"}
+
+***Data cascade***\index{Data cascade!definition}\index{Pipeline!cascading failures} is an ML systems failure mode in which upstream data quality problems propagate through collection, labeling, feature engineering, training, evaluation, and deployment, amplifying into downstream model failures or user harm.
+
+1.  **Significance**: Remediation cost scales with the number of downstream artifacts that consumed the corrupted data: feature tables must be regenerated, models retrained, evaluation metrics recomputed, and deployed systems rolled back or patched, so one bad field can invalidate a whole training run and every experiment derived from it.
+2.  **Distinction**: Unlike an isolated data quality bug, a data cascade is defined by propagation and amplification. Each pipeline stage treats its input as trustworthy and converts the defect into new derived state, which hides the root cause as the system moves farther from collection.
+3.  **Common pitfall**: A frequent misconception is that ordinary software tests catch cascades. Corrupted data can satisfy schemas, pass unit tests, and produce successful training jobs while teaching the model the wrong signal, so prevention requires lineage, validation, contracts, and monitoring tied to model behavior.
+
+:::
 
 ::: {.column-margin .margin-pointer}
 ↩ The compounding cost of late-stage data rework builds directly on the constraint propagation principle established in @sec-ml-workflow-decisions-cascade-system-98f4.
@@ -465,16 +475,6 @@ An upstream defect can produce a data cascade, in which poor data quality in an 
 
 \end{tikzpicture}
 ```
-
-:::
-
-::: {#dfn-data-engineering-data-cascade .callout-definition title="Data cascade"}
-
-***Data cascade***\index{Data cascade!definition}\index{Pipeline!cascading failures} is an ML systems failure mode in which upstream data quality problems propagate through collection, labeling, feature engineering, training, evaluation, and deployment, amplifying into downstream model failures or user harm.
-
-1.  **Significance**: Remediation cost scales with the number of downstream artifacts that consumed the corrupted data: feature tables must be regenerated, models retrained, evaluation metrics recomputed, and deployed systems rolled back or patched, so one bad field can invalidate a whole training run and every experiment derived from it.
-2.  **Distinction**: Unlike an isolated data quality bug, a data cascade is defined by propagation and amplification. Each pipeline stage treats its input as trustworthy and converts the defect into new derived state, which hides the root cause as the system moves farther from collection.
-3.  **Common pitfall**: A frequent misconception is that ordinary software tests catch cascades. Corrupted data can satisfy schemas, pass unit tests, and produce successful training jobs while teaching the model the wrong signal, so prevention requires lineage, validation, contracts, and monitoring tied to model behavior.
 
 :::
 
@@ -860,7 +860,7 @@ class KWSProblemTargets:
     kws_latency_limit_ms_str = fmt_time(kws_latency_limit_ms, 'millisecond', precision=0, commas=False)
 ```
 
-Turning that brief exchange into an engineering specification requires targets that reflect how the device actually listens. Overall accuracy is the wrong target, because almost every second of audio contains no wake word, and a detector that never fires would score nearly perfectly. The scenario therefore sets a **keyword detection rate**\index{Keyword detection rate!definition}\index{Keyword spotting!detection rate} of `{python} KWSProblemTargets.kws_accuracy_target_pct_str`, the fraction of spoken wake words the detector catches, measured at a detection threshold that keeps false wakes within the budget the next napkin math box derives. It also requires a response within `{python} KWSProblemTargets.kws_latency_limit_ms_str` and a model small and frugal enough for the device.
+Turning that brief exchange into an engineering specification requires targets that reflect how the device actually listens. Overall accuracy is the wrong target, because almost every second of audio contains no wake word, and a detector that never fires would score nearly perfectly. The scenario therefore sets a **keyword detection rate**\index{Keyword detection rate!definition}\index{Keyword spotting!detection rate} of `{python} KWSProblemTargets.kws_accuracy_target_pct_str`, the fraction of spoken wake words the detector catches, measured at a detection threshold that keeps false wakes within a monthly budget, which napkin math \ref{nbk-data-engineering-false-positive-targets} converts into a per-window false positive rate. It also requires a response within `{python} KWSProblemTargets.kws_latency_limit_ms_str` and a model small and frugal enough for the device.
 
 ```{python}
 #| echo: false
@@ -2479,7 +2479,7 @@ class RealtimePerCore:
 
 :::
 
-The premium comes from this scenario's provisioning assumptions and leaves out storage, buffering, and failover, so the choice still rests on the feature freshness that inference actually needs.
+The estimated premium includes standby cores for streaming recovery but excludes storage, buffering, and the cost of handling an actual failure. The choice therefore depends on whether the required feature freshness justifies the full operating cost.
 
 The ingestion paradigm also shapes how the downstream model trains. Batch ingestion naturally pairs with periodic retraining: data accumulates in storage, an automated job retrains the model on the updated corpus, and a verified checkpoint deploys to serving. Stream ingestion makes that batch boundary less natural, raising the possibility of continuous online learning, in which model weights update directly as events arrive. Continuous updates, however, introduce operational risks that batch checkpoints avoid. Sudden distribution shifts, corrupted records, or adversarial payloads from any public-facing input path can reach the model before any validation check catches them. Most production systems therefore decouple ingestion from training: they stream data into a durable buffer while training on validated batches, reserving continuous online updates for tightly bounded, low-risk domains.
 
@@ -2834,7 +2834,7 @@ scale=1,every node/.append style={scale=1}]
 
 :::
 
-In machine learning systems, the ELT pattern\index{ELT!load first} separates ingestion throughput from downstream feature engineering by writing raw, immutable events directly into scalable storage. Keeping those raw events preserves unparsed fields that may later prove useful, so teams can compute new features over historical data without re-ingesting external source streams. When transformation logic changes or a bug surfaces, engineers recompute features by querying the stored raw events rather than replaying upstream logs. The price is physical and operational: raw events take more storage, shared transforms repeat their work unless their outputs are materialized, and keeping unscrubbed raw payloads makes privacy and retention rules harder to enforce. Napkin math \ref{nbk-data-engineering-cost-transformation-placement} prices these trade-offs on a daily clickstream workload and finds that the answer turns on one accounting choice, whether ELT must keep its own raw copy in the warehouse.
+In machine learning systems, the ELT pattern\index{ELT!load first} separates ingestion throughput from downstream feature engineering by writing raw, immutable events directly into scalable storage. Keeping those raw events preserves unparsed fields that may later prove useful, so teams can compute new features over historical data without re-ingesting external source streams. When transformation logic changes or a bug surfaces, engineers recompute features by querying the stored raw events rather than replaying upstream logs. The price is physical and operational: raw events take more storage, shared transforms repeat their work unless their outputs are materialized, and keeping unscrubbed raw payloads makes privacy and retention rules harder to enforce. Napkin math \ref{nbk-data-engineering-cost-transformation-placement} prices these trade-offs on a daily clickstream workload in which ELT must keep its own raw copy in the warehouse.
 
 ```{python}
 #| echo: false
@@ -3050,7 +3050,7 @@ class KSTest:
     sample_sizes_math = fmt_math(f"\\DriftTestSampleSize_0 = \\DriftTestSampleSize_t = {n_train}")
 ```
 
-Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} works one example.
+Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} applies the test to clip loudness, where the sample sizes set how large a gap between the two distributions counts as drift.
 
 [^fn-ks-test-drift]: **Kolmogorov-Smirnov (K-S) test**\index{Kolmogorov-Smirnov test!drift detection}: A nonparametric test that measures the maximum distance between two empirical cumulative distribution functions without assuming a parametric distribution family [@berger2014kolmogorov]. In ML pipelines, the K-S test is commonly used as a univariate continuous-feature drift detector, with thresholds such as `{python} KSTest.alert_math` serving as investigation triggers rather than universal failure rules. Discrete and categorical variables require tests and calibrations appropriate to their distributions.
 
@@ -3111,7 +3111,7 @@ A dataset can be mechanically perfect (no nulls, correct types) but semantically
 
 :::
 
-Once validation becomes code, expectation suites become versioned artifacts alongside training code. When training code changes, expectation updates keep data contracts evolving with it. This coupling reduces the risk of silent divergence where code assumes data properties that the upstream pipeline no longer provides; @lst-data-expectations demonstrates this pattern by defining explicit constraints on column ranges, nullability, uniqueness, and categorical sets.
+An age-range check would accept every record in the default-value failure, so the suite also needs a check on the distribution of ages across the batch. Both kinds of checks become versioned artifacts alongside training code. When training code changes, expectation updates keep data contracts evolving with it. This coupling reduces the risk of silent divergence where code assumes data properties that the upstream pipeline no longer provides; @lst-data-expectations demonstrates this pattern by defining explicit constraints on column ranges, nullability, uniqueness, and categorical sets.
 
 ::: {#lst-data-expectations lst-cap="**Data Quality Assertions**: A Great Expectations suite checks age range, identifier presence and uniqueness, and allowed country codes, then raises an error when validation fails."}
 
@@ -4053,7 +4053,7 @@ If a training script standardizes features using the training set's mean and var
 
 :::
 
-Violating the imperative produces training-serving skew silently, because the model still accepts a numerically valid vector computed under different rules, so neither exception tracking nor latency monitoring registers the failure [@sculley2015hidden; @baylor2017].
+Violating the imperative produces training-serving skew [@sculley2015hidden; @baylor2017].
 
 ::: {#dfn-model-serving-training-serving-skew .callout-definition title="Training-serving skew"}
 
@@ -4511,8 +4511,6 @@ On the offline side of that pair, time-travel queries\index{Time travel!feature 
 
 Feature stores enforce point-in-time correctness using an **as-of join**\index{As-of join!definition}\index{As-of join!point-in-time correctness} (temporal join): for every observation at timestamp $\ObservationTimestamp$, the retrieval engine joins the most recent feature record whose update timestamp satisfies $\FeatureUpdateTimestamp\le \ObservationTimestamp$. Here $\FeatureUpdateTimestamp$ must record when the feature value became available in the store rather than merely when the underlying real-world event occurred. If a user action occurred before $\ObservationTimestamp$ but arrived late over the network or entered through a later backfill, the live serving path at $\ObservationTimestamp$ could not see it. Excluding records that were not yet ingested at $\ObservationTimestamp$ ensures that timestamp ordering prevents both training-serving skew and future-information leakage across the upstream feature tables.
 
-Every processing choice in this section, from cleaning and scaling to placement, idempotency, and feature retrieval, leaves derived state that downstream training depends on. Whether features are computed in a loader, materialized in storage, or served from a feature store, those choices remain ephemeral until the build pins them into a single, immutable artifact.
-
 ::: {#chk-data-engineering-defensive-processing .callout-checkpoint title="Defensive processing"}
 
 Training-serving skew is a common cause of silent production degradation.
@@ -4523,6 +4521,8 @@ Training-serving skew is a common cause of silent production degradation.
 - [ ] **Data leakage**: Can you identify the three main leakage paths across a split boundary—group-correlated records, pre-split preprocessing fits, and temporal look-ahead joins—and name the pipeline control that blocks each one?
 
 :::
+
+Every processing choice in this section, from cleaning and scaling to placement, idempotency, and feature retrieval, leaves derived state that downstream training depends on. Whether features are computed in a loader, materialized in storage, or served from a feature store, those choices remain ephemeral until the build pins them into a single, immutable artifact.
 
 ::: {.quiz type="mcq" answer="B"}
 Training and serving share identical normalization code, but serving recomputes the mean and variance on each incoming batch. What results?
@@ -5929,7 +5929,7 @@ The edge KWS failure contains four distinct categories of data debt. The silent 
 
 The first category is **documentation debt**\index{Documentation debt!definition}\index{Documentation debt!data provenance}: data provenance, column meanings, and collection parameters go unrecorded. When datasets omit datasheets or data cards [@gebru2021; @pushkarna2022], feature columns lack descriptions, and transformation steps stay undocumented, pipeline maintenance breaks down as soon as team members change. As @sambasivan2021 demonstrate, missing metadata and unrecorded collection practices trigger compounding data cascades across high-stakes systems. Downstream engineers must reverse-engineer feature meanings from old ingestion scripts, provenance audits fail compliance checks, and unstated assumptions, such as sensor dynamic ranges or unit conventions, cause silent prediction errors when upstream sensors change.
 
-The second category, **schema debt**\index{Schema debt!definition}\index{Schema debt!workarounds}, grows out of accumulated transformation workarounds and uncoordinated migrations. When upstream services change payload structures or field meanings, teams often apply local patches, such as regex string extraction or fallback NULL coercions, rather than updating data contracts at the producer boundary. Over time, these patches build brittle parsing layers full of version-conditional branches, duplicate timestamp parsers, and defensive type conversions. At the ingestion boundary, an unvalidated schema change can silently change the shape of the model's input, drop features, or map new category values onto codes the model has never seen. As the pipeline jungle analysis showed (@sec-data-engineering-data-cascades-systematic-foundations-matter-2efe), upstream contract violations often surface downstream as model convergence failures or serving anomalies.
+The second category, **schema debt**\index{Schema debt!definition}\index{Schema debt!workarounds}, grows out of accumulated transformation workarounds and uncoordinated migrations. When upstream services change payload structures or field meanings, teams often apply local patches, such as regex string extraction or fallback NULL coercions, rather than updating data contracts at the producer boundary. Over time, these patches build brittle parsing layers full of version-conditional branches, duplicate timestamp parsers, and defensive type conversions. At the ingestion boundary, an unvalidated schema change can silently change the shape of the model's input, drop features, or map new category values onto codes the model has never seen. As the retyped ZIP code in example \ref{exmp-data-engineering-pipeline-jungle} showed, an unenforced contract upstream can surface downstream as a silent change in the model's decisions.
 
 The third category, **quality debt**\index{Quality debt!definition}\index{Quality debt!uncorrected errors}, consists of known data defects left uncorrected to meet delivery deadlines or compute budgets. A training corpus with a 3 percent label error rate carries concrete quality debt: every training run on that corpus fits the model against corrupted targets. Quality debt compounds when model predictions feed downstream models as features or pseudo-labels (predictions reused as training labels), spreading label noise across dependent services. Warning signs include rising annotation disagreements, unaddressed demographic gaps, and unpurged near-duplicate records that inflate validation scores through data leakage.
 

@@ -2617,7 +2617,7 @@ Pruning and factorization both modify the parameterization of an existing model,
 
 ### Knowledge distillation {#sec-model-compression-knowledge-distillation-1842}
 
-The camera pipeline's MobileNetV2 does not have to learn its task from labels alone. A ResNet-50 trained for the same task needs `{python} ModelDeviceComparison.resnet_mb_str` of FP32 weights and `{python} ModelDeviceComparison.resnet_gflop_str` per image against MobileNetV2's `{python} ModelDeviceComparison.mobilenet_mb_str` and `{python} ModelDeviceComparison.mobilenet_mflop_str` (@tbl-model-vs-device). ResNet-50 requires more arithmetic per frame, yet its output distribution carries information that labels do not. Knowledge distillation\index{Knowledge distillation!overview} trains a compact *student* network, here MobileNetV2, to reproduce the output behavior and representations of an overparameterized *teacher*, here ResNet-50 [@hinton2015distilling; @sanh2019distilbert]. While the term borrows from chemical purification,[^fn-distillation-etymology-chemistry] the systems mechanism is algorithmic. Distillation transfers the information in the teacher's outputs across architectures, amortizing a one-time training phase across millions of lower-latency inference queries.
+The camera pipeline's MobileNetV2 does not have to learn its task from labels alone. A ResNet-50 trained for the same task needs `{python} ModelDeviceComparison.resnet_mb_str` of FP32 weights and `{python} ModelDeviceComparison.resnet_gflop_str` per image against MobileNetV2's `{python} ModelDeviceComparison.mobilenet_mb_str` and `{python} ModelDeviceComparison.mobilenet_mflop_str` (@tbl-model-vs-device). ResNet-50 requires more arithmetic per frame, yet its output distribution carries information that labels do not. Knowledge distillation\index{Knowledge distillation!overview} trains a compact *student* network, here MobileNetV2, to reproduce the output behavior and representations of an overparameterized *teacher*, here ResNet-50 [@hinton2015distilling; @sanh2019distilbert].[^fn-distillation-etymology-chemistry]
 
 ::: {#dfn-model-compression-knowledge-distillation .callout-definition title="Knowledge distillation"}
 
@@ -3197,7 +3197,7 @@ Dynamic control also adds a quality failure mode. Poorly calibrated gates undera
 Structural methods relocate deployment cost in different ways.
 
 - [ ] **Structured vs. unstructured pruning**: compare how each pattern interacts with GPU and TPU execution.
-- [ ] **Distillation vs. pruning**: explain why a dense student may preserve accuracy better than aggressive pruning while requiring additional training.
+- [ ] **Distillation vs. pruning**: explain why a dense student may run faster than an unstructured sparse model of similar size, and what additional training it requires.
 - [ ] **NAS selection**: identify when hardware-specific constraints and deployment scale justify architecture search rather than manual design.
 - [ ] **Factorization cost**: explain why fewer stored parameters and MACs may not reduce latency when two factor operations add launches and an intermediate tensor.
 - [ ] **Adaptive computation**: explain why early exit can cut latency at batch size one yet fragment batched execution on a GPU.
@@ -3654,7 +3654,7 @@ Which saving matters depends on where the workload sits. Under the iron law of M
 *The machine's memory capacity, not arithmetic, now sets the constraint.*
 :::
 
-Recommendation models show the placement benefit at its largest, at the far extreme of memory capacity, where the question is no longer how many joules each byte costs but whether the bytes fit in memory. There, quantization must shrink the dominant memory structures enough to reside in the host machine's physical memory. When an embedding table outgrows a single accelerator's HBM, reducing bytes per entry determines whether the table fits on the node at all.
+Recommendation models show the placement benefit at its largest, at the far extreme of memory capacity, where the question is no longer how many joules each byte costs but whether the bytes fit in memory. An embedding table that outgrows a single accelerator's HBM must either be split across devices or be stored in fewer bytes per entry.
 
 ::: {#lhs-model-compression-dlrm-embedding-quantization .callout-lighthouse title="DLRM and embedding quantization"}
 
@@ -3715,7 +3715,7 @@ In FP32, even the compact DS-CNN architecture moves `{python} CameraRunningCase.
 
 :::
 
-Together, DLRM (lighthouse \ref{lhs-model-compression-dlrm-embedding-quantization}) and the TinyML lighthouse \ref{lhs-model-compression-tinyml-quantization-imperative} illustrate the two operational extremes of this memory constraint. DLRM uses lower precision to fit embedding tables that can reach terabytes into host memory; TinyML uses lower precision to keep every inference within a tiny energy envelope and a few hundred kilobytes of on-chip SRAM. Across both extremes, reducing numerical precision attacks physical execution costs on two fronts, arithmetic energy and latency in the ALU and byte traffic across the memory bus. Both savings assume that the low-precision values still represent the model faithfully, and producing such values is the job of the quantization methods.
+Together, DLRM (lighthouse \ref{lhs-model-compression-dlrm-embedding-quantization}) and the TinyML lighthouse \ref{lhs-model-compression-tinyml-quantization-imperative} illustrate the two operational extremes of this memory constraint. DLRM uses lower precision to fit embedding tables that can reach terabytes into the memory of fewer accelerators; TinyML uses lower precision to keep every inference within a tiny energy envelope and a few hundred kilobytes of on-chip SRAM. Across both extremes, reducing numerical precision attacks physical execution costs on two fronts, arithmetic energy and latency in the ALU and byte traffic across the memory bus. Both savings assume that the low-precision values still represent the model faithfully, and producing such values is the job of the quantization methods.
 
 ### Quantization methods {#sec-model-compression-precision-reduction-strategies-db83}
 
@@ -5464,13 +5464,13 @@ Instead of using mixed precision, AWQ multiplies each salient weight channel, id
 Quantization design review criteria:
 
 - [ ] **INT8 memory vs. energy**: Explain why INT8's per-operation energy saving can exceed 4$\times$ while its end-to-end energy saving is usually smaller.
-- [ ] **QAT vs. PTQ**: Evaluate the architectural advantages of quantization-aware training over post-training quantization, identifying the accuracy and retraining cost trade-offs that justify auxiliary optimization.
+- [ ] **QAT vs. PTQ**: Explain why quantization-aware training can recover accuracy lost during post-training quantization and identify when that recovery justifies the additional training cost.
 - [ ] **Bit-width speedup**: For GPT-2 XL decoding on the phone, estimate FP16 versus INT4 weight bytes and the ideal weight-traffic speedup bound. Identify the conditions under which weight-traffic reduction approaches a proportional latency gain, and explain how KV traffic or a separate dequantization pass can limit that gain.
 - [ ] **Compute versus bandwidth**: Explain why the same FP16-to-INT8 change can roughly double throughput on a compute-bound layer and halve time on a bandwidth-bound one for different reasons.
 
 :::
 
-These speedups are bounds computed from bytes and peak rates. Whether a deployed model reaches them depends on how its compressed operations are lowered onto kernels, which is the third tier of the stack.
+The speedups estimated in the worked examples are bounds computed from bytes, register widths, and peak rates. Whether a deployed model reaches them depends on how its compressed operations are lowered onto kernels, which is the third tier of the stack.
 
 ```{python}
 #| echo: false
@@ -6854,7 +6854,7 @@ plt.close()
 
 ::: {#chk-model-compression-efficiency-frontier .callout-checkpoint title="The efficiency frontier"}
 
-Optimization can remove avoidable costs or trade among efficient operating points.
+A candidate is dominated when another is at least as accurate and no more costly, and is strictly better in one of the two. The candidates that are not dominated form the efficiency frontier, and its knee is the region beyond which further cost savings require much larger accuracy losses.
 
 **Trade-offs**
 
@@ -7093,7 +7093,7 @@ plt.close()
 
 :::
 
-A modeled BERT-Base pipeline attaches numbers to the same staging. Pruning, distillation, and quantization together reduce its footprint from `{python} BertCompression.full_mb_str` to `{python} BertCompression.compressed_mb_str` (rounded), a `{python} BertCompression.compression_ratio_mult_str` raw-footprint reduction. Each stage addresses a distinct bottleneck. Structural pruning removes redundant matrix multiplications, distillation supervises the compact student to recover representational capacity, and quantization packs weights and activations into lower-bit integers to relieve memory bandwidth pressure.
+A modeled BERT-Base pipeline attaches numbers to the same staging. Pruning, distillation, and quantization together reduce its footprint from `{python} BertCompression.full_mb_str` to `{python} BertCompression.compressed_mb_str` (rounded), a `{python} BertCompression.compression_ratio_mult_str` raw-footprint reduction. The size ratio alone does not show how much accuracy each stage costs or recovers, or what is lost when quantization runs before pruning.
 
 ::: {#exmp-model-compression-bert-base-mobile-deployment-pipeline .callout-example title="BERT-Base mobile deployment pipeline"}
 
