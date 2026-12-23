@@ -12,11 +12,15 @@ copied into that slide's notes pane, so presenter view shows the script.
 Each note starts at its timing tag, "[N min]". Handout and notes PDFs passed
 in a batch glob are skipped.
 
+Descriptions: each slide picture carries alternative text for screen readers,
+made of the words on the page and the descriptions of its pictures, which the
+theme writes into the PDF (images/alt.tex in each deck).
+
 Requirements:
     - pdftoppm (poppler-utils): apt install poppler-utils / brew install poppler
     - python-pptx:             pip install python-pptx
     - Pillow:                  pip install Pillow
-    - PyMuPDF (speaker notes): pip install pymupdf
+    - PyMuPDF (speaker notes, descriptions): pip install pymupdf
 
 Usage:
     python3 pdf2pptx.py input.pdf                    # -> input.pptx
@@ -321,6 +325,34 @@ def read_notes(pdf_path: str, pages: int) -> list:
     return notes
 
 
+PICTURE_ALT = re.compile(rb"/Span\s*<<\s*/Alt\s*<([0-9A-Fa-f]+)>\s*>>\s*BDC")
+
+
+def read_descriptions(pdf_path: str) -> list[str]:
+    """Alternative text for each page: its words, then its picture descriptions."""
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        return []
+    out = []
+    with fitz.open(pdf_path) as doc:
+        for page in doc:
+            # Leave out the navigation bar at the top and the footer.
+            w, h = page.rect.width, page.rect.height
+            text = page.get_text("text", clip=fitz.Rect(0, h * 0.06, w, h * 0.95), sort=True)
+            pictures = []
+            for code in PICTURE_ALT.findall(page.read_contents()):
+                alt = bytes.fromhex(code.decode()).decode("utf-16")
+                if alt not in pictures:
+                    pictures.append(alt)
+            words = " ".join(text.split())
+            if pictures:
+                words = f"{words} Pictures: {' '.join(pictures)}".strip()
+            # Control characters are not allowed in the file's XML.
+            out.append(re.sub(r"[\x00-\x1f\ufffe\uffff]", " ", words))
+    return out
+
+
 def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
     """Convert a single PDF to PPTX. Returns stats dict."""
     from pptx import Presentation
@@ -342,11 +374,14 @@ def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
         copy_properties(pdf_path, prs)
 
         notes = read_notes(pdf_path, len(images))
+        described = read_descriptions(pdf_path)
         for k, img_path in enumerate(images):
             slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank
-            slide.shapes.add_picture(
+            picture = slide.shapes.add_picture(
                 img_path, Emu(0), Emu(0), prs.slide_width, prs.slide_height
             )
+            if described and described[k]:
+                picture._element.nvPicPr.cNvPr.set("descr", described[k])
             if notes and notes[k]:
                 slide.notes_slide.notes_text_frame.text = notes[k]
 
