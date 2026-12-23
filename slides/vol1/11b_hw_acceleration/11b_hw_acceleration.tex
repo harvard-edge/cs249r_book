@@ -63,11 +63,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Part 1 of hardware acceleration (Lecture 11) established the two performance ceilings of an accelerator, peak arithmetic rate and memory bandwidth. Part 2 asks how a computation actually reaches the roofline those ceilings define. Reaching it depends on how the work is mapped onto the chip: choosing which operand stays near arithmetic, sizing tiles to fit on-chip capacity, aligning shapes to fill whole tiles and parallel waves, and relying on compilers to search the mapping space.
+  In the last lecture we found the two limits on any accelerator, how fast it can calculate and how fast its memory can feed it. The roofline drew those limits as a ceiling. A ceiling says what is possible, and it does not say how to get there. Today we study the mapping, which is the plan that decides where each operand sits and in what order the work runs. Lecture 10b used the same word for turning real numbers into integers, and the two are unrelated. A chip reaches its ceiling only when that plan is a good one.
 
   \notecue{Teach}{Read the thesis aloud once. The full lecture totals 72 minutes; skipping the slides marked Optional leaves a complete 50-minute Core lecture.}
 
-  \notecue{Next}{Compare a naive CUDA matrix-multiply kernel against NVIDIA's cuBLAS library on one GPU to see how much speed depends on mapping alone.}
+  \notecue{Next}{We begin by asking how much speed the plan alone can be worth.}
 }
 \mlsystitle{Hardware Acceleration, Part~2}{A chip reaches its roofline only when the mapping keeps the right operand in the right tier.}{cover_hw_acceleration_blueprint.png}
 
@@ -81,15 +81,13 @@
   \mlsyscredit{Boehm, ``How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog,'' 2022 (siboehm.com), results table; GPU and matrix size from the article's text. 75$\times$ derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    In 2022, engineer Simon Boehm published a CUDA optimization worklog on an NVIDIA RTX A6000 GPU, running FP32 kernels without using Tensor Cores to test how close a ladder of progressively tuned kernels climbs toward cuBLAS, NVIDIA's linear algebra library (Lecture 7). On a 4,096 by 4,096 FP32 multiply, his naive kernel with one thread per output reaches 309 GFLOP/s. Predict how much faster cuBLAS runs it.
+    To see what a mapping is worth, we hold everything else fixed. In 2022 an engineer named Simon Boehm took one GPU, an RTX A6000, and one job, multiplying two 4,096-square matrices in FP32. His simplest correct kernel, with one thread computing each output, reached 309 GFLOP/s. He then improved it step by step toward cuBLAS, the matrix library NVIDIA tunes for its own chips, and published a log of every version. How far ahead of the simple kernel do you expect the library to be?
 
-    \notecue{Check}{The answer is C, 75 times faster. cuBLAS reaches 23,250 GFLOP/s (23,249.6 / 309.0 = 75.2, derived), doing the same arithmetic on the same GPU for the same answer. Every intermediate rung changes only where operands live and how often they cross memory tiers (Section 2 inspects two; the synthesis names every rung). Option A assumes any correct kernel runs near peak; D mistakes a software-mapping gap for a hardware gap.}
+    \notecue{Check}{The answer is C, 75 times. Both programs perform the same multiplications and additions on the same chip and return the same answer, so the gap cannot come from the hardware or from skipped work. It comes from how often each operand has to travel from slow memory. A guess of 2 times assumes that any correct program already runs near the chip's limit, and this one did not.}
 
-    \notecue{Watch for}{These timings are FP32 non-Tensor-Core measurements from one engineer's worklog on one GPU. Part 1 set the ceiling; this lecture builds the schedule.}
+    \notecue{Watch for}{These are one engineer's FP32 measurements on one GPU, and his kernels do not use the Tensor Cores.}
 
     \notecue{Teach}{Have the class vote A through D before revealing the cuBLAS bar.}
-
-    \notecue{Next}{Recall what Part 1's roofline promised for ResNet-50's stage-3 convolution on an H100.}
   }
 \end{frame}
 
@@ -97,47 +95,47 @@
   \mlsysactivity{Recall}{1.5 min}
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
-      {\Large\bfseries Question of the day}\\[0.3cm]
-      \small H100, FP16:\\[0.1cm]
-      What is the ridge point?\\[0.1cm]
+      \small What is the H100's FP16 ridge point?\\[0.1cm]
       Where does ResNet-50's stage-3 3$\times$3 conv sit at batch 32?\\[0.1cm]
-      What rate does the roofline allow it?\\[0.15cm]
-      \mlsysphoto[width=0.62\textwidth,height=1.1cm,keepaspectratio]{nvidia-h100-pcie.jpg}
+      What rate does the roofline allow it?\\[0.4cm]
+      \mlsysphoto[width=\textwidth,height=1.9cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.02cm]
+      {\footnotesize\textcolor{midgray}{H100 PCIe card; plot uses the SXM}}
     \end{column}
     \begin{column}{0.58\textwidth}
       \centering
-      \uncover<2->{\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{recall_roof.pdf}\\[0.1cm]
-        {\small Ridge 295; conv 563 FLOP/byte; ceiling 989 TFLOP/s.}}
+      \uncover<2->{\safeimg[width=\textwidth,height=3.9cm,keepaspectratio]{recall_roof.pdf}}
     \end{column}
   \end{columns}
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.5 and 11.10. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    That gap shows that a chip's roofline is only an upper bound. Before looking at the plot, recall three FP16 figures from Lecture 11 for an H100 GPU. What is its ridge point, where does ResNet-50's stage-3 $3\times 3$ convolution sit at batch 32, and what rate does the roofline allow?
+    A gap that large should change how we read the roofline from the last lecture. There we placed one layer of ResNet-50, a stage-3 convolution, on the H100's roofline at FP16. Before looking at the plot, try to recall three things. Where is the ridge, the point at which the limit changes from memory to arithmetic? On which side of it does this layer fall? What rate does the roofline then allow?
 
-    \notecue{Check}{The H100 FP16 ridge is 295.2 FLOP/byte (295 on the slide), from 989 TFLOP/s over 3.35 TB/s. ResNet-50's stage-3 $3\times 3$ convolution at batch 32 sits above the ridge at 563.1 FLOP/byte (563), allowing up to 989 TFLOP/s. A tempting mistake is treating that ceiling as automatic, whereas the roofline assumes an optimal schedule without saying how to construct or discover it.}
+    \notecue{Check}{The ridge is at 295 FLOP/byte. The layer performs 563 operations for every byte it moves, so it sits to the right of the ridge, where memory can keep up and arithmetic is the limit. The roofline therefore allows the full 989 TFLOP/s. That rate is only a limit, because the roofline assumes a schedule that moves each byte no more often than it must. A careless schedule moves the same bytes many times, as the simple kernel did, and never comes near the ceiling.}
 
-    \notecue{Watch for}{The photo shows an H100 PCIe card, while the numbers describe the SXM module.}
+    \notecue{Watch for}{The photo shows the PCIe card, while the numbers describe the SXM module.}
 
     \notecue{Teach}{Give 45 seconds of closed-note written recall before showing the plot.}
-
-    \notecue{Next}{Review the driving question, four learning outcomes, and three running workloads.}
   }
 \end{frame}
 
 \begin{frame}{How does a computation get mapped onto the chip?}
   \vspace{-0.1cm}
   {\normalsize By the end of today you will be able to:}\\[0.25cm]
-  \thumbline{thumb_trace2_step5}{Trace a systolic array cycle by cycle and estimate how much input keeps it busy.}\\[0.15cm]
-  \thumbline{thumb_capacity_step4}{Count the traffic of a loop order and a tile, and test a tile against on-chip capacity.}\\[0.15cm]
-  \thumbline{thumb_wave_step2}{Predict what a shape one past a tile, or one past a wave, costs.}\\[0.15cm]
-  \thumbline{thumb_compiler_step4}{Say what a compiler decides, and diagnose a kernel that misses its fast path.}\par\vspace{0.2cm}
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+    \item Trace a systolic array cycle by cycle and estimate how much input keeps it busy.
+    \item Choose a tile that fits on the chip and count the memory traffic it saves.
+    \item Predict the cost of a layer whose shape does not fill its tiles.
+    \item Explain what a compiler chooses, and find out why a kernel runs slowly.
+  \end{enumerate}\endgroup\par\vspace{0.2cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    The roofline leaves a driving question. How does a computation get mapped onto an accelerator's arrays and memory tiers, and what does each mapping choice cost? Each of the four outcomes pairs with an anchor figure from the lecture. Three running cases carry the ideas across scales. Boehm's 4,096-square matrix multiply from the hook anchors kernel optimization, the chapter's dense layer ($512\times 256$ weights at batch 32) anchors traffic counts, and ResNet-50 on the H100 anchors compiler stages and the closing activation journey. The bottom strip highlights the iron law's Seconds per FLOP factor (Lecture 1) because better mapping speeds execution while leaving the FLOP count unchanged.
+    This gives us the question for today. How does a computation get mapped onto a chip, and what does each choice cost? We work from the inside out. We first watch single values move through an array of multipliers. We then choose blocks of values that fit in on-chip memory. After that we ask how a compiler makes these choices for a whole model, and we finish by following one tensor through the entire chip.
 
-    \notecue{Next}{Section 1 begins by tracing a systolic array cycle by cycle.}
+    Three examples will return throughout. They are Boehm's matrix multiply, a small dense layer from the chapter, and ResNet-50 on the H100.
+
+    The strip at the bottom shows which part of the iron law we are working on. Mapping leaves the number of operations alone and reduces the seconds each one takes.
   }
 \end{frame}
 
@@ -146,9 +144,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Recall from Lecture 11 (Part 1) that a weight-stationary systolic array holds one weight per cell while inputs and partial sums step between neighboring cells on every clock tick. Section 1 looks inside that grid to answer how operands meet on time, what filling and draining the array costs, and how loop order picks which operand stays resident.
-
-  \notecue{Next}{Trace skewed input arrivals across a 2 by 2 systolic array.}
+  We start with the smallest piece, the systolic array from the last lecture. Each cell holds one weight, and values pass from neighbor to neighbor on every clock tick. In this section we ask how the right values manage to meet, how long the array takes to fill and empty, and what decides which value stays in the cell.
 }
 \mlsysdivider{What happens inside a systolic array, cycle by cycle?}{Hardware Acceleration, \S11.4.4, \S11.7.4, \S11.7.5 (the 2$\times$2 trace)}
 \section{The Array}
@@ -156,7 +152,7 @@
 \begin{frame}{Skewed inputs make the right operands meet}
   \mlsysactivity{Predict}{1 min}
   \centering
-  \mlsyssteps[width=\textwidth,height=5.15cm,keepaspectratio]{trace2_step}{5}\\[0.05cm]
+  \mlsyssteps[width=\textwidth,height=4.95cm,keepaspectratio]{trace2_step}{5}\\[0.05cm]
   \small
   \only<1|handout:0>{$C = AB$ on a 2$\times$2 array: PE$_{rc}$ holds weight $b_{rc}$.}%
   \only<2|handout:0>{In cycle 1, $a_{00}b_{00}$ reaches PE$_{10}$ (holding $b_{10}$); which activation must meet it?}%
@@ -166,13 +162,13 @@
   \mlsyscredit{Hardware Acceleration, \S11.7.5 (the 2$\times$2 trace) and figure 5 (interactive Explore figure: Systolic Array Dataflow); Kung 1982. $C_{10}$ and $C_{11}$ follow the same stagger.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Why must inputs enter staggered? In the systolic array of H. T. Kung and Charles Leiserson (Kung 1982, recalled from Lecture 11), neighboring processing elements (PEs) pass operands directly at one hop per cycle. In this 2 by 2 trace of $C = AB$ ($C_{00} = a_{00}b_{00} + a_{01}b_{10}$), each PE holds one weight, activations move right, and partial sums move down. At cycle 0, $a_{00}b_{00}$ forms in $\text{PE}_{00}$ and shifts to $\text{PE}_{10}$ ($b_{10}$) at cycle 1. Predict which activation must meet it.
+    A cell in this array never looks up its operands. It multiplies whatever arrives, so the right values must arrive together. Take a 2 by 2 array computing $C = AB$. The weights $b$ stay in the cells, or processing elements (PEs), while the activations $a$ move right and the partial sums move down.
 
-    \notecue{Check}{The answer is $a_{01}$, entering row 1 one cycle late so operands sharing the reduction index (the dot product's summation index) form $a_{01}b_{10}$ for $C_{00}$. Starting all rows together mismatches indices. As $C_{00}$ exits, $a_{00}$ moves right and $a_{10}$ enters $\text{PE}_{00}$; $C_{01}$ and $C_{10}$ exit in cycle 2 and $C_{11}$ in cycle 3, taking four cycles for two rows.}
+    Follow the first output, $C_{00} = a_{00}b_{00} + a_{01}b_{10}$. In cycle 0 the top-left cell forms the first product. In cycle 1 that product moves down to the cell holding $b_{10}$. Which activation should be waiting there, and when must it have entered?
+
+    \notecue{Check}{It must be $a_{01}$, because only $a_{01}b_{10}$ completes this sum. The partial sum needs one cycle to move down, so $a_{01}$ has to enter the second row one cycle after $a_{00}$ enters the first. If both rows started together, $a_{01}$ would pass through before its partial sum arrived. This stagger is called skew, and it is why two input rows take four cycles here.}
 
     \notecue{Teach}{Pause at cycle 1 and ask which activation must reach $\text{PE}_{10}$ before showing $a_{01}$.}
-
-    \notecue{Next}{Scale this skew to a 4 by 4 array to see fill, steady state, and drain.}
   }
 \end{frame}
 
@@ -182,13 +178,11 @@
   \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5 (one hop per cycle). Weight loading not shown.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Because skewed rows enter one cycle apart, a larger array spends cycles filling and draining. Here a 4 by 4 array streams 8 input rows past one held weight tile, with cell numbers showing the active input row. At cycle 2, the array is still filling, with only 6 of 16 cells active. By cycle 6, all 16 cells run full, yet steady state (every cell busy) lasts only cycles 6 and 7. By cycle 11, the array drains back to 6 active cells. For $B$ rows on an $N$ by $N$ array, eight rows take $B + 2N - 2 = 8 + 8 - 2 = 14$ cycles, averaging 57 percent utilization. Sending more input rows per weight load raises that share.
+    The stagger has a cost, which is easier to see on a larger array. Here eight input rows pass through a 4 by 4 array, and the number in each orange cell is the input row it is working on. The work enters at the top-left corner and spreads diagonally. Early on, most cells have nothing to do yet, and near the end most have nothing left to do. All 16 cells are busy only in cycles 6 and 7.
 
-    \notecue{Watch for}{This count omits the cycles required to preload the weight tile, which lowers real utilization further.}
+    The count follows from the picture. The eight rows enter one per cycle, and the last of them still needs $2N - 2$ more cycles to cross the array and leave. For $N = 4$ that makes 14 cycles, so the array is busy 57 percent of the time. The filling and draining cost the same however many rows we send, so a longer stream of rows spreads that cost more thinly.
 
-    \notecue{Teach}{For a 50-minute class, skip this 4 by 4 animation and deliver the one-sentence fill-and-drain summary after the TPUv4i floorplan.}
-
-    \notecue{Next}{Examine a fabricated TPUv4i die to see how real systolic arrays behave on production workloads.}
+    \notecue{Teach}{For a 50-minute class, skip this animation and give the one-sentence summary of fill and drain on the TPUv4i slide.}
   }
 \end{frame}
 
@@ -210,17 +204,15 @@
   \mlsyscredit{Jouppi et al., ``Ten Lessons From Three Generations Shaped Google's TPUv4i,'' ISCA 2021: Figure 6 (floorplan), Tables 1 and 7. 65,536 = 4 $\times$ 128 $\times$ 128.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Real systolic arrays are far larger than toy grids. Google's TPUv4i inference chip (Jouppi et al. 2021, Figure 6, Tables 1 and 7, the study recalled from Lecture 11) integrates four 128 by 128 systolic matrix multiply units (MXUs) per core, totaling 65,536 MACs per cycle (derived). Those MXUs occupy only 11 percent of the die area, beside 28 percent common on-chip memory (CMEM), confirming that most silicon feeds compute. Across eight Google production applications, measured utilization averages 33 percent of peak FLOP/s. Fill, drain, small batches, and memory traffic leave the arrays idle two-thirds of the time.
+    Production arrays are much larger than our examples. This is the floorplan of TPUv4i, a chip Google built for inference. The four blocks marked MXU, for matrix multiply unit, are its systolic arrays, each 128 cells on a side. Together they can perform 65,536 multiply-accumulates in a cycle.
 
-    \notecue{Watch for}{TPUv4i is the inference sibling of TPU v4, and both share the 128 by 128 MXU geometry.}
+    Two things on this slide are worth noticing. The first is how little of the chip the arrays occupy. They take 11 percent of the area, while the on-chip memory beside them takes 28 percent. Most of the silicon is there to keep the multipliers fed. The second is that feeding them is still hard. Across eight of Google's production applications, the chip averaged 33 percent of its peak rate. Filling and draining is one reason an array falls short of its peak, and small batches and memory traffic are others.
 
-    \notecue{Teach}{If skipping both optional fill-and-drain slides in a 50-minute class, state here that skewed fill and drain add $2N - 2$ cycles per weight load, so a 128 by 128 array needs hundreds of input rows to stay busy.}
-
-    \notecue{Next}{Estimate how many input rows a 128 by 128 array needs per weight load to stay busy.}
+    \notecue{Teach}{If skipping the optional fill-and-drain slides, say here that filling and draining adds $2N - 2$ cycles per weight load, so a 128 by 128 array needs hundreds of input rows to stay busy.}
   }
 \end{frame}
 
-\begin{frame}{A 128$\times$128 array needs hundreds of rows per load}
+\begin{frame}{A 128$\times$128 array needs hundreds of rows to stay busy}
   \mlsysactivity{Estimate}{1.5 min}
   \begin{columns}[c]
     \begin{column}{0.37\textwidth}
@@ -242,15 +234,13 @@
   \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5; 128$\times$128 as in TPU v4 (Jouppi et al. 2023). Idealized: weight loading ignored.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    One reason those production arrays sit idle two-thirds of the time is that fill and drain grow with array width. For TPU v4's $N=128$, the busy fraction $B/(B+2N-2)$ becomes $B/(B+254)$. Estimate the busy fraction at $B=1$, 128, and 1,024 input rows.
+    How much could filling and draining cost an array that large? With $B$ input rows on an $N$ by $N$ array, the work takes about $B + 2N - 2$ cycles, and only $B$ of those are useful. For an array 128 cells wide, the overhead is 254 cycles for every set of weights. Estimate how busy the array is with 1 input row, with 128, and with 1,024.
 
-    \notecue{Check}{One row ($B=1$) keeps the array busy 0.4 percent of the time; 128 rows reach 34 percent, 1,024 reach 80 percent, and 4,096 reach 94 percent (derived and idealized, omitting about $N$ weight-load cycles). Guessing 50 percent at 128 forgets both fill and drain ($2N-2$). Weight-stationary arrays therefore need large batches or many spatial filter positions.}
+    \notecue{Check}{One row keeps the array only 0.4 percent busy, because a single useful cycle carries 254 cycles of overhead. With 128 rows the answer is 34 percent. An estimate of 50 percent there counts the filling and forgets the draining. At 1,024 rows the array is busy 80 percent of the time. An array that holds its weights in place therefore wants large batches, or convolutions, which apply the same weights at many positions.}
 
-    \notecue{Watch for}{Large batches fill systolic arrays at the price of queueing latency (time interactive requests wait to form a batch), which Lecture 13 analyzes.}
+    \notecue{Watch for}{A large batch has its own price. Requests must wait for the batch to form, which we take up in Lecture 13.}
 
     \notecue{Teach}{Give one minute in pairs before showing the curve. For a 50-minute class, skip this slide and state that 1 row gives 0.4 percent busy versus 80 percent at 1,024 rows.}
-
-    \notecue{Next}{See how loop ordering selects which operand remains stationary inside each cell.}
   }
 \end{frame}
 
@@ -281,14 +271,14 @@
       \cl{\ \ for i: Z[i,j]+=W[i,k]*x}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Hardware Acceleration, listing 15 (abridged; W = weights 512$\times$256, X = input 256$\times$32, Z = output) and \S11.7.4.}
+  \mlsyscredit{Hardware Acceleration, listing 13 (abridged; W = weights 512$\times$256, X = input 256$\times$32, Z = output) and \S11.7.4.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Holding weights in place is only one way to schedule a matrix multiply. Reordering the three nested loops of the chapter's dense layer $Z = WX$ ($W$ is $512\times 256$ and $X$ is $256\times 32$, totaling 4,194,304 MACs, Listing 15) selects which operand does not change in the innermost loop and therefore stays pinned in the cell while the other two stream past. Weight stationary pins each weight for 32 batch uses, which is the TPU's dataflow and works best when one weight matrix serves a large batch. Output stationary pins each running sum (accumulator) and writes each output once while streaming weights and inputs. Input stationary pins each input for 512 output-row uses.
+    So far the weights have stayed in the cells while everything else moved. That was a choice, and the order of the loops makes it. A matrix multiply is three nested loops, and they can be written in any order without changing the answer. Whatever does not change in the innermost loop can stay in the cell. The other two operands must stream past.
 
-    \notecue{Watch for}{A single cell holding one value cannot capture all three reuses at once, and the next slide tallies what each order still moves.}
+    The three columns show the three possibilities for one dense layer, $Z = WX$. On the left, each weight stays while the 32 inputs of the batch pass by. This is the TPU's arrangement, and it pays when one set of weights serves many inputs. In the middle, the running sum stays until it is complete, so each output is written only once. On the right, each input stays and is used for all 512 outputs.
 
-    \notecue{Next}{Count total element moves for each loop order on one cell versus a row of 128 cells.}
+    \notecue{Watch for}{None of the three is best in general. The right choice depends on which operand the layer reuses most for the space it takes.}
   }
 \end{frame}
 
@@ -306,28 +296,18 @@
     \midrule
     \trow{4}{Weight stationary, row of 128 cells}{\saved{131,072}}{\saved{32,768}}{8,388,608}
     \bottomrule
-  \end{tabular}\\[0.1cm]
-  \begin{columns}[c]
-    \begin{column}{0.38\textwidth}
-      \raggedright\small
-      \uncover<4->{Passing each input along a row of 128 cells divides input reads by 128.}
-    \end{column}
-    \begin{column}{0.58\textwidth}
-      \centering
-      \uncover<5->{\safeimg[width=\textwidth,height=1.8cm,keepaspectratio]{weight_reads.pdf}\\
-        {\scriptsize The same loop-order effect in a convolution: 16 filters, 3$\times$3, on 8$\times$8}}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Derived from Hardware Acceleration, listing 14 ($W$ 512$\times$256, $X$ 256$\times$32) and \S11.7.4: element moves; a partial sum is one read and one write per MAC; 4,194,304 / 128 = 32,768. Example 11.4 (modeled).}
+  \end{tabular}\\[0.4cm]
+  \uncover<4->{\normalsize Passing each input along a row of 128 cells divides input reads by 128.}
+  \mlsyscredit{Derived from Hardware Acceleration, listing 12 ($W$ 512$\times$256, $X$ 256$\times$32) and \S11.7.4: element moves; a partial sum is one read and one write per MAC; 4,194,304 / 128 = 32,768.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Every loop order saves one operand, so which moves fewest values? On $W(512\times 256) \times X(256\times 32)$ (Listing 14, read plus write per partial sum), one cell shows the trade-off. Weight stationary moves 131,072 weights, 4.2 million inputs, and 8.4 million partial sums (12.7 million total). Output stationary writes 16,384 outputs and streams 4.2 million each of weights and inputs (8.4 million total, lowest for one isolated cell). Input stationary reads 8,192 inputs (12.6 million total). Linking 128 weight-stationary cells cuts input reads 128-fold to 32,768 (derived); 2D arrays also pass partial sums down columns. In convolution (Example 11.4, modeled), holding 16 $3\times 3$ filters across 36 positions ($6\times 6$ valid outputs on an $8\times 8$ input) takes 144 reads versus 5,184 spilled (36 times more).
+    Each order saves one operand, and this table counts what it still has to move. The first three rows assume a single cell with no neighbors, so anything it does not hold must come from slower memory. The green numbers are the savings. Weight stationary, for example, reads each of its 131,072 weights once, but it fetches an input for every one of the 4 million multiplications. A single cell can hold only one of the three operands, so the other two always pay in full.
 
-    \notecue{Watch for}{Real GPU and accelerator kernels pin entire tiles rather than single elements, covered in Section 2.}
+    The last row shows why the cells are wired together. When 128 cells sit in a row, one input is read once and then handed from cell to cell, so it serves 128 multiplications. The input reads fall by a factor of 128. In a full array the partial sums also pass from cell to cell, down the columns, in the same way.
+
+    \notecue{Watch for}{Partial sums are counted twice per multiplication because each one is read and then written back.}
 
     \notecue{Teach}{For a 50-minute class, skip the isolated-cell rows and highlight the 128-cell neighbor row directly.}
-
-    \notecue{Next}{Examine Eyeriss's row-stationary dataflow, then test whether changing dataflow helps batch-one LLM decode.}
   }
 \end{frame}
 
@@ -335,28 +315,32 @@
   \mlsysactivity{Vote}{1.5 min}
   \centering
   \begin{columns}[c]
-    \begin{column}{0.22\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{eyeriss-die.jpg}\\
-      {\scriptsize\textcolor{midgray}{Eyeriss die: 168 PEs}}
+    \begin{column}{0.31\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{eyeriss-die.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Eyeriss die: 168 PEs}}
     \end{column}
-    \begin{column}{0.66\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{eyeriss.pdf}
+    \begin{column}{0.67\textwidth}
+      \raggedright\footnotesize
+      \textbf{Row stationary} (Eyeriss): each cell keeps one row of each operand.\\[0.05cm]
+      {\centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{eyeriss.pdf}\par}\vspace{-0.15cm}
+      \uncover<2->{GPT-2 XL decode, batch one, weight-stationary array: which change recovers weight reuse?\\[0.1cm]
+        \begin{tabular}{@{}l@{\hspace{0.6cm}}l@{}}
+          \choice{A}{Output stationary} & \choice{B}{Input stationary}\\
+          \choice{C}{Row stationary} & \choice{D}{None of them}
+        \end{tabular}}\\[0.2cm]
+      \uncover<3->{\textbf{D.} Each weight is used once per token. No reuse is left to recover.}
     \end{column}
   \end{columns}
-  \vspace{0.1cm}
-  \uncover<2->{\raggedright\small GPT-2 XL decode, batch one, weight-stationary array: which change recovers weight reuse?\\[0.05cm]
-    \choice{A}{Output stationary}\quad\choice{B}{Input stationary}\quad\choice{C}{Row stationary}\quad\choice{D}{None of them}}\\[0.15cm]
-  \uncover<3->{\centering\small\textbf{D.} Each weight is used once per token. No reuse is left to recover.}
   \mlsyscredit{Die photo: Chen, Krishna, Emer, Sze, MIT (eyeriss.mit.edu). Chen, Emer, Sze, ``Eyeriss,'' ISCA 2016 (abstract; same area and parallelism); Hardware Acceleration, Systems Perspective 11.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    If pinning one scalar saves one operand, can hardware hold parts of all three? In 2016, Chen, Emer, and Sze at MIT built Eyeriss, a spatial architecture (a PE grid passing operands directly between neighbors) with 168 PEs in a 12 by 14 array beside an on-chip buffer. Its row-stationary dataflow holds weight, input, and partial-sum rows together, cutting energy 1.4 to 2.5 times on AlexNet convolutions and at least 1.3 times on fully connected (FC) layers above batch 16. Now consider batch-one GPT-2 XL decode (one token at a time) on a weight-stationary array. Predict which dataflow recovers weight reuse.
+    If holding one operand helps, holding some of all three should help more. In 2016 a team at MIT published a chip built on that idea, called Eyeriss. Each of its 168 cells keeps a short row of weights, a row of inputs, and a row of partial sums, which is why the scheme is called row stationary. On the convolutions of AlexNet it used 1.4 to 2.5 times less energy than the other arrangements.
 
-    \notecue{Check}{The answer is D, none of them. Batch-one decode uses each weight once per token, leaving zero weight reuse; only batching, fewer bytes per weight, or higher bandwidth helps. Options A, B, and C assume dataflow invents missing reuse. Section 1 showed that skew aligns operands, fill and drain demand long streams, and loop order picks one stationary operand.}
+    Now take a different workload. GPT-2 XL is generating text for one user, one token at a time, on an array that holds its weights in place. Which arrangement would let the array reuse its weights more?
+
+    \notecue{Check}{The answer is D, none of them. A convolution applies the same small filter at many positions, so there is reuse for a clever arrangement to capture. Generating one token uses each weight exactly once. No loop order can reuse a value that is needed only once. What does help is serving several requests together, storing each weight in fewer bytes, or raising the memory bandwidth.}
 
     \notecue{Teach}{Take a vote, give 30 seconds for pair discussion, and revote before revealing D.}
-
-    \notecue{Next}{Section 2 scales from single elements to on-chip tiles and examines tile edges.}
   }
 \end{frame}
 
@@ -365,62 +349,53 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Pinning one element inside a cell saves only one operand. Staging an entire block, or tile, in fast on-chip SRAM can save all three operands at once. Section 2 answers how much traffic tiling removes, how large a block fits on-chip capacity, and what happens when a layer's shape crosses a tile or wave edge.
-
-  \notecue{Next}{Tile the chapter's dense layer onto the 228 KB shared memory of one H100 streaming multiprocessor (SM).}
+  Holding a single value saves only one operand. On-chip memory can do better, because it holds a whole block of each matrix at once. Such a block is called a tile. In this section we ask how much traffic a tile removes, how large it can be, and what happens at its edge.
 }
 \mlsysdivider{How large a block fits on chip, and what happens at its edge?}{Hardware Acceleration, \S11.7.5 (equation 6); NVIDIA, Matrix Multiplication Background guide, \S3}
 \section{The Tile}
 
 \begin{frame}{Four weight tiles cut the layer's traffic 47 times}
-  \begin{columns}[T]
-    \begin{column}{0.40\textwidth}
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
       \centering
-      \only<1|handout:0>{\safeimg[width=0.95\textwidth,height=3.25cm,keepaspectratio]{layertile_mats_step1.pdf}}%
-      \only<2|handout:0>{\safeimg[width=0.95\textwidth,height=3.25cm,keepaspectratio]{layertile_mats_step2.pdf}}%
-      \only<3-|handout:1>{\safeimg[width=0.95\textwidth,height=3.25cm,keepaspectratio]{layertile_mats_step3.pdf}}\\[0.1cm]
-      \raggedright\scriptsize
-      \uncover<4->{%
-      \cl{for t in 0..3:\ \ \textcolor{midgray}{\# 4 weight tiles}}
-      \cl{\ \ Ws = load W[128t:128t+128, :]}
-      \cl{\ \ Xs = load X}
-      \cl{\ \ for i in tile, j, k:}
-      \cl{\ \ \ \ acc[i,j] += Ws[i,k]*Xs[k,j]}
-      \cl{\ \ write Z rows of tile t}
-      \textcolor{midgray}{Ws and Xs sit in shared memory.}}
+      \only<1|handout:0>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{layertile_mats_step1.pdf}}%
+      \only<2|handout:0>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{layertile_mats_step2.pdf}}%
+      \only<3-|handout:1>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{layertile_mats_step3.pdf}}
     \end{column}
-    \begin{column}{0.58\textwidth}
+    \begin{column}{0.56\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=5.5cm,keepaspectratio]{layertile_cost_step}{3}
     \end{column}
   \end{columns}
-  \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5 (interactive Explore figure: Tiling Diagram), listings 14 and 17, and Lighthouse 11.2 (228 KB shared memory per H100 SM). FP16 operands, FP32 outputs.}
+  \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5 (interactive Explore figure: Tiling Diagram), listings 12 and 15, and Lighthouse 11.1 (228 KB shared memory per H100 SM). FP16 operands, FP32 outputs.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    How much traffic does tiling remove on the chapter's $512\times 256$ FP16 layer (Listing 17, FP32 outputs)? On one H100 SM's 228 KB shared memory, all weights take 256 KB and overflow, so the schedule splits $W$ into four 128-row tiles. One weight tile takes 64 KB, all of $X$ takes 16 KB, and one $128\times 32$ FP32 output tile takes 16 KB, totaling 96 KB. Across four tiles, weights are read once (131,072 moves), $X$ four times (32,768 moves), and outputs written once (16,384 moves), yielding 180,224 moves against 8,404,992 untiled, a 47-fold drop (derived). Explicit shared-memory staging (analogous to FlashAttention in Lecture 8b) keeps tiles resident in software-managed SRAM, unlike hardware-managed caches (Listing 16), which choose residency automatically and can evict tiles mid-reuse.
+    We return to the same dense layer and place it on one streaming multiprocessor (SM), one of the processor blocks an H100 is built from. Its shared memory holds 228 KB, and the weights alone need 256 KB. We therefore cut the weight matrix into four tiles of 128 rows each. One weight tile, all of the input, and the matching part of the output need 96 KB together, which fits.
 
-    \notecue{Watch for}{These element-move counts are analytical derivations for one streaming multiprocessor.}
+    While one tile is loaded, every weight and input is used many times, and the sums build up on the chip. Over the whole layer each weight is read once, each input four times, and each output is written once. The untiled loop fetched a weight and an input for every multiplication. Tiling moves 47 times fewer values and performs exactly the same arithmetic.
 
-    \notecue{Next}{Check how GPU threads load tiles from HBM without wasting memory sectors.}
+    \notecue{Watch for}{Shared memory is controlled by the program, so a tile stays until the kernel replaces it. A hardware cache decides for itself and may evict a tile that is still needed.}
   }
 \end{frame}
 
-\begin{frame}{Coalesced loads fill one sector; strided loads waste 75\%}
+\begin{frame}{Adjacent loads share one fetch; strided loads waste 75\%}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.65cm,keepaspectratio]{coalesce_step}{3}\\[0.08cm]
-  {\footnotesize\textcolor{midgray}{Boehm Kernel 2 jumped 6.4$\times$ (309 $\rightarrow$ 1,987 GFLOP/s): coalesced warp loads fill single sectors.}}
-  \mlsyscredit{Hardware Acceleration, \S11.5.3 (interactive Explore figure: Irregular Address Transactions). Boehm 2022 (A6000, FP32).}
+  {\small In the opening example, adjacent loads alone gave 6.4$\times$ (309 to 1,987 GFLOP/s).}
+  \mlsyscredit{Hardware Acceleration, \S11.5.2 (interactive Explore figure: Irregular Address Transactions). Boehm 2022 (A6000, FP32).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Staging tiles works well only if threads fetch them cleanly from off-chip HBM, which returns aligned fixed-size chunks called sectors (16 bytes here, 32 bytes on an H100). When four neighboring threads in a warp (a lockstep group of GPU threads) read adjacent 4-byte words $[0, 4, 8, 12]$, the memory controller (the hardware managing HBM transfers) coalesces (merges) them into one 16-byte sector at 100 percent efficiency. By contrast, strided column reads at $[0, 16, 32, 48]$ pull four 16-byte sectors (64 bytes) for only 16 useful bytes, wasting 75 percent of bandwidth. In Boehm's row-major $C = AB$, assigning consecutive threads to consecutive columns of the right-hand matrix $B$ (adjacent in memory) produced Kernel 2's 6.4 times jump (309 to 1,987 GFLOP/s) before touching shared memory. Finally, dependent pointer chases in sparse kernels or embedding tables, where one load must return before the next address is known, serialize about 378 nanoseconds (ns) of HBM latency and block overlap.
+    A tile must still be fetched from off-chip memory, and memory does not deliver single numbers. It delivers fixed-size blocks called sectors, which are 16 bytes in this drawing. GPU threads also do not ask one at a time. They run in groups called warps, which execute in step and issue their loads together.
 
-    \notecue{Next}{Inspect Boehm's CUDA code comparing naive global reads against shared-memory tiling.}
+    In the top row, four threads ask for four neighboring numbers. The hardware sees that all four lie in one sector and fetches it once, so every byte is used. In the middle row, the threads walk down a matrix column, and each number they want lies in a different sector. Four sectors arrive, and three quarters of the bytes are thrown away. Boehm changed only this in his second kernel, and it ran 6.4 times faster.
+
+    The bottom row shows a different problem. In an embedding lookup, the address of the second load is not known until the first load returns. The thread waits about 273 nanoseconds, and more bandwidth does not shorten that wait.
   }
 \end{frame}
 
-\begin{frame}[fragile]{The hook's kernels: the tile moves into shared memory}
+\begin{frame}[fragile]{The faster kernel loads a tile into shared memory}
   \mlsysactivity{Estimate}{1 min}
-  \vspace{-0.3cm}
+  \vspace{-0.5cm}
   \begin{columns}[T]
     \begin{column}{0.56\textwidth}
       {\footnotesize\textbf{Kernel 1, naive} (309 GFLOP/s)}\\[-0.3cm]
@@ -448,15 +423,11 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \mlsyscredit{Code: github.com/siboehm/SGEMM\_CUDA @ 5a7dcc5, src/kernels 1 and 3 (MIT, Simon Boehm), excerpts; BLOCKSIZE = 32. GFLOP/s: Boehm 2022 (A6000). 32$\times$ (derived).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    After Kernel 2 fixed coalescing, Kernel 3 stages tiles in shared memory. Boehm's \texttt{SGEMM\_CUDA} (single-precision matrix multiply) contrasts Kernel 1 (309 GFLOP/s) with Kernel 3 (2,980 GFLOP/s, \texttt{BLOCKSIZE = 32}). Kernel 1 reads one $A$ and one $B$ element from HBM per multiply-add. Kernel 3 cooperatively loads $32\times 32$ tiles into \texttt{\_\_shared\_\_} memory, synchronizes the thread block (threads launched together sharing one SRAM block), and runs 32 multiply-adds per thread from SRAM. Count the global (HBM) loads per MAC in each kernel.
+    With the loads now in order, Boehm's third kernel adds tiles. The slide shows the first and third kernels side by side. In the first, the inner loop reads one element of $A$ and one of $B$ from off-chip memory for every multiply-add. In the third, a group of threads first copies a 32 by 32 tile of each matrix into shared memory, and the inner loop then reads only from those copies. How many off-chip loads does each kernel make per multiply-add?
 
-    \notecue{Check}{Kernel 1 issues 2 global loads per MAC, while Kernel 3 issues 2 per 32 MACs, a 32-fold cut (derived). A tempting error is expecting a 32 times speedup; measured speedup is 9.6 times (including Kernel 2's coalescing) because shared-memory bandwidth and instruction limits intervene.}
-
-    \notecue{Watch for}{Shared-memory tiling is only rung 3; Kernels 4 and 5 add register tiling (holding sub-tiles inside each thread's private registers) for another 5.4 times speedup.}
+    \notecue{Check}{The first kernel makes 2 loads for each multiply-add. In the third, a thread loads 2 elements and then performs 32 multiply-adds from shared memory, so it makes 32 times fewer. The speed does not rise by 32 times. It goes from 309 to 2,980 GFLOP/s, a factor of 9.6 that already includes the gain from adjacent loads. Once the off-chip traffic falls, other limits take over, including the speed of shared memory itself.}
 
     \notecue{Teach}{Ask the class to count global loads per MAC before showing the answer. For a 50-minute class, skip this code; the four-tile example already showed tiling.}
-
-    \notecue{Next}{Derive how tile dimensions set a kernel's arithmetic intensity.}
   }
 \end{frame}
 
@@ -475,11 +446,13 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \mlsyscredit{Derived from Hardware Acceleration, \S11.7.5 (4,096-square FP16 multiply on 128-wide tiles); NVIDIA, Matrix Multiplication Background guide, \S2.3.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Once tiles sit in shared memory, how big should each tile be? A 4,096-square FP16 multiply split into 1,024 output tiles of $128\times 128$ (32 tile products each) shows how tile edges ($T_M$ output rows, $T_N$ output columns, and reduction tile length $T_K$) control reuse. Dividing $2 T_M T_N T_K$ FLOPs by $2 T_K (T_M + T_N)$ FP16 operand bytes cancels $2 T_K$, giving $I = T_M T_N / (T_M + T_N)$. Without reuse, one MAC reads two 2-byte operands for 0.5 FLOP/byte. With $128\times 128$ tiles, 65,536 loaded bytes feed $2\times 128^3 = 4.19$ million FLOPs, giving 64 FLOP/byte; $256\times 128$ reaches 85, and ideal single-load reuse reaches 1,365 FLOP/byte ($4{,}096 / 3$). Wider tiles raise intensity across cuBLAS's $64\times 64$ to $256\times 128$ range, yet tiles must still fit on-chip storage and leave enough parallel tiles to fill every SM.
+    Would tiles larger than 32 by 32 have been better? To answer, we count how much arithmetic each loaded byte supports, which is the arithmetic intensity from the roofline.
+
+    Think of one element of $A$. While its tile is loaded, it is used once for every column of the output tile. One element of $B$ is used once for every row. A wider or taller output tile therefore gives every loaded byte more work to do, and the formula on the right says exactly this. The length of the tile along the summed dimension cancels, because it adds operations and bytes in equal proportion.
+
+    With no reuse, a byte supports half an operation. With tiles 128 on a side, it supports 64. Doubling one edge raises that only to 85, because just one of the two operands gains. The bottom bar is the ideal, in which each matrix is loaded only once.
 
     \notecue{Teach}{For a 50-minute class, skip the formula or the whole slide because the next capacity test constrains tile size directly.}
-
-    \notecue{Next}{Test candidate tile sizes against a 228 KB local store using Equation 6.}
   }
 \end{frame}
 
@@ -489,22 +462,22 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   {\normalsize $2\,T_M T_K + 2\,T_K T_N + 4\,T_M T_N \;\le\;$ local bytes}\\[0.05cm]
   {\small FP16 operands A, B; FP32 accumulator; a 228 KB local store. Does a 128$\times$128$\times$128 tile fit single buffered? Double buffered? With $T_K = 256$?}\\[0.15cm]
   \mlsyssteps[width=0.92\textwidth,height=3.8cm,keepaspectratio]{capacity_step}{4}
-  \mlsyscredit{Derived from Hardware Acceleration, equation 6 (\S11.7.5); 228 KB budget from Lighthouse 11.2. 1 KB = 1,024 bytes.}
+  \mlsyscredit{Derived from Hardware Acceleration, equation 6 (\S11.7.5); 228 KB budget from Lighthouse 11.1. 1 KB = 1,024 bytes.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Wider tiles raise reuse, yet every live buffer must fit on chip. For output tile dimensions $T_M, T_N$ and reduction length $T_K$, Equation 6 ($2 T_M T_K + 2 T_K T_N + 4 T_M T_N \le \text{local bytes}$, 1 KB = 1,024 B) budgets FP16 operands $A, B$ and an FP32 accumulator in a 228 KB local store (scratchpad). Test a $128\times 128\times 128$ tile single buffered, double buffered (overlapping the next load with compute), and double buffered at $T_K=256$.
+    Larger tiles mean more reuse, but everything in use at the same moment must fit on the chip. The inequality on this slide adds it up. It counts a tile of $A$ and a tile of $B$ at 2 bytes per value, plus the running sums at 4 bytes per value.
 
-    \notecue{Check}{Single buffered takes 32+32+64 = 128 KB (fits). Double buffering doubles operands to 64+64+64 = 192 KB (fits). Raising $T_K$ to 256 reaches 128+128+64 = 320 KB, overflowing 228 KB. A tempting error doubles the accumulator, whereas one accumulator stays live across $K$-steps while only the next $A$ and $B$ tiles prefetch.}
+    While the chip computes on one pair of tiles, we would also like the next pair to be loading, so that the arithmetic never waits. This is called double buffering. Test three cases against 228 KB. The first is a tile 128 on every side, the second double buffers it, and the third also doubles its length along the summed dimension, $T_K$.
 
-    \notecue{Watch for}{Equation 6 models one local store; GPUs hold accumulators in registers and budget shared memory for operands (\S11.7.5).}
+    \notecue{Check}{The first needs 128 KB and fits. Double buffering keeps two copies of $A$ and $B$, for 192 KB, and still fits. The third needs 320 KB and does not. The sums are never doubled, because every pair of tiles adds into the same running totals.}
+
+    \notecue{Watch for}{This model has a single store. A GPU kernel may keep the running sums in registers, and then each store needs its own check.}
 
     \notecue{Teach}{Give two minutes in pairs before showing the bars.}
-
-    \notecue{Next}{Predict array efficiency when a layer width sits one element past a tile multiple.}
   }
 \end{frame}
 
-\begin{frame}{A shape one past the tile pays for a whole tile}
+\begin{frame}{One extra column costs a whole extra tile}
   \mlsysactivity{Predict}{1 min}
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
@@ -519,18 +492,16 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
         {\footnotesize 129$\times$129: $(129/256)^2$, about 25\%}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Hardware Acceleration, \S11.7.5 and its margin figure; footnote 14.}
+  \mlsyscredit{Hardware Acceleration, \S11.7.5 and its margin figure; footnote 13.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Even when a tile fits on chip, a layer's dimensions may not divide evenly by it, causing tile quantization. On a $128\times 128$ array, a 4,096-wide layer divides cleanly into $32\times 32 = 1{,}024$ full tiles (32,768 tile products). Suppose width becomes 129. Predict array utilization along that dimension.
+    A tile that fits is still not enough, because the layer must also divide evenly into tiles. On the left, a layer 4,096 wide meets an array 128 wide. It divides into exactly 32 tiles in each direction, and every tile is full. Now suppose a layer is 129 wide. How much of the array is in use along that dimension?
 
-    \notecue{Check}{The sawtooth plot drops to $129/256 \approx 50$ percent along one axis and $(129/256)^2 \approx 25$ percent when both dimensions are 129. Width 129 requires two tiles, and the second runs only 1 useful column out of 128. A tempting answer assumes a 1-column addition costs about 1 percent, overlooking whole-tile execution. This cliff explains why Lecture 10 rounded channels to multiples of 8, why architects prefer 512 over 500, and why Tensor Cores favor multiples of 8 or 16.}
-
-    \notecue{Watch for}{Real BLAS (linear algebra) libraries pick narrower tiles to soften this cliff.}
+    \notecue{Check}{About half. The first 128 columns fill one tile, and the one remaining column needs a second tile of its own. The array runs that second tile at full cost with 127 of its 128 columns idle. One extra column sounds like a cost of about 1 percent, but the hardware cannot run part of a tile. If both dimensions are 129, the losses multiply and only about 25 percent of the array does useful work. This is why model designers choose a width of 512 over 500, and why Lecture 10 pruned a layer to 248 channels and not to 250.}
 
     \notecue{Teach}{Have the class vote on utilization at width 129 before showing the sawtooth plot.}
 
-    \notecue{Next}{Verify tile quantization on measured A100 cuBLAS throughput.}
+    \notecue{Next}{That curve is a model. Does a real GPU behave the same way?}
   }
 \end{frame}
 
@@ -541,11 +512,11 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \mlsyscredit{Measured: NVIDIA, \emph{Matrix Multiplication Background User's Guide}, figure 7 (A100-SXM4-80GB, cuBLAS 11.4, M = 27,648, K = 4,096, 256$\times$128 tiles forced). Values read from the published plot.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    The sawtooth cliff appears directly in hardware measurements. In its Matrix Multiplication Background guide, NVIDIA measured an A100-SXM4 sweep (cuBLAS 11.4, $M = 27{,}648$, $K = 4{,}096$, forced $256\times 128$ tiles) as $N$ steps by 8. Up to $N = 128$, throughput climbs to 190 TFLOP/s as the first 128-wide tile fills. Adding 8 columns to reach $N = 136$ triggers a second 128-wide tile with only 8 useful columns. Work grows by 6.25 percent while throughput drops to about 148 TFLOP/s, increasing runtime by 36 percent ($1.0625 \times 190/148 = 1.36$). The sawtooth repeats past 256 and 384 with shrinking amplitude as wasted columns become a smaller fraction of the total.
+    Real hardware does behave this way. NVIDIA ran the experiment on an A100 and published the result. They widened the output matrix 8 columns at a time and recorded the throughput at each step, using tiles 128 columns wide. The curve has the same sawtooth shape as our model.
 
-    \notecue{Watch for}{NVIDIA forced $256\times 128$ tiles here to isolate the mechanism. Normally cuBLAS selects narrower tiles to reduce small-$N$ drops.}
+    Look at the first drop. At 128 columns the first tile is exactly full, and the GPU reaches 190 TFLOP/s. At 136 columns a second tile is needed, and only 8 of its 128 columns hold real work. The job has grown by 6 percent, yet it takes 36 percent longer. The same thing happens just past 256 and 384, where throughput falls by 27 and 21 percent. Each time, the GPU starts a new tile that is almost empty.
 
-    \notecue{Next}{Examine a second boundary cliff across whole SMs, called wave quantization.}
+    \notecue{Watch for}{NVIDIA fixed the tile size here to make the effect visible. Left to itself, cuBLAS chooses narrower tiles for small matrices and softens the drop.}
   }
 \end{frame}
 
@@ -558,9 +529,11 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \mlsyscredit{NVIDIA, \emph{Matrix Multiplication Background User's Guide}, \S3.2 and Table 1 (A100, K = 4,096, one 256$\times$128 tile per SM). The 0.5\% is derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Even when every tile is full, a second cliff appears across whole SMs. In the same NVIDIA A100 guide, 108 SMs each run one $256\times 128$ tile, so 108 tiles fill one concurrent wave. At $M = 2{,}304$ (9 tiles) by $N = 1{,}536$ (12 tiles), 108 tiles finish in one wave. Adding 8 columns to $N = 1{,}544$ adds a thirteenth tile column, yielding 117 tiles. That splits into one full wave plus a 9-tile tail running on only 9 of 108 SMs (8.33 percent), roughly doubling runtime and halving throughput for 0.5 percent more work (derived). Avoiding a wave tail requires smaller tiles, split-K parallelism (splitting reductions across SMs, \S11.8.3), or matching the total tile count near a multiple of the 108 SMs, whereas NVIDIA Table 1's FP16 multiples of 8 (or 64 on A100) separately align shapes to Tensor Core tiles. Across Section 2, tiles set reuse, Equation 6 caps capacity, and crossing a tile or wave edge pays for the whole extra unit.
+    The same rounding happens once more at the level of the whole chip. An A100 has 108 SMs, and each takes one tile at a time. A round in which every SM receives at most one tile is called a wave. On the left, a multiply produces exactly 108 tiles, so one wave finishes the job.
 
-    \notecue{Next}{Section 3 examines how compilers automate loop order, tiling, and layout across every layer.}
+    Now widen the output by 8 columns. The new columns need tiles of their own, and the count rises to 117. The nine extra tiles must wait for a second wave, in which 99 of the 108 SMs have nothing to do. The arithmetic grew by half a percent, and the time roughly doubled.
+
+    The usual remedies are smaller tiles, or a shape whose tile count sits at or just below a multiple of the number of SMs. This completes the picture of the tile. A larger one brings more reuse, on-chip memory caps its size, and going slightly past a tile or a wave costs a whole one.
   }
 \end{frame}
 
@@ -569,54 +542,42 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Hand-tuning loop order, tiles, layouts, and waves for every layer of every model across every chip is impractical. Section 3 examines how the ML compiler stack (the software layers translating a model into machine code) searches mappings automatically, fuses operations, and decides whether a layer reaches its fast hardware path.
-
-  \notecue{Next}{Count how large the compiler mapping search space grows for a single layer.}
+  One layer already needs a loop order, a tile size, and a shape that fits the hardware. A real model has many layers and may run on several kinds of chip, so nobody makes all these choices by hand. In this section we look at the compiler that makes them, and at how to tell when it falls short.
 }
 \mlsysdivider{Who makes these choices for every layer of a model?}{Hardware Acceleration, \S11.7.2, \S11.7.6, \S11.7.7, \S11.8}
 \section{The Compiler}
 
-\begin{frame}{One layer has hundreds of millions of mappings per level}
+\begin{frame}{Three mapping choices multiply to about 620 million}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=3.65cm,keepaspectratio]{space_step}{2}\\[0.12cm]
-  \begin{columns}[c]
-    \begin{column}{0.24\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.35cm,keepaspectratio]{nvidia-p100-package.jpg}
-    \end{column}
-    \begin{column}{0.73\textwidth}
-      \raggedright\uncover<2->{\small Ansor's learned search over this space: up to \textbf{3.8$\times$} (Intel CPU), \textbf{2.6$\times$} (ARM CPU), and \textbf{1.7$\times$} (NVIDIA GPU) over the prior best.}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Hardware Acceleration, \S11.7.2 and its margin figure; 1,024 $\times$ 5,040 $\times$ 120 = 619,315,200 (derived); Zheng et al., ``Ansor,'' OSDI 2020. Photo: FritzchensFritz (CC0), Wikimedia Commons.}
+  \mlsyssteps[width=0.95\textwidth,height=3.65cm,keepaspectratio]{space_step}{2}\\[0.3cm]
+  \uncover<2->{\small Ansor, an automatic search tool, beat the best earlier result by up to\\[0.05cm]
+    \textbf{3.8$\times$} on an Intel CPU, \textbf{2.6$\times$} on an ARM CPU, and \textbf{1.7$\times$} on an NVIDIA GPU.}
+  \mlsyscredit{Hardware Acceleration, \S11.7.2 and its margin figure; 1,024 $\times$ 5,040 $\times$ 120 = 619,315,200 (derived); Zheng et al., ``Ansor,'' OSDI 2020.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Even the chapter's toy search space for a single layer shows why engineers cannot enumerate mappings by hand. At one memory level, placing 5 tensors across 4 tiers yields $4^5 = 1{,}024$ choices, ordering 7 nested loops gives $7! = 5{,}040$ orders, and choosing 3 ordered parallel loops from 6 gives 120 choices. Combining all three gives $1{,}024 \times 5{,}040 \times 120 = 619{,}315{,}200$ (about 620 million, derived) mappings at one level, multiplying further per tier. In 2020, Zheng et al. built Ansor, an automated schedule-search tool inside the TVM optimizing compiler (introduced by Chen et al. in 2018), using a learned cost model (a predictor estimating schedule speed before hardware measurement). Ansor beat prior tuned compilers by up to 3.8 times on Intel CPUs, 2.6 times on ARM CPUs, and 1.7 times on NVIDIA GPUs, showing how much speed earlier heuristics missed.
+    How large is the compiler's problem? The chapter counts three of the choices on small examples. Five tensors, each placed in one of four kinds of storage, give 1,024 possibilities. Seven nested loops can be ordered in 5,040 ways. Choosing three loops to run in parallel, out of six, gives 120. If one layer faced all three choices, the counts would multiply to about 620 million, and that is for a single level of memory.
 
-    \notecue{Watch for}{These raw combinatorial counts sit before legality and on-chip capacity constraints prune invalid mappings.}
+    No tool tries them all. Many are illegal or do not fit on the chip, and the rest must be searched with some skill. Ansor, published in 2020, is one such search. It learns to predict which schedules will be fast, so it needs to time only the promising ones. It beat the best earlier results by up to 3.8 times. The earlier tools were good, and they had still left that much speed unfound.
 
     \notecue{Teach}{For a 50-minute class, skip the combined bar or the whole slide and proceed directly to the four compiler stages.}
-
-    \notecue{Next}{Follow the four stages an ML compiler runs on ResNet-50.}
   }
 \end{frame}
 
 \begin{frame}{A compiler fuses, selects, plans, and schedules every layer}
   \centering
   \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{compiler_step}{4}\\[0.2cm]
-  \uncover<5->{\normalsize ResNet-50, batch one, H100 (modeled):\\[0.05cm]
-    \textbf{174 kernels $\rightarrow$ 56}\qquad\textbf{\textcolor{mlsysaccent}{0.33 ms compiled, of which the arithmetic is about 8 $\mu$s}}}
+  \uncover<5->{\small ResNet-50, batch one, H100 (modeled): fusion cuts 174 kernels to 56.\\[0.05cm]
+    \normalsize Compiled in FP16, it takes 0.33 ms, of which \textbf{the arithmetic is about 8 $\mu$s}.}
   \mlsyscredit{Hardware Acceleration, \S11.8 (ResNet-50 for GPU inference; modeled latencies) and \S11.4.5.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To manage that search space across a whole model, an ML compiler runs four stages, traced here on ResNet-50 for H100 inference. Graph optimization fuses convolution, BatchNorm, and ReLU into one kernel, avoiding HBM round-trips. Kernel selection then picks Tensor Core implementations when data type, shape, and layout qualify. Memory planning lets non-overlapping tensors share buffers, and scheduling overlaps data transfers with compute across queues. In the chapter's modeled batch-one H100 pass, fusion cuts 174 kernels to 56, finishing FP16 inference in 0.33 ms, of which arithmetic takes about 8 microseconds (8.2 GFLOP / 989 TFLOP/s = 8.3 $\mu$s). Most speedup over eager Python comes from fusion and graph capture (recording kernels to launch together, Lecture 7's dispatch-overhead law; Lecture 13 compares runtimes in Example 13.6).
+    A compiler handles a whole model in four stages, shown here from left to right. It first rewrites the graph of operations. A convolution, a BatchNorm, and a ReLU that follow one another become a single kernel, as in Lecture 10, so the values between them never go out to memory. It then selects a kernel for each layer, using the Tensor Cores when the layer qualifies. Next it plans memory, so that tensors needed at different times can share space. Finally it schedules the work, so that copying data overlaps with computing.
 
-    \notecue{Watch for}{The 0.33 ms batch-one latency is a modeled figure.}
-
-    \notecue{Next}{Inspect real code emitted by PyTorch's TorchInductor compiler for a Conv-BN-ReLU block.}
+    ResNet-50 shows what this buys. For a single image on an H100, fusion reduces 174 kernels to 56, and the pass takes a modeled 0.33 milliseconds in FP16, between the FP32 and INT8 times in Lecture 11. The arithmetic itself accounts for only about 8 microseconds of that. Most of the rest is the fixed cost of running each kernel, however little it computes. With one image at a time, then, fewer kernels matter more than faster ones.
   }
 \end{frame}
 
-\begin{frame}[fragile]{TorchInductor fuses BN and ReLU into one pass}
+\begin{frame}[fragile]{PyTorch fuses BatchNorm and ReLU into one pass}
   \mlsysactivity{Predict}{1 min}
   \vspace{-0.25cm}
   {\footnotesize\textbf{TorchInductor's generated code} for Conv $\rightarrow$ BN $\rightarrow$ ReLU, 64 channels, 56$\times$56, inference}\\[-0.3cm]
@@ -627,6 +588,8 @@ buf2 = extern_kernels.convolution(buf0, buf1, \textcolor{midgray}{...})
     buf2, arg2_1, arg3_1, arg4_1, arg5_1, buf3)
 \end{semiverbatim}
   \vspace{-0.45cm}
+  \only<1|handout:0>{\makebox[0pt][l]{\raisebox{-1.3cm}[0pt][0pt]{\begin{minipage}{\textwidth}\centering\normalsize
+    How many passes over the map do separate BatchNorm and ReLU kernels make?\\[0.1cm] How many does one fused kernel make?\end{minipage}}}}%
   \uncover<2->{{\footnotesize\textbf{Inside the fused kernel}, per 4$\times$4 block:}\\[0.05cm]
   \fontsize{9}{10}\selectfont\renewcommand{\arraystretch}{0.9}
   \begin{tabular}{@{}l@{\hspace{0.4cm}}l@{}}
@@ -641,17 +604,17 @@ buf2 = extern_kernels.convolution(buf0, buf1, \textcolor{midgray}{...})
   \mlsyscredit{Run here: TORCH\_LOGS=output\_code python3 images/fused\_kernel.py (torch 2.13.0, Apple M5 Max CPU). ``...'' marks omitted code; one line break added; bold added.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Real compiler output makes three of the four stages (plus layout conversion) concrete. Running \texttt{images/fused\_kernel.py} with \texttt{TORCH\_LOGS=output\_code} in TorchInductor (PyTorch's compiler backend from Lecture 7; PyTorch 2.13.0 on Apple M5 Max CPU emitting C++, or Triton kernels on GPUs) shows kernel selection calling \texttt{extern\_kernels.convolution} and fusion merging BatchNorm (BN) and ReLU; omitted lines in the full log also convert to channels-last NHWC (channels adjacent, Lecture 7) and reuse \texttt{buf0} for \texttt{buf3}. Predict how many memory passes separate BN and ReLU kernels make over the $64\times 56\times 56$ map versus one fused pass.
+    We can watch a real compiler do the first of these stages. This is what TorchInductor, the compiler inside PyTorch, wrote for a convolution followed by BatchNorm and ReLU. It calls a library routine for the convolution. It has also written one new function whose long name contains both batch norm and relu, so those two operations have been fused. A pass here means reading or writing the whole map of values once. How many passes would separate BatchNorm and ReLU kernels make, and how many does the fused one make?
 
-    \notecue{Check}{Separate kernels make four passes (read and write each), while the fused $4\times 4$ block loop makes two, saving 1.61 MB of FP32 traffic per image. It loads convolution output once, subtracts mean, divides by standard deviation, scales, shifts, clamps at zero, and stores once. Guessing two separate passes forgets each kernel reads and writes. On GPUs, compilers can also fold BN into convolution weights (done manually in Lecture 10).}
+    \notecue{Check}{Separate kernels make four, because each one reads the whole map and writes it back. The fused kernel makes two. The lower half of the slide shows how. Each small block is loaded once, normalized, clamped at zero for the ReLU, and stored once. The result of the BatchNorm never leaves the registers. Answering two for the separate kernels counts the operations and forgets that each one both reads and writes.}
+
+    \notecue{Watch for}{This code was generated for a laptop CPU. On a GPU the compiler emits different code, but the fusion is the same idea.}
 
     \notecue{Teach}{Pause before showing the fused loop and ask for the pass count.}
-
-    \notecue{Next}{See why fusing too much can hurt GPU occupancy through register pressure.}
   }
 \end{frame}
 
-\begin{frame}{More registers per thread, fewer threads per SM}
+\begin{frame}{Fusing too much leaves room for fewer threads}
   \mlsysactivity{Predict}{1 min}
   \centering
   {\small Fusion pays: TVM's fused Conv-BN-ReLU ran 1.2--2$\times$ faster on a Titan X.\\[0.05cm]
@@ -661,30 +624,30 @@ buf2 = extern_kernels.convolution(buf0, buf1, \textcolor{midgray}{...})
   \mlsyscredit{NVIDIA, CUDA Programming Guide, compute capability 9.0, Tables 30 and 31; thread counts derived. Chen et al., ``TVM,'' OSDI 2018, Figure 4. Hardware Acceleration, \S11.7.7.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Fusion cuts traffic (Lecture 7), and the TVM compiler (Chen et al. 2018) measured 1.2 to 2 times speedups on a Titan X. Yet holding intermediates raises registers per thread. Per NVIDIA's CUDA Programming Guide (compute capability 9.0), one H100 SM shares 65,536 registers across up to 2,048 threads. At 128 registers per thread, pick 2,048, 1,024, 512, or 256.
+    If fusing two operations helps, why not fuse twenty? The values that no longer go to memory have to live somewhere, and that place is the registers. Each SM on an H100 has 65,536 of them, shared by all of its threads. A fused kernel that keeps more values needs more registers per thread. If it needs 128, how many threads can the SM hold?
 
-    \notecue{Check}{The answer is 512 ($65{,}536/128$), or 25 percent occupancy (share of max threads); ignoring the 65,536-register cap misleads. Threads drop from 2,048 at 32 registers to 1,024 at 64 and 256 at 255 (rounded down to 32-thread warps, derived), leaving fewer warps ready during stalls. Past 255, DRAM-backed spills erase fusion gains; training-mode batch norm also resists fusion by requiring cross-batch statistics (recall Lecture 10b's fused dequantization).}
+    \notecue{Check}{It can hold 512, which is 65,536 divided by 128. That is a quarter of the 2,048 threads the SM can manage when each one needs only 32 registers. The count matters because a GPU hides slow memory by running other threads while some wait. With fewer threads resident, there may be none ready to run. Beyond 255 registers the compiler must move values out to memory, which is the very trip that fusion was meant to avoid.}
 
-    \notecue{Watch for}{Lower occupancy is not always slower; 25 percent occupancy with large register tiles can still run fast.}
+    \notecue{Watch for}{Fewer threads do not always mean a slower kernel. One that makes good use of large register tiles can still run fast.}
 
     \notecue{Teach}{Vote before revealing the chart. For a 50-minute class, skip to memory planning or Tensor Core diagnosis.}
-
-    \notecue{Next}{See how compiler memory planning reuses buffers across non-overlapping tensor lifetimes.}
   }
 \end{frame}
 
-\begin{frame}{Tensors never live at the same time can share one buffer}
+\begin{frame}{Tensors that are never live together can share a buffer}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.6cm,keepaspectratio]{liveness_step}{2}\\[0.1cm]
-  \uncover<2->{\small Peak memory is set by what is live at once; the count of tensors does not set it.}
+  \uncover<2->{\small Peak memory depends on what is live at once, not on how many tensors there are.}
   \mlsyscredit{Illustrative. After Hardware Acceleration, \S11.8.2 (memory planning); Roesch et al., ``Relay,'' 2018.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    In its full output, TorchInductor reused \texttt{buf0} for \texttt{buf3}; how does a compiler decide which buffers can share space? Memory planning relies on liveness interval coloring (shown here with illustrative sizes). Each of the five intermediate tensors stays live from its producer layer to its last consumer layer, so naive allocation reserves five separate buffers. Peak memory, however, depends on simultaneously live tensors rather than the total tensor count. Mapping non-overlapping intervals onto shared buffers reduces five buffers to two, while overlapping pairs such as T1 and T2 cannot share. Across dozens of layers, buffer reuse keeps activation memory inside HBM.
+    The third stage, memory planning, asks which tensors can share space. On the left, each bar is one intermediate tensor. It begins at the layer that produces the tensor and ends at the last layer that uses it. The simple approach gives each of the five its own buffer.
+
+    The bars show that this is wasteful. By the time T3 is produced, T1 is no longer needed, so T3 can be written over it. T2 and T4 can share in the same way. T1 and T2 cannot, because for a while both are in use. On the right, the same five tensors fit in two buffers. What limits memory is therefore how many tensors are alive at the busiest moment. A deep network produces dozens of these tensors, and sharing keeps them within the memory of the device.
+
+    \notecue{Watch for}{The sizes and lifetimes here are illustrative.}
 
     \notecue{Teach}{For a 50-minute class, skip this liveness diagram and go straight to diagnosing idle Tensor Cores.}
-
-    \notecue{Next}{Diagnose why a transformer ported to A100 GPUs leaves its Tensor Cores idle.}
   }
 \end{frame}
 
@@ -692,23 +655,26 @@ buf2 = extern_kernels.convolution(buf0, buf1, \textcolor{midgray}{...})
   \mlsysactivity{Diagnose}{2.5 min}%
   \noindent\small\textbf{\textcolor{OrangeLine}{Example 11.3:}} a team moves a transformer to A100s. The profile shows the Tensor Cores idle. Name three causes to check.\\[0.2cm]
   \centering
-  \mlsyssteps[width=\textwidth,height=3.85cm,keepaspectratio]{diag_step}{4}\\[0.05cm]
+  \mlsyssteps[width=\textwidth,height=3.65cm,keepaspectratio]{diag_step}{4}\\[0.05cm]
   \uncover<5->{\small Then check which path ran, using kernel names in the profiler, and the framework's flags.}
-  \mlsyscredit{Hardware Acceleration, Example 11.3, \S11.7.6, footnote 24; NVIDIA, Matrix Multiplication Background guide, Table 1. The width 1,000 is illustrative.}
+  \mlsyscredit{Hardware Acceleration, Example 11.3, \S11.7.6, footnote 23; NVIDIA, Matrix Multiplication Background guide, Table 1. The width 1,000 is illustrative.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Even after fusion and memory planning, fast matrix units run only when a layer satisfies compiler dispatch rules. In Example 11.3, a team moves a transformer to A100 GPUs and finds the Tensor Cores idle. Name three causes to check.
+    A compiler can do all of this well and still leave the fastest part of the chip unused. In this example from the chapter, a team moves a transformer to A100 GPUs and expects a large speedup from the Tensor Cores. The profiler shows those units sitting idle. What three things would you check?
 
-    \notecue{Check}{Check data type, shape, and layout. First, FP16 or BF16 selects Tensor Cores, while FP32 falls back to CUDA cores unless TF32 (TensorFloat-32, from Lecture 7) is enabled. Second, NVIDIA recommends FP16 multiples of 8 (64 on A100). An illustrative width of 1,000 leaves 40 elements past 15 blocks of 64, whereas padding to 1,024 gives 16 full blocks. Third, for convolutions, NHWC keeps pixel channels contiguous for cuDNN Tensor Cores, while NCHW forces a transpose (as TorchInductor did on CPU) or a fallback kernel. Blaming a ``hardware bug'' misses dispatch rules; verify the active path in profiler kernel names and framework flags.}
+    \notecue{Check}{Start with the data type. Tensor Cores take narrow formats such as FP16, and plain FP32 goes to the ordinary cores. Then check the shapes. On an A100, NVIDIA recommends multiples of 64, and a width of 1,000 leaves its last block partly empty, while 1,024 fills every block. For convolutions, also check the layout. Tensor Core kernels want all the channels of a pixel side by side, the order called NHWC. With NCHW the runtime must rearrange the data first or use a slower kernel. None of this is a hardware fault. The library has simply chosen a slower kernel, and the profiler shows which one ran.}
 
     \notecue{Teach}{Give two minutes in pairs to name three causes before showing the checklist.}
-
-    \notecue{Next}{Inspect the PyTorch default flag that keeps FP32 matrix multiplies off the Tensor Cores.}
   }
 \end{frame}
 
 \begin{frame}[fragile]{One default flag keeps an FP32 matmul off the Tensor Cores}
   \vspace{-0.22cm}
+  \noindent\makebox[0pt][l]{\hspace*{0.665\textwidth}\raisebox{-3.2cm}[0pt][0pt]{%
+    \begin{minipage}[b]{0.32\textwidth}\centering
+      \safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{nvidia-a100.png}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{A100 card (GA100 chip)}}
+    \end{minipage}}}%
   {\footnotesize\textbf{PyTorch documentation}, CUDA semantics, ``TF32 on Ampere (and later) devices'' (A100):}
 \begin{semiverbatim}\fontsize{8.5}{9.4}\selectfont
 a_full = torch.randn(10240, 10240, dtype=torch.double,
@@ -733,14 +699,14 @@ torch.backends.cudnn.allow_tf32 = True
       \vspace{0.05cm}\normalsize\uncover<2->{\textbf{6.9$\times$ for one flag:}\\ 19.5 TFLOP/s against 134 (derived)}
     \end{column}
   \end{columns}
-  \mlsyscredit{github.com/pytorch/pytorch v2.9.0, docs/source/notes/cuda.rst (BSD-3); ``...'' marks omitted lines, one line break added. Rates: 2 $\times$ 10,240$^3$ FLOP over each time.}
+  \mlsyscredit{github.com/pytorch/pytorch v2.9.0, docs/source/notes/cuda.rst (BSD-3); ``...'' marks omitted lines, one line break added. Rates: 2 $\times$ 10,240$^3$ FLOP over each time. Image: Nvidia, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    PyTorch's CUDA semantics documentation proves Cause 1 on an NVIDIA A100 (GA100, from the Ampere generation that introduced TF32). A 10,240-square FP32 multiply takes 0.016 s with \texttt{allow\_tf32 = True}, reaching 134 TFLOP/s (below the 156 TF32 peak), versus 0.11 s at 19.5 TFLOP/s (FP32 CUDA-core peak) with \texttt{False}, a 6.9 times jump (derived) from one flag. In PyTorch 2.13.0, \texttt{matmul.allow\_tf32} defaults to \texttt{False} while \texttt{cudnn.allow\_tf32} defaults to \texttt{True}, leaving ported FP32 transformers off Tensor Cores. Across Section 3, compilers fuse, plan buffers, and select kernels, yet engineers must verify which kernel ran.
+    The first cause, the data type, can come down to a single setting. This code is from PyTorch's own documentation. It multiplies the same two FP32 matrices twice on an A100. The only difference is a flag that permits TF32, a format that lets the Tensor Cores accept FP32 inputs by rounding them to fewer digits. With the flag on, the multiply takes 0.016 seconds. With it off, it takes 0.11 seconds, which is 6.9 times longer.
 
-    \notecue{Watch for}{TF32 keeps only 10 mantissa bits with roughly two orders of magnitude larger relative error than FP32, trading accuracy for speed; confirm the active kernel in the profiler.}
+    The lower part of the slide shows the defaults. The flag is on for convolutions and off for matrix multiplies. A transformer is mostly matrix multiplies, so one moved over in FP32 never reaches the Tensor Cores unless somebody changes the setting. The compiler makes most of our choices for us, and we still have to check which kernel it ran.
 
-    \notecue{Next}{Section 4 unites dataflow, tiling, fusion, and precision on one tensor's trip down the H100 memory hierarchy.}
+    \notecue{Watch for}{The speed is not free. TF32 keeps only 10 mantissa bits, so its results are less accurate than those of FP32. Turn it on where the model can tolerate that.}
   }
 \end{frame}
 
@@ -749,11 +715,9 @@ torch.backends.cudnn.allow_tf32 = True
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Sections 1 through 3 examined systolic arrays, tiles, and compilers one piece at a time. Section 4 answers where one ResNet-50 activation map (an intermediate feature tensor) travels across the H100 memory hierarchy and which mapping choice controls each boundary.
-
-  \notecue{Next}{Follow one activation map from off-chip HBM down to registers to see which mapping decision governs each tier.}
+  We have studied the array, the tile, and the compiler separately. In a real run they all act on the same data at once. To see them together, we follow one ResNet-50 activation map through an H100, from off-chip memory to the registers, and ask at each step which choice decided what happened.
 }
-\mlsysdivider{Where does one activation travel, and which choice decides each step?}{Hardware Acceleration, \S11.5.2 (Lighthouse 11.2), Napkin Math 11.6}
+\mlsysdivider{Where does one activation travel, and which choice decides each step?}{Hardware Acceleration, \S11.5.2 (Lighthouse 11.1), Napkin Math 11.6}
 \section{One Activation}
 
 \begin{frame}{Each step of an activation's trip is a mapping decision}
@@ -773,149 +737,154 @@ torch.backends.cudnn.allow_tf32 = True
       \only<4-|handout:1>{\footnotesize\renewcommand{\arraystretch}{1.15}
         \begin{tabular}{@{}lP{0.38\textwidth}l@{}}\toprule
         Tier & Holds & Decided by \\ \midrule
-        \tier{HBM}{201 KB INT8; 401 KB FP16}{fusion}
+        \tier{HBM}{201 KB at INT8\newline 401 KB at FP16}{fusion}
         \tier{L2, 50 MB}{the batch at INT8}{schedule}
-        \tier{Shared, 228 KB}{INT8 fits; \textcolor{RedLine}{FP16 does not}}{format, tile}
+        \tier{Shared, 228 KB}{INT8 fits\newline \textcolor{RedLine}{FP16 does not}}{format, tile}
         \tier{Registers}{0.1 pJ per access}{dataflow}
         \bottomrule\end{tabular}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Hardware Acceleration, Lighthouse 11.2 (H100; energies are 45 nm estimates).}
+  \mlsyscredit{Hardware Acceleration, Lighthouse 11.1 (H100; energies are 45 nm estimates).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In Lighthouse 11.2 (using Lecture 11's hierarchy), one ResNet-50 stage-2 map ($56\times 56\times 64$) occupies 201 KB per image in INT8 (401 KB in FP16) inside off-chip HBM, costing about 32.1 $\mu$J (microjoules) per INT8 read at 160 pJ/byte (Lecture 11's 45 nm estimate); fusion decides whether it visits HBM at all. One step inward, the 50 MB L2 cache holds a batch of 32 in INT8 (6.4 MB), and scheduling decides whether it stays warm. Predict whether one image's map fits in 228 KB SM shared memory at FP16 and INT8.
+    Our tensor is the output of one stage-2 convolution, and the next layer needs it. The outermost stop is HBM, and fusion decides whether the map goes there at all. The next stop is the L2 cache. It can hold the maps for a whole batch of 32 at INT8, provided the next layer runs soon enough, which is a matter of scheduling. Then comes the shared memory of one SM, with 228 KB. Would one image's map fit there at FP16? Would it fit at INT8?
 
-    \notecue{Check}{INT8 fits ($201 \le 228$ KB) while FP16 overflows ($401 > 228$ KB), set by format and tile size. Guessing both fit skips comparing byte count against 228 KB. Registers feed Tensor Cores at about 0.1 pJ/access, set by dataflow.}
+    \notecue{Check}{At INT8 the map takes 201 KB and fits. At FP16 it takes 401 KB and does not, so it must be cut into tiles. The number format has changed which level of memory can hold the tensor. The last stop is the registers, where dataflow decides how often each value is reused, at only about 0.1 picojoules per access.}
 
-    \notecue{Watch for}{Real kernels stage sub-tiles; whole-map fit is the chapter's simplified capacity check.}
+    \notecue{Watch for}{Real kernels usually stage a tile of the map even when all of it would fit. Whole-map fit is a simple test of capacity.}
 
     \notecue{Teach}{Take a finger vote on FP16 and INT8 fit before showing the table.}
-
-    \notecue{Next}{Quantify HBM energy saved by fusing that boundary and check its 7 nm HBM2 basis.}
   }
 \end{frame}
 
-\begin{frame}{Fused, the map skips HBM; in INT8, each trip costs half}
+\begin{frame}{Fusion skips the HBM trip; INT8 halves its energy}
   \centering
-  \safeimg[width=0.95\textwidth,height=3.45cm,keepaspectratio]{boundary.pdf}\\[0.08cm]
   \begin{columns}[c]
-    \begin{column}{0.26\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=1.45cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}
+    \begin{column}{0.36\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{nvidia-p100-package.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{NVIDIA P100: four HBM2 stacks beside the GPU die}}
     \end{column}
-    \begin{column}{0.71\textwidth}
-      \raggedright{\footnotesize 160 pJ/byte is a 45 nm DRAM estimate; 7 nm HBM2 I/O is 31 to 56. The ratios hold.}\\[0.14cm]
-      \uncover<2->{\small Recall, Part 1: activations kept INT8 decide which side of the INT8 ridge this conv sits on.}
+    \begin{column}{0.62\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{boundary.pdf}
     \end{column}
   \end{columns}
-  \mlsyscredit{Derived: Hardware Acceleration, Lighthouse 11.2, Napkin Math 11.6; Jouppi et al., ISCA 2021, Table 2. Photo: Geekerwan (CC BY 3.0), Wikimedia Commons.}
+  \vspace{0.25cm}
+  {\small Older 45 nm DRAM costs about 160 pJ per byte; 7 nm HBM2 costs 31 to 56.\\ Both savings hold at either cost.}
+  \mlsyscredit{Derived: Hardware Acceleration, Lighthouse 11.1; Jouppi et al., ISCA 2021, Table 2. Photo: FritzchensFritz, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    What does skipping HBM save on the $56\times 56\times 64$ map? At Horowitz's 45 nm DRAM rate (Lecture 11, 160 pJ per byte, 640 pJ per 32-bit word, unmeasured on H100), an HBM round-trip costs about 64 $\mu$J per image in INT8 and about 128 $\mu$J in FP16; fusing keeps the map on chip and skips both trips. Recall from Lecture 11 that keeping activations INT8 puts stage-3 convolution at 1,126 FLOP/byte above the 590.7 ridge, versus about 569 if activations stay FP16. Across Section 4, fusion skips HBM, format sets tier fit, and tiles and dataflow keep values near math.
+    The outermost step is the most expensive one, so we should ask what avoiding it saves. Without fusion, one layer writes the map to HBM and the next reads it back. At FP16 that round trip costs about 128 microjoules per image. INT8 halves the bytes and so halves the energy. Fusion keeps the map on the chip and avoids the trip.
 
-    \notecue{Watch for}{In Jouppi et al.'s 7 nm Table 2, conventional off-chip DRAM (DDR3/4) I/O stays near 162 pJ per byte, while stacked HBM2 I/O drops to 31 to 56 pJ per byte (12.5 to 22.6 $\mu$J for INT8). Energies fall 2.8 to 5.1 times, yet the ratios hold because fusion skips both trips and INT8 halves them.}
+    The top two bars use the energy figures from the last lecture, which describe DRAM reached across a circuit board and an older 45 nm process. HBM sits inside the package, as the photo shows, and moves a byte for much less. The gray bar repeats the INT8 case with published HBM2 figures, and it falls to between 12.5 and 22.6 microjoules. The absolute numbers depend on the memory. The two savings do not, because INT8 always moves half the bytes and fusion always removes both trips.
 
-    \notecue{Teach}{For a 50-minute class, skip the recall line or the whole slide; the tier table already lands the journey.}
+    \notecue{Watch for}{None of these energies were measured on an H100. They are bytes multiplied by a published cost per byte.}
 
-    \notecue{Next}{Test three common mapping myths in a true-or-false check.}
+    \notecue{Teach}{For a 50-minute class, skip this slide; the tier table already lands the journey.}
   }
 \end{frame}
 
-\begin{frame}[t]{True or false: three claims about mapping}
+\begin{frame}{True or false: three claims about mapping}
   \mlsysactivity{Vote}{2 min}
-  \vspace{-0.15cm}
-  \begin{columns}[T]
-    \begin{column}{0.56\textwidth}
-      \vspace{0pt}\begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{A compiler always finds the best mapping.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} Ansor found up to 3.8$\times$ over prior best.}
-      \end{mlsyscard}\par\vspace{0.08cm}
-      \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{A larger tile is always faster.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} Live buffers must fit, and waves shrink.}
-      \end{mlsyscard}\par\vspace{0.08cm}
-      \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
-        {\small\textbf{Stationary dataflow fixes batch-1 decode.}}\\
-        \uncover<2->{\footnotesize\textcolor{RedLine}{\textbf{False.}} Each weight is read once per token.}
-      \end{mlsyscard}
-    \end{column}
-    \begin{column}{0.41\textwidth}
-      \vspace{0pt}\centering
-      \begin{tikzpicture}[font=\scriptsize, >=Stealth]
-        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.85cm] (m1) at (0, 3.2) {\textbf{1. Dataflow \& reuse}\\Hold the operand with highest reuse};
-        \node[draw=OrangeLine, fill=OrangeL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.85cm] (m2) at (0, 1.7) {\textbf{2. Tile \& wave fit}\\Fit local store; avoid partial tail waves};
-        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=0.85cm] (m3) at (0, 0.2) {\textbf{3. Compiler \& portability}\\Profile fast path; weigh vendor lock-in};
-        \draw[->, midgray, line width=1pt] (m1) -- (m2);
-        \draw[->, midgray, line width=1pt] (m2) -- (m3);
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Hardware Acceleration, Definition 11.4, equation 6, Systems Perspective 11.1, \S11.12; Zheng et al. 2020; NVIDIA guide \S2.3.}
+  \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
+    {\normalsize\textbf{A compiler always finds the best mapping.}}\\[0.05cm]
+    \uncover<2->{\small\textcolor{RedLine}{\textbf{False.}} Ansor beat the best earlier tools by up to 3.8$\times$.}
+  \end{mlsyscard}\par\vspace{0.05cm}
+  \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
+    {\normalsize\textbf{Widening a layer from 128 to 129 cuts the use of a 128-wide array by about half.}}\\[0.05cm]
+    \uncover<2->{\small\textcolor{GreenLine}{\textbf{True.}} Column 129 needs a second tile, so 129 of 256 columns do work.}
+  \end{mlsyscard}\par\vspace{0.05cm}
+  \begin{mlsyscard}[top=0.22em, bottom=0.22em]{mlsysaccent}
+    {\normalsize\textbf{The right stationary operand speeds up batch-one decode.}}\\[0.05cm]
+    \uncover<2->{\small\textcolor{RedLine}{\textbf{False.}} Each weight is used once per token, so there is nothing to reuse.}
+  \end{mlsyscard}
+  \mlsyscredit{Hardware Acceleration, Definition 11.4, \S11.7.5, Systems Perspective 11.1, \S11.12; Zheng et al. 2020.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    With dataflow, tiling, compilers, and tier fit all in view, judge each of the three mapping claims as true or false before reading the verdicts. Also weigh portability alongside speed. Hand-coded vendor intrinsics (low-level functions exposing hardware-specific instructions) take months to port when cheaper silicon arrives (\S11.12).
+    Before returning to the opening question, test yourself on three claims that sound reasonable. For each one, decide whether it is true, and name the slide that settles it.
 
-    \notecue{Check}{All three statements are false. Claim 1 fails because compilers still lag hand-tuned schedules on systolic and custom chips (Definition 11.4), and Ansor beat prior compilers by up to 3.8 times. Claim 2 is a tempting trap when remembering $I = T_M T_N/(T_M + T_N)$ without checking that Equation 6 caps on-chip capacity and wider tiles reduce wave parallelism. Claim 3 fails because batch-one decode reads each weight once per token, leaving no reuse for stationary dataflow (Systems Perspective 11.1).}
+    \notecue{Check}{The second is true, and the other two are false. The first fails because a compiler searches only part of an enormous space. Ansor found schedules up to 3.8 times faster than earlier tools had, and on specialized chips compilers can still trail hand-tuned code. The second follows from counting tiles. At width 128 one tile fills the array. At width 129 the last column needs a second tile, which leaves 127 of its 128 columns empty, so the array is used about half as well. The third looks for reuse that is not there. Generating one token for one user reads each weight once, whichever operand stays in place.}
 
     \notecue{Teach}{Have the class vote individually, discuss for one minute, and revote. For a 50-minute class, skip this vote or cover claims 2 and 3 only.}
-
-    \notecue{Next}{Return to Boehm's 75-fold matrix-multiply ladder and label every memory-mapping rung.}
   }
 \end{frame}
 
 % =============================================================================
 % CLOSE
 % =============================================================================
-\begin{frame}{Every rung of the 75$\times$ ladder changed where operands live}
+\begin{frame}{Each step to 75$\times$ changed where the operands live}
   \centering
   \mlsyssteps[width=0.97\textwidth,height=4.3cm,keepaspectratio]{ladder_step}{3}\\[0.05cm]
-  \uncover<4->{\normalsize H100 stage-3 conv, FP16: 563 FLOP/byte reaches 989 TFLOP/s only with tiles that fit.\\[0.05cm]
-  \small INT8 needs INT8 activations too: 1,126 against the 591 ridge, else 569.}
+  \uncover<4->{\normalsize The stage-3 convolution on the H100 also needs a good mapping\\[0.05cm] to approach its 989 TFLOP/s ceiling.}
   \mlsyscredit{Boehm, ``How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog,'' 2022, results table (FP32, one A6000); Hardware Acceleration, Napkin Math 11.6 and 11.10.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The opening hook now resolves rung by rung on Boehm's 75-fold ladder (FP32, A6000). First, coalesced HBM loads jump 6.4 times by eliminating sector waste. Next, shared-memory tiles (1.5 times), 1D and 2D per-thread register tiles (2.8 and 1.9 times), and vector loads (fetching adjacent values together in one instruction) pull operands progressively closer to arithmetic. Autotuning (automated schedule search) and warp-level tiling (an extra tiling tier per warp) then close the gap to cuBLAS at 23,250 GFLOP/s (75 times) with zero FLOPs removed, purely through data locality. The same mapping rules answer the driving question for our opening H100 stage-3 convolution recall. At FP16, its 563 FLOP/byte arithmetic intensity reaches 989 TFLOP/s only when tiles fit shared memory and shapes fill tiles and waves. At INT8, activations must stay INT8 too, reaching 1,126 FLOP/byte against the 591 ridge instead of 569.
+    These are the steps behind the 75 times we began with. Each bar is one version of Boehm's kernel, and we have met the ideas behind nearly all of them. Adjacent loads gave the first large jump. Tiles in shared memory came next. The kernel then kept smaller tiles in each thread's registers, one level closer to the arithmetic, and that gave two more large steps. Wider loads, an automatic search over tile sizes, and one more level of tiling closed most of the remaining gap to cuBLAS. No step removed a single multiplication. Each one changed where the operands were kept and how they were fetched.
 
-    \notecue{Next}{Review the four core takeaways from Part 2.}
+    The same holds for the ResNet-50 convolution we recalled at the start. The roofline allows it 989 TFLOP/s. It approaches that rate only if its tiles fit on the chip, its shape fills them, and the compiler selects a Tensor Core kernel. That is the answer to today's question. The chip sets the ceiling, and the mapping decides how close we come to it.
   }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumbline{thumb_trace2_step5}{A systolic array is busy only between fill and drain, so it needs hundreds of input rows per weight load.}\\[0.15cm]
-  \thumbline{thumb_layertile_cost_step3}{A loop order keeps one operand in place; a tile that fits keeps all three close.}\\[0.15cm]
-  \thumbline{thumb_wave_step2}{A shape one past a tile, or a tile count one past a wave, pays for the whole extra tile or wave.}\\[0.15cm]
-  \thumbline{thumb_compiler_step4}{A compiler searches these choices for every layer; check which kernel actually ran.}
+  \begin{takerows}{4}
+    \take{The Array}{A systolic array needs hundreds of input rows to outweigh the time spent filling and draining.}{\takepic{%
+      \foreach \i in {0,1,2,3} \foreach \j in {0,1,2,3} {
+        \pgfmathtruncatemacro{\s}{\i+\j}
+        \ifnum\s<3 \def\u{OrangeLine}\else\def\u{white}\fi \draw[fill=\u,draw=midgray,line width=0.6pt] (0.02+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);
+        \draw[fill=OrangeLine,draw=midgray,line width=0.6pt] (0.92+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);
+        \ifnum\s>3 \def\u{OrangeLine}\else\def\u{midgray!35}\fi \draw[fill=\u,draw=midgray,line width=0.6pt] (1.82+\i*0.19,0.69-\j*0.19) rectangle ++(0.17,0.17);}}}
+    \take{The Tile}{Keeping a tile on the chip lets each loaded value serve many multiplications.}{\takepic{%
+      \draw[fill=midgray!20,draw=midgray,line width=0.9pt] (0.1,0.75) rectangle (0.95,0.98);
+      \draw[OrangeLine,line width=0.9pt] (0.1,0.02) rectangle (0.95,0.5); \draw[OrangeLine,line width=0.9pt] (0.1,0.26) -- (0.95,0.26);
+      \draw[fill=OrangeLine!55,draw=OrangeLine,line width=1.4pt] (0.1,0.5) rectangle (0.95,0.75);
+      \draw[darktext,line width=1.2pt] (1.1,0.55) -- (1.24,0.69) (1.1,0.69) -- (1.24,0.55);
+      \draw[fill=BlueL,draw=BlueLine,line width=1.1pt] (1.4,0.5) rectangle (1.65,0.98);
+      \draw[darktext,line width=1.2pt] (1.82,0.59) -- (1.98,0.59) (1.82,0.66) -- (1.98,0.66);
+      \draw[GreenLine,line width=0.9pt] (2.15,0.02) rectangle (2.4,0.98);
+      \draw[fill=GreenLine!45,draw=GreenLine,line width=1.4pt] (2.15,0.5) rectangle (2.4,0.75);}}
+    \take{Tile edge}{A layer slightly larger than a whole number of tiles pays for one more full tile.}{\takepic{%
+      \fill[RedL] (0.76,0.02) rectangle (2.05,0.98);
+      \draw[midgray,line width=0.8pt] (0.1,0.98) -- (0.1,0.02) -- (2.58,0.02);
+      \draw[darktext,line width=1.5pt] (0.1,0.44) -- (0.76,0.88) -- (0.76,0.45) -- (2.05,0.88) -- (2.05,0.59) -- (2.55,0.7);
+      \fill[darktext] (0.76,0.88) circle (0.09); \fill[RedLine] (0.76,0.45) circle (0.09);
+      \node[font=\tiny\bfseries,text=darktext,inner sep=0pt,anchor=west] at (0.92,0.87) {128};
+      \node[font=\tiny\bfseries,text=RedLine,inner sep=0pt,anchor=west] at (0.92,0.27) {129};}}
+    \take{The Compiler}{The compiler makes these choices for you, so check which kernel actually ran.}{\takepic{%
+      \foreach \y in {0.7,0.38,0.06} \draw[draw=midgray,line width=0.9pt,rounded corners=1pt] (0.02,\y) rectangle ++(0.55,0.24);
+      \draw[-{Stealth[length=1.7mm,width=1.5mm]},midgray,line width=1.2pt] (0.66,0.5) -- (1.02,0.5);
+      \draw[fill=OrangeL,draw=OrangeLine,line width=1.4pt,rounded corners=1pt] (1.12,0.68) rectangle (2.57,0.96);
+      \draw[draw=midgray,line width=0.9pt,rounded corners=1pt] (1.12,0.36) rectangle (2.57,0.62) (1.12,0.04) rectangle (2.57,0.3);
+      \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.845,0.82) {Tensor Core};
+      \node[font=\tiny,text=midgray,inner sep=0pt] at (1.845,0.49) {CUDA cores};
+      \node[font=\tiny,text=midgray,inner sep=0pt] at (1.845,0.17) {fallback};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These four takeaways trace the lecture in section order, from systolic arrays to loop orders and tiles, tile and wave edges, and compiler verification. As a self-check, match each takeaway to the slide and worked example that established it.
+    Each of these four points answers a question we asked along the way. The first is about time, because an array must fill before it is useful. The second is about space, since keeping data close is what saves the traffic. The third is a warning about shapes, where a small change in size can cost a whole extra unit of work. The last is a habit. The compiler does most of this for you, so your part is to check what it did. As a test, try to name the example behind each point without looking back.
 
-    \notecue{Teach}{Read the four takeaways in section order and ask which slide taught each one. If tight on time, focus on the second (loop order versus tiles) and third (tile and wave quantization).}
-
-    \notecue{Next}{Consider three open compiler-and-hardware design questions.}
+    \notecue{Teach}{Ask which slide taught each takeaway. If tight on time, focus on the second (keeping a tile on the chip) and third (partly filled tiles).}
   }
 \end{frame}
 
 \begin{frame}{Open questions}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.35cm}
-    \item Hand-written kernels still lead on new hardware for months. Should the next accelerator be designed so a compiler can map it well, even at some cost in peak rate?
+    \item Compilers can still trail hand-tuned kernels on specialized chips. Should the next accelerator be designed so a compiler can map it well, even at some cost in peak rate?
     \item Model designers already choose widths of 512 over 500. Who should fit shapes to tiles and waves: the model team or the compiler?
     \item A fixed dataflow is efficient yet inflexible, whereas a GPU relies on software to find reuse; which wins as models change faster than chips?
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These three open engineering questions sit at the boundary of hardware and compiler design. Consider whether future chips should trade peak hardware rate for compiler-friendly regularity (connecting to Ansor and Definition 11.4), how shape-alignment responsibility should split between model teams and compilers, and whether fixed TPU-style dataflows or flexible GPU software mapping will age better as models evolve.
+    Everything today assumed that the chip and the model were already fixed. These questions ask what happens when we may change them. The first asks whether a chip should give up some peak speed to be easier for a compiler to use. The second asks who is responsible when a shape does not fit the hardware. The third compares a chip whose dataflow is fixed, as in a TPU, with a GPU that leaves the choice to software. None has a settled answer, and a good argument for any of them will use the costs we counted today.
 
     \notecue{Teach}{Use these three questions for class discussion or a brief written response.}
-
-    \notecue{Next}{See Chapter 11's mapping sections, interactive explorers, and primary papers for further study.}
   }
 \end{frame}
 
 \begin{frame}{Read and explore}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.05cm}
-    \item \textbf{Read:} Hardware Acceleration, \S11.4.4, \S11.5.3, \S11.7, \S11.8, Lighthouse 11.2; Example 11.4 and equation 6 by hand.
-    \item \textbf{Explore:} \textit{Systolic Array Dataflow} (\S11.4.4), \textit{Irregular Address Transactions} (\S11.5.3), and \textit{Tiling Diagram} (\S11.7.5) on mlsysbook.ai/vol1/.
+    \item \textbf{Read:} Hardware Acceleration, \S11.4.4, \S11.5.2, \S11.7, \S11.8, Lighthouse 11.1; Example 11.4 and equation 6 by hand.
+    \item \textbf{Explore:} \textit{Systolic Array Dataflow} (\S11.4.4), \textit{Irregular Address Transactions} (\S11.5.2), and \textit{Tiling Diagram} (\S11.7.5) on mlsysbook.ai/vol1/.
     \item Boehm, ``How to Optimize a CUDA Matmul Kernel,'' worklog, 2022 (siboehm.com).
     \item NVIDIA, \emph{Matrix Multiplication Background User's Guide} (tile and wave quantization).
     \item Chen, Emer, Sze, ``Eyeriss: A Spatial Architecture for Energy-Efficient Dataflow,'' ISCA 2016.
@@ -924,27 +893,26 @@ torch.backends.cudnn.allow_tf32 = True
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    To consolidate this lecture, read Chapter 11 (\S11.4.4, \S11.5.3, \S11.7, \S11.8, and Lighthouse 11.2), work through Checkpoint 11.4, solve Example 11.4 and Equation 6 by hand, and try the three interactive explorers. The five primary references cover each angle. Read Boehm's worklog for Kernels 1 to 5 with the code open, NVIDIA's Matrix Multiplication Guide for tile and wave curves, Eyeriss for the dataflow taxonomy, TVM for fusion and search, and Kung for systolic arrays, along with any assigned TinyTorch modules.
-
-    \notecue{Next}{Bridge from analytical ceilings and mappings to empirical benchmarking in Lecture 12.}
+    If you read only one thing after this lecture, work through Example 11.4 and equation 6 in the chapter by hand, because counting the traffic yourself is what makes these ideas stick. The three interactive figures let you change the inputs and watch the arrays and tiles respond. Among the papers, start with Boehm's worklog and keep his code open beside it. NVIDIA's guide has the measured tile and wave curves. The last three are the original sources for row-stationary dataflow, the TVM compiler, and systolic arrays.
   }
 \end{frame}
 
 \begin{frame}[c]
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
-      \centering\includegraphics[width=\textwidth,height=3.4cm,keepaspectratio]{thumb_layers_step4}
+      \centering\mlsysphoto[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}
     \end{column}
     \begin{column}{0.56\textwidth}
       {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} BENCHMARKING, PART 1}}\\[0.5cm]
       {\Large\bfseries When a chip's datasheet quotes a peak number, how do we judge whether it will hold in deployment?}
     \end{column}
   \end{columns}
+  \mlsyscredit{Photo (NVIDIA H100 PCIe cards): Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    That closes the hardware acceleration pair and marks the shift from analytical modeling to empirical measurement. Lectures 11 and 11b reasoned from ceilings, equations, and mapping rules, leaving open whether a single reported number will hold in deployment before comparing systems across vendors.
+    In these two lectures we worked out how fast a chip could run and what it takes to come close. Nearly all of that was reasoning from ceilings and counts. Sooner or later somebody hands you a single number and says the chip runs this fast, and reasoning alone cannot tell you whether to believe it.
 
-    \notecue{Next}{Lecture 12 (Benchmarking, Part 1) opens by testing a single chip's datasheet claim against its sustained efficiency and defines the four conditions (load and tail statistic, timed boundary, arrival scenario, and power and thermal state) needed to tell whether any reported number will hold where you deploy, before Part 2 compares systems.}
+    \notecue{Next}{Lecture 12 asks what you must know about how a number was measured before you can expect it to hold where you deploy.}
   }
 \end{frame}
 

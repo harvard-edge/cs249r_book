@@ -21,14 +21,14 @@ each figure. Derived and illustrative values say so here and on the slide.
     floor = median time for sizes up to 64 KB (17.0 us); bandwidth = algbw at
     16 GB (274 GB/s); knee 4.7 MB; worst ratio 1.74 at 8 MB (8 to 128 MB).
   - Bisection: 512 links x 50 GB/s = 25.6 TB/s; 4:1 gives 6.4 TB/s (Def. 3.4).
-  - Fat-tree: radix-4, three tiers, 16 hosts, 4 equal-cost paths (figure 9).
+  - Fat-tree: radix-4, three tiers, 16 hosts, 4 equal-cost paths (figure 8).
   - Oversubscription: 5,115 GB crossing; 0.200 s against 0.799 s; throughput
     1 / (0.70 + 0.30 x 4) = 0.53 (Napkin Math 3.2; 30 percent is a scenario
     input).
-  - Rails: 8 rails of 128 GPUs on 128 nodes (Sec. 3.5.3, figure 10).
+  - Rails: 8 rails of 128 GPUs on 128 nodes (Sec. 3.5.3, figure 9).
   - Torus against fat-tree at 4,096 endpoints: 512 against 2,048 cut links,
     25.6 against 102.4 TB/s, 24 hops against 5 switch traversals (Sec. 3.5.4).
-  - PFC spreading and the deadlock cycle: Sec. 3.6.1 and 3.6.2, figures 12.
+  - PFC spreading and the deadlock cycle: Sec. 3.6.1 and 3.6.2, figure 11.
   - Incast: 256 senders x 50 GB/s = 12.8 TB/s into one 50 GB/s egress
     (Def. 3.10); 32 MB fills in 2.5 us, drains in 640 us (derived).
   - Silent waste: 1,024 GPUs x 720 h = 737,280 GPU-hours; 2 and 3 percent
@@ -192,8 +192,9 @@ for k, (loads, caption, ccol) in layouts.items():
         if n == 0:
             ax.text(0.1, y, 'idle', va='center', fontsize=13, color=V['gray'], fontweight='bold')
     ax.axvline(max(loads), color=V['bad'] if max(loads) > max(even) else V['ok'], lw=2, ls='--')
-    ax.text(5.0, 1.5, caption + ':', ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
-    ax.text(5.0, 0.9, 'done at ' + str(max(loads)), ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
+    cx = 3.5 if k == 3 else 5.0
+    ax.text(cx, 1.5, caption + ':', ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
+    ax.text(cx, 0.9, 'done at ' + str(max(loads)), ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
     ax.set_xlim(0, 5.9)
     ax.set_ylim(-0.6, 3.6)
     ax.set_yticks([])
@@ -221,7 +222,7 @@ def rdma_path(k):
     b.append(line(290, 220, 290, 260, V['ink'], 2.5, 'ink'))
     b.append(text(305, 116, 'copy 1', 17, V['bad_t'], 'start', 'bold'))
     b.append(text(305, 240, 'copy 2', 17, V['bad_t'], 'start', 'bold'))
-    b.append(text(290, 360, '2×n host memory bounce', 18, V['bad_t'], weight='bold'))
+    b.append(text(290, 360, 'two copies in host memory', 18, V['bad_t'], weight='bold'))
     a2 = 1.0 if k >= 2 else 0.0
     r2 = []
     r2.append(text(690, 20, 'RDMA verbs + GPUDirect' if k >= 3 else 'RDMA verbs (kernel bypass)', 20, V['ink'], weight='bold'))
@@ -240,7 +241,7 @@ def rdma_path(k):
     r3.append(box(480, 262, 180, 54, V['ok_l'], V['ok'], 2.5))
     r3.append(text(570, 289, 'GPU memory', 19, V['ok_t'], weight='bold'))
     r3.append(line(662, 289, 698, 289, V['ok'], 4.0, 'ok'))
-    r3.append(text(690, 360, 'GPUDirect P2P: 0×n host bounce', 18, V['ok_t'], weight='bold'))
+    r3.append(text(690, 360, 'no copy in host memory', 18, V['ok_t'], weight='bold'))
     b.append(f'<g opacity="{a3}">' + ''.join(r3) + '</g>')
     write(f'rdma_path_step{k}.svg', 900, 385, ''.join(b))
 for k in (1, 2, 3):
@@ -279,7 +280,7 @@ for k in (1, 2):
     b.append(f'<g opacity="{a2}">' + ''.join(r) + '</g>')
     write(f'ib_roce_step{k}.svg', 1000, 265, ''.join(b))
 sizes = np.logspace(1, 9.3, 400)
-fig, ax = plt.subplots(figsize=(4.8, 2.25))
+fig, ax = plt.subplots(figsize=(4.8, 2.4))
 paths = [(1.5, 50.0, '#d97706'), (5.0, 12.5, '#64748b')]
 for alpha_us, beta_gb, col in paths:
     t_us = alpha_us + sizes / (beta_gb * 1000000000.0) * 1000000.0
@@ -291,14 +292,15 @@ ax.text(15, 20000.0, 'NDR: α 1.5 μs, β 50 GB/s', color=V['comm'], fontsize=11
 ctrl_b, shard_b = ({'control': Q_(4000, 'B'), 'shard': Q_(350, 'MB')}[k].to('byte').magnitude for k in ('control', 'shard'))
 ctrl_t, shard_t = (1.58, 7.0 * 10 ** 3)
 ax.plot([ctrl_b, shard_b], [ctrl_t, shard_t], 's', ms=8, color=V['coord'], zorder=6)
-ax.annotate('4 KB control: 1.58 μs', (ctrl_b, ctrl_t), xytext=(60, 0.35), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
+ax.annotate('4 KB control: 1.58 μs', (ctrl_b, ctrl_t), xytext=(14, 0.13), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
 ax.annotate('350 MB shard: 7.0 ms', (shard_b, shard_t), xytext=(2000000.0, 2.5), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
 ax.text(15, 150, 'latency bound', color=V['ink'], fontsize=12, fontstyle='italic')
-ax.text(1500000000.0, 0.25, 'bandwidth bound', color=V['ink'], fontsize=12, fontstyle='italic', ha='right')
+ax.text(1500000000.0, 0.13, 'bandwidth bound', color=V['ink'], fontsize=12, fontstyle='italic', ha='right')
+ax.text(110000.0, 0.75, '75 KB', color=V['comm_t'], fontsize=12, fontweight='bold')
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_xlim(10, 2000000000.0)
-ax.set_ylim(0.15, 600000.0)
+ax.set_ylim(0.05, 600000.0)
 ax.set_xticks([100.0, 10000.0, 1000000.0, 100000000.0])
 ax.set_xticklabels(['100 B', '10 KB', '1 MB', '100 MB'])
 ax.set_yticks([1, 100, 10000.0])
@@ -318,8 +320,7 @@ ax.plot(grid, [17.04002917, 17.04003135, 17.04003368, 17.04003619, 17.04003889, 
 ax.scatter(xs, ts, s=40, color=V['bad'], zorder=3)
 ax.text(30, 2.8, 'floor ≈ 17 μs', color=V['comp'], fontsize=15, fontweight='bold')
 ax.text(10, 48000.0, 'model: floor + n/274 GB/s', color=V['comp'], fontsize=12.5, fontweight='bold', ha='left')
-ax.text(np.sqrt(mid_lo * mid_hi), 1.03, '8–128 MB gap', transform=ax.get_xaxis_transform(), color=V['bad_t'], fontsize=13, fontweight='bold', ha='center', va='bottom', clip_on=False)
-ax.text(16, 280, 'mid-range gap:\nup to 1.7× model', color=V['bad_t'], fontsize=14, fontweight='bold', ha='left')
+ax.text(16, 280, '8 to 128 MB:\nup to 1.7× model', color=V['bad_t'], fontsize=14, fontweight='bold', ha='left')
 ax.text(10, 10000.0, 'red: measured', color=V['bad'], fontsize=15, fontweight='bold')
 ax.set_xscale('log', base=2)
 ax.set_yscale('log')
@@ -349,9 +350,9 @@ def bisection(k):
         live = k == 1 or i % 4 == 0
         b.append(line(332, y, 568, y, V['comm'], 4 if live else 2.5, opacity=1.0 if live else 0.22))
     if k == 1:
-        b.append(text(450, 362, '1:1 · 512 links × 50 GB/s = 25.6 TB/s each way', 24, V['comm_t'], weight='bold'))
+        b.append(text(450, 362, '1:1: 512 links × 50 GB/s = 25.6 TB/s each way', 24, V['comm_t'], weight='bold'))
     else:
-        b.append(text(450, 362, '4:1 spine · 25.6 ÷ 4 = 6.4 TB/s each way', 24, V['bad_t'], weight='bold'))
+        b.append(text(450, 362, '4:1 oversubscribed: only 6.4 TB/s each way', 24, V['bad_t'], weight='bold'))
     write(f'bisection_step{k}.svg', 900, 385, ''.join(b))
 for k in (1, 2):
     bisection(k)
@@ -408,33 +409,27 @@ def fattree(k):
     write(f'fattree_step{k}.svg', 1010, 395, ''.join(b))
 for k in (1, 2):
     fattree(k)
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.2, 2.8), gridspec_kw=dict(wspace=0.55))
+fig, a1 = plt.subplots(figsize=(3.4, 2.7))
 times = (('os_t_full_s', 0.2), ('os_t_over_s', 0.799))
 a1.bar([0, 1], [t for _, t in times], color=[V['comm'], V['bad']], width=0.6)
 for x, (key, v) in enumerate(times):
     a1.text(x, v + 0.03, f"{ {0.2: '0.200', 0.799: '0.799'}[v]} s", ha='center', fontsize=15, fontweight='bold', color=V['comm_t'] if x == 0 else V['bad_t'])
 a1.set_ylim(0, 1.0)
-a1.set_title('Crossing time', fontsize=15, fontweight='bold')
-a2.bar([0, 1], [1.0, 0.53], color=[V['comm'], V['bad']], width=0.6)
-for x, (v, s) in enumerate(((1.0, '1.00'), (0.53, '0.53'))):
-    a2.text(x, v + 0.03, s, ha='center', fontsize=15, fontweight='bold', color=V['comm_t'] if x == 0 else V['bad_t'])
-a2.set_ylim(0, 1.25)
-a2.set_title('Throughput', fontsize=15, fontweight='bold')
-for ax in (a1, a2):
-    ax.set_xticks([0, 1])
-    ax.set_xticklabels(['1:1', '4:1'], fontsize=15)
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
+a1.set_title('Time to cross the cut', fontsize=15, fontweight='bold')
+a1.set_xticks([0, 1])
+a1.set_xticklabels(['1:1', '4:1'], fontsize=15)
+a1.set_yticks([])
+a1.spines['left'].set_visible(False)
 sp.save(fig, out / 'oversub_bars.svg')
 
 def rails(k):
     b = []
     rail_x = [180, 360, 540, 720]
     node_x = [60, 330, 600]
-    sw_y, node_y = (70, 230)
+    sw_y, node_y = (98, 240)
     if k >= 3:
         b.append(box(180, 2, 540, 36, V['coord_l'], V['coord'], 2, 4, dash='6 4'))
-        b.append(text(450, 20, 'a spine bridges rails for cross-rank traffic', 17, V['coord_t'], weight='bold'))
+        b.append(text(450, 20, 'a spine connects different rails', 17, V['coord_t'], weight='bold'))
         for x in rail_x:
             b.append(line(x, sw_y - 18, x if x in (360, 540) else x + 90 if x < 450 else x - 90, 38, V['coord'], 2, dash='5 4'))
     for n, nx in enumerate(node_x):
@@ -448,17 +443,17 @@ def rails(k):
         b.append(box(x - 82, sw_y - 18, 164, 36, V['comm'] if hot else V['comm_l'], V['comm'], 2, 4))
         b.append(text(x, sw_y, f'rail {r} switch', 18, 'white' if hot else V['comm_t'], weight='bold'))
     for n, nx in enumerate(node_x):
-        b.append(box(nx, node_y, 250, 120, V['frame_l'], V['frame'], 2, 8))
+        b.append(box(nx, node_y, 250, 132, V['frame_l'], V['frame'], 2, 8))
         for g in range(4):
             gx = nx + 30 + g * 55
             hot = g == 0 and k >= 2
             b.append(box(gx, node_y + 16, 42, 40, V['comp'] if hot else V['comp_l'], V['comp'], 2, 3))
             b.append(text(gx + 21, node_y + 36, f'{g}', 20, 'white' if hot else V['comp_t'], weight='bold'))
-        b.append(box(nx + 20, node_y + 70, 210, 22, V['coord_l'], V['coord'], 1.5, 3))
-        b.append(text(nx + 125, node_y + 81, 'NVSwitch', 16, V['coord_t'], weight='bold'))
-        b.append(text(nx + 125, node_y + 108, f'node {n}', 18, V['gray']))
-    b.append(text(450, 378, 'GPU 0 of every node shares rail 0; GPU 1 shares rail 1; ...' if k >= 2 else "Each GPU's port is cabled by its slot number", 20, V['ink'], weight='bold'))
-    write(f'rails_step{k}.svg', 900, 395, ''.join(b))
+        b.append(box(nx + 20, node_y + 68, 210, 28, V['coord_l'], V['coord'], 1.5, 3))
+        b.append(text(nx + 125, node_y + 83, 'NVSwitch', 16, V['coord_t'], weight='bold'))
+        b.append(text(nx + 125, node_y + 114, f'node {n}', 18, V['gray']))
+    b.append(text(450, 402, 'GPU 0 of every node shares rail 0; GPU 1 shares rail 1; ...' if k >= 2 else "Each GPU's port is cabled by its slot number", 20, V['ink'], weight='bold'))
+    write(f'rails_step{k}.svg', 900, 425, ''.join(b))
 for k in (1, 2, 3):
     rails(k)
 fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.2, 2.8), gridspec_kw=dict(wspace=0.6))
@@ -554,9 +549,9 @@ for k in (1, 2, 3):
         b.append(text(535, 488, 'dashed: PAUSE to previous switch', 18, V['bad_t'], 'end'))
     else:
         b.append(text(280, 214, 'watchdog', 21, V['ok_t'], weight='bold'))
-        b.append(text(280, 246, 'drops 1 pkt', 21, V['ok_t'], weight='bold'))
-        b.append(text(535, 462, '1 slot frees in sw 1; ring drains', 18, V['ok_t'], 'end', 'bold'))
-        b.append(text(535, 488, 'RDMA must resend dropped pkt', 18, V['bad_t'], 'end'))
+        b.append(text(280, 246, 'drops packets', 21, V['ok_t'], weight='bold'))
+        b.append(text(535, 462, 'switch 1 has space; the loop drains', 18, V['ok_t'], 'end', 'bold'))
+        b.append(text(535, 488, 'RDMA resends the dropped packets', 18, V['bad_t'], 'end'))
     write(f'deadlock_step{k}.svg', 560, 500, ''.join(b))
 b = []
 b.append(box(5, 120, 160, 74, V['comp_l'], V['comp'], 2.5, 6))
@@ -581,7 +576,7 @@ ax.barh([1, 0], [12800.0, 50.0], color=[V['bad'], V['comm']], height=0.55)
 ax.text(12800.0 * 1.15, 1, '12.8 TB/s', va='center', fontsize=15, fontweight='bold', color=V['bad_t'])
 ax.text(50.0 * 1.15, 0, '50 GB/s', va='center', fontsize=15, fontweight='bold', color=V['comm_t'])
 ax.text(-0.02, 1, '256 senders', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
-ax.text(-0.02, 0, 'one egress', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
+ax.text(-0.02, 0, 'one port', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15, fontweight='bold')
 ax.set_xscale('log')
 ax.set_xlim(10, 200000.0)
 ax.set_yticks([])
@@ -615,28 +610,28 @@ bus = np.array([r['oop_busbw_GBps'] for r in nccl])
 fig, ax = plt.subplots(figsize=(4.8, 2.0))
 ax.axvspan(mid_lo, mid_hi, color=V['comm_l'], lw=0)
 ax.plot(xs[xs >= 1024], bus[xs >= 1024], 'o-', color=V['comp'], lw=2.4, ms=6)
-ax.text(300000.0, 470, '8 to 128 MB:\n177 to 401 GB/s', color=V['comm_t'], fontsize=12, fontweight='bold', ha='right', va='top')
-ax.text(xs[-1], 560, '480 GB/s at 16 GB', color=V['comp'], fontsize=12, fontweight='bold', ha='right')
+ax.text(mid_lo / 1.5, 375, '8 to 128 MB:\n177 to 401 GB/s', color=V['comm_t'], fontsize=12, fontweight='bold', ha='right', va='top')
+ax.text(xs[-1], 375, '480 GB/s\nat 16 GB', color=V['comp'], fontsize=12, fontweight='bold', ha='right', va='top')
 ax.set_xscale('log', base=2)
 ax.set_xticks([2 ** 10, 2 ** 20, 2 ** 30, 16 * 2 ** 30])
 ax.set_xticklabels(['1 KB', '1 MB', '1 GB', '16 GB'])
 ax.minorticks_off()
-ax.set_ylim(0, 650)
+ax.set_ylim(0, 540)
 ax.set_yticks([0, 200, 400])
 ax.set_xlabel('Message size')
 ax.set_ylabel('Bus bandwidth (GB/s)')
 ax.grid(axis='y', color=C['grid'], lw=0.6)
 sp.save(fig, out / 'nccl_busbw.svg')
-steps = [('1  Utilization vs. timeline', 'nvidia-smi', V['comp'], V['comp_l']), ('2  Collective log', 'NCCL_DEBUG=INFO', V['comm'], V['comm_l']), ('3  Pairwise RDMA test', 'ib_write_bw', V['comm'], V['comm_l']), ('4  Pause, ECN counters', 'switch', V['coord'], V['coord_l']), ('5  Symbol errors, CRC', 'port', V['bad'], V['bad_l'])]
+steps = [('1  Utilization vs. timeline', 'nvidia-smi'), ('2  Collective log', 'NCCL_DEBUG=INFO'), ('3  Pairwise RDMA test', 'ib_write_bw'), ('4  Pause, ECN counters', 'switch'), ('5  Symbol errors, CRC', 'port')]
 b = []
-for i, (title, tool, stroke, fill) in enumerate(steps):
-    y = 4 + i * 64
-    b.append(box(6, y, 588, 54, fill, stroke, 2.5, 6))
+for i, (title, tool) in enumerate(steps):
+    y = 4 + i * 74
+    b.append(box(6, y, 588, 54, V['comp_l'], V['comp'], 2, 6))
     b.append(text(20, y + 27, title, 21, V['ink'], 'start', 'bold'))
     b.append(text(580, y + 27, tool, 18, V['gray'], 'end'))
     if i < 4:
-        b.append(line(300, y + 54, 300, y + 64, V['gray'], 2.5, 'gray'))
-write('diag_ladder.svg', 600, 330, ''.join(b))
+        b.append(line(300, y + 55, 300, y + 73, V['gray'], 2, 'gray'))
+write('diag_ladder.svg', 600, 358, ''.join(b))
 fig, ax = plt.subplots(figsize=(4.4, 1.7))
 vf, nic = (50.0, 400.0)
 for i in range(round(8.0)):
@@ -652,7 +647,7 @@ ax.set_xticks([0, 100, 200, 300, 400])
 ax.set_xlabel('Gb/s')
 ax.spines['left'].set_visible(False)
 sp.save(fig, out / 'sriov_slices.svg')
-levels = [('L5', 'Cluster design', '4 units of 256 GPUs = the 1,024-GPU job', 2), ('L4', 'Fabric behavior', "PAUSE loop froze Microsoft's lossless class", 2), ('L3', 'Switch, topology', '25.6 TB/s cut at 1:1; 4:1 gives 0.53', 1), ('L2', 'Transport', 'α 1.5 μs, β 50 GB/s, crossover 75 KB', 1), ('L1', 'Wire and link', 'PAM4 + FEC; copper to 3 m, then optics', 1)]
+levels = [('L5', 'Cluster design', '4 units of 256 GPUs = the 1,024-GPU job', 2), ('L4', 'Fabric behavior', "PAUSE loop froze Microsoft's lossless class", 2), ('L3', 'Switch, topology', '4:1 spine cuts 25.6 TB/s to 6.4 TB/s', 1), ('L2', 'Transport', 'α 1.5 μs, β 50 GB/s, crossover 75 KB', 1), ('L1', 'Wire and link', 'PAM4 + FEC; copper to 3 m, then optics', 1)]
 for k in (1, 2):
     b = []
     for i, (tag, name, note, first) in enumerate(levels):

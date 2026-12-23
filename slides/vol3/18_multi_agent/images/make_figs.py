@@ -10,7 +10,7 @@ slide size. Full-width diagrams are 900 px wide with type of 18 px or more;
 column plots are drawn at 5.4 x 3.6 in with 14 to 16 pt type. Plots use
 slideplot.
 
-Run from this folder: python3 make_figs.py, then from slides/: python3 tools/greek_thumbs.py on screen, structures_step3, merge_step3, floor_step2, cancel_step3, recall_bars, and next_bars (the thumb_*.svg files), then make deck.
+Run from this folder: python3 make_figs.py, then from slides/: python3 tools/greek_thumbs.py on screen, structures_step3, merge_step3, floor_step2, and cancel_step3 (the thumb_*.svg files), then make deck.
 """
 import mlsysim
 import math
@@ -100,13 +100,14 @@ def col_axes(size=(5.4, 3.6), fs=15):
     return (fig, ax)
 
 def recall_bars():
-    fig, ax = plt.subplots(figsize=(5.4, 2.4))
-    ax.barh([1], [819.2], color=C['data'], height=0.6)
-    ax.barh([0], [184.32], color=C['danger'], height=0.6)
-    ax.set_yticks([0, 1], ['false accepts', 'true accepts'], fontsize=14)
-    ax.set_xlabel('Rewarded rollouts of 8,192', fontsize=13)
-    ax.text(184.32 + 15, 0, '18.4% of rewards', va='center', fontsize=14, color=C['danger'], fontweight='bold')
-    ax.set_xlim(0, 1000)
+    fig, ax = plt.subplots(figsize=(3.7, 2.0))
+    ax.barh([1], [10.0], color=C['data'], height=0.6)
+    ax.barh([0], [2.25], color=C['danger'], height=0.6)
+    ax.set_yticks([0, 1], ['false\naccepts', 'true\naccepts'], fontsize=13)
+    ax.set_xlabel('Share of all attempts (%)', fontsize=13)
+    ax.text(2.25 + 0.2, 0, '18.4% of rewards', va='center', fontsize=13, color=C['danger'], fontweight='bold')
+    ax.set_xlim(0, 12)
+    ax.set_xticks([0, 5, 10])
     sp.save(fig, out / 'recall_bars.svg')
 recall_bars()
 
@@ -140,18 +141,18 @@ for k in (1, 2):
 
 def screen_plot():
     ns = list({1: 1.0, 2: 0.62, 3: 0.5066666667, 4: 0.46, 5: 0.44, 6: 0.4333333333, 7: 0.4342857143, 8: 0.44, 9: 0.4488888889, 10: 0.46, 11: 0.4727272727, 12: 0.4866666667, 13: 0.5015384615, 14: 0.5171428571, 15: 0.5333333333, 16: 0.55})
-    fig, ax = plt.subplots(figsize=(5.8, 2.7))
+    fig, ax = plt.subplots(figsize=(7.2, 3.0))
     ax.axhline(5.0, color=C['neutral'], ls='--', lw=1.8)
-    ax.text(ns[-1], 5.0 - 0.12, 'ceiling 1/(1−p) = 5× (no overhead)', ha='right', va='top', fontsize=12, color=C['neutral'], fontweight='bold')
+    ax.text(ns[-1], 5.0 - 0.12, 'ceiling 1/(1−p) = 5× (no overhead)', ha='right', va='top', fontsize=13, color=C['neutral'], fontweight='bold')
     ax.plot(ns, [1.0, 1.612903226, 1.973684211, 2.173913043, 2.272727273, 2.307692308, 2.302631579, 2.272727273, 2.227722772, 2.173913043, 2.115384615, 2.054794521, 1.993865031, 1.933701657, 1.875, 1.818181818], '-o', color=C['network'], lw=2.4, ms=5)
     ax.plot(ns, [1.0, 1.639344262, 2.054794521, 2.325581395, 2.5, 2.608695652, 2.671755725, 2.702702703, 2.710843373, 2.702702703, 2.682926829, 2.654867257, 2.620967742, 2.58302583, 2.542372881, 2.5], '-o', color=C['memory'], lw=2.0, ms=4, alpha=0.8)
     ax.plot([6], [2.307692308], 'o', ms=12, color=C['danger'], zorder=5)
-    ax.annotate('c = 0.02: best 6 workers, 2.3×', (6, 2.307692308), xytext=(10, -40), textcoords='offset points', fontsize=12, color=C['network'], fontweight='bold')
-    ax.annotate('c = 0.01: best 9, 2.7×', (9, 2.710843373), xytext=(14, 8), textcoords='offset points', fontsize=12, color=C['memory'], fontweight='bold')
+    ax.annotate('c = 0.02: best 6 workers, 2.3×', (6, 2.307692308), xytext=(10, -40), textcoords='offset points', fontsize=13, color=C['network'], fontweight='bold')
+    ax.annotate('c = 0.01: best 9, 2.7×', (9, 2.710843373), xytext=(14, 8), textcoords='offset points', fontsize=13, color=C['memory'], fontweight='bold')
     ax.set_xlim(0.5, 16.5)
     ax.set_ylim(0, 5.4)
-    ax.set_xlabel('Workers N (p = 0.80, overhead c per added worker)', fontsize=12)
-    ax.set_ylabel('Speedup', fontsize=12)
+    ax.set_xlabel('Workers N (p = 0.80, overhead c per added worker)', fontsize=13)
+    ax.set_ylabel('Speedup', fontsize=13)
     ax.grid(color=C['grid'], linewidth=0.6)
     sp.save(fig, out / 'screen.svg')
 screen_plot()
@@ -159,7 +160,6 @@ screen_plot()
 def usl_plot():
     ns = list(range(1, 61))
     fig, ax = col_axes()
-    ax.axvspan(41, 60, color=C['danger_l'], zorder=0)
     ax.axhline(1, color=C['neutral'], ls='--', lw=1.6)
     ax.plot(ns, [1.0, 1.612903226, 1.973684211, 2.173913043, 2.272727273, 2.307692308, 2.302631579, 2.272727273, 2.227722772, 2.173913043, 2.115384615, 2.054794521, 1.993865031, 1.933701657, 1.875, 1.818181818, 1.763485477, 1.711026616, 1.660839161, 1.612903226, 1.567164179, 1.523545706, 1.481958763, 1.442307692, 1.404494382, 1.368421053, 1.333992095, 1.301115242, 1.269702277, 1.239669421, 1.2109375, 1.183431953, 1.157082749, 1.131824234, 1.107594937, 1.084337349, 1.061997704, 1.040525739, 1.019874477, 1.0, 0.980861244, 0.9624197984, 0.9446397188, 0.9274873524, 0.9109311741, 0.8949416342, 0.879491018, 0.8645533141, 0.8501040944, 0.8361204013, 0.8225806452, 0.8094645081, 0.7967528563, 0.7844276583, 0.7724719101, 0.7608695652, 0.7496054708, 0.7386653082, 0.728035538, 0.7177033493], color=C['network'], lw=2.8)
     ax.plot(ns, [1.0, 1.811594203, 2.475247525, 3.021148036, 3.472222222, 3.846153846, 4.156769596, 4.415011038, 4.62962963, 4.807692308, 4.954954955, 5.076142132, 5.175159236, 5.255255255, 5.319148936, 5.369127517, 5.407124682, 5.434782609, 5.453501722, 5.464480874, 5.46875, 5.467196819, 5.460588794, 5.449591281, 5.434782609, 5.416666667, 5.395683453, 5.372217959, 5.34660767, 5.319148936, 5.290102389, 5.259697567, 5.228136882, 5.195599022, 5.162241888, 5.128205128, 5.093612335, 5.05857295, 5.023183926, 4.987531172, 4.951690821, 4.915730337, 4.879709487, 4.843681198, 4.807692308, 4.771784232, 4.735993551, 4.700352526, 4.664889566, 4.62962963, 4.594594595, 4.559803578, 4.525273224, 4.491017964, 4.457050243, 4.423380727, 4.390018484, 4.356971154, 4.324245089, 4.291845494], color=C['data'], lw=2.8)
@@ -167,7 +167,8 @@ def usl_plot():
     ax.plot([21], [5.46875], 'o', ms=10, color=C['data'])
     ax.text(6 + 2, 2.307692308 + 0.15, 'repair: peak 6, 2.3×', fontsize=14, color=C['network'], fontweight='bold')
     ax.text(21 - 3, 5.46875 + 0.25, 'research: 21, 5.5×', fontsize=14, color=C['data'], fontweight='bold')
-    ax.text(42, 1.25, 'slower than one\nworker from 41', fontsize=14, color=C['danger'], fontweight='bold')
+    ax.plot([41], [0.980861244], 'o', ms=10, color=C['danger'], zorder=5)
+    ax.text(59, 1.3, 'repair: slower than\none worker from 41', ha='right', fontsize=14, color=C['danger'], fontweight='bold')
     ax.set_xlim(0, 60)
     ax.set_ylim(0, 6.6)
     ax.set_xlabel('Workers N', fontsize=14)
@@ -193,13 +194,13 @@ breakeven_plot()
 
 def matched():
     s = Svg(900, 360)
-    s.box(20, 20, 270, 70, 'Single controller', ('parallel tools',), 'store')
-    s.box(610, 20, 270, 70, 'Delegated design', ('supervisor + workers',), 'think')
+    s.box(20, 20, 270, 76, 'Single controller', ('parallel tools',), 'store', tsize=23, ssize=20)
+    s.box(610, 20, 270, 76, 'Delegated design', ('supervisor + workers',), 'think', tsize=23, ssize=20)
     rows = ['same task sample and acceptance contract', 'same model and tool concurrency limits', 'same token and dollar ceilings', 'same fixtures and evidence access', 'score the integrated task; count every start']
     for i, r in enumerate(rows):
         y = 112 + i * 48
         s.rect(20, y, 860, 40, P['band'][0] if i % 2 == 0 else '#ffffff', P['band'][1], rx=4)
-        s.text(450, y + 27, r, 19, INK)
+        s.text(450, y + 28, r, 22, INK)
     s.save('matched.svg')
 matched()
 
@@ -314,7 +315,7 @@ for k in (1, 2):
     gantt(k)
 
 def bounds():
-    s = Svg(540, 400)
+    s = Svg(540, 420)
     s.box(185, 10, 170, 56, 'Lead', (), 'store', tsize=23)
     xs = [12, 144, 276, 408]
     for i, x in enumerate(xs):
@@ -326,10 +327,10 @@ def bounds():
     s.line(12, 190, 528, 190, RED, 2, dash=True)
     s.text(370, 222, 'concurrent slots', 22, P['fault'][2], bold=True)
     s.text(232, 268, 'depth', 22, P['fault'][2], bold=True)
-    s.rect(6, 304, 528, 90, P['store'][0], P['store'][1], rx=6)
+    s.rect(6, 304, 528, 108, P['store'][0], P['store'][1], rx=6)
     s.text(270, 336, "reserve each child's maximum", 22, P['store'][2], bold=True)
-    s.text(270, 364, 'charge atomically before it starts,', 21, P['store'][2])
-    s.text(270, 388, 'and set a deadline', 21, P['store'][2])
+    s.text(270, 366, 'charge atomically before it starts,', 21, P['store'][2])
+    s.text(270, 393, 'and set a deadline', 21, P['store'][2])
     s.save('bounds.svg')
 bounds()
 
@@ -344,7 +345,7 @@ def blast():
             x = 18 + i * 172
             failed = i == 1
             role = 'fault' if failed else 'tool' if i in kill else 'think'
-            lab = 'fails' if failed else 'restarts' if i in kill else 'continues'
+            lab = 'fails, restarts' if failed else 'restarts' if i in kill else 'continues'
             s.box(x, y0 + 60, 158, 104, f'child {i + 1}', (lab,), role, tsize=22, ssize=21)
     s.save('blast.svg')
 blast()
@@ -398,12 +399,13 @@ def gate(k):
         sh = k >= i + 1
         y = 14 + i * 100
         role = 'ok' if i == 3 else 'store'
-        s.box(90, y, 360, 74, t, (sub,), role, tsize=20, ssize=18, show=sh)
+        s.box(10, y, 360, 74, t, (sub,), role, tsize=22, ssize=20, show=sh)
         if i < 3:
-            s.arrow([(270, y + 74), (270, y + 98)], GRY, show=k >= i + 2)
+            s.arrow([(190, y + 74), (190, y + 98)], GRY, show=k >= i + 2)
     sh = k >= 4
-    s.arrow([(450, 365), (510, 365), (510, 51), (452, 51)], RED, show=sh, dash=True)
-    s.add(f'''<text x="528" y="210" font-family="{FONT}" font-size="17" fill="{P['fault'][2]}" font-weight="bold" text-anchor="middle" transform="rotate(90 528 210)">head moved: start over</text>''', sh)
+    s.arrow([(370, 351), (410, 351), (410, 51), (372, 51)], RED, show=sh, dash=True)
+    s.text(422, 196, 'head moved:', 18, P['fault'][2], bold=True, anchor='start', show=sh)
+    s.text(422, 222, 'start over', 18, P['fault'][2], bold=True, anchor='start', show=sh)
     s.save(f'gate_step{k}.svg')
 for k in (1, 2, 3, 4):
     gate(k)
@@ -429,21 +431,21 @@ def floor_plot(k):
     mix = {1: 0.2, 3: 0.1753142857, 5: 0.1667565714, 7: 0.16244992, 9: 0.1598627292, 11: 0.158138021, 13: 0.1569065878, 15: 0.155983465}
     floor = 0.1495419855
     n5, n15 = (5, 15)
-    fig, ax = plt.subplots(figsize=(5.8, 2.7))
+    fig, ax = plt.subplots(figsize=(7.2, 3.0))
     ax.plot(ns, [100 * ind[n] for n in ns], '-o', color=C['memory'], lw=2.6)
-    ax.text(9.4, 100 * ind[9] + 2.0, 'independent errors', fontsize=12, color=C['memory'], fontweight='bold')
+    ax.text(9.4, 100 * ind[9] + 2.0, 'independent errors', fontsize=13, color=C['memory'], fontweight='bold')
     sh = k >= 2
     ax.axhline(100 * floor, color=C['danger'], ls='--', lw=1.8, alpha=1 if sh else 0)
     ax.plot(ns, [100 * mix[n] for n in ns], '-o', color=C['network'], lw=2.6, alpha=1 if sh else 0)
-    ax.text(n15, 100 * mix[n15] + 1.2, 'shared difficulty: 15.6% at 15', ha='right', fontsize=12, color=C['network'], fontweight='bold', alpha=1 if sh else 0)
-    ax.text(n15, 100 * floor - 1.0, 'floor 15.0%', ha='right', va='top', fontsize=12, color=C['danger'], fontweight='bold', alpha=1 if sh else 0)
-    ax.text(n5 + 0.2, 100 * mix[n5] + 1.6, '16.68%', fontsize=12, color=C['network'], fontweight='bold', alpha=1 if sh else 0)
-    ax.text(n5 + 0.3, 100 * ind[n5] + 0.8, '5.79%', fontsize=12, color=C['memory'], fontweight='bold')
+    ax.text(n15, 100 * mix[n15] + 1.2, 'shared difficulty: 15.6% at 15', ha='right', fontsize=13, color=C['network'], fontweight='bold', alpha=1 if sh else 0)
+    ax.text(n15, 100 * floor - 1.0, 'floor 15.0%', ha='right', va='top', fontsize=13, color=C['danger'], fontweight='bold', alpha=1 if sh else 0)
+    ax.text(n5 + 0.2, 100 * mix[n5] + 1.6, '16.68%', fontsize=13, color=C['network'], fontweight='bold', alpha=1 if sh else 0)
+    ax.text(n5 + 0.3, 100 * ind[n5] + 0.8, '5.79%', fontsize=13, color=C['memory'], fontweight='bold')
     ax.set_xticks(ns)
     ax.set_xlim(0.5, 15.5)
     ax.set_ylim(0, 22)
-    ax.set_xlabel('Reviewers (each falsely approves 20%; correlation 0.40)', fontsize=12)
-    ax.set_ylabel('Majority false\napproval (%)', fontsize=12)
+    ax.set_xlabel('Reviewers (each falsely approves 20%; correlation 0.40)', fontsize=13)
+    ax.set_ylabel('Majority false\napproval (%)', fontsize=13)
     ax.grid(color=C['grid'], linewidth=0.6)
     sp.save(fig, out / f'floor_step{k}.svg')
 for k in (1, 2):
@@ -480,7 +482,7 @@ def credit_plot():
     ax.set_xlim(10, 100000.0)
     ax.set_xticks([10, 100, 1000, 10000, 100000], ['10 s', '100 s', '17 min', '2.8 h', '28 h'])
     ax.minorticks_off()
-    ax.set_xlabel('Wait of the newest diff (log scale)', fontsize=15)
+    ax.set_xlabel('Time a diff waits (log scale)', fontsize=15)
     ax.tick_params(labelsize=15)
     ax.spines['left'].set_visible(False)
     sp.save(fig, out / 'credit.svg')
@@ -490,17 +492,17 @@ def cancel(k):
     s = Svg(900, 420)
     s.box(310, 8, 280, 72, 'migration_task_01', ('generation 7',), 'store', tsize=21, ssize=20)
     if k >= 2:
-        s.box(310, 8, 280, 72, 'migration_task_01', ('canceled: gen 8',), 'fault', tsize=21, ssize=20)
+        s.box(310, 8, 280, 72, 'migration_task_01', ('canceled: generation 8',), 'fault', tsize=21, ssize=20)
     for x, name in ((40, 'worker_interface_01'), (560, 'worker_caller_01')):
         s.arrow([(450, 80), (x + 150, 118)], GRY)
-        s.box(x, 120, 300, 68, name, ('grant bound to gen 7',), 'think', tsize=21, ssize=20)
+        s.box(x, 120, 300, 68, name, ('grant from generation 7',), 'think', tsize=21, ssize=20)
     s.rect(20, 222, 860, 48, P['band'][0], P['band'][1], rx=6)
     s.text(450, 254, "gateway checks every ancestor's generation", 21, INK, bold=True)
     s.arrow([(190, 188), (190, 290)], AMB)
     s.box(40, 292, 300, 84, 'test job, admitted', ('before the cancel',), 'tool', tsize=21, ssize=20)
     sh2 = k >= 2
     s.arrow([(710, 188), (710, 220)], RED, show=sh2)
-    s.box(560, 292, 300, 84, 'new tool call', ('rejected: gen 8 ≠ 7',), 'fault', tsize=21, ssize=20, show=sh2)
+    s.box(560, 292, 300, 84, 'new tool call', ('rejected: generation 7 is old',), 'fault', tsize=21, ssize=20, show=sh2)
     sh3 = k >= 3
     s.rect(40, 292, 300, 84, 'none', P['ok'][1], rx=6, sw=5, show=sh3)
     s.text(40, 408, 'keeps its owner, reservation, and record until it settles', 21, P['ok'][2], bold=True, anchor='start', show=sh3)
@@ -542,13 +544,6 @@ def mast_plot():
     sp.save(fig, out / 'mast.svg')
 mast_plot()
 
-def next_bars():
-    fig, ax = plt.subplots(figsize=(5.4, 2.4))
-    ax.bar([0, 1], [0.15, 0.225], color=[C['memory'], C['network']], width=0.6)
-    ax.set_xticks([0, 1], ['single', 'delegated'])
-    ax.set_ylabel('Cost per accepted task')
-    sp.save(fig, out / 'next_bars.svg')
-
 def worktrees():
     """Private worktrees over one object store; publish is a compare-and-swap."""
     s = Svg(560, 366)
@@ -567,12 +562,12 @@ def shuttle_vote():
     """Four computers run identical code and vote; a fifth runs other code."""
     s = Svg(560, 334)
     for i in range(4):
-        s.box(10 + i * 112, 30, 98, 80, f'GPC {i + 1}', ('PASS',), 'think', tsize=21, ssize=19)
+        s.box(10 + i * 112, 44, 98, 66, f'{i + 1}', (), 'think', tsize=28)
         s.arrow([(59 + i * 112, 110), (59 + i * 112, 150)], SKY, width=2.6)
+    s.text(227, 26, 'four computers, same code', 21, P['think'][2], bold=True)
     s.box(10, 152, 434, 60, 'vote: masks one independent fault', (), 'store', tsize=21)
     s.box(10, 254, 434, 70, 'same code: one bug fails all four', (), 'fault', tsize=21)
-    s.box(462, 30, 90, 294, 'GPC 5', ('backup', 'code', 'other', 'team'), 'ok', tsize=21, ssize=19)
+    s.box(462, 44, 90, 280, '5', ('backup,', 'code by', 'another', 'team'), 'ok', tsize=28, ssize=19)
     s.save('shuttle_vote.svg')
 shuttle_vote()
-next_bars()
 print('figures written')

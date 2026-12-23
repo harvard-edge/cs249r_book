@@ -11,14 +11,14 @@ thesis: "Leaving one machine is a discontinuity, because the network, power, and
 
 hook:
   minutes: "0-3"
-  setup: "Photo of an InfiniBand switch and cables. One data-parallel worker of a 175B model computes for 1.2 s (scenario input), then sends about 700 GB of 16-bit gradients by ring AllReduce over a 200 Gb/s (25 GB/s) InfiniBand HDR link, with no overlap. HDR is named on the card because the node slide uses the newer NDR port (50 GB/s): NVLink is 18 times the hook's link and 9 times NDR (derived)."
-  question_to_class: "How long does one step take? A) 1.3 s B) 3 s C) 12 s D) 29 s"
-  payoff: "D. 700 / 25 = 28 s of exposed transfer plus 1.2 s of compute = 29.2 s; the accelerator computes 4.1 percent of the time. The synthesis returns to the 29.2 s step and names the Fleet Law term each fix shortens."
-  sources: ["Introduction, Napkin Math 1.1, Sec. 1.5.5", "photo: ChrisDag, CC BY 2.0, Wikimedia Commons (images/SOURCES.yml)", "values: derived"]
+  setup: "Photo of an InfiniBand switch and cables. The 175B reference job takes a modeled 8.93 s per step on 1,024 H100s; the same global batch moves to 8,192 GPUs."
+  question_to_class: "How long is a step on eight times the GPUs? A) 1.1 s B) 1.8 s C) 4.5 s D) 8.9 s"
+  payoff: "B. 8.93 s falls to 1.79 s, 5.0x faster on 8x the GPUs (modeled). The Communication segment opens the two bars, and the synthesis returns to the 8,192-GPU step."
+  sources: ["Introduction, Example 1.1, Sec. 1.5.5", "photo: ChrisDag, CC BY 2.0, Wikimedia Commons (images/SOURCES.yml)"]
 
 driving_question: "Why does adding machines not divide the time, and what does the fleet charge in communication, coordination, and failure?"
 
-recall: "Lecture 0 named C3 (Compute, Communication, Coordination) and the failure clock: with an assumed 50,000 h per-GPU MTTF, a 16,384-GPU job (Llama 3 405B, the job of Lecture 0's prediction 2, which Lecture 0 left unanswered) stops about every 3 hours; students check their Lecture 0 cards, and this slide is the reveal (50,000 / 16,384 = 3.05 h, derived; MTTF from Sec. 1.1). Single-machine foundations (iron law, roofline, HBM, 16 bytes per parameter) are assumed and pointed to Appendix A."
+recall: "Lecture 0 named C3 (Compute, Communication, Coordination) and the failure clock: with an assumed 50,000 h per-GPU MTTF, a 16,384-GPU job (Llama 3 405B, the job of Lecture 0's prediction 2, which Lecture 0 left unanswered) stops about every 3 hours; students check their Lecture 0 cards, and this slide is the reveal (50,000 / 16,384 = 3.05 h, derived; assumed MTTF from Fault Tolerance, Sec. 7.2). Single-machine foundations (iron law, roofline, HBM, 16 bytes per parameter) are assumed and pointed to Appendix A."
 
 running_example: "A 175B dense transformer on about 1,000 accelerators. The book's reference job (Archetype A in concrete form, Sec. 1.6.1): mixed-precision Adam, 16 B per parameter (2.8 TB), 1,024 H100s in 128 nodes of 8. Its published counterpart: OPT-175B on 992 80 GB A100s (Zhang et al. 2022, Sec. 2.4 and 2.5), shown through its own logbook. GPT-3 175B (Brown et al. 2020, Table 2.1) carries the allocation estimate, and Llama 3 405B (Dubey et al. 2024) the measured scaling and interruption numbers."
 
@@ -26,7 +26,7 @@ goals:
   - "Explain why fleets keep growing, and size a compute-optimal run with C = 6ND."
   - "Explain what synchronous coupling and the network wall change when a job leaves one node."
   - "Use communication intensity and the Fleet Law to find the term that limits a step."
-  - "Compute the reliability gap a^N, and place a decision on the fleet stack."
+  - "Compute how often every node is up at once (a^N), and place a decision on the fleet stack."
 
 segments:
   - name: Demand
@@ -122,15 +122,15 @@ concept_questions:
     example: "175B parameters"
     read: "Sec. 1.2.3"
   - id: 11
-    q: "How much of the step does exposed communication take, and what does it cost in energy?"
-    picture: "napkin build: step bars over InfiniBand and Ethernet; energy-boundary card"
-    numbers: "28 s and 4.1 percent over 200 Gb/s InfiniBand; 56 s and 2.1 percent over 100 Gb/s Ethernet; 196 J per worker per step at 35 pJ/bit; 196 MJ over 1M steps (Napkin Math 1.1)"
-    example: "Napkin Math 1.1"
+    q: "What fills the step when the same batch spreads over eight times the GPUs?"
+    picture: "scaleout build: each step at full width, split into compute, exchange, and idle"
+    numbers: "1,024 GPUs: 7.25 of 8.93 s computes (81 percent), exchanges 1.09 s, bubble 0.60 s; 8,192 GPUs: 0.906 of 1.79 s (51 percent), exchanges 0.28 s (derived), bubble 0.60 s; GPU-seconds 9,148 to 14,642 (Example 1.1)"
+    example: "Example 1.1"
     read: "Sec. 1.5.5"
   - id: 12
     q: "When does the network, not compute, set the step?"
-    picture: "ci build: step time against communication intensity with the fabric balance; the 175B worker; workloads Alpha and Beta"
-    numbers: "Worker: 6 x 175B x 8,192 = 8.6e15 FLOPs, 700 GB, CI 8.1e-5 B/FLOP; balance 25 GB/s / 312 TFLOP/s = 8.0e-5 (Sec. 1.2.4). Alpha 1e-7, Beta 1e-4 (self-check 6). Llama 3 405B: 430 to 400 BF16 TFLOP/s per GPU (43 to 41 percent MFU) from 8,192 to 16,384 GPUs at 16M tokens per batch, a 7 percent drop (Dubey et al. 2024, Table 4)"
+    picture: "ci build: step time against communication intensity with the fabric balance; the 175B job at 1,024 and 8,192 GPUs"
+    numbers: "Per GPU: 10.3 GB / 3.2e15 FLOPs = 3.2e-6 B/FLOP, 6 percent of balance; at 8,192 GPUs 10.9 GB / 4.0e14 = 2.7e-5, 53 percent; balance 50 GB/s / 989 TFLOP/s = 5.1e-5 (Sec. 1.2.4). Llama 3 405B: 430 to 400 BF16 TFLOP/s per GPU (43 to 41 percent MFU) from 8,192 to 16,384 GPUs at 16M tokens per batch, a 7 percent drop (Dubey et al. 2024, Table 4)"
     example: "Llama 3 405B: only data parallelism doubled (64 to 128); Lecture 6 reads the full Table 4 layout"
     read: "Sec. 1.2.4"
   - id: 13
@@ -143,7 +143,7 @@ concept_questions:
     q: "What is the Fleet Law, and what does doubling N do to each term?"
     picture: "Focus slide; fleetlaw build (N then 2N, illustrative units 10 to 8 against ideal 5)"
     numbers: "Scaling efficiency T1/(N TN); compute fraction f; doubling example speedup 1.25, 0.62 of ideal (illustrative)"
-    example: "Diagnose: 0.8 + 1.0 + 0.2 = 2.0 s, f = 0.40 (Sec. 1.5 self-check 3)"
+    example: "Diagnose: 0.8 + 1.0 + 0.2 = 2.0 s, f = 0.40 (illustrative profile)"
     read: "Sec. 1.5.4"
   - id: 15
     q: "Why do four efficiency numbers for large runs disagree?"
@@ -161,7 +161,7 @@ concept_questions:
     q: "Where does a decision live, and which workload tests it?"
     picture: "Kit stack (eight rows, four parts) beside the archetype table"
     numbers: "Archetype A communication, B coordination, C compute per device (Sec. 1.6.1, table 3)"
-    example: "Governance as the fleet's control plane"
+    example: "Governance as the fleet's control plane (note)"
     read: "Sec. 1.6"
 
 concept_trace:
@@ -175,11 +175,11 @@ concept_trace:
     frame: "Each halving of the reducible loss costs a fixed multiple"
     shows: "power-law equation and the x7.7-per-halving staircase plot; slide text names the demand curve"
   - concept: "Reliability gap"
-    frame: "Predict: are 1,000 nodes all up at once?"
+    frame: "Predict: how often are 1,000 nodes all up at once?"
     shows: "a^N curves for 99.9 and 99.99 percent nodes with 36.8 and 0.0045 percent marked; OPT-175B log slide follows"
   - concept: "Communication intensity"
     frame: "Communication intensity is bytes sent per local operation"
-    shows: "CI equation and the step-time-against-CI plot with the fabric balance and the 175B worker; the Alpha and Beta estimate places two more points"
+    shows: "CI equation and the step-time-against-CI plot with the fabric balance and the 1,024-GPU job; the estimate adds the 8,192-GPU job"
   - concept: "C3 taxonomy"
     frame: "The C³ taxonomy splits a step by the evidence it leaves"
     shows: "three-box figure with each axis, its Fleet Law term, and its evidence; the PyTorch code build maps lines to the axes"
@@ -191,20 +191,20 @@ concept_trace:
     shows: "kit stack figure, eight rows in four parts, beside the archetype table"
 
 worked_examples:
-  - name: "Napkin Math 1.1: the time and energy cost of communication"
-    steps: ["given: 700 GB per worker per step (FP16 ring), 1.2 s compute (scenario), 200 Gb/s InfiniBand and 100 Gb/s Ethernet, 35 pJ/bit", "700 / 25 GB/s = 28 s; step 29.2 s; compute fraction 4.1 percent", "Ethernet 12.5 GB/s: 56 s; 2.1 percent", "energy 700e9 x 8 x 35 pJ = 196 J per worker per step; 196 MJ over 1M steps", "meaning: line rate is optimistic and no overlap is pessimistic; compare designs only inside one energy boundary"]
+  - name: "Example 1.1: the time and energy cost of scaling out"
+    steps: ["given: 1,536 sequences per step on 1,024 and 8,192 H100s, modeled", "compute 7.25 s to 0.906 s; bubble 0.60 s at both", "step 8.93 s to 1.79 s, 5.0x", "compute fraction 81 to 51 percent", "GPU-seconds 9,148 to 14,642, 1.6x (derived)", "meaning: fixed costs claim a growing share, and energy productivity falls"]
   - name: "GPT-3 compute-optimal allocation (Sec. 1.3.2)"
     steps: ["given: 175B parameters, 300B tokens (Brown et al. 2020, Table 2.1), C = 6ND, about 20 tokens per parameter", "C = 3.15e23 FLOPs", "D/N = 1.7, about 12 times below 20", "at 20: N = sqrt(C/120) = 51B, D = 1.0T", "meaning: the allocation prices the work; the Fleet Law prices the time"]
-  - name: "Communication intensity of the 175B worker (Sec. 1.2.4)"
-    steps: ["given: 8,192 tokens per worker per step, 700 GB sent, A100 312 TFLOP/s, one 25 GB/s link", "FLOPs = 6 x 175B x 8,192 = 8.6e15", "CI = 700e9 / 8.6e15 = 8.1e-5 B/FLOP; balance 8.0e-5", "meaning: at the balance the exchange takes about as long as compute (27.6 s at peak), so without overlap the step roughly doubles"]
+  - name: "Communication intensity of the 175B job (Sec. 1.2.4)"
+    steps: ["given: per GPU 3.2e15 FLOPs and 10.3 GB on 1,024 GPUs; H100 989 TFLOP/s, one 50 GB/s port", "CI = 3.2e-6 B/FLOP; balance 5.1e-5; 6 percent", "8,192 GPUs: 4.0e14 FLOPs, 10.9 GB, CI 2.7e-5; 53 percent", "meaning: the exchange now takes about half as long as compute at peak rates"]
   - name: "The reliability gap (Sec. 1.4.1)"
     steps: ["given: a = 99.9 percent per node, independent failures", "0.999^1,000 = 36.8 percent", "0.999^10,000 = 0.0045 percent", "add a nine: 0.9999^10,000 = 36.8 percent", "meaning: a nine moves the collapse ten times right; recovery replaces prevention"]
 
 active_learning:
   - at_minute: 0.5
     type: predict
-    prompt: "How long does one training step take? A) 1.3 s B) 3 s C) 12 s D) 29 s"
-    answer: "D: 1.2 + 28 = 29.2 s; compute 4.1 percent."
+    prompt: "How long is a step on eight times the GPUs? A) 1.1 s B) 1.8 s C) 4.5 s D) 8.9 s"
+    answer: "B: 1.79 s, 5.0x faster on 8x the GPUs."
   - at_minute: 3
     type: retrieval
     prompt: "From memory. Name the three C3 axes. How often did a 16,384-GPU job stop?"
@@ -219,16 +219,16 @@ active_learning:
     answer: "A or B; C is ruled out under a partition (CAP). Synchronous picks A; asynchronous and federated pick B."
   - at_minute: 37
     type: estimate
-    prompt: "Which workload stops scaling first? Alpha: 10 MB, 1e14 FLOPs; Beta: 1 GB, 1e13 FLOPs."
-    answer: "Alpha CI 1e-7 B/FLOP, far below the 8.0e-5 balance; Beta 1e-4, 1,000 times higher and past it. Beta stops scaling first."
+    prompt: "How close is the 8,192-GPU job to the wall? Per GPU: 10.9 GB sent, one eighth of 3.2e15 FLOPs."
+    answer: "CI = 2.7e-5 B/FLOP, 53 percent of the 5.1e-5 balance."
   - at_minute: 50
     type: diagnose
     prompt: "T_compute/N 0.8 s, T_comm 1.0 s, T_sync 0.2 s, no overlap. Which fix first?"
     answer: "B, overlap the AllReduce with backward and check the fabric; f = 0.40; option A saves at most 0.4 s of 2.0 s."
   - at_minute: 52.5
     type: concept_question
-    prompt: "True or false: (1) 2x faster accelerators halve the hook's step; (2) a plan for 3x delivers 3x."
-    answer: "Both false: 29.2 to 28.6 s, 2.1 percent; 3 x 0.6 = 1.8x when overhead is 40 percent of the scaled step (Sec. 1.8)."
+    prompt: "True or false: (1) 2x faster accelerators halve the 8.9 s step; (2) a plan for 3x may deliver only 1.8x."
+    answer: "First false: 8.9 to about 5.1 s, 1.8x. Second true: 3 x 0.6 = 1.8x when overhead is 40 percent of the scaled step (Sec. 1.8)."
   - at_minute: 57
     type: predict
     prompt: "1,000 nodes at 99.9 percent: how often are all up at once? A) 99.9 B) 90 C) 37 D) 0.005 percent"
@@ -236,7 +236,7 @@ active_learning:
   - at_minute: 64.5
     type: retrieval
     prompt: "From memory. For each fix, name the Fleet Law term it changes: faster chips, 16-bit or compressed gradients, overlap, faster fabric, checkpoint and restart."
-    answer: "T_compute/N (2.1 percent here); T_comm (fewer bytes); T_overlap (hides time); T_comm (per byte); T_sync (failures)."
+    answer: "T_compute/N (halved); T_comm (fewer bytes); T_overlap (hides time); T_comm (per byte); T_sync (failures)."
 
 open_questions:
   - "Which will limit the next frontier run first: power, the network, failures, or data?"
@@ -289,14 +289,14 @@ callbacks:
   - {lecture: 8, concept: "CAP choice under partition (recall); orchestrator row", where: "CAP vote note; WSC note"}
   - {lecture: 9, concept: "ML goodput", where: "efficiency measures note"}
   - {lecture: 13, concept: "Extraction budgets; poisoning", where: "stack slide note"}
-  - {lecture: 15, concept: "Energy accounting boundary (facility overhead and carbon)", where: "Napkin Math slide note; open questions note"}
+  - {lecture: 15, concept: "Energy accounting boundary (facility overhead and carbon)", where: "scale-out slide note; open questions note"}
   - {lecture: 16, concept: "Assurance case", where: "stack slide note"}
   - {lecture: 6, concept: "Parallelism plan as joint placement (Llama 3 Table 4 layout, pointer, D3)", where: "Llama 3 batch slide gray line and note"}
 left_to_reading:
   - concept: "Warehouse-scale computer"
     why: "Taught on one optional slide; the rest is better read (Sec. 1.2.2)."
   - concept: "Governance as the fleet control plane"
-    why: "One line on the stack slide; Lectures 13 and 16 own the mechanisms (Sec. 1.4.3)."
+    why: "One sentence in the note of the stack slide; Lectures 13 and 16 own the mechanisms (Sec. 1.4.3)."
   - concept: "Operational regimes: data scaling regimes, posttraining and test-time scaling, breakdown table"
     why: "Detail better read than heard (Sec. 1.3.3 to 1.3.6); the GPT-3 estimate carries the compute-limited against data-limited choice in its note."
   - concept: "Projection from D·A·M to C3"
@@ -307,7 +307,7 @@ left_to_reading:
 coverage:
   primary_taught: ["Scale moment", "Synchronous tight coupling", "Scaling laws as the demand curve", "Reliability gap", "Communication intensity", "C3 taxonomy", "Fleet Law", "Fleet stack"]
   primary_left_to_reading: []
-  secondary: ["Compute-optimal allocation (taught, optional IsoFLOP slide plus core estimate)", "Naming the efficiency measure (optional slide)", "Energy accounting boundary (card on the Napkin Math slide)", "Governance as the fleet control plane (one line)", "CAP choice under partition (optional vote)", "Warehouse-scale computer (optional slide)"]
+  secondary: ["Compute-optimal allocation (taught, optional IsoFLOP slide plus core estimate)", "Naming the efficiency measure (optional slide)", "Energy accounting boundary (note on the scale-out slide)", "Governance as the fleet control plane (note on the stack slide)", "CAP choice under partition (optional vote)", "Warehouse-scale computer (optional slide)"]
 
 notes_for_author:
   - "Every derived number is computed in images/calcs.py (inputs sourced in comments); the printed values were copied onto the slides and notes and re-checked on 2026-10-18."

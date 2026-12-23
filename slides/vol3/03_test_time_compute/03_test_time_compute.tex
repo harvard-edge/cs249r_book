@@ -46,8 +46,9 @@
   \hspace{0.3cm}\begin{minipage}[c]{\dimexpr\linewidth-3.95cm\relax}\small\raggedright #2\end{minipage}}
 % One line of a worked example, shown from overlay #1 on
 \newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
-% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
-\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% Golden-thread line: one plain sentence on the goals slide saying what this
+% lecture does about horizon, state, or authority
+\newcommand{\hsathread}[1]{{\footnotesize\textcolor{mlsysaccent}{#1}\par}}
 
 \begin{document}
 
@@ -56,32 +57,28 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Extra deliberation raises the chance of task success only through the information it adds. Only an executed check introduces a fact outside the prompt and the model weights, so deliberation must run under a budget and a stopping rule. Lecture 2 ended at one completed candidate from one model call. Lecture 3 builds outward from fixed model weights to multi-token derivations, parallel candidates, verification, and search, using the repair agent's connection-pool stall as the running case.
+  A reply can arrive complete, pass its checks, and still rest on a wrong diagnosis, which is where Lecture 2 left us. Before the agent acts on such a reply, the runtime can spend more work on a longer explanation, more candidates, or a test. That extra work, done while the model's weights stay fixed, is test-time compute. This lecture asks when it is worth its cost. The case is the connection pool from last time, which now stalls.
 
-  \notecue{Teach}{The full lecture runs 70.5 minutes. Omitting the four optional slides yields a 64-minute core session.}
-
-  \notecue{Next}{Begin with that connection-pool stall and predict how much longer a 1,024-token model explanation takes than a 40 ms targeted probe.}}
+  \notecue{Teach}{The full lecture runs 70.5 minutes. Omitting the four optional slides yields a 64-minute core session.}}
 \mlsystitle{Test-Time Compute}{Extra deliberation pays only through the information it adds, and only an executed check adds a new fact, so deliberation is a budget with a stopping rule.}{cover_deliberation_blueprint.png}
 
 \begin{frame}{Predict: how much slower is the explanation?}
   \mlsysactivity{Predict}{2 min}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=3.5cm,keepaspectratio]{hook_step}{2}\\[0.15cm]
+  \mlsyssteps[width=0.92\textwidth,height=3.3cm,keepaspectratio]{hook_step}{2}\\[0.1cm]
   {\small Requests stall although a connection is idle. Timeout too short, or a lost wake-up?}\\[0.25cm]
   {\normalsize\choice{A}{5$\times$}\qquad\choice{B}{50$\times$}\qquad\answerat{2}{C}{about 500$\times$}\qquad\choice{D}{5,000$\times$}}\\[0.15cm]
   \uncover<2->{\small 21.58 s against 40 ms is \textbf{\textcolor{mlsysaccent}{539.5$\times$}}, and only the test observes the program.}
   \mlsyscredit{Test-Time Compute, Napkin Math 3.1 (illustrative: 21.075 ms per generated token; a prepared 40 ms test). Repair agent: Lighthouse 1.1.}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  The repair agent (Lecture 1) faces a connection-pool stall where clients block beside an idle connection. Either a short timeout or a lost wake-up fits, yet a single call proposes raising the timeout without proving the cause. Napkin Math 3.1 compares asking for a 1,024-token explanation against running a prepared 40 ms test. Before reading on, predict how many times slower the explanation is.
+  The repair agent has opened src/pool.py, the file it asked for in Lecture 2. The code manages a pool of shared connections. Clients wait even though a connection is free. Two causes would look the same from outside. The timeout may be too short, or a worker that returns a connection may fail to wake the client waiting for it. The agent has two ways to learn more. It can ask the model for a 1,024-token explanation, or it can run a prepared test that takes 40 ms. Guess how many times longer the explanation takes.
 
-  \notecue{Check}{The answer is C, about 500$\times$. At 21.075 ms per output token, 1,024 sequential tokens take 21.58 s and cost \$0.015 at \$15 per million output tokens, which is 539.5$\times$ slower than 40 ms. A tempting answer is A (5$\times$) or B (50$\times$), because it overlooks that decode reads all model weights from memory for every output token (Lecture 2).}
+  \notecue{Check}{The answer is C. The model writes its tokens one after another, and each one requires reading all the model's weights from memory, as Lecture 2 showed. At about 21 ms per token, 1,024 tokens take 21.58 s, which is about 540 times as long as the test. Choices A and B come from picturing a model call as one quick request.}
 
-  \notecue{Watch for}{Speed is secondary to information. The 1,024-token explanation only re-reads the prompt, whereas the 40 ms test observes the live program.}
+  \notecue{Watch for}{Speed is the smaller difference. The explanation works only from what the model was already given, while the test observes the running program.}
 
-  \notecue{Teach}{Give 2 minutes for a vote on choices A through D before revealing C.}
-
-  \notecue{Next}{Inspect a real execution trace of that probe to see what the live program reveals.}}
+  \notecue{Teach}{Give 2 minutes for a vote on choices A through D before revealing C.}}
 \end{frame}
 
 \begin{frame}{A real run shows the waiter blocked beside an idle connection}
@@ -98,11 +95,11 @@
   \mlsyscredit{One real run of images/pool\_reproducer.py (a minimal pool written for this lecture, separate from the book's code), 2026-10-18, laptop. Output unchanged.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To see what an executed check observes directly, this trace runs a 40-line connection pool written for this lecture (\texttt{images/pool\_reproducer.py}) with the lost-wake-up bug. Read the timeline from top to bottom. Worker A holds the sole connection, and Worker B blocks with a 30 ms timeout. At 7.6 ms, Worker A returns the connection so the pool holds an idle connection. Worker B stays asleep until its timeout expires at 32.7 ms, leaving it blocked for 25.1 ms after the return. The probe fails because B did not wake within 5 ms. The run finishes in 32.8 ms of wall-clock time, matching the 40 ms budget scale.
+  Here is what such a test, a probe of the running pool, sees. We wrote a small connection pool for this lecture with the bug in it, and this is the printed output of one run. Read it from top to bottom. Worker A takes the only connection. Worker B asks for one and waits, with a 30 ms timeout. At 7.6 ms A returns the connection, so from that moment a connection is free. B does not move. It sleeps until its own timeout ends at 32.7 ms, and only then finds the connection that had been free for 25.1 ms.
 
-  \notecue{Watch for}{Because the stall ends when the timeout fires, external logs point toward raising the timeout. This probe exercises only one thread schedule and does not certify the whole task (Lecture 2).}
+  If the timeout were the problem, B would have given up before a connection was free. Instead the connection was there, and nothing told B. One short run has separated the two explanations.
 
-  \notecue{Next}{Before comparing ways to spend extra compute, recall Lecture 1's two trajectory equations for horizon reliability and cost per accepted task.}}
+  \notecue{Watch for}{The stall ends when the timeout fires, so a log of waiting times would point toward the timeout. The test also exercises only one order of events, so a patch that passes it is not yet shown to be correct in general.}}
 \end{frame}
 
 \begin{frame}{Recall: what do attempts and turns cost?}
@@ -124,35 +121,38 @@
   \mlsyscredit{Introduction, equations 1.1 and 1.2, Napkin Math 1.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Extra tokens, candidates, and tests add spend, and extra rounds add turns, so Lecture 1's two trajectory equations govern whether deliberation pays. Before reading on, write both from memory, the cost per accepted task and the chance that 10 unchecked turns all succeed at 99\% each, and decide whether adding a feedback round worsens horizon compounding.
+  That test was cheap, but it was not free, and neither is an extra token or candidate. Lecture 1 gave two equations for judging such spending. Try to write both from memory. The first is the cost per accepted task. The second is the chance that a run of turns all succeed when nothing checks them, here 10 turns at 99\% each. Then consider whether a feedback round, which adds a turn, makes that chance worse.
 
-  \notecue{Check}{The card gives cost per accepted task $C_{\text{eff}} = \mathbb{E}[C_{\text{attempt}}]/p_{\text{acc}}$ and unchecked horizon compounding $(1-\epsilon)^H$, which yields $0.99^{10} = 90.4\%$ at $H = 10$. Extra deliberation raises $\mathbb{E}[C_{\text{attempt}}]$ immediately, so it pays off only when it raises $p_{\text{acc}}$ faster. A tempting answer on the follow-up is that a feedback round worsens compounding by adding a turn, yet only unchecked turns compound. A check that catches and retries a bad step resets compounding.}
+  \notecue{Check}{Cost per accepted task is the expected cost of an attempt divided by the probability that the attempt is accepted. Extra deliberation raises the top of that fraction at once, so it lowers the result only if acceptance rises proportionally faster. For the 10 turns, $0.99^{10}$ is 90.4\%.
 
-  \notecue{Teach}{Give 1.5 minutes to write both formulas before revealing the card, then ask whether a feedback round worsens compounding.}
+  A feedback round does add a turn, which makes it look harmful. The errors that compound, however, are the ones that go unnoticed. A check that rejects a bad step and retries it keeps the error from carrying forward, as far as the check can be trusted.}
 
-  \notecue{Next}{With those cost and horizon rules in hand, turn to the driving question and the four parts of the lecture that answer it.}}
+  \notecue{Teach}{Give 1.5 minutes to write both formulas before revealing the card, then ask whether a feedback round worsens compounding.}}
 \end{frame}
 
 \begin{frame}{When is another token, candidate, check, or call worth it?}
   \begin{columns}[c]
     \begin{column}{0.70\textwidth}
-      \thumbline{thumb_axes_step3.pdf}{Compare depth, breadth, and feedback by what each adds and costs.}\\[0.12cm]
-      \thumbline{thumb_coverage_step3.pdf}{Separate a pool that holds a fix from a selector that returns one.}\\[0.12cm]
-      \thumbline{thumb_precision_step3.pdf}{Compute how far a passing check can be trusted.}\\[0.12cm]
-      \thumbline{thumb_stop_step3.pdf}{Bound a search, revise it, and stop it in order.}
+      \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+        \item Compare longer reasoning, more candidates, and running a test by what each one adds and costs.
+        \item Explain why a pool can contain a fix that the selector fails to return.
+        \item Compute how far a passing check can be trusted.
+        \item Decide what a search should keep, what it should redo, and when it should stop.
+      \end{enumerate}\endgroup
     \end{column}
     \begin{column}{0.27\textwidth}
       \centering
-      \mlsyskitfig[width=\textwidth,height=2.6cm,keepaspectratio]{stack_model}\\[0.1cm]
-      \safeimg[width=0.5\textwidth,height=1.3cm,keepaspectratio]{hsa_locator_h.pdf}\\
-      \hsathread{closes the horizon exposure}
+      \mlsyskitfig[width=\textwidth,height=2.6cm,keepaspectratio]{stack_model}\\[-0.3cm]
+      {\footnotesize\textbf{Model} layer of the stack}\\[0.25cm]
+      \safeimg[width=0.75\textwidth,height=1.9cm,keepaspectratio]{hsa_locator_h.pdf}\\
+      \hsathread{This lecture limits how many rounds the agent may spend on one decision.}
     \end{column}
   \end{columns}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  The driving question asks when another token, candidate, check, or model call is worth its cost. Four segments answer it in sequence, moving from where to spend extra work, to whether a selector extracts a fix from a pool, to how far a passing check holds under low base rates and selection pressure, to bounding and stopping search. In Lecture 0's six-layer stack, this lecture stays on the Model layer in Part I, and the H$\cdot$S$\cdot$A locator highlights Horizon because every extra internal deliberation step extends the trajectory and must be bounded before execution.
+  The cost equation lets us ask the question of this lecture precisely. When is another token, candidate, check, or model call worth it? The answer comes in four parts, and each one raises the next. We first compare the ways to spend extra work. One of them produces many candidates, so we then ask whether we can pick the right one. Picking depends on a check, so we ask how much a passing check tells us. Finally we combine generating, checking, and revising into a search, and decide when it should stop.
 
-  \notecue{Next}{Section 1 introduces the three distinct axes for spending a fixed test-time compute budget.}}
+  The figure on the right places the lecture on the Model layer of the stack from Lecture 0. The highlighted axis is the horizon, the length of the agent's run, because every extra round inside a decision makes that run longer.}
 \end{frame}
 
 % =============================================================================
@@ -160,121 +160,119 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every deliberation decision begins with frozen model weights and a finite allowance of time, tokens, and checks. Section 1 asks where the next unit of work can go, comparing longer reasoning, parallel candidates, and executed checks by what each costs and which one brings in new information.
-
-  \notecue{Next}{Contrast depth, breadth, and feedback inside a single per-decision budget.}}
+  The model's weights are fixed, and so is the allowance of time and money for this decision. What remains open is where the next unit of work goes. This section compares three choices by what each one costs and by whether it brings in anything new.}
 \mlsysdivider{Where can the next unit of work go?}{Test-Time Compute, \S3.1 and \S3.2}
 \section{Allocation}
 
 \begin{frame}{Depth, breadth, and feedback spend one budget three ways}
   \centering
-  \mlsyssteps[width=0.97\textwidth,height=5.0cm,keepaspectratio]{axes_step}{3}\\[0.1cm]
-  {\footnotesize Budgeted deliberation: three allocation axes for one budget of tokens, calls, checks, and seconds.}
+  \mlsyssteps[width=0.97\textwidth,height=4.8cm,keepaspectratio]{axes_step}{3}\\[0.1cm]
+  {\small Three allocation axes share one budget. Only feedback adds an observation.}
   \mlsyscredit{Test-Time Compute, \S3.2, figure 2 and Definition 3.1 (redrawn).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Before choosing between longer reasoning, parallel samples, or diagnostic tests, the runtime bounds all three under one allowance. Definition 3.1 frames the test-time compute budget as the per-decision allowance of prompt tokens, output tokens, model calls, checks, and wall-clock time before the runtime must select, abstain, or escalate. First, depth extends a single reasoning chain sequentially. Second, breadth samples parallel independent rollouts, or bounded candidate-generation paths, and delegates choice to a selector. Third, feedback runs a check in an isolated sandbox and feeds the observation into the next call, the only axis that supplies information absent from both prompt and weights.
+  Extra work can go to three places. Depth, on the left, lets the model write a longer chain of reasoning, where each step waits for the one before. Breadth, in the middle, draws several candidates from the same input at the same time, and a selector must then choose among them. Feedback, on the right, runs a candidate in an isolated sandbox and passes what happened there to the next model call.
 
-  \notecue{Watch for}{Parallel sampling does not guarantee genuinely distinct hypotheses. As Lecture 2 showed, sampling reshapes candidates without verifying them, and independent draws from one model share its blind spots, so eight samples can all propose raising the timeout.}
+  Look for where new information could enter each drawing. Depth and breadth use only the input and the model's weights. Feedback is the only one that includes an observation of a running program.
 
-  \notecue{Next}{To see why only feedback settles the stall, inspect real queue code from CPython and predict which candidate fix passes the reproducer.}}
+  All three draw on one allowance of tokens, calls, checks, and time, which the chapter calls the test-time compute budget. When it is spent, the runtime must select a candidate, abstain, or escalate to a person.
+
+  \notecue{Watch for}{Eight samples are not eight independent opinions. They come from one model with one set of blind spots, so all eight can propose a longer timeout.}}
 \end{frame}
 
 \begin{frame}{Predict: which patch makes the probe pass?}
   \mlsysactivity{Predict}{2 min}
-  \begin{columns}[T]
+  \begin{columns}[c]
     \begin{column}{0.67\textwidth}
       \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{queue_code.pdf}
     \end{column}
     \begin{column}{0.31\textwidth}
       \small\choice{1}{Raise the timeout to 60 ms}\\[0.2cm]
       \answerat{2}{2}{Notify a waiter on return}\\[0.2cm]
-      \choice{3}{Either one}\\[0.35cm]
-      \uncover<2->{\scriptsize Real runs of the same probe:\\[0.05cm]
-      \textbf{1:} B blocked 54.3 ms; \textcolor{errorstroke}{\textbf{FAIL}}, 62.0 ms\\[0.05cm]
-      \textbf{2:} B blocked 0.0 ms; \textcolor{GreenLine}{\textbf{PASS}}, 6.7 ms}
+      \choice{3}{Either one}\\[0.55cm]
+      \uncover<2->{\footnotesize Real runs of the same probe:\\[0.12cm]
+      \begin{tabular}{@{}lll@{}}
+        \textbf{1} & B blocked 54.3 ms & \textcolor{errorstroke}{\textbf{FAIL}}\\[0.05cm]
+        \textbf{2} & B blocked 0.0 ms & \textcolor{GreenLine}{\textbf{PASS}}
+      \end{tabular}}
     \end{column}
   \end{columns}
   \mlsyscredit{Left: CPython 3.12, Lib/queue.py (PSF License), lines 122 to 171, elided, line numbers in the source. Right: real runs of images/pool\_reproducer.py, 2026-10-18 (images/pool\_trace.txt).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To see how a working concurrent queue wakes a waiting thread, inspect \texttt{Lib/queue.py} in CPython, the standard Python implementation, where \texttt{queue.Queue.put()} ends on line 152 with \texttt{self.not\_empty.notify()}. Compare raising the timeout to 60 ms (choice 1), notifying on return (choice 2), or either patch (choice 3). Before reading on, predict which patch passes the probe.
+  If feedback is what settles the stall, the test should be able to tell a good patch from a bad one. The code on the left is a working queue from CPython, the standard Python runtime, and it solves the same problem as our pool. A reader that finds the queue empty waits. A writer that adds an item ends by calling \texttt{notify}, which wakes a waiting reader. On the right are two possible patches for our pool. Predict which one makes the test pass.
 
-  \notecue{Check}{The answer is choice 2, the wake-up call the buggy pool omitted. In real probe runs, raising the timeout leaves worker B blocked for 54.3 ms after the return, more than doubling the earlier 25.1 ms stall, and fails in 62.0 ms. Notifying on return wakes B in 0.0 ms and passes in 6.7 ms. A tempting answer is choice 1, because the original stall ended at the timeout, the opening symptom.}
+  \notecue{Check}{Choice 2 passes. In the queue, the code that puts something back also wakes whoever is waiting for it, and our pool left that call out. Once it is added, B wakes at once.
 
-  \notecue{Watch for}{Token generation alone had no observation to reject the timeout patch. Executing the probe settled the diagnosis immediately.}
+  Raising the timeout seems reasonable because the first stall ended when the timeout did. But the timeout is only how long B sleeps when nothing wakes it. A longer one makes B sleep longer, and the test still fails.}
 
-  \notecue{Teach}{Give 2 minutes for a vote on choices 1 through 3 before revealing choice 2.}
+  \notecue{Watch for}{A model could write a convincing argument for either patch. Running each one is what decided between them.}
 
-  \notecue{Next}{Compare what depth, breadth, and feedback spend in latency and dollars under an identical 4,096-token output ceiling.}}
+  \notecue{Teach}{Give 2 minutes for a vote on choices 1 through 3 before revealing choice 2.}}
 \end{frame}
 
 \begin{frame}{One 4,096-token ceiling yields three latencies and three bills}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.3cm,keepaspectratio]{alloc_step}{2}\\[0.1cm]
+  \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{alloc_step}{2}\\[0.1cm]
   {\small Breadth: 4 streams of 1,024 tokens. Feedback: 3 rounds, each with a 1.5 s check.}\\[0.05cm]
   \uncover<2->{\small Breadth pays \textbf{\textcolor{mlsysaccent}{1.5$\times$}} depth's bill: 12,288 extra prompt tokens, read once per stream.}
   \mlsyscredit{Test-Time Compute, Napkin Math 3.2 and table 2 (illustrative: \$3 and \$15 per million input and output tokens, no cache discount).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  One 4,096-token output ceiling hides wide differences in latency and spend. Napkin Math 3.2 compares all three axes on a 4,096-token prompt at 21.075 ms per token, \$3 per million input tokens, and \$15 per million output tokens without cache discounts. Depth decodes 4,096 tokens serially in 86.3 s for \$0.074. Breadth runs 4 batched streams of 1,024 tokens in 21.6 s, sharing weight reads, yet costs \$0.111 (1.5$\times$ depth) because each stream reads the 4,096-token prompt, adding 12,288 extra input tokens. Feedback runs 3 rounds of 1,024 tokens (3,072 output tokens, below the cap) with three 1.5 s checks in 69.2 s. Appending each prior candidate and a 340-token check trace through round 3 (Lecture 2) totals $4{,}096 + 5{,}460 + 6{,}824 = 16{,}380$ input tokens, costing \$0.095.
+  Feedback found the answer, but it has a price, and so do depth and breadth. Suppose each may write at most 4,096 tokens, starting from a 4,096-token prompt. Depth writes them all in one chain, so it takes the longest. Breadth writes four shorter chains side by side. The four share each read of the weights, so all of them finish in about the time of one. Its bill is still the highest, because each stream is charged for reading the whole prompt.
 
-  \notecue{Watch for}{Matching output ceilings never implies equal latency, memory, or spend, and only feedback adds a new fact. Prefix caching, reusing stored prompt states across streams (Lecture 5), removes most of breadth's input premium.}
+  Feedback falls between the two. It waits for every check, and each round rereads the earlier candidates and test reports, so its input grows as it goes. A limit on output tokens therefore says little about how long a policy takes or what it costs.
 
-  \notecue{Next}{That accounting prices work without accuracy. Examine measured evidence on how task difficulty determines which allocation wins.}}
+  \notecue{Watch for}{These bars price the work and say nothing about whether the answers are right. A provider that discounts repeated prompts, the subject of Lecture 5, would remove most of breadth's extra charge.}}
 \end{frame}
 
 \begin{frame}{Extra compute pays where the model can sometimes succeed}
   \centering\small
   \begin{tabular}{@{}P{3.0cm}P{4.4cm}P{5.6cm}@{}}\toprule
-    \textbf{Difficulty} & \textbf{Best use of budget} & \textbf{Measured} \\\midrule
-    Easy (bins 1--2) & Revise one answer & Beam over-optimizes at high budget \\[0.15cm]
-    Medium (bins 3--4) & Step-scorer search & Beam beats best-of-N with 4$\times$ less compute (16 vs.\ 64 samples) \\[0.15cm]
-    \rowcolor{mlsysaccent!10} Hardest (bin 5) & Nothing helps much & A larger model wins \\\bottomrule
+    \textbf{Problems} & \textbf{Best use of the budget} & \textbf{What was measured} \\\midrule
+    Easy & Revise one answer & Revision fixes small mistakes \\[0.15cm]
+    Medium & Sample, scoring each step & Matches plain sampling with 4$\times$ less compute (16 vs.\ 64 samples) \\[0.15cm]
+    \rowcolor{mlsysaccent!10} Hardest & Use a larger model & Extra compute helps very little \\\bottomrule
   \end{tabular}\\[0.4cm]
-  {\normalsize Equal FLOPs: small model + test-time compute beat one \textbf{\textcolor{mlsysaccent}{14$\times$}} larger,\\ except on the hardest questions.}
+  {\normalsize At equal total compute, a small model that deliberates can beat\\ one \textbf{\textcolor{mlsysaccent}{14$\times$}} larger, except on the hardest problems.}
   \mlsyscredit{Snell et al., arXiv 2408.03314, 2024: \S3.2 (5 bins of pass@1 from 2,048 samples), \S5.3 and Fig.~3, \S6.2 and Fig.~7, \S1 and \S7, Fig.~9. One base model; MATH benchmark.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To test where extra deliberation pays in accuracy, Snell et al. (2024) evaluated test-time budgets on MATH, a competition mathematics benchmark. They sorted problems into five difficulty bins by one model's pass@1 rate, the fraction of single attempts that pass before search, across 2,048 samples. On easy problems in bins 1 and 2, sequential revision worked best, while high-budget beam search, keeping top partial answers per step (Section 4), over-optimized its learned scorer. On medium problems in bins 3 and 4, step-scorer beam search matched best-of-$N$, selecting among $N$ finished samples, with 4$\times$ less compute (16 versus 64 samples). On the hardest problems in bin 5, test-time compute helped little and a larger model won. At equal floating-point operations (FLOPs), a small model with test-time compute beat a 14$\times$ larger model except in bin 5.
+  Prices alone do not tell us whether the extra work produces better answers. Snell and colleagues measured that in 2024 on MATH, a benchmark of competition mathematics problems. They sorted the problems by how often one model solved them in a single attempt, then compared ways of spending extra compute.
 
-  \notecue{Watch for}{A runtime never knows true difficulty beforehand. It estimates difficulty from cheap pilot signals such as agreement across 2 or 3 samples or fast static linters, and when pilots consistently fail, escalating to a stronger model or a human beats sampling wider.}
+  On easy problems the model is nearly right, so revising one answer is enough. On medium problems it is right some of the time, so it pays to draw several candidates and score them step by step. On the hardest problems it is almost never right, and further attempts mostly fail as well. A larger model is the better purchase there. Extra compute can bring out an ability the model sometimes shows, but it cannot supply one the model lacks.
 
-  \notecue{Next}{Close Section 1 by estimating how breadth's extra prompt reads scale on a larger repository context.}}
+  \notecue{Watch for}{The comparison with a model 14 times larger counts training and inference compute together, and it assumes that inference is the small part. A runtime also does not know in advance how hard a task is. It has to estimate, for example from whether two or three short samples agree.}}
 \end{frame}
 
 \begin{frame}{Estimate: what extra input does breadth read?}
   \mlsysactivity{Estimate}{2 min}
   \begin{columns}[c]
     \begin{column}{0.44\textwidth}
-      \begin{mlsyscard}[top=0.18em,bottom=0.18em,fontupper=\footnotesize\raggedright]{mlsysaccent}
+      \begin{mlsyscard}[fontupper=\small\raggedright]{mlsysaccent}
         \textbf{Given (illustrative)}\\[0.03cm]
-        4-way breadth, unshared prompts\\
-        Prompt: 4,096 tokens; input \$3/M
-      \end{mlsyscard}\par\vspace{0.06cm}
-      {\footnotesize Extra input over depth? And at an 8$\times$ prompt?}\par\vspace{0.08cm}
-      \centering\mlsysphoto[width=0.72\textwidth,height=1.35cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.02cm]
-      {\scriptsize\textcolor{midgray}{Parallel streams share GPU HBM bandwidth.}\par}
+        $N = 4$ streams, no prompt sharing\\
+        $S = 4{,}096$ prompt tokens\\
+        \$3 per million input tokens
+      \end{mlsyscard}\par\vspace{0.25cm}
+      {\small How many more input tokens than depth? How many if the prompt grows 8$\times$?\par}
     \end{column}
     \begin{column}{0.52\textwidth}\small
-      \wstep{2}{Extra reads $= (N-1)\,S = 3 \times 4{,}096 = \mathbf{12{,}288}$ tokens}
+      \wstep{2}{$(N-1)\,S = 3 \times 4{,}096 = \mathbf{12{,}288}$ extra tokens}
       \wstep{2}{8$\times$ prompt: $3 \times 32{,}768 = \mathbf{98{,}304}$ tokens, \$0.29}
-      \wstep{3}{Serial streams: breadth takes 86.32 s, as long as depth}
-      \uncover<3->{\textcolor{mlsysaccent}{\textbf{Only feedback can tell a short timeout from a lost wake-up.}}}
+      \wstep{3}{One stream at a time: 86.32 s, as long as depth}
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, Checkpoint 3.1 and Napkin Math 3.2 (derived). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{Test-Time Compute, Checkpoint 3.1 and Napkin Math 3.2 (derived).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Checkpoint 3.1 tests how breadth's prompt tax scales for 4-way unshared breadth ($N = 4$) at a 4,096-token prompt ($S$) and \$3 per million input tokens. Before reading on, compute the extra input tokens over depth at $S$ and at an 8$\times$ prompt of 32,768 tokens.
+  Breadth cost more because every stream read the prompt again. A repair agent may need to read much more of the repository, so it matters how that charge grows. Take four streams that do not share the prompt, and work out how many more input tokens they read than depth does. Then repeat the calculation for a prompt eight times as long.
 
-  \notecue{Check}{Extra prompt reads equal $(N - 1)S = 3 \times 4{,}096 = 12{,}288$ tokens. At 32,768 tokens, that reaches 98,304 tokens, or \$0.29 per decision. A tempting error is multiplying by $N$ rather than $N - 1$, double-counting the one prompt read depth already pays. Running serially instead of batched, breadth takes 86.32 s, matching depth, whereas feedback finishes in 69.24 s. Neither depth nor breadth separates a timeout from a lost wake-up.}
+  \notecue{Check}{Depth already reads the prompt once, so breadth adds three readings. Multiplying by four is the usual slip, because it counts that first reading as extra. Three readings of 4,096 tokens make 12,288. The charge grows in proportion to the prompt, so the longer prompt adds 98,304 tokens, or \$0.29 for every decision.
 
-  \notecue{Watch for}{Unbatched serving removes breadth's latency edge while leaving its extra input bill. A prefix cache removes most of this $(N - 1)S$ prompt-reading tax.}
+  The last line on the slide supposes a service that runs one stream at a time. The four streams then take as long as depth, so breadth loses its speed and keeps its larger bill. Feedback, at about 69 s, becomes the quickest of the three.}
 
-  \notecue{Teach}{Give 2 minutes to compute both totals before revealing the steps.}
-
-  \notecue{Next}{Section 1 priced the three axes and showed only feedback adds a fact. When breadth builds a candidate pool, Section 2 asks whether it holds a fix and can return one.}}
+  \notecue{Teach}{Give 2 minutes to compute both totals before revealing the steps.}}
 \end{frame}
 
 % =============================================================================
@@ -282,9 +280,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Generating a pool of parallel candidates is only half the job. Section 2 separates pool coverage from selector accuracy and explains why ranking cannot replace acceptance verification.
-
-  \notecue{Next}{Predict how quickly pass@$k$ climbs across 8 independent candidates and what that parallelism costs.}}
+  Breadth leaves us with a pool of candidates, and a pool is not yet an answer. The pool has to contain a working fix, and then the selector has to find it. This section measures the two separately, because they fail for different reasons and call for different remedies.}
 \mlsysdivider{Does the pool hold a fix, and will the selector return it?}{Test-Time Compute, \S3.3}
 \section{Selection}
 
@@ -292,59 +288,60 @@
   \mlsysactivity{Predict}{1.5 min}
   \begin{columns}[c]
     \begin{column}{0.60\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=3.4cm,keepaspectratio]{passk_step}{4}\\[0.05cm]
-      \uncover<5->{\safeimg[width=\textwidth,height=2.0cm,keepaspectratio]{poolcost.pdf}}
+      \centering\mlsyssteps[width=\textwidth,height=5.2cm,keepaspectratio]{passk_step}{4}
     \end{column}
     \begin{column}{0.37\textwidth}\small
       Each candidate passes with $p = 30\%$, independently.\\[0.2cm]
       $\text{pass@}k = 1-(1-p)^k$\\[0.05cm]
       {\footnotesize chance that at least one of $k$ candidates passes}\\[0.25cm]
-      \uncover<5->{\textcolor{mlsysaccent}{\textbf{A parallel pool buys one round, at 2.5$\times$ the candidates.}}\\[0.14cm]
-      {\scriptsize\textcolor{midgray}{Measured: DeepSeek-R1-Zero AIME 2024 rose 71.0\% (pass@1) to 86.7\% (cons@64).}\par}}
+      \uncover<5->{Per accepted repair, the pool of 8 spends 8.5 candidates; retrying one at a time spends 3.3.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, Napkin Math 3.3 (illustrative $p$; verifier is acceptance check). pass@$k$: Chen et al.\ 2021. AIME: DeepSeek-AI et al.\ 2025.}
+  \mlsyscredit{Test-Time Compute, Napkin Math 3.3 (illustrative $p$; verifier is acceptance check). pass@$k$: Chen et al.\ 2021.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  First, measure how often a pool holds a fix. Napkin Math 3.3 evaluates $\text{pass@}k = 1 - (1-p)^k$ (Chen et al., 2021, for code tests) at $p = 30\%$ per independent candidate, rising from 30\% ($k=1$) to 51\% ($k=2$) and 76\% ($k=4$). Before reading on, predict pass@8.
+  We begin with whether the pool contains a fix at all. Suppose each candidate has a 30\% chance of passing, independently of the others. The chance that at least one of $k$ candidates passes is called pass@$k$. It is 30\% for one candidate and 51\% for two. Before reading on, estimate it for a pool of 8.
 
-  \notecue{Check}{The answer is 94.2\% at $k=8$, with the eighth sample adding 2.5 percentage points. A tempting error is expecting linear gains, yet each doubling squares failure chance $(1-p)^k$. By Lecture 1's $C_{\text{eff}}$, an upfront pool of 8 spends $8/0.942 = 8.5$ candidates per accepted repair. Sequential retry capped at 8 rounds averages $(1-0.7^8)/0.30 = 3.14$ per attempt and $3.14/0.942 = 3.3$ per accepted repair, so breadth pays 2.5$\times$ more for one round instead of 3.14.}
+  \notecue{Check}{The pool holds a fix 94.2\% of the time. Adding 30\% for each candidate cannot be right, because the total would exceed 100\% by the fourth. It is easier to think about failure. The pool fails only if every candidate fails, and that becomes less likely with each one added. The gains shrink as well, and the eighth candidate adds only 2.5 points.
 
-  \notecue{Watch for}{Reaching pass@$k$ as selected accuracy assumes a perfect selector. By contrast, DeepSeek-R1-Zero (Lecture 0's RL reasoning family) rose from 71.0\% pass@1 to 86.7\% majority consensus (cons@64, not oracle pass@64) on the AIME 2024 competition mathematics exam.}
+  The pool always pays for 8 candidates, even when the first would have worked. That comes to 8.5 candidates per accepted repair, against 3.3 for trying one at a time and stopping at the first pass. The extra spending buys time, since the pool needs one round where retrying needs about three.}
 
-  \notecue{Teach}{Give 1.5 minutes for pass@8 before revealing 94.2\% and the pool-cost bar.}
+  \notecue{Watch for}{These figures assume that a passing candidate is always recognized.}
 
-  \notecue{Next}{Real selectors rarely reach that ceiling. Measure the gap between pool coverage and real selection.}}
+  \notecue{Teach}{Give 1.5 minutes for pass@8 before revealing 94.2\% and the cost per accepted repair.}}
 \end{frame}
 
 \begin{frame}{Pools cover 98\% of problems; majority vote returns 43\%}
   \centering
-  \mlsyssteps[width=0.97\textwidth,height=5.5cm,keepaspectratio]{coverage_step}{3}
+  \mlsyssteps[width=0.97\textwidth,height=4.9cm,keepaspectratio]{coverage_step}{3}\\[0.1cm]
+  {\small Coverage: share of problems whose pool holds a correct answer. 8B, 70B: model size.}
   \mlsyscredit{Brown et al., ``Large Language Monkeys,'' 2024: released per-sample labels, recomputed in MLSysIM (unbiased pass@$k$; MATH, two open models; SWE-bench Lite, 300 issues, 250 samples each).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  To test how far real selectors lag behind pool coverage, Brown et al. (2024) sampled up to 10,000 answers per MATH problem and released per-sample labels, recomputed here in MLSysIM, the book's systems simulator. First, unbiased pass@$k$ coverage climbs across four orders of magnitude. An 8B-parameter open model (Llama 8B) rises from 27\% at $k=1$ to 98\% at $k=10{,}000$, while a 70B-parameter model rises from 48\% to 98\%. Next, majority voting on those same pools plateaus at 43\% for 8B and 59\% for 70B, with 8B gaining only 0.2 points after 256 samples while coverage gains 10 more. Finally, in SWE-bench Lite (a 300-issue subset of Lecture 0's SWE-bench GitHub code-repair benchmark), sampling lifts coverage from 16\% at $k=1$ to 56\% at $k=250$, made usable because executable tests select passing patches.
+  We assumed a selector that never misses, so we should see what a real one does. In 2024 Brown and colleagues sampled up to 10,000 answers for each MATH problem from two models, one with 8 billion parameters and one with 70 billion. The solid lines show coverage, the share of problems whose pool contains a correct answer. Both reach 98\%.
 
-  \notecue{Watch for}{Coverage is only an upper bound, and only for selectors that return an existing candidate. Majority voting returns the model's most common answer rather than truth, so breadth pays only when an executable verifier can isolate a valid fix.}
+  The dashed lines use the same pools but return the most common answer. They level off early, at 43\% for the smaller model and 59\% for the larger. The correct answers are in the pool and are outvoted, because a vote returns what the model says most often, whether or not it is true.
 
-  \notecue{Next}{Inspect the exact unbiased estimator that benchmarks use to compute those pass@$k$ curves.}}
+  The dotted line is an agent that repairs code in SWE-bench Lite, a set of 300 GitHub issues. Its coverage rises from 16\% to 56\%. That gain is usable, because running the tests shows which patch works.
+
+  \notecue{Watch for}{Voting can still help. DeepSeek-R1-Zero, a reasoning model that Lecture 17 studies, solved 71.0\% of the AIME 2024 mathematics exam in one attempt and 86.7\% with a majority vote over 64 samples.}}
 \end{frame}
 
 \begin{frame}{Benchmarks estimate pass@k from n samples without bias}
   \centering
-  \safeimg[width=0.98\textwidth,height=4.35cm,keepaspectratio]{humaneval_code.pdf}\\[0.15cm]
+  \safeimg[width=0.98\textwidth,height=4.1cm,keepaspectratio]{humaneval_code.pdf}\\[0.15cm]
   {\small $n$ samples, $c$ pass. Example: $n = 20$, $c = 4$, $k = 5$.}\\[0.08cm]
   \uncover<2->{\small Subset estimate \textbf{0.718}; the plug-in $1-(1-c/n)^k$ gives 0.672, biased low.}
   \mlsyscredit{openai/human-eval, human\_eval/evaluation.py @ b9453e8, lines 22 to 28 (MIT License); Chen et al., 2021. Example: Test-Time Compute, Exercise 2(d) (derived).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Plugging an observed pass fraction $c/n$ directly into $1 - (1-\hat{p})^k$ understates what breadth buys. In 2021, Chen et al. replaced it in their \texttt{openai/human-eval} program-synthesis benchmark with this helper over $n$ total samples and $c$ passes. It subtracts the share of $k$-subsets containing only failures, $\binom{n-c}{k}/\binom{n}{k}$, written as a numerically stable product avoiding large factorials. In Exercise 2(d) at $n=20, c=4, k=5$, the unbiased subset estimate is 0.718, whereas plugging $\hat{p} = 0.2$ into $1 - (1-\hat{p})^k$ biases low at 0.672.
+  Curves like these raise a practical question of how pass@$k$ is measured. The direct way is to generate $n$ samples, count the $c$ that pass, and put the fraction $c/n$ into the formula. On average that estimate comes out too low.
 
-  \notecue{Watch for}{This check measures passing the test suite rather than complete task acceptance. Lecture 13 introduces $\text{pass}^k$ to measure the opposite question of whether all $k$ runs succeed.}
+  Chen and colleagues published the correction shown here in 2021 with HumanEval, OpenAI's benchmark for writing programs. It considers every way to draw $k$ of the $n$ samples and asks what share of those draws contain only failures. One minus that share is the estimate. For 20 samples with 4 passes and a pool of 5, the direct formula gives 0.672, while counting the draws gives 0.718. The last line of code computes the same ratio as a product, which avoids very large factorials.
 
-  \notecue{Teach}{In a 50-minute class, skip this estimator slide and tell students that the previous coverage curves carry the conceptual point.}
+  \notecue{Watch for}{Lecture 13 introduces a measure with a similar name, $\text{pass}^k$, for the chance that all $k$ runs succeed.}
 
-  \notecue{Next}{Coverage measures only what sits in the pool. Next, separate ranking signals from acceptance verifiers on a four-candidate repair pool.}}
+  \notecue{Teach}{In a 50-minute class, skip this slide and tell students that benchmarks use a small correction when they estimate pass@$k$ from a limited number of samples.}}
 \end{frame}
 
 \begin{frame}{A ranker orders candidates; only a verifier may accept one}
@@ -356,18 +353,18 @@
     \textbf{C} & Notify, malformed syntax & \textcolor{errorstroke}{\textbf{Does not parse}} & Never reaches a test \\[0.12cm]
     \rowcolor{GreenL} \textbf{D} & Notify, valid syntax & \textcolor{GreenLine}{\textbf{Reproducer passes}} & Promising; not yet accepted \\\bottomrule
   \end{tabular}\\[0.3cm]
-  \uncover<2->{\small Verifier: a check the candidate cannot modify. No pass: \textbf{\textcolor{mlsysaccent}{abstain}}, never return the most plausible failure.}
+  \uncover<2->{\small Verifier: a check the candidate cannot modify.\\ No pass: \textbf{\textcolor{mlsysaccent}{abstain}}, never return the most plausible failure.}
   \mlsyscredit{Test-Time Compute, \S3.3.2, table 3 (hypothetical pool) and Definition 3.2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Because majority voting fails when a model's favored mistake outnumbers the fix, a runtime separates three selection signals, namely execution checks, answer agreement, and learned rankers or large language model (LLM) judges (models prompted to grade outputs). In this repair pool, candidates A (raise timeout) and B (retry after timeout) compile yet fail the reproducer. Candidate C (notify with bad syntax) fails parsing before any test runs. Only D (a valid notify patch) passes the reproducer. Majority voting lets A and B outvote D when the model favors timeout edits, and a ranker still returns the highest-scoring failure when every candidate is broken. Verifier-guided selection (Definition 3.2) therefore returns a candidate only when a tamper-proof check passes it and abstains otherwise.
+  Voting failed because the most common answer was wrong, and the same thing can happen in our repair. The table lists four proposed patches. A and B are written differently but share the timeout diagnosis, so both compile and both leave the bug in place. C has the right idea but does not parse, so the cheapest check removes it before any test runs. D wakes the waiting worker and passes the reproducer, the test that recreates the stall.
 
-  \notecue{Watch for}{Run checks cheapest first so parsing removes C before container execution, since a warm test may take 5 ms versus 800 ms for an LLM judge. Candidate D still awaits full acceptance tests.}
+  If the model favors the timeout, a vote will favor it too. A learned scorer, or a second model asked to grade the patches, can at least put them in order. But every order has a first place, even when all the patches are broken. A verifier is a check that the candidate cannot modify, and it can reject all of them. The runtime then abstains and does not return the best-looking failure.
 
-  \notecue{Next}{Before closing Section 2, test a common statistical mistake in predicting workload pass@$k$ from an average single-sample rate.}}
+  \notecue{Watch for}{D has passed one narrow test. It still has to pass the full acceptance tests.}}
 \end{frame}
 
-\begin{frame}{True or false: average $p$, then apply pass@k?}
+\begin{frame}{True or false: pass@k can use the average pass rate}
   \mlsysactivity{Vote}{2 min}
   \begin{columns}[c]
     \begin{column}{0.50\textwidth}
@@ -384,10 +381,10 @@
       \begin{tikzpicture}[scale=0.92, transform shape]
         \fill[RedLine!80] (0,0.62) rectangle (3.76,1.02);
         \node[anchor=west, font=\footnotesize\bfseries, text=RedLine] at (3.84,0.82) {94.2\%};
-        \node[anchor=east, font=\footnotesize\bfseries, text=darktext] at (-0.08,0.82) {Naive avg-$p$};
+        \node[anchor=east, font=\footnotesize\bfseries, text=darktext] at (-0.08,0.82) {From average};
         \fill[mlsysaccent] (0,0) rectangle (2.00,0.40);
         \node[anchor=west, font=\footnotesize\bfseries, text=mlsysaccent] at (2.08,0.20) {50.0\%};
-        \node[anchor=east, font=\footnotesize\bfseries, text=darktext] at (-0.08,0.20) {True workload};
+        \node[anchor=east, font=\footnotesize\bfseries, text=darktext] at (-0.08,0.20) {Task by task};
       \end{tikzpicture}\par\vspace{0.15cm}
       Compute pass@$k$ per task, then average.}
     \end{column}
@@ -395,13 +392,13 @@
   \mlsyscredit{Test-Time Compute, \S3.8 (pitfall: independent samples as independent capabilities); derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Even with a verifier, breadth formulas mislead across mixed tasks. Suppose half the tasks pass at 60\% per sample and half never pass ($p = 0$), averaging 30\%. Before reading on, decide whether a pool of 8 solves 94.2\% of the workload.
+  With a verifier to do the choosing, we might use pass@$k$ to predict how a whole workload will do. This workload has two kinds of task. Half of them pass at 60\% per candidate, and half never pass. The average is 30\%, the same rate that gave 94.2\% for a pool of 8. Decide whether a pool of 8 would solve 94.2\% of this workload.
 
-  \notecue{Check}{The answer is false. Plugging the workload average into $1 - (1-0.30)^8$ predicts 94.2\%, whereas computing pass@8 per task gives $1 - 0.4^8 = 99.9\%$ on the easy half and 0\% on the impossible half, averaging to 50.0\%. A tempting answer is true, treating mixed-difficulty tasks as identical coin flips. Because pass@$k$ bends downward (is concave) in $p$, evaluating it at the average $p$ is at least the average of per-task values (and exceeds it whenever $p$ varies for $k > 1$), a rule called Jensen's inequality (Lecture 13). Extra samples cannot rescue $p=0$ tasks, which need escalation.}
+  \notecue{Check}{The statement is false. On the easier half, 8 candidates almost always include a pass. On the other half, no number of candidates helps. The workload as a whole therefore reaches only 50.0\%.
 
-  \notecue{Teach}{Take a true-or-false vote within 2 minutes before revealing False.}
+  Averaging first treats every task as if it had a 30\% chance, and no task here does. It makes an impossible task look like a difficult one that repetition can solve. The error leans the same way whenever tasks differ in difficulty, so the average promises more than a pool can deliver. This is an instance of Jensen's inequality, which Chapter 13 of the book uses again for repeated runs. The tasks that never pass need a stronger model or a person.}
 
-  \notecue{Next}{Section 2 showed that only a verifier's pass justifies returning a candidate. Section 3 asks how far that passing check can be trusted when valid candidates are rare and search optimizes against it.}}
+  \notecue{Teach}{Take a true-or-false vote within 2 minutes before revealing False.}}
 \end{frame}
 
 % =============================================================================
@@ -409,41 +406,42 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every selection policy rests on a check. Section 3 asks how far a passing check can be trusted, comparing step-level and outcome checks, computing verifier precision at low base rates, and quantifying selection pressure when search optimizes a noisy score.
-
-  \notecue{Next}{Begin by comparing step-level checks against final-answer checks on a real annotated math trace.}}
+  Selection came to depend on a verifier, and so far we have taken its verdict as true. Real checks make mistakes. This section asks when to run a check, how often a passing candidate is valid, and what happens when a search begins to exploit the check itself.}
 \mlsysdivider{How far can a passing check be trusted?}{Test-Time Compute, \S3.4}
 \section{Verification}
 
-\begin{frame}{A step label catches the error at step 3 of 16}
+\begin{frame}{Checking every step catches the error at step 3 of 16}
   \centering
   \safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{prm800k.pdf}\\[0.05cm]
-  {\small Step-level evidence stops this branch 13 steps before its wrong answer.}
+  {\small Step 3 should read $200{,}000 = 2^6 \cdot 5^5$. Step-level evidence saves the 13 steps that follow.}
   \mlsyscredit{openai/prm800k README @ 7ecc794, annotated example line (MIT License); step comments added. Lightman et al., ``Let's Verify Step by Step,'' ICLR 2024.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Waiting for a finished answer wastes every token generated after an early mistake. To support early pruning, Lightman et al. (ICLR 2024) built PRM800K, a dataset of roughly 800,000 human step-correctness labels, to train a process reward model (PRM) that scores intermediate steps. In this annotated solution, the model writes $200{,}000 = 2^9 \cdot 5^4$ instead of $2^6 \cdot 5^5$ at step 3 of 16. The annotator marks step 3 as $-1$, and the remaining 13 steps carry that mistake to 320,000 instead of 40,000. The trained PRM gives the trace 0.011. Unlike an outcome check that waits for a completed candidate, a step check lets search prune this branch 13 steps early.
+  One choice is whether to check the finished answer or each step along the way. This example shows what waiting can waste. The model was asked for a greatest common factor. At step 3 of 16 it factors 200,000 incorrectly, and it then works through 13 more steps that rest on the mistake. It answers 320,000 when the correct answer is 40,000. A check on the final answer would catch the error, but only after every step had been paid for. A check at step 3 could have stopped the work there.
 
-  \notecue{Watch for}{Human step labels are costly, as this single trace took 4.6 minutes to annotate. A PRM only ranks and prunes without satisfying any closure evidence level (Lecture 1). Rescoring growing prefixes from scratch also grows quadratically without prefix caching.}
+  The example comes from PRM800K, a set of about 800,000 labels that people attached to individual reasoning steps. Lightman and colleagues used it to train a process reward model, or PRM, which scores each step as the solution unfolds.
 
-  \notecue{Next}{Even when an executable check passes, passing is not proof. Next, compute how often a pass is valid when valid fixes are rare.}}
+  \notecue{Watch for}{A step score is a prediction, not a test result. It can justify dropping a weak branch, but it cannot justify accepting a finished repair. The training labels are also expensive, because a person has to judge every step.}}
 \end{frame}
 
-\begin{frame}{At 5\% valid candidates, 30\% of passes are broken}
+\begin{frame}{When 5\% of candidates are valid, 30\% of passes are broken}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.45cm,keepaspectratio]{precision_step}{3}\\[0.04cm]
-  {\footnotesize Verifier precision $= \dfrac{v(1-\epsilon_{\text{FR}})}{v(1-\epsilon_{\text{FR}}) + (1-v)\,\epsilon_{\text{FA}}}$\quad Curve: $\epsilon_{\text{FA}}{=}2\%$, $\epsilon_{\text{FR}}{=}10\%$ (at $v{=}5\%$: $0.045/0.064 = 70.3\%$)}
+  \mlsyssteps[width=0.95\textwidth,height=4.15cm,keepaspectratio]{precision_step}{3}\\[0.04cm]
+  {\small The check passes 90\% of valid candidates and 2\% of broken ones.}\\[0.08cm]
+  {\small Per 100 candidates: 4.5 valid passes, 1.9 broken. Verifier precision is $4.5/6.4 = \mathbf{70.3\%}$.}
   \mlsyscredit{Test-Time Compute, \S3.4.2, equation 3 and Napkin Math 3.4 (illustrative rates; derived).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Extending Lecture 2's Bayes' rule to a candidate pool, Napkin Math 3.4 computes verifier precision, $\Pr(\text{valid}\mid\text{pass}) = \frac{v(1-\epsilon_{\text{FR}})}{v(1-\epsilon_{\text{FR}}) + (1-v)\epsilon_{\text{FA}}}$, from the valid-candidate base rate $v$, false-acceptance rate $\epsilon_{\text{FA}}$ (passing a broken candidate), and false-rejection rate $\epsilon_{\text{FR}}$ (rejecting a valid one). At $\epsilon_{\text{FA}} = 2\%$ and $\epsilon_{\text{FR}} = 10\%$, precision falls steeply in the shaded low-base-rate zone. At $v = 5\%$, a 64-candidate pool averages 2.88 valid passes against 1.216 false passes, so precision is only 70.3\% and 29.7\% of passes are broken. Two comparable levers lift precision, with halving $\epsilon_{\text{FA}}$ reaching 82.6\% and doubling $v$ reaching 83.3\%.
+  A test that runs the code gives stronger evidence than a score, yet it can be wrong. In Lecture 2, 14.4\% of the patches that passed a weak check were broken. This test is much better, passing 90\% of valid patches and only 2\% of broken ones, so we might expect nearly everything that passes to be valid. That depends on how many of the patches were valid, which the test does not control.
 
-  \notecue{Watch for}{Widening the pool increases valid passes and false passes in lockstep, leaving precision unchanged. Reporting $\epsilon_{\text{FA}}$ without base rate $v$ cannot predict passing precision, a consequence of the verification asymmetry principle.}
+  Follow 100 candidates of which 5 are valid. About 4.5 of the valid ones pass. Of the 95 broken ones, 2\% slip through, which is about 1.9. Of every 6.4 passes, 1.9 are broken. The test rarely errs, but it has far more broken patches to err on.
 
-  \notecue{Next}{Convert that 29.7\% false-pass share into expected dollar loss per attempt.}}
+  The share of passes that are valid is called verifier precision, and the curve shows it falling as valid candidates become rarer. The two extra points show that halving false acceptances or doubling the valid share brings it to about 83\%.
+
+  \notecue{Watch for}{A larger pool does not help. It adds valid and broken passes in the same proportion, so precision stays the same. The chapter calls this verification asymmetry, because producing a pass is easier than knowing that the pass is valid.}}
 \end{frame}
 
-\begin{frame}{Estimate: what does one attempt risk?}
+\begin{frame}{Estimate: what does one attempt lose on average?}
   \mlsysactivity{Estimate}{3 min}
   \begin{columns}[c]
     \begin{column}{0.42\textwidth}
@@ -451,29 +449,27 @@
         \small\textbf{Given (illustrative)}\\[0.05cm]
         64 candidates of 1,024 tokens\\
         Return the first pass; else abstain\\
-        Precision 70.31\%; a pool selects 98.55\%\\
+        98.55\% of attempts return a patch\\
+        70.31\% of those are valid\\
         A defective deploy: \$500 loss
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.55\textwidth}\small
-      \wstep{2}{Defective per attempt: $0.9855 \times 0.2969 = \mathbf{29.26\%}$}
+      \wstep{2}{Defective per attempt: $0.9855 \times (1 - 0.7031) = \mathbf{29.26\%}$}
       \wstep{2}{Expected loss: \textbf{\$146.28} per attempt}
-      \uncover<3->{\centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{loss.pdf}\\[0.05cm]
-      \textcolor{mlsysaccent}{\textbf{The acceptance policy sets the cost of this task.}}}
+      \uncover<3->{\centering\safeimg[width=\textwidth,height=3.2cm,keepaspectratio]{loss.pdf}}
     \end{column}
   \end{columns}
   \mlsyscredit{Test-Time Compute, Napkin Math 3.4 (\$15 per million output tokens; derived).}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  To price that risk, Napkin Math 3.4 runs 64 candidates of 1,024 tokens, returning the first pass or abstaining at 70.31\% precision and \$500 per defective deploy. Each candidate passes with probability $0.064$, so the pool selects 98.55\% of attempts and abstains 1.45\%. Before reading on, compute expected loss per attempt against the \$0.98 output bill.
+  About 30\% of passes are broken, and we can now ask what that costs. Suppose the agent generates 64 candidates and returns the first one that passes, and that patch is deployed without further checks. A defective patch loses \$500. Work out the expected loss for one attempt, and compare it with the \$0.98 spent on output tokens.
 
-  \notecue{Check}{Defective selections hit $0.9855 \times 0.2969 = 29.26\%$ of attempts, yielding \$146.28 in expected loss, or 149$\times$ the \$0.98 output bill. A tempting mistake is pricing only tokens and ignoring acceptance error. Recalling the prior slide's levers, halving $\epsilon_{\text{FA}}$ to 1\% lifts precision to 82.6\%, matching doubling $v$ at 83.3\%, so fund whichever lever costs less.}
+  \notecue{Check}{Multiply the chance that a patch is returned by the chance that a returned patch is broken. The result is 29.26\% of attempts. At \$500 each, the average loss is \$146.28, about 149 times the token bill. An estimate based on token prices alone misses nearly all the cost of this task, which comes from the rule for accepting a patch. Money is better spent on a stricter check or a better generator, whichever is cheaper.}
 
-  \notecue{Watch for}{At invalid-pass rate $0.019$, $1-(1-0.019)^{64} = 70.70\%$ of 64-candidate pools contain a false pass, yet only 29.26\% return one because an earlier valid pass wins. Availability, precision, and deployed defect risk are three distinct quantities.}
+  \notecue{Watch for}{About 71\% of these pools contain a broken patch that passes, yet only about 29\% of attempts return one. The gap exists because a valid patch often passes first.}
 
-  \notecue{Teach}{Give 3 minutes for defective selections and expected loss before revealing the derivation.}
-
-  \notecue{Next}{Passive first-pass selection keeps precision fixed. See what happens when search picks the maximum of a noisy score instead.}}
+  \notecue{Teach}{Give 3 minutes for defective selections and expected loss before revealing the derivation.}}
 \end{frame}
 
 \begin{frame}{Picking the top score selects the scorer's error}
@@ -482,20 +478,21 @@
       \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{selection.pdf}
     \end{column}
     \begin{column}{0.37\textwidth}\small
-      Selection pressure: score $=$ true quality $+$ noise of spread $\sigma$.\\[0.2cm]
-      A 0.5\% loophole appears in \textbf{\textcolor{mlsysaccent}{27.4\%}} of 64-candidate pools.\\[0.2cm]
-      A patch deleting the failing assertion also passes.\\[0.18cm]
-      {\scriptsize\textcolor{midgray}{Measured (Gao et al., ICML 2023): proxy score rises while gold reward peaks and drops under best-of-$N$.}\par}
+      Selection pressure favors lucky noise: score $=$ true quality $+$ noise of spread $\sigma$.\\[0.3cm]
+      A loophole in 0.5\% of candidates appears in \textbf{\textcolor{mlsysaccent}{27.4\%}} of 64-candidate pools.\\[0.3cm]
+      One such loophole: a patch that deletes the failing assertion.
     \end{column}
   \end{columns}
-  \mlsyscredit{Test-Time Compute, \S3.4.3 and eq.\ 4 (independent Gaussian noise; exact expectation). Manheim and Garrabrant 2018; Gao et al., ICML 2023.}
+  \mlsyscredit{Test-Time Compute, \S3.4.3 and eq.\ 4 (independent Gaussian noise; exact expectation). Manheim and Garrabrant 2018.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Picking the top score shifts the candidate distribution itself. When a learned scorer adds Gaussian noise of spread $\sigma$ to true quality, taking the maximum of $N$ scores selects the largest error (Equation 4). Among equal-quality candidates, exact expected noise inflation reaches $1.0\,\sigma$ at $N=4$ and $2.3\,\sigma$ at $N=64$, below the $\sigma\sqrt{2\ln N}$ asymptote yet enough to break single-output thresholds under argmax selection. Likewise, a 0.5\% test loophole such as deleting a failing assertion enters 27.4\% of 64-candidate pools, mirroring Gao et al. (ICML 2023), where held-out quality (gold reward) peaks and falls as best-of-$N$ grows.
+  Returning the first pass left the precision of the check unchanged. Choosing the highest score does not. Suppose the scorer is fair but noisy, so that each score is the true quality plus a random error. The highest score then tends to belong to a candidate whose error happened to be large and positive.
 
-  \notecue{Watch for}{Manheim and Garrabrant (2018) classify three forms of Goodhart's law, where optimizing a proxy degrades its reliability, namely selecting positive noise, breaking tail correlations, and tampering. Always measure verifier accuracy on selected winners at deployment budget (Lecture 13 develops grader isolation so candidates cannot alter tests, and Lecture 17 studies reward hacking).}
+  The chart shows the size of this effect among candidates of equal quality. With 4 candidates, the winner's score is too high by about one standard deviation of the noise. With 64, it is too high by 2.3. The more candidates we score, the more we select for luck.
 
-  \notecue{Next}{Section 3 showed that passes inherit base rates and search exploits check blind spots. Section 4 combines generation, checks, and revision into bounded search with stopping rules.}}
+  Flaws in the check grow in the same way. A patch that deletes the failing assertion may appear in only 0.5\% of samples, yet more than a quarter of 64-candidate pools contain one, and a scorer that rewards it will choose it.
+
+  \notecue{Watch for}{A scorer tested on ordinary candidates has not been tested on winners. Gao and colleagues showed in 2023 that as the pool grows, the winner's score keeps rising while its quality, judged separately, rises and then falls. This is Goodhart's law, that a measure used as a target stops being a good measure.}}
 \end{frame}
 
 % =============================================================================
@@ -503,23 +500,21 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Candidates, step scorers, and revisions form a search process. Section 4 compares search topologies, dependency-driven plan revision, multi-account costing, and the strict order of stopping rules.
-
-  \notecue{Next}{Place modern language-model search within seven decades of heuristic search history.}}
+  We can now generate candidates, choose among them, and judge how far to trust the check. An agent does these things repeatedly, and the repetition is a search. This section asks what shape the search should take, what to keep when a step proves wrong, what it all costs, and when to stop.}
 \mlsysdivider{How is a search shaped, revised, paid for, and stopped?}{Test-Time Compute, \S3.5 to \S3.7}
 \section{Search}
 
 \begin{frame}{Search programs have scored and pruned candidates since 1950}
   \begin{columns}[T]
-    \begin{column}{0.30\textwidth}
+    \begin{column}{0.26\textwidth}
       \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{shannon-endgame-machine.jpg}\\[0.05cm]
       {\footnotesize Shannon's chess endgame machine, about 1950}
     \end{column}
-    \begin{column}{0.36\textwidth}
+    \begin{column}{0.40\textwidth}
       \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{newell-simon-chess.jpg}\\[0.05cm]
       {\footnotesize Allen Newell and Herbert Simon: search as generating and pruning}
     \end{column}
-    \begin{column}{0.30\textwidth}
+    \begin{column}{0.28\textwidth}
       \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{sedol-alphago-game4.jpg}\\[0.05cm]
       {\footnotesize Game 4, Lee Sedol against AlphaGo, 2016}
     \end{column}
@@ -527,11 +522,11 @@
   \mlsyscredit{Left: Daderot, CC0 (MIT Museum). Center: Paolo Massa, public domain. Right: game record by Wesalius, CC BY-SA 4.0. All Wikimedia Commons. Shannon 1950; Newell and Simon 1976; Silver et al.\ 2016.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Allocating compute at decision time predates neural networks by decades. Claude Shannon (1950) designed a chess endgame machine separating move generation from position evaluation to prune exponentially growing game trees. Allen Newell and Herbert Simon (1976) made heuristic search, generating and pruning hypotheses with domain scores, central to artificial intelligence. Earlier, Simon (1956) introduced satisficing, stopping at the first option meeting an aspiration bar, anchoring our stopping rule. AlphaGo (Silver et al., 2016) paired neural networks with Monte Carlo tree search, tracking visit counts and average leaf scores, to navigate Go's large branching factor. In AlphaGo's 2016 Game 4 loss to Lee Sedol, its Predictor Upper Confidence bounds applied to Trees (PUCT) rule balanced average score, policy prior (prior move probabilities), and a less-visited exploration bonus.
+  Generating possibilities and dropping the weak ones is an old problem, and much of the early work was on chess. A game has far too many lines of play to follow each one to the end. Around 1950 Claude Shannon proposed generating moves, scoring the positions they lead to, and following only the promising ones. The machine on the left, built for chess endgames, dates from that time. Allen Newell and Herbert Simon, in the center, made the same idea central to artificial intelligence. They described problem solving as generating possibilities and pruning them with rules of thumb.
 
-  \notecue{Watch for}{Just as a miscalibrated game prior steers search past rare winning moves, a miscalibrated language-model prior can starve unlikely but valid code repairs.}
+  The board on the right is Game 4 of the 2016 match between Lee Sedol and AlphaGo, which AlphaGo lost. AlphaGo let neural networks suggest moves and score positions, while a tree search decided which line to study next. A language model agent has the same parts. Its moves are reasoning steps or code edits, and its scores come from step scorers and tests.
 
-  \notecue{Next}{Compare the three concrete search structures built from those ideas over model rollouts.}}
+  \notecue{Watch for}{The suggestions that guide a search can also mislead it. If the model considers a correct repair unlikely, the search may seldom visit it.}}
 \end{frame}
 
 \begin{frame}{Each search structure prunes at a different point}
@@ -540,31 +535,33 @@
   \mlsyscredit{Test-Time Compute, \S3.6.1, figure 7 and table 6 (redrawn; Explore: Search Topologies on mlsysbook.ai). Beam: Lowerre 1976. Tree: Yao et al.\ 2023; Silver et al.\ 2016.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Modern search structures over model rollouts differ mainly in when they discard broken prefixes. First, best-of-$N$ decodes every candidate to completion before running a final selector, trading serving capacity for low latency while finishing flawed prefixes. Second, beam search, introduced in the HARPY speech system by Lowerre (1976) to bound time and memory at the risk of pruning the best path, keeps at most $w$ partial prefixes per step. It scores extensions and retains top survivors while holding $w \times \text{extensions}$ key-value (KV) caches, the stored attention states of earlier tokens, in memory at once. Third, tree search, adapted to multi-step reasoning in Tree of Thoughts (Yao et al., 2023), expands the most promising or under-explored leaf, scores it, and propagates visit counts and mean values back to the root.
+  Applied to a language model, the old idea takes three common shapes, which differ in when a weak candidate is dropped. Best-of-$N$ writes every candidate to the end and chooses once. The candidates can all run in parallel, but one that went wrong on its first line is still paid for in full.
 
-  \notecue{Watch for}{Beam and tree search require step scorers. A noisy step scorer injects selection optimism into tree averages and pulls compute toward noise-inflated branches (Lecture 5 shares cached KV memory blocks across common prefixes, and Lecture 8 clones isolated workspaces per branch).}
+  Beam search, first used in a 1976 speech recognizer, scores the partial candidates after each step and keeps a fixed number, two in this drawing. Weak starts are dropped early, but a dropped start never comes back.
 
-  \notecue{Next}{Predict how sharply early step pruning shrinks a depth-3 tree.}}
+  Tree search extends one partial candidate at a time. It favors those that have scored well or have seldom been tried. Each new score updates the path above it, so the search can leave a branch and return to it later.
+
+  \notecue{Watch for}{Beam and tree search depend on scores for unfinished work, so they can also chase lucky noise. In the study by Snell and colleagues, large beam searches over-optimized the step scorer on easy problems.}}
 \end{frame}
 
-\begin{frame}{Predict: what does a 68\% step check save?}
+\begin{frame}{Predict: how many nodes does a step check save?}
   \mlsysactivity{Predict}{1.5 min}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.0cm,keepaspectratio]{prune_step}{3}\\[0.15cm]
-  {\small 5 children per node, depth 3. Effective branching factor $b(1-r) = 5 \times 0.32 = 1.6$.}\\[0.05cm]
+  {\small Each node proposes 5 children, and on average $5 \times 0.32 = 1.6$ survive the check.}\\[0.05cm]
   \uncover<3->{\small Cut \textbf{\textcolor{mlsysaccent}{83.4\%}}, because rejecting a parent removes its subtree.}
   \mlsyscredit{Test-Time Compute, \S3.6.2 and equation 6 (illustrative; derived).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  To quantify early pruning's payoff, suppose each retained node proposes $b = 5$ children across depth 3, and a step check rejects each child with probability $r = 0.68$. Without pruning, the tree generates $5+25+125 = 155$ nodes; a flat 68\% cut leaves 49.6. Before reading on, predict whether pruning leaves more, equal, or fewer than 49.6 nodes.
+  Dropping weak starts early sounds useful, and a small tree shows how much it saves. Every node proposes 5 children, and the tree is 3 levels deep. With no check, it grows to 155 nodes. Now let a step check reject 68\% of the children as they appear. A flat cut of 68\% would leave 49.6 nodes. Predict whether the checked tree has more than that, fewer, or the same.
 
-  \notecue{Check}{The answer is fewer, generating $5+8.0+12.8 = 25.8$ expected nodes across depths 1 to 3 (an 83.4\% reduction) and leaving $1.6^3 = 4.1$ surviving depth-3 leaves. A tempting answer is 49.6 from flat 68\% scaling, ignoring that rejecting a parent removes its subtree. With $b(1-r) = 1.6 > 1$, the tree still grows exponentially unless $r > 1 - 1/b = 80\%$, so ceilings remain mandatory.}
+  \notecue{Check}{It has fewer, about 25.8. The flat figure counts each rejection as the loss of one node. But a rejected node also never has children. With 1.6 survivors per node, the three levels hold 5, 8, and 12.8 nodes, where the full tree holds 5, 25, and 125.
 
-  \notecue{Watch for}{False step rejections permanently discard valid branches.}
+  The tree is still growing, because each survivor leaves more than one survivor behind. It would shrink only if the check rejected more than 80\% of the children, so the search still needs a hard limit.}
 
-  \notecue{Teach}{Give 1.5 minutes before revealing 25.8. In a 50-minute class, skip this slide and state $r > 1 - 1/b$ verbally.}
+  \notecue{Watch for}{The same effect works against us when the check is wrong. Rejecting a good step also removes every good answer beneath it.}
 
-  \notecue{Next}{Pruning drops bad branches from the frontier. See how dependency tracking limits recomputation when feedback refutes a premise mid-search.}}
+  \notecue{Teach}{Give 1.5 minutes before revealing 25.8. In a 50-minute class, skip this slide and say that rejecting a step early saves its whole subtree.}}
 \end{frame}
 
 \begin{frame}{A refuted premise invalidates only its descendants}
@@ -573,107 +570,136 @@
   \mlsyscredit{Test-Time Compute, \S3.5, table 5, figure 5, Napkin Math 3.5. Truth maintenance: Doyle 1979; make: Feldman 1979.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  When feedback refutes a diagnosis mid-search, rebuilding everything wastes valid work while keeping stale steps propagates error. A revisable candidate plan stores directed edges from each premise to dependent artifacts, echoing Doyle (1979) on truth maintenance, where retracting a premise invalidates dependent steps, and Feldman's 1979 \texttt{make} build tool, which rebuilds targets only when prerequisites change. Here source excerpts and failure logs feed diagnosis, patch, and check selection, while API notes depend only on API declarations. When the waiter-return probe refutes the timeout diagnosis, only the diagnosis and its descendants regenerate, leaving API notes intact. In Napkin Math 3.5, replacing 3 of 12 nodes at 150 tokens each generates 450 output tokens instead of 1,800, cutting output by 75\%.
+  Sometimes a candidate is mostly sound and one assumption in it is wrong. That is where the repair agent stands when the test refutes the timeout diagnosis. Starting over would discard good work, and keeping everything would leave a patch built on a false idea.
 
-  \notecue{Watch for}{An unrecorded edge lets stale claims survive like a missing \texttt{make} prerequisite, and retracting a node never undoes modified external files or containers (Lecture 12 covers compensating actions). Bound revision loops and stop when candidates repeat under unchanged evidence.}
+  The way out is to record what each piece depends on. In the drawing, the patch depends on the diagnosis, and the choice of check depends on the patch, so all three must be redone. The API notes came from the API declaration, which has not changed, so they stay. The build tool \texttt{make} works on the same principle and rebuilds only the files whose inputs have changed. In the chapter's example, 3 of 12 pieces need replacing, which avoids 75\% of the output of a full rewrite.
 
-  \notecue{Next}{Dependency tracking cuts recomputation inside one revised plan. Compare whole search topologies, flat sampling and beam search, across four separate resource accounts.}}
+  \notecue{Watch for}{This works only if the arrows are complete. When a dependency was never recorded, an outdated conclusion survives and looks current. Dropping a piece of the plan also does not undo a file that was already changed, a problem for Lecture 12.}}
 \end{frame}
 
 \begin{frame}{Beam search saves output tokens and pays more for input}
   \centering
-  {\footnotesize\textbf{Given:} 4,096-tok prompt; Flat $16\times512$ vs.\ Beam $w{=}4$ ($36\times128$); \$3/\$15/M + 13.4K scorer tok (\$0.50/M).}\\[0.04cm]
-  \safeimg[width=0.95\textwidth,height=3.65cm,keepaspectratio]{accounts.pdf}\\[0.04cm]
-  {\small Four accounts, never one ``search cost'': money, work by kind, wall time, peak live state.}\\[0.03cm]
-  {\small The beam's bill drops below flat sampling's only if input costs under \textbf{17.3\%} of list price.}
-  \mlsyscredit{Test-Time Compute, \S3.6.4 and Napkin Math 3.6 (illustrative prices; scorer \$0.50 per million tokens; derived).}
+  {\small Flat: 16 complete patches. Beam: keep at most 4 after each of 4 segments.}\\[0.15cm]
+  \safeimg[width=0.95\textwidth,height=4.1cm,keepaspectratio]{accounts.pdf}\\[0.04cm]
+  {\small The beam costs less only if input is priced under \textbf{17.3\%} of list price.}
+  \mlsyscredit{Test-Time Compute, \S3.6.4 and Napkin Math 3.6 (illustrative: 4,096-token prompt; \$3, \$15, and \$0.50 per million input, output, and scorer tokens; derived).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Scoped revision cuts waste inside one plan, whereas pricing whole search topologies shows how earlier beam pruning trades output tokens for repeated input. Napkin Math 3.6 compares flat sampling (16 candidates of 512 tokens) against width-4 beam search (3, 9, 12, and 12 extensions of 128 tokens) on a 4,096-token prompt at \$3 input and \$15 output per million tokens, plus 13.4K scorer tokens at \$0.50 per million. The four panels split work into output and input beside time and money. Beam cuts output 43.75\% (4,608 versus 8,192, saving \$0.054) and time (19.9 s versus 22.6 s), yet resends 156,288 input tokens versus 65,536 (adding \$0.272), raising the uncached bill to \$0.545 versus \$0.319; beam becomes cheaper than flat sampling only when prefix caching discounts repeated input below 17.3\% of list price.
+  Because beam search drops weak patches early, we might expect it to cost less than writing 16 patches in full. The first panel agrees, since the beam writes far fewer output tokens. The second panel shows what it pays in return. Every extension is a new request that sends the whole prompt again, and the beam makes many more requests. Its input more than doubles.
 
-  \notecue{Watch for}{Keep money, work by kind, wall-clock time, and peak live state separate. Lecture 19 measures production runs.}
+  The beam finishes slightly sooner, but its bill is higher, \$0.545 against \$0.319. The comparison turns around only if repeated input is heavily discounted, which prefix caching can make possible. Once input costs less than 17.3\% of its list price, the beam is the cheaper of the two.
 
-  \notecue{Teach}{In a 50-minute class, skip this slide and note that Lecture 5 and Lecture 19 cover prefix-cache economics.}
+  \notecue{Watch for}{A single figure for the cost of a search would have hidden this. Output, input, time, and money can move in different directions, so each needs its own account.}
 
-  \notecue{Next}{Establish the strict stopping order so optimistic gain estimates never breach hard limits.}}
+  \notecue{Teach}{In a 50-minute class, skip this slide and say that early pruning saves output but rereads the prompt. Lectures 5 and 19 return to prefix-cache economics.}}
 \end{frame}
 
 \begin{frame}{Vote: which stopping rule decides first?}
   \mlsysactivity{Vote}{3 min}
   \centering
-  \mlsyssteps[width=0.98\textwidth,height=5.0cm,keepaspectratio]{stop_step}{3}\\[0.05cm]
-  {\small Near the ceiling, a candidate passes the sealed suite, and the gain estimate is still high.}
+  \mlsyssteps[width=0.98\textwidth,height=4.75cm,keepaspectratio]{stop_step}{3}\\[0.05cm]
+  {\small Near the ceiling, one candidate passes the sealed tests, and predicted gain is still high.}
   \mlsyscredit{Test-Time Compute, \S3.6.6, figure 8 (redrawn), Checkpoint 3.2. Satisficing: Simon 1956.}
   \note{%
   \mlsysnotemeta{4 min}{Core}%
-  Before admitting another round, search tests three rules in order, namely hard ceilings (tokens, calls, depth, or time), a candidate meeting the acceptance criteria, and a marginal rule weighing expected acceptance gain per dollar. In Checkpoint 3.2, the run nears its ceiling, a candidate passes the sealed suite, and predicted gain stays high. Before reading on, choose which rule governs first.
+  Whatever its shape, a search has to end. Before each new round the runtime asks three questions in order. Has it reached a hard limit on tokens, calls, depth, or time? Does a candidate already meet the acceptance criteria? Is the expected gain too small for the cost of another round?
 
-  \notecue{Check}{Rule 1 or Rule 2 decides, never Rule 3. If another round would breach the ceiling, Rule 1 halts admission. If room remains, Rule 2 stops search because a candidate passed the sealed suite, applying Simon's satisficing (1956). Either way, that candidate proceeds to final acceptance and Rule 3 is never consulted. A tempting error is letting high estimated gain admit another round, breaching ceilings or wasting budget.}
+  Now take the case under the diagram. The budget is nearly gone, and one candidate has passed the sealed tests, which it could neither read nor change. Yet the estimated gain from another round is still high. Choose the rule that decides.
 
-  \notecue{Watch for}{Stopping on a passing candidate still requires the final acceptance decision, and budget exhaustion gives zero evidence. Returning an unverified candidate breaks invariant closure (Lecture 1).}
+  \notecue{Check}{Rule 3 is never consulted. If another round does not fit in the budget, Rule 1 stops the search. If it does fit, Rule 2 stops it, because a candidate has already passed. Herbert Simon called this satisficing, stopping at the first option that is good enough. Either way, the passing candidate goes on to the acceptance decision. Acting on the high estimate would break the limit or pay for work the task no longer needs.}
 
-  \notecue{Teach}{Take a vote on Checkpoint 3.2 within 3 minutes before revealing the precedence.}
+  \notecue{Watch for}{Running out of budget is not evidence. If nothing has passed, the runtime reports the task as unresolved.}
 
-  \notecue{Next}{Stopping rules bound one search. Let a hard service deadline pick among complete repair policies.}}
+  \notecue{Teach}{Take a vote on Checkpoint 3.2 within 3 minutes before revealing the precedence.}}
 \end{frame}
 
 \begin{frame}{The deadline decides which policy can run}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.35cm,keepaspectratio]{policy_step}{3}\\[0.05cm]
-  \uncover<3->{\footnotesize 1 round $= 1{,}000\times21.075\,\text{ms}+10\,\text{s}=31.07\,\text{s}$ (3 rounds: \textbf{93.22 s} $>$ 75 s);\quad C: $p = 0.40 + 0.60\times0.35 = \mathbf{61\%}$.}
+  \uncover<3->{\small Deadline: 75 s. One round takes 31.07 s, so two fit; a third would end at \textbf{93.22 s}.}
   \mlsyscredit{Test-Time Compute, \S3.7, Napkin Math 3.7 (illustrative: 2,048-token prompt, 1,000-token candidates, 10 s tests; derived).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  A hard deadline decides which policies can finish. Napkin Math 3.7 compares three policies under a 75 s deadline, 8 workers, and a 40\% first-pass rate. Decoding 1,000 tokens takes 21.075 s and sealed tests take 10 s, making one round 31.07 s. Policy A runs one candidate in 31.07 s for 40\% acceptance at \$0.053 per accepted repair. Policy B runs 8 parallel candidates in 31.07 s, reaching 98.32\% pass@8 at \$0.172 per accepted repair (3.3$\times$ Policy A). Policy C adds feedback with a 340-token trace and 35\% revision pass rate. Only two rounds fit within 75 s because three reach 93.22 s, giving 61\% acceptance and \$0.059 per accepted repair. Because 40\% finish in round 1 (31.07 s) and 60\% run round 2 (62.15 s, under 75 s), mean latency is 49.72 s (1.6 rounds).
+  The stopping rules work inside one policy, and someone still has to choose the policy. The chart compares three under the same 75 s deadline. One round, which writes a patch and tests it, takes 31.07 s.
 
-  \notecue{Watch for}{Under a 35 s deadline, only A and B fit. No policy dominates everywhere, so report false acceptance, abstention, and deadline misses separately across all started tasks (Lecture 13).}
+  Policy A runs one round and passes 40\% of the time. Policy B writes 8 patches side by side, so it takes no longer and passes 98\% of the time, but each passing repair costs more than three times as much. Policy C tries once and, if the test fails, reads the failure and tries again. It reaches 61\%, and each passing repair costs little more than under A. Its 49.7 s is an average, because many tasks finish in the first round.
 
-  \notecue{Next}{Section 4 covered scoped revision, multi-account costing, ordered stopping, and deadlines. Return to the opening stall to diagnose an expensive policy.}}
+  A third round might help C, but it would end after the deadline. Under a 35 s deadline even the second round would be lost, and only B would improve on A.
+
+  \notecue{Watch for}{Passing here means passing the development tests that the search itself used. An accepted repair needs an independent test after the search ends.}}
 \end{frame}
 
 % =============================================================================
 % CLOSE
 % =============================================================================
-\begin{frame}{Back to the stall: what was each step worth?}
+\begin{frame}{Back to the stall: diagnose a costly policy}
   \mlsysactivity{Retrieval}{2 min}
   \begin{columns}[c]
     \begin{column}{0.54\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.15cm,keepaspectratio]{trace_bug.pdf}\\[0.08cm]
-      \safeimg[width=\textwidth,height=2.35cm,keepaspectratio]{hook_col.pdf}
+      \centering\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{trace_bug.pdf}
     \end{column}
     \begin{column}{0.43\textwidth}\small
       \only<1|handout:0>{\normalsize A deliberation policy costs too much per accepted repair. In what order do you diagnose it?}%
       \only<2-|handout:1>{%
-      \textbf{\textcolor{mlsysaccent}{1. Availability.}} Does pass@$k$ find a fix? Else escalate.\\[0.14cm]
-      \textbf{\textcolor{mlsysaccent}{2. Precision.}} Can passes be trusted at the base rate?\\[0.14cm]
-      \textbf{\textcolor{mlsysaccent}{3. Rounds.}} Does the next round pay per dollar?\\[0.18cm]
-      The 32.8 ms measured probe (Napkin Math 3.1 budget: 40 ms) settled what 21.58 s of tokens could not.}
+      \textbf{\textcolor{mlsysaccent}{1. Availability.}}\\ Does the pool hold a fix? If not, escalate.\\[0.14cm]
+      \textbf{\textcolor{mlsysaccent}{2. Precision.}}\\ How many passes are valid?\\[0.14cm]
+      \textbf{\textcolor{mlsysaccent}{3. Rounds.}}\\ Is the next round worth its cost?\\[0.18cm]
+      A 32.8 ms probe settled what 21.58 s of tokens could not.}
     \end{column}
   \end{columns}
   \mlsyscredit{Test-Time Compute, \S3.9; Napkin Math 3.1; the real reproducer run.}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  Returning to the connection-pool repair agent from the opening stall, suppose its multi-step deliberation policy costs too much per accepted repair. Combining Sections 2 through 4, decide before reading on in what order to diagnose the bottleneck.
+  We can now return to the stalled pool with the whole lecture in hand. Suppose the repair agent works but costs too much for each accepted repair. The engineer could change the pool, the check, or the number of rounds. Decide which to examine first, and why the order matters.
 
-  \notecue{Check}{The order is availability, precision, and then rounds. First, check availability using per-task pass@$k$. If passing candidates rarely enter the pool, escalate to a stronger model rather than sampling wider. Second, check verifier precision at the real base rate. When passes are unreliable, a stricter check or better generator beats a larger pool. Third, tune rounds by marginal acceptance gain per dollar. A tempting shortcut is adjusting rounds first, wasting budget whenever availability or precision is the bottleneck. In the opening stall, the 32.8 ms probe settled what 21.58 s of prose could not, answering the driving question: extra work pays only when its information raises verified acceptance enough to justify its latency and cost.}
+  \notecue{Check}{Begin with availability, because nothing later helps if the pool holds no fix. When a task almost never produces a passing candidate, use a stronger model, not more samples. Precision comes next. If many passes are broken, improve the check or the generator. Only then ask whether another round raises acceptance enough to cover its cost. Starting with the rounds wastes effort when the fault lies earlier.
 
-  \notecue{Teach}{Give 2 minutes to order the three diagnostic steps before revealing the list.}
+  The same reasoning settles when extra work pays. It is worth its cost when it raises the chance of an accepted repair by more than it raises the spending, or when it is what the deadline requires. In the opening stall, a 32.8 ms test did what 21.58 s of explanation could not, because it brought in a new fact.}
 
-  \notecue{Next}{Review the four distilled takeaways from Lecture 3.}}
+  \notecue{Teach}{Give 2 minutes to order the three diagnostic steps before revealing the list.}}
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumbline{thumb_trace_bug.pdf}{Generating tokens re-reads the prompt; only an executed check adds a fact.}\\[0.22cm]
-  \thumbline{thumb_coverage_step3.pdf}{pass@$k$ caps what a selector can return; the selector's own errors set what it returns.}\\[0.22cm]
-  \thumbline{thumb_precision_step3.pdf}{A pass inherits the base rate, and search pushes candidates into a check's blind spots.}\\[0.22cm]
-  \thumbline{thumb_stop_step3.pdf}{Revise along recorded dependencies, charge every branch, and stop in order: ceiling, acceptance, margin.}
+  \begin{takerows}{4}
+    \take{Allocation}{Longer reasoning reuses what the model already has, while running a check brings in a new fact.}{\takepic{%
+      \foreach \x in {0,0.75,1.5,2.25} \draw[fill=BlueL,draw=BlueLine,line width=0.9pt,rounded corners=1.5pt] (\x,0.68) rectangle ++(0.35,0.3);
+      \foreach \x in {0.35,1.1,1.85} \draw[-{Stealth[length=3.5pt]},line width=1pt,midgray] (\x,0.83) -- ++(0.39,0);
+      \foreach \x in {0,2.25} \draw[fill=BlueL,draw=BlueLine,line width=0.9pt,rounded corners=1.5pt] (\x,0.1) rectangle ++(0.35,0.3);
+      \draw[dashed,OrangeLine,line width=0.9pt,rounded corners=1.5pt] (0.72,0) rectangle (1.88,0.5);
+      \draw[fill=OrangeL,draw=OrangeLine,line width=0.9pt,rounded corners=1.5pt] (0.88,0.1) rectangle (1.72,0.4);
+      \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.3,0.25) {check};
+      \draw[-{Stealth[length=3.5pt]},line width=1pt,midgray] (0.35,0.25) -- (0.87,0.25);
+      \draw[-{Stealth[length=3.5pt]},line width=1.4pt,OrangeLine] (1.72,0.25) -- (2.24,0.25);}}
+    \take{Selection}{A larger pool helps only if the selector can recognize the candidate that works.}{\takepic{%
+      \draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2,0);
+      \draw[BlueLine,line width=1.8pt] plot[smooth] coordinates {(0.05,0.25) (0.5,0.53) (1,0.77) (1.5,0.87) (1.95,0.92)};
+      \draw[BlueLine,line width=1.8pt,dashed] plot[smooth] coordinates {(0.05,0.25) (0.5,0.34) (1,0.39) (1.5,0.4) (1.95,0.4)};
+      \node[font=\scriptsize\bfseries,text=BlueLine,inner sep=0pt] at (2.33,0.89) {98\%};
+      \node[font=\scriptsize\bfseries,text=BlueLine,inner sep=0pt] at (2.33,0.4) {43\%};}}
+    \take{Verification}{When valid candidates are rare, many candidates that pass a good check are still broken.}{\takepic{%
+      \fill[RedL] (0,0) rectangle (1.44,1);
+      \draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2.6,0);
+      \draw[darktext,line width=1.8pt] plot[smooth] coordinates {(0.000,0.040) (0.182,0.064) (0.364,0.100) (0.546,0.154) (0.729,0.229) (0.911,0.325) (1.093,0.437) (1.275,0.553) (1.457,0.661) (1.639,0.750) (1.821,0.817) (2.004,0.865) (2.186,0.896) (2.368,0.917) (2.550,0.930)};
+      \fill[RedLine] (1.44,0.654) circle (0.09);
+      \node[font=\scriptsize\bfseries,text=RedLine,inner sep=1pt] at (1.85,0.5) {70\%};}}
+    \take{Search}{Set the stopping rules before a search begins, and redo only what a refuted idea supported.}{\takepic{%
+      \foreach \y in {0.8,0.54} \draw[fill=midgray!10,draw=midgray,line width=0.8pt] (0,\y) rectangle ++(0.45,0.18);
+      \draw[fill=OrangeL,draw=OrangeLine,line width=0.8pt] (0,0.28) rectangle ++(0.45,0.18);
+      \draw[fill=midgray!10,draw=midgray,line width=0.8pt] (0,0.01) rectangle ++(0.45,0.18);
+      \draw[BlueLine,dashed,line width=1pt,rounded corners=1.5pt] (0.76,0.43) rectangle (2.58,0.98);
+      \foreach \x in {0.86,1.46,2.06} \draw[fill=BlueL,draw=BlueLine,line width=0.9pt,rounded corners=1pt] (\x,0.57) rectangle ++(0.42,0.28);
+      \foreach \x in {1.28,1.88} \draw[-{Stealth[length=3pt]},line width=0.9pt,midgray] (\x,0.71) -- ++(0.17,0);
+      \draw[line width=0.9pt,midgray] (0.45,0.89) -- (0.85,0.77) (0.45,0.63) -- (0.85,0.7) (0.45,0.37) -- (0.85,0.62);
+      \draw[fill=GreenL,draw=GreenLine,line width=0.9pt,rounded corners=1pt] (0.86,0.01) rectangle ++(0.42,0.2);
+      \draw[-{Stealth[length=3pt]},line width=0.9pt,midgray] (0.45,0.1) -- (0.85,0.1);}}
+  \end{takerows}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Four takeaways summarize Lecture 3. First, generating tokens re-reads the prompt, whereas executed checks add new facts. Second, pass@$k$ caps what a selector can find, while selector errors determine what it returns. Third, passing checks inherit the base rate, and search pushes candidates into scorer blind spots. Fourth, revision follows recorded dependencies under strict stopping precedence, checking ceilings, acceptance, and marginal gain in that order.
+  Each line answers one of the goals we set at the start. The first explains the opening stall. Writing more tokens reworks what the model already has, so a question about a running program calls for a test. The second is why a larger pool can leave results unchanged, since a fix that the selector cannot recognize is never returned.
 
-  \notecue{Teach}{Anchor on lines 1 and 3 if short on time.}
+  The third is a caution about the word pass. What a pass is worth depends on how rare valid candidates are and on how hard the search has pushed against the check. The fourth keeps the search under control. Redo only what a refuted premise supported, count the branches that were thrown away, and decide the order of the stopping rules before the search begins.
 
-  \notecue{Next}{Consider three open questions on reasoning budgets, difficulty estimation, and re-measuring checks targeted by search.}}
+  \notecue{Teach}{Anchor on lines 1 and 3 if short on time.}}
 \end{frame}
 
 \begin{frame}{Open questions}
@@ -685,11 +711,11 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  These three open questions highlight active design tensions in test-time compute. The first concerns reasoning models, models trained with reinforcement learning on verifiable tasks to emit extended intermediate scratchpads that a service may hide (recall hidden reasoning tokens from Lecture 2; \S3.2.6), asking who should own that budget when traces stay unseen. The second asks how cheaply a runtime can estimate task difficulty before committing budget (Example 3.1). The third asks how often checks must be re-measured once search targets them (\S3.4.3, Lecture 13).
+  Some of what we covered remains unsettled. Reasoning models are trained to work through many intermediate tokens before they answer, and a service may hide those tokens, as Lecture 2 described. The user then pays for work that no one outside can inspect, so it is unclear who should set the limit.
 
-  \notecue{Teach}{Pick one prompt for brief discussion or writing. In a 50-minute class, skip this slide or assign one question with the Chapter 3 reading.}
+  The second question comes from the study of easy and hard problems. Its advice depends on knowing how hard a task is, and estimating that costs something too. The third comes from choosing the top score. A check measured on ordinary candidates may behave differently on the winners of a search, so it has to be measured again, and how often is an open question.
 
-  \notecue{Next}{Link these methods to their primary papers and the local reproducer script on the reading list.}}
+  \notecue{Teach}{Pick one prompt for brief discussion or writing. In a 50-minute class, skip this slide or assign one question with the Chapter 3 reading.}}
 \end{frame}
 
 \begin{frame}{Read and explore}
@@ -705,9 +731,7 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Read Chapter 3 (\S3.1 to \S3.9), work Checkpoints 3.1 and 3.2 along with Exercises 2, 3, and 9, and explore the interactive \emph{Search Topologies} figure on \texttt{mlsysbook.ai}. The four papers supply the lecture's measurements on coverage versus selection (Brown et al., 2024), difficulty-routed budgets (Snell et al., 2024), PRM800K step supervision (Lightman et al., 2024), and proxy over-optimization (Gao et al., 2023). Running \texttt{images/pool\_reproducer.py} reproduces the 32.8 ms trace locally in one second.
-
-  \notecue{Next}{Close Part I by connecting deliberation artifacts to Part II on Context Engineering.}}
+  Chapter 3 develops these ideas in more detail. Checkpoints 3.1 and 3.2 are a good place to begin, because they extend the breadth estimate and the stopping vote from this lecture. The papers stand behind the measurements we used. Brown and colleagues produced the coverage curves, and Snell and colleagues the comparison of easy and hard problems. Lightman and colleagues collected the step labels, and Gao and colleagues measured how quality falls when a score is pushed too far. The pool reproducer runs in about a second. Change its timeout and watch when worker B wakes.}
 \end{frame}
 
 \begin{frame}[c]
@@ -722,9 +746,9 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Multi-round deliberation leaves behind failed patches, execution traces, refuted hypotheses, and dependency links. Subsequent model calls cannot treat all of those records as equally current, even when every token still fits inside the context window.
+  When the repair agent finishes deliberating, it leaves a good deal behind. There are failed patches, test logs, a refuted diagnosis, and passes that belong to older versions of the code. All of it might still fit in the model's context window. If it is all sent, the next call reads outdated records beside current ones, with nothing to tell them apart.
 
-  \notecue{Next}{Lecture 4 on Context Engineering opens Part II by deciding which records belong in the next call, ordering stable and changing context, summarizing long history safely, and marking superseded results stale.}}
+  \notecue{Next}{Lecture 4, on context engineering, asks which of these records belong in the next call and in what order.}}
 \end{frame}
 
 \end{document}

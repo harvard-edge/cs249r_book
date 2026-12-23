@@ -21,7 +21,7 @@ driving_question: "How should one training job that is too large and too slow fo
 
 recall: "Lecture 5: a ring AllReduce moves 2(N-1)/N times the payload per worker; for the 175B model's 350 GB of FP16 gradients that is about 699 GB per GPU at N = 1,024, about 14 s at 50 GB/s, whatever N is (derived)."
 
-running_example: "The volume's Archetype A reference job: a 175B dense transformer, 16 B per parameter of mixed-precision Adam state (2,800 GB), on 1,024 H100s in 128 nodes of 8 (NVLink 450 GB/s per direction inside a node, NDR InfiniBand 50 GB/s per port between nodes). Scoreboard: pure data parallelism 15% efficiency (Napkin Math 6.5); TP 8 x DP 128 83%; TP 8 x PP 4 x DP 32 87% with ZeRO-1 to fit about 24 GB per GPU (section 6.6). Shown as the real thing through an 8-GPU NVLink board photo, InfiniBand cables, and Llama 3 405B's published layouts (Dubey et al. 2024, Table 4)."
+running_example: "The volume's Archetype A reference job: a 175B dense transformer, 16 B per parameter of mixed-precision Adam state (2,800 GB), on 1,024 H100s in 128 nodes of 8 (NVLink 450 GB/s per direction inside a node, NDR InfiniBand 50 GB/s per port between nodes). Scoreboard: pure data parallelism 15% efficiency (Napkin Math 6.5); then the section 6.6 step model: TP 8 x DP 128 76%; TP 8 x PP 4 x DP 32 80% with ZeRO-1 to fit about 24 GB per GPU; TP 8 x PP 8 x DP 16 81%, fits unsharded at 43.8 GB. Shown as the real thing through an 8-GPU NVLink board photo, InfiniBand cables, and Llama 3 405B's published layouts (Dubey et al. 2024, Table 4)."
 
 goals:
   - "Compute scaling efficiency from the Fleet Law and find the scaling wall."
@@ -47,7 +47,7 @@ segments:
     read: "§6.1, §6.3.3, §6.5"
     concept_questions: [9, 10, 11]
     minutes: 9.5
-    land: "Sharding buys capacity with messages; for the 175B job the state fits on 64 GPUs but the regather costs about ten times the compute."
+    land: "Sharding buys capacity with messages; for the 175B job the state fits on 64 GPUs but the regather takes about three times the compute."
   - name: Splitting
     divider_question: "How do we split the model's computation, and what does each cut cost?"
     read: "§6.5.1 to §6.5.5"
@@ -125,7 +125,7 @@ concept_questions:
   - id: 11
     q: "Can ZeRO-3 alone train the 175B model?"
     picture: "predict card, then fits / slow / no layer split"
-    numbers: "2,800/64 = 43.75 GB + 4.8 GB activations = 48.55 GB (chapter rounds 48.6); regather about 1.1 TB per GPU per step, about 10x compute on one NDR port (Napkin Math 6.7, §6.5)"
+    numbers: "2,800/64 = 43.75 GB + 4.8 GB activations = 48.55 GB (chapter rounds 48.6); regather 1.03 TB per GPU per step, 20.7 s on one NDR port, about 3x the 7.25 s of compute (Napkin Math 6.7, §6.5, §6.6)"
     example: "the reference model"
     read: "§6.5"
   - id: 12
@@ -142,14 +142,14 @@ concept_questions:
     read: "§6.5.3"
   - id: 14
     q: "How well did tensor parallelism scale in practice, and which other axes exist?"
-    picture: "Megatron-LM Figure 5 bars; three cards: context, experts, embeddings; FP8 line"
+    picture: "Megatron-LM Figure 5 bars; three cards: context, experts, embeddings"
     numbers: "100, 95, 82, 77% (1 to 8 GPUs, one DGX-2H); 96, 83, 79, 74% (64 to 512) (Shoeybi et al. 2019, Figure 5); ring attention chunks >= 1,100 tokens on NVLink, >= 9,900 on NDR (§6.5.4)"
     example: "Ring Attention, Switch Transformer, DLRM"
     read: "§6.5.3 to §6.5.6, §6.4.8"
   - id: 15
     q: "How do the axes combine into one feasible plan?"
     picture: "grid3d on the tiers with Megatron-LM flags; hybrid scoreboard build; Llama 3 Table 4"
-    numbers: "configs A/B/C: 15, 83 (54.5 without overlap), 87%; state 2,800, 350, 87.5 GB per GPU, 23.9 GB with ZeRO-1; DP shard 10.94 GB (section 6.6). Llama 3 405B: TP8 PP16 DP64 on 8,192 at 43% MFU; TP8 PP16 DP128 on 16,384 at 41%; TP8 CP16 PP16 DP8 at 38% (Dubey et al. 2024, Table 4)"
+    numbers: "modeled step, 7.25 s compute: A not quoted, B 9.52 s (76%), C 9.02 s (80%), D 8.93 s (81%); state 2,800, 350, 87.5, 43.8 GB per GPU, C about 24 GB with ZeRO-1; C's DP shard 10.94 GB (section 6.6). Llama 3 405B: TP8 PP16 DP64 on 8,192 at 43% MFU; TP8 PP16 DP128 on 16,384 at 41%; TP8 CP16 PP16 DP8 at 38% (Dubey et al. 2024, Table 4)"
     example: "Llama 3 405B"
     read: "§6.6, §6.8"
 
@@ -176,18 +176,18 @@ concept_trace:
     frame: "Tensor-parallel exchanges fit only inside the NVLink domain"
     shown_by: "NVLink board photo beside per-layer compute/NVLink/NDR bars (1.9, 0.4, 3.5 ms)"
   - concept: "Parallelism plan as joint placement"
-    frame: "A parallelism plan is a joint placement of DP, PP, and TP"
+    frame: "A parallelism plan gives each split a link that can carry it"
     shown_by: "grid3d layout TP8 x PP4 x DP32 on node/stage/replica tiers with the four tests; then the hybrid scoreboard build"
 
 worked_examples:
   - name: "Napkin Math 6.5: scaling efficiency of the 175B job"
     steps: ["given: 175B, 2M tokens per update, 1,024 H100s, FP8 at 50% of 1,979 TFLOP/s, FP16 gradients, 50 GB/s", "6 x 175e9 x 2e6 = 2.1e18 FLOPs; 2.07 s per GPU", "ring transfer of 350 GB about 14 s; 11.9 s exposed", "eta = 2.1 / 14.0 = 15%", "meaning: the scaling wall of pure data parallelism"]
   - name: "Napkin Math 6.4 and 6.7: ZeRO stages and the 175B fit"
-    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B: 2,800/64 = 43.75 GB + 4.8 GB = 48.55 GB, fits", "but regather about 1.1 TB per GPU per step", "meaning: capacity bought with bandwidth"]
+    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B: 2,800/64 = 43.75 GB + 4.8 GB = 48.55 GB, fits", "but regather 1.03 TB per GPU per step, 20.7 s on one port", "meaning: capacity bought with bandwidth"]
   - name: "Napkin Math 6.8: the pipeline bubble"
     steps: ["(p-1)/(m+p-1)", "p = 4, m = 4: 42.9%; p = 8, m = 32: 17.9%", "your turn: p = 16, m = 32: 31.9%", "below 10% needs m > 135", "meaning: microbatches must outnumber stages, and they grow the batch"]
   - name: "Section 6.6: the hybrid scoreboard"
-    steps: ["A: DP-1024, 15%, 2,800 GB per GPU", "B: TP8 x DP128, shard 43.75 GB, 1.75 s, 83% (54.5% without overlap), 350 GB per GPU", "C: TP8 x PP4 x DP32, shard 10.94 GB, 0.44 s, bubble 8.6%, 87%, 87.5 GB per GPU", "ZeRO-1 across 32 replicas: 23.9 GB per GPU", "meaning: match each axis to the tier that carries it"]
+    steps: ["A: DP-1024, 2,800 GB per GPU, no efficiency quoted", "B: TP8 x DP128, shard 43.75 GB, step 9.52 s, 76%, 350 GB per GPU", "C: TP8 x PP4 x DP32, shard 10.94 GB, 0.42 s, bubble 5.9%, step 9.02 s, 80%, 87.5 GB per GPU (about 24 GB with ZeRO-1)", "D: TP8 x PP8 x DP16, 0.21 s, bubble 6.8%, step 8.93 s, 81%, 43.8 GB per GPU", "meaning: match each axis to the tier that carries it"]
 
 active_learning:
   - at_minute: 2
@@ -209,7 +209,7 @@ active_learning:
   - at_minute: 37.5
     type: predict
     prompt: "Can ZeRO-3 alone train the 175B model on 64 GPUs of 80 GB? Does it fit? Is it fast?"
-    answer: "Fits at 48.55 GB; slow, about 1.1 TB of regather per GPU per step, about 10x compute; no layer is split."
+    answer: "Fits at 48.55 GB; slow, 1.03 TB of regather per GPU per step, about 3x the compute; no layer is split."
   - at_minute: 46
     type: estimate
     prompt: "What fraction idles at p = 16, m = 32?"
@@ -220,7 +220,7 @@ active_learning:
     answer: "A: TP off its tier (3.5 ms against 1.9 ms per layer). B: bubble 7/15 = 46.7%. C: scaling wall; add TP and PP."
   - at_minute: 64
     type: concept_question
-    prompt: "True or false: linear speedup with enough engineering; accumulation is free; LR from 8 GPUs works on 256; 50% node MFU at 83% scaling gives about 41.5% fleet MFU."
+    prompt: "True or false: linear speedup with enough engineering; accumulation is free; LR from 8 GPUs works on 256; 45% node MFU at 81% scaling gives about 37% fleet MFU."
     answer: "F, F, F, T (chapter §6.10 fallacies and pitfalls)."
 
 open_questions:
@@ -273,7 +273,7 @@ callbacks:
   - {lecture: 1, concept: "Thread: C3 taxonomy and the Fleet Law (D4)", where: "goals slide, Fleet Law term line: T_comm(N) and T_sync(N); Communication (C2) and Coordination (C3)"}
 left_to_reading:
   - concept: "FP8 training precision contract"
-    why: "Secondary; one line on the extra-axes slide and in the 175B efficiency note (FP8 compute, FP16 wire)."
+    why: "Secondary; in the 175B efficiency note and the extra-axes note (FP8 compute, FP16 wire)."
   - concept: "Sequence parallelism and Ulysses mechanics; zero-bubble schedules; interleaved pipelines"
     why: "Detail better read than heard (§6.5.2, §6.5.4); one line each in notes."
   - concept: "Convergence theorem 6.1 and the SSP regret bound"
@@ -284,7 +284,7 @@ left_to_reading:
     why: "Owned in depth by Lectures 5 and 15."
 
 closing:
-  return_to_hook: "Three walls, one per row: the one-hour run hit the statistical wall and needed a scaled learning rate with warmup, which failed past 8k; the 175B job's 2,800 GB hit the memory wall, answered by ZeRO, TP, and PP at the price of bytes, a fast link, and a bubble; pure data parallelism hit the scaling wall at 15 percent, and placing each axis on its tier reached about 87 percent."
+  return_to_hook: "Three walls, one per row: the one-hour run hit the statistical wall and needed a scaled learning rate with warmup, which failed past 8k; the 175B job's 2,800 GB hit the memory wall, answered by ZeRO, TP, and PP at the price of bytes, a fast link, and a bubble; pure data parallelism hit the scaling wall at 15 percent, and placing each axis on its tier (TP 8, PP 8, DP 16) fits the state at a modeled 81 percent."
   read_and_practice: ["§6.3 to §6.6 and §6.10", "the section self-checks", "redo Napkin Math 6.8 for p = 16"]
   bridge: "Lecture 7 (Fault Tolerance): how often does a large job fail, and how often should it save itself? At 1,024 GPUs with a 50,000-hour MTTF, a GPU fails about every 48.8 hours (§6.1)."
 
@@ -298,12 +298,12 @@ storyboard:
   - {min: 1.5, type: goals, title: "How should one training job split across 1,024 GPUs?", visual: "Summit photo"}
   - {min: 0.5, type: divider, title: "Replicas"}
   - {min: 2, type: build-up, title: "Data parallelism averages N local gradients into one update", visual: "dp_flow + DDP code", steps: 3}
-  - {min: 2, type: equation anatomy, title: "Scaling efficiency is the Fleet Law's overhead over compute", steps: 3}
+  - {min: 2, type: equation anatomy, title: "Scaling efficiency falls as overhead grows against compute", steps: 3}
   - {min: 2.5, type: build-up, title: "The 175B AllReduce leaves 15% efficiency at 1,024 GPUs", visual: "eta_bars + InfiniBand photo", steps: 2}
   - {min: 2.5, type: exercise, title: "What does leaving the node cost GPT-2?", visual: "gpt2 bars", steps: 3}
   - {min: 1.5, type: data plot, title: "In MLPerf, 21x more H100s cut GPT-3's time 14.9x", visual: "MLPerf scaling (real data)"}
   - {min: 0.5, type: divider, title: "Batches"}
-  - {min: 1.5, type: data plot, title: "One slow GPU in a hundred delays almost every step at 1,000", visual: "0.99^N + timeout code"}
+  - {min: 1.5, type: data plot, title: "At 1,000 GPUs, almost every step waits for a slow one", visual: "0.99^N + timeout code"}
   - {min: 2.5, type: build-up, title: "BSP waits at a barrier; SSP and ASP trade waiting for staleness", steps: 3}
   - {min: 2, type: assertion-evidence, title: "Past the critical batch, more samples buy few fewer steps", steps: 2}
   - {min: 2, type: data plot, title: "ResNet-50 kept its accuracy to batch 8k, with warmup", visual: "Goyal Table 1 + Figure 3 data", steps: 2}
@@ -324,12 +324,12 @@ storyboard:
   - {min: 1, type: data plot, title: "Megatron kept 77% at 8-way and 74% on 512 GPUs", optional: true}
   - {min: 1.5, type: comparison, title: "Long contexts, experts, and embeddings add more split axes", optional: true}
   - {min: 0.5, type: divider, title: "Placement"}
-  - {min: 1.5, type: assertion-evidence, title: "A parallelism plan is a joint placement of DP, PP, and TP", visual: "grid3d + Megatron-LM flags"}
-  - {min: 2.5, type: build-up, title: "Matching axes to tiers lifts the 175B job from 15% to 87%", steps: 3}
+  - {min: 1.5, type: assertion-evidence, title: "A parallelism plan gives each split a link that can carry it", visual: "grid3d + Megatron-LM flags"}
+  - {min: 2.5, type: build-up, title: "Tensor and pipeline splits make the 175B job fit at 81%", steps: 4}
   - {min: 1.5, type: table, title: "Llama 3 405B trained at TP 8 x PP 16 x DP 128", visual: "Dubey et al. 2024 Table 4"}
   - {min: 2, type: diagnose, title: "Which axis limits each run?", steps: 2}
   - {min: 1, type: big number, title: "Recomputation buys memory with a third more arithmetic", visual: "checkpoint code", optional: true}
-  - {min: 1, type: table, title: "PPO alignment holds four models in 1,494 GB; DPO needs 1,260", optional: true}
+  - {min: 1, type: table, title: "Alignment with PPO holds four models in memory; DPO holds two", optional: true}
   - {min: 0.5, type: divider, title: "Wrap-Up"}
   - {min: 2.5, type: concept question, title: "True or false?", steps: 2}
   - {min: 1.5, type: synthesis, title: "In the one-hour run, every split moved a cost", visual: "table + HGX thumbnail"}
@@ -346,7 +346,7 @@ coverage:
   secondary: ["Sparse embedding sharding (one card)", "Sequence and context parallelism (one card)", "Expert parallelism (one card)", "Alignment training co-location (optional frame)", "FP8 training precision contract (one line)"]
 
 notes_for_author:
-  - "Derived numbers are computed in images/calcs.py (run it to print every value with its slide label). Where the deck's exact value differs from the chapter's rounded one, the slide shows the computed value and the note names the chapter's: 699 GB (chapter about 700), 48.55 GB (chapter 48.6), 41.5% (chapter about 41%)."
+  - "Derived numbers are computed in images/calcs.py (run it to print every value with its slide label). Where the deck's exact value differs from the chapter's rounded one, the slide shows the computed value and the note names the chapter's: 699 GB (chapter about 700), 48.55 GB (chapter 48.6)."
   - "Outside numbers were read from the papers on 2026-10-18: Goyal et al. 2017 Table 1, Figure 3 legends, sections 4.3 and 5.5 (PDF text); Shoeybi et al. 2019 Figure 5 and section 5 (PDF text); Dubey et al. 2024 Table 4 (arXiv HTML)."
   - "Code and config lines were checked against PyTorch 2.14 docs (DistributedDataParallel, FSDP ShardingStrategy, init_process_group timeout default 10 minutes for NCCL, torch.distributed.pipelining Schedule1F1B signature, torch.utils.checkpoint) and the DeepSpeed configuration docs (zero_optimization.stage 0-3; train_micro_batch_size_per_gpu; gradient_accumulation_steps)."
   - "The HGX photo shows a B200 board; the slide labels it so and uses it as the 8-GPU NVLink domain, the same layout as the reference cluster's H100 nodes."
