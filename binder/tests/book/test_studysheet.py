@@ -4,6 +4,7 @@ Runs without LaTeX. The full build and layout check is books/shared/studysheet/b
 """
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import re
@@ -111,6 +112,25 @@ def test_only_released_volumes_drop_the_draft_mark(tmp_path):
         draft = vol not in build.LIVE_VOLUMES
         assert build.is_draft(int(vol[3:])) == draft
         assert all(entry["draft"] == draft for entry in data[vol].values())
+
+
+@pytest.mark.parametrize("text, ok", [("0.2.0", True), ("1.0.0-rc.1", True), ("v0.2.0", False), ("0.2", False),
+                                      (r"0.2.0\input{x}", False)])
+def test_release_takes_only_a_version_number(text, ok):
+    """The version goes into the LaTeX source and the release tag, so nothing else may get through."""
+    if ok:
+        assert build.release_version(text) == text
+    else:
+        with pytest.raises(argparse.ArgumentTypeError):
+            build.release_version(text)
+
+
+def test_publishing_prints_the_prepared_version_on_every_sheet():
+    """The live workflow builds and stages with the version it later tags."""
+    wf = (REPO_ROOT / ".github/workflows/studysheets-publish-live.yml").read_text()
+    calls = [line for line in wf.splitlines() if "studysheet/build.py" in line and "--live-volumes" not in line
+             and not line.lstrip().startswith("#")]
+    assert len(calls) == 2 and all('--release "$NEW_RELEASE_ID"' in line for line in calls)
 
 
 def test_release_asset_names_are_unique():

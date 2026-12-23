@@ -59,6 +59,17 @@
   \newcommand{\cs@draft}{ \textperiodcentered{} DRAFT}
 \else\newcommand{\cs@draft}{}\fi
 
+% ---- release version: build.py --release X.Y.Z passes \SheetRelease and \SheetReleaseDate. The
+%      footer of both pages and the PDF properties carry it, so a printed or shared copy says which
+%      release it came from. Any other build says it is a development copy.
+\ifdefined\SheetRelease
+  \newcommand{\cs@version}{Study Sheets v\SheetRelease{} \textperiodcentered{} \SheetReleaseDate}
+  \hypersetup{pdfsubject={Machine Learning Systems study sheets, v\SheetRelease\space(\SheetReleaseDate)}}
+\else
+  \newcommand{\cs@version}{Study Sheets \textperiodcentered{} development copy}
+  \hypersetup{pdfsubject={Machine Learning Systems study sheets, development copy}}
+\fi
+
 % ---- type
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0pt}
@@ -74,9 +85,9 @@
 \renewcommand{\footrulewidth}{0.4pt}
 \renewcommand{\footrule}{{\color{rulegray}\hrule width\headwidth height\footrulewidth}}
 \fancyfoot[L]{\parbox[b]{0.68\textwidth}{\raggedright\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}\cs@sources}}
-\fancyfoot[R]{\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}Free online at
-  \href{https://mlsysbook.ai}{\textcolor{accent}{mlsysbook.ai}} \textperiodcentered{}
-  \href{https://github.com/harvard-edge/cs249r_book}{star it on GitHub}}
+\fancyfoot[R]{\parbox[b]{0.31\textwidth}{\raggedleft\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}\cs@version\\
+  Free online at \href{https://mlsysbook.ai}{\textcolor{accent}{mlsysbook.ai}} \textperiodcentered{}
+  \href{https://github.com/harvard-edge/cs249r_book}{star it on GitHub}}}
 
 % ---- headers: \frontside, \backside
 \newcommand{\cs@header}{%
