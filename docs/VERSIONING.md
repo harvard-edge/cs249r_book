@@ -42,7 +42,9 @@ are copied and shared away from the site. The publish workflow runs
 `make stamp VERSION=X.Y.Z` in `slides/`, which puts the version on the title
 slide, in the notes footer, and in the PDF and PowerPoint file properties. A
 deck built without the stamp says "development copy" in its properties. All
-volumes share one slides version.
+volumes share one slides version. The TinyML courseware archives attached to
+the same release are HarvardX files, passed through unchanged, so they carry
+no MLSysBook version.
 
 Tier A projects additionally produce:
 
