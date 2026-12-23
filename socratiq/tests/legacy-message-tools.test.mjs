@@ -87,8 +87,11 @@ const savedRows = page => page.evaluate(() => new Promise(resolve => {
   };
 }));
 const savedChats = async (page, text) => JSON.stringify(await savedRows(page)).includes(text);
-// Which of the given questions each saved chat contains, oldest chat first.
-const savedQuestions = async (page, questions) => (await savedRows(page)).map(row => questions.filter(question => row.html_content.includes(question)));
+// Which of the given questions each saved chat holds with their answers, oldest chat first.
+const savedQuestions = async (page, questions) => (await savedRows(page)).map(row => {
+  const messages = row.html_content.split('user-input-resubmit').slice(1).filter(message => message.includes(passage));
+  return questions.filter(question => messages.some(message => message.includes(question)));
+});
 // Playwright cannot stream a response, so hand the page one it feeds in two parts:
 // the passage now, and the rest when the test calls window.finishAnswer().
 const holdNextAnswer = page => page.evaluate(passage => {
@@ -337,7 +340,11 @@ test('built chat saves an edit in the reopened chat and leaves the others alone'
     await expect.poll(saved, {timeout: 15000}).toEqual([[first]]);
     await choose('#new-chat');
     await ask(study, second);
+    // Several saves of a new chat at once still make one chat.
+    await page.evaluate(() => { for (let i = 0; i < 2; i += 1) window.dispatchEvent(new CustomEvent('quizSubmitted')); });
     await expect.poll(saved, {timeout: 15000}).toEqual([[first], [second]]);
+    await page.waitForTimeout(2500);
+    assert.deepEqual(await saved(), [[first], [second]]);
 
     await choose('#load-chat-1');
     const box = study.locator('details.user-input-resubmit');

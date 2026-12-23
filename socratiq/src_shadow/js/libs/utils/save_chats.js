@@ -201,8 +201,11 @@ function saveBeforeLeaving(shadowEle) {
 // Drop waiting saves of a deleted chat. If the reader continues it, the messages
 // still on screen are saved as a new chat.
 async function forgetOpenChat(isDeleted) {
-  await openChat.saved?.catch(() => {});
-  if (isDeleted(openChat)) openChat = { id: null, waiting: 0, saved: null };
+  const chat = openChat;
+  if (!isDeleted(chat)) return;
+  // Before any wait, so that nothing else can queue a save of it.
+  openChat = { id: null, waiting: 0, saved: null };
+  await chat.saved?.catch(() => {});
 }
 
 // Helper function to validate and convert ID
@@ -255,16 +258,17 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
-    saveBeforeLeaving(shadowEle);
-    openChat = { id: validId, waiting: 0, saved: null };
-    saveRecentIDToLocal(validId);
     // Restored chats keep quiz forms, but nothing that loads remote resources
     // on restore or submits anywhere (a saved beacon or phishing form).
-    element.innerHTML = DOMPurify.sanitize(data.html_content, {
+    const messages = DOMPurify.sanitize(data.html_content, {
       FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'link', 'meta', 'base', 'video', 'audio', 'source'],
       FORBID_ATTR: ['action', 'formaction', 'srcset', 'background'],
     });
-    
+    saveBeforeLeaving(shadowEle);
+    openChat = { id: validId, waiting: 0, saved: null };
+    element.innerHTML = messages;
+    saveRecentIDToLocal(validId);
+
     // Reinitialize quiz buttons after loading chat
     const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
     // reinitializeQuizButtons(shadowEle);
@@ -283,11 +287,11 @@ export async function loadChat(shadowEle, id) {
 
 export async function deleteChat(key) {
   try {
+    await forgetOpenChat(chat => chat.id === key);
     const dbManager = await getDBInstance();
     if (!dbManager) {
       throw new Error('Database not initialized');
     }
-    await forgetOpenChat(chat => chat.id === key);
     await dbManager.delete('tinyMLDB_chats', key);
     return true;
   } catch (error) {
@@ -298,12 +302,12 @@ export async function deleteChat(key) {
 
 export async function clearAllRows() {
   try {
+    await forgetOpenChat(() => true);
     const dbManager = await getDBInstance();
     if (!dbManager) {
       throw new Error('Database not initialized');
     }
     
-    await forgetOpenChat(() => true);
     // Get all entries and delete them one by one
     const entries = await dbManager.getAll('tinyMLDB_chats');
     for (const entry of entries) {
