@@ -63,8 +63,7 @@ import { SettingsManager, setupModal } from "./components/settings/settings.js";
 import {
   loadChat,
   retrieveRecentIDFromLocal,
-  determineAndSaveChat,
-  saveRecentIDToLocal,
+  saveOpenChat,
   clearMessageContainer,
 } from "./libs/utils/save_chats.js";
 // import { inject_small_highlight_menu } from "./components/highlight_menu/index_highlight_menu.js";
@@ -164,11 +163,9 @@ let getConfig_summative = getConfigs("summative");
 let getConfig_mermaid = getConfigs("mermaid_diagram");
 let accumulatedResponse = "";
 let shadowRoot;
-let chatId, topicOfConversation;
 let main_topic_of_page = "";
 let SYSTEM_PROMPT = SYSTEM_PROMPT_ORIG;
 let llm_model;
-let chatCount = 0;
 let currentUrl;
 let tempQuizTitle = "";
 
@@ -621,7 +618,7 @@ async function inject() {
     const settingsManager = new SettingsManager(shadowRoot); // Assuming `shadowRoot` is available
     settingsManager.init();
     SYSTEM_PROMPT = settingsManager.generateSystemPrompt();
-    chatId = await loadContentAndRetrieveDetails(shadowRoot); // storeName='tinyMLDB_chats', elementId='message-container')
+    await loadContentAndRetrieveDetails(shadowRoot); // storeName='tinyMLDB_chats', elementId='message-container')
     showHelpModal(shadowRoot);
     // Study and the spaced-repetition modal share one observer per widget.
     shadowRoot.themeManager = getThemeManager(shadowRoot);
@@ -821,8 +818,6 @@ async function loadContentAndRetrieveDetails(shadowEle) {
     }
   }
 
-  const lastSavedIDChatId = lastSavedID || 1;
-  return lastSavedID;
 }
 
 // The text to copy of an answer that stopped early, with a lasting note. The
@@ -1850,7 +1845,7 @@ export function setListeners() {
     // Assuming 'e.detail.containerId' holds the ID of the message container
     // You need to ensure that the event dispatching this carries such a detail or adjust accordingly
     if (e.detail && e.detail.containerId) {
-      chatId = clearMessageContainer(shadowRoot, e.detail.containerId);
+      clearMessageContainer(shadowRoot);
     } else {
       console.error("No container ID provided in event details");
     }
@@ -1910,19 +1905,16 @@ export function setListeners() {
           diagramId
         );
 
-        chatCount += 1;
 
         break;
       case "quiz":
       case "summative":
         await handleQuizAction({...e.detail, title: quizTitle});
-        chatCount += 1;
         break;
 
       case "progress_report":
         await handleProgressReport(text, xyChart, quadrantChart);
         // saveChatHistoryVector(chatId || 1, "user", text, token);
-        chatCount += 1;
 
         break;
 
@@ -1939,7 +1931,6 @@ export function setListeners() {
           diagramId
         );
         // saveChatHistoryVector(chatId || 1, "user", text, token);
-        chatCount += 1;
 
         break;
 
@@ -2360,21 +2351,8 @@ export function setListeners() {
   }
 }
 
-let prevId = chatId;
-
 export async function saveChatHistory() {
-  // Introduce a delay with a Promise that resolves after a set time
-  await new Promise((resolve) => setTimeout(resolve, 2000)); // Waits for 2 seconds
-
-  chatId = await determineAndSaveChat(shadowRoot, chatId, topicOfConversation);
-  if (chatId != null) {
-    saveRecentIDToLocal(chatId);
-  } else {
-    console.warn("No valid chat ID to save");
-  }
-  if (chatId != prevId) {
-    chatCount = 0;
-  }
+  await saveOpenChat(shadowRoot);
 }
 
 async function handleOfflineResponse(text, clone, unlock) {
