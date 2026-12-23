@@ -236,3 +236,9 @@ def test_nested_scenario_definitions_keep_the_top_level_domain(tmp_path, monkeyp
     assert '(engine.scenario_types.ControlScenario.qmd)' in pages['scenario-domain-robotics.qmd']
     assert '### Control' in pages['scenario-domain-robotics.qmd']
     assert '### Perception' in pages['scenario-domain-robotics.qmd']
+
+
+def test_api_pages_keep_the_right_column():
+    """"toc: false" drops the right column, so the page shifts beside its neighbors."""
+    pages = [API_BUILD.INDEX_HEADER, API_BUILD.scenario_index(), *API_BUILD.scenario_domain_pages().values()]
+    assert not [page[:80] for page in pages if "\ntoc: false" in page]
