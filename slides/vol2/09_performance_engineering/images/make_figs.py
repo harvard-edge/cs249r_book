@@ -59,7 +59,7 @@ for k in (1, 2):
 sp.hbars(out / 'tiers.svg', [('Allocated', 500.0, 'neutral', '500 GPUs'), ('Active', 350.0, 'compute', '350 GPUs'), ('Productive', 280.0, 'data', '280 GPUs')], 'GPUs', log=False, size=(5.6, 1.3))
 
 def goodput_chain(path, step):
-    fig, ax = plt.subplots(figsize=(5.6, 2.55))
+    fig, ax = plt.subplots(figsize=(7.3, 2.75))
     widths = [1.0, 0.86, 0.74, 0.58]
     inside = ['offered capacity-time', 'held time', 'retained steps', 'useful work']
     fills = [C['neutral_l'], COL['S_l'], COL['R_l'], COL['U']]
@@ -72,18 +72,18 @@ def goodput_chain(path, step):
         shown = i <= step
         a = 1.0 if shown else 0.0
         ax.barh(y, widths[i], height=0.56, color=fills[i], edgecolor=C['neutral'], lw=1.0, alpha=a)
-        text(ax, 0.025, y, inside[i], tcols[i], shown, ha='left', va='center', fontsize=11, fontweight='bold')
+        text(ax, 0.025, y, inside[i], tcols[i], shown, ha='left', va='center', fontsize=13.5, fontweight='bold')
         if i > 0:
             k = keys[i]
             ax.barh(y, widths[i - 1] - widths[i], left=widths[i], height=0.56, color='white', edgecolor=COL[k], lw=1.4, ls='--', alpha=a)
             ax.plot([-0.02, 1.02], [y + 0.5, y + 0.5], color=COL[k], lw=1.2, ls=':', alpha=a)
-            text(ax, -0.09, y, k, 'white', shown, ha='center', va='center', fontsize=14, fontweight='bold', bbox=dict(boxstyle='circle,pad=0.25', fc=COL[k], ec='none', alpha=a))
-            text(ax, 1.05, y + 0.2, rules[i], COL[k], shown, ha='left', va='center', fontsize=12, fontweight='bold')
-            text(ax, 1.05, y - 0.2, losses[i], C['neutral'], shown, ha='left', va='center', fontsize=10.5)
-    text(ax, 1.05, 3, 'what the pool could run', C['neutral'], True, ha='left', va='center', fontsize=11.5)
-    text(ax, -0.15, -0.68, 'useful work = offered capacity-time × S × R × P', C['data'], step >= 3, ha='left', va='center', fontsize=12.5, fontweight='bold')
+            text(ax, -0.09, y, k, 'white', shown, ha='center', va='center', fontsize=16, fontweight='bold', bbox=dict(boxstyle='circle,pad=0.25', fc=COL[k], ec='none', alpha=a))
+            text(ax, 1.05, y + 0.2, rules[i], COL[k], shown, ha='left', va='center', fontsize=14.5, fontweight='bold')
+            text(ax, 1.05, y - 0.2, losses[i], C['neutral'], shown, ha='left', va='center', fontsize=13)
+    text(ax, 1.05, 3, 'what the pool could run', C['neutral'], True, ha='left', va='center', fontsize=13)
+    text(ax, 0.0, -0.85, 'useful work = offered capacity-time × S × R × P', C['data'], step >= 3, ha='left', va='center', fontsize=15, fontweight='bold')
     ax.set_xlim(-0.17, 2.38)
-    ax.set_ylim(-0.85, 3.4)
+    ax.set_ylim(-1.1, 3.4)
     ax.axis('off')
     sp.save(fig, path)
 for k in (1, 2, 3):
@@ -143,7 +143,7 @@ def ladder(path, step):
     sp.save(fig, path)
 for k in (1, 2, 3):
     ladder(out / f'ladder_step{k}.svg', k)
-sp.hbars(out / 'trace_volume.svg', [('1 GPU, 5 s', 500.0 / 10 ** 3, 'memory', '500 MB'), ('1,024 GPUs, 5 s', 512.0, 'danger', '512 GB')], 'GB', log=True, size=(5.6, 1.15), xlabel='Nsight Systems trace volume (GB, log)')
+sp.hbars(out / 'trace_volume.svg', [('1 GPU, 5 s', 500.0 / 10 ** 3, 'memory', '500 MB'), ('1,024 GPUs, 5 s', 512.0, 'danger', '512 GB')], 'GB', log=True, size=(3.0, 1.3), xlabel='Nsight Systems trace volume (GB, log)')
 
 def pool(path, step):
     fig, ax = plt.subplots(figsize=(4.4, 2.0))
@@ -187,7 +187,7 @@ ax.set_axisbelow(True)
 sp.save(fig, out / 'runtime_terms.svg')
 sizes = [int(128.0) * 2 ** k for k in range(8)]
 for k_rt in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.6, 2.15))
+    fig, ax = plt.subplots(figsize=(5.8, 2.3))
     for i, n in enumerate(sizes):
         t = {128: SimpleNamespace(checkpoint_share=0.004242989861, failure_side=0.004582658009, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(20.87615423, 'min'), interruption_interval=Q_(22.23539875, 'h'), interval=Q_(76.98973539, 'min'), mtbf=Q_(302.4193548, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.0003396681481, recovery_time=Q_(6.163333333, 'min'), rework_share=0.002121494931, runtime_goodput=0.9039797148, runtime_loss=0.0960202852, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.002121494931, write_time=Q_(9.8, 's')), 256: SimpleNamespace(checkpoint_share=0.006000493807, failure_side=0.006679830103, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(20.14857819, 'min'), interruption_interval=Q_(20.71251036, 'h'), interval=Q_(54.43996397, 'min'), mtbf=Q_(151.2096774, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.0006793362963, recovery_time=Q_(6.163333333, 'min'), rework_share=0.003000246903, runtime_goodput=0.9018825427, runtime_loss=0.09811745729, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.003000246903, write_time=Q_(9.8, 's')), 512: SimpleNamespace(checkpoint_share=0.008485979723, failure_side=0.009844652315, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(18.89592837, 'min'), interruption_interval=Q_(18.21714841, 'h'), interval=Q_(38.49486769, 'min'), mtbf=Q_(75.60483871, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.001358672593, recovery_time=Q_(6.163333333, 'min'), rework_share=0.004242989861, runtime_goodput=0.8987177205, runtime_loss=0.1012822795, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.004242989861, write_time=Q_(9.8, 's')), 1024: SimpleNamespace(checkpoint_share=0.01200098761, failure_side=0.0147183328, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(16.96253341, 'min'), interruption_interval=Q_(14.67997651, 'h'), interval=Q_(27.21998199, 'min'), mtbf=Q_(37.80241935, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.002717345185, recovery_time=Q_(6.163333333, 'min'), rework_share=0.006000493807, runtime_goodput=0.89384404, runtime_loss=0.10615596, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.006000493807, write_time=Q_(9.8, 's')), 2048: SimpleNamespace(checkpoint_share=0.01697195945, failure_side=0.02240664982, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(14.39606131, 'min'), interruption_interval=Q_(10.57380516, 'h'), interval=Q_(19.24743385, 'min'), mtbf=Q_(18.90120968, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.00543469037, recovery_time=Q_(6.163333333, 'min'), rework_share=0.008485979723, runtime_goodput=0.886155723, runtime_loss=0.113844277, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.008485979723, write_time=Q_(9.8, 's')), 4096: SimpleNamespace(checkpoint_share=0.02400197523, failure_side=0.03487135597, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(11.52819917, 'min'), interruption_interval=Q_(6.780580418, 'h'), interval=Q_(13.60999099, 'min'), mtbf=Q_(9.450604839, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.01086938074, recovery_time=Q_(6.163333333, 'min'), rework_share=0.01200098761, runtime_goodput=0.8736910168, runtime_loss=0.1263089832, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.01200098761, write_time=Q_(9.8, 's')), 8192: SimpleNamespace(checkpoint_share=0.03394391889, failure_side=0.05568268037, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(8.796626572, 'min'), interruption_interval=Q_(3.947991788, 'h'), interval=Q_(9.623716923, 'min'), mtbf=Q_(4.725302419, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.02173876148, recovery_time=Q_(6.163333333, 'min'), rework_share=0.01697195945, runtime_goodput=0.8528796924, runtime_loss=0.1471203076, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.01697195945, write_time=Q_(9.8, 's')), 16384: SimpleNamespace(checkpoint_share=0.04800395045, failure_side=0.09148147342, input_wait_share=0.07692307692, interruption_checkpoint_interval=Q_(6.492903094, 'min'), interruption_interval=Q_(2.150907683, 'h'), interval=Q_(6.804995497, 'min'), mtbf=Q_(2.36265121, 'h'), preemption_cost=Q_(20.16333333, 'min'), preemption_share=0.01400231481, recovery_share=0.04347752296, recovery_time=Q_(6.163333333, 'min'), rework_share=0.02400197523, runtime_goodput=0.8170808994, runtime_loss=0.1829191006, startup_share=0.0005122354497, startup_time=Q_(5.163333333, 'min'), write_share=0.02400197523, write_time=Q_(9.8, 's'))}[n]
         parts = [(t.input_wait_share, '#D9C3A5'), (t.preemption_share, COL['S_l']), (t.startup_share, C['neutral_l']), (t.checkpoint_share, '#A0715A'), (t.recovery_share, COL['R'])]
@@ -195,18 +195,21 @@ for k_rt in (1, 2):
         for v, col in parts:
             ax.bar(i, v * 100, 0.66, bottom=b, color=col, edgecolor='white', lw=0.6)
             b += v * 100
-        ax.text(i, b + 0.4, f'{b:.0f}%', ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=C['text'])
+        ax.text(i + (0.15 if i == 7 else 0), b + 0.4, f'{b:.0f}%', ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=C['text'])
     a2 = 1.0 if k_rt >= 2 else 0.0
-    ax.bar(8.0, 10.0, 0.4, color='white', edgecolor=C['text'], lw=1.6, ls='--', alpha=a2)
-    text(ax, 8.0, 10.0 + 0.4, 'Llama 3\n≤ 10%', C['text'], k_rt >= 2, ha='center', va='bottom', fontsize=10.5, fontweight='bold', linespacing=0.95)
+    ax.bar(10.9, 10.0, 0.66, color='white', edgecolor=C['text'], lw=1.6, ls='--', alpha=a2)
+    text(ax, 10.9, 10.0 + 0.4, 'Llama 3\n≤ 10%', C['text'], k_rt >= 2, ha='center', va='bottom', fontsize=10.5, fontweight='bold', linespacing=0.95)
     cross = math.log2(12928 / sizes[0])
     ax.axvline(cross, color=C['danger'], lw=1.4, ls=':', alpha=a2)
     if k_rt >= 2:
-        ax.annotate('checkpoints + recovery\npass input waits', xy=(cross, 19.8), xytext=(3.0, 21.5), ha='center', va='top', arrowprops=dict(arrowstyle='-|>', color=C['danger'], lw=1.2), fontsize=10.5, color=C['danger'], fontweight='bold', linespacing=0.95)
-    ax.legend(handles=[plt.Rectangle((0, 0), 1, 1, fc=c, ec='none', label=l) for c, l in [('#D9C3A5', 'input waits'), (COL['S_l'], 'preemption'), ('#A0715A', 'checkpoints'), (COL['R'], 'recovery')]],
-              loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=4, frameon=False, fontsize=10.5, handlelength=1.0, handletextpad=0.4, columnspacing=1.2)
-    ax.set_xticks(list(range(8)) + [8.0], ['128', '256', '512', '1K', '2K', '4K', '8K', '16K', '16K\nmeasured' if k_rt >= 2 else ''], fontsize=10.5)
-    ax.set_xlim(-0.5, 8.4)
+        ax.annotate('checkpoints + recovery\npass input waits', xy=(cross, 19.8), xytext=(3.0, 22.5), ha='center', va='top', arrowprops=dict(arrowstyle='-|>', color=C['danger'], lw=1.2), fontsize=11.5, color=C['danger'], fontweight='bold', linespacing=1.1)
+    # Direct labels beside the 16K bar, at the middle of each segment of that bar
+    for v, lab, col in [(parts[0][0] / 2, 'input waits', '#8A6D3B'), (parts[0][0] + parts[1][0] / 2, 'preemption', COL['S']),
+                        (sum(q[0] for q in parts[:3]) + parts[3][0] / 2, 'checkpoints', '#A0715A'), (sum(q[0] for q in parts[:4]) + parts[4][0] / 2, 'recovery', COL['R'])]:
+        ax.text(7.42, v * 100, lab, ha='left', va='center', fontsize=11.5, fontweight='bold', color=col)
+    ax.set_xticks(list(range(8)) + [10.9], ['128', '256', '512', '1K', '2K', '4K', '8K', '16K', '16K\nmeasured'], fontsize=10.5)
+    ax.get_xticklabels()[-1].set_alpha(a2)  # same bounding box in both steps
+    ax.set_xlim(-0.5, 11.5)
     ax.set_ylim(0, 24)
     ax.set_ylabel('Runtime loss\n(% of held time)')
     ax.set_xlabel('GPUs in the job (derived model; same inputs at every size)', fontsize=11)
@@ -236,22 +239,22 @@ def node_fleet(path, step):
 for k in (1, 2):
     node_fleet(out / f'node_fleet_step{k}.svg', k)
 PEAK, BW = (989.0, 3.35)
-fig, ax = plt.subplots(figsize=(5.6, 2.0))
+fig, ax = plt.subplots(figsize=(5.6, 2.35))
 xs = np.logspace(-1, 3.6, 300)
 roof = np.minimum(PEAK, xs * BW)
 ridge = PEAK / BW
 ax.plot(xs[xs <= ridge], roof[xs <= ridge], color=C['memory'], lw=3)
 ax.plot(xs[xs >= ridge], roof[xs >= ridge], color=C['compute'], lw=3)
 ax.plot([ridge, ridge], [0.1, PEAK], color=C['neutral'], lw=1, ls='--')
-ax.text(ridge * 1.1, 2.0, 'ridge\n295 FLOP/byte', color=C['neutral'], fontsize=11, va='bottom', linespacing=0.95)
+ax.text(ridge * 1.1, 2.0, 'ridge\n295 FLOP/byte', color=C['neutral'], fontsize=11, va='bottom', linespacing=1.15)
 ax.text(3800, PEAK * 1.35, '989 TFLOP/s (FP16)', color=C['compute'], fontsize=11.5, fontweight='bold', ha='right')
-ax.text(60, 7, '3.35 TB/s', color=C['memory'], fontsize=11.5, fontweight='bold', rotation=31, ha='center')
+ax.text(60, 7, '3.35 TB/s', color=C['memory'], fontsize=11.5, fontweight='bold', rotation=33, ha='center')
 DEC_AI, DEC_RATE = (1.0, 3.35)
 ax.plot([DEC_AI], [DEC_RATE], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=5)
-ax.annotate('batch-1 decode: 1 FLOP/byte,\n3.35 TFLOP/s = 0.34% of peak', (DEC_AI, DEC_RATE), xytext=(0.12, 160), fontsize=11.5, fontweight='bold', color=C['danger'], arrowprops=dict(arrowstyle='-', color=C['danger'], lw=1.1), linespacing=0.95)
+ax.annotate('batch-1 decode: 1 FLOP/byte,\n3.35 TFLOP/s = 0.34% of peak', (DEC_AI, DEC_RATE), xytext=(0.12, 160), fontsize=11.5, fontweight='bold', color=C['danger'], arrowprops=dict(arrowstyle='-', color=C['danger'], lw=1.1), linespacing=1.15)
 LN_AI, LN_RATE = (1.8, 5.0)
 ax.plot([LN_AI], [LN_RATE], 's', ms=9, color=C['memory'], mec='white', mew=1.5, zorder=5)
-ax.annotate('LayerNorm example:\n1.8 FLOP/byte,\n2.8 TB/s', (LN_AI, LN_RATE), xytext=(4.5, 0.16), fontsize=11, color=C['memory'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.1), linespacing=0.95)
+ax.annotate('LayerNorm example:\n1.8 FLOP/byte,\n2.8 TB/s', (LN_AI, LN_RATE), xytext=(5.5, 0.14), fontsize=11, color=C['memory'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1.1), linespacing=1.15)
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_xlim(0.1, 4000)
@@ -262,33 +265,34 @@ ax.minorticks_off()
 sp.save(fig, out / 'roofline_decode.svg')
 
 def overlap(path, step):
-    fig, ax = plt.subplots(figsize=(5.6, 2.15))
-    panels = [('serialized', [(0, 2), (2, 2), (4, 2)], (6, 2), None, 8, 'exposed'), ('overlapped, idle device', [(0, 2), (2, 2), (4, 2)], (2, 2), None, 6, 'hidden'), ('overlapped, shared device', [(0, 2), (2, 2.8), (4.8, 2)], (2, 2), (4.0, 0.8), 6.8, 'hidden')]
+    fig, ax = plt.subplots(figsize=(4.6, 2.75))
+    panels = [('serialized', [(0, 2), (2, 2), (4, 2)], (6, 2), None, 8, 'exposed'), ('overlapped,\nidle device', [(0, 2), (2, 2), (4, 2)], (2, 2), None, 6, 'hidden'), ('overlapped,\nshared device', [(0, 2), (2, 2.8), (4.8, 2)], (2, 2), (4.0, 0.8), 6.8, 'hidden')]
     for i, (name, ks, coll, cont, end, clab) in enumerate(panels):
         y0 = 2 - i
         shown = i < step
         a = 1.0 if shown else 0.0
-        text(ax, -0.1, y0 + 0.2, name, C['text'], shown, ha='right', va='center', fontsize=11.5, fontweight='bold')
+        text(ax, -0.1, y0 + 0.04, name, C['text'], shown, ha='right', va='center', fontsize=12.5, fontweight='bold', linespacing=1.1)
         for s, w in ks:
-            ax.barh(y0 + 0.2, w, left=s, height=0.26, color=C['memory_l'], edgecolor=C['memory'], lw=1.2, alpha=a)
-        ax.barh(y0 - 0.12, coll[1], left=coll[0], height=0.26, color='#fef3c7', edgecolor='#d97706', lw=1.2, alpha=a)
-        text(ax, coll[0] + coll[1] / 2, y0 - 0.12, clab, '#b45309', shown, ha='center', va='center', fontsize=10.5, fontweight='bold')
+            ax.barh(y0 + 0.2, w, left=s, height=0.32, color=C['memory_l'], edgecolor=C['memory'], lw=1.2, alpha=a)
+        ax.barh(y0 - 0.13, coll[1], left=coll[0], height=0.32, color='#fef3c7', edgecolor='#d97706', lw=1.2, alpha=a)
+        text(ax, coll[0] + coll[1] / 2, y0 - 0.13, clab, '#b45309', shown, ha='center', va='center', fontsize=10.5, fontweight='bold')
         if cont:
-            ax.barh(y0 + 0.2, cont[1], left=cont[0], height=0.26, color=C['danger_l'], edgecolor=C['danger'], lw=1.2, alpha=a)
-            text(ax, cont[0] + cont[1] + 2.15, y0 + 0.2, 'contention', C['danger'], shown, va='center', fontsize=10.5, fontweight='bold')
+            ax.barh(y0 + 0.2, cont[1], left=cont[0], height=0.32, color=C['danger_l'], edgecolor=C['danger'], lw=1.2, alpha=a)
+            text(ax, cont[0] + cont[1] + 2.15, y0 + 0.2, 'contention', C['danger'], shown, va='center', fontsize=11.5, fontweight='bold')
         ax.plot([end, end], [y0 - 0.3, y0 + 0.38], color=C['text'], lw=3, alpha=a)
-        text(ax, end + 0.12, y0 - 0.12, f'step ends {end:g}', C['text'], shown, va='center', fontsize=10.5)
-    text(ax, -0.1, -0.45, 'blue: compute stream; amber: communication stream', C['neutral'], True, ha='right', va='center', fontsize=9.5)
-    ax.text(10.5, -0.45, 'schematic durations', ha='right', va='center', fontsize=9.5, color=C['neutral'])
+        text(ax, end + 0.12, y0 - 0.13, f'step ends {end:g}', C['text'], shown, va='center', fontsize=11.5)
+    text(ax, 0, -0.68, 'compute stream', C['memory'], True, ha='left', va='center', fontsize=11.5, fontweight='bold')
+    text(ax, 4.2, -0.68, 'communication stream', '#b45309', True, ha='left', va='center', fontsize=11.5, fontweight='bold')
+    text(ax, 0, -1.05, 'durations are schematic', C['neutral'], True, ha='left', va='center', fontsize=11.5)
     ax.set_xlim(0, 10.5)
-    ax.set_ylim(-0.65, 2.6)
+    ax.set_ylim(-1.2, 2.5)
     ax.axis('off')
     sp.save(fig, path)
 for k in (1, 2, 3):
     overlap(out / f'overlap_step{k}.svg', k)
 
 def waterfall(path, step, compare=False):
-    fig, ax = plt.subplots(figsize=(4.2, 2.6) if compare else (5.6, 2.1))
+    fig, ax = plt.subplots(figsize=(4.0, 2.7) if compare else (5.6, 2.1))
     levels = [100, int(65.0), int(59.0), int(28.0)]
     names = ['Fleet\ncapacity', 'After\nscheduling', 'After\nruntime', 'After\nprogram']
     losses = [None, ('-35%', COL['S']), ('-6%', COL['R']), ('-31%', COL['P'])]
@@ -305,14 +309,14 @@ def waterfall(path, step, compare=False):
             ax.bar(i + xoff, levels[i - 1] - v, 0.5, bottom=v, color='white', edgecolor=lc, lw=1.6, ls='--', alpha=a)
             text(ax, i + xoff, levels[i - 1] + 3, lab, lc, shown, ha='center', va='bottom', fontsize=13, fontweight='bold')
         if compare:
-            ax.bar(i + 0.27, llama[i], 0.18, color='white', edgecolor=C['text'], lw=1.4)
+            ax.bar(i + 0.29, llama[i], 0.18, color='white', edgecolor=C['text'], lw=1.4)
             if llama[i] < 100:
-                ax.text(i + 0.27, llama[i] + 3, f'{llama[i]}', ha='center', va='bottom', fontsize=10.5, color=C['text'])
+                ax.text(i + (0.37 if i == 3 else 0.29), llama[i] + 3, f'{llama[i]}%', ha='center', va='bottom', fontsize=11, color=C['text'])
     if compare:
-        ax.text(-0.45, 127, 'hollow bars: Llama 3 405B on its dedicated cluster', ha='left', va='top', fontsize=11, color=C['text'])
+        ax.text(1.75, 134, 'hollow bars: Llama 3 405B\non its dedicated cluster', ha='left', va='top', fontsize=11.5, color=C['text'], linespacing=1.15)
     ax.set_xticks(range(4), names, fontsize=11.5)
     ax.set_xlim(-0.5, 3.6)
-    ax.set_ylim(0, 130 if compare else 112)
+    ax.set_ylim(0, 135 if compare else 112)
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_ylabel('% of fleet capacity')
     sp.save(fig, path)
@@ -339,29 +343,31 @@ def levers(path, step):
     sp.save(fig, path)
 for k in (1, 2):
     levers(out / f'levers_step{k}.svg', k)
+WHITE = dict(boxstyle='square,pad=0.12', fc='white', ec='none')
+GREEN = dict(boxstyle='square,pad=0.12', fc='#E2F4E9', ec='none')
 for k_iso in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.5))
-    P = np.linspace(0.3, 0.75, 200)
+    P = np.linspace(0.3, 0.8, 200)
     R0, P0, P1 = (0.9, 0.48, 0.65)
     base = R0 * P0
-    ax.fill_between(P, base / P, 1.05, where=base / P < 1.05, color=C['data_l'], alpha=0.7)
+    ax.fill_between(P, base / P, 1.05, where=base / P < 1.05, color='#E2F4E9')
     for c in (0.3, 0.35, 0.5, 0.55):
         ax.plot(P, c / P, color=C['grid'], lw=1.0)
     ax.plot(P, base / P, color=C['text'], lw=2.4)
-    ax.text(0.60, 0.61, 'bold curve: same output,\nR × P = 0.43', fontsize=11.5, ha='right', va='center', color=C['text'], fontweight='bold', linespacing=0.95)
+    ax.text(0.575, 0.615, 'bold curve: same\noutput, R × P = 0.43', fontsize=11.5, ha='right', va='center', color=C['text'], fontweight='bold', linespacing=1.15, bbox=WHITE)
     ax.plot([P0], [R0], 'o', ms=11, color=C['danger'], zorder=5)
-    ax.text(P0 - 0.012, R0 - 0.02, 'running job', ha='right', va='top', fontsize=11.5, fontweight='bold', color=C['danger'])
+    ax.text(P0 - 0.018, R0 - 0.035, 'running job', ha='right', va='top', fontsize=11.5, fontweight='bold', color=C['danger'], bbox=WHITE)
     ax.axhline(1.0, color=C['neutral'], lw=1, ls=':')
     ax.annotate('', xy=(P0, 1.0), xytext=(P0, R0 + 0.005), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=1.6))
-    ax.text(P0 - 0.045, 0.955, 'R headroom:\n+11% at most', ha='right', va='center', fontsize=11, color=C['neutral'], fontweight='bold', linespacing=0.95)
-    ax.text(0.745, 1.02, 'shaded: the trade raises R × P', fontsize=11, color=C['data'], fontweight='bold', ha='right', va='center')
+    ax.text(P0 - 0.052, 0.935, 'R headroom:\n+11% at most', ha='right', va='center', fontsize=11, color=C['neutral'], fontweight='bold', linespacing=1.15, bbox=WHITE)
+    ax.text(0.79, 1.028, 'shaded: the trade raises R × P', fontsize=11, color=C['data'], fontweight='bold', ha='right', va='center')
     if k_iso >= 2:
         ax.annotate('', xy=(P1, R0), xytext=(P0 + 0.01, R0), arrowprops=dict(arrowstyle='-|>', color=COL['P'], lw=2.2))
-        ax.text((P0 + P1) / 2 + 0.005, R0 - 0.025, 'P to 0.65: +35%', ha='center', va='top', fontsize=11.5, fontweight='bold', color=COL['P'])
+        ax.text((P0 + P1) / 2 + 0.005, R0 + 0.018, 'P to 0.65: +35%', ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=COL['P'], bbox=GREEN)
         ax.annotate('', xy=(P1, base / P1), xytext=(P1, R0 - 0.01), arrowprops=dict(arrowstyle='-|>', color=COL['R'], lw=1.8, ls='--'))
         ax.plot([P1], [base / P1], 'o', ms=9, mfc='white', mec=COL['R'], mew=2, zorder=5)
-        ax.text(P1 + 0.01, 0.73, 'break-even:\nR may fall 26%', ha='left', va='center', fontsize=11, fontweight='bold', color=COL['R'], linespacing=0.95)
-    ax.set_xlim(0.3, 0.79)
+        ax.text(P1 + 0.012, 0.79, 'break-even:\nR may fall 26%', ha='left', va='center', fontsize=11, fontweight='bold', color=COL['R'], linespacing=1.15, bbox=GREEN)
+    ax.set_xlim(0.3, 0.8)
     ax.set_ylim(0.55, 1.05)
     ax.set_xlabel('Program goodput P')
     ax.set_ylabel('Runtime goodput R')

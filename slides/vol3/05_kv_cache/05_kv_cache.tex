@@ -52,6 +52,8 @@
 \newcommand{\wstep}[2]{\uncover<#1->{#2}\\[0.2cm]}
 % A highlighted line of code or config
 \newcommand{\hl}[1]{{\setlength{\fboxsep}{0pt}\colorbox{mlsysaccent!14}{\strut #1}}}
+% A plain note to the right of a code line, on that line's baseline
+\newcommand{\codenote}[1]{\makebox[0pt][l]{\hspace*{9.4cm}\normalfont\footnotesize #1}}
 % Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
 \newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
 
@@ -73,11 +75,8 @@
   \mlsysactivity{Predict}{2 min}
   \begin{columns}[T]
     \begin{column}{0.44\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.4cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.1cm]
-      \begin{mlsyscard}{mlsysaccent}\small
-        One 8-GPU node has memory for \textbf{41} repair agents.\\
-        Each turn: generate for \textbf{5~s}, then wait \textbf{45~s} for a test.
-      \end{mlsyscard}
+      \safeimg[width=\textwidth,height=2.9cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.2cm]
+      {\small\raggedright One 8-GPU node has memory for 41 repair agents. Each turn generates for 5~s, then waits 45~s for a test.\par}
     \end{column}
     \begin{column}{0.54\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=3.6cm,keepaspectratio]{hook_step}{2}\\[0.05cm]
@@ -134,10 +133,12 @@
       \hsathread{closes the state exposure}
     \end{column}
     \begin{column}{0.73\textwidth}
-      \goalline{thumb_zones_step2.pdf}{Size an agent's attention state and the contexts a node holds.}\\[0.15cm]
-      \goalline{thumb_blocktable_step3.pdf}{Show how blocks and shared prefixes recover wasted memory.}\\[0.15cm]
-      \goalline{thumb_radix_step3.pdf}{Say when a cached prefix is reusable, and why reusable is not current.}\\[0.15cm]
-      \goalline{thumb_regimes.pdf}{Choose keep, move, or drop for paused state; turn slots into a rate.}
+      \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+        \item Size an agent's attention state and the contexts a node holds.
+        \item Show how blocks and shared prefixes recover wasted memory.
+        \item Say when a cached prefix is reusable, and why reusable is not current.
+        \item Choose keep, move, or drop for paused state; turn slots into a rate.
+      \end{enumerate}\endgroup
     \end{column}
   \end{columns}
   \note{%
@@ -214,12 +215,13 @@
   \mlsysactivity{Estimate}{3 min}
   \begin{columns}[T]
     \begin{column}{0.44\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.05cm]
-      \begin{mlsyscard}{mlsysaccent}\small
-        HBM (accelerator memory): 687.2~GB\\
-        Weights 141.2~GB; reserve 20~GB\\
-        One context: 10.74~GB
-      \end{mlsyscard}
+      \safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.2cm]
+      {\footnotesize\begin{tabular}{@{}lr@{}}
+        HBM (accelerator memory) & 687.2~GB\\
+        Weights & 141.2~GB\\
+        Reserve & 20~GB\\
+        One context & 10.74~GB
+      \end{tabular}\par}
     \end{column}
     \begin{column}{0.54\textwidth}
       \small
@@ -365,12 +367,12 @@
 
 \begin{frame}{Forked candidates share prefix blocks and copy only a shared tail}
   \begin{columns}[c]
-    \begin{column}{0.74\textwidth}
+    \begin{column}{0.66\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=5.3cm,keepaspectratio]{cow_step}{2}
     \end{column}
-    \begin{column}{0.24\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{pdp10-kl10.jpg}\\[0.05cm]
-      {\scriptsize Copy-on-write came from TENEX on the PDP-10 (1972). Shown: a later PDP-10, the KL10.}
+    \begin{column}{0.32\textwidth}
+      \safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{pdp10-kl10.jpg}\\[0.1cm]
+      {\scriptsize\raggedright Copy-on-write came from TENEX on the PDP-10 (1972). Shown: a later PDP-10, the KL10.\par}
     \end{column}
   \end{columns}
   \mlsyscredit{KV Cache Management, \S5.4.3 and table 3. Photo: DECSYSTEM-10 KL10, Joe Mabel, CC BY-SA 3.0, Wikimedia Commons. Bobrow et al., CACM 1972.}
@@ -428,34 +430,26 @@
 \end{frame}
 
 \begin{frame}[fragile]{SGLang's evictor pops the oldest unlocked leaf, then its parent}
-  \begin{columns}[T]
-    \begin{column}{0.76\textwidth}
+      \vspace{-0.1cm}
       \begin{semiverbatim}\fontsize{8.4}{8.6}\selectfont
 def evict(self, num_tokens: int,
           evict_callback: Callable):
     leaves = self._collect_leaves()
-\hl{    heapq.heapify(leaves)}
+\codenote{Oldest access first}\hl{    heapq.heapify(leaves)}
     num_evicted = 0
     while num_evicted < num_tokens and len(leaves):
         x = heapq.heappop(leaves)
         if x == self.root_node:
             break
-\hl{        if x.lock_ref > 0:}
+\codenote{Locked: a running request uses it}\hl{        if x.lock_ref > 0:}
             continue
         evict_callback(x.value)
         num_evicted += len(x.value)
         self._delete_leaf(x)
-\hl{        if len(x.parent.children) == 0:}
+\codenote{Childless parent becomes a leaf}\hl{        if len(x.parent.children) == 0:}
 \hl{            heapq.heappush(leaves, x.parent)}
       \end{semiverbatim}
-    \end{column}
-    \begin{column}{0.22\textwidth}
-      \small\raggedright
-      Oldest access first.\\[0.3cm]
-      Locked: a running request uses it.\\[0.3cm]
-      Childless parent becomes a leaf.
-    \end{column}
-  \end{columns}
+      \vspace{-0.4cm}
   \mlsyscredit{SGLang, python/sglang/srt/mem\_cache/radix\_cache.py, tag v0.4.0, lines 165 to 186, two lines for a disabled cache omitted, signature wrapped (Apache 2.0).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
@@ -469,20 +463,18 @@ def evict(self, num_tokens: int,
 \begin{frame}{A cache hit saves 169 ms by not recomputing 4,096 tokens}
   \begin{columns}[T]
     \begin{column}{0.49\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{hit_time.pdf}\\[0.05cm]
+      \centering\begin{minipage}[t][4.0cm][c]{\textwidth}\centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{hit_time.pdf}\end{minipage}\\[0.1cm]
       {\footnotesize Llama 3.1 70B geometry, 8 accelerators at 45\% of 16-bit peak (derived)}
     \end{column}
     \begin{column}{0.49\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{sglang_hits.pdf}\\[0.05cm]
+      \centering\begin{minipage}[t][4.0cm][c]{\textwidth}\centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{sglang_hits.pdf}\end{minipage}\\[0.1cm]
       {\footnotesize Measured: one month of production serving; first-token latency 1.7$\times$ lower (Vicuna-33B)}
     \end{column}
   \end{columns}
-  \vspace{0.2cm}
-  {\small Hit rate $=$ prompt tokens reused $/$ prompt tokens, after eviction, permission, and block rounding.}
   \mlsyscredit{KV Cache Management, \S5.5.4 and equation 2; derived. Zheng et al., ``SGLang,'' arXiv 2312.07104, \S6 (Chatbot Arena deployment).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  A radix-tree hit turns a heavy prefill into a short suffix pass. On our 8-GPU Llama 3.1 70B node at 45\% of 16-bit peak (3,560 TFLOP/s), recomputing a 4,096-token system and tools prefix takes about 578 TFLOP for weights plus 22 TFLOP for attention, or 169 ms. Both hits and misses process the new 32-token suffix. Its weight-read floor is about 5 ms and excludes suffix attention and reads of the cached keys and values. Recall from Lecture 4 that SGLang's one-month production chat deployment (Chatbot Arena) measured 52.4\% and 74.1\% token-weighted hit rates across two models, cutting TTFT 1.7$\times$ on Vicuna-33B. Equation 2 measures that hit rate after eviction, tenant-isolation checks separating customers, and block rounding; matching 10 tokens with 4-token full-block reuse credits 8 and prefills 2.
+  A radix-tree hit turns a heavy prefill into a short suffix pass. On our 8-GPU Llama 3.1 70B node at 45\% of 16-bit peak (3,560 TFLOP/s), recomputing a 4,096-token system and tools prefix takes about 578 TFLOP for weights plus 22 TFLOP for attention, or 169 ms. Both hits and misses process the new 32-token suffix. Its weight-read floor is about 5 ms and excludes suffix attention and reads of the cached keys and values. Recall from Lecture 4 that SGLang's one-month production chat deployment (Chatbot Arena) measured 52.4\% and 74.1\% token-weighted hit rates across two models, cutting TTFT 1.7$\times$ on Vicuna-33B. Equation 2 defines the hit rate as prompt tokens reused divided by prompt tokens, measured after eviction, tenant-isolation checks separating customers, and block rounding; matching 10 tokens with 4-token full-block reuse credits 8 and prefills 2.
 
   \notecue{Watch for}{A sudden drop to zero cached tokens on a hosted API after a long tool wait suggests idle eviction, yet routing to another server or changing prompt serialization produces the same symptom (Lecture 19 prices hit rates in dollars).}
 
@@ -546,7 +538,7 @@ def evict(self, num_tokens: int,
 
 \begin{frame}{Measured tool waits span five orders of magnitude}
   \centering
-  \safeimg[width=0.92\textwidth,height=5.0cm,keepaspectratio]{tool_waits.pdf}\\[0.05cm]
+  \safeimg[width=0.92\textwidth,height=4.9cm,keepaspectratio]{tool_waits.pdf}\\[0.05cm]
   {\small Recomputing context after each pause took 37 to 40\% of model forwarding time.}
   \mlsyscredit{Measured: Abhyankar et al., ``InferCept,'' ICML 2024, Table 1 (mean interception time; chatbot and image partly estimated by the authors) and abstract. Round trip: KV Cache Management, \S5.7.3.}
   \note{%
@@ -560,13 +552,14 @@ def evict(self, num_tokens: int,
 
 \begin{frame}{A paused-state policy keeps, moves, or drops private blocks}
   \begin{columns}[c]
-    \begin{column}{0.46\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{dgx-h100-mb-tray-comp.png}\\[0.05cm]
-      {\footnotesize Host side: 2 TB of DIMMs, reached over PCIe}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{dgx-h100-mb-tray-comp.png}\\[0.1cm]
+      {\footnotesize Host side: 2 TB of DIMMs, over PCIe}
     \end{column}
-    \begin{column}{0.52\textwidth}
+    \begin{column}{0.57\textwidth}
       \footnotesize
-      \begin{tabular}{@{}P{0.95cm}P{2.2cm}P{2.3cm}@{}}\toprule
+      \renewcommand{\arraystretch}{1.35}
+      \begin{tabular}{@{}P{1.0cm}P{3.0cm}P{3.6cm}@{}}\toprule
         \textbf{Policy} & \textbf{Frees HBM} & \textbf{On resume}\\\midrule
         Keep & nothing & nothing to do\\[0.05cm]
         Move & after the copy lands & reload from host\\[0.05cm]
@@ -676,16 +669,14 @@ def evict(self, num_tokens: int,
 \begin{frame}{Dropping cached tokens to save memory can break the agent}
   \begin{columns}[c]
     \begin{column}{0.52\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{stream.pdf}\\[0.05cm]
+      \centering\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{stream.pdf}\\[0.05cm]
       {\footnotesize Perplexity (lower is better) when the cache keeps only recent tokens, or recent tokens plus the first 4}
     \end{column}
     \begin{column}{0.46\textwidth}
-      \small Agent traces hide tokens that matter later:\\[0.15cm]
-      \begin{mlsyscard}{RedLine}\footnotesize
-        \textbf{Dormant constraints}: a rule from turn 1 used in turn 30\\[0.05cm]
-        \textbf{Exact identifiers}: a commit hash quoted once\\[0.05cm]
-        \textbf{Tool-schema syntax}: brackets every call must emit
-      \end{mlsyscard}
+      \raggedright\small Agent traces hide tokens that matter later:\\[0.3cm]
+      \textbf{Dormant constraints}\\ a rule from turn 1 used in turn 30\\[0.2cm]
+      \textbf{Exact identifiers}\\ a commit hash quoted once\\[0.2cm]
+      \textbf{Tool-schema syntax}\\ brackets every call must emit
     \end{column}
   \end{columns}
   \mlsyscredit{Measured: Xiao et al., ``StreamingLLM,'' ICLR 2024, Tables 1 and 2 (PG19 text). KV Cache Management, \S5.7.5.}
@@ -727,16 +718,16 @@ def evict(self, num_tokens: int,
 
 \begin{frame}{Holding state through the test cuts the turn rate tenfold}
   \begin{columns}[c]
-    \begin{column}{0.64\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{rates_step}{2}
+    \begin{column}{0.68\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.5cm,keepaspectratio]{rates_step}{2}
     \end{column}
-    \begin{column}{0.34\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=1.75cm,keepaspectratio]{datacenter-server-racks.jpg}\\[0.1cm]
-      \small $41 / 50$ s $= 0.82$\\ $41 / 5$ s $= 8.2$\\[0.2cm]
-      \uncover<2->{\footnotesize A full pool can still be mostly idle.\\ Next: how we get 41 and 138.}
+    \begin{column}{0.30\textwidth}
+      \raggedright
+      \small $41 / 50$ s $= 0.82$\\[0.1cm] $41 / 5$ s $= 8.2$\\[0.4cm]
+      \uncover<2->{\footnotesize A full pool can still\\ be mostly idle.\\[0.2cm] Next: how we get 41 and 138.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons. KV Cache Management, Napkin Math 5.3 and 5.4 (derived).}
+  \mlsyscredit{KV Cache Management, Napkin Math 5.3 and 5.4 (derived).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Applying $\lambda = L / W$ to the 41 unshared slots (derived next after output reserves, block rounding, and 10\% headroom) reproduces the opening hook. Keeping state across the 45 s test sustains $41 / 50 = 0.82\text{ turns/s}$, whereas releasing it sustains $41 / 5 = 8.2\text{ turns/s}$. Sharing a common prefix expands capacity to 138 slots (also derived next) and lifts those memory-bounded rates to 2.76 kept and 27.6 released, showing that sharing and releasing multiply. At data center scale, Qin et al.'s Mooncake architecture (FAST 2025), pooling host memory (DRAM) and solid-state drives (SSDs) across cluster nodes into a shared KV cache, handled 75\% more Kimi requests. Kimi is Moonshot AI's production long-context language-model service.
@@ -750,9 +741,7 @@ def evict(self, num_tokens: int,
   \begin{columns}[c]
     \begin{column}{0.47\textwidth}
       \footnotesize
-      \begin{mlsyscard}[top=0.18em,bottom=0.18em]{mlsysaccent}\footnotesize
-        Repair workers forked from one trajectory: the first 24,576 of 34,816 tokens match.
-      \end{mlsyscard}\par\vspace{0.2cm}
+      {\small\raggedright Repair workers forked from one trajectory: the first 24,576 of 34,816 tokens match (70.6\%).\par}\vspace{0.3cm}
       \renewcommand{\arraystretch}{1.12}
       \begin{tabular}{@{}lrr@{}}\toprule
         \textbf{16-token blocks} & \textbf{Copied} & \textbf{Shared}\\\midrule
@@ -760,8 +749,7 @@ def evict(self, num_tokens: int,
         Stored once & \uncover<2->{0} & \uncover<3->{1,536}\\
         For each request & \uncover<2->{2,176} & \uncover<3->{640}\\\midrule
         Requests that fit & \uncover<2->{\textbf{41}} & \uncover<3->{\textbf{\textcolor{mlsysaccent}{138}}}\\\bottomrule
-      \end{tabular}\\[0.2cm]
-      \uncover<3->{Shared fraction $f = 24{,}576/34{,}816 = 70.6\%$}
+      \end{tabular}
     \end{column}
     \begin{column}{0.51\textwidth}
       \centering\uncover<4->{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{gain_curve.pdf}}
@@ -831,19 +819,19 @@ def evict(self, num_tokens: int,
     \draw[tr] (7.6,0.45) to[out=160,in=20] node[above,inner sep=1pt]{filled} (4,0.45);
     \draw[tr] (3,-1.55) to[out=-12,in=-168] node[below,inner sep=1pt]{request done} (12.5,-1.55);
     \draw[tr] (14,-1.55) to[out=-12,in=-168] node[below,inner sep=1pt]{evict} (17.6,-1.55);
-  \end{tikzpicture}\\[0.05cm]
+  \end{tikzpicture}\\[0.25cm]
   \footnotesize
+  \renewcommand{\arraystretch}{1.05}
   \begin{tabular}{@{}P{3.4cm}P{8.6cm}@{}}\toprule
     \textbf{\textcolor{BlueLine}{Active or pinned}} & blocks a request or transfer still uses, once even if shared \\
     \textbf{\textcolor{OrangeLine}{Reserved or in flight}} & blocks being filled, copied, or promised to growth \\
     \textbf{\textcolor{VioletLine}{Reclaimable dormant}} & cached blocks no one needs now; evicting loses future reuse \\
     \textbf{\textcolor{midgray}{Free}} & blocks ready to allocate \\\bottomrule
-  \end{tabular}\\[0.1cm]
-  {\small Churn (evict, then reload soon after) + rising tail latency: the working set exceeds memory.}
+  \end{tabular}
   \mlsyscredit{KV Cache Management, \S5.8.3 and table 6; Denning, AFIPS 1968 (thrashing).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Operating pause policies safely requires seeing what occupies the pool. A headline ``90\% occupancy'' metric hides whether HBM holds evictable dormant prefixes or pinned active requests with zero growth headroom. Counting each physical block once in exactly one of four states (active or pinned, reserved or in-flight, reclaimable dormant, and free) separates safe utilization from pressure, while source blocks stay pinned during offloading until the copy finishes. Churn, evicting blocks only to reload or recompute them soon after, alongside rising p99 latency signals thrashing, recalled from Lecture 4 and Peter Denning's 1968 analysis. Admission control resolves it, while recomputed tokens and reloads per eviction track the churn, completing Section 5's bridge from slots to sustained throughput.
+  Operating pause policies safely requires seeing what occupies the pool. A headline ``90\% occupancy'' metric hides whether HBM holds evictable dormant prefixes or pinned active requests with zero growth headroom. Counting each physical block once in exactly one of four states (active or pinned, reserved or in-flight, reclaimable dormant, and free) separates safe utilization from pressure, while source blocks stay pinned during offloading until the copy finishes. Churn, evicting blocks only to reload or recompute them soon after, alongside rising p99 latency signals thrashing, a working set larger than memory, recalled from Lecture 4 and Peter Denning's 1968 analysis. Admission control resolves it, while recomputed tokens and reloads per eviction track the churn, completing Section 5's bridge from slots to sustained throughput.
 
   \notecue{Teach}{In a 50-minute class, skip this telemetry breakdown, note that occupancy alone hides pinned versus reclaimable blocks, and move to the synthesis slide.}
 
@@ -857,7 +845,7 @@ def evict(self, num_tokens: int,
   \mlsysactivity{Retrieval}{2 min}
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.0cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.15cm]
+      \centering\safeimg[width=\textwidth,height=3.2cm,keepaspectratio]{dgx-h100-gpu-tray.png}\\[0.15cm]
       \only<1|handout:0>{\small Name three levers that raise this node's agent turns per second, and what each changes.}%
       \only<2->{\footnotesize 10.7 GB per context; 526 GB pool}
     \end{column}
@@ -870,7 +858,7 @@ def evict(self, num_tokens: int,
         Share the prefix, keep & 138 & 2.76\\
         Share the prefix, release & 138 & \textbf{\textcolor{mlsysaccent}{27.6}}\\\bottomrule
       \end{tabular}\\[0.2cm]
-      \small Retained tokens set bytes; sharing sets slots; residence sets the rate.}
+      \small Retained tokens set bytes; sharing sets slots;\\ residence sets the rate.}
     \end{column}
   \end{columns}
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide (GPU tray). KV Cache Management, Napkin Math 5.1, 5.3, and 5.4 (illustrative scenario); derived.}
@@ -888,11 +876,13 @@ def evict(self, num_tokens: int,
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumbline{thumb_zones_step2.pdf}{Each retained token costs a fixed number of bytes set by the model, so longer contexts leave room for fewer agents.}\\[0.06cm]
-  \thumbline{thumb_blocktable_step3.pdf}{Fixed blocks through a block table recover reservation waste; forks share blocks until one writes.}\\[0.06cm]
-  \thumbline{thumb_radix_step3.pdf}{A radix cache reuses compatible, resident, permitted prefixes; the harness alone keeps evidence current.}\\[0.06cm]
-  \thumbline{thumb_regimes.pdf}{Paused state is kept, moved, or dropped by the engine; reload beats recompute while links are free.}\\[0.06cm]
-  \thumbline{thumb_residency.pdf}{Little's law turns slots into turns per second; an idle wait held in memory divides the rate by $1 + T_{\text{tool}}/T_{\text{model}}$.}
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
+    \item Each retained token costs a fixed number of bytes set by the model, so longer contexts leave room for fewer agents.
+    \item Fixed blocks through a block table recover reservation waste; forks share blocks until one writes.
+    \item A radix cache reuses compatible, resident, permitted prefixes; the harness alone keeps evidence current.
+    \item Paused state is kept, moved, or dropped by the engine; reload beats recompute while links are free.
+    \item Little's law turns slots into turns per second; an idle wait held in memory divides the rate by $1 + T_{\text{tool}}/T_{\text{model}}$.
+  \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
   Five principles connect the serving mechanics back to the driving question. Model geometry sets bytes per token and raw fit, and fixed blocks recover reservation waste while forks share blocks via copy-on-write. Radix caches reuse compatible prefixes, yet only the harness keeps evidence current. For paused state, reload beats recompute while PCIe links stay free. Finally, Little's law divides turn rate by $1 + T_{\text{tool}}/T_{\text{model}}$ whenever idle waits hold HBM.

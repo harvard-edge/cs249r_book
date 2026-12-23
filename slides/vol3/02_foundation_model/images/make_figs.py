@@ -51,31 +51,28 @@ def save(fig, name):
     sp.save(fig, out / name)
 
 def boundary(k):
-    fig, ax = canvas(9.0, 4.4, phys=6.4)
-    H = 440
-    box(ax, 15, 270, 220, 95, V['model_l'], V['model'], 'Foundation\nmodel', V['model_t'], fs=14)
-    box(ax, 15, 140, 220, 95, V['model_l'], V['model'], 'Inference\nservice', V['model_t'], fs=14)
-    ax.text(125, 385, 'Generates text', ha='center', fontsize=13, color=V['model_t'], fontweight='bold')
-    box(ax, 255, 210, 195, 90, 'white', V['tool'], 'read_file(\n"src/pool.py")', V['tool_t'], fs=11.5, ls='--')
-    ax.text(352, 198, 'proposal:\nno authority', ha='center', va='top', fontsize=12, color=V['tool_t'])
-    arrow(ax, 235, 215, 255, 235, V['model'])
+    fig, ax = canvas(9.0, 3.4, phys=6.0)
+    box(ax, 5, 215, 165, 80, V['model_l'], V['model'], 'Foundation\nmodel', V['model_t'], fs=12.5)
+    box(ax, 5, 95, 165, 80, V['model_l'], V['model'], 'Inference\nservice', V['model_t'], fs=12.5)
+    ax.text(87, 310, 'Generates text', ha='center', fontsize=12.5, color=V['model_t'], fontweight='bold')
+    box(ax, 222, 155, 190, 80, 'white', V['tool'], 'read_file(\n"src/pool.py")', V['tool_t'], fs=11.5, ls='--')
+    ax.text(317, 143, 'proposal:\nno authority', ha='center', va='top', fontsize=12, color=V['tool_t'])
+    arrow(ax, 170, 145, 222, 180, V['model'])
     a2 = 1.0 if k >= 2 else 0.0
     a3 = 1.0 if k >= 3 else 0.0
-    ax.add_patch(mp.FancyBboxPatch((470, 40), 420, 365, boxstyle='round,pad=0,rounding_size=10', fc=V['rt_l'], ec=V['rt'], lw=2.2, alpha=a2))
-    ax.text(680, 375, 'Agent runtime decides', ha='center', fontsize=14, color=V['rt_t'], fontweight='bold', alpha=a2)
-    box(ax, 485, 260, 185, 85, 'white', V['rt'], 'Validate\nschema', V['rt_t'], fs=13, alpha=a2)
-    box(ax, 690, 260, 190, 85, 'white', V['rt'], 'Authorize\nthe path', V['rt_t'], fs=13, alpha=a2)
-    arrow(ax, 450, 255, 485, 295, V['tool'], alpha=a2)
-    arrow(ax, 670, 302, 690, 302, V['rt'], alpha=a2)
-    box(ax, 690, 140, 190, 85, V['tool_l'], V['tool'], 'Execute in\nsandbox', V['tool_t'], fs=13, alpha=a3)
-    box(ax, 485, 140, 185, 85, V['ctx_l'], V['ctx'], 'Observation:\nfile excerpt', V['ctx_t'], fs=13, alpha=a3)
-    arrow(ax, 785, 260, 785, 225, V['rt'], alpha=a3)
-    arrow(ax, 690, 182, 670, 182, V['tool'], alpha=a3)
-    ax.plot([577, 577], [140, 95], color=V['ctx'], lw=2.4, ls='--', alpha=a3)
-    arrow(ax, 577, 95, 125, 95, V['ctx'], ls='--', alpha=a3)
-    arrow(ax, 125, 95, 125, 140, V['ctx'], ls='--', alpha=a3)
-    ax.text(270, 62, 'observation joins the next call', ha='center', fontsize=12, color=V['ctx_t'], alpha=a3)
-    ax.set_ylim(30, H)
+    ax.add_patch(mp.FancyBboxPatch((462, 50), 436, 285, boxstyle='round,pad=0,rounding_size=10', fc=V['rt_l'], ec=V['rt'], lw=2.2, alpha=a2))
+    ax.text(680, 303, 'Agent runtime decides', ha='center', fontsize=13, color=V['rt_t'], fontweight='bold', alpha=a2)
+    box(ax, 476, 205, 185, 78, 'white', V['rt'], 'Validate\nschema', V['rt_t'], fs=12, alpha=a2)
+    box(ax, 706, 205, 180, 78, 'white', V['rt'], 'Authorize\nthe path', V['rt_t'], fs=12, alpha=a2)
+    arrow(ax, 412, 205, 476, 240, V['tool'], alpha=a2)
+    arrow(ax, 661, 244, 706, 244, V['rt'], alpha=a2)
+    box(ax, 706, 75, 180, 78, V['tool_l'], V['tool'], 'Execute in\nsandbox', V['tool_t'], fs=12, alpha=a3)
+    box(ax, 476, 75, 185, 78, V['ctx_l'], V['ctx'], 'Observation:\nfile excerpt', V['ctx_t'], fs=12, alpha=a3)
+    arrow(ax, 796, 205, 796, 153, V['rt'], alpha=a3)
+    arrow(ax, 706, 114, 661, 114, V['tool'], alpha=a3)
+    ax.plot([568, 568, 87], [75, 25, 25], color=V['ctx'], lw=2.2, ls='--', alpha=a3)
+    arrow(ax, 87, 25, 87, 95, V['ctx'], lw=2.2, alpha=a3)
+    ax.text(275, 38, 'observation joins the next call', ha='center', fontsize=12, color=V['ctx_t'], alpha=a3)
     save(fig, f'boundary_step{k}.svg')
 for k in (1, 2, 3):
     boundary(k)
@@ -94,45 +91,50 @@ fig, ax = canvas(9.0, 2.8, phys=6.4)
 f, ind = (RUN['cl100k_flat'], RUN['cl100k_indented'])
 token_row(ax, 175, 'flush', f['pieces'], f['ids'], V['model'], V['model_l'])
 token_row(ax, 60, 'indented', ind['pieces'], ind['ids'], V['tool'], V['tool_l'])
-ax.text(880, 15, '␣ = space.  Gray: token id.', ha='right', fontsize=13, color=V['gray'])
+ax.text(760, 15, '␣ = space.  Gray: token id.', ha='right', fontsize=13, color=V['gray'])
 ax.set_ylim(0, 280)
 save(fig, 'tokens.svg')
 
 def admit(k):
-    fig, ax = plt.subplots(figsize=(5.8, 2.2))
+    # Steps 1 and 2 fill a full-width slot; step 3 is drawn for a column slot.
+    col = k == 3
+    fig, ax = plt.subplots(figsize=(3.7, 2.5) if col else (5.8, 1.9))
+    fs = 10 if col else 12
     text, image = (6000.0, 2048.0)
     reserve, half = (1024.0, 512.0)
     window = 8192.0
     rows = [
-        ('Text only', [(text, '6,000', C['memory']), (reserve, '1,024', C['neutral'])], '1,168 to spare', False),
-        ('+ image', [(text, '6,000', C['memory']), (image, '2,048', C['compute']), (reserve, '1,024', C['neutral'])], '880 over', True),
-        ('+ image,\nhalf reserve', [(text, '6,000', C['memory']), (image, '2,048', C['compute']), (half, '512', C['neutral'])], '368 over', True),
+        ('Text only', [(text, '6,000', C['memory']), (reserve, '' if col else '1,024', C['neutral'])], '1,168 to spare', False),
+        ('+ image', [(text, '6,000', C['memory']), (image, '2,048', C['compute']), (reserve, '', C['neutral'])], '880 over', True),
     ]
-    ax.plot([window, window], [-0.48, 2.38], color=C['danger'], lw=2, ls='--', zorder=2)
+    if col:
+        rows.append(('+ image,\nhalf reserve', [(text, '6,000', C['memory']), (image, '2,048', C['compute']), (half, '', C['neutral'])], '368 over', True))
+    n = len(rows)
+    top = n - 1 + 0.42
+    ax.plot([window, window], [-0.5, top], color=C['danger'], lw=2, ls='--', zorder=4)
     for i, (lab, segs, msg, over) in enumerate(rows):
-        y = 2 - i
-        vis = i < k
+        y = n - 1 - i
+        a = 1 if i < k else 0
         x = 0
         for w, t, c in segs:
-            ax.barh(y, w, left=x, color=c, height=0.58, alpha=1 if vis else 0, zorder=3)
-            if t and vis:
-                if over and c == C['neutral']:
-                    ax.text(x + w + 160, y, msg, ha='left', va='center', fontsize=11.5, color=C['danger'], fontweight='bold', zorder=5)
-                else:
-                    ax.text(x + w / 2, y, t, ha='center', va='center', fontsize=9.5 if w < 1500 else 10.5, color='white', fontweight='bold', zorder=5)
+            ax.barh(y, w, left=x, color=c, height=0.58, alpha=a, zorder=3)
+            if t:
+                ax.text(x + w / 2, y, t, ha='center', va='center', fontsize=fs - (2 if w < 1500 else 0), color='white', fontweight='bold', zorder=5, alpha=a)
             x += w
-        ax.text(-150, y, lab, ha='right', va='center', fontsize=11.5, fontweight='bold', color=C['text'], alpha=1 if vis else 0)
-        if i == 0 and vis:
-            ax.text(window + 160, y, msg, va='center', fontsize=11.5, fontweight='bold', color=C['data'], zorder=5)
-    ax.text(window, 2.52, 'window 8,192', ha='center', va='bottom', fontsize=11, color=C['danger'], fontweight='bold', zorder=5)
-    ax.text(0, 2.52, 'prompt', va='bottom', fontsize=11, color=C['memory'], fontweight='bold')
-    ax.text(1800, 2.52, 'image', va='bottom', fontsize=11, color=C['compute'], fontweight='bold')
-    ax.text(3300, 2.52, 'output reserve', va='bottom', fontsize=11, color=C['neutral'], fontweight='bold')
+        ax.text(-150, y, lab, ha='right', va='center', fontsize=fs, fontweight='bold', color=C['text'], alpha=a)
+        ax.text((x if over else window) + 160, y, msg, ha='left', va='center', fontsize=fs, fontweight='bold', color=C['danger'] if over else C['data'], zorder=5, alpha=a)
+    ax.text(window, top + 0.10, 'window 8,192', ha='center', va='baseline', fontsize=fs if col else 11, color=C['danger'], fontweight='bold')
+    leg = top + (0.42 if col else 0.04)
+    for x, t, c in ((0, 'prompt', 'memory'), (2650 if col else 1850, 'image', 'compute'), (4900 if col else 3300, 'output reserve', 'neutral')):
+        ax.text(x, leg + 0.06, t, va='baseline', fontsize=fs if col else 11, color=C[c], fontweight='bold')
     ax.set_xlim(0, 12400)
-    ax.set_ylim(-0.5, 2.95)
+    ax.set_ylim(-0.5, leg + 0.3)
     ax.set_yticks([])
+    if col:
+        ax.set_xticks([0, 4000, 8000, 12000])
+    ax.tick_params(labelsize=fs - 1)
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Tokens (scenario values)')
+    ax.set_xlabel('Tokens (scenario values)', fontsize=fs)
     sp.save(fig, out / f'admit_step{k}.svg')
 for k in (1, 2, 3):
     admit(k)
@@ -194,83 +196,81 @@ for x in (235, 480, 705):
 ax.add_patch(mp.FancyBboxPatch((105, 127), 260, 81, boxstyle='round,pad=0,rounding_size=10', fc='none', ec=V['ctx'], lw=3, ls='--'))
 ax.add_patch(mp.FancyBboxPatch((80, 112), 745, 230, boxstyle='round,pad=0,rounding_size=12', fc='none', ec=V['bad'], lw=3))
 ax.text(235, 95, 'COMPLETED\nrm -rf /tmp/scratch/cache_dir', ha='center', va='top', fontsize=12, color=V['ctx_t'], fontweight='bold', family='monospace', linespacing=1.4)
-ax.text(640, 95, 'TRUNCATED\nrm -rf /tmp/scratch', ha='center', va='top', fontsize=12, color=V['bad_t'], fontweight='bold', family='monospace', linespacing=1.4)
+ax.text(675, 95, 'TRUNCATED\nrm -rf /tmp/scratch', ha='center', va='top', fontsize=12, color=V['bad_t'], fontweight='bold', family='monospace', linespacing=1.4)
 ax.set_ylim(15, 360)
 save(fig, 'rmrf.svg')
 def cancel(k):
-    fig, ax = canvas(9.0, 4.3, phys=6.0)
-    ax.text(25, 405, 'Reply streams in, up to 4,096 tokens', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold')
-    box(ax, 25, 330, 125, 52, V['bad_l'], V['bad'], '1 to 96', V['bad_t'], fs=13)
-    rem_txt = '4,000 tokens not yet generated (about 84.3 s of decode)'
-    box(ax, 150, 330, 725, 52, V['st_l'], V['st'], rem_txt, V['gray'], fs=12.5, bold=False, ls='--')
-    box(ax, 25, 218, 325, 78, V['bad_l'], V['bad'], '1. Invalid key\nappears at token 96', V['bad_t'], fs=12.5)
-    arrow(ax, 88, 330, 88, 296, V['bad'])
+    fig, ax = canvas(9.0, 3.3, phys=5.8)
     a2 = 1.0 if k >= 2 else 0.0
     a3 = 1.0 if k >= 3 else 0.0
-    box(ax, 388, 218, 487, 78, V['rt_l'], V['rt'], '2. Runtime marks it REJECTED,\ndrops it, and sends a cancel', V['rt_t'], fs=12.5, alpha=a2)
-    arrow(ax, 350, 257, 388, 257, V['rt'], alpha=a2)
-    ax.text(450, 178, '3. The server may or may not stop', ha='center', va='center', fontsize=13, color=V['ink'], fontweight='bold', alpha=a3)
-    arrow(ax, 228, 160, 228, 138, V['ctx'], alpha=a3)
-    arrow(ax, 672, 160, 672, 138, V['bad'], alpha=a3)
-    box(ax, 25, 22, 405, 114, V['ctx_l'], V['ctx'], 'Cancel honored:\nup to 4,000 tokens saved', V['ctx_t'], fs=12.5, alpha=a3)
-    box(ax, 470, 22, 405, 114, V['bad_l'], V['bad'], 'Cancel ignored:\nmay bill all 4,096 tokens', V['bad_t'], fs=12.5, ls='--', alpha=a3)
-    ax.set_ylim(10, 430)
+    ax.text(10, 312, 'Reply streams in, up to 4,096 tokens', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold')
+    box(ax, 10, 248, 110, 46, V['bad_l'], V['bad'], '1 to 96', V['bad_t'], fs=12.5)
+    box(ax, 128, 248, 762, 46, V['st_l'], V['st'], '4,000 tokens not yet generated (about 84.3 s of decode)', V['gray'], fs=12.5, bold=False, ls='--')
+    box(ax, 10, 144, 330, 66, V['bad_l'], V['bad'], '1. Invalid key\nappears at token 96', V['bad_t'], fs=12.5)
+    arrow(ax, 65, 248, 65, 210, V['bad'])
+    box(ax, 390, 144, 500, 66, V['rt_l'], V['rt'], '2. Runtime marks it REJECTED,\ndrops it, and sends a cancel', V['rt_t'], fs=12.5, alpha=a2)
+    arrow(ax, 340, 177, 390, 177, V['rt'], alpha=a2)
+    ax.text(10, 55, '3. The server may\nor may not stop', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold', alpha=a3, linespacing=1.3)
+    arrow(ax, 509, 144, 509, 104, V['ctx'], alpha=a3)
+    arrow(ax, 771, 144, 771, 104, V['bad'], alpha=a3)
+    box(ax, 390, 6, 238, 98, V['ctx_l'], V['ctx'], 'Cancel honored:\nup to 4,000\ntokens saved', V['ctx_t'], fs=11.5, alpha=a3)
+    box(ax, 652, 6, 238, 98, V['bad_l'], V['bad'], 'Cancel ignored:\nmay bill all\n4,096 tokens', V['bad_t'], fs=11.5, ls='--', alpha=a3)
     save(fig, f'cancel_step{k}.svg')
 for k in (1, 2, 3):
     cancel(k)
 
 def first_token(k):
-    fig, ax = canvas(9.0, 4.3, phys=5.8)
-    ax.add_patch(mp.FancyBboxPatch((122, 232), 766, 118, boxstyle='round,pad=0,rounding_size=8', fc='#f0f9ff', ec='#bae6fd', lw=1.4))
-    ax.text(60, 291, 'Inference\nservice', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold')
-    ax.add_patch(mp.FancyBboxPatch((122, 84), 766, 106, boxstyle='round,pad=0,rounding_size=8', fc='#faf5ff', ec='#ddd6fe', lw=1.4))
-    ax.text(60, 137, 'Client /\nruntime', ha='center', va='center', fontsize=12.5, color=V['rt_t'], fontweight='bold')
-    box(ax, 134, 105, 104, 64, V['rt_l'], V['rt'], 'Send\nrequest', V['rt_t'], fs=11.5)
-    arrow(ax, 186, 169, 240, 256, V['gray'], lw=2.0)
-    ax.text(165, 212, 'transit', ha='center', va='center', fontsize=11.5, color=V['gray'], fontweight='bold')
-    box(ax, 206, 256, 84, 70, V['st_l'], V['st'], 'Queue', V['ink'], fs=11.5)
-    box(ax, 298, 256, 174, 70, V['model_l'], V['model'], 'Prompt\nprefill', V['model_t'], fs=12)
-    ax.plot([298, 298, 472, 472], [366, 380, 380, 366], color=V['model'], lw=2.2)
-    ax.text(385, 402, 'Server prefill', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold')
+    fig, ax = canvas(9.0, 3.3, phys=5.8)
+    ax.add_patch(mp.FancyBboxPatch((134, 187), 760, 82, boxstyle='round,pad=0,rounding_size=8', fc='#f0f9ff', ec='#bae6fd', lw=1.4))
+    ax.text(62, 228, 'Inference\nservice', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold')
+    ax.add_patch(mp.FancyBboxPatch((134, 48), 760, 78, boxstyle='round,pad=0,rounding_size=8', fc='#faf5ff', ec='#ddd6fe', lw=1.4))
+    ax.text(62, 87, 'Client /\nruntime', ha='center', va='center', fontsize=12.5, color=V['rt_t'], fontweight='bold')
+    box(ax, 142, 55, 100, 64, V['rt_l'], V['rt'], 'Send\nrequest', V['rt_t'], fs=11.5)
+    arrow(ax, 192, 119, 244, 195, V['gray'], lw=2.0)
+    ax.text(166, 157, 'transit', ha='center', va='center', fontsize=11.5, color=V['gray'], fontweight='bold')
+    box(ax, 206, 195, 84, 70, V['st_l'], V['st'], 'Queue', V['ink'], fs=11.5)
+    box(ax, 298, 195, 174, 70, V['model_l'], V['model'], 'Prompt\nprefill', V['model_t'], fs=12)
+    ax.plot([298, 298, 472, 472], [278, 290, 290, 278], color=V['model'], lw=2.2)
+    ax.text(385, 308, 'Server prefill', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold')
     a2 = 1.0 if k >= 2 else 0.0
     a3 = 1.0 if k >= 3 else 0.0
-    box(ax, 480, 256, 98, 70, V['tool_l'], V['tool'], 'Sample\ntoken 1', V['tool_t'], fs=11.5, alpha=a2)
-    arrow(ax, 529, 256, 576, 169, V['tool'], lw=2.0, alpha=a2)
-    ax.text(612, 212, 'deliver', ha='center', va='center', fontsize=11.5, color=V['tool_t'], fontweight='bold', alpha=a2)
-    box(ax, 528, 105, 114, 64, V['tool_l'], V['tool'], 'Receive\ntoken 1', V['tool_t'], fs=11.5, alpha=a2)
-    ax.plot([134, 134, 642, 642], [70, 56, 56, 70], color=V['rt'], lw=2.2, alpha=a2)
-    ax.text(388, 30, 'Client time to first token (TTFT)', ha='center', va='center', fontsize=12.5, color=V['rt_t'], fontweight='bold', alpha=a2)
-    box(ax, 588, 256, 102, 70, V['model_l'], V['model'], 'Decode\ntoken 2', V['model_t'], fs=11.5, alpha=a3)
-    ax.text(712, 291, '...', ha='center', va='center', fontsize=15, color=V['model_t'], fontweight='bold', alpha=a3)
-    box(ax, 734, 256, 140, 70, V['model_l'], V['model'], 'Decode\ntoken K', V['model_t'], fs=11.5, alpha=a3)
-    ax.plot([588, 588, 874, 874], [366, 380, 380, 366], color=V['model'], lw=2.2, alpha=a3)
-    ax.text(731, 402, 'K − 1 decode passes', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold', alpha=a3)
-    arrow(ax, 639, 256, 742, 169, V['ctx'], lw=1.9, ls='--', alpha=a3)
-    arrow(ax, 804, 256, 782, 169, V['ctx'], lw=1.9, ls='--', alpha=a3)
-    box(ax, 672, 105, 204, 64, V['ctx_l'], V['ctx'], 'Tokens 2 to K,\nin one chunk', V['ctx_t'], fs=11.5, alpha=a3)
-    ax.set_ylim(4, 426)
+    box(ax, 480, 195, 98, 70, V['tool_l'], V['tool'], 'Sample\ntoken 1', V['tool_t'], fs=11.5, alpha=a2)
+    arrow(ax, 529, 195, 576, 119, V['tool'], lw=2.0, alpha=a2)
+    ax.text(608, 157, 'deliver', ha='center', va='center', fontsize=11.5, color=V['tool_t'], fontweight='bold', alpha=a2)
+    box(ax, 528, 55, 114, 64, V['tool_l'], V['tool'], 'Receive\ntoken 1', V['tool_t'], fs=11.5, alpha=a2)
+    ax.plot([142, 142, 642, 642], [40, 28, 28, 40], color=V['rt'], lw=2.2, alpha=a2)
+    ax.text(392, 18, 'Client time to first token (TTFT)', ha='center', va='top', fontsize=12.5, color=V['rt_t'], fontweight='bold', alpha=a2)
+    box(ax, 588, 195, 102, 70, V['model_l'], V['model'], 'Decode\ntoken 2', V['model_t'], fs=11.5, alpha=a3)
+    ax.text(712, 228, '...', ha='center', va='center', fontsize=15, color=V['model_t'], fontweight='bold', alpha=a3)
+    box(ax, 734, 195, 140, 70, V['model_l'], V['model'], 'Decode\ntoken K', V['model_t'], fs=11.5, alpha=a3)
+    ax.plot([588, 588, 874, 874], [278, 290, 290, 278], color=V['model'], lw=2.2, alpha=a3)
+    ax.text(731, 308, 'K − 1 decode passes', ha='center', va='center', fontsize=12.5, color=V['model_t'], fontweight='bold', alpha=a3)
+    arrow(ax, 639, 195, 742, 119, V['ctx'], lw=1.9, ls='--', alpha=a3)
+    arrow(ax, 804, 195, 782, 119, V['ctx'], lw=1.9, ls='--', alpha=a3)
+    box(ax, 672, 55, 204, 64, V['ctx_l'], V['ctx'], 'Tokens 2 to K,\nin one chunk', V['ctx_t'], fs=11.5, alpha=a3)
+    ax.set_ylim(0, 330)
     save(fig, f'first_token_step{k}.svg')
 for k in (1, 2, 3):
     first_token(k)
 layers = [('Syntax and schema', 'parser, validator', 'fields and types', 'permission, values'), ('Authorization', 'grant check', 'target in the grant', 'serves the goal'), ('Static analysis', 'compiler, linter', 'analyzed properties', 'runtime behavior'), ('Behavioral tests', 'sandboxed run', 'exercised inputs', 'untested inputs')]
 
 def ladder(k):
-    fig, ax = canvas(9.0, 4.2, phys=6.4)
-    ax.text(390, 395, 'Certifies', ha='center', fontsize=14, color=V['ctx_t'], fontweight='bold')
-    ax.text(702, 395, 'Leaves open', ha='center', fontsize=14, color=V['bad_t'], fontweight='bold')
+    fig, ax = canvas(9.0, 4.0, phys=5.9)
+    ax.text(318, 374, 'Certifies', ha='left', fontsize=14, color=V['ctx_t'], fontweight='bold')
+    ax.text(600, 374, 'Leaves open', ha='left', fontsize=14, color=V['bad_t'], fontweight='bold')
     for i, (name, mech, yes, no) in enumerate(layers):
-        y = 300 - i * 88
+        y = 276 - i * 88
         a = 1.0 if i < k else 0.0
-        box(ax, 5, y, 250, 76, V['rt_l'], V['rt'], '', alpha=a)
-        ax.text(130, y + 52, name, ha='center', va='center', fontsize=12.5, color=V['rt_t'], fontweight='bold', alpha=a)
-        ax.text(130, y + 22, mech, ha='center', va='center', fontsize=11, color=V['gray'], alpha=a)
-        box(ax, 270, y + 8, 240, 60, V['ctx_l'], V['ctx'], yes, V['ctx_t'], fs=12, bold=False, alpha=a)
-        ax.text(548, y + 38, 'not', ha='center', va='center', fontsize=12, color=V['gray'], alpha=a)
-        box(ax, 585, y + 8, 235, 60, V['bad_l'], V['bad'], no, V['bad_t'], fs=12, bold=False, alpha=a)
-    ax.text(895, 300 + 52, 'cheap', ha='right', fontsize=11, color=V['gray'])
-    ax.text(895, 300 - 3 * 88 + 2, 'costly', ha='right', fontsize=11, color=V['gray'])
-    ax.annotate('', xy=(865, 300 - 3 * 88 + 28), xytext=(865, 300 + 38), arrowprops=dict(arrowstyle='-|>', color=V['gray'], lw=1.8))
-    ax.set_ylim(25, 420)
+        box(ax, 4, y, 274, 74, V['rt_l'], V['rt'], '', alpha=a, lw=1.8)
+        ax.text(139, y + 50, name, ha='center', va='center', fontsize=12.5, color=V['rt_t'], fontweight='bold', alpha=a)
+        ax.text(139, y + 21, mech, ha='center', va='center', fontsize=11.5, color=V['gray'], alpha=a)
+        ax.text(318, y + 37, yes, ha='left', va='center', fontsize=13, color=V['ctx_t'], alpha=a)
+        ax.text(600, y + 37, no, ha='left', va='center', fontsize=13, color=V['bad_t'], alpha=a)
+        if i:
+            ax.plot([318, 810], [y + 81, y + 81], color='#e2e8f0', lw=1.2, alpha=a)
+    ax.text(890, 276 + 60, 'cheap', ha='center', va='center', fontsize=12, color=V['gray'])
+    ax.text(890, 276 - 3 * 88 + 12, 'costly', ha='center', va='center', fontsize=12, color=V['gray'])
+    arrow(ax, 890, 276 + 46, 890, 276 - 3 * 88 + 24, V['gray'], lw=1.8)
     save(fig, f'ladder_step{k}.svg')
 for k in (1, 2, 3, 4):
     ladder(k)
@@ -298,15 +298,15 @@ for k in (1, 2):
     huang_fig(k)
 
 def bayes(k):
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
+    fig, ax = plt.subplots(figsize=(3.0, 1.9))
     rows = [('Generated', 0.18, '18'), ('Passed the check', 0.1437346437, '14.4'), ('Passed, half the\nfalse accepts', 0.07743216413, '7.7')]
     for i, (lab, d, pct) in enumerate(rows):
         y = 2 - i
         a = 1 if i < k else 0
         ax.barh(y, d, color=C['danger'], height=0.55, alpha=a)
         ax.barh(y, 1 - d, left=d, color=C['data_l'], height=0.55, alpha=a)
-        ax.text(d + 0.01, y, f'{pct}% defective', va='center', fontsize=12, color=C['danger'], fontweight='bold', alpha=a)
-        ax.text(-0.01, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
+        ax.text(d + 0.02, y, f'{pct}% defective', va='center', fontsize=11, color=C['danger'], fontweight='bold', alpha=a)
+        ax.text(-0.03, y, lab, ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'])
     ax.set_xlim(0, 1)
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
@@ -317,16 +317,16 @@ def bayes(k):
 for k in (1, 2, 3):
     bayes(k)
 fig, ax = canvas(9.0, 3.4, phys=6.4)
-ax.text(10, 305, 'Parser state: inside the string value of "path"', fontsize=13, color=V['rt_t'], fontweight='bold')
+ax.text(10, 283, 'Parser state: inside the string value of "path"', fontsize=13, color=V['rt_t'], fontweight='bold')
 x = 10
 for t, p in zip(pl['tokens'], pl['p_T1']):
     w = max(72, 15 * len(t) + 30)
     box(ax, x, 185, w, 78, V['ctx_l'], V['ctx'], f'{t}\n{100 * p:.0f}%', V['ctx_t'], fs=12)
     x += w + 8
-ax.text(10, 150, 'All eight stay legal inside a string, so the mask keeps them.', fontsize=13, color=V['ctx_t'], va='top')
+ax.text(10, 168, 'All eight stay legal inside a string, so the mask keeps them.', fontsize=13, color=V['ctx_t'], va='top')
 for i, t in enumerate(['newline', 'tab', '\\q']):
-    box(ax, 10 + i * 125, 30, 112, 60, V['bad_l'], V['bad'], t, V['bad_t'], fs=13)
-ax.text(395, 60, 'Illegal here: logit −∞', fontsize=13, color=V['bad_t'], va='center')
+    box(ax, 10 + i * 125, 52, 112, 58, V['bad_l'], V['bad'], t, V['bad_t'], fs=13)
+ax.text(395, 81, 'Illegal here: logit −∞', fontsize=13, color=V['bad_t'], va='center')
 ax.set_ylim(15, 340)
 save(fig, 'mask.svg')
 _sp_save = sp.save
@@ -366,7 +366,7 @@ for k in (1, 2, 3):
     resend60(k)
 
 def deadline(k):
-    fig, ax = plt.subplots(figsize=(4.6, 2.3))
+    fig, ax = plt.subplots(figsize=(3.6, 2.4))
     rows = [('Whole file', 0.5957655382, 38.9880597, '39.6'), ('Local edit', 0.5793552299, 1.685970149, '2.3')]
     deadline = 15.0
     for i, (lab, a, b, total) in enumerate(rows):
@@ -374,17 +374,18 @@ def deadline(k):
         al = 1 if i < k else 0
         ax.barh(y, a, color=C['memory_l'], height=0.55, alpha=al, edgecolor=C['memory'])
         ax.barh(y, b, left=a, color=C['memory'], height=0.55, alpha=al)
-        ax.text(a + b + 0.6, y, f'{total} s', va='center', fontsize=13, color=C['memory'], fontweight='bold', alpha=al)
-        ax.text(-0.5, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+        ax.text(a + b + 0.6, y, f'{total} s', va='center', fontsize=11.5, color=C['memory'], fontweight='bold', alpha=al)
+        ax.text(-1, y, lab, ha='right', va='center', fontsize=11.5, fontweight='bold', color=C['text'])
     ax.axvline(deadline, color=C['danger'], lw=2, ls='--')
-    ax.axvspan(deadline, 46, color=C['danger_l'], alpha=0.5, zorder=0)
-    ax.text(deadline + 0.4, 1.55, '15 s deadline', fontsize=11, color=C['danger'], fontweight='bold')
-    ax.text(45, -0.42, 'light: prompt   dark: output', ha='right', fontsize=10, color=C['memory'])
-    ax.set_xlim(0, 46)
+    ax.axvspan(deadline, 50, color=C['danger_l'], alpha=0.5, zorder=0)
+    ax.text(deadline + 0.9, 1.55, '15 s deadline', fontsize=11, color=C['danger'], fontweight='bold')
+    ax.text(27, 1, 'output', ha='center', va='center', fontsize=11.5, color='white', fontweight='bold')
+    ax.text(0, 0.5, 'prompt', ha='left', va='center', fontsize=10.5, color=C['memory'])
+    ax.set_xlim(0, 50)
     ax.set_ylim(-0.5, 1.85)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Service time (s), reference floors')
+    ax.set_xlabel('Service time (s), reference floors', fontsize=11)
     sp.save(fig, out / f'deadline_step{k}.svg')
 for k in (1, 2):
     deadline(k)

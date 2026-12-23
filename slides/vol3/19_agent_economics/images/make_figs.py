@@ -56,11 +56,12 @@ def hook(step):
     ax.set_xticks([0, 1])
     ax.set_xticklabels([r[0] for r in rows], fontsize=16, fontweight='bold')
     ax.set_xlim(-0.6, 1.6)
-    ax.set_ylim(0, 1.75)
+    ax.set_ylim(0, 2.0)
+    ax.set_yticks([0, 0.5, 1.0, 1.5])
     ax.set_ylabel('Dollars per accepted repair', fontsize=15)
     ax.tick_params(axis='y', labelsize=14)
     if step >= 2:
-        ax.text(0.5, 1.6, '2.4× more per accepted repair', ha='center', fontsize=16, color=RED, fontweight='bold')
+        ax.text(0.5, 1.78, '2.4× more per accepted repair', ha='center', fontsize=16, color=RED, fontweight='bold')
     ax.grid(axis='y', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / f'hook_step{step}.svg')
@@ -240,7 +241,7 @@ def waterfall(step):
         ax.barh(y, m, left=floor, height=0.6, color=SKY, alpha=a)
         ax.text(-4, y, lab, ha='right', va='center', fontsize=14, fontweight='bold', color=C['text'])
         if show:
-            ax.text(floor + m + 3, y, txt, va='center', fontsize=14, fontweight='bold', color=C['text'])
+            ax.text(floor + m + 7, y, txt, va='center', fontsize=14, fontweight='bold', color=C['text'])
     ax.text(c5['tests'] / 2, 3.52, 'required tests', ha='center', fontsize=14, color=P['tool'][2], fontweight='bold')
     ax.text(c5['tests'] + c5['sandbox'] / 2 - 4, 3.52, 'sandbox', ha='center', fontsize=14, color=P['tool'][2], fontweight='bold')
     ax.text(floor + 20, 3.52, 'model', ha='left', fontsize=14, color=SKY, fontweight='bold')
@@ -300,7 +301,7 @@ class Svg:
 
 def cascade(step):
     s = Svg(900, 430)
-    x0, wmax = (250, 260)
+    x0, wmax = (262, 260)
     tiers = [('Tier 1: small', '$0.0004 + $0.0010 check'), ('Tier 2: mid', '$0.0020 + $0.0010 check'), ('Tier 3: frontier', '$0.0600 + $0.0010 check')]
     total = 100000
     for i, (name, price) in enumerate(tiers):
@@ -313,23 +314,22 @@ def cascade(step):
         s.rect(x0, y + 10, wa, 66, P['ok'][0], P['ok'][1])
         s.rect(x0 + wa, y + 10, wr - wa, 66, P['fault'][0], P['fault'][1])
         if wa > 66:
-            s.text(x0 + wa / 2, y + 51, f'{acc:,}', 21, P['ok'][2], bold=True)
+            s.text(x0 + wa / 2, y + 51, f'{acc:,}', 21 if wa > 90 else 18, P['ok'][2], bold=True)
         if wr - wa > 80:
             s.text(x0 + wa + (wr - wa) / 2, y + 51, f'{reach - acc:,}', 21, P['fault'][2], bold=True)
         s.text(x0 + wr + 10, y + 51, f'of {reach:,}', 20, '#334155', anchor='start')
         s.line(x0 - 8, y + 4, x0 - 8, y + 82, VIO, 5)
     s.text(8, 378, 'green: accepted and exits;  red: rejected and escalates', 20, '#334155', anchor='start')
     if step >= 2:
-        s.rect(670, 14, 222, 320, '#f8fafc', '#cbd5e1', rx=6)
         s.text(781, 52, 'Per accepted', 22, INK, bold=True)
         s.text(781, 80, 'result', 22, INK, bold=True)
         s.text(781, 128, 'cascade', 21, VIO, bold=True)
         s.text(781, 160, '$0.00998', 25, VIO, bold=True)
-        s.text(781, 212, 'direct frontier', 21, RED, bold=True)
-        s.text(781, 244, '$0.06289', 25, RED, bold=True)
+        s.text(781, 212, 'direct frontier', 21, INK, bold=True)
+        s.text(781, 244, '$0.06289', 25, INK, bold=True)
         s.text(781, 300, '6.3× apart', 23, INK, bold=True)
     if step >= 3:
-        s.text(8, 416, 'Time: mean 1.72 s; through all tiers 6.75 s; direct 4.90 s', 21, RED, bold=True, anchor='start')
+        s.text(8, 416, 'Time: mean 1.72 s; through all tiers 6.75 s; direct 4.90 s', 20, '#334155', anchor='start')
     s.save(f'cascade_step{step}.svg')
 for k in (1, 2, 3):
     cascade(k)
@@ -454,12 +454,4 @@ def arch(step):
 for k in (1, 2):
     arch(k)
 
-def thumb_recall():
-    """Text-free cue for Lecture 18's token multiples (two bars, 4 and 15)."""
-    s = Svg(240, 90)
-    s.rect(20, 50, 52, 30, P['think'][1])
-    s.rect(100, 10, 52, 70, VIO)
-    s.line(10, 80, 230, 80, GRY, 2)
-    s.save('thumb_recall.svg')
-thumb_recall()
 print('figures written to', out)

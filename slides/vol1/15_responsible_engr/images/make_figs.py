@@ -63,7 +63,7 @@ def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log
         if note:
             fig.text(0.99, 0.01, note, ha='right', va='bottom', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'{stem}_step{k}.svg')
-fig_rows = [('Ranked by predicted cost', 17.7, 'neutral', '17.7%', 1), ('Ranked by health', 46.5, 'danger', '46.5%   2.6× as many', 3)]
+fig_rows = [('Ranked by predicted cost', 17.7, 'neutral', '17.7%', 1), ('Ranked by health', 46.5, 'danger', '46.5%, 2.6 times as many', 3)]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 1.6))
     for i, (label, v, ck, txt, first) in enumerate(fig_rows):
@@ -83,7 +83,7 @@ for k in (1, 2, 3):
     ax.set_axisbelow(True)
     ax.set_xlabel('Black patients among those auto-enrolled (%)')
     sp.save(fig, out / f'hook_share_step{k}.svg')
-bar_steps('label_choice', [('Label: total cost', 14.1, 'neutral', '14.1%', 1), ('Label: avoidable cost', 21.0, 'compute', '21.0%', 2), ('Label: active chronic illnesses', 26.7, 'data', '26.7%   1.9× the cost label', 3)], 3, (5.8, 2.2), 40, 'Black patients among the top 3% of predicted risk (%)')
+bar_steps('label_choice', [('Label: total cost', 14.1, 'neutral', '14.1%', 1), ('Label: avoidable cost', 21.0, 'compute', '21.0%', 2), ('Label: active chronic illnesses', 26.7, 'data', '26.7%, 1.9 times the cost label', 3)], 3, (5.8, 2.2), 40, 'Black patients among the top 3% of predicted risk (%)')
 t = np.linspace(0, 1, 200)
 knee = 0.5
 proxy = 1.0 + (1.2 - 1.0) * t
@@ -177,7 +177,7 @@ for k in (1, 2):
     ax.set_xticks([0, 20, 40, 60, 80])
     ax.set_xlabel('Percent of the group named first in each row')
     sp.save(fig, out / f'compas_step{k}.svg')
-bar_steps('price', [('Before (TPR 60%)', 150.0, 'memory', '$150', 1), ('TPR raised to 90%', 75.0, 'danger', '$75   half the profit', 1)], 1, (4.4, 1.3), 260, 'Lender profit per Group B applicant (US$)')
+bar_steps('price', [('Before (TPR 60%)', 150.0, 'memory', '$150', 1), ('TPR raised to 90%', 75.0, 'danger', '$75, half the profit', 1)], 1, (4.4, 1.3), 260, 'Lender profit per Group B applicant (US$)')
 q = np.arange(0, 9)
 grow = np.array([3.0, 3.3, 3.63, 3.993, 4.3923, 4.83153, 5.314683, 5.8461513, 6.43076643])
 decay = np.array([3.0, 2.7, 2.43, 2.187, 1.9683, 1.77147, 1.594323, 1.4348907, 1.29140163])
@@ -458,4 +458,19 @@ ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 ax.set_xlabel('Tonnes of CO₂e (log scale)')
 sp.save(fig, out / 'next_part2.svg')
+# Published figures cropped to their plot panel, so that the slide can set the
+# axis text and direct labels at a readable size. The data are untouched.
+from PIL import Image, ImageDraw
+im = Image.open(out / 'obermeyer_fig1a.png').convert('RGB')
+d = ImageDraw.Draw(im)
+for box in ((130, 125, 400, 250), (450, 266, 730, 306), (850, 266, 1180, 306)):
+    d.rectangle(box, fill='white')      # small legend and line names, reset on the slide
+for x in (237, 347):
+    d.line((x, 125, x, 306), fill=(235, 235, 235), width=4)
+for box in ((130, 292, 730, 292), (850, 292, 1180, 292), (130, 133, 400, 133)):
+    d.line(box, fill=(235, 235, 235), width=4)
+im.crop((85, 86, 1279, 1278)).save(out / 'obermeyer_fig1a_panel.png')
+Image.open(out / 'lum_fig1b.png').convert('RGB').crop((6, 6, 1225, 1225)).save(out / 'lum_fig1b_map.png')
+Image.open(out / 'lum_fig2a.png').convert('RGB').crop((8, 8, 1256, 1256)).save(out / 'lum_fig2a_map.png')
+Image.open(out / 'lum_fig3.png').convert('RGB').crop((100, 300, 1199, 1215)).save(out / 'lum_fig3_panel.png')
 print('figures written')

@@ -55,7 +55,7 @@ class SVG:
         self.p.append(f'<text x="{x}" y="{y}" font-family="{fam}" font-size="{size}" fill="{fill}" font-weight="{weight}" text-anchor="{anchor}">{s}</text>')
 
     def save(self, name):
-        marks = ''.join((f'<marker id="{k}" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L6,3 L0,6 Z" fill="{c}"/></marker>' for k, c in (('ak', INK), ('ar', C['danger']), ('ag', C['data']), ('aa', AME))))
+        marks = ''.join((f'<marker id="{k}" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L6,3 L0,6 Z" fill="{c}"/></marker>' for k, c in (('ak', INK), ('ar', C['danger']), ('ag', C['data']), ('aa', AME), ('a0', C['memory']), ('a1', C['network']), ('a2', C['compute']))))
         head = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" font-family="{FONT}"><defs>{marks}</defs><rect width="{self.w}" height="{self.h}" fill="white"/>'
         (out / f'{name}.svg').write_text(head + ''.join(self.p) + '</svg>')
 
@@ -200,26 +200,70 @@ def revoke_steps():
         g.save(f'revoke_step{step}')
 
 def envelopes_steps():
-    cols = [(('Container', ''), 'runc', ('host kernel,', 'after a filter'), C['memory'], 290), (('User-space', 'kernel'), 'gVisor', ('emulated in', 'user space'), C['network'], 240), (('MicroVM', ''), 'Firecracker', ('guest kernel,', 'natively'), C['compute'], 240), (('Bytecode', ''), 'WebAssembly', ('no syscall;', 'host imports'), C['data'], None)]
+    # Each arrow ends where the envelope handles the system call (chapter fig. 4).
+    cols = [('Container', 'runc', ('filter',), C['memory']), ('User-space kernel', 'gVisor', ('emulated in', 'user space'), C['network']), ('MicroVM', 'Firecracker', ('guest kernel,', 'natively'), C['compute']), ('Bytecode', 'WebAssembly', ('no syscall;', 'host imports'), C['data'])]
     for step in range(1, 5):
-        g = SVG(900, 320)
-        g.line(10, 292, 890, 292, INK, 3)
-        g.text(888, 316, 'host kernel', T, C['neutral'], 'bold', 'end')
-        for i, ((n1, n2), ex, (w1, w2), col, depth) in enumerate(cols):
-            x = 12 + i * 222
+        g = SVG(900, 330)
+        g.rect(8, 272, 884, 50, fill='#F1F5F9', stroke=C['neutral'], sw=2)
+        g.text(450, 305, 'host kernel', T, C['neutral'], 'bold')
+        for i, (name, ex, land, col) in enumerate(cols):
+            x = 8 + i * 226
+            mid = x + 103
             on = i < step
             c = col if on else GRAY
-            t = INK if on else GRAY
-            g.rect(x, 8, 210, 200, fill='white', stroke=c, sw=3 if on else 2)
-            g.text(x + 105, 46, n1, TB, c, 'bold')
-            if n2:
-                g.text(x + 105, 76, n2, TB, c, 'bold')
-            g.text(x + 105, 104, ex, 21, C['neutral'] if on else GRAY)
-            g.text(x + 105, 152, w1, T, t)
-            g.text(x + 105, 182, w2, T, t)
-            if on and depth:
-                g.line(x + 105, 208, x + 105, depth - 4, c, arrow='ak')
+            g.rect(x, 8, 206, 88, fill='white', stroke=c, sw=3 if on else 2)
+            g.text(mid, 44, name, 22 if len(name) > 12 else TB, c, 'bold')
+            g.text(mid, 78, ex, 22, C['neutral'] if on else GRAY)
+            if not on:
+                continue
+            if i == 3:
+                g.text(mid, 180, land[0], T)
+                g.text(mid, 210, land[1], T)
+                continue
+            g.line(mid, 96, mid, 142, c, arrow=f'a{i}')
+            g.rect(x + 18, 148, 170, 74, fill='white', stroke=c, sw=2)
+            if len(land) == 1:
+                g.text(mid, 193, land[0], T)
+                g.line(mid, 222, mid, 266, c, arrow=f'a{i}')
+            else:
+                g.text(mid, 179, land[0], T)
+                g.text(mid, 208, land[1], T)
         g.save(f'envelopes_step{step}')
+
+def broker():
+    g = SVG(900, 310)
+    g.rect(8, 10, 170, 290, fill='#F7F5FA', stroke=AME)
+    g.text(93, 50, 'guest', TB, AME, 'bold')
+    g.text(93, 84, 'no token', T)
+    g.rect(332, 10, 250, 290, fill=AME_L, stroke=AME, sw=2)
+    g.text(457, 50, 'host broker', TB, AME, 'bold')
+    g.text(457, 84, 'holds the token,', T)
+    g.text(457, 113, 'checks each request', T)
+    g.rect(736, 10, 156, 180, fill='white', stroke=C['data'])
+    g.text(814, 88, 'task', T, C['data'], 'bold')
+    g.text(814, 118, 'repository', T, C['data'], 'bold')
+    g.text(252, 134, 'fetch', T, C['data'], 'bold')
+    g.line(178, 146, 326, 146, C['data'], arrow='ag')
+    g.text(656, 134, 'with token', T, C['data'], 'bold')
+    g.line(582, 146, 730, 146, C['data'], arrow='ag')
+    g.text(252, 211, 'Git objects', T, C['data'], 'bold')
+    g.line(332, 176, 184, 176, C['data'], arrow='ag')
+    g.line(178, 254, 326, 254, C['danger'], arrow='ar')
+    g.text(598, 246, 'refused: push, another', T, C['danger'], 'bold', 'start')
+    g.text(598, 276, 'repository, the token', T, C['danger'], 'bold', 'start')
+    g.save('broker')
+
+def diagnose_steps():
+    rows = [('Execution, memory', 'daemon still running', C['danger']), ('Workspace, storage', 'files clean', C['data']), ('Network, broker', 'socket still open', C['danger']), ('Host, devices', 'unchecked', C['neutral'])]
+    for step in (1, 2):
+        g = SVG(900, 250)
+        for i, (d, found, col) in enumerate(rows):
+            y = 6 + i * 62
+            shown = step == 2 or i == 1
+            g.rect(120, y, 330, 52, fill=AME_L, stroke=AME, sw=2)
+            g.text(140, y + 35, d, T, AME, 'bold', 'start')
+            g.text(480, y + 35, found if shown else 'unchecked', T, col if shown else C['neutral'], 'bold' if shown and i < 3 else 'normal', 'start')
+        g.save(f'diagnose_step{step}')
 
 def egress_steps():
     # The packet filter sits on the only path out; it admits traffic to the
@@ -402,6 +446,8 @@ if __name__ == '__main__':
     attenuate_steps()
     revoke_steps()
     envelopes_steps()
+    broker()
+    diagnose_steps()
     overlay_steps()
     egress_steps()
     reset_steps()

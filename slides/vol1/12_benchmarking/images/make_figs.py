@@ -106,7 +106,7 @@ for k in (1, 2, 3):
     ax.text(-15, y - 0.19, 'sends on a schedule', ha='right', va='center', fontsize=10, color=C['text'], alpha=alpha)
     ax.text(1010, y, f'{slow} slow requests', va='center', fontsize=11, fontweight='bold', color=C['danger'], alpha=alpha)
     if k >= 3:
-        ax.text(500, -0.34, f'Coordinated omission: closed loop hides {slow - 1} of {slow} slow requests', ha='center', va='center', fontsize=11, fontweight='bold', color=C['danger'], bbox=dict(facecolor=C['danger_l'], edgecolor=C['danger'], boxstyle='round,pad=0.25', lw=1.2))
+        ax.text(500, -0.34, f'Coordinated omission: closed loop hides {slow - 1} of {slow} slow requests', ha='center', va='center', fontsize=11, fontweight='bold', color=C['danger'])
     ax.set_xlim(0, 1000)
     ax.set_ylim(-0.62, 2.55)
     ax.set_yticks([])
@@ -195,7 +195,7 @@ for k in (1, 2, 3):
     ax.set_xlabel('Training throughput (images/s per H100)')
     sp.save(fig, out / f'mfu_step{k}.svg')
 for k in (1, 2, 3):
-    fig, axes = plt.subplots(1, 3, figsize=(4.3, 2.35), gridspec_kw=dict(width_ratios=[3, 2, 2], wspace=0.5))
+    fig, axes = plt.subplots(1, 3, figsize=(5.4, 2.7), gridspec_kw=dict(width_ratios=[3, 2, 2], wspace=0.42))
     a1, a2, a3 = axes
     iso = [50, 15, 2]
     a1.bar([0, 1, 2], iso, color=[C['data'], C['data'], C['compute']], width=0.62)
@@ -238,7 +238,7 @@ for k in (1, 2, 3):
     a3.set_xticklabels(['CPU', 'Acc.'], fontsize=10)
     a3.set_title('Energy (mJ)', fontsize=11.5, fontweight='bold', alpha=al3)
     a3.set_yticks([0, 1, 2])
-    tag(a1, 'Illustrative (Lighthouse 12.2)', (0.0, -0.5))
+    tag(a1, 'Illustrative (Lighthouse 12.2)', (0.0, -0.33))
     sp.save(fig, out / f'waterfall_step{k}.svg')
 lee_rows = [dict(label='iPhone Xs, TFLite GPU', value=2.3, color='compute', text='2.3 ms', step=1), dict(label='iPhone Xs, Metal (MPSCNN)', value=4.1, color='compute', text='4.1 ms', step=1), dict(label='iPhone Xs, Core ML', value=7.1, color='compute', text='7.1 ms  (3.1×)', step=1), dict(label='Pixel 3, TFLite GPU', value=12.5, color='memory', text='12.5 ms', step=2), dict(label='Pixel 3, TFLite CPU', value=51.7, color='memory', text='51.7 ms  (4.1×)', step=2)]
 for k in (1, 2):
@@ -555,12 +555,27 @@ thumb('thumb_mfu', _mfu)
 thumb('thumb_scen', _scen)
 thumb('thumb_throttle', _throttle)
 
-def _next(ax):
-    for y, c, mid in ((1, C['memory'], 5.0), (0, C['compute'], 5.15)):
-        xs = [mid - 0.4 + 0.2 * i for i in range(5)]
-        ax.plot([min(xs), max(xs)], [y, y], color=c, lw=10, alpha=0.3, solid_capstyle='round')
-        ax.plot(xs, [y] * 5, 'o', ms=13, color=c, mec='white', mew=1.5, clip_on=False)
-    ax.set_xlim(4.35, 5.8)
-    ax.set_ylim(-0.7, 1.7)
-thumb('thumb_next', _next, size=(2.9, 1.8))
+# Next lecture: the two published scores, computed from the logged runs
+# (mean of the middle three of five runs times the scaling.json factor).
+import csv
+_runs = {}
+with open(out / 'data' / 'mlperf_training_v4_0_resnet_runs.csv') as fh:
+    for r_ in csv.DictReader(line for line in fh if not line.startswith('#')):
+        _runs.setdefault(r_['label'], []).append((r_['status'] != 'success', float(r_['minutes'])))
+def _score(label):
+    mid = sorted(_runs[label])[1:4]
+    return sum(m for _, m in mid) / 3 * 1.0042232
+fig, ax = plt.subplots(figsize=(4.2, 1.9))
+for y, name, label, col in ((1, 'Dell XE9680', 'Dell XE9680 8x H100', 'compute'), (0, 'NVIDIA Eos', 'Eos 8x H100', 'memory')):
+    v = _score(label)
+    ax.barh(y, v, color=C[col], height=0.6)
+    ax.text(v + 0.25, y, f'{v:.2f} min', va='center', fontsize=13, fontweight='bold', color=C[col])
+    ax.text(-0.3, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+ax.set_xlim(0, 18.5)
+ax.set_xticks([0, 5, 10, 15])
+ax.set_ylim(-0.6, 1.6)
+ax.set_yticks([])
+ax.spines['left'].set_visible(False)
+ax.set_xlabel('Minutes to 75.9% top-1 (published)')
+sp.save(fig, out / 'next_scores.svg')
 print('figures written')

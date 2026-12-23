@@ -7,7 +7,7 @@ scenario values and results, labels use the formatted strings the slides print
 (deckvals val/num). Diagram coordinates, axis ranges, tick positions, and
 label offsets are layout. "CE" is the rendered chapter. Sources:
 
-  - Hook, bill, layout, watermark, survival, check, invalidation bars: the
+  - Hook, bill, layout, watermark, survival: the
     chapter's Napkin Math 4.1 to 4.4, equation 6, and Exercise 6, as
     MLSysIM Scenarios (scenario values, illustrative).
   - Diagrams redrawn at slide size from the chapter's figures:
@@ -135,7 +135,8 @@ def hook():
         ax.set_xticks([0, fixed_k, limit_k, window_k])
         ax.set_xlabel('Thousand tokens in one 128K-token request (illustrative)')
         sp.save(fig, out / f'hook_step{k}.svg')
-    fig, ax = plt.subplots(figsize=(2.4, 0.9))
+    # Synthesis slide: the same overflow as one full-width strip
+    fig, ax = plt.subplots(figsize=(6.2, 0.9))
     x = 0
     for lab, v, col in fixed:
         ax.barh(0, v / 1000, left=x / 1000, color=col, height=0.55, edgecolor='white')
@@ -144,21 +145,18 @@ def hook():
     for t in range(overflow):
         left = start_obs + t * obs
         over = left + obs > limit
-        ax.barh(0, obs / 1000, left=left / 1000, height=0.55, color=C['danger'] if over else '#fbbf24', edgecolor='white', lw=0.6)
-    ax.plot([limit / 1000] * 2, [-0.36, 0.36], color=C['danger'], lw=1.8, ls='--')
-    ax.text(0, 0.36, 'Instructions\nand tools 15K', ha='left', va='bottom', fontsize=11, color=C['text'])
-    ax.text(window_k, 0.36, 'Output\nreserve 8K', ha='right', va='bottom', fontsize=11, color=C['neutral'])
-    ax.text(15.0, -0.34, 'Task state 24K', ha='left', va='top', fontsize=11, color=C['text'])
+        ax.barh(0, obs / 1000, left=left / 1000, height=0.55, color=C['danger'] if over else '#fbbf24', edgecolor='white', lw=0.8)
+    ax.text(root / 2000, -0.34, 'Instructions\nand tools 15K', ha='center', va='top', fontsize=10.5, color=C['text'])
+    ax.text((root + state / 2) / 1000 + 1.5, -0.34, 'Task state\n24K', ha='center', va='top', fontsize=10.5, color=C['text'])
+    ax.text((limit + reserve / 2) / 1000, -0.34, 'Output\nreserve 8K', ha='center', va='top', fontsize=10.5, color=C['neutral'])
+    ax.text((start_obs + limit) / 1000 / 2, 0.36, 'Turn 21 needs 84,000 > 81,000 tokens', ha='center', va='bottom', fontsize=11.5, color=C['danger'], fontweight='bold')
     ax.set_xlim(0, window_k)
-    ax.set_ylim(-0.75, 0.4)
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
-    ax.set_xticks([0, fixed_k, limit_k])
-    ax.set_xlabel('Thousand tokens in one\n128K-token request (illustrative)')
-    sp.save(fig, out / 'hook_col.svg')
+    ax.set_ylim(-0.9, 0.6)
+    ax.axis('off')
+    sp.save(fig, out / 'hook_strip.svg')
 
 def recall_fig():
-    fig, ax = plt.subplots(figsize=(4.2, 1.5))
+    fig, ax = plt.subplots(figsize=(4.0, 2.0))
     for y, lab, key, ck in [(1, 'Resend', 'rs_resent', 'danger'), (0, 'Reuse prefix', 'rs_fresh', 'memory')]:
         v = {'Resend': 892500.0, 'Reuse prefix': 51500.0}[lab]
         ax.barh(y, v / 1000, color=C[ck], height=0.6)
@@ -199,6 +197,7 @@ def partition():
         s = Svg(900, 340)
         for y, lab, col in [(68, 'reserve', V['gray']), (174, 'results', V['act_t']), (214, 'state', V['ctx_t']), (252, 'tools', '#475569'), (276, 'system', '#475569')]:
             s.text(96, y, lab, size=18, anchor='end', fill=col, weight='bold')
+        s.text(96, 92, 'input limit', size=18, anchor='end', fill=V['bad_t'], weight='bold')
         panel(s, 102, 'A. Append every result', [2, 4, 6], [100, 68, 36], True, 'task state squeezed', V['bad_t'])
         if k == 2:
             panel(s, 470, 'B. Select for the next step', [2, 2, 2], [100, 100, 100], False, 'task state keeps its share', V['ctx_t'])
@@ -321,7 +320,7 @@ def liu():
 def dilution():
     n = np.logspace(1, 5.3, 200)
     w = [100 * calc_softmax_target_weight(6.0, [(int(c) - 1, -2.0)]) for c in n]
-    fig, ax = plt.subplots(figsize=(3.5, 2.0))
+    fig, ax = plt.subplots(figsize=(3.7, 2.6))
     ax.plot(n, w, color=C['text'], lw=3)
     for keys, pct, kx, v, col, short in [('dil_short', 'dil_short_pct', 100, 100 * 0.9678567044, C['data'], True), ('dil_long', 'dil_long_pct', 100000, 100 * 0.02894697226, C['danger'], False)]:
         ax.plot([kx], [v], 'o', color=col, ms=10, zorder=5)
@@ -469,9 +468,6 @@ def survival():
     ax.set_ylabel('Constraint\nsurvives (%)')
     sp.save(fig, out / 'survival.svg')
 
-def check_pays():
-    sp.hbars(out / 'check_pays.svg', [('No check', 9.979213442, 'danger', '$9.98'), ('Host check', 3.992652475, 'data', '$3.99')], '', log=False, size=(3.2, 1.3), xlabel='Cost per accepted task, $')
-
 def inval_graph():
     """Canvas 900 x 350."""
     for k in (1, 2, 3):
@@ -520,12 +516,9 @@ def inval_graph():
         s.text(450, 338, msg[0], size=18, anchor='middle', fill=msg[1], weight='bold')
         s.save(f'inval_step{k}.svg')
 
-def inval_bars():
-    sp.hbars(out / 'inval_bars.svg', [('Replace in place', 31174.0, 'compute', '31,174'), ('Append a notice', 128.0, 'data', '128')], '', log=False, size=(3.1, 1.3), xlabel='Tokens prefilled again')
-
 def shi_bars():
     rows = [('Base', 95.0, 'data', '95.0%'), ('+ 1 irrelevant', 72.4, 'danger', '72.4%'), ("+ 'ignore it'", 77.8, 'compute', '77.8%')]
-    sp.hbars(out / 'shi.svg', rows, '', log=False, size=(3.3, 1.5), xlabel='Math accuracy (%)')
+    sp.hbars(out / 'shi.svg', rows, '', log=False, size=(3.6, 2.0), xlabel='Math accuracy (%)')
 
 def artifacts():
     terminal('art_vllm.svg', ['@staticmethod', 'def hash_block_tokens(is_first_block: bool, prev_block_hash: Optional[int],', '                      cur_block_token_ids: List[int]) -> int:', '    """Computes a hash value corresponding to the contents of a block and', '    the contents of the preceding block(s). ...', '    assert (prev_block_hash is None) == is_first_block', '    return hash((is_first_block, prev_block_hash, *cur_block_token_ids))'], size=17, title='vllm/core/block/prefix_caching_block.py, v0.6.0, lines 834 to 855 (docstring cut)', marks={6: '#16a34a'}, dim={3, 4})
@@ -539,8 +532,8 @@ def artifacts():
     terminal('art_pytest.svg', py, size=17, title='pytest -q tests/test_pool.py   at r17 (toy pool, real run, excerpt)', marks={0: '#d97706', 1: '#d97706', 2: '#d97706', len(py) - 1: '#dc2626'})
     ga = (HERE / 'artifacts' / 'git_apply_r18.txt').read_text().splitlines()
     terminal('art_gitapply.svg', ga, size=18, title='git apply --check -v stale_from_r17.patch   at r18 (real run)', marks={len(ga) - 1: '#dc2626', len(ga) - 2: '#dc2626'})
-    terminal('art_inotify.svg', ['Inotify reports only events that a user-space program triggers', 'through the filesystem API.  As a result, it does not catch remote', 'events that occur on network filesystems.', '...', 'robust applications should allow for the fact that bugs in the', 'monitoring logic or races of the kind described below may leave', 'the cache inconsistent with the filesystem state.  It is probably', 'wise to do some consistency checking, and rebuild the cache when', 'inconsistencies are detected.'], size=18, title='man 7 inotify   (Linux man-pages 6.19, 2026-02-14)', marks={6: '#d97706'})
-    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():             # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                    # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                   # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], size=18, title='Listing 2, condensed: every compared value comes from the host', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
+    terminal('art_inotify.svg', ['Inotify reports only events that a user-space program triggers', 'through the filesystem API.  As a result, it does not catch remote', 'events that occur on network filesystems.', '...', 'robust applications should allow for the fact that bugs in the', 'monitoring logic or races of the kind described below may leave', 'the cache inconsistent with the filesystem state.  It is probably', 'wise to do some consistency checking, and rebuild the cache when', 'inconsistencies are detected.'], size=18, title='man 7 inotify   (Linux man-pages 6.19, 2026-02-14)', marks={6: '#d97706', 7: '#d97706', 8: '#d97706'})
+    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():                               # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                                      # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                                     # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], w=1130, size=18, title='Listing 2, condensed: every compared value comes from the host', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
 if __name__ == '__main__':
     hook()
     recall_fig()
@@ -557,9 +550,7 @@ if __name__ == '__main__':
     maynez()
     sawtooth()
     survival()
-    check_pays()
     inval_graph()
-    inval_bars()
     shi_bars()
     artifacts()
     print('figures written to', out)

@@ -176,7 +176,7 @@ def capture(step):
     ax.set_xticks([-8, 0, 8, 16, 24, 32])
     ax.set_xlabel('time from the exposure midpoint (ms)', fontsize=10.5)
     ax.barh(1.9, 16.0, left=-16.0 / 2, height=0.5, color=C['sense'])
-    ax.text(0, 1.9, 'exposure 16 ms', color='white', ha='center', va='center', fontsize=10, fontweight='bold')
+    ax.text(-16.0 / 2 - 0.6, 1.9, 'exposure 16 ms', color=C['sense'], ha='right', va='center', fontsize=10, fontweight='bold')
     ax.axvline(0, color=C['permit'], lw=2)
     ax.text(0.4, 2.5, 'capture epoch t₀ (midpoint)', color=C['permit'], fontsize=10.5, fontweight='bold', va='center')
     if step >= 2:
@@ -217,42 +217,9 @@ def kitti_strip():
     ax.text(vf - 1.5, 1.32, 'faces forward:\ntriggers cameras', fontsize=10, color=C['permit'], ha='right', va='center', fontweight='bold')
     for c, y, col in [('image_02', 0.85, C['propose']), ('image_03', 0.85, C['propose']), ('image_00', 0.3, C['neutral']), ('image_01', 0.3, C['neutral'])]:
         ax.plot([cams[c]], [y], 'o', ms=7, color=col, mec='white', mew=1)
-    ax.text(cams['image_02'] + 2.5, 0.85, f"color stamps +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
-    ax.text(cams['image_00'] + 2.5, 0.3, f"gray stamps +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
+    ax.text(cams['image_02'] + 4.5, 0.85, f"color stamps +{cams['image_02'] - vf:.1f}", fontsize=10, color=C['propose'], va='center', fontweight='bold')
+    ax.text(cams['image_00'] + 4.5, 0.3, f"gray stamps +{cams['image_00'] - vf:.1f}", fontsize=10, color=C['neutral'], va='center', fontweight='bold')
     save(fig, 'kitti_strip')
-
-def rows(step):
-    fig, ax = plt.subplots(figsize=cm(6.2, 4.2))
-    fig.subplots_adjust(0.24, 0.22, 0.96, 0.78)
-    r = np.array([0, 3040])
-    x = 1.5 * r * 16.6 / 3040
-    blur = 24.0
-    if step == 1:
-        r0 = np.array([0, 260])
-        x0 = 1.5 * r0 * 16.6 / 3040
-        ax.fill_betweenx(r0, x0 - blur / 2, x0 + blur / 2, color=C['sense_l'], lw=0)
-        ax.plot(x0, r0, color=C['sense'], lw=2.6)
-        ax.text(22, 1520, '3,040 rows in 16.6 ms\nbottom skew = ? mm', color=C['neutral'], fontsize=10.5, fontweight='bold', ha='center', va='center', bbox=dict(boxstyle='round,pad=0.28', fc='#F8FAFC', ec=C['neutral'], ls='--', lw=1.2))
-    else:
-        ax.fill_betweenx(r, x - blur / 2, x + blur / 2, color=C['sense_l'], lw=0)
-        ax.plot(x, r, color=C['sense'], lw=2.6)
-        ax.text(24.9 + 1.4, 3040 - 140, '24.9 mm', color=C['sense'], fontsize=9.5, fontweight='bold', va='center', ha='left')
-    if step >= 3:
-        ax.axvline(50.0, color=C['veto'], lw=1.8, ls='--')
-        ax.text(47.2, 220, '50 mm\nlimit', color=C['veto'], fontsize=10.0, ha='right', va='top', fontweight='bold')
-    ax.set_ylim(3040 + 180, -180)
-    ax.set_xlim(-15, 58)
-    ax.set_yticks([0, 1000, 2000, 3040])
-    ax.set_yticklabels(['0', '1,000', '2,000', '3,040'])
-    ax.set_ylabel('image row', fontsize=10.5)
-    ax.set_xlabel('camera position (mm)', fontsize=10.5)
-    ax.tick_params(labelsize=10)
-    top = ax.secondary_xaxis('top', functions=(lambda d: d / 1.5, lambda t: t * 1.5))
-    top.set_xticks([0, 16.0 / 2, 16.6, 33])
-    top.set_xticklabels(['0', '8', '16.6', '33'])
-    top.set_xlabel('row read time (ms)', fontsize=10.5)
-    top.tick_params(labelsize=10)
-    save(fig, f'rows_step{step}')
 
 def capture_ring(step):
     """Shared capture ring in three steps, drawn at slot size (Explore: Shared Capture Buffer)."""
@@ -561,24 +528,24 @@ def inset(step):
     save(fig, f'inset_step{step}')
 
 def veto():
-    fig, ax = plt.subplots(figsize=cm(14.6, 4.4))
+    fig, ax = plt.subplots(figsize=cm(14.6, 4.7))
     fig.subplots_adjust(0.17, 0.24, 0.98, 0.97)
     ax.set_xlim(0, 1000)
-    ax.set_ylim(-0.4, 2.6)
-    ax.set_yticks([0.3, 1.3, 2.2])
+    ax.set_ylim(-0.3, 2.9)
+    ax.set_yticks([0.3, 1.3, 2.55])
     ax.set_yticklabels(['permission\npath', 'lidar\n(20 Hz)', 'vision-language\nmodel (2 Hz)'], fontsize=10)
     for s in ('left', 'top', 'right'):
         ax.spines[s].set_visible(False)
     ax.tick_params(axis='y', length=0)
     ax.set_xlabel('time (ms)', fontsize=10.5)
     for t in np.arange(0, 1000, 500.0):
-        ax.barh(2.2, 500.0 - 30, left=t + 15, height=0.45, color=C['propose_l'], ec=C['propose'], ls='--')
-        ax.text(t + 500.0 / 2, 2.2, '"clear aisle"', ha='center', va='center', fontsize=10.5, color=C['propose'], fontweight='bold')
+        ax.barh(2.55, 500.0 - 30, left=t + 15, height=0.45, color=C['propose_l'], ec=C['propose'], ls='--')
+        ax.text(t + 500.0 / 2, 2.55, '"clear aisle"', ha='center', va='center', fontsize=10.5, color=C['propose'], fontweight='bold')
     hit = 650
     for t in np.arange(0, 1000, 50.0):
         col = C['veto'] if t >= hit else C['sense']
         ax.plot([t + 50.0 / 2], [1.3], 'o', ms=6.5, color=col)
-    ax.text(hit + 60, 1.6, 'return inside the envelope', color=C['veto'], fontsize=10, fontweight='bold', va='bottom', ha='right', bbox=dict(fc='white', ec='none', pad=0.5))
+    ax.text(hit + 60, 1.58, 'return inside the envelope', color=C['veto'], fontsize=10, fontweight='bold', va='bottom', ha='right', bbox=dict(fc='white', ec='none', pad=0.5))
     ax.barh(0.3, hit + 50, left=0, height=0.4, color=C['permit_l'], ec=C['permit'])
     ax.text(330, 0.3, 'admits', ha='center', va='center', fontsize=10.5, color=C['permit'], fontweight='bold')
     ax.barh(0.3, 1000 - hit - 50, left=hit + 50, height=0.4, color=C['veto'])
@@ -645,7 +612,6 @@ if __name__ == '__main__':
         capture(s)
     kitti_strip()
     for s in (1, 2, 3):
-        rows(s)
         capture_ring(s)
     kitti_sweep()
     frames()

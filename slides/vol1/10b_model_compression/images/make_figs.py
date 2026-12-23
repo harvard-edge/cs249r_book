@@ -197,7 +197,7 @@ pos = np.array([0.001953125, 0.00390625, 0.005859375, 0.0078125, 0.009765625, 0.
 s_int = 3.527559055
 int_levels = s_int * np.arange(1, 127 + 1)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
+    fig, ax = plt.subplots(figsize=(8.0, 2.1))
     ax.vlines(pos, 1.0, 1.6, color=C['memory'], lw=1.1)
     ax.text(0.0013, 1.95, 'FP8 E4M3: 126 positive values, 55 of them below 1', fontsize=12, fontweight='bold', color=C['memory'])
     a = 1.0 if k == 2 else 0.0
@@ -321,8 +321,6 @@ for k in (1, 2):
     ax.set_xlabel('Real value x (3-bit grid, s = 0.5)')
     ax.set_ylabel('Error after round trip')
     sp.save(fig, out / f'rounderr_step{k}.svg')
-zp_rows = [dict(label='Symmetric weights (z = 0)', value=59.1, color='danger', text='59.1'), dict(label='Asymmetric weights (z ≠ 0)', value=70.3, color='data', text='70.3'), dict(label='Float', value=70.9, color='neutral', text='70.9')]
-bars_save(out / 'zeropoint.svg', zp_rows, [1, 1, 1], xlim=(0, 82), size=(6.6, 1.25), label_size=15, text_size=15, axis_size=14, xlabel='MobileNet-v1 top-1 (%), INT8 post-training, per-channel weights')
 import csv
 # 2-step calibration range comparison matching vol1:fig-calibration-ranges (§10.3.3)
 # Step 1: mapping geometry; Step 2: trace test input x = 1.2 (clips on symmetric -> err 0.20; exact on asymmetric -> q = 89)
@@ -391,7 +389,7 @@ def _eval_clip_rmse(beta):
 
 # 3-step real histogram matching vol1:fig-resnet-activations-histogram (§10.3.3)
 for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(5.8, 2.45))
+    fig, ax = plt.subplots(figsize=(7.8, 2.6))
     for left, right, mid, cnt in _wu_bins:
         if cnt <= 0:
             continue
@@ -407,20 +405,20 @@ for k in (1, 2, 3):
         ax.bar(mid, cnt, width=(right - left) * 0.94, color=fc, edgecolor=ec, lw=0.4)
     # Step 1: Max threshold (always shown)
     ax.axvline(2.0922, color=C['danger'], lw=1.9, ls='--')
-    ax.text(2.06, 4.2e6, 'Max: 2.09\nRMSE 0.00241', color=C['danger'], fontsize=10.5, fontweight='bold', ha='right', va='top')
+    ax.text(2.06, 2e9, 'Max: 2.09\nRMSE 0.00241', color=C['danger'], fontsize=10.5, fontweight='bold', ha='right', va='top')
     # Step 2: Entropy & 99.99% thresholds
     a2 = 1.0 if k >= 2 else 0.0
     ax.axvline(1.3940, color=C['data'], lw=2.0, ls='--', alpha=a2)
-    ax.text(1.43, 1.3e5, 'KL-entropy: 1.39\nRMSE 0.00158\n(−34%)', color=C['data'], fontsize=10.5, fontweight='bold', ha='left', va='top', alpha=a2)
+    ax.text(1.43, 1.2e7, 'KL-entropy: 1.39\nRMSE 0.00158\n(−34%)', color=C['data'], fontsize=10.5, fontweight='bold', ha='left', va='top', alpha=a2)
     ax.axvline(1.1221, color=C['memory'], lw=1.8, ls=':', alpha=a2)
-    ax.text(1.09, 4.2e6, '99.99%: 1.12\nRMSE 0.00161', color=C['memory'], fontsize=10.5, fontweight='bold', ha='right', va='top', alpha=a2)
+    ax.text(1.09, 1.2e7, '99.99%: 1.12\nRMSE 0.00161', color=C['memory'], fontsize=10.5, fontweight='bold', ha='right', va='top', alpha=a2)
     # Step 3: Over-clip at 0.50
     a3 = 1.0 if k >= 3 else 0.0
     ax.axvline(0.50, color=C['compute'], lw=2.0, ls='-', alpha=a3)
-    ax.text(0.53, 8.0e3, 'Over-clip: 0.50\nRMSE 0.0390 (24.6×)', color=C['compute'], fontsize=10.5, fontweight='bold', ha='left', va='top', alpha=a3, bbox=dict(facecolor='white', edgecolor='none', pad=1.0, alpha=0.92 if k >= 3 else 0.0))
+    ax.text(0.53, 2e9, 'Over-clip: 0.50\nRMSE 0.0390 (24.6×)', color=C['compute'], fontsize=10.5, fontweight='bold', ha='left', va='top', alpha=a3)
     ax.set_yscale('log')
     ax.set_xlim(0.0, 2.22)
-    ax.set_ylim(0.5, 1.1e7)
+    ax.set_ylim(0.5, 3e9)  # headroom so no label covers a bar
     ax.set_yticks([1, 1e2, 1e4, 1e6])
     ax.set_xticks([0.0, 0.5, 1.0, 1.5, 2.0])
     ax.set_ylabel('Count (log)')
@@ -520,7 +518,7 @@ ax.text(0.3, 1, '7.3 thousand: bar cut off', va='center', fontsize=12, fontweigh
 sp.save(fig, out / 'gptq.svg')
 awq_rows = [dict(label='FP16', value=10.86, color='neutral', text='10.86'), dict(label='INT3, round to nearest', value=23.54, color='danger', text='23.54'), dict(label='Keep 1% by weight size', value=22.37, color='compute', text='22.37'), dict(label='Keep 1% by activation size', value=11.39, color='data', text='11.39')]
 for k in (1, 2):
-    bars_save(out / f'awq_step{k}.svg', awq_rows, [1, 1, k >= 2, k >= 2], xlim=(0, 30), size=(5.8, 2.1), xlabel='OPT-6.7B WikiText perplexity (lower is better)')
+    bars_save(out / f'awq_step{k}.svg', awq_rows, [1, 1, k >= 2, k >= 2], xlim=(0, 30), size=(6.4, 2.3), xlabel='OPT-6.7B WikiText perplexity (lower is better)')
 RIDGE, ROOF = (100.0, 1.0)
 xs = np.logspace(-1.5, 4.5, 300)
 MS16, MS4 = ('65', '21')
@@ -598,31 +596,9 @@ px_rows = [dict(label='FP32, CPU', value=105.0, color='neutral', text='105 ms'),
 bars_save(out / 'pixel2.svg', px_rows, [1, 1, 1], xlim=(0, 150), size=(4.0, 1.5), label_size=15, text_size=15, axis_size=14, vlines=[(FRAME_MS, FRAME_LABEL, 'danger')], boxed=True, xlabel='MobileNetV2 on a Pixel 2, one image (ms)')
 stream_rows = [dict(label='MobileNetV2, FP32', value=0.27, color='memory', text='0.27 ms: 1% of a frame'), dict(label='ResNet-50, FP32', value=1.996643125, color='memory', text='2 ms'), dict(label='GPT-2 XL, FP16', value=59.0, color='danger', text='59 ms per token')]
 bars_save(out / 'stream.svg', stream_rows, [1, 1, 1], xlim=(0, 80), size=(3.6, 1.6), label_size=15, text_size=15, axis_size=14, vlines=[(FRAME_MS, FRAME_LABEL, 'compute')], boxed=True, xlabel='Read every weight once at 51.2 GB/s (ms)')
-stages = ['FP32, CPU', 'Pruned, CPU', 'Pruned INT8,\naccelerator']
-memv = [14.0, 10.4, 2.6]
-timev = [125.0, 87.0, 20.0]
-for k in (2,):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.4, 1.55), sharey=True, gridspec_kw={'wspace': 0.12})
-    for ax, vals, ck, unit, ttl in ((a1, memv, 'memory', 'MB', 'Weight memory (MB)'), (a2, timev, 'compute', 'ms', 'Frame time (ms)')):
-        for i, v in enumerate(vals):
-            a = 1.0 if i < k else 0.0
-            y = 2 - i
-            ax.barh(y, v, color=C[ck], height=0.62, alpha=a)
-            ax.text(v + max(vals) * 0.04, y, f'{v:g} {unit}', ha='left', va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
-        ax.set_xlim(0, max(vals) * 1.6)
-        ax.set_xticks([])
-        ax.spines['bottom'].set_visible(False)
-        ax.spines['left'].set_color(C['neutral'])
-        ax.set_title(ttl, fontsize=13, fontweight='bold')
-    a1.set_yticks(range(3))
-    a1.set_yticklabels(stages[::-1], fontsize=13)
-    a1.tick_params(axis='y', length=0)
-    a2.tick_params(axis='y', length=0)
-    a1.set_ylim(-0.5, 2.5)
-    a2.axvline(FRAME_MS, color=C['danger'], lw=1.5, ls='--')
-    a2.text(FRAME_MS + 3, -0.45, '33 ms budget', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='bottom')
-    fig.text(0.01, -0.08, 'Illustrative scenario', fontsize=12.5, color=C['neutral'])
-    sp.save(fig, out / f'waterfall_step{k}.svg')
+# Recall slide: frame time only, drawn like stream.svg beside it
+blur_rows = [dict(label='FP32', value=125.0, color='danger', text='125 ms'), dict(label='Pruned', value=87.0, color='danger', text='87 ms')]
+bars_save(out / 'blur_frame.svg', blur_rows, [1, 1], xlim=(0, 170), size=(3.6, 1.6), label_size=15, text_size=15, axis_size=14, vlines=[(FRAME_MS, FRAME_LABEL, 'compute')], boxed=True, xlabel='Blur model on the phone CPU (ms), illustrative')
 fig, axes = plt.subplots(1, 2, figsize=(5.8, 1.55))
 for ax, key, title, ck in ((axes[0], 'tg', 'Generate, tokens/s', 'memory'), (axes[1], 'pp', 'Read the prompt, tokens/s', 'compute')):
     rows = [('F16', f'lb_{key}16'), ('Q8_0', f'lb_{key}8'), ('Q4_0', f'lb_{key}4')]

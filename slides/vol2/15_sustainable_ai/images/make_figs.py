@@ -101,7 +101,7 @@ for k in (1, 2):
     power_energy(k)
 RACK_ROWS = [('GPUs (32 × 700 W)', 22.4, 'compute'), ('Host CPUs, DRAM', 3.2, 'memory'), ('NVSwitch', 1.6, 'network'), ('InfiniBand', 0.8, 'network'), ('Conversion in IT', 2.8, 'neutral')]
 
-def rack_fig(k, size=(5.8, 2.3), fs=14):
+def rack_fig(k, size=(5.8, 1.7), fs=13):
     fig, ax = plt.subplots(figsize=size)
     left = 0
     for i, (lab, v, ck) in enumerate(RACK_ROWS):
@@ -123,7 +123,7 @@ def rack_fig(k, size=(5.8, 2.3), fs=14):
 for k in (1, 2, 3):
     rack_fig(k)
 
-def chain_fig(k, size=(5.9, 2.4), fs=11.5):
+def chain_fig(k, size=(5.9, 1.9), fs=12):
     fig, ax = plt.subplots(figsize=size)
     w, gap = (2.3, 0.45)
     boxes = [('GPU', '21.6 GWh', '30.84M GPU-h\n× 700 W', 'compute'), ('IT', '29.7 GWh', '× 1.375 host,\nfabric', 'memory'), ('Facility', '33.2 GWh', '× PUE 1.12', 'neutral'), ('CO$_2$', '14,262 t', '× 429 g/kWh\n(US average)', 'danger')]
@@ -131,7 +131,7 @@ def chain_fig(k, size=(5.9, 2.4), fs=11.5):
         x = i * (w + gap)
         a = 1.0 if k > i else 0.0
         ax.add_patch(FancyBboxPatch((x, 0.75), w, 1.05, boxstyle='round,pad=0.02,rounding_size=0.08', facecolor=C[ck + '_l'], edgecolor=C[ck], lw=1.8, alpha=a))
-        ax.text(x + w / 2, 1.55, title, ha='center', va='center', fontsize=fs, fontweight='bold', color=C[ck], alpha=a)
+        ax.text(x + w / 2, 1.53, title, ha='center', va='center', fontsize=fs, fontweight='bold', color=C[ck], alpha=a)
         ax.text(x + w / 2, 1.08, value, ha='center', va='center', fontsize=fs + 1.5, fontweight='bold', color=C['text'], alpha=a)
         ax.text(x + w / 2, 0.45, how, ha='center', va='center', fontsize=fs - 1, color=C['text'], alpha=a)
         if i > 0:
@@ -214,10 +214,22 @@ def patterson_fig(size=(4.4, 2.6), fs=16):
     ax.set_xticklabels(['1', '10', '100', '1,000'])
     ax.set_yticks([10, 100, 1000])
     ax.set_yticklabels(['10', '100', '1,000'])
-    ax.grid(color=C['grid'], lw=0.6)
     sp.save(fig, out / 'patterson.svg')
 patterson_fig()
-sp.hbars(out / 'energy_ladder.svg', [('DRAM operand (FP32)', 640.0, 'memory', '640 pJ'), ('GPU FLOP', 10.0, 'compute', '10 pJ')], 'pJ', log=False, size=(5.0, 1.25), xlabel=None)
+def value_bars(path, rows, size, fs=13):
+    """Horizontal bars with the value printed at each end, so no axis or grid."""
+    fig, ax = plt.subplots(figsize=size)
+    top = max(v for _, v, _, _ in rows)
+    for i, (lab, v, ck, txt) in enumerate(rows):
+        y = len(rows) - 1 - i
+        ax.barh(y, v, color=C[ck], height=0.64)
+        ax.text(-0.015 * top, y, lab, ha='right', va='center', fontsize=fs, fontweight='bold')
+        ax.text(v + 0.015 * top, y, txt, ha='left', va='center', fontsize=fs, fontweight='bold', color=C[ck])
+    ax.set_xlim(0, top * 1.2)
+    ax.set_ylim(-0.5, len(rows) - 0.5)
+    hide_axis(ax)
+    sp.save(fig, path)
+value_bars(out / 'energy_ladder.svg', [('DRAM operand (FP32)', 640.0, 'memory', '640 pJ'), ('GPU FLOP', 10.0, 'compute', '10 pJ')], size=(4.6, 1.15), fs=13)
 
 def embodied_fig(k, size=(5.8, 2.9), fs=13):
     fig, ax = plt.subplots(figsize=size)
@@ -249,7 +261,7 @@ def embodied_fig(k, size=(5.8, 2.9), fs=13):
 for k in (1, 2):
     embodied_fig(k)
 
-def breakeven_fig(k, size=(4.4, 2.6), fs=16):
+def breakeven_fig(k, size=(4.8, 3.2), fs=15.5):
     fig, ax = plt.subplots(figsize=size)
     saved_kwh_day = 8.4
     life_days = 1095.0
@@ -257,7 +269,7 @@ def breakeven_fig(k, size=(4.4, 2.6), fs=16):
     ax.axhline(EMBODIED_KG, color='#8B5A2B', lw=2.2, ls='--')
     ax.text(1.15, EMBODIED_KG - 12, '164 kg to make', va='top', fontsize=fs - 2, color='#8B5A2B', fontweight='bold')
     ax.axvline(life_days, color=C['neutral'], lw=1.2, ls=':')
-    ax.text(life_days * 0.90, 288, '3-year\nlife', ha='right', va='top', fontsize=fs - 3, color=C['neutral'])
+    ax.text(life_days, 306, '3-year life', ha='center', va='bottom', fontsize=fs - 3, color=C['neutral'])
     if k >= 2:
         us = saved_kwh_day * GRID['US average'] / 1000 * days
         ax.plot(days, us, color=C['danger'], lw=3)
@@ -269,7 +281,7 @@ def breakeven_fig(k, size=(4.4, 2.6), fs=16):
         ax.plot(days, qc, color=C['data'], lw=3)
         d = EMBODIED_KG / (saved_kwh_day * GRID['Quebec'] / 1000)
         ax.plot(d, EMBODIED_KG, 'o', ms=10, color=C['data'])
-        ax.text(d * 0.58, 190, 'Quebec:\n2.7 years', ha='right', fontsize=fs - 1, fontweight='bold', color=C['data'])
+        ax.text(d * 0.58, 185, 'Quebec:\n2.7 years', ha='right', fontsize=fs - 1, fontweight='bold', color=C['data'])
     ax.set_xscale('log')
     ax.set_xlim(1, 1500)
     ax.set_ylim(0, 300)
@@ -284,9 +296,9 @@ for k in (1, 2, 3):
 BLOOM_NAMES = {'BLOOM-176B (final run)': ('176B (final run)', 'danger'), 'Miscellaneous processes': ('Misc. processes', 'neutral'), 'Evaluation': ('Evaluation', 'neutral')}
 BLOOM = [('176B (final run)', 'danger', 24.69), ('104B', 'memory', 15.19), ('1B', 'memory', 9.06), ('13B', 'memory', 4.97), ('Other models', 'memory', 3.66), ('Misc. processes', 'neutral', 3.3), ('6B', 'memory', 2.95), ('Evaluation', 'neutral', 2.46)]
 BLOOM = [(n, v, ck) for n, ck, v in BLOOM]
-sp.hbars(out / 'bloom_dev.svg', [(n, v, ck, f'{v:g} t') for n, v, ck in BLOOM], 't', log=False, size=(5.8, 2.7), xlabel='t CO$_2$eq, dynamic GPU energy, French grid 57 g/kWh')
+value_bars(out / 'bloom_dev.svg', [(n, v, ck, f'{v:g} t') for n, v, ck in BLOOM], size=(3.5, 3.4), fs=13.5)
 
-def crossover_fig(k, size=(5.4, 3.3), fs=14):
+def crossover_fig(k, size=(4.3, 2.9), fs=14):
     fig, ax = plt.subplots(figsize=size)
     days = np.linspace(0, 200, 300)
     daily = 240.0
@@ -297,9 +309,10 @@ def crossover_fig(k, size=(5.4, 3.3), fs=14):
     ax.plot(days, serve / 1000, color=C['compute'], lw=3, alpha=a2)
     d = 138.523
     ax.plot(d, E_FAC / 1000, 'o', ms=11, color=C['compute'], alpha=a2)
-    ax.text(d + 6, E_FAC / 1000 - 6, 'day 139', fontsize=fs, fontweight='bold', color=C['compute'], alpha=a2)
-    ax.text(110, 10, 'serving: 1 billion\nprompts a day\nat 0.24 Wh', fontsize=fs - 0.5, color=C['compute'], fontweight='bold', alpha=a2)
+    ax.text(d + 7, E_FAC / 1000 - 5.5, 'day 139', fontsize=fs, fontweight='bold', color=C['compute'], alpha=a2)
+    ax.text(108, 7, 'serving: 1 billion\nprompts a day\nat 0.24 Wh', fontsize=fs - 0.5, color=C['compute'], fontweight='bold', alpha=a2)
     ax.set_xlim(0, 200)
+    ax.set_xticks([0, 50, 100, 150, 200])
     ax.set_ylim(0, 50)
     ax.set_xlabel('Days of service', fontsize=fs - 1)
     ax.set_ylabel('Facility GWh', fontsize=fs - 1)
@@ -388,7 +401,7 @@ def eu_week(k, size=(5.8, 2.5), fs=13.5):
 for k in (1, 2, 3):
     EU_LO, EU_HI = eu_week(k)
 
-def jevons_fig(k, size=(5.4, 3.2), fs=14):
+def jevons_fig(k, size=(4.4, 2.9), fs=14.5):
     fig, ax = plt.subplots(figsize=size)
     bars = [('Before', 1.0, 'neutral'), ('Energy\nper query', 0.5, 'data'), ('Queries', 4.0, 'memory'), ('Fleet\nenergy', 2.0, 'danger')]
     for i, (lab, v, ck) in enumerate(bars):
@@ -405,7 +418,7 @@ def jevons_fig(k, size=(5.4, 3.2), fs=14):
 for k in (1, 2):
     jevons_fig(k)
 
-def lbnl_fig(k, size=(5.4, 3.3), fs=14):
+def lbnl_fig(k, size=(4.4, 3.0), fs=14):
     fig, ax = plt.subplots(figsize=size)
     y14, y24 = (58.0, 192.0)
     lo, ref, hi = (521.0, 649.0, 843.0)
@@ -418,8 +431,8 @@ def lbnl_fig(k, size=(5.4, 3.3), fs=14):
     for x, key, ck in ((0, 'us_2014_twh', 'neutral'), (1, 'us_2024_twh', 'memory')):
         ax.text(x, {'us_2014_twh': 58.0, 'us_2024_twh': 192.0}[key] + 15, f"{ {'us_2014_twh': '58', 'us_2024_twh': '192'}[key]} TWh", ha='center', fontsize=fs, fontweight='bold', color=C[ck])
     ax.text(2.36, ref, '649 TWh\nreference', va='center', fontsize=fs - 2, fontweight='bold', color=C['danger'], alpha=a2)
-    ax.text(2.36, hi, '843', va='center', fontsize=fs - 3, color=C['danger'], alpha=a2)
-    ax.text(2.36, lo, '521', va='center', fontsize=fs - 3, color=C['danger'], alpha=a2)
+    ax.text(2.36, hi, '843', va='center', fontsize=fs - 2, color=C['danger'], alpha=a2)
+    ax.text(2.36, lo, '521', va='center', fontsize=fs - 2, color=C['danger'], alpha=a2)
     ax.set_xticks([0, 1, 2])
     ax.set_xticklabels(['2014', '2024', '2030\nprojected'])
     ax.tick_params(labelsize=fs - 2)
@@ -430,7 +443,7 @@ def lbnl_fig(k, size=(5.4, 3.3), fs=14):
 for k in (1, 2):
     lbnl_fig(k)
 
-def recall_pgd8(size=(3.6, 1.25), fs=12.5):
+def recall_pgd8(size=(3.6, 1.5), fs=12.5):
     fig, ax = plt.subplots(figsize=size)
     ax.barh(1, 1, height=0.58, color=C['compute'], edgecolor='white', lw=1.2)
     ax.text(-0.18, 1, 'Standard', ha='right', va='center', fontsize=fs, fontweight='bold', color=C['text'])
@@ -439,25 +452,23 @@ def recall_pgd8(size=(3.6, 1.25), fs=12.5):
         ax.barh(0, 1, left=i, height=0.58, color=C['danger'], edgecolor='white', lw=1.2)
     ax.barh(0, 1, left=7, height=0.58, color=C['compute'], edgecolor='white', lw=1.2)
     ax.text(-0.18, 0, 'PGD-7', ha='right', va='center', fontsize=fs, fontweight='bold', color=C['text'])
-    ax.text(3.5, 0, '7 attack', ha='center', va='center', fontsize=fs - 1, fontweight='bold', color='white')
+    ax.text(3.5, -0.42, '7 attack steps', ha='center', va='top', fontsize=fs - 0.5, fontweight='bold', color=C['danger'])
+    ax.text(7.05, -0.42, '1 update', ha='left', va='top', fontsize=fs - 0.5, fontweight='bold', color=C['compute'])
     ax.text(8.22, 0, '8×', ha='left', va='center', fontsize=fs, fontweight='bold', color=C['danger'])
     ax.set_xlim(0, 9.6)
-    ax.set_ylim(-0.55, 1.55)
+    ax.set_ylim(-0.95, 1.4)
     hide_axis(ax)
     sp.save(fig, out / 'recall_pgd8.svg')
 
-# White backing so a label stays readable over hatching
-TAG = dict(facecolor='white', edgecolor='none', pad=2.0)
-
-def power_cap(k, size=(4.4, 2.5), fs=12.5):
+def power_cap(k, size=(4.4, 2.9), fs=13):
     fig, ax = plt.subplots(figsize=size)
-    ax.add_patch(Rectangle((0, 0), 3.0, 120, fc=C['danger_l'], ec=C['danger'], lw=2.0, hatch='//', zorder=2))
-    ax.text(1.5, 100, '120 MW × 3 d\n(exceeds cap)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=4, bbox=TAG)
+    ax.add_patch(Rectangle((0, 0), 3.0, 120, fc=C['danger_l'], ec=C['danger'], lw=2.0, zorder=2))
+    ax.text(1.5, 100, '120 MW × 3 d\n(exceeds cap)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=4)
     if k >= 2:
-        ax.add_patch(Rectangle((0, 0), 4.5, 80, fc=C['data_l'], ec=C['data'], lw=2.4, alpha=0.88, zorder=3))
-        ax.text(2.25, 40, '80 MW × 4.5 d\n= same 8.64 GWh\n(67% concurrency)', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['data'], zorder=5, bbox=TAG)
+        ax.add_patch(Rectangle((0, 0), 4.5, 80, fc=C['data_l'], ec=C['data'], lw=2.4, zorder=3))
+        ax.text(2.25, 40, '80 MW × 4.5 d\n= same 8.64 GWh', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['data'], zorder=5)
     else:
-        ax.text(1.5, 40, '8.64 GWh total', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['text'], zorder=4, bbox=TAG)
+        ax.text(1.5, 40, '8.64 GWh total', ha='center', va='center', fontsize=fs - 0.5, fontweight='bold', color=C['text'], zorder=4)
     ax.axhline(80, color=C['danger'], ls='--', lw=2.2, zorder=6)
     ax.text(4.92, 84, '80 MW ceiling', ha='right', va='bottom', fontsize=fs - 0.5, fontweight='bold', color=C['danger'], zorder=6)
     ax.set_xlim(0, 5.0)

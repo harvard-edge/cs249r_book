@@ -108,10 +108,10 @@ def compound():
     curve = 100 * p_turn ** hs
     lo, hi = (23.0, 64.0)
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.5))
+        fig, ax = plt.subplots(figsize=(6.6, 2.25))
         a2 = 1.0 if k >= 2 else 0.0
         ax.axvspan(lo, hi, color=C['network_l'], alpha=0.8 * a2, lw=0)
-        ax.text((lo + hi) / 2, 8, 'median run:\n23 to 64\nmodel calls', ha='center', va='bottom', fontsize=10.5, color=C['network'], fontweight='bold', alpha=a2)
+        ax.text((lo + hi) / 2, 8, 'median run:\n23 to 64\nmodel calls', ha='center', va='bottom', fontsize=10.5, linespacing=1.3, color=C['network'], fontweight='bold', alpha=a2)
         ax.plot(hs, curve, color=C['memory'], lw=2.6)
         p30 = 100 * 0.7397003734
         ax.plot([h_run], [p30], 'o', ms=10, color=C['danger'], mec='white', mew=1.5, zorder=5)
@@ -220,7 +220,7 @@ def record_fields():
 
 def states():
     """The trajectory state machine (AH figure 2), revealed in three steps."""
-    P = {'PAUSED': (40, 22, 230, 70), 'READY': (40, 190, 230, 76), 'CALLING_MODEL': (380, 190, 250, 76), 'WAITING_TOOL': (40, 372, 230, 76), 'AWAITING_APPROVAL': (366, 372, 280, 76), 'FINALIZING': (690, 190, 200, 76)}
+    P = {'PAUSED': (40, 22, 230, 70), 'READY': (40, 190, 230, 76), 'CALLING_MODEL': (380, 190, 250, 76), 'WAITING_TOOL': (40, 372, 230, 76), 'AWAITING_APPROVAL': (366, 372, 280, 76), 'FINALIZING': (680, 190, 216, 76)}
     sub = {'PAUSED': 'no new work', 'READY': 'admission checks', 'CALLING_MODEL': 'call reserved', 'WAITING_TOOL': 'tool work runs', 'AWAITING_APPROVAL': 'proposal held', 'FINALIZING': 'admission stopped'}
     role = {'PAUSED': 'struct', 'READY': 'white', 'CALLING_MODEL': 'model', 'WAITING_TOOL': 'tool', 'AWAITING_APPROVAL': 'tool', 'FINALIZING': 'sys'}
     when = {'READY': 1, 'CALLING_MODEL': 1, 'WAITING_TOOL': 1, 'PAUSED': 2, 'AWAITING_APPROVAL': 2, 'FINALIZING': 3}
@@ -252,7 +252,7 @@ def states():
             s.arrow(364, 430, 272, 430, 'amber')
             s.text(330, 474, 'approved, guards pass', 20, ROLE['tool'][2])
         if k >= 3:
-            s.arrow(630, 228, 688, 228, 'violet', sw=3)
+            s.arrow(630, 228, 678, 228, 'violet', sw=3)
             s.text(894, 152, 'from any live state:', 20, VIOLET, anchor='end')
             s.text(894, 178, 'done, cancel, budget', 20, VIOLET, anchor='end')
             for i, (t, r) in enumerate((('COMPLETED', 'white'), ('FAILED', 'fault'), ('CANCELED', 'struct'))):
@@ -302,11 +302,11 @@ def pause_plot():
     k_max, wait = (4096, 86.32167164)
     ref = xs * t_dec_s
     for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.8, 2.55))
+        fig, ax = plt.subplots(figsize=(6.6, 2.3))
         a2 = 1.0 if k >= 2 else 0.0
         a3 = 1.0 if k >= 3 else 0.0
         ax.plot(xs, ref, color=C['neutral'], lw=1.8, ls='--', alpha=a2)
-        ax.text(250, 88, 'chapter reference,\n21.075 ms per token', fontsize=10.5, color=C['neutral'], ha='left', va='top', alpha=a2)
+        ax.text(250, 88, 'chapter reference,\n21.075 ms per token', fontsize=10.5, linespacing=1.3, color=C['neutral'], ha='left', va='top', alpha=a2, bbox=dict(facecolor='white', edgecolor='none', pad=0.8, alpha=a2))
         ax.annotate('86.3 s', (k_max, wait), xytext=(-4, 6), textcoords='offset points', ha='right', va='bottom', fontsize=11, fontweight='bold', color=C['neutral'], alpha=a2)
         ax.errorbar(ks, mean, yerr=[lo, hi], fmt='o', ms=8, color=C['danger'], lw=1.6, capsize=3)
         ax.annotate('wait for the\nreply: 72 s', (ks[-1], mean[-1]), xytext=(4150, 50), textcoords='data', ha='right', va='center', fontsize=11.5, fontweight='bold', color=C['danger'])
@@ -470,7 +470,7 @@ def overshoot():
 def meter():
     labels = [('Turns', 'turns'), ('Tokens', 'tokens'), ('Time', 'time'), ('Dollars', 'dollars')]
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.3))
+        fig, ax = plt.subplots(figsize=(6.6, 2.1))
         for i, (lab, key) in enumerate(labels):
             y = 3 - i
             v = 100 * {'Turns': 0.75, 'Tokens': 0.44925, 'Time': 0.5111111111, 'Dollars': 0.1419428571}[lab]
@@ -508,21 +508,24 @@ def ceiling():
     ax.set_xlabel('Model calls per run')
     ax.set_ylabel('Fraction of runs')
     sp.save(fig, OUT / 'ceiling_cdf.svg')
-    fig, ax = plt.subplots(figsize=(2.0, 1.85))
+    fig, ax = plt.subplots(figsize=(5.4, 2.6))
     short = {'SWE-agent 0.x (2024)': 'SWE-agent 0.x', 'SWE-agent 1.1': 'SWE-agent 1.1', 'OpenHands': 'OpenHands', 'mini-SWE-agent 2.x': 'mini-SWE-agent'}
     model = {'Claude 3.5 Sonnet': 'Sonnet 3.5', 'Claude Sonnet 4': 'Sonnet 4', 'Claude Opus 4.6': 'Opus 4.6', 'GPT-5.2-Codex': 'GPT-5.2-Codex'}
     rows = sorted(rows, key=lambda r: r['failed_halted'])
     for i, r in enumerate(rows):
         y = i
-        ax.barh(y + 0.18, 100 * r['failed_halted'], height=0.34, color=C['danger'])
-        ax.barh(y - 0.18, 100 * r['accepted_halted'], height=0.34, color=C['memory'])
-        ax.text(100 * r['failed_halted'] + 1, y + 0.18, f"{100 * r['failed_halted']:.0f}%", va='center', fontsize=8.5, color=C['danger'], fontweight='bold')
-        ax.text(100 * r['accepted_halted'] + 1, y - 0.18, f"{100 * r['accepted_halted']:.0f}%", va='center', fontsize=8.5, color=C['memory'], fontweight='bold')
-        ax.text(-1, y, f"{short[r['scaffold']]}\n{model[r['model']]}, cap {r['cap']:.0f}", ha='right', va='center', fontsize=8.5, color=C['text'])
+        ax.barh(y + 0.2, 100 * r['failed_halted'], height=0.36, color=C['danger'])
+        ax.barh(y - 0.2, 100 * r['accepted_halted'], height=0.36, color=C['memory'])
+        ax.text(100 * r['failed_halted'] + 1, y + 0.2, f"{100 * r['failed_halted']:.0f}%", va='center', fontsize=11, color=C['danger'], fontweight='bold')
+        ax.text(100 * r['accepted_halted'] + 1, y - 0.2, f"{100 * r['accepted_halted']:.0f}%", va='center', fontsize=11, color=C['memory'], fontweight='bold')
+        ax.text(-1, y, f"{short[r['scaffold']]}\n{model[r['model']]}, cap {r['cap']:.0f}", ha='right', va='center', fontsize=11, color=C['text'])
     ax.set_yticks([])
-    ax.set_xlim(0, 40)
-    ax.tick_params(labelsize=8.5)
-    ax.set_xlabel('Runs the ceiling halts (%)', fontsize=9)
+    ax.text(37.5, len(rows) - 1 + 0.2, 'failed runs halted', va='center', fontsize=11, color=C['danger'], fontweight='bold')
+    ax.text(14, len(rows) - 1 - 0.2, 'accepted runs halted', va='center', fontsize=11, color=C['memory'], fontweight='bold')
+    ax.set_xlim(0, 60)
+    ax.set_xticks([0, 10, 20, 30, 40])
+    ax.tick_params(labelsize=11)
+    ax.set_xlabel('Runs the ceiling halts (%)', fontsize=11)
     ax.spines['left'].set_visible(False)
     sp.save(fig, OUT / 'ceiling_bars.svg')
 
@@ -531,17 +534,19 @@ def osworld():
     hi = max(steps)
     names = {'claude-sonnet-4-5-20250929': 'Claude Sonnet 4.5', 'claude-sonnet-4-20250514': 'Claude Sonnet 4', 'claude-3-7-sonnet-20250219': 'Claude 3.7 Sonnet', 'computer-use-preview-2025-03-11': 'computer-use-preview', 'o3-2025-04-16_medium': 'o3'}
     cols = ['danger', 'memory', 'network', 'compute', 'data']
-    fig, ax = plt.subplots(figsize=(5.8, 2.5))
+    fig, ax = plt.subplots(figsize=(4.6, 3.1))
     order = sorted({'claude-3-7-sonnet-20250219': {15: 27.1, 50: 35.8, 100: 35.6}, 'claude-sonnet-4-20250514': {15: 31.2, 50: 43.9, 100: 41.4}, 'claude-sonnet-4-5-20250929': {15: 42.9, 50: 58.1, 100: 62.9}, 'computer-use-preview-2025-03-11': {15: 26.0, 50: 31.3, 100: 30.5}, 'o3-2025-04-16_medium': {15: 9.1, 50: 17.2, 100: 23.0}}.items(), key=lambda kv: -kv[1][hi])
-    offs = {'Claude Sonnet 4': 1.6, 'Claude 3.7 Sonnet': 1.6, 'computer-use-preview': -1.8}
+    label = {'Claude Sonnet 4.5': 'Sonnet 4.5', 'Claude Sonnet 4': 'Sonnet 4', 'Claude 3.7 Sonnet': 'Sonnet 3.7'}
+    offs = {'Claude Sonnet 4': 1.6, 'Claude 3.7 Sonnet': 1.2, 'computer-use-preview': -0.8, 'o3': -1.0}
     for (m, v), ck in zip(order, cols):
         xs = steps
         ax.plot(xs, [v[x] for x in xs], '-o', color=C[ck], lw=2.2, ms=6)
         nm = names.get(m, m)
-        ax.text(104, v[hi] + offs.get(nm, 0), f'{nm}  {v[hi]:.0f}%', va='center', fontsize=10.5, color=C[ck], fontweight='bold')
+        ax.text(104, v[hi] + offs.get(nm, 0), f'{label.get(nm, nm)} {v[hi]:.0f}%', va='center', fontsize=11, color=C[ck], fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', pad=0.8))
     ax.set_xticks(steps)
-    ax.set_xlim(8, 165)
+    ax.set_xlim(8, 188)
     ax.set_ylim(0, 70)
+    ax.set_yticks([0, 20, 40, 60])
     ax.set_xlabel('Step ceiling enforced on the agent')
     ax.set_ylabel('Tasks completed (%)')
     ax.grid(axis='y', color=C['grid'], lw=0.6)

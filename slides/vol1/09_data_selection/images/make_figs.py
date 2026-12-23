@@ -91,11 +91,6 @@ def gpt2_tokens():
     uniq, opt, done = (10000000000.0 / 10 ** 9, 30000000000.0 / 10 ** 9, 166666666700.0 / 10 ** 9)
     sp.hbars(out / 'gpt2_tokens.svg', [('Unique in WebText', uniq, 'data', '10 B'), ('Compute-optimal', opt, 'neutral', '30 B'), ('Processed in training', done, 'compute', '167 B: 17 passes')], 'B', log=False, xlabel='Tokens (billions)', size=(4.2, 1.7))
 
-def icr_bars():
-    full = float(getattr(1.586460099e-16, 'magnitude', 1.586460099e-16))
-    half = float(getattr(2.855628178e-16, 'magnitude', 2.855628178e-16))
-    sp.hbars(out / 'icr_bars.svg', [('All data', full / full, 'neutral', 'baseline'), ('Hardest half', half / full, 'data', '1.8×')], '', log=False, size=(3.9, 1.0), fontsize=15)
-
 def warmup():
     """2-step linear pacing (chapter Sec. 9.4.1): epoch j of a W-epoch warmup serves
     the easiest j/W of the D samples, so the warmup serves D(W+1)/2 in place
@@ -227,29 +222,29 @@ def svp():
     sp.hbars(out / 'svp_coreset.svg', [('Target trains on all of CIFAR10', 1.0, 'neutral', '1.0'), ('Proxy removes 50%, target trains', 1 / 1.6, 'data', '1.6× faster, same final accuracy')], '', log=False, xlabel='End-to-end training time (relative)', size=(5.8, 1.6))
 
 def fixmatch():
+    """Drawn for a half-width column: each label sits above its own bar."""
+    top = _NUMS['fm_acc_4k']
     rows = [
-        ('4,000 labels (8%)', _NUMS['fm_acc_4k'], 'neutral', f"{_VALS['fm_acc_4k']}%", 1),
-        ('250 labels (0.5%)', _NUMS['fm_acc_250'], 'data', f"{_VALS['fm_acc_250']}%  (16× fewer labels)", 1),
-        ('40 labels (4 / class)', _NUMS['fm_acc_40'], 'compute', f"{_VALS['fm_acc_40']}%  ({_NUMS['fm_labels_4k'] / _NUMS['fm_labels_40']:.0f}× fewer labels)", 2),
+        ('4,000 labels (8% of 50,000)', top, 'neutral', f"{_VALS['fm_acc_4k']}%", 1),
+        (f"250 labels, {_NUMS['fm_labels_4k'] / _NUMS['fm_labels_250']:.0f}× fewer", _NUMS['fm_acc_250'], 'data', f"{_VALS['fm_acc_250']}%", 1),
+        (f"40 labels, {_NUMS['fm_labels_4k'] / _NUMS['fm_labels_40']:.0f}× fewer (4 per class)", _NUMS['fm_acc_40'], 'compute', f"{_VALS['fm_acc_40']}%", 2),
     ]
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.2))
+        fig, ax = plt.subplots(figsize=(4.0, 2.35))
         for i, (lab, v, ck, txt, req) in enumerate(rows):
             y = 2 - i
             a = 1.0 if k >= req else 0.0
-            ax.barh(y, v, color=C[ck], height=0.58, alpha=a)
-            ax.text(-1.5, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=a)
-            # start every value label to the right of the dotted reference line
-            ax.text(_NUMS['fm_acc_4k'] + 2.0, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=a, bbox=dict(facecolor='white', edgecolor='none', pad=1.2, alpha=0.88 if a > 0 else 0.0))
-        ax.axvline(_NUMS['fm_acc_4k'], color=C['neutral'], lw=1.2, ls=':')
-        ax.set_xlim(0, 142)
-        ax.set_ylim(-0.55, 2.55)
+            ax.barh(y, v, color=C[ck], height=0.42, alpha=a)
+            ax.text(0, y + 0.27, lab, ha='left', va='bottom', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
+            ax.text(top + 2.0, y, txt, va='center', fontsize=11, fontweight='bold', color=C[ck], alpha=a)
+        ax.set_xlim(0, 118)
+        ax.set_ylim(-0.4, 2.7)
         ax.set_yticks([])
         ax.set_xticks([0, 25, 50, 75, 100])
         ax.spines['left'].set_visible(False)
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
-        ax.set_xlabel('CIFAR-10 test accuracy (%); full labeled set: 50,000')
+        ax.set_xlabel('CIFAR-10 test accuracy (%)')
         sp.save(fig, out / f'fixmatch_step{k}.svg')
 
 def echo():
@@ -364,9 +359,8 @@ def minhash():
         b += text(xs[3] + 98, 145, 'page B', 14, color=C['data'], weight='bold', op=vis[3])
         b += text(xs[3] + 95, 210, 'same bucket:', 15, color=C['data'], weight='bold', op=vis[3])
         b += text(xs[3] + 95, 230, 'compare only these', 15, color=C['data'], weight='bold', op=vis[3])
-        b += text(450, 295, f'All pairs of 8M pages: {mant} × 10{sup} comparisons', 19, color=C['neutral'], op=vis[3])
-        b += f'''<line x1="225" y1="289" x2="675" y2="289" stroke="{C['danger']}" stroke-width="2.5" opacity="{vis[3]}"/>\n'''
-        b += text(450, 335, 'Instead: one 40 GB read (6 s) and 4.1 GB of signatures', 19, color=C['data'], weight='bold', op=vis[3])
+        b += text(450, 295, f'All pairs of 8M pages: {mant} × 10{sup} comparisons.', 19, color=C['neutral'], op=vis[3])
+        b += text(450, 335, 'MinHash: one 40 GB read (6 s) and 4.1 GB of signatures.', 19, color=C['data'], weight='bold', op=vis[3])
         (out / f'minhash_step{k}.svg').write_text(svg_doc(W, H, b))
 
 def data_path():
@@ -404,7 +398,6 @@ def data_path():
 if __name__ == '__main__':
     data_wall()
     gpt2_tokens()
-    icr_bars()
     warmup()
     tokens_per_param()
     scoreboard()

@@ -25,13 +25,13 @@ def trend_plot():
     pts = [(dt.date.fromisoformat('2023-10-10'), 4.4), (dt.date.fromisoformat('2023-10-10'), 0.4), (dt.date.fromisoformat('2023-10-10'), 1.2), (dt.date.fromisoformat('2023-10-10'), 1.4), (dt.date.fromisoformat('2024-04-02'), 15.8), (dt.date.fromisoformat('2024-04-02'), 22.4), (dt.date.fromisoformat('2024-06-20'), 33.6), (dt.date.fromisoformat('2024-07-28'), 23.2), (dt.date.fromisoformat('2024-10-28'), 38.8), (dt.date.fromisoformat('2024-11-25'), 51.8), (dt.date.fromisoformat('2025-03-06'), 32.8), (dt.date.fromisoformat('2025-05-11'), 40.2), (dt.date.fromisoformat('2025-05-15'), 70.4), (dt.date.fromisoformat('2025-05-19'), 70.2), (dt.date.fromisoformat('2025-05-20'), 46.8), (dt.date.fromisoformat('2025-05-22'), 66.6), (dt.date.fromisoformat('2025-05-22'), 73.2), (dt.date.fromisoformat('2025-05-22'), 72.4), (dt.date.fromisoformat('2025-05-24'), 70.4), (dt.date.fromisoformat('2025-06-03'), 74.4), (dt.date.fromisoformat('2025-06-10'), 70.4), (dt.date.fromisoformat('2025-06-11'), 70.8), (dt.date.fromisoformat('2025-06-16'), 38.0), (dt.date.fromisoformat('2025-06-23'), 71.0), (dt.date.fromisoformat('2025-06-27'), 23.2), (dt.date.fromisoformat('2025-06-29'), 42.2), (dt.date.fromisoformat('2025-07-10'), 71.2), (dt.date.fromisoformat('2025-07-15'), 71.2), (dt.date.fromisoformat('2025-07-16'), 65.4), (dt.date.fromisoformat('2025-07-20'), 74.6), (dt.date.fromisoformat('2025-07-25'), 38.0), (dt.date.fromisoformat('2025-07-31'), 74.8), (dt.date.fromisoformat('2025-08-04'), 53.4), (dt.date.fromisoformat('2025-08-07'), 71.8), (dt.date.fromisoformat('2025-09-01'), 52.2), (dt.date.fromisoformat('2025-09-15'), 74.6), (dt.date.fromisoformat('2025-09-24'), 57.0), (dt.date.fromisoformat('2025-10-14'), 71.2), (dt.date.fromisoformat('2025-11-03'), 74.8), (dt.date.fromisoformat('2025-11-10'), 53.6), (dt.date.fromisoformat('2025-11-10'), 45.0), (dt.date.fromisoformat('2025-11-20'), 77.4), (dt.date.fromisoformat('2025-12-05'), 79.2), (dt.date.fromisoformat('2025-12-15'), 79.2), (dt.date.fromisoformat('2026-09-01'), 71.8)]
     front = [(dt.date.fromisoformat('2023-10-10'), 4.4), (dt.date.fromisoformat('2024-04-02'), 15.8), (dt.date.fromisoformat('2024-04-02'), 22.4), (dt.date.fromisoformat('2024-06-20'), 33.6), (dt.date.fromisoformat('2024-10-28'), 38.8), (dt.date.fromisoformat('2024-11-25'), 51.8), (dt.date.fromisoformat('2025-05-15'), 70.4), (dt.date.fromisoformat('2025-05-22'), 73.2), (dt.date.fromisoformat('2025-06-03'), 74.4), (dt.date.fromisoformat('2025-07-20'), 74.6), (dt.date.fromisoformat('2025-07-31'), 74.8), (dt.date.fromisoformat('2025-11-20'), 77.4), (dt.date.fromisoformat('2025-12-05'), 79.2)]
     end = dt.date(2026, 3, 1)
-    fig, ax = plt.subplots(figsize=(5.8, 2.6))
+    fig, ax = plt.subplots(figsize=(6.8, 2.2))
     ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=34, color=C['neutral_l'], edgecolors=C['neutral'], linewidths=0.6, zorder=3)
     fx = [p[0] for p in front] + [end]
     fy = [p[1] for p in front] + [front[-1][1]]
     ax.step(fx, fy, where='post', color=C['compute'], lw=2.6, zorder=4)
     first, best = (front[0], front[-1])
-    ax.annotate('Oct 2023: 4.4%', first, xytext=(dt.date(2023, 8, 20), 88), textcoords='data', fontsize=13, fontweight='bold', color=C['compute'], arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1))
+    ax.annotate('Oct 2023: 4.4%', first, xytext=(dt.date(2023, 8, 20), 34), textcoords='data', fontsize=13, fontweight='bold', color=C['compute'], arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1))
     ax.annotate('Dec 2025: 79.2%', best, xytext=(-150, 14), textcoords='offset points', fontsize=13, fontweight='bold', color=C['compute'], arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1))
     ax.set_ylim(0, 100)
     ax.set_xlim(dt.date(2023, 8, 1), end)
@@ -74,7 +74,7 @@ def context_bars():
     chars = [r['context_chars'] / 1000.0 for r in calls_rows]
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     ax.bar(calls, chars, color=C['memory'], width=0.75)
-    ax.annotate('call 1: 5.5k', (calls[0], chars[0]), xytext=(-8, 26), textcoords='offset points', ha='left', fontsize=13, fontweight='bold', color=C['memory'])
+    ax.annotate('call 1: 5.5k', (calls[0], chars[0]), xytext=(-8, 40), textcoords='offset points', ha='left', fontsize=13, fontweight='bold', color=C['memory'])
     ax.annotate('call 22: 29.6k', (calls[-1], chars[-1]), xytext=(4, 6), textcoords='offset points', ha='right', fontsize=13, fontweight='bold', color=C['memory'])
     ax.set_xlabel('Model call', fontsize=13)
     ax.set_ylabel('Characters read (thousands)', fontsize=13)

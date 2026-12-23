@@ -527,8 +527,8 @@ def guardrail(path, k):
 for k in (1, 2):
     guardrail(out / f'guardrail_step{k}.svg', k)
 def badnets(path, k):
-    rows = [('Honest, clean signs', 90.0, 'neutral', '90.0% correct'), ('Backdoored, clean signs', 89.3, 'memory', '89.3% correct'), ('Backdoored, sticker on stop', 90.3, 'danger', '90.3% speed limit')]
-    fig, ax = plt.subplots(figsize=(4.6, 1.85))
+    rows = [('Honest,\nclean signs', 90.0, 'neutral', '90.0% correct'), ('Backdoored,\nclean signs', 89.3, 'memory', '89.3% correct'), ('Backdoored,\nstickered stop', 90.3, 'danger', '90.3% speed limit')]
+    fig, ax = plt.subplots(figsize=(3.75, 2.25))
     for i, (lab, v, ck, txt) in enumerate(rows):
         y = 2 - i
         shown = i < 2 or k >= 2

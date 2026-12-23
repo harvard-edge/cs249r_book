@@ -132,7 +132,7 @@ def restarts():
 def lost():
     """What one crash erases: worker memory vs the context window vs a log."""
     for k in (1, 2):
-        s = Svg(900, 470)
+        s = Svg(900, 436)
         s.rect(20, 20, 520, 300, 'struct', rx=12, sw=2, dash=False)
         s.text(40, 56, 'Worker process (memory)', 24, INK, anchor='start', weight='bold')
         items = [('test_r18 dispatched, no result', 'tool'), ('$0.50 reserved for the test', 'sys'), ('grants and control_epoch', 'sys'), ('approval pending for r19', 'sys')]
@@ -148,8 +148,7 @@ def lost():
             s.cross(468, 188, 42, RED, sw=9)
             s.text(280, 370, 'a crash erases all of it', 25, ROLE['fault'][2], weight='bold')
             s.text(730, 370, 'a transcript, not a record', 23, ROLE['model'][2], weight='bold')
-            s.rect(20, 400, 860, 56, 'sys', rx=10, sw=2.5)
-            s.text(450, 437, 'Only what reached durable storage survives: the trajectory log', 23, ROLE['sys'][2], weight='bold')
+            s.text(450, 424, 'Only what reached durable storage survives: the trajectory log', 23, ROLE['sys'][2], weight='bold')
         s.save(f'lost_step{k}')
 
 def fold():
@@ -212,7 +211,7 @@ def intent():
         if k >= 2:
             for x, w2, role, a, b, c in [(10, 439, 'struct', 'Not dispatched', 'absence proves it only', 'in a complete log'), (730, 160, 'memory', 'Established', 'per endpoint', 'contract')]:
                 s.rect(x, 262, w2, 180, role, rx=0, sw=2.5)
-                s.text(x + w2 / 2, 312, a, 25, ROLE[role][2], weight='bold')
+                s.text(x + w2 / 2, 312, a, 23 if role == 'memory' else 25, ROLE[role][2], weight='bold')
                 s.text(x + w2 / 2, 362, b, 22, INK)
                 s.text(x + w2 / 2, 394, c, 22, INK)
         if k >= 3:
@@ -284,7 +283,7 @@ def acks():
 def replica():
     """Completeness rule: a lagging replica cannot prove non-dispatch."""
     for k in (1, 2):
-        s = Svg(900, 420)
+        s = Svg(900, 400)
         s.text(10, 40, 'Authoritative log', 24, INK, anchor='start', weight='bold')
         s.text(10, 200, 'Asynchronous replica', 24, INK, anchor='start', weight='bold')
         for i in range(7):
@@ -302,9 +301,8 @@ def replica():
         s.text(670, 182, 'still in flight', 22, GRAY, anchor='start')
         s.text(720, 104, 'test_r18 sent', 22, ROLE['tool'][2], anchor='start')
         if k >= 2:
-            s.rect(10, 316, 880, 92, 'fault', rx=8)
-            s.text(450, 352, 'Reading the replica: “no intent, so never sent”', 24, ROLE['fault'][2], weight='bold')
-            s.text(450, 388, 'Dispatching again launches a second test', 23, INK)
+            s.text(10, 346, 'Reading the replica: “no intent, so never sent”', 24, ROLE['fault'][2], anchor='start', weight='bold')
+            s.text(10, 380, 'Dispatching again launches a second test', 23, INK, anchor='start')
         s.save(f'replica_step{k}')
 
 def groupcommit():
@@ -334,15 +332,15 @@ def groupcommit():
 def ckpt():
     """A checkpoint binds record and workspace to one log position c."""
     for k in (1, 2, 3):
-        s = Svg(900, 450)
+        s = Svg(900, 420)
         s.text(10, 40, 'Log', 24, INK, anchor='start', weight='bold')
         for i in range(13):
             x = 70 + i * 62
             s.rect(x, 18, 54, 40, 'sys' if i <= 7 else 'white', rx=3, sw=1.5, stroke=None if i <= 7 else VIOLET)
         cx = 70 + 7 * 62 + 58
         s.line(cx, 6, cx, 300, VIOLET, 4)
-        s.text(cx, 330, 'position c', 23, VIOLET, weight='bold')
-        s.text(cx + 214, 92, 'suffix: folded at restore', 22, VIOLET)
+        s.text(cx + 12, 298, 'position c', 23, VIOLET, anchor='start', weight='bold')
+        s.text(cx + 214, 98, 'suffix: folded at restore', 22, VIOLET)
         s.arrow(cx + 8, 70, cx + 330, 70, 'violet')
         s.box(40, 110, 300, 90, 'memory', 'record_R_ckpt', 'reservations, operations', fs=24, sfs=22, mono_title=True)
         s.box(40, 220, 300, 90, 'tool', 'ws_r18', 'workspace snapshot', fs=24, sfs=22, mono_title=True)
@@ -358,10 +356,9 @@ def ckpt():
             s.num(612, 236, 2)
             s.text(640, 244, 'publish the manifest', 22, INK, anchor='start')
         if k >= 3:
-            s.rect(40, 360, 820, 80, 'fault', rx=8)
-            s.cross(80, 400, 16)
-            s.text(110, 392, 'Torn checkpoint: record at c, files copied seconds later', 23, ROLE['fault'][2], anchor='start', weight='bold')
-            s.text(110, 424, 'restores a state that never existed', 22, INK, anchor='start')
+            s.cross(58, 372, 14)
+            s.text(90, 370, 'Torn checkpoint: record at c, files copied seconds later', 23, ROLE['fault'][2], anchor='start', weight='bold')
+            s.text(90, 402, 'restores a state that never existed', 22, INK, anchor='start')
         s.save(f'ckpt_step{k}')
 
 def snapshots():
@@ -411,7 +408,7 @@ def resume():
     stages = [('Prove', 'full log', 'struct'), ('Own', 'epoch 7 to 8', 'sys'), ('Restore', 'fold + ws_r18', 'memory'), ('Reconcile', 'test_r18', 'tool'), ('Admit', 'new work', 'model')]
     show = {1: 2, 2: 4, 3: 5}
     for k in (1, 2, 3):
-        s = Svg(900, 330)
+        s = Svg(900, 312)
         w, gap = (164, 17)
         for i, (a, b, role) in enumerate(stages):
             x = 8 + i * (w + gap)
@@ -427,14 +424,13 @@ def resume():
                 s.text(cx[i], 200, a, 22, GRAY)
                 s.text(cx[i], 230, b, 22, GRAY)
         if k >= 3:
-            s.rect(8, 268, 884, 54, 'sys', rx=8)
-            s.text(450, 304, 'Missing evidence or ownership: hold the trajectory, do not guess', 23, ROLE['sys'][2], weight='bold')
+            s.text(450, 294, 'Missing evidence or ownership: hold the trajectory, do not guess', 23, ROLE['sys'][2], weight='bold')
         s.save(f'resume_step{k}')
 
 def fence():
     """Fencing: the resource checks the owner epoch on every write."""
     for k in (1, 2, 3):
-        s = Svg(900, 400)
+        s = Svg(900, 360)
         s.text(10, 48, 'Worker A', 24, INK, anchor='start', weight='bold')
         s.text(10, 168, 'Worker B', 24, INK, anchor='start', weight='bold')
         s.text(10, 310, 'Log or gateway', 24, INK, anchor='start', weight='bold')
@@ -531,7 +527,7 @@ def diverge():
     """Two runs compared boundary by boundary; the first mismatch localizes."""
     bounds = ['context', 'model', 'decision', 'tool']
     for k in (1, 2):
-        s = Svg(900, 400)
+        s = Svg(900, 350)
         s.text(10, 120, 'Original', 24, INK, anchor='start', weight='bold')
         s.text(10, 240, 'Replay', 24, INK, anchor='start', weight='bold')
         s.text(10, 270, 'new harness', 22, GRAY, anchor='start')

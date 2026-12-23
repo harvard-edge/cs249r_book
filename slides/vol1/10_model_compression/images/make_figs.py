@@ -31,7 +31,7 @@ Scenarios.* quantities. Where each figure's inputs live:
   - Iterative pruning: slides/vol1/10_model_compression/images/data/han2015_alexnet_pruning.csv (Han et al. 2015).
   - Deep Compression cliffs: slides/vol1/10_model_compression/images/data/han2016_compression_methods.csv.
   - Measured CPU bars: cpu_measure.json (measure_cpu.py, run for this deck).
-  - hook_step1.svg is copied from ../10b_model_compression/images.
+  - hook_next.svg: Krishnamoorthi 2018, Table 3 (ResNet-50 bars only).
 
 Run from this folder with the MLSysBook venv (it imports mlsysim):
     python3 make_figs.py
@@ -189,9 +189,7 @@ for j, v in enumerate(['01', '11']):
     body += text(200 + j * 66 + 30, 263, v, 24, C['text'], 'normal', 'middle')
 body += text(10, 322, '2 values', 22, C['compute'], 'bold')
 body += text(200, 322, '2-bit positions', 22, C['neutral'], 'bold')
-body += text(10, 385, 'Design peak: 2× math throughput', 24, C['text'], 'bold')
-body += text(10, 418, '(vendor specification)', 22, C['neutral'])
-svg(out / 'sparse24.svg', 420, 440, body)
+svg(out / 'sparse24.svg', 390, 336, body)
 gemm_rows = [{'label': 'K = 1,280', 'value': 1.2, 'color': 'compute', 'text': '≈1.2×'}, {'label': 'K = 2,560', 'value': 1.5, 'color': 'compute', 'text': '≈1.5×'}, {'label': 'K = 12,800', 'value': 1.9, 'color': 'compute', 'text': '≈1.9×'}]
 fig, ax = plt.subplots(figsize=(4.6, 2.4))
 for i, r in enumerate(gemm_rows):
@@ -242,8 +240,8 @@ ax.set_xticks([])
 ax.spines['left'].set_visible(False)
 ax.spines['bottom'].set_visible(False)
 sp.save(fig, out / 'width075.svg')
-distil_rows = [dict(label='Parameters', value=60.0, color='data', text='60% (40% fewer)'), dict(label='Inference speed', value=160.0, color='compute', text='160% (1.6× faster)'), dict(label='Language score', value=97.0, color='memory', text='97%')]
-bars(out / 'distilbert.svg', distil_rows, [1, 1, 1], xlim=(0, 260), size=(4.4, 2.0), xticks=[(0, '0'), (100, '100 = BERT'), (200, '200')], label_size=15, text_size=15, axis_size=14, xlabel='DistilBERT relative to BERT (%)')
+distil_rows = [dict(label='Parameters', value=60.0, color='neutral', text='60% (40% fewer)'), dict(label='Inference speed', value=160.0, color='compute', text='160% (1.6× faster)'), dict(label='Language score', value=97.0, color='neutral', text='97%')]
+bars(out / 'distilbert.svg', distil_rows, [1, 1, 1], xlim=(0, 260), size=(4.4, 2.3), boxed=True, vlines=[(100, 'BERT', 'neutral')], xticks=[(0, '0'), (100, '100'), (200, '200')], label_size=15, text_size=15, axis_size=14, xlabel='DistilBERT relative to BERT (%)')
 soft1 = [85, 10, 5]
 soft4 = [48, 28, 24]
 for k in (1, 2, 3):
@@ -287,40 +285,43 @@ stages = ['FP32\nCPU', 'Pruned\nCPU', 'Pruned INT8\naccelerator']
 memv = [14.0, 10.4, 2.6]
 timev = [125.0, 87.0, 20.0]
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 2.3))
-    for ax, vals, ck, unit, ttl in ((a1, memv, 'memory', 'MB', 'Weight memory (MB)'), (a2, timev, 'compute', 'ms', 'Frame time (ms)')):
-        for i, v in enumerate(vals):
+    # Drawn at the size it is shown; every bar carries its value, so no y axis.
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 1.95))
+    for ax, vals, ck, unit, ttl in ((a1, memv, 'memory', 'MB', 'Weight memory'), (a2, timev, 'compute', 'ms', 'Frame time')):
+        for i, v in enumerate(vals[:2]):
             a = 1.0 if i < k else 0.0
             ax.bar(i, v, color=C[ck], width=0.7, alpha=a)
-            inside = ck == 'compute' and v < 40
-            ax.text(i, v / 2 if inside else v + max(vals) * 0.03, f'{v:g} {unit}', ha='center', va='center' if inside else 'bottom', fontsize=10 if inside else 11, fontweight='bold', color='white' if inside else C[ck], alpha=a)
+            ax.text(i, v + max(vals) * 0.03, f'{v:g} {unit}', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
         ax.set_xticks(range(3))
-        ax.set_xticklabels(stages, fontsize=9)
+        ax.set_xticklabels(stages, fontsize=9.5)
+        ax.tick_params(axis='x', length=0)
+        ax.set_xlim(-0.5, 2.6)
         ax.set_ylim(0, max(vals) * 1.2)
-        ax.set_title(ttl, fontsize=12, fontweight='bold')
-        ax.tick_params(axis='y', labelsize=10)
-        ax.text(2, max(vals) * 0.55, 'next\nlecture', ha='center', va='center', fontsize=11, color=C['neutral'], style='italic')
+        ax.set_yticks([])
+        ax.spines['left'].set_visible(False)
+        ax.set_title(ttl, fontsize=13, fontweight='bold', color=C['text'], pad=9)
+        ax.text(2, max(vals) * 0.55, 'next\nlecture', ha='center', va='center', fontsize=12, color=C['neutral'], style='italic')
     a2.axhline(33.0, color=C['danger'], lw=1.5, ls='--')
-    a2.text(2.45, 33.0, ' 33 ms\n budget', color=C['danger'], fontsize=11, fontweight='bold', ha='left', va='center', clip_on=False)
-    fig.text(0.01, -0.02, 'Illustrative scenario', fontsize=9, color=C['neutral'])
-    fig.tight_layout(w_pad=1.5)
+    a2.text(2.65, 33.0, '33 ms\nbudget', color=C['danger'], fontsize=12, fontweight='bold', ha='left', va='center', clip_on=False)
+    fig.tight_layout(w_pad=2.0)
     sp.save(fig, out / f'waterfall_step{k}.svg')
 sp.hbars(out / 'paper_real.svg', [('Paper: 2× × 4×', 8.0, 'neutral', '8×'), ('Realized', 1.5, 'danger', '1.5×  (18.8% of paper)')], '×', log=False, size=(5.8, 1.9), xlabel='Speedup (illustrative)')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 1.0))
+    # The fixed stages stay in place; step 2 empties the model's slot.
+    fig, ax = plt.subplots(figsize=(5.8, 1.25))
     model_pct, rest_pct = (20.0, 80.0)
-    m = model_pct if k == 1 else 0
-    cap = '1 / 0.8 = 1.25×'
-    ax.barh(0, m, color=C['compute'], height=0.6)
-    ax.barh(0, rest_pct, left=m, color=C['neutral'], height=0.6)
+    ax.barh(0, rest_pct, color=C['neutral'], height=0.7)
+    ax.text(rest_pct / 2, 0, 'Decode, resize, display: 80%', ha='center', va='center', fontsize=14, color='white', fontweight='bold')
     if k == 1:
-        ax.text(m / 2, 0, 'Model\n20%', ha='center', va='center', fontsize=11, color='white', fontweight='bold')
-    ax.text(m + rest_pct / 2, 0, 'Decode, resize, display: 80%', ha='center', va='center', fontsize=12, color='white', fontweight='bold')
-    ax.text(102, 0, '100%' if k == 1 else cap, va='center', fontsize=12, fontweight='bold', color=C['text'] if k == 1 else C['danger'])
-    ax.text(102, 0, cap, va='center', fontsize=12, alpha=0.0)
-    ax.set_xlim(0, 100)
-    ax.set_ylim(-0.5, 0.5)
+        ax.barh(0, model_pct, left=rest_pct, color=C['compute'], height=0.7)
+        ax.text(rest_pct + model_pct / 2, 0, 'Model\n20%', ha='center', va='center', fontsize=13, color='white', fontweight='bold')
+    else:
+        ax.barh(0, model_pct - 0.6, left=rest_pct + 0.6, facecolor='white', edgecolor=C['compute'], lw=1.5, ls='--', height=0.7)
+        ax.text(rest_pct + model_pct / 2, 0, 'Model\n0%', ha='center', va='center', fontsize=13, color=C['compute'], fontweight='bold')
+    ax.set_xlim(0, 100.5)
+    ax.set_ylim(-0.45, 0.4)
     ax.set_yticks([])
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
     ax.set_xlabel('Share of the original frame latency (%)')
     ax.spines['left'].set_visible(False)
     sp.save(fig, out / f'amdahl_step{k}.svg')
@@ -366,24 +367,24 @@ for k in (1, 2):
     body += text(20, 360, msg, 26, C['compute'] if k == 1 else C['memory'], 'bold')
     svg(out / f'spmv_step{k}.svg', 600, 380, body)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 2.6))
+    fig, ax = plt.subplots(figsize=(5.8, 2.0))
     a2 = 1.0 if k >= 2 else 0.0
-    ax.axvspan(80, 90, ymax=0.6, color=C['danger_l'], alpha=a2)
-    ax.text(85, 1.85, 'unstructured kernel\ncan lose to dense\nuntil 80 to 90%', ha='center', va='center', fontsize=12, fontweight='bold', color=C['danger'], alpha=a2)
+    ax.axvspan(80, 90, ymin=0.06, ymax=0.56, color=C['danger_l'], alpha=a2)
+    ax.text(85, 2.05, 'unstructured kernel\ncan lose to dense\nuntil 80 to 90%', ha='center', va='center', fontsize=12, fontweight='bold', color=C['danger'], alpha=a2)
     for x, lab, ck, y, req in ((50.0, 'CSR storage: 50% ', 'memory', 0.45, 1), (66.7, 'COO storage: 66.7% ', 'memory', 1.05, 1)):
         a = 1.0 if k >= req else 0.0
         ax.plot([x], [0], 'o', ms=10, color=C[ck], zorder=5, alpha=a)
         ax.plot([x, x], [0, y - 0.2 if y > 0 else y + 0.35], color=C[ck], lw=1.2, alpha=a)
-        ax.text(x, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=a)
+        ax.text(x, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
     ax.axhline(0, color=C['text'], lw=1.5)
     ax.set_xlim(0, 100)
-    ax.set_ylim(-0.9, 2.6)
+    ax.set_ylim(-0.2, 2.6)
     ax.set_yticks([])
     for side in ('left', 'bottom'):
         ax.spines[side].set_visible(False)
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_xticklabels(['0%', '25%', '50%', '75%', '100%'])
-    ax.tick_params(axis='x', length=0, pad=-6)
+    ax.tick_params(axis='x', length=0, pad=3)
     ax.set_xlabel('Share of weights that are zero')
     sp.save(fig, out / f'breakeven_step{k}.svg')
 
@@ -499,18 +500,19 @@ for _r in _all:  # running smallest model at or above the bar, as in the book ce
 def _yr(d):
     d = dt.date.fromisoformat(d)
     return d.year + (d.timetuple().tm_yday - 1) / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
-fig, ax = plt.subplots(figsize=(4.0, 2.6))
+fig, ax = plt.subplots(figsize=(4.1, 2.35))
 for hi, ck, sz in ((False, 'neutral_l', 16), (True, 'memory', 22)):
     pts = [r for r in _rows if (r['mmlu'] >= _bar) == hi]
-    ax.scatter([_yr(r['date']) for r in pts], [r['parameters'] for r in pts], s=sz, color=C[ck], zorder=2 + hi)
+    ax.scatter([_yr(r['date']) for r in pts], [r['parameters'] for r in pts], s=sz, color=C[ck], alpha=0.6 if hi else 1.0, linewidths=0, zorder=2 + hi)
 fx = [_yr(r['date']) for r in _front] + [2025.6]
 fy = [r['parameters'] for r in _front] + [_front[-1]['parameters']]
 ax.step(fx, fy, where='post', color=C['danger'], lw=2.2, zorder=4)
-labels = {'Gopher 280B': (8, 4, 'left'), 'Chinchilla 70B': (8, 6, 'left'), 'LLAMA 2 34B': (8, 8, 'left'), 'Mistral 7B': (8, 6, 'left'), 'Qwen3-1.7B-Base': (-4, -16, 'right')}
+# Only the ends and the first big step are named, where the label covers no point.
+labels = {'Gopher 280B': (24, 5, 'left'), 'Chinchilla 70B': (0, -15, 'center'), 'Qwen3-1.7B-Base': (4, -17, 'right')}
 for _r in _front:
     if _r['model'] in labels:
         dx, dy, ha = labels[_r['model']]
-        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.85, edgecolor='none', pad=0.4))
+        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.0, edgecolor='none', pad=0.4))
 ax.text(2021.55, 140000000.0, 'Blue: MMLU ≥ 60%.  Gray: below.', fontsize=11, color=C['memory'])
 ax.set_yscale('log')
 ax.set_ylim(100000000.0, 1000000000000.0)
@@ -531,7 +533,7 @@ for k in (1, 2):
         if n == 'V2 1.0':
             ck = 'danger'
         ax.plot([t], [a], 'o', ms=9, color=C[ck], zorder=3)
-    lab = {'V2 1.0': ('MobileNetV2 1.0: the blur model', 5, -16, 'left', 'danger'), 'V3-Large 0.75': ('V3-Large 0.75', -8, 6, 'right', 'memory'), 'V3-Large 1.0': ('V3-Large 1.0', -8, 6, 'right', 'memory'), 'V3-Small 1.0': ('V3-Small 1.0', 9, -7, 'left', 'memory'), 'MnasNet-A1': ('MnasNet-A1', 0, 8, 'center', 'neutral')}
+    lab = {'V2 1.0': ('MobileNetV2 1.0: the blur model', 5, -16, 'left', 'danger'), 'V3-Large 0.75': ('V3-Large 0.75', -8, 6, 'right', 'memory'), 'V3-Large 1.0': ('V3-Large 1.0', 0, 8, 'center', 'memory'), 'V3-Small 1.0': ('V3-Small 1.0', 9, -7, 'left', 'memory'), 'MnasNet-A1': ('MnasNet-A1', 16, -4, 'left', 'neutral')}
     for n, a, t in pts:
         if n in lab:
             s_, dx, dy, ha, ck = lab[n]
@@ -541,7 +543,7 @@ for k in (1, 2):
     ax.plot([p[0] for p in fr], [p[1] for p in fr], '-', color=C['memory'], lw=2.0, alpha=al, zorder=2)
     ax.text(13, 71.0, 'frontier', fontsize=12, fontweight='bold', color=C['memory'], alpha=al, rotation=0)
     ax.annotate('', (39.0 + 1.5, 73.3 - 0.2), (64.0 - 1.5, 72.0 + 0.2), arrowprops=dict(arrowstyle='-|>', color=C['data'], lw=2.0, alpha=al))
-    ax.text(44, 69.0, '1.64× faster,\n+1.3 points', fontsize=11, fontweight='bold', color=C['data'], alpha=al, ha='left', va='center')
+    ax.text(44, 68.6, '1.64× faster,\n+1.3 points', fontsize=11, fontweight='bold', color=C['data'], alpha=al, ha='left', va='center')
     ax.set_xlim(0, 80)
     ax.set_ylim(59, 77)
     ax.set_xlabel('Latency on a Pixel 1, float, one core (ms)')
@@ -617,4 +619,21 @@ for k in (1, 2, 3):
     ax.grid(color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / f'cliff_methods_step{k}.svg')
+# Next-lecture teaser: ResNet-50 bars from Krishnamoorthi 2018, Table 3; the
+# MobileNetV2 slot stays a question that Lecture 10b answers.
+fig, ax = plt.subplots(figsize=(2.9, 2.5))
+for x, v, ck, lab in ((0, 75.2, 'neutral', 'float'), (1, 75.0, 'compute', 'INT8')):
+    ax.bar(x, v, width=0.9, color=C[ck])
+    ax.text(x, v + 2, f'{v:.1f}', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck])
+    ax.text(x, 5, lab, ha='center', va='bottom', fontsize=13, fontweight='bold', color='white')
+ax.text(3.0, 38, '?', ha='center', va='center', fontsize=44, fontweight='bold', color=C['compute'])
+ax.set_xticks([0.5, 3.0])
+ax.set_xticklabels(['ResNet-50', 'MobileNetV2'], fontsize=13, fontweight='bold')
+ax.tick_params(axis='x', length=0)
+ax.set_xlim(-0.6, 3.9)
+ax.set_ylim(0, 90)
+ax.set_yticks([])
+ax.spines['left'].set_visible(False)
+ax.set_title('ImageNet top-1 (%)', fontsize=13, color=C['text'], loc='left')
+sp.save(fig, out / 'hook_next.svg')
 print('figures written')

@@ -76,7 +76,7 @@
 \begin{frame}{Predict: what does a tighter token deadline cost?}
   \mlsysactivity{Predict}{2 min}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=4.0cm,keepaspectratio]{hook_step}{4}\\[0.02cm]
+  \mlsyssteps[width=0.96\textwidth,height=4.3cm,keepaspectratio]{hook_step}{4}\\[0.05cm]
   {\footnotesize\textcolor{midgray}{TTFT: time to first token.\quad TPOT: time per output token.}}\\[0.08cm]
   {\normalsize\choice{A}{about the same}\qquad\choice{B}{about 80\%}\qquad\answerat{4}{C}{about 40\%}\qquad\choice{D}{about 10\%}}
   \mlsyscredit{MLPerf Inference v5.0, closed, datacenter, Dell PowerEdge XE9680, 8$\times$ H100-SXM-80GB (5.0-0020): Llama 2 70B Offline, Server, and interactive Server. Bounds: v5.0 inference rules.}
@@ -104,8 +104,7 @@
       A batch shares fixed costs; every request pays the wait to form it.}
     \end{column}
     \begin{column}{0.40\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.3cm,keepaspectratio]{thumb_recall_cost.pdf}\\[0.02cm]
-      {\footnotesize ResNet-50: \$3.92 per million at batch 1, \$0.52 at batch 8}\\[0.15cm]
+      \centering\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{recall_cost.pdf}\\[0.2cm]
       \uncover<3->{\begin{mlsyscard}{mlsysaccent}\small\textbf{From Lecture 6b:} decode reads every weight for every token. Llama 3 8B keeps \textbf{131 KB} of KV cache per token.\end{mlsyscard}}
     \end{column}
   \end{columns}
@@ -123,10 +122,13 @@
 \end{frame}
 
 \begin{frame}{How does one GPU serve many chats, one token at a time?}
-  \thumblinesm{thumb_ttft_step4.pdf}{Say which phase sets TTFT and which sets TPOT; compute the decode floor and a speculative-decoding gain.}\\[0.2cm]
-  \thumblinesm{thumb_cb_step7.pdf}{Work a continuous-batching schedule, and find the largest batch a TPOT target allows.}\\[0.2cm]
-  \thumblinesm{thumb_paging_step4.pdf}{Budget KV memory, and show how paging and sharing raise the conversations it holds.}\\[0.2cm]
-  \thumblinesm{thumb_distserve_pool.pdf}{Decide when to split prefill and decode, and price a token in joules and dollars.}\\[0.3cm]
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+    \item Say which phase sets TTFT and which sets TPOT; compute the decode floor and a speculative-decoding gain.
+    \item Work a continuous-batching schedule, and find the largest batch a TPOT target allows.
+    \item Budget KV memory, and show how paging and sharing raise the conversations it holds.
+    \item Decide when to split prefill and decode, and price a token in joules and dollars.
+  \end{enumerate}\endgroup
+  \vspace{0.3cm}
   {\footnotesize\textcolor{midgray}{Running models: GPT-2 XL and Llama 3 8B on one H100 (the chapter); Llama 2 70B on 8$\times$ H100 (MLPerf).}}\par\vspace{0.15cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
@@ -166,7 +168,7 @@
 \begin{frame}{Arithmetic limits prefill; memory bandwidth limits decode}
   \begin{columns}[c]
     \begin{column}{0.70\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{phases_step}{4}
+      \centering\mlsyssteps[width=\textwidth,height=5.7cm,keepaspectratio]{phases_step}{4}
     \end{column}
     \begin{column}{0.28\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.4cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.08cm]
@@ -175,9 +177,7 @@
       \textbf{\textcolor{figmemory}{3.35 TB/s}} HBM3 for decode}
     \end{column}
   \end{columns}
-  \vspace{0.05cm}
-  \centering\uncover<2->{\footnotesize Measured (Splitwise, BLOOM-176B): a 1,500-token prompt takes as long as 6 output tokens.}
-  \mlsyscredit{Model Serving, \S13.10.2 and \S13.11.3 (modeled). Patel et al., ``Splitwise,'' ISCA 2024, \S III-C. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{Model Serving, \S13.10.2 and \S13.11.3 (modeled). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Prefill and decode hit separate ceilings on one H100 SXM GPU (989 TFLOP/s FP16 compute, 3.35 TB/s HBM3 bandwidth; PCIe card pictured). Compute-bound prefill runs GPT-2 XL's 512-token prompt (1.5 TFLOP) in 3.9 ms at 40 percent of peak, and Llama 3 8B's 1,000-token prompt in 41.3 ms, growing with prompt length to set TTFT. Memory-bound decode instead reads every weight per token at 1 FLOP/byte against the 295 ridge point (Lecture 6b). GPT-2 XL (3 GB FP16) reaches a 0.9 ms floor, while INT4 Llama 3 8B (4 GB, Lecture 10b) reaches 1.2 ms, or 1.25 ms with 16-bit KV cache under CUDA Graphs. Splitwise measured 1,500 prompt tokens on the BLOOM-176B language model costing only as much time as 6 output tokens. Eager Python takes 8.6 ms to dispatch 576 GPT-2 XL kernels, so servers replay captured steps using CUDA Graphs (Lecture 7). Inside a 20 ms TPOT budget, a 1.25 ms step leaves 18.8 ms of slack to share that weight read across other conversations.
@@ -195,15 +195,13 @@
       \begin{mlsyscard}{mlsysaccent}
         \small\textbf{Given: GPT-2 XL}\\[0.05cm]
         Draft: GPT-2 Small, $k = 4$\\
-        Each draft token kept: $\alpha = 0.7$\\
-        Round: 0.296 + 0.896 = 1.192 ms
+        Each draft token kept: $\alpha = 0.7$
       \end{mlsyscard}
     \end{column}
     \begin{column}{0.56\textwidth}
       \small
       \wstep{3}{Tokens per round $= \dfrac{1-\alpha^{k+1}}{1-\alpha} = \dfrac{1-0.7^{5}}{0.3} = \mathbf{2.8}$}
       \wstep{3}{$1.192 / 2.8 = 0.43$ ms per token, against 0.896: \textbf{\textcolor{mlsysaccent}{2.1$\times$}}}
-      \uncover<3->{\footnotesize\textcolor{midgray}{Measured: 2 to 3$\times$ on T5-XXL (Leviathan et al.).}}
     \end{column}
   \end{columns}
   \mlsyscredit{Model Serving, \S13.10.5 and equation 13 (acceptance assumed). Leviathan et al., ICML 2023.}
@@ -270,7 +268,7 @@
 \end{frame}
 
 \begin{frame}{A real server reports both deadlines as distributions}
-  \centering\footnotesize
+  \centering\small
   \renewcommand{\arraystretch}{1.0}
   \setlength{\tabcolsep}{8pt}
   \begin{tabular}{@{}lrr@{}}
@@ -287,8 +285,7 @@
   \end{tabular}\par
   \vspace{0.15cm}
   \raggedright{\small Llama 3.1 8B, vLLM, one H100, 64 conversations at once. ITL: inter-token latency.}\\[0.08cm]
-  \uncover<2->{\small Little's law: 64 streams $/$ 9.50 ms $=$ 6,737 tokens/s at most; measured 6,411 (95\%, derived).}\\[0.06cm]
-  \uncover<3->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. Something stalls every stream at once.}
+  \uncover<2->{\small Long prompts: the p99 gap is \textbf{\textcolor{errorstroke}{17.8$\times$}} the median. Something stalls every stream at once.}
   \mlsyscredit{vLLM 0.10.1.1 serving benchmark, Llama-3.1-8B-Instruct, one H100 80GB HBM3; output posted in github.com/vllm-project/vllm/issues/24684 (2025-09-11). Values quoted as one table; token counts derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
@@ -348,7 +345,6 @@
         \begin{scope}[x={(img.south east)}, y={(img.north west)}]
           \draw<1|handout:0>[RedLine, line width=1.6pt, rounded corners=3pt] (0.27,0.31) rectangle (0.59,0.65);
           \draw<2-|handout:1>[BlueLine, line width=1.8pt, rounded corners=3pt] (0.54,0.31) rectangle (0.84,0.65);
-          \node<2-|handout:1>[font=\scriptsize\bfseries, text=BlueLine, fill=white, draw=BlueLine, rounded corners=2pt, inner sep=2pt] at (0.69,0.57) {1.7--2.7$\times$ right};
         \end{scope}
       \end{tikzpicture}
     \end{column}
@@ -455,8 +451,8 @@
 
 \begin{frame}{Reserving for the longest answer wastes most of the cache}
   \centering
-  \mlsyssteps[width=0.96\textwidth,height=2.9cm,keepaspectratio]{frag_step}{3}\\[0.08cm]
-  \uncover<4->{\safeimg[width=0.82\textwidth,height=2.35cm,keepaspectratio]{vllm_used.pdf}}
+  \mlsyssteps[width=0.96\textwidth,height=3.0cm,keepaspectratio]{frag_step}{3}\\[0.05cm]
+  \uncover<4->{\safeimg[width=0.96\textwidth,height=2.7cm,keepaspectratio]{vllm_used.pdf}}
   \mlsyscredit{Diagram after Kwon et al., ``PagedAttention'' (vLLM), SOSP 2023, Fig.~3. Bars: Fig.~2 (OPT-13B, one A100, ShareGPT); Orca as reimplemented by Kwon et al.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -467,17 +463,10 @@
 \end{frame}
 
 \begin{frame}{Paging lets a growing cache use any free block in memory}
-  \begin{columns}[c]
-    \begin{column}{0.72\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=5.6cm,keepaspectratio]{paging_step}{4}
-    \end{column}
-    \begin{column}{0.26\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=1.9cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.04cm]
-      {\scriptsize Shared HBM3 pool: a chat's blocks return when it ends.}\\[0.18cm]
-      \uncover<5->{\begin{mlsyscard}{GreenLine}\small\textbf{Measured, vLLM}\\[0.05cm]OPT-13B, one A100\\ batch 13.6 $\rightarrow$ \textbf{30.4}\\ 2.2$\times$\end{mlsyscard}}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{After Kwon et al., SOSP 2023, \S4.3, Figs.~6, 13a (interactive Explore figure: Paged KV Mapping; block size 4 here, 16 default). Photo: Geekerwan, CC BY 3.0, Commons.}
+  \centering
+  \mlsyssteps[width=\textwidth,height=4.9cm,keepaspectratio]{paging_step}{4}\\[0.1cm]
+  \uncover<5->{\small Measured (vLLM, OPT-13B, one A100): mean batch grows from 13.6 to \textbf{30.4}, 2.2$\times$.}\\[0.15cm]
+  \mlsyscredit{After Kwon et al., SOSP 2023, \S4.3, Figs.~6, 13a (interactive Explore figure: Paged KV Mapping; block size 4 here, 16 default).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     To reclaim that wasted space, PagedAttention (Kwon et al. 2023, previewed in Lecture 6b) adapts operating-system virtual memory paging, first built on the Atlas computer at Manchester in 1962 to run programs in scattered physical memory without contiguous waste. It divides KV memory into fixed blocks (4 tokens shown, 16 by default) and maps logical blocks to scattered physical blocks through a block table read directly by the attention kernel. A 7-token prompt fills logical blocks 0 and 1, mapped to physical blocks 7 and 1, with one open slot remaining. Emitting ``fathers'' fills that slot, and the next token allocates any free physical block, here block 3, while request B interleaves in the same HBM3 pool. On exit, reference-counted blocks (tracking active users) return immediately to the free pool, leaving at most one partly filled tail block wasted per conversation. On OPT-13B (one A100), vLLM lifted mean batch size 2.2x from 13.6 under Orca Oracle to 30.4.
@@ -521,22 +510,19 @@
 \begin{frame}{Check: what does paging change, and what does it not?}
   \mlsysactivity{Vote}{2 min}
   \begin{columns}[c]
-    \begin{column}{0.56\textwidth}
+    \begin{column}{0.50\textwidth}
       \small\textbf{True or false?}\\[0.2cm]
       \choice{1}{Paging cuts cache bytes per token.}\uncover<2->{\enspace\textbf{\textcolor{errorstroke}{False}}}\\[0.22cm]
       \choice{2}{Requests can share one prompt's cache.}\uncover<2->{\enspace\textbf{\textcolor{GreenLine}{True}}}\\[0.22cm]
-      \choice{3}{Paging wastes at most one partial block.}\uncover<2->{\enspace\textbf{\textcolor{GreenLine}{True}}}
+      \choice{3}{Paging wastes at most one partial block.}\uncover<2->{\enspace\textbf{\textcolor{GreenLine}{True}}}\\[0.4cm]
+      \uncover<2->{The allocator decides where blocks sit and who shares them. The model architecture sets the bytes per token.}
     \end{column}
-    \begin{column}{0.41\textwidth}
-      \centering
-      \uncover<2->{%
-      \begin{tikzpicture}[font=\scriptsize]
-        \node[draw=GreenLine, fill=GreenL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=1.25cm] at (0,1.85) {\textbf{\textcolor{GreenLine}{Paging changes (allocator)}}\\[0.06cm]Where each block sits\\Which requests share a block\\How much space goes unused};
-        \node[draw=BlueLine, fill=BlueL, rounded corners=3pt, text width=4.6cm, align=center, minimum height=1.25cm] at (0,0.0) {\textbf{\textcolor{BlueLine}{Model sets (architecture)}}\\[0.06cm]Cache bytes per token:\\layers, KV heads, head size,\\bytes per value};
-      \end{tikzpicture}}
+    \begin{column}{0.47\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{manchester-atlas-1963.jpg}\\[0.08cm]
+      {\footnotesize Paging was first built on the Atlas computer at Manchester in 1962 (photo: January 1963).}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Serving, \S13.10.6 and \S13.10.7; Kwon et al., SOSP 2023.}
+  \mlsyscredit{Model Serving, \S13.10.6 and \S13.10.7; Kwon et al., SOSP 2023. Photo: Iain MacCallum, CC BY 3.0, Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Paging recovered wasted KV space, so now test the boundary between what the memory allocator controls and what the model architecture fixes. Before reading on, judge all three true-or-false statements, reasoning from block-table indirection for the second statement.
@@ -617,7 +603,7 @@
       $10 / 3 = 3.3$ per GPU: \textbf{\textcolor{mlsysaccent}{2.1$\times$}} of 1.6}
     \end{column}
     \begin{column}{0.54\textwidth}
-      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{distserve_pool.pdf}}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{distserve_pool.pdf}}
     \end{column}
   \end{columns}
   \mlsyscredit{Zhong et al., ``DistServe,'' OSDI 2024, \S1 and Fig.~1.}
@@ -636,18 +622,17 @@
 \begin{frame}{Splitting costs one cache transfer; each pool can pick its GPU}
   \begin{columns}[c]
     \begin{column}{0.58\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.2cm,keepaspectratio]{split_link_step}{2}\\[0.1cm]
-      {\footnotesize 1.13 GB per 512-token OPT-66B request. Measured transfer: under 0.1\% of latency (DistServe); 0.8\% of the request, about 5 ms on H100 (Splitwise).}
+      \centering\mlsyssteps[width=\textwidth,height=3.4cm,keepaspectratio]{split_link_step}{2}\\[0.25cm]
+      {\footnotesize 1.13 GB per 512-token OPT-66B request.\\
+      Measured transfer: under 0.1\% of latency (DistServe).}
     \end{column}
     \begin{column}{0.40\textwidth}
-      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small
-        \textbf{Measured, Splitwise:}\\[0.05cm]
-        Capping a GPU from 700 to 350 W barely slows decode.\\[0.05cm]
-        Split clusters: \textbf{1.4$\times$} the throughput at \textbf{20\%} lower cost.
-      \end{mlsyscard}}
+      \centering\mlsysphoto[width=\textwidth,height=2.9cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.15cm]
+      \uncover<2->{\footnotesize NVIDIA H100 (PCIe cards shown). Measured: a cap from 700 to 350 W barely slows decode.\\[0.08cm]
+      Split clusters: \textbf{1.4$\times$} the throughput at \textbf{20\%} lower cost (Splitwise).}
     \end{column}
   \end{columns}
-  \mlsyscredit{Zhong et al., ``DistServe,'' OSDI 2024, \S3.3 and \S6.3. Patel et al., ``Splitwise,'' ISCA 2024, \S III-F, \S VI-A, Figs.~8 and 9, abstract.}
+  \mlsyscredit{Zhong et al., ``DistServe,'' OSDI 2024, \S3.3 and \S6.3. Patel et al., ``Splitwise,'' ISCA 2024, \S VI-A, Figs.~8 and 9, abstract. Photo: Geekerwan, CC BY 3.0, Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
     Separating the phases adds one KV-cache transfer yet frees hardware choice. A 512-token OPT-66B language-model prompt creates 1.13 GB of cache, so 10 QPS needs 11.3 GB/s (about 90 gigabits per second, Gbps), small beside 600 GB/s intra-node NVLink bandwidth. DistServe measured under 0.1 percent latency overhead on OPT-175B, while Splitwise overlapped layer-by-layer transfers at 0.8 percent (about 5 ms on H100). Splitting also lets each pool match its silicon. Splitwise found capping decode GPUs from 700 to 350 W barely slowed memory-bound decode, which rarely needs peak power; pairing specialized prefill and decode pools delivered 1.4x cluster throughput at 20 percent lower cost. Inside an 8-GPU node, chunking avoids transfers while disaggregation uses NVLink. For models over 80 GB, tensor parallelism, splitting each layer's weights and cache across one node's GPUs so all compute every token together, is left to reading (\S13.10.7). Section 4 thus trades a small transfer for interference-free, phase-matched pools.
@@ -672,7 +657,7 @@
 
 \begin{frame}{Joules per token fall as the batch fills}
   \centering
-  \safeimg[width=0.92\textwidth,height=3.8cm,keepaspectratio]{joules_token.pdf}\\[0.2cm]
+  \safeimg[width=0.96\textwidth,height=3.7cm,keepaspectratio]{joules_token.pdf}\\[0.25cm]
   {\small Measured: decode power barely rises with the batch, so the token rate sets the joules.}\\[0.15cm]
   \uncover<2->{\small Google, May 2024 to May 2025: \textbf{\textcolor{mlsysaccent}{33$\times$}} less energy per median prompt, 1.4$\times$ of it from utilization.}
   \mlsyscredit{Derived: 485 and 517 W GPU plus 300 W host (Model Serving, Napkin Math 13.5) over the token rates of \S13.10.2. Patel et al., ``Splitwise,'' Fig.~8. Elsworth et al., arXiv 2508.15734, 2025.}
@@ -731,8 +716,8 @@
   \mlsysactivity{Retrieval}{1.5 min}
   \begin{columns}[c]
     \begin{column}{0.41\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.6cm,keepaspectratio]{thumb_hook_thumb.pdf}\\[0.02cm]
-      {\footnotesize Offline 31,217;\ 200 ms: 30,904;\ 40 ms: 12,979 tokens/s}\\[0.1cm]
+      \centering\safeimg[width=\textwidth,height=2.6cm,keepaspectratio]{hook_thumb.pdf}\\[0.02cm]
+      {\footnotesize\textcolor{midgray}{tokens/s at each TPOT bound}}\\[0.15cm]
       \uncover<2->{\footnotesize Streams in decode $\le$ tokens/s $\times$ TPOT\\[0.05cm]
       $\text{30{,}904} \times 0.2$: at most $\mathbf{\text{6{,}181}}$\\ $\text{12{,}979} \times 0.04$: at most $\mathbf{519}$\\[0.03cm]
       {\footnotesize\textcolor{midgray}{(derived bounds)}}}
@@ -740,7 +725,7 @@
     \begin{column}{0.57\textwidth}\small
       \only<1|handout:0>{\normalsize Name the three limits on how many sequences share a decode step, and one lever for each.}%
       \only<2-|handout:1>{\small Memory holds about \textbf{1,330} streams (derived).\\[0.1cm]
-      \textbf{\textcolor{mlsysaccent}{At 200 ms, memory sets the limit.}}\\
+      At 200 ms, memory sets the limit.\\
       \textbf{\textcolor{mlsysaccent}{At 40 ms, the deadline sets the limit.}}\\[0.2cm]}
       \uncover<3->{\small
       \begin{tabular}{@{}P{1.5cm}P{5.6cm}@{}}\toprule
@@ -765,11 +750,13 @@
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumbline{thumb_phases_step4.pdf}{Prefill sets TTFT with arithmetic; decode sets TPOT with one weight read per step.}\\[0.12cm]
-  \thumbline{thumb_frontier_step3.pdf}{Each sequence adds its cache read to the step, so a TPOT target caps the batch.}\\[0.12cm]
-  \thumbline{thumb_cb_step7.pdf}{Continuous batching fills a freed slot at the next step; chunking or disaggregation keeps prompts from stalling it.}\\[0.12cm]
-  \thumbline{thumb_kv_budget_8b.pdf}{Free memory over cache per conversation sets concurrency (65 estimated, 51.39 in vLLM's log); paging and sharing recover it.}\\[0.12cm]
-  \thumbline{thumb_joules_token.pdf}{Joules and dollars per token follow how full each decode step runs.}
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
+    \item Prefill sets TTFT with arithmetic; decode sets TPOT with one weight read per step.
+    \item Each sequence adds its cache read to the step, so a TPOT target caps the batch.
+    \item Continuous batching fills a freed slot at the next step; chunking or disaggregation keeps prompts from stalling it.
+    \item Free memory over cache per conversation sets concurrency (65 estimated, 51.39 in vLLM's log); paging and sharing recover it.
+    \item Joules and dollars per token follow how full each decode step runs.
+  \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     Review these five takeaways together with their thumbnails as a self-check, matching each principle back to the measurement or calculation that established it. Prefill and decode face separate hardware ceilings, KV reads cap decode batch size under a TPOT target, continuous batching keeps steps full while chunked prefill on one accelerator or disaggregated prefill and decode pools across accelerators keep prompts from stalling them, free memory plus paging and sharing govern concurrency, and step fullness sets energy and dollar cost per token.

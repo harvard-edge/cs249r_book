@@ -280,7 +280,7 @@ def stationary_svg(kind):
     write_svg(f'stationary_{kind}.svg', parts)
 for kind in ('ws', 'os', 'is'):
     stationary_svg(kind)
-fig, ax = plt.subplots(figsize=(4.4, 1.55))
+fig, ax = plt.subplots(figsize=(4.6, 0.85))
 lo, hi, fc = (1.4, 2.5, 1.3)
 ax.barh(1, hi - lo, left=lo, color=C['data'], height=0.55)
 ax.text(hi + 0.08, 1, '1.4–2.5×', va='center', fontsize=13, fontweight='bold', color=C['data'])
@@ -290,16 +290,15 @@ ax.text(fc + 0.83, 0, 'at least 1.3×', va='center', fontsize=13, fontweight='bo
 for y, label in ((1, 'Convolution'), (0, 'Fully connected,\nbatch > 16')):
     ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
 ax.axvline(1, color=C['neutral'], lw=2)
-ax.text(1.03, 1.62, 'other dataflows = 1×', fontsize=10, color=C['neutral'], va='center')
 ax.set_xlim(0.9, 3.4)
-ax.set_ylim(-0.6, 1.9)
+ax.set_ylim(-0.6, 1.5)
 ax.set_yticks([])
 ax.set_xticks([1, 1.5, 2, 2.5, 3])
 ax.set_xticklabels(['1×', '1.5×', '2×', '2.5×', '3×'])
 ax.spines['left'].set_visible(False)
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
-ax.set_xlabel('Energy advantage of row stationary (AlexNet)')
+ax.set_xlabel('Energy advantage over other dataflows (AlexNet)')
 sp.save(fig, out / 'eyeriss.svg')
 
 def layertile_mats_svg(step):
@@ -589,13 +588,10 @@ def diag_svg(step):
     def head(x, y, text):
         parts.append(svg_text(x, y, text, 22, '700', C['text'], 'start'))
 
-    def pill(x, y, w, text, colors):
-        parts.append(rect(x, y, w, 36, colors[1], colors[0], 2, 6))
-        parts.append(svg_text(x + w / 2, y + 18, text, 19, '700', colors[0]))
     parts.append(f'<g opacity="{(1.0 if step >= 2 else 0.0)}">')
     head(10, 16, '1  Data type')
-    pill(10, 36, 420, 'FP16 or BF16 → Tensor Core kernel', good)
-    pill(10, 80, 420, 'FP32 → CUDA cores, unless TF32 is on', bad)
+    parts.append(svg_text(10, 54, 'FP16 or BF16: Tensor Core kernel', 20, '700', C['data'], 'start'))
+    parts.append(svg_text(10, 92, 'FP32: CUDA cores, unless TF32 is on', 20, '700', C['danger'], 'start'))
     parts.append('</g>')
     parts.append(f'<g opacity="{(1.0 if step >= 3 else 0.0)}">')
     head(462, 16, '2  Shape (width 1,000, illustrative)')
@@ -632,7 +628,7 @@ for k in (1, 2, 3, 4):
 
 def uj(scenario):
     return scenario.energy.to('microjoule').magnitude
-sp.hbars(out / 'boundary.svg', [('Unfused, FP16, 45 nm', uj(SimpleNamespace(energy=Q_(128.45056, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The FP16 stage-2 map crossing one unfused layer boundary', tensor_bytes=Q_(401408, 'B'), trips=2)), 'danger', '128 µJ'), ('Unfused, INT8, 45 nm', uj(SimpleNamespace(energy=Q_(64.22528, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The INT8 stage-2 map crossing one unfused layer boundary (write, then read)', tensor_bytes=Q_(200704, 'B'), trips=2)), 'memory', '64 µJ'), ('Unfused, INT8, 7 nm HBM2', uj(SimpleNamespace(energy=Q_(22.5792, 'µJ'), energy_per_byte=Q_(56.25, 'pJ / B'), name='The INT8 stage-2 map crossing one boundary at 7 nm HBM2 I/O energy, high end', tensor_bytes=Q_(200704, 'B'), trips=2)), 'neutral', '12.5 to 22.6 µJ'), ('Fused', 0.0, 'data', 'about 0: the map stays on chip')], 'µJ', log=False, size=(5.8, 2.0), xlabel='HBM energy per image at one layer boundary (µJ, derived)')
+sp.hbars(out / 'boundary.svg', [('Unfused, FP16, 45 nm', uj(SimpleNamespace(energy=Q_(128.45056, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The FP16 stage-2 map crossing one unfused layer boundary', tensor_bytes=Q_(401408, 'B'), trips=2)), 'danger', '128 µJ'), ('Unfused, INT8, 45 nm', uj(SimpleNamespace(energy=Q_(64.22528, 'µJ'), energy_per_byte=Q_(160.0, 'pJ / B'), name='The INT8 stage-2 map crossing one unfused layer boundary (write, then read)', tensor_bytes=Q_(200704, 'B'), trips=2)), 'memory', '64 µJ'), ('Unfused, INT8, 7 nm HBM2', uj(SimpleNamespace(energy=Q_(22.5792, 'µJ'), energy_per_byte=Q_(56.25, 'pJ / B'), name='The INT8 stage-2 map crossing one boundary at 7 nm HBM2 I/O energy, high end', tensor_bytes=Q_(200704, 'B'), trips=2)), 'neutral', '12.5 to 22.6 µJ'), ('Fused', 0.0, 'data', 'about 0: the map stays on chip')], 'µJ', log=False, size=(4.7, 2.2), xlabel='HBM energy per image (µJ, derived)')
 
 def tiling_svg():
     side, x0, y0, tiles = (400, 40, 30, int(32.0))

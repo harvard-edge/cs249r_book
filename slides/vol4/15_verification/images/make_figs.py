@@ -104,6 +104,11 @@ def refevents():
                 if txt and w > 130:
                     ax.text(x + w / 2, y, txt, ha='center', va='center', fontsize=11, color='white' if col in (SLATE, AMBER) else TEXT, alpha=al, fontweight='bold')
                 x += w
+            if i == 0:
+                # Name each segment above the bar, so the colors need no legend.
+                for lx, seg in ((cap_blind / 2, 'before braking'), (cap_blind + stop + 55, 'margins')):
+                    ax.text(lx, y + 0.33, seg, ha='center', va='bottom', fontsize=11, color=TEXT, alpha=al)
+                ax.text(cap_blind + stop + 163, y + 0.33, 'inset', ha='left', va='bottom', fontsize=11, color=TEXT, alpha=al)
             ax.text(1125, y, f'{total} mm', va='center', fontsize=12, fontweight='bold', color=BLUE if i == 1 else TEXT, alpha=al)
         if step >= 2:
             ax.annotate('', xy=(0.7519125 * 1000.0, 1.5), xytext=(0.9689925 * 1000.0, 1.5), arrowprops=dict(arrowstyle='<->', color=RED, lw=1.8))
@@ -205,7 +210,7 @@ LADDER_ROWS = [('SIL', 'R---MM', 'sweeps'), ('PIL', 'RRM-MM', 'target-bound'), (
 def ladder():
     cell_w, cell_h = (1.0, 0.62)
     for step in (1, 2, 3, 4):
-        fig, ax = plt.subplots(figsize=(5.8, 2.55))
+        fig, ax = plt.subplots(figsize=(6.6, 2.55))
         for j, lab in enumerate(LADDER_COLS):
             ax.text(j * cell_w + 0.5, 4 * cell_h + 0.08, lab, ha='center', va='bottom', fontsize=10, color=TEXT, fontweight='bold')
         ax.text(6 * cell_w + 0.15, 4 * cell_h + 0.08, 'Throughput', ha='left', va='bottom', fontsize=10.5, color=TEXT, fontweight='bold')
@@ -220,6 +225,7 @@ def ladder():
                     continue
                 if ch == 'R':
                     ax.add_patch(Rectangle((x + 0.05, y + 0.05), cell_w - 0.1, cell_h - 0.1, fc=GREEN, ec=GREEN, lw=1.5))
+                    ax.text(x + 0.5, y + cell_h / 2, 'real', ha='center', va='center', fontsize=10, color='white', fontweight='bold')
                 elif ch == 'M':
                     ax.add_patch(Rectangle((x + 0.05, y + 0.05), cell_w - 0.1, cell_h - 0.1, fc='white', ec=SLATE, lw=1.6, ls='--'))
                     ax.text(x + 0.5, y + cell_h / 2, 'model', ha='center', va='center', fontsize=10, color=SLATE)
@@ -315,9 +321,11 @@ def okelly():
         vals = [100 * rows[g]['std_error'] / rows[g]['estimate'] for g in gammas]
         ax.bar(x + (k - 1) * 0.27, vals, width=0.26, color=col, edgecolor=SLATE, lw=0.6)
     k_small = f'{small / 10 ** 3:.0f}K'
-    ax.text(3.45, 66, f'naive, {k_small} runs', color=SLATE, fontsize=9.5, ha='right')
-    ax.text(3.45, 56, f'cross-entropy, {k_small}', color=GREEN, fontsize=9.5, ha='right', fontweight='bold')
-    ax.text(3.45, 46, 'naive, 1.3M runs', color=SLATE, fontsize=9.5, ha='right', fontweight='bold')
+    # Each label sits beside the bar it names.
+    ax.text(-0.06, 68, f'plain, {k_small} runs', color=SLATE, fontsize=9.5, ha='left', va='center')
+    ax.text(0.20, 42, f'cross-entropy, {k_small} runs', color=GREEN, fontsize=9.5, ha='left', va='center', fontweight='bold')
+    ax.text(1.62, 22, 'plain, 1.3M runs', color=SLATE, fontsize=9.5, ha='left', va='center', fontweight='bold')
+    ax.plot([1.58, 1.30], [20.5, 11], color=SLATE, lw=1)
     ax.set_xticks(x, [f'{g:.2f}' for g in gammas])
     ax.set_xlabel('Danger threshold $\\gamma$ (rarer to the left)')
     ax.set_ylabel('Relative std. error (%)')

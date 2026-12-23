@@ -44,8 +44,11 @@ def hide_axis(ax):
         s.set_visible(False)
 HOOK = [('No deadline\n(Offline)', 31216.8, 'neutral', '31,217'), ('TTFT 2 s,\nTPOT 200 ms', 30903.6, 'compute', '30,904  (99%)'), ('TTFT 450 ms,\nTPOT 40 ms', 12979.4, 'danger', '12,979  (42%)')]
 
-def hook_fig(path, k, size=(5.8, 2.6), note=True, fs=12, xlabel=True, rows=None):
+def hook_fig(path, k, size=(5.8, 2.6), note=True, fs=12, xlabel=True, rows=None, slot=False):
+    """slot=True: size is the slide slot, so the figure is placed at scale 1."""
     fig, ax = plt.subplots(figsize=size)
+    if slot:
+        fig.subplots_adjust(left=0.19, right=0.985, top=0.99, bottom=0.22)
     for i, (lab, v, ck, txt) in enumerate(rows or HOOK):
         y = 2 - i
         shown = i < k if i < 2 else k >= 4
@@ -55,22 +58,40 @@ def hook_fig(path, k, size=(5.8, 2.6), note=True, fs=12, xlabel=True, rows=None)
             ax.text(0.6, y, '???', va='center', fontsize=fs + 2, fontweight='bold', color=C['danger'])
         ax.text(v / 1000 + 0.5, y, txt, va='center', fontsize=fs, fontweight='bold', color=C[ck], alpha=1.0 if shown else 0.0)
     if note:
-        ax.text(39, -0.75, 'Same server keeps 2.4× fewer tokens/s when TPOT tightens 5×.', ha='right', va='center', fontsize=12.5, color=C['danger'], fontweight='bold', alpha=1.0 if k >= 4 else 0.0)
+        ax.text(39, -0.75, 'Same server keeps 2.4× fewer tokens/s when TPOT tightens 5×.', ha='right', va='center', fontsize=fs, color=C['danger'], fontweight='bold', alpha=1.0 if k >= 4 else 0.0)
     ax.set_yticks([])
     ax.set_xlim(0, 40)
     ax.set_ylim(-1.1 if note else -0.5, 2.5)
     ax.spines['left'].set_visible(False)
     if xlabel:
-        ax.set_xlabel('Thousand tokens/s, Llama 2 70B on one 8× H100 server')
+        ax.set_xlabel('Thousand tokens/s, Llama 2 70B on one 8× H100 server', fontsize=9, labelpad=1)
+        ax.tick_params(axis='x', labelsize=8.5, pad=1)
     else:
         ax.set_xticks([])
         ax.spines['bottom'].set_visible(False)
-    sp.save(fig, path)
+    (save_slot if slot else sp.save)(fig, path)
 for k in (1, 2, 3, 4):
-    hook_fig(out / f'hook_step{k}.svg', k)
+    hook_fig(out / f'hook_step{k}.svg', k, size=cm(14.2, 4.3), fs=10, slot=True)
 THUMB = [('Offline', 31216.8, 'neutral', '31,217'), ('200 ms', 30903.6, 'compute', '30,904'), ('40 ms', 12979.4, 'danger', '12,979')]
 hook_fig(out / 'hook_thumb.svg', 4, size=(3.6, 1.6), note=False, fs=16, xlabel=False, rows=THUMB)
-sp.hbars(out / 'recall_cost.svg', [('Batch 1', 3.92, 'danger', '\\$3.92'), ('Batch 8', 0.52, 'compute', '\\$0.52')], '', log=False, size=(4.0, 1.4), xlabel='ResNet-50, \\$ per million requests (modeled)')
+
+def slot_bars(path, rows, size, xmax, xlabel, left, bottom, fs=10):
+    """Labeled horizontal bars at slot size: the labels carry the values, so no grid."""
+    fig, ax = plt.subplots(figsize=size)
+    fig.subplots_adjust(left=left, right=0.98, top=0.98, bottom=bottom)
+    for i, (lab, v, ck, txt) in enumerate(rows):
+        y = len(rows) - 1 - i
+        ax.barh(y, v, color=C[ck], height=0.6)
+        ax.text(v + xmax * 0.012, y, txt, va='center', fontsize=fs, fontweight='bold', color=C[ck])
+        ax.text(-xmax * 0.012, y, lab, ha='right', va='center', fontsize=fs, fontweight='bold')
+    ax.set_xlim(0, xmax)
+    ax.set_ylim(-0.5, len(rows) - 0.5)
+    ax.set_yticks([])
+    ax.spines['left'].set_visible(False)
+    ax.tick_params(axis='x', labelsize=8.5, pad=1)
+    ax.set_xlabel(xlabel, fontsize=9, labelpad=1)
+    save_slot(fig, path)
+slot_bars(out / 'recall_cost.svg', [('Batch 1', 3.92, 'danger', '\\$3.92'), ('Batch 8', 0.52, 'compute', '\\$0.52')], cm(6.0, 2.3), 5, 'ResNet-50, \\$ per million requests', left=0.23, bottom=0.36, fs=9.5)
 for k in (1, 2, 3, 4):
     fig, ax = plt.subplots(figsize=(5.9, 2.6))
     rows = [('DGX-H100', 1.3, 84.0, 28.0, 3387.0), ('DGX-A100', 0.0, 155.0, 40.0, 4957.0)]
@@ -97,10 +118,10 @@ PHASE_PRE = [('GPT-2 XL,\n512 tokens', 3.882709808, '3.9'), ('Llama 3 8B,\n1,000
 PHASE_DEC = [('GPT-2 XL', 0.8955223881, 'memory', '0.9 ms'), ('Llama 3 8B,\nINT4', 1.2476, 'memory', '1.25 ms'), ('GPT-2 XL,\neager', 8.64, 'neutral', '8.6 ms')]
 FS = 9
 for k in (1, 2, 3, 4):
-    fig = plt.figure(figsize=cm(10.4, 5.0))
-    ax = fig.add_axes([0.21, 0.46, 0.25, 0.4])
-    bx = fig.add_axes([0.71, 0.46, 0.27, 0.4])
-    cx = fig.add_axes([0.21, 0.1, 0.77, 0.12])
+    fig = plt.figure(figsize=cm(10.4, 5.7))
+    ax = fig.add_axes([0.21, 0.46, 0.25, 0.43])
+    bx = fig.add_axes([0.71, 0.46, 0.27, 0.43])
+    cx = fig.add_axes([0.21, 0.1, 0.77, 0.13])
     for i, (lab, v, vtxt) in enumerate(PHASE_PRE):
         y = 1 - i
         ax.barh(y, v, color=C['compute'], height=0.6)
@@ -164,7 +185,8 @@ for k in (1, 2):
     hide_axis(ax)
     save_slot(fig, out / f'spec_step{k}.svg')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 1.9))
+    fig, ax = plt.subplots(figsize=cm(14.2, 4.0))
+    fig.subplots_adjust(left=0.13, right=0.985, top=0.99, bottom=0.23)
     for i, b in enumerate((1, 32)):
         cache = b * 0.3145728
         ms = f"{ {1: '1.0', 32: '3.9'}[b]} ms"
@@ -173,16 +195,17 @@ for k in (1, 2):
         a = 1.0 if k == 2 or b == 1 else 0.0
         ax.barh(y, 3.0, color=C['memory'], height=0.55, alpha=a)
         ax.barh(y, cache, left=3.0, color=C['data'], height=0.55, alpha=a)
-        ax.text(3.0 + cache + 0.2, y, f"{ {1: '3.3', 32: '13.1'}[b]} GB: {ms}, {rate}", va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
-        ax.text(-0.15, y, f'Batch {b}', ha='right', va='center', fontsize=12, fontweight='bold', alpha=a)
-    ax.text(1.5, 1.45, 'weights 3 GB', ha='center', color=C['memory'], fontsize=11, fontweight='bold')
-    ax.text(8.0, -0.55, 'KV cache, 0.31 GB per sequence', ha='center', va='top', color=C['data'], fontsize=11, fontweight='bold', alpha=1.0 if k == 2 else 0.0)
-    ax.set_xlim(0, 22)
+        ax.text(3.0 + cache + 0.2, y, f"{ {1: '3.3', 32: '13.1'}[b]} GB: {ms}, {rate}", va='center', fontsize=10, fontweight='bold', color=C['text'], alpha=a)
+        ax.text(-0.15, y, f'Batch {b}', ha='right', va='center', fontsize=10.5, fontweight='bold', alpha=a)
+    ax.text(1.5, 1.45, 'weights 3 GB', ha='center', color=C['memory'], fontsize=10, fontweight='bold')
+    ax.text(8.0, -0.55, 'KV cache, 0.31 GB per sequence', ha='center', va='top', color=C['data'], fontsize=10, fontweight='bold', alpha=1.0 if k == 2 else 0.0)
+    ax.set_xlim(0, 24)
     ax.set_ylim(-0.9, 1.7)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Bytes read per decode step (GB; GPT-2 XL, 1,024-token context, modeled)')
-    sp.save(fig, out / f'decode_bytes_step{k}.svg')
+    ax.set_xlabel('Bytes read per decode step (GB; GPT-2 XL, 1,024-token context, modeled)', fontsize=9, labelpad=1)
+    ax.tick_params(axis='x', labelsize=8.5, pad=1)
+    save_slot(fig, out / f'decode_bytes_step{k}.svg')
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=cm(14.2, 4.9))
     fig.subplots_adjust(left=0.085, right=0.985, top=0.96, bottom=0.3)
@@ -377,35 +400,36 @@ for k in (2, 3):
     ax.set_title('Larger model: 70B class, 4-bit weights, one H100', fontsize=9, fontweight='bold', loc='left', pad=3)
     save_slot(fig, out / f'kv_budget_step{k}.svg')
 for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(5.9, 1.9))
+    fig = plt.figure(figsize=cm(14.2, 3.0))
+    ax = fig.add_axes([0.005, 0.0, 0.99, 1.0])
     y0, h = (0.0, 0.8)
 
     def seg(x, w, fc, ec, hatch=None, label=None, tc='white', a=1.0):
         ax.add_patch(Rectangle((x, y0), w, h, facecolor=fc, edgecolor=ec, hatch=hatch, lw=1.2, alpha=a))
         if label:
-            ax.text(x + w / 2, y0 + h / 2, label, ha='center', va='center', fontsize=11.5, fontweight='bold', color=tc, alpha=a)
+            ax.text(x + w / 2, y0 + h / 2, label, ha='center', va='center', fontsize=9.5, fontweight='bold', color=tc, alpha=a)
     ax.add_patch(Rectangle((0, y0), 600, h, facecolor='white', edgecolor=C['neutral'], lw=1.2))
     seg(0, 70, C['data'], 'white', label='A: 70')
     seg(70, 130, C['compute_l'], C['compute'], hatch='//')
-    ax.text(135, -0.25, "reserved for A's max", ha='center', va='center', fontsize=11.5, color=C['compute'], fontweight='bold')
+    ax.text(135, -0.25, "reserved for A's max", ha='center', va='center', fontsize=9.5, color=C['compute'], fontweight='bold')
     a2 = 1.0 if k >= 2 else 0.0
     seg(300, 120, C['data'], 'white', label='B: 120', a=a2)
     seg(420, 80, C['danger_l'], C['danger'], hatch='xx', a=a2)
-    ax.text(460, -0.25, 'internal: B stops at 120', ha='center', va='center', fontsize=11.5, color=C['danger'], fontweight='bold', alpha=a2)
+    ax.text(460, -0.25, 'internal: B stops at 120', ha='center', va='center', fontsize=9.5, color=C['danger'], fontweight='bold', alpha=a2)
     a3 = 1.0 if k >= 3 else 0.0
     ax.add_patch(Rectangle((200, y0), 100, h, facecolor=C['neutral_l'], edgecolor=C['neutral'], lw=1.2, alpha=a3))
-    ax.text(250, y0 + h / 2, 'free 100', ha='center', va='center', fontsize=11.5, fontweight='bold', color=C['text'], alpha=a3)
+    ax.text(250, y0 + h / 2, 'free 100', ha='center', va='center', fontsize=9.5, fontweight='bold', color=C['text'], alpha=a3)
     ax.add_patch(Rectangle((150, 1.3), 188, 0.5, facecolor=C['memory_l'], edgecolor=C['memory'], lw=1.2, alpha=a3))
-    ax.text(244, 1.55, 'new request: 150', ha='center', va='center', fontsize=11.2, fontweight='bold', color=C['memory'], alpha=a3)
-    ax.text(352, 1.55, 'external: hole too small', va='center', fontsize=11.2, color=C['danger'], fontweight='bold', alpha=a3)
+    ax.text(244, 1.55, 'new request: 150', ha='center', va='center', fontsize=9.5, fontweight='bold', color=C['memory'], alpha=a3)
+    ax.text(352, 1.55, 'external: hole too small', va='center', fontsize=9.5, color=C['danger'], fontweight='bold', alpha=a3)
     ax.set_xlim(-5, 605)
     ax.set_ylim(-0.5, 2.0)
     hide_axis(ax)
-    sp.save(fig, out / f'frag_step{k}.svg')
+    save_slot(fig, out / f'frag_step{k}.svg')
 names = list({'Orca (Max)': 20.4, 'Orca (Pow2)': 26.8, 'Orca (Oracle)': 38.2, 'vLLM': 96.3})
 used = [20.4, 26.8, 38.2, 96.3]
-fig, ax = plt.subplots(figsize=cm(12.0, 2.7))
-fig.subplots_adjust(left=0.17, right=0.97, top=0.98, bottom=0.3)
+fig, ax = plt.subplots(figsize=cm(14.2, 2.7))
+fig.subplots_adjust(left=0.17, right=0.985, top=0.98, bottom=0.3)
 for i, n in enumerate(names):
     y = 3 - i
     ck = 'data' if n == 'vLLM' else 'neutral'
@@ -425,10 +449,11 @@ A_PHYS = [7, 1, 3]
 B_PHYS = [5, 2]
 CW, CH = (0.6, 0.32)
 for k in (1, 2, 3, 4):
-    fig, ax = plt.subplots(figsize=(5.9, 3.0))
+    fig = plt.figure(figsize=cm(14.6, 4.9))
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     na = {1: 7, 2: 8, 3: 9, 4: 9}[k]
     new_tok = {2: 7, 3: 8}.get(k, -1)
-    ax.text(0.05, 3.55, 'Request A (logical)', fontsize=10.5, fontweight='bold', color=C['memory'])
+    ax.text(0.05, 3.55, 'Request A (logical)', fontsize=10, fontweight='bold', color=C['memory'])
     for lb in range(3):
         y = 3.0 - lb * 0.5
         a = 1.0 if lb * 4 < na else 0.0
@@ -437,8 +462,8 @@ for k in (1, 2, 3, 4):
             t = lb * 4 + j
             ax.add_patch(Rectangle((0.05 + j * CW, y), CW, CH, facecolor='white', edgecolor=C['neutral'], lw=1, alpha=a))
             if t < na:
-                ax.text(0.05 + j * CW + CW / 2, y + CH / 2, A_TOK[t], ha='center', va='center', fontsize=7 if len(A_TOK[t]) > 6 else 8, color=C['danger'] if t == new_tok else C['text'], fontweight='bold' if t == new_tok else 'normal')
-    ax.text(2.6, 3.55, 'Block table', fontsize=10.5, fontweight='bold')
+                ax.text(0.05 + j * CW + CW / 2, y + CH / 2, A_TOK[t], ha='center', va='center', fontsize=8.5, color=C['danger'] if t == new_tok else C['text'], fontweight='bold' if t == new_tok else 'normal')
+    ax.text(2.6, 3.55, 'Block table', fontsize=10, fontweight='bold')
     for lb in range(3):
         y = 3.0 - lb * 0.5
         a = 1.0 if lb * 4 < na else 0.0
@@ -446,7 +471,7 @@ for k in (1, 2, 3, 4):
         changed = k == 2 and lb == 1 or (k == 3 and lb == 2)
         ax.add_patch(Rectangle((2.6, y), 1.45, CH, facecolor=C['memory_l'], edgecolor=C['memory'], lw=1, alpha=a))
         ax.text(3.325, y + CH / 2, f'{lb} → {A_PHYS[lb]}  ({filled} filled)', ha='center', va='center', fontsize=9, alpha=a, color=C['danger'] if changed else C['text'], fontweight='bold' if changed else 'normal')
-    ax.text(4.45, 3.55, 'Physical blocks', fontsize=10.5, fontweight='bold')
+    ax.text(4.45, 3.55, 'Physical blocks', fontsize=10, fontweight='bold')
     for pb in range(8):
         y = 3.05 - pb * 0.37
         ax.text(4.4, y + 0.14, f'{pb}', ha='right', va='center', fontsize=9.5)
@@ -466,15 +491,15 @@ for k in (1, 2, 3, 4):
                     ec = C['memory'] if owner[0] == 'A' else C['data']
             ax.add_patch(Rectangle((4.45 + j * CW, y), CW, 0.28, facecolor=fc, edgecolor=ec, lw=0.8))
             if word:
-                ax.text(4.45 + j * CW + CW / 2, y + 0.14, word, ha='center', va='center', fontsize=7 if len(word) > 6 else 8)
+                ax.text(4.45 + j * CW + CW / 2, y + 0.14, word, ha='center', va='center', fontsize=8.5)
     captions = {1: '7-token prompt: 2 blocks, 1 slot free', 2: "Step 1: 'fathers' fills the free slot", 3: 'Step 2: a new block, anywhere free', 4: 'Request B shares the same pool'}
-    ax.text(0.05, 1.3, captions[k], fontsize=10.5, fontweight='bold')
-    ax.text(0.05, 0.9, 'Request B: logical 0 → 5, 1 → 2', fontsize=10.5, color=C['data'], fontweight='bold', alpha=1.0 if k >= 4 else 0.0)
+    ax.text(0.05, 1.3, captions[k], fontsize=10, fontweight='bold')
+    ax.text(0.05, 0.9, 'Request B: logical 0 → 5, 1 → 2', fontsize=10, color=C['data'], fontweight='bold', alpha=1.0 if k >= 4 else 0.0)
     ax.text(0.05, 0.5, 'Block size 4 for legibility (vLLM default: 16)', fontsize=9, color=C['neutral'])
     ax.set_xlim(-0.2, 6.95)
-    ax.set_ylim(0.3, 3.8)
+    ax.set_ylim(0.35, 3.8)
     hide_axis(ax)
-    sp.save(fig, out / f'paging_step{k}.svg')
+    save_slot(fig, out / f'paging_step{k}.svg')
 COPIES = 26.2144
 ONE = 0.262144
 for k in (1, 2):
@@ -520,7 +545,8 @@ for k in (1, 2):
     ax.tick_params(axis='x', labelsize=8, pad=1)
     ax.set_xlabel('Requests/s per A100 meeting both deadlines\n(13B model, measured)', fontsize=8.5, labelpad=1)
     save_slot(fig, out / f'distserve_bars_step{k}.svg')
-fig, ax = plt.subplots(figsize=(4.4, 2.3))
+fig = plt.figure(figsize=cm(8.1, 4.6))
+ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
 for i, (lab, ck) in enumerate((('prefill', 'compute'), ('prefill', 'compute'))):
     ax.add_patch(Rectangle((0.1, 1.3 - i * 1.0), 1.2, 0.7, facecolor=C[ck + '_l'], edgecolor=C[ck], lw=1.8))
     ax.text(0.7, 1.65 - i * 1.0, f'GPU {i + 1}\n{lab}: {5.6:g}/s', ha='center', va='center', fontsize=10.5, fontweight='bold', color=C[ck])
@@ -529,27 +555,29 @@ ax.text(3.2, 1.15, f'GPU 3\ndecode: {10.0:g}/s', ha='center', va='center', fonts
 for yy in (1.65, 0.65):
     ax.add_patch(FancyArrowPatch((1.32, yy), (2.58, 1.15), arrowstyle='-|>', mutation_scale=12, color=C['network'], lw=1.6))
 ax.text(1.95, 1.85, 'KV cache', ha='center', fontsize=10, color=C['network'], fontweight='bold')
-ax.text(2.0, -0.05, '10 requests/s on 3 GPUs: 3.3 each, 2.1× colocated', ha='center', fontsize=10.5, fontweight='bold', color=C['data'])
-ax.set_xlim(0, 4.0)
-ax.set_ylim(-0.3, 2.1)
+ax.set_xlim(0.05, 3.85)
+ax.set_ylim(0.2, 2.1)
 hide_axis(ax)
-sp.save(fig, out / 'distserve_pool.svg')
+save_slot(fig, out / 'distserve_pool.svg')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.0, 1.55))
+    fig, ax = plt.subplots(figsize=cm(8.7, 3.4))
+    fig.subplots_adjust(left=0.27, right=0.985, top=0.99, bottom=0.27)
     sl_rows = [('Cache traffic\nat 10 req/s', 11.3, 'network', '11.3 GB/s (1.9% of NVLink)'), ('NVLink, A100', 600.0, 'memory', '600 GB/s')]
     for i, (lab, v, ck, txt) in enumerate(sl_rows):
         if k == 1 and i > 0:
             continue
         y = 1 - i
         ax.barh(y, v, color=C[ck], height=0.58)
-        ax.text(v + 12, y, txt, va='center', fontsize=11, fontweight='bold', color=C[ck])
-        ax.text(-12, y, lab, ha='right', va='center', fontsize=11, fontweight='bold')
-    ax.set_xlim(0, 760)
+        ax.text(v + 12, y, txt, va='center', fontsize=9, fontweight='bold', color=C[ck])
+        ax.text(-12, y, lab, ha='right', va='center', fontsize=9, fontweight='bold')
+    ax.set_xlim(0, 860)
+    ax.set_xticks([0, 200, 400, 600])
+    ax.tick_params(axis='x', labelsize=8.5, pad=1)
     ax.set_ylim(-0.5, 1.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('GB/s (OPT-66B, 512-token prompts; DistServe)', fontsize=10.5)
-    sp.save(fig, out / f'split_link_step{k}.svg')
+    ax.set_xlabel('GB/s (OPT-66B, 512-token prompts)', fontsize=9, labelpad=1)
+    save_slot(fig, out / f'split_link_step{k}.svg')
 from datetime import date
 rows = ({'model': 'Legacy GPT-3.5', 'date': '2022-11-30', 'usd_per_mtok_input': 20.0, 'source_key': 'openai2023chatgptwhisper', 'check': 'matches Epoch AI lowest-price series (GPT-3.5, 2022-11-30, $20); the cited post prices gpt-3.5-turbo at one tenth of existing GPT-3.5 models'}, {'model': 'GPT-3.5 Turbo', 'date': '2023-03-01', 'usd_per_mtok_input': 2.0, 'source_key': 'openai2023chatgptwhisper', 'check': 'matches Epoch AI lowest-price series ($2); openai.com refuses automated fetches'}, {'model': 'GPT-4 (Original)', 'date': '2023-03-14', 'usd_per_mtok_input': 30.0, 'source_key': 'openai2023gpt4web', 'check': '8K-context prompt price; checked 2026-10-13 against OpenAI API pricing (developers.openai.com/api/docs/pricing): gpt-4-0613 $30.00 input'}, {'model': 'Claude 3 Opus', 'date': '2024-03-04', 'usd_per_mtok_input': 15.0, 'source_key': 'anthropic2024claude3family', 'check': 'fetched 2026-10-13: $15 input per million tokens, post dated 2024-03-04'}, {'model': 'Claude 3 Haiku', 'date': '2024-03-04', 'usd_per_mtok_input': 0.25, 'source_key': 'anthropic2024claude3family', 'check': 'fetched 2026-10-13: $0.25 input per million tokens, post dated 2024-03-04'}, {'model': 'GPT-4o', 'date': '2024-05-13', 'usd_per_mtok_input': 5.0, 'source_key': 'openaiCommunity2024gpt4oApi', 'check': 'fetched 2026-10-13: $5 per million input tokens, post dated 2024-05-13'}, {'model': 'GPT-4o-mini', 'date': '2024-07-18', 'usd_per_mtok_input': 0.15, 'source_key': 'openai2024gpt4oMini', 'check': 'checked 2026-10-13 against OpenAI API pricing (developers.openai.com/api/docs/pricing): gpt-4o-mini $0.15 input'}, {'model': 'Gemini 1.5 Flash', 'date': '2024-08-12', 'usd_per_mtok_input': 0.075, 'source_key': 'google2024gemini15flashPricing', 'check': 'fetched 2026-10-13: $0.075 input for prompts up to 128K, effective 2024-08-12'}, {'model': 'DeepSeek-V3', 'date': '2025-02-08', 'usd_per_mtok_input': 0.27, 'source_key': 'deepseek2024v3', 'check': 'fetched 2026-10-13: $0.27 per million input tokens (cache miss) from Feb 8 2025, post dated 2024-12-26'})
 FLOOR = 4 / (10 * 3600 * 1256 / 1e6)  # $4/hour over 45.2M tokens/hour (13.11.3)
@@ -580,5 +608,5 @@ for k in (1, 2):
 # Node power: measured H100 decode power plus 300 W host (Napkin Math 13.5); token rates from 13.10.2.
 J1 = (485 + 300) / (1000 / 0.9894247164)
 J32 = (517 + 300) / (32 * 1000 / 3.900396896)
-sp.hbars(out / 'joules_token.svg', [('Batch 1', J1, 'danger', f'{J1:.2f} J per token'), ('Batch 32', J32, 'data', f'{J32:.2f} J per token')], '', log=False, value_fmt='{:.2f}', size=sp.SHORT, xlabel='GPT-2 XL decode, joules per token (derived)')
+slot_bars(out / 'joules_token.svg', [('Batch 1', J1, 'danger', f'{J1:.2f} J per token'), ('Batch 32', J32, 'data', f'{J32:.2f} J per token')], cm(14.2, 3.7), 1.1, 'GPT-2 XL decode, joules per token (derived)', left=0.13, bottom=0.25, fs=11)
 print('figures written')

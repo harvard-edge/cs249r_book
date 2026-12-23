@@ -63,17 +63,17 @@ def hook():
     t2 = np.linspace(t_trip, t_end, 200)
     temp2 = tq + (95.0 - tq) * np.exp(-(t2 - t_trip) / tau)
     for k in (1, 2, 3):
-        fig = plt.figure(figsize=(5.8, 3.0))
-        ax = fig.add_axes([0.11, 0.42, 0.86, 0.52])
-        bx = fig.add_axes([0.11, 0.1, 0.86, 0.17])
+        fig = plt.figure(figsize=(7.4, 3.0))
+        ax = fig.add_axes([0.09, 0.42, 0.88, 0.52])
+        bx = fig.add_axes([0.09, 0.1, 0.88, 0.17])
         ax.axvspan(0, t_trip, color=P['blue_l'], lw=0)
         ax.text(t_trip / 2, 57, 'proposer inference running', ha='center', fontsize=12, color=P['navy'], fontweight='bold')
         ax.plot(t1, temp1, color=P['slate'], lw=2.5)
         ax.plot(t2, temp2, color=P['slate'], lw=2.5, alpha=a(k >= 3))
         ax.axhline(95.0, color=P['red'], lw=1.5, ls='--')
-        ax.text(0.4, 95.0 - 4.5, 'trip 95 °C', color=P['red'], fontsize=11, fontweight='bold')
+        ax.text(0.4, 95.0 + 1.6, 'trip 95 °C', color=P['red'], fontsize=11, fontweight='bold')
         ax.axhline(85.0, color=P['green'], lw=1.5, ls='--')
-        ax.text(0.4, 85.0 - 4.5, 'clear 85 °C', color=P['green'], fontsize=11, fontweight='bold')
+        ax.text(0.4, 85.0 + 1.6, 'clear 85 °C', color=P['green'], fontsize=11, fontweight='bold')
         ax.plot([t_trip], [95.0], 'o', ms=8, color=P['red'], alpha=a(k >= 2))
         ax.annotate('24.7 s: clock halved', (t_trip, 95.0), xytext=(-12, 5), textcoords='offset points', ha='right', fontsize=12, color=P['red_d'], fontweight='bold', alpha=a(k >= 2))
         ax.axvspan(t_trip, t_trip + rec, color=P['red_l'], lw=0, alpha=a(k >= 3) * 0.9)
@@ -103,6 +103,33 @@ def hook():
         for s in ('left', 'top', 'right'):
             bx.spines[s].set_visible(False)
         save(fig, f'hook_step{k}')
+
+def recap():
+    """The temperature half of hook(), drawn at column size for the closing recall."""
+    t_trip = 24.72833963
+    rec = 2.175469724
+    tq, tl = (53.0, 97.0)
+    tau = 8.0
+    t_end = t_trip + rec + 14
+    t1 = np.linspace(0, t_trip, 300)
+    t2 = np.linspace(t_trip, t_end, 200)
+    fig, ax = plt.subplots(figsize=(3.7, 2.7))
+    ax.axvspan(0, t_trip, color=P['blue_l'], lw=0)
+    ax.axvspan(t_trip, t_trip + rec, color=P['red_l'], lw=0)
+    ax.plot(t1, tl - (tl - tq) * np.exp(-t1 / tau), color=P['slate'], lw=2.5)
+    ax.plot(t2, tq + (95.0 - tq) * np.exp(-(t2 - t_trip) / tau), color=P['slate'], lw=2.5)
+    ax.axhline(95.0, color=P['red'], lw=1.5, ls='--')
+    ax.axhline(85.0, color=P['green'], lw=1.5, ls='--')
+    ax.plot([t_trip], [95.0], 'o', ms=8, color=P['red'])
+    ax.text(t_trip / 2 + 1, 57, 'inference\nrunning', ha='center', fontsize=12, color=P['navy'], fontweight='bold')
+    ax.text(t_trip + rec + 0.7, 88, '2.18 s late', ha='left', fontsize=12, color=P['red_d'], fontweight='bold')
+    ax.set_xlim(0, t_end)
+    ax.set_ylim(50, 104)
+    ax.set_yticks([53, 85, 95])
+    ax.set_xticks([0, 10, 20, 30, 40])
+    ax.set_ylabel('Junction (°C)')
+    ax.set_xlabel('Time (s)')
+    save(fig, 'recap')
 
 def budget():
     for k in (1, 2, 3, 4):
@@ -198,7 +225,7 @@ def backlog():
         ('4, one channel', 4, 113.53172549, 0.321254902),
     ]
     for k in range(1, 6):
-        fig, ax = plt.subplots(figsize=(5.8, 2.7))
+        fig, ax = plt.subplots(figsize=(7.2, 2.7))
         for i, (lab, n, w, r) in enumerate(rows):
             yy = len(rows) - 1 - i
             show = i < k
@@ -223,7 +250,7 @@ def backlog():
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
         ax.set_xlabel('Time within one tick (µs); hatched: wait; teal: sense; green: check', fontsize=11)
-        fig.subplots_adjust(left=0.24, right=0.98, bottom=0.2, top=0.95)
+        fig.subplots_adjust(left=0.2, right=0.98, bottom=0.2, top=0.95)
         save(fig, f'backlog_step{k}')
 
 def missregs():
@@ -251,7 +278,7 @@ def missregs():
 def measured():
     kinds = ['network', 'network', 'network', 'danger', 'danger']
     rows = [('Cortex-A9, read co-runners', 2.1, 'network', '2.1×'), ('Nehalem, read co-runners', 7.9, 'network', '7.9×'), ('Cortex-A15, read co-runners', 10.6, 'network', '10.6×'), ('Cortex-A15, write co-runners', 21.4, 'danger', '21.4×'), ('Cortex-A53, write attackers', 346.0, 'danger', '346×')]
-    sp.hbars(str(OUT / 'measured.svg'), rows, '', log=True, xlabel='Victim slowdown on its own core and cache partition', size=(5.8, 2.6))
+    sp.hbars(str(OUT / 'measured.svg'), rows, '', log=True, xlabel='Slowdown of the measured task', size=(4.9, 3.0))
 
 def stallshare():
     s = np.logspace(np.log10(1.5), np.log10(1000), 300)
@@ -289,9 +316,9 @@ def hangover():
     t = np.linspace(0, 6, 300)
     temp = tq + (95.0 - tq) * np.exp(-t / tau)
     for k in (1, 2):
-        fig = plt.figure(figsize=(5.8, 3.2))
-        ax = fig.add_axes([0.17, 0.56, 0.8, 0.4])
-        bx = fig.add_axes([0.17, 0.12, 0.8, 0.3])
+        fig = plt.figure(figsize=(7.4, 3.2))
+        ax = fig.add_axes([0.13, 0.56, 0.84, 0.4])
+        bx = fig.add_axes([0.13, 0.12, 0.84, 0.3])
         ax.axvspan(0, rec, color=P['red_l'], lw=0)
         ax.text(rec / 2, 59, '600 MHz', ha='center', fontsize=12, color=P['red_d'], fontweight='bold')
         ax.plot(t, temp, color=P['slate'], lw=2.5)
@@ -427,6 +454,7 @@ def trace():
         save(fig, f'trace_step{k}')
 if __name__ == '__main__':
     hook()
+    recap()
     budget()
     board()
     socmem()

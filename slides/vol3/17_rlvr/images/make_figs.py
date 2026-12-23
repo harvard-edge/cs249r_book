@@ -89,56 +89,56 @@ def metr_prompts():
 
 def loop():
     """Policy samples a group; sandboxes run it; a verifier scores; update."""
-    W, H = (900, 470)
+    W, H = (1040, 376)
+    ys = [44 + i * 74 for i in range(4)]
+    mid = (ys[0] + ys[-1] + 56) / 2
     for step in (1, 2, 3):
         b = []
-        b.append(box(30, 170, 170, 120, BLUE_L, BLUE))
-        b.append(text(115, 222, 'policy', 26, BLUE, weight='bold'))
-        b.append(text(115, 254, 'weights θ', 22, INK))
-        b.append(arrow(200, 230, 262, 230, 'b', BLUE))
-        for i in range(4):
-            y = 70 + i * 90
-            b.append(box(268, y, 210, 66, AMBER_L, AMBER, rx=8))
-            b.append(text(373, y + 42, f'rollout {i + 1}', 22, AMBER, weight='bold'))
-        b.append(text(373, 52, 'sandboxes run each attempt', 23, AMBER))
+        b.append(box(10, mid - 60, 170, 120, BLUE_L, BLUE))
+        b.append(text(95, mid - 8, 'policy', 26, BLUE, weight='bold'))
+        b.append(text(95, mid + 24, 'weights θ', 22, INK))
+        b.append(arrow(180, mid, 252, mid, 'b', BLUE))
+        for i, y in enumerate(ys):
+            b.append(box(260, y, 210, 56, AMBER_L, AMBER, rx=8))
+            b.append(text(365, y + 36, f'rollout {i + 1}', 23, AMBER, weight='bold'))
+        b.append(text(365, 28, 'sandboxes run each attempt', 23, AMBER))
         if step >= 2:
-            b.append(box(540, 150, 160, 160, RED_L, RED))
-            b.append(text(620, 214, 'verifier', 26, RED, weight='bold'))
-            b.append(text(620, 246, 'tests,', 23, INK))
-            b.append(text(620, 272, 'compiler', 23, INK))
-            for i in range(4):
-                y = 103 + i * 90
-                b.append(arrow(478, y, 538, 230 - 30 + i * 20, 'r', RED, sw=2))
+            b.append(box(560, mid - 80, 160, 160, RED_L, RED))
+            b.append(text(640, mid - 16, 'verifier', 26, RED, weight='bold'))
+            b.append(text(640, mid + 16, 'tests,', 23, INK))
+            b.append(text(640, mid + 42, 'compiler', 23, INK))
+            for i, y in enumerate(ys):
+                b.append(arrow(470, y + 28, 557, mid - 45 + i * 30, 'r', RED, sw=2))
             for i, r in enumerate([0, 1, 0, 0]):
-                b.append(text(735, 152 + i * 50, f'r = {r}', 22, GREEN if r else GRAY, 'start', 'bold'))
+                b.append(text(742, mid - 60 + i * 44, f'r = {r}', 24, GREEN if r else GRAY, 'start', 'bold'))
         if step >= 3:
-            b.append(box(712, 365, 170, 70, PURPLE_L, PURPLE))
-            b.append(text(797, 396, 'update', 24, PURPLE, weight='bold'))
-            b.append(text(797, 424, 'raise the pass', 22, INK))
-            b.append(f'<path d="M712,400 C420,470 160,420 115,292" fill="none" stroke="{PURPLE}" stroke-width="2.5" marker-end="url(#ap)"/>')
-            b.append(arrow(797, 340, 797, 362, 'p', PURPLE))
+            b.append(arrow(808, mid, 852, mid, 'p', PURPLE))
+            b.append(box(858, mid - 50, 172, 100, PURPLE_L, PURPLE))
+            b.append(text(944, mid - 6, 'update', 26, PURPLE, weight='bold'))
+            b.append(text(944, mid + 24, 'raise the pass', 23, INK))
+            b.append(f'<path d="M944,{mid + 50} L944,358 Q944,372 930,372 L109,372 Q95,372 95,358 L95,{mid + 63}" fill="none" stroke="{PURPLE}" stroke-width="2.5" marker-end="url(#ap)"/>')
         svg(HERE / f'loop_step{step}.svg', W, H, '\n'.join(b))
 
 def groups():
     """Three groups of 8: never solved, sometimes solved, always solved."""
-    W, H = (900, 400)
+    W, H = (820, 340)
     rows = [('never solved', [0] * 8, GRAY), ('solved 2 of 8', [0, 1, 0, 0, 0, 1, 0, 0], GREEN), ('always solved', [1] * 8, GRAY)]
-    b = [text(150, 40, 'task', 22, GRAY, weight='bold'), text(470, 40, 'rewards of 8 rollouts', 22, GRAY, weight='bold'), text(790, 40, 'update signal', 22, GRAY, weight='bold')]
+    b = [text(110, 28, 'task', 22, GRAY, weight='bold'), text(434, 28, 'rewards of 8 rollouts', 22, GRAY, weight='bold'), text(730, 28, 'update signal', 22, GRAY, weight='bold')]
     for k, (name, rs, col) in enumerate(rows):
-        y = 80 + k * 110
+        y = 40 + k * 102
         coef = {0: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1: [-0.5773502559, 1.732050768, -0.5773502559, -0.5773502559, -0.5773502559, 1.732050768, -0.5773502559, -0.5773502559], 2: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}[k]
-        b.append(text(150, y + 42, name, 24, INK, weight='bold'))
+        b.append(text(110, y + 40, name, 24, INK, weight='bold'))
         for i, r in enumerate(rs):
-            x = 300 + i * 44
+            x = 260 + i * 44
             b.append(box(x, y + 12, 36, 40, GREEN_L if r else GRAY_L, GREEN if r else '#94a3b8', rx=5, sw=2))
             b.append(text(x + 18, y + 40, str(r), 22, GREEN if r else GRAY, weight='bold'))
             hpx = coef[i] * 14
             if abs(hpx) > 0.5:
                 yb = y + 76
                 b.append(f'<rect x="{x + 8}" y="{yb - max(hpx, 0)}" width="20" height="{abs(hpx)}" fill="{(GREEN if hpx > 0 else RED)}"/>')
-        b.append(f'<line x1="300" y1="{y + 76}" x2="648" y2="{y + 76}" stroke="#94a3b8" stroke-width="1.5"/>')
+        b.append(f'<line x1="260" y1="{y + 76}" x2="608" y2="{y + 76}" stroke="#94a3b8" stroke-width="1.5"/>')
         sig = 'none: all 0' if col == GRAY else '2 up, 6 down'
-        b.append(text(790, y + 42, sig, 22, RED if col == GRAY else GREEN, weight='bold'))
+        b.append(text(730, y + 40, sig, 23, RED if col == GRAY else GREEN, weight='bold'))
     svg(HERE / 'groups.svg', W, H, '\n'.join(b))
 
 def false_share():
@@ -163,27 +163,27 @@ def false_share():
 
 def shaping():
     """Number line: failure scores [-lambda, alpha], pass scores [1-lambda, 1+alpha]."""
-    W, H = (900, 330)
+    W, H = (900, 236)
     x0, x1 = (90, 830)
 
     def X(v):
         return x0 + (v + 1.0) / 2.5 * (x1 - x0)
     for step, sc in [(1, SimpleNamespace(failure_format=1.0, failure_tokens=400, format_weight=0.2, length_cap=8000, length_weight=0.3, name='The same shaped score with format weight 0.2 and length weight 0.3', pass_format=0.5, pass_tokens=7200, result=SimpleNamespace(example_failure=0.185, example_pass=0.83, highest_failure=0.2, lowest_pass=0.7, order_holds=True, weight_sum=0.5))), (2, SimpleNamespace(failure_format=1.0, failure_tokens=400, format_weight=0.4, length_cap=8000, length_weight=0.7, name='A shaped terminal score with format weight 0.4 and length weight 0.7 under an 8,000-token cap', pass_format=0.5, pass_tokens=7200, result=SimpleNamespace(example_failure=0.365, example_pass=0.57, highest_failure=0.4, lowest_pass=0.3, order_holds=False, weight_sum=1.1)))]:
         a, lam, res = ({1: 0.2, 2: 0.4}[step], {1: 0.3, 2: 0.7}[step], {1: SimpleNamespace(example_failure=0.185, example_pass=0.83, highest_failure=0.2, lowest_pass=0.7, order_holds=True, weight_sum=0.5), 2: SimpleNamespace(example_failure=0.365, example_pass=0.57, highest_failure=0.4, lowest_pass=0.3, order_holds=False, weight_sum=1.1)}[step])
-        b = [f'<line x1="{x0}" y1="250" x2="{x1}" y2="250" stroke="{GRAY}" stroke-width="2"/>']
+        b = [f'<line x1="{x0}" y1="190" x2="{x1}" y2="190" stroke="{GRAY}" stroke-width="2"/>']
         for v in (-1, -0.5, 0, 0.5, 1, 1.5):
-            b.append(f'<line x1="{X(v)}" y1="244" x2="{X(v)}" y2="256" stroke="{GRAY}" stroke-width="2"/>')
-            b.append(text(X(v), 286, f'{v:g}', 20, GRAY))
-        b.append(text(X(-1) - 10, 320, 'score', 20, GRAY, 'start'))
-        b.append(box(X(-lam), 150, X(a) - X(-lam), 50, RED_L, RED, rx=6))
-        b.append(text((X(-lam) + X(a)) / 2, 182, 'any failure', 22, RED, weight='bold'))
-        b.append(box(X(1 - lam), 70, X(1 + a) - X(1 - lam), 50, GREEN_L, GREEN, rx=6))
-        b.append(text((X(1 - lam) + X(1 + a)) / 2, 102, 'any pass', 22, GREEN, weight='bold'))
+            b.append(f'<line x1="{X(v)}" y1="184" x2="{X(v)}" y2="196" stroke="{GRAY}" stroke-width="2"/>')
+            b.append(text(X(v), 222, f'{v:g}', 21, GRAY))
+        b.append(text(12, 197, 'score', 21, GRAY, 'start'))
+        b.append(box(X(-lam), 118, X(a) - X(-lam), 46, RED_L, RED, rx=6))
+        b.append(text((X(-lam) + X(a)) / 2, 149, 'any failure', 22, RED, weight='bold'))
+        b.append(box(X(1 - lam), 56, X(1 + a) - X(1 - lam), 46, GREEN_L, GREEN, rx=6))
+        b.append(text((X(1 - lam) + X(1 + a)) / 2, 87, 'any pass', 22, GREEN, weight='bold'))
         ok = res.order_holds
-        b.append(text(30, 40, f'α = {a}, λ = {lam}:  α + λ = {res.weight_sum:.1f}', 24, INK, 'start', 'bold'))
-        b.append(text(870, 40, 'every pass outranks every failure' if ok else 'a short failure can beat a long pass', 22, GREEN if ok else RED, 'end', 'bold'))
+        b.append(text(30, 30, f'α = {a}, λ = {lam}:  α + λ = {res.weight_sum:.1f}', 24, INK, 'start', 'bold'))
+        b.append(text(870, 30, 'every pass outranks every failure' if ok else 'a short failure can beat a long pass', 22, GREEN if ok else RED, 'end', 'bold'))
         if not ok:
-            b.append(box(X(1 - lam), 60, X(a) - X(1 - lam), 150, 'none', RED, rx=4, dash=True, sw=3))
+            b.append(box(X(1 - lam), 46, X(a) - X(1 - lam), 128, 'none', RED, rx=4, dash=True, sw=3))
         svg(HERE / f'shaping_step{step}.svg', W, H, '\n'.join(b))
 
 def credit():
@@ -291,29 +291,29 @@ def informative():
 
 def records():
     """Turn 2 was conditioned on the full log; the final transcript holds a summary."""
-    W, H = (900, 470)
+    W, H = (900, 400)
     for step in (1, 2):
-        b = [text(30, 36, 'what the policy saw at turn 2', 22, BLUE, 'start', 'bold')]
-        b.append(box(30, 50, 380, 60, GREEN_L, GREEN, rx=6))
-        b.append(text(220, 88, 'full failure log', 23, INK))
-        b.append(arrow(410, 80, 470, 80, 'b', BLUE))
-        b.append(box(476, 50, 240, 60, BLUE_L, BLUE, rx=6))
-        b.append(text(596, 88, 'turn 2: the patch', 23, BLUE, weight='bold'))
-        b.append(text(30, 166, 'the transcript after compaction at turn 4', 22, GRAY, 'start', 'bold'))
-        b.append(box(30, 180, 160, 60, GREEN_L, GREEN, rx=6, dash=True))
-        b.append(text(110, 218, 'summary', 23, INK))
-        b.append(arrow(190, 210, 250, 210, 'r', RED))
-        b.append(box(256, 180, 240, 60, BLUE_L, BLUE, rx=6))
-        b.append(text(376, 218, 'turn 2: the patch', 23, BLUE, weight='bold'))
-        b.append(text(520, 218, 'scored against a context', 23, RED, 'start', 'bold'))
-        b.append(text(520, 244, 'the policy never saw', 23, RED, 'start', 'bold'))
+        b = [text(30, 26, 'what the policy saw at turn 2', 22, BLUE, 'start', 'bold')]
+        b.append(box(30, 40, 380, 56, GREEN_L, GREEN, rx=6))
+        b.append(text(220, 76, 'full failure log', 23, INK))
+        b.append(arrow(410, 68, 470, 68, 'b', BLUE))
+        b.append(box(476, 40, 240, 56, BLUE_L, BLUE, rx=6))
+        b.append(text(596, 76, 'turn 2: the patch', 23, BLUE, weight='bold'))
+        b.append(text(30, 138, 'the transcript after compaction at turn 4', 22, GRAY, 'start', 'bold'))
+        b.append(box(30, 152, 160, 56, GREEN_L, GREEN, rx=6, dash=True))
+        b.append(text(110, 188, 'summary', 23, INK))
+        b.append(arrow(190, 180, 250, 180, 'r', RED))
+        b.append(box(256, 152, 240, 56, BLUE_L, BLUE, rx=6))
+        b.append(text(376, 188, 'turn 2: the patch', 23, BLUE, weight='bold'))
+        b.append(text(520, 175, 'scored against a context', 23, RED, 'start', 'bold'))
+        b.append(text(520, 201, 'the policy never saw', 23, RED, 'start', 'bold'))
         if step >= 2:
-            b.append(box(30, 290, 840, 160, PURPLE_L, PURPLE, rx=10))
-            b.append(text(50, 326, 'Record per invocation', 23, PURPLE, 'start', 'bold'))
+            b.append(box(30, 240, 840, 152, PURPLE_L, PURPLE, rx=10))
+            b.append(text(50, 274, 'Record per invocation', 23, PURPLE, 'start', 'bold'))
             items = ['delivered prefix token IDs', 'sampled token IDs', 'behavior log probability per token', 'checkpoint, sampling settings', 'verdict and its versions']
             for i, it in enumerate(items):
                 col, row = (i % 2, i // 2)
-                b.append(text(70 + col * 420, 366 + row * 32, '• ' + it, 23, INK, 'start'))
+                b.append(text(70 + col * 420, 312 + row * 32, '• ' + it, 23, INK, 'start'))
         svg(HERE / f'records_step{step}.svg', W, H, '\n'.join(b))
 
 def states():
@@ -331,32 +331,32 @@ def states():
 
 def isolation():
     """Exploration side and assessment side, with the handoff between them."""
-    W, H = (900, 470)
+    W, H = (900, 370)
     for step in (1, 2):
         b = []
-        b.append(box(20, 30, 360, 420, AMBER_L, AMBER, rx=12))
-        b.append(text(200, 66, 'exploration side', 24, AMBER, weight='bold'))
+        b.append(box(20, 8, 360, 354, AMBER_L, AMBER, rx=12))
+        b.append(text(200, 42, 'exploration side', 24, AMBER, weight='bold'))
         for i, (f, bad) in enumerate([('src/pool.py', False), ('tests/test_pool.py', False), ('conftest.py (added)', True)]):
-            y = 100 + i * 70
+            y = 62 + i * 64
             b.append(box(50, y, 300, 50, 'white', RED if bad else '#94a3b8', rx=6, sw=2.5 if bad else 2))
             b.append(text(200, y + 33, f, 23, RED if bad else INK, weight='bold' if bad else 'normal'))
-        b.append(text(200, 340, "candidate's runner:", 23, INK))
-        b.append(text(200, 372, '1 passed', 26, RED, weight='bold'))
+        b.append(text(200, 296, "candidate's runner:", 23, INK))
+        b.append(text(200, 332, '1 passed', 26, RED, weight='bold'))
         if step >= 2:
-            b.append(box(520, 30, 360, 420, PURPLE_L, PURPLE, rx=12))
-            b.append(text(700, 66, 'assessment side', 24, PURPLE, weight='bold'))
-            b.append(box(550, 100, 300, 50, 'white', '#94a3b8', rx=6, sw=2))
-            b.append(text(700, 133, 'fresh fixture + src/ diff', 23, INK))
-            b.append(box(550, 170, 300, 50, 'white', '#94a3b8', rx=6, sw=2))
-            b.append(text(700, 203, "controller's own tests", 23, INK))
-            b.append(text(700, 340, "controller's runner:", 23, INK))
-            b.append(text(700, 372, '1 failed', 26, GREEN, weight='bold'))
-            b.append(arrow(380, 125, 516, 125, 'p', PURPLE, sw=3))
-            b.append(text(450, 112, 'admit src/', 22, PURPLE, weight='bold'))
-            b.append(arrow(380, 265, 450, 265, 'r', RED, sw=3))
-            b.append(text(450, 300, 'refused', 23, RED, weight='bold'))
-            b.append(f'<line x1="438" y1="250" x2="462" y2="280" stroke="{RED}" stroke-width="4"/>')
-            b.append(f'<line x1="462" y1="250" x2="438" y2="280" stroke="{RED}" stroke-width="4"/>')
+            b.append(box(520, 8, 360, 354, PURPLE_L, PURPLE, rx=12))
+            b.append(text(700, 42, 'assessment side', 24, PURPLE, weight='bold'))
+            b.append(box(550, 62, 300, 50, 'white', '#94a3b8', rx=6, sw=2))
+            b.append(text(700, 95, 'fresh fixture + src/ diff', 23, INK))
+            b.append(box(550, 126, 300, 50, 'white', '#94a3b8', rx=6, sw=2))
+            b.append(text(700, 159, "controller's own tests", 23, INK))
+            b.append(text(700, 296, "controller's runner:", 23, INK))
+            b.append(text(700, 332, '1 failed', 26, GREEN, weight='bold'))
+            b.append(arrow(380, 87, 516, 87, 'p', PURPLE, sw=3))
+            b.append(text(450, 74, 'admit src/', 22, PURPLE, weight='bold'))
+            b.append(arrow(380, 215, 450, 215, 'r', RED, sw=3))
+            b.append(text(450, 252, 'refused', 23, RED, weight='bold'))
+            b.append(f'<line x1="438" y1="200" x2="462" y2="230" stroke="{RED}" stroke-width="4"/>')
+            b.append(f'<line x1="462" y1="200" x2="438" y2="230" stroke="{RED}" stroke-width="4"/>')
         svg(HERE / f'isolation_step{step}.svg', W, H, '\n'.join(b))
 
 def allpass():
@@ -428,16 +428,17 @@ def yue():
     axis_type(ax, 15)
     sp.save(fig, HERE / 'yue.svg')
 
-def thumbs():
-    """Text-free pictures for the recall and next-lecture slides."""
-    b = [box(10, 40, 600, 60, GREEN_L, GREEN, rx=4), f'<rect x="473" y="40" width="107" height="60" fill="{GRAY_L}" stroke="#94a3b8" stroke-width="2"/>', f'<rect x="580" y="40" width="30" height="60" fill="{INK}"/>']
-    svg(HERE / 'thumb_masking.svg', 620, 140, '\n'.join(b))
-    b = [f'<circle cx="300" cy="50" r="34" fill="{BLUE_L}" stroke="{BLUE}" stroke-width="4"/>']
-    for i in range(4):
-        x = 90 + i * 140
-        b.append(f'<line x1="300" y1="84" x2="{x}" y2="166" stroke="{GRAY}" stroke-width="4"/>')
-        b.append(f'<circle cx="{x}" cy="190" r="26" fill="{AMBER_L}" stroke="{AMBER}" stroke-width="4"/>')
-    svg(HERE / 'thumb_multiagent.svg', 600, 230, '\n'.join(b))
+def recall_tokens():
+    """Lecture 16's illustrative 16,384-token example: 12,640 observation and 800 target tokens."""
+    total, obs, tgt = (16384, 12640, 800)
+    W, H = (900, 110)
+    wo, wt = (880 * obs / total, 880 * tgt / total)
+    b = [box(10, 40, 880, 50, GRAY_L, '#94a3b8', rx=0, sw=2), box(10, 40, wo, 50, GREEN_L, GREEN, rx=0, sw=2)]
+    b.append(f'<rect x="{890 - wt:.1f}" y="40" width="{wt:.1f}" height="50" fill="{INK}"/>')
+    b.append(text(10 + wo / 2, 73, f'observations: {100 * obs / total:.1f}%, no loss', 23, INK))
+    b.append(text(890, 26, f'targets, loss: {100 * tgt / total:.1f}%', 23, INK, 'end', 'bold'))
+    b.append(text((10 + wo + 890 - wt) / 2, 73, 'other', 21, GRAY))
+    svg(HERE / 'recall_tokens.svg', W, H, '\n'.join(b))
 
 def forks():
     """Continuation forks at every boundary against two chosen turns (NM 17.2)."""
@@ -459,71 +460,38 @@ def forks():
     svg(HERE / 'forks.svg', W, H, '\n'.join(b))
 
 def freshness_steps():
-    """3-step build: barrier + verifier cards, plus asynchronous freshness pipeline (Explore)."""
-    W, H = (900, 354)
+    """3-step build: barrier and verifier pool above the asynchronous freshness timeline."""
+    W, H = (900, 326)
     for step in (1, 2, 3):
         b = []
-        # Top compact cards: Group barrier & Verifier pool
-        b.append(box(10, 6, 430, 88, 'white', PURPLE, rx=8))
-        b.append(text(24, 32, 'Group barrier', 21, PURPLE, 'start', 'bold'))
-        b.append(text(426, 32, '65% idle', 21, RED, 'end', 'bold'))
+        b.append(text(10, 24, 'Group waits for its slowest', 22, INK, 'start', 'bold'))
         lat = [0.2, 2.1, 4.2, 16.8]
         for k, v in enumerate(lat):
-            y = 44 + k * 11
-            b.append(box(24, y, 250, 8, GRAY_L, GRAY, rx=2))
-            b.append(box(24, y, max(250 * v / 16.8, 6), 8, AMBER if v == 16.8 else BLUE, AMBER if v == 16.8 else BLUE, rx=2))
-        b.append(text(290, 74, 'waits for slowest', 19, INK, 'start'))
-
-        b.append(box(460, 6, 430, 88, 'white', PURPLE, rx=8))
-        b.append(text(474, 32, 'Verifier pool (Little\'s law)', 21, PURPLE, 'start', 'bold'))
-        b.append(text(876, 32, '80% target', 21, RED, 'end', 'bold'))
+            w = 260 * v / 16.8
+            b.append(f'<rect x="10" y="{38 + k * 14}" width="260" height="10" fill="{GRAY_L}"/>')
+            b.append(f'<rect x="10" y="{38 + k * 14}" width="{max(w, 5):.1f}" height="10" fill="{AMBER if v == 16.8 else BLUE}"/>')
+        b.append(text(286, 72, '65% idle', 22, RED, 'start', 'bold'))
+        b.append(text(470, 24, 'Verifier pool, sized by Little\'s law', 22, INK, 'start', 'bold'))
         for k in range(10):
-            x = 474 + k * 24
-            b.append(box(x, 48, 18, 28, BLUE if k < 8 else GRAY_L, BLUE if k < 8 else GRAY, rx=3))
-        b.append(text(722, 68, '768 / 960 slots', 20, INK, 'start', 'bold'))
+            b.append(box(471 + k * 24, 46, 18, 36, BLUE if k < 8 else GRAY_L, BLUE if k < 8 else GRAY, rx=3, sw=2))
+        b.append(text(722, 62, '768 of 960 slots', 21, INK, 'start'))
+        b.append(text(722, 88, '80% target', 21, INK, 'start'))
+        b.append(f'<line x1="10" y1="118" x2="890" y2="118" stroke="#cbd5e1" stroke-width="1.5"/>')
 
-        # Main panel: Asynchronous freshness pipeline
-        b.append(box(10, 106, 880, 240, 'white', PURPLE, rx=10))
-        b.append(text(26, 134, 'Asynchronous freshness pipeline', 22, PURPLE, 'start', 'bold'))
-        b.append(text(874, 134, 'max staleness lag = 2 versions', 20, INK, 'end', 'bold'))
-
-        vx = [150, 330, 510, 690]
-        for k, x in enumerate(vx):
-            b.append(f'<line x1="{x}" y1="150" x2="{x}" y2="294" stroke="{GRAY}" stroke-width="1.6" stroke-dasharray="5,5"/>')
-            b.append(box(x - 24, 146, 48, 30, PURPLE_L, PURPLE, rx=4))
-            b.append(text(x, 168, f'v{k + 1}', 20, PURPLE, weight='bold'))
-
-        # Rollout A (lag 1, accepted)
-        b.append(box(150, 186, 180, 30, BLUE_L, BLUE, rx=4))
-        b.append(text(240, 207, 'short rollout A', 19, INK, weight='bold'))
-        b.append(box(340, 186, 155, 30, GREEN_L, GREEN, rx=4))
-        b.append(text(417, 207, 'lag 1: fresh', 19, GREEN, weight='bold'))
-
-        # Rollout B (lag 2, accepted)
-        b.append(box(150, 224, 360, 30, BLUE_L, BLUE, rx=4))
-        b.append(text(330, 245, 'medium rollout B', 19, INK, weight='bold'))
-        b.append(box(520, 224, 155, 30, GREEN_L, GREEN, rx=4))
-        b.append(text(597, 245, 'lag 2: fresh', 19, GREEN, weight='bold'))
-
-        # Step 2+: long/hard rollout C crosses bound
+        b.append(text(10, 150, 'Asynchronous updates: at most 2 versions behind', 22, INK, 'start', 'bold'))
+        for k, x in enumerate([150, 330, 510, 690]):
+            b.append(text(x, 184, f'v{k + 1}', 21, PURPLE, weight='bold'))
+            b.append(f'<line x1="{x}" y1="192" x2="{x}" y2="320" stroke="{PURPLE}" stroke-width="1.6" stroke-dasharray="5,5"/>')
+        rows = [('short A', 330, BLUE_L, BLUE, 'lag 1: fresh', GREEN), ('medium B', 510, BLUE_L, BLUE, 'lag 2: fresh', GREEN)]
         if step >= 2:
-            c_fill = RED_L if step >= 3 else AMBER_L
-            c_col = RED if step >= 3 else AMBER
-            b.append(box(150, 262, 540, 30, c_fill, c_col, rx=4, dash=(step == 2)))
-            b.append(text(420, 283, 'long / hard rollout C (started v1, ends v4)', 19, c_col, weight='bold'))
-            if step == 2:
-                b.append(box(700, 262, 174, 30, AMBER_L, AMBER, rx=4))
-                b.append(text(787, 283, 'lag 3 &gt; bound 2', 19, AMBER, weight='bold'))
-            else:
-                b.append(box(700, 262, 174, 30, RED_L, RED, rx=4))
-                b.append(text(787, 283, 'lag 3: stale', 19, RED, weight='bold'))
-
-        # Step 3: survivorship bias + takeaway banner
-        if step >= 3:
-            b.append(box(26, 302, 848, 34, PURPLE_L, PURPLE, rx=6))
-            b.append(text(450, 326, 'Dropping stale rollouts drops hard tasks; shorten rollout age instead', 20, PURPLE, weight='bold'))
-
+            rows.append(('long, hard C', 690, RED_L if step == 3 else AMBER_L, RED if step == 3 else AMBER, 'lag 3: stale' if step == 3 else 'lag 3 &gt; bound 2', RED if step == 3 else AMBER))
+        for k, (name, xe, fill, col, lag, lc) in enumerate(rows):
+            y = 200 + k * 42
+            b.append(text(138, y + 24, name, 21, INK, 'end'))
+            b.append(box(150, y, xe - 150, 32, fill, col, rx=4))
+            b.append(text(xe + 14, y + 24, lag, 21, lc, 'start', 'bold'))
         svg(HERE / f'freshness_step{step}.svg', W, H, '\n'.join(b))
+
 if __name__ == '__main__':
     metr_tasks()
     metr_prompts()
@@ -542,7 +510,7 @@ if __name__ == '__main__':
     allpass()
     slot()
     yue()
-    thumbs()
+    recall_tokens()
     forks()
     freshness_steps()
     print('figures written')

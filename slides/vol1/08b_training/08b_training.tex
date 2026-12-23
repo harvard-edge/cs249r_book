@@ -237,7 +237,7 @@
 
 \begin{frame}{Loss scaling moves small gradients into FP16's range}
   \centering
-  \mlsyssteps[width=0.94\textwidth,height=4.2cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
+  \mlsyssteps[width=0.94\textwidth,height=4.35cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
   {\normalsize\uncover<2->{Scaling the loss by $S$ adds $\log_2 S$ to every gradient's exponent.}}\\[0.05cm]
   {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} overflow past 65,504 $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
   \mlsyscredit{Data: Micikevicius et al., ICLR 2018, Figure 3 (SSD activation gradients, FP32 training; bins read from the figure, redrawn) and \S3.2 ($\times 8$). Rule: Model Training, \S8.6.3.}
@@ -251,8 +251,9 @@
 
 \begin{frame}{Mixed precision keeps 32 bits where values accumulate}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.75cm,keepaspectratio]{mixed_precision_step}{3}\\[0.1cm]
-  {\normalsize\uncover<3->{Master copy and moments stay 32-bit, so a parameter still costs \textbf{16 B}.}}
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{mixed_precision_step}{3}\\[0.1cm]
+  {\normalsize\uncover<3->{Master copy and moments stay 32-bit, so a parameter still costs \textbf{16 B}.}}\\[0.1cm]
+  {\small\uncover<3->{\textcolor{midgray}{BF16 needs no loss scaling (steps 3 and 5) but keeps the master weights.}}}
   \mlsyscredit{Model Training, \S8.6.3 (interactive Explore figure: FP16 Mixed-Precision Training).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -445,19 +446,19 @@
 
 \begin{frame}{Backward keeps two numbers per row in place of the matrix}
   \begin{columns}[c]
-    \begin{column}{0.66\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{flash_store.pdf}\\[0.2cm]
-      {\normalsize 32.7$\times$ less stored per head; backward recomputes the tiles.}
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{flash_store.pdf}\\[0.2cm]
+      {\normalsize 32.7$\times$ less stored per head;\\backward recomputes the tiles.}
     \end{column}
-    \begin{column}{0.31\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.8cm,keepaspectratio]{amd-fiji-hbm.jpg}\\[0.08cm]
-      {\footnotesize\textcolor{midgray}{Four HBM stacks flanking a GPU die: avoiding off-die writes saves both space and bandwidth.}}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{amd-fiji-hbm.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{Four HBM stacks flank an AMD Fiji die.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Model Training, \S8.6.4 (4,096 tokens, FP32). Photo: C.\ Spille/pcgameshardware.de (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Because online softmax never writes the score matrix during forward, FlashAttention saves only $(m, \ell)$ per row in its place for backward. At 4,096 tokens in FP32 (\S8.6.4), standard attention stores $Q, K, V, O$ plus both score and probability matrices, totaling 138.4 MB per head. FlashAttention stores $Q, K, V, O$ and $(m, \ell)$, totaling 4.2 MB, or 32.7 times less, widening with sequence length while recomputing score tiles from $Q$ and $K$ in SRAM during backward. On the right, the AMD Fiji die flanked by four HBM stacks shows why avoiding off-die traffic saves both capacity and bandwidth.
+    Because online softmax never writes the score matrix during forward, FlashAttention saves only $(m, \ell)$ per row in its place for backward. At 4,096 tokens in FP32 (\S8.6.4), standard attention stores $Q, K, V, O$ plus both score and probability matrices, totaling 138.4 MB per head. FlashAttention stores $Q, K, V, O$ and $(m, \ell)$, totaling 4.2 MB, or 32.7 times less, widening with sequence length while recomputing score tiles from $Q$ and $K$ in SRAM during backward. On the right, the AMD Fiji die flanked by four HBM stacks shows why avoiding off-die traffic saves both capacity and bandwidth. The photograph shows four HBM stacks beside an AMD Fiji GPU die; avoiding off-die writes saves both space and bandwidth.
 
     \notecue{Check}{Does trading extra backward arithmetic for fewer HBM bytes speed up or slow down modern GPUs? Extra FLOPs pull toward slower execution, whereas dropping off-chip HBM traffic pulls toward faster execution; the next slide tests which force wins with measurements.}
 
@@ -469,8 +470,8 @@
 
 \begin{frame}{More FLOPs and fewer bytes: which wins?}
   \mlsysactivity{Predict}{2 min}
-  {\normalsize FlashAttention recomputes tiles, so it does more arithmetic. Faster or slower?}\\[0.25cm]
   \centering
+  {\normalsize FlashAttention recomputes tiles, so it does more arithmetic. Faster or slower?}\\[0.3cm]
   \uncover<2->{%
     \begin{tabular}{@{}lrr@{}}
       \toprule
@@ -480,7 +481,7 @@
       HBM reads and writes & 40.3 GB & \textbf{4.4 GB} \\
       Runtime & 41.7 ms & \textbf{7.3 ms} \\
       \bottomrule
-    \end{tabular}\\[0.1cm]
+    \end{tabular}\\[0.2cm]
     {\footnotesize\textcolor{midgray}{GPT-2 medium attention, forward and backward, 1,024 tokens, batch 64, A100.}}}\\[0.35cm]
   {\Large\uncover<3->{GPT-2 XL step: 311 GB $\rightarrow$ \textbf{109.6 GB}}}
   \mlsyscredit{Table: Dao et al. 2022, Figure 2 (left). GPT-2 XL step: Model Training, \S8.6.4 and Napkin Math 8.10.}
@@ -605,7 +606,8 @@
 
 \begin{frame}{Checkpointing stores some activations and recomputes the rest}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.85cm,keepaspectratio]{act_ckpt_step}{3}
+  \mlsyssteps[width=0.95\textwidth,height=4.5cm,keepaspectratio]{act_ckpt_step}{3}\\[0.2cm]
+  {\normalsize\uncover<3->{One segment plus the saved checkpoints live at once, for about one extra forward pass.}}
   \mlsyscredit{Model Training, \S8.6.5 (interactive Explore figure: Activation Checkpointing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -651,10 +653,19 @@
 \end{frame}
 
 \begin{frame}{Recomputing only attention adds 7\% to a layer's time, not 39\%}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{selective_recompute.pdf}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-ga100-die.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{The A100's GPU die}}
+    \end{column}
+  \end{columns}
+  \vspace{0.2cm}
   \centering
-  \safeimg[width=0.95\textwidth,height=3.9cm,keepaspectratio]{selective_recompute.pdf}\\[0.2cm]
   {\normalsize\uncover<2->{For GPT-2 XL, dropping only the scores takes activations from 287 to \textbf{85.6 GB}.}}
-  \mlsyscredit{Korthikanti et al., Reducing Activation Recomputation in Large Transformer Models, MLSys 2023, arxiv.org/abs/2205.05198: Table 4 (one layer of a 22B GPT, A100) and Table 2. GPT-2 XL values derived.}
+  \mlsyscredit{Korthikanti et al., MLSys 2023, arxiv.org/abs/2205.05198, Tables 2 and 4. GPT-2 XL values derived. Die photo: Kurnal Insights (CC BY 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Recomputing whole layers wastes arithmetic on cheap tensors (Korthikanti et al., MLSys 2023). Table 2 gives saved bytes per layer as $sbh(34 + 5as/h)$ (sequence $s$, batch $b$, width $h$, heads $a$), where 34 counts non-score activations and $5as/h$ counts attention scores at 5 B/score. For GPT-2 XL ($a = 25, s = 1{,}024, h = 1{,}600$), $5(25)(1{,}024)/1{,}600 = 80$; dropping 80 cuts 287 to 85.6 GB (70.2 percent less, matching FlashAttention). On a 22B GPT layer on an A100 (Table 4), full recomputation rises from 19.6 to 27.2 ms (+39 percent) versus 20.9 ms (+7 percent) for selective.
@@ -742,16 +753,16 @@
 
 \begin{frame}{On eight GPUs, sharding cuts Llama 3 8B from 128 to 16 GB each}
   \begin{columns}[c]
-    \begin{column}{0.67\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.45cm,keepaspectratio]{zero_shard_step}{3}
+    \begin{column}{0.66\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{zero_shard_step}{3}
     \end{column}
-    \begin{column}{0.30\textwidth}
-      {\centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\\[0.05cm]{\footnotesize\textcolor{midgray}{Eight-GPU server board (B200)}}\par}\vspace{0.15cm}
-      \raggedright\footnotesize
-      \textbf{Full copy:} GPT-2 XL averages its gradients in 12 ms, 2\% of a step.\\[0.15cm]
-      \uncover<3->{\textbf{Split everything:} 8$\times$ less state, 1.5$\times$ the bytes sent.}
+    \begin{column}{0.31\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{Eight-GPU server board (B200)}}
     \end{column}
   \end{columns}
+  \vspace{0.2cm}
+  \centering{\normalsize\uncover<3->{Splitting everything holds 8$\times$ less state and sends 1.5$\times$ the bytes.}}
   \mlsyscredit{Model Training, \S8.7 (8$\times$ H100 NVLink; Rajbhandari et al.\ SC 2020). Photo: Pokiiri (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -805,16 +816,15 @@
 \begin{frame}{One H100 now holds the step that needed seven, at a price}
   \begin{columns}[c]
     \begin{column}{0.64\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{scoreboard_costs.pdf}
+      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{scoreboard_costs.pdf}\\[0.2cm]
+      {\small\uncover<3->{Now a profile finds the limiting term, a one-core\\tokenizer that leaves the GPU 48\% busy.}}
     \end{column}
     \begin{column}{0.33\textwidth}
       \centering
-      \uncover<2->{\mlsysphoto[width=0.75\textwidth,height=2.4cm,keepaspectratio]{nvidia-gtx580-die.jpg}\\[0.1cm]
+      \uncover<2->{\mlsysphoto[width=\textwidth,height=3.1cm,keepaspectratio]{nvidia-gtx580-die.jpg}\\[0.1cm]
       {\small 2012: AlexNet split across\\two 3 GB GTX 580s.\\[0.1cm]2022: one 80 GB H100,\\after three techniques.}}
     \end{column}
   \end{columns}
-  \vspace{0.25cm}
-  \centering{\small\uncover<3->{Now a profile finds the limiting term, a one-core tokenizer that leaves the GPU 48\% busy.}}
   \mlsyscredit{Model Training, Napkin Math 8.10 and \S8.6.6. Photo: Fritzchens Fritz (CC0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%

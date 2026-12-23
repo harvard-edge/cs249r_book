@@ -23,7 +23,7 @@ Not from MLSysIM, and typed below:
   - Fencing (figure 14): epochs 7 and 8.
   - Degradation (Sec. 7.12.2 names the cascade): parameter counts and
     ImageNet-1K acc@1 from the torchvision 0.26 weights metadata, the same
-    values as the slide's card: ViT_L_16 SWAG_E2E_V1 305.2M, 88.064;
+    values as the slide's credit line: ViT_L_16 SWAG_E2E_V1 305.2M, 88.064;
     EfficientNet_B4 V1 19.3M, 83.384; MobileNet_V3_Large V2 5.5M, 75.274.
     (The chapter rounds them to 307M, 19M, 5.4M and 88, 83, 75 percent.)
   - Cascade (Example 7.1): p99 80 to 800 ms; feature-service span 15 to
@@ -140,7 +140,7 @@ other_gpu = cats['GPU'] - cnt('Faulty GPU') - cnt('GPU HBM3 Memory') - cnt('Sile
 CAUSES = [('Faulty GPU', cnt('Faulty GPU'), 'compute'), ('GPU HBM3 memory', cnt('GPU HBM3 Memory'), 'compute'), ('Other GPU parts', other_gpu, 'compute'), ('Silent data corruption', cnt('Silent Data Corruption'), 'danger'), ('Software', cats['Dependency'], 'neutral'), ('Network switch, cable', cats['Network'], 'network'), ('Host maintenance', cats['Unplanned Maintenance'], 'neutral'), ('Host hardware', cats['Host'], 'neutral'), ('NCCL watchdog', cats['Unknown'], 'neutral')]
 assert sum((c[1] for c in CAUSES)) == 419.0
 assert sum((c[1] for c in CAUSES[:4])) == cats['GPU'] == 268.0
-fig, ax = plt.subplots(figsize=(4.4, 2.25))
+fig, ax = plt.subplots(figsize=(4.2, 2.15))
 n = len(CAUSES)
 for i, (lab, v, ck) in enumerate(CAUSES):
     y = n - 1 - i
@@ -154,6 +154,7 @@ ax.set_xlim(0, 235)
 ax.set_ylim(-0.6, n - 0.4)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
+ax.set_xticks([0, 50, 100, 150])
 ax.set_xlabel('Unexpected interruptions, 54 days, 16,384 H100s')
 ax.grid(axis='x', color=C['grid'], lw=0.6)
 ax.set_axisbelow(True)
@@ -167,7 +168,7 @@ def evidence(path, k):
         names = ['W1', 'W2', 'W3', 'W4'] if p == 0 else ['W5', 'W6', 'W7', 'W8']
         for row, nm in enumerate(names):
             y = 3 - row
-            txt(ax, -0.3, y, nm, C['text'], shown, ha='right', va='center', fontsize=11)
+            txt(ax, -0.65, y, nm, C['text'], shown, ha='right', va='center', fontsize=11)
             for t in range(10):
                 if p == 0:
                     if row == 1 and t >= 4:
@@ -181,11 +182,11 @@ def evidence(path, k):
         txt(ax, 11.2, 4.0, 'alive?', C['text'], shown, ha='center', fontsize=10.5)
         if p == 0:
             ax.plot([7.0], [2], marker='D', ms=8, color=V['c3'], alpha=a)
-            txt(ax, 7.4, 2.0, 'timeout', V['c3'], shown, ha='left', va='center', fontsize=10.5)
+            txt(ax, 7.6, 2.0, 'timeout', V['c3'], shown, ha='left', va='center', fontsize=10.5)
             txt(ax, 5, -1.0, 'Fail-stop: W2 goes silent', C['text'], shown, ha='center', fontsize=11.5)
         else:
             txt(ax, 5, -1.0, 'Byzantine: W6 sends wrong values', C['text'], shown, ha='center', fontsize=11.5)
-        ax.set_xlim(-1.3, 12)
+        ax.set_xlim(-1.7, 12)
         ax.set_ylim(-1.3, 4.4)
         ax.axis('off')
     fig.subplots_adjust(left=0.03, right=0.99, top=0.98, bottom=0.02, wspace=0.12)
@@ -232,21 +233,21 @@ W_HOUR = 0.136004522
 
 def young_daly(path, k):
     import numpy as np
-    fig, ax = plt.subplots(figsize=(4.4, 2.0))
+    fig, ax = plt.subplots(figsize=(4.4, 2.0) if k < 3 else (3.5, 2.35))
     t = np.linspace(1.5, 90, 400) * 60
     write = DELTA / t * 100
     rework = t / (2 * M) * 100
     ax.plot(t / 60, write, color=C['memory'], lw=2.5, ls='--')
-    txt(ax, 5.0, 17, 'write: $\\delta/\\tau$', C['memory'], fontsize=12)
+    txt(ax, *((5.0, 17) if k < 3 else (66, 1.6)), 'write: $\\delta/\\tau$', C['memory'], fontsize=12)
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot(t / 60, rework, color=C['danger'], lw=2.5, ls='--', alpha=a2)
-    txt(ax, 70, 9.6, 'rework: $\\tau/2M$', C['danger'], k >= 2, fontsize=12, ha='center')
+    txt(ax, 70, 9.6 if k < 3 else 8.6, 'rework: $\\tau/2M$', C['danger'], k >= 2, fontsize=12, ha='center')
     a3 = 1.0 if k >= 3 else 0.0
     ax.plot(t / 60, write + rework, color=C['text'], lw=3, alpha=a3)
     ax.plot([TAU / 60], [W_OPT * 100], 'o', ms=11, color=C['data'], alpha=a3, zorder=5)
-    txt(ax, 24, 3.4, 'optimum 13.8 min: 5.9% wasted', C['data'], k >= 3, fontsize=12, va='center')
+    txt(ax, 11, 8.4, 'optimum:\n5.9%', C['data'], k >= 3, fontsize=12, va='bottom', linespacing=1.0)
     ax.plot([60], [W_HOUR * 100], 's', ms=10, color=C['compute'], alpha=a3, zorder=5)
-    txt(ax, 58, 17.6, 'every hour: 13.6%', C['compute'], k >= 3, fontsize=12, ha='center')
+    txt(ax, 56, 14.6, 'every hour:\n13.6%', C['compute'], k >= 3, fontsize=12, ha='right', linespacing=1.0)
     ax.set_xlim(0, 90)
     ax.set_ylim(0, 22)
     ax.set_xlabel('Checkpoint interval $\\tau$ (minutes)')
@@ -315,7 +316,7 @@ def budget(path, k):
     """Checkpoint recovery timeline in three steps (Napkin Math 7.3: detect 60 s,
     restart 180 s, load 24.5 s, warm up 120 s = 6.4 min, then rework). The four
     recovery segments are to scale; the checkpoint, unsaved, and rework spans are not."""
-    fig, ax = plt.subplots(figsize=(5.6, 1.33))
+    fig, ax = plt.subplots(figsize=(5.6, 1.75))
     x_ck, x_f, scale = (75.0, 165.0, 1.1)
     x_r = x_f + 384.5 * scale
     x_e = x_r + 95
@@ -463,7 +464,7 @@ def elastic(path, k):
 for k in (1, 2, 3):
     elastic(out / f'elastic_step{k}.svg', k)
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.9, 1.95), gridspec_kw={'width_ratios': [1.2, 1]})
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.2, 1.75), gridspec_kw={'width_ratios': [1.2, 1]})
     _down = [315360.0, 3153.6, 31.536]
     rows = [('1 replica', _down[0], '3.65 d'), ('2 replicas', _down[1], '52.6 min'), ('3 replicas', _down[2], '31.5 s')]
     for i, (lab, v, s) in enumerate(rows):
@@ -495,11 +496,11 @@ for k in (1, 2):
     a2.spines['left'].set_visible(False)
     a2.spines['bottom'].set_color(C['text'] if a2_show else 'white')
     a2.set_xlabel('Failover rebuild state (GB)', fontsize=11.5, color=C['text'] if a2_show else 'white')
-    fig.subplots_adjust(wspace=0.72)
+    fig.subplots_adjust(wspace=0.6)
     sp.save(fig, out / f'serving_state_step{k}.svg')
 
 def degrade(path, k):
-    fig, ax = plt.subplots(figsize=(3.6, 1.95))
+    fig, ax = plt.subplots(figsize=(5.1, 1.75))
     pts = [('ViT-Large', 305.2, 88.064), ('EfficientNet-B4', 19.3, 83.384), ('MobileNet-V3-Large', 5.5, 75.274)]
     xs = [p[1] for p in pts]
     ys = [p[2] for p in pts]
@@ -511,10 +512,11 @@ def degrade(path, k):
         ax.plot([x], [y], 'o', ms=12, color=C['memory'], alpha=a, zorder=5)
         lx, ly, va = [(420, 88.0, 'center'), (19.3 * 1.4, 82.4, 'top'), (5.5 * 1.4, 74.6, 'top')][i]
         txt(ax, lx, ly, f'{nm}\n{x:g}M, {y:.1f}%', C['memory'], shown, fontsize=11, va=va, ha='left', linespacing=1.0)
-    txt(ax, 2.3, 92.6, 'last rung: cached labels,\nor "unavailable"', C['danger'], k >= 3, fontsize=10.5, va='top', ha='left', linespacing=1.0)
+    txt(ax, 2.2, 92.6, 'last rung: cached labels,\nor "unavailable"', C['danger'], k >= 3, fontsize=11, va='top', ha='left', linespacing=1.0)
     ax.set_xscale('log')
     ax.set_xlim(2, 8000)
-    ax.set_ylim(70, 93)
+    ax.set_ylim(68, 93)
+    ax.set_yticks([70, 80, 90])
     ax.set_xticks([3, 10, 30, 100, 1000])
     ax.set_xticklabels(['3M', '10M', '30M', '100M', '1B'], fontsize=10)
     ax.minorticks_off()
@@ -527,20 +529,19 @@ for k in (1, 2, 3):
     degrade(out / f'degrade_step{k}.svg', k)
 
 def cascade(path, k):
-    fig, ax = plt.subplots(figsize=(3.6, 1.45))
+    fig, ax = plt.subplots(figsize=(2.75, 1.6))
     spans = [('feature service', 15, 700), ('model inference', 40, 40)]
     for i, (nm, base, inc) in enumerate(spans):
         y = 1 - i
         ax.barh(y + 0.21, base, color=C['memory'], height=0.36)
-        txt(ax, base + 8, y + 0.21, f'{base} ms', C['memory'], va='center', fontsize=12)
+        txt(ax, base + 10, y + 0.21, f'{base} ms normally', C['memory'], va='center', fontsize=12)
         a = 1.0 if k >= 2 else 0.0
         ax.barh(y - 0.21, inc, color=C['danger'], height=0.36, alpha=a)
-        txt(ax, inc + 8, y - 0.21, f'{inc} ms', C['danger'], k >= 2, va='center', fontsize=12)
-        txt(ax, -8, y, nm, C['text'], ha='right', va='center', fontsize=12)
-    txt(ax, 790, 2.25, 'blue: normal', C['memory'], ha='right', fontsize=11, va='bottom')
-    txt(ax, 790, 1.85, 'red: 14:32 incident', C['danger'], k >= 2, ha='right', fontsize=11, va='bottom')
+        inside = inc > 400
+        txt(ax, inc - 12 if inside else inc + 10, y - 0.21, f'{inc} ms at 14:32', 'white' if inside else C['danger'], k >= 2, ha='right' if inside else 'left', va='center', fontsize=12)
+        txt(ax, -12, y, nm.replace(' ', '\n'), C['text'], ha='right', va='center', fontsize=12, linespacing=1.0)
     ax.set_xlim(0, 800)
-    ax.set_ylim(-0.5, 2.6)
+    ax.set_ylim(-0.5, 1.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Span time in the request trace (ms)')

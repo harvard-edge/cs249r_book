@@ -27,12 +27,8 @@ Every derived value comes from calcs.py (imported as K); values labeled
   - ruckig_arm, base: Ruckig 0.19.4 output (ruckig_stops.csv, written by
     ruckig_run.py) with the chapter's bounds; constant-deceleration and
     polynomial curves from TP equations 16 and 17.
-  - runway: TP Napkin Math 11.4 and Sec. 11.5.2 (open mug).
+  - runway, late_plan: TP Napkin Math 11.4 and Sec. 11.5.2 (open mug).
   - timeline: TP figure 2 values (both schedules).
-  - gen_timing: Ruckig 19.8 us mean, 123 us worst (Berscheid and Kroger
-    2021, via TP table 4); 1 ms tick, 18 ms validation, 40 ms chunk pass
-    (illustrative), 114.9 ms replacement (TP Sec. 11.1, 11.3.1); pi0 0.5 s
-    between inferences (TP table 4).
   - base_view: TP figure 6 (differential drive), schematic.
 
 Run from this folder: python3 make_figs.py
@@ -211,9 +207,9 @@ dls()
 
 def box(ax, x, y, w, h, title, lines, ec, fc, alpha=1.0, dashed=False):
     ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle='round,pad=0.01,rounding_size=0.015', ec=ec, fc=fc, lw=1.8, alpha=alpha, ls='--' if dashed else '-'))
-    ax.text(x + 0.015, y + h - 0.03, title, fontsize=FS, fontweight='bold', color=ec, va='top', alpha=alpha)
+    ax.text(x + 0.015, y + h - 0.025, title, fontsize=FS, fontweight='bold', color=ec, va='top', alpha=alpha)
     for i, ln in enumerate(lines):
-        ax.text(x + 0.015, y + h - 0.12 - i * 0.082, ln, fontsize=FS_S, color=V4['text'], va='top', alpha=alpha)
+        ax.text(x + 0.015, y + h - 0.115 - i * 0.082, ln, fontsize=FS_S, color=V4['text'], va='top', alpha=alpha)
 
 def record(step):
     fig, ax = plt.subplots(figsize=cm(14.6, 5.6))
@@ -221,14 +217,14 @@ def record(step):
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     hide_axis(ax)
-    box(ax, 0.01, 0.52, 0.3, 0.46, 'Header', ['frame: robot base', 'evidence time', 'parent lease digest'], V4['navy'], '#EEF2F8')
-    box(ax, 0.01, 0.02, 0.3, 0.46, 'Motion', ['16 setpoints, 25 ms apart', 'seam state: position,', 'velocity, acceleration'], V4['proposal'], V4['proposal_l'], dashed=True)
+    box(ax, 0.012, 0.54, 0.298, 0.445, 'Header', ['frame: robot base', 'evidence time', 'parent lease digest'], V4['navy'], '#EEF2F8')
+    box(ax, 0.012, 0.015, 0.298, 0.445, 'Motion', ['16 setpoints, 25 ms apart', 'seam state: position,', 'velocity, acceleration'], V4['proposal'], V4['proposal_l'], dashed=True)
     a = 1 if step >= 2 else 0
-    box(ax, 0.34, 0.52, 0.32, 0.46, 'Stop (latched)', ['S-curve: 5 m/s², 66.7 m/s³', '137.5 mm in 275 ms', 'runs without the proposer'], V4['veto'], V4['veto_l'], alpha=a)
-    box(ax, 0.34, 0.02, 0.32, 0.46, 'Deadlines (MCU clock)', ['chunk lease: 60 ms', 'commitment: 300 ms', 'nominal end: 400 ms', 'at rest: 575 ms'], V4['lag'], V4['lag_l'], alpha=a)
+    box(ax, 0.35, 0.54, 0.31, 0.445, 'Stop (latched)', ['S-curve: 5 m/s², 66.7 m/s³', '137.5 mm in 275 ms', 'runs without the proposer'], V4['veto'], V4['veto_l'], alpha=a)
+    box(ax, 0.35, 0.015, 0.31, 0.445, 'Deadlines (MCU clock)', ['chunk lease: 60 ms', 'commitment: 300 ms', 'nominal end: 400 ms', 'at rest: 575 ms'], V4['lag'], V4['lag_l'], alpha=a)
     b = 1 if step >= 3 else 0
-    box(ax, 0.69, 0.52, 0.3, 0.46, 'Sidecar', ['payload at most 3 kg', 'obstacle-map epoch', 'inside the ODD'], V4['plant'], V4['plant_l'], alpha=b)
-    box(ax, 0.69, 0.02, 0.3, 0.46, 'Read by', ['tracking controller:', '  setpoints, feedforward', 'permission path:', '  every field, every tick'], V4['nervous'], V4['nervous_l'], alpha=b)
+    box(ax, 0.70, 0.54, 0.285, 0.445, 'Sidecar', ['payload at most 3 kg', 'obstacle-map epoch', 'inside the ODD'], V4['plant'], V4['plant_l'], alpha=b)
+    box(ax, 0.70, 0.015, 0.285, 0.445, 'Read by', ['tracking controller:', '  setpoints, feedforward', 'permission path:', '  every field, every tick'], V4['nervous'], V4['nervous_l'], alpha=b)
     save_slot(fig, f'record_step{step}.svg')
 for s in (1, 2, 3):
     record(s)
@@ -410,18 +406,18 @@ def phase():
     up, dn = (40.16089205, 65.07043544)
     ax.plot(s, np.sqrt(2 * up * s), color=V4['gray'], lw=1.3, ls='--')
     ax.plot(s, np.sqrt(2 * dn * (0.5 - s)), color=V4['gray'], lw=1.3, ls='--')
-    ax.text(0.25, 3.38, 'torque limit alone (dashed)', fontsize=FS_S, color=V4['gray'], ha='center', va='center')
+    ax.text(0.27, 3.38, 'torque limit alone', fontsize=FS_S, color=V4['gray'], ha='center', va='center')
     a = 7.5
     bang = np.minimum(np.sqrt(2 * a * s), np.sqrt(2 * a * (0.5 - s)))
     ax.plot(s, bang, color=V4['veto'], lw=4.5)
     p, v = scurve_profile(0.5, a, 604.7777442)
     ax.plot(p, v, color=V4['nervous'], lw=1.8)
     ax.axhline(2.175, color=V4['plant'], lw=1.2, ls=':')
-    ax.text(0.1, 2.175 + 0.06, 'velocity limit 2.175', fontsize=FS_S, color=V4['plant'], ha='left', va='bottom')
+    ax.text(0.44, 2.175 - 0.06, 'velocity limit 2.175', fontsize=FS_S, color=V4['plant'], ha='right', va='top')
     ax.plot([0.5 / 2], [1.936491673], 'o', color=V4['veto'], ms=7)
-    ax.annotate('switch point: 24.8 N·m torque step', (0.5 / 2, 1.936491673), xytext=(0.25, 2.9), fontsize=FS_S, ha='center', color=V4['veto'], arrowprops=dict(arrowstyle='-', color=V4['veto'], lw=1))
-    ax.text(0.13, 0.75, 'bang-bang 516.4 ms', fontsize=FS, color=V4['veto'], fontweight='bold', ha='left')
-    ax.text(0.13, 0.42, 'jerk-limited 528.9 ms', fontsize=FS, color=V4['nervous'], fontweight='bold', ha='left')
+    ax.annotate('switch point: 24.8 N·m torque step', (0.5 / 2, 1.936491673), xytext=(0.25, 2.72), fontsize=FS_S, ha='center', color=V4['veto'], arrowprops=dict(arrowstyle='-', color=V4['veto'], lw=1))
+    ax.text(0.13, 0.85, 'bang-bang 516.4 ms', fontsize=FS, color=V4['veto'], fontweight='bold', ha='left')
+    ax.text(0.13, 0.38, 'jerk-limited 528.9 ms', fontsize=FS, color=V4['nervous'], fontweight='bold', ha='left')
     ax.set_xlim(0, 0.5)
     ax.set_ylim(0, 3.6)
     ax.set_xlabel('Shoulder position along the swing (rad)', fontsize=FS)
@@ -453,8 +449,8 @@ def ruckig_arm():
 ruckig_arm()
 
 def runway(step):
-    fig, ax = plt.subplots(figsize=cm(14.2, 3.9))
-    fig.subplots_adjust(left=0.21, right=0.97, top=0.93, bottom=0.3)
+    fig, ax = plt.subplots(figsize=cm(10.4, 4.0))
+    fig.subplots_adjust(left=0.27, right=0.98, top=0.96, bottom=0.31)
     rows = [('Empty gripper', 137.5, 219.5, '5 m/s²', '137.5', '219.5'), ('Open mug', 280.4219586, 362.4219586, '2.45 m/s²', '280.4', '362.4')]
     for i, (lab, stop, tot, acc, stop_txt, tot_txt) in enumerate(rows):
         y = 1 - i
@@ -462,21 +458,45 @@ def runway(step):
         ax.barh(y, 82.0, color=V4['lag'], height=0.55, alpha=a)
         ax.barh(y, stop, left=82.0, color=V4['veto'], height=0.55, alpha=a)
         ax.text(82.0 / 2, y, '82', ha='center', va='center', color='white', fontsize=FS, fontweight='bold', alpha=a)
-        ax.text(82.0 + stop / 2, y, f'stop {stop_txt} ({acc})', ha='center', va='center', color='white', fontsize=FS_S, fontweight='bold', alpha=a)
+        ax.text(82.0 + stop / 2, y, f'stop {stop_txt}', ha='center', va='center', color='white', fontsize=FS_S, fontweight='bold', alpha=a)
         ax.text(tot + 4, y, tot_txt, va='center', fontsize=FS + 1, fontweight='bold', color=V4['veto'] if tot > 300.0 else V4['nervous'], alpha=a)
-        ax.text(-5, y, lab, ha='right', va='center', fontsize=FS, fontweight='bold')
+        ax.text(-8, y + 0.03, lab, ha='right', va='bottom', fontsize=FS, fontweight='bold')
+        ax.text(-8, y - 0.03, acc, ha='right', va='top', fontsize=FS_S, color=V4['gray'])
     ax.axvline(300.0, color=V4['plant'], lw=2, ls='--')
-    ax.text(300.0 + 4, 1.45, 'clearance 300', ha='left', fontsize=FS_S, color=V4['plant'])
+    ax.text(300.0 - 8, 1.45, 'clearance 300', ha='right', fontsize=FS_S, color=V4['plant'])
     ax.text(82.0 / 2, 1.45, 'lease path', ha='center', fontsize=FS_S, color=V4['lag'])
-    ax.set_xlim(0, 410)
+    ax.set_xlim(0, 430)
+    ax.set_xticks(range(0, 401, 100))
     ax.set_ylim(-0.5, 1.75)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Travel after the last admission at 1 m/s (mm)', fontsize=FS)
+    ax.set_xlabel('Travel after the last admission (mm)', fontsize=FS)
     ax.tick_params(labelsize=FS_S)
     save_slot(fig, f'runway_step{step}.svg')
 for s in (1, 2):
     runway(s)
+
+def late_plan():
+    """The empty-gripper row of the runway, alone, for the closing recall."""
+    fig, ax = plt.subplots(figsize=cm(6.6, 3.0))
+    fig.subplots_adjust(left=0.03, right=0.96, top=0.98, bottom=0.42)
+    ax.barh(0, 82.0, color=V4['lag'], height=0.6)
+    ax.barh(0, 137.5, left=82.0, color=V4['veto'], height=0.6)
+    ax.text(41.0, 0, '82', ha='center', va='center', color='white', fontsize=FS, fontweight='bold')
+    ax.text(82.0 + 137.5 / 2, 0, 'stop 137.5', ha='center', va='center', color='white', fontsize=FS, fontweight='bold')
+    ax.text(224.0, 0, '219.5', va='center', fontsize=FS, fontweight='bold', color=V4['nervous'])
+    ax.plot([300.0, 300.0], [-0.55, 0.5], color=V4['plant'], lw=2, ls='--')
+    ax.text(41.0, 0.36, 'lease path', ha='center', va='bottom', fontsize=FS_S, color=V4['lag'])
+    ax.text(292.0, 0.36, 'clearance 300', ha='right', va='bottom', fontsize=FS_S, color=V4['plant'])
+    ax.set_xlim(0, 310)
+    ax.set_ylim(-0.55, 0.8)
+    ax.set_xticks([0, 100, 200, 300])
+    ax.set_yticks([])
+    ax.spines['left'].set_visible(False)
+    ax.set_xlabel('Travel (mm)', fontsize=FS_S)
+    ax.tick_params(labelsize=FS_S)
+    save_slot(fig, 'late_plan.svg')
+late_plan()
 
 def timeline(step):
     fig, ax = plt.subplots(figsize=cm(14.6, 4.8))
@@ -534,29 +554,6 @@ def base_speed():
     av.tick_params(labelsize=FS_S - 1)
     save_slot(fig, 'base_speed.svg')
 base_speed()
-
-def gen_timing():
-    rows = [('Ruckig, worst case', 0.123, 'nervous', '123 µs'), ('Plan validation', 18.0, 'neutral', '18 ms'), ('Chunk policy pass', 40.0, 'memory', '40 ms'), ('Capture to admission', 114.91072, 'danger', '114.9 ms')]
-    fig, ax = plt.subplots(figsize=cm(13.6, 3.5))
-    fig.subplots_adjust(left=0.31, right=0.97, top=0.97, bottom=0.34)
-    n = len(rows)
-    cmap = {'nervous': V4['nervous'], 'neutral': V4['gray'], 'memory': V4['proposal'], 'danger': V4['veto']}
-    for i, (lab, v, ck, txt) in enumerate(rows):
-        y = n - 1 - i
-        ax.barh(y, v, color=cmap[ck], height=0.62)
-        ax.text(v * 1.2, y, txt, va='center', fontsize=FS, fontweight='bold', color=cmap[ck])
-        ax.text(0.0075, y, lab, ha='right', va='center', fontsize=FS, fontweight='bold')
-    ax.set_xscale('log')
-    ax.set_xlim(0.01, 3000)
-    ax.set_xticks([0.01, 0.1, 1, 10, 100, 1000])
-    ax.set_xticklabels(['0.01', '0.1', '1', '10', '100', '1,000'])
-    ax.minorticks_off()
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Milliseconds (log scale)', fontsize=FS)
-    ax.tick_params(labelsize=FS_S)
-    save_slot(fig, 'gen_timing.svg')
-gen_timing()
 
 def base_view(step):
     fig, axes = plt.subplots(1, 2, figsize=cm(9.6, 4.6))

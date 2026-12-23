@@ -332,24 +332,24 @@ P = SimpleNamespace(attempt_cost=Q_(20.45, 'dollar'), loss_caught=Q_(38.4, 'doll
 L = dict(rollout_first=480.0, caught=38.4, missed=96.0, total=134.4)
 L90 = dict(caught=43.2, missed=48.0, total=91.2)
 for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
-    rows = [('Rollout first', 2), ('Canary first', 1), ('Catch 90%', 0)]
-    ax.barh(2, L['rollout_first'], color=C['danger'], height=0.6)
-    ax.text(L['rollout_first'] + 6, 2, '\\$480', va='center', fontsize=13, color=C['danger'], fontweight='bold')
+    fig, ax = plt.subplots(figsize=(5.8, 2.9))
+    rows = [('Rollout first', 2.4), ('Canary first', 1), ('Catch 90%', 0)]
+    ax.barh(2.4, L['rollout_first'], color=C['danger'], height=0.6)
+    ax.text(L['rollout_first'] + 6, 2.4, '\\$480', va='center', fontsize=13, color=C['danger'], fontweight='bold')
     a = 1.0 if k >= 2 else 0.0
     ax.barh(1, L['caught'], color=C['neutral'], height=0.6, alpha=a)
     ax.barh(1, L['missed'], left=L['caught'], color=C['danger'], height=0.6, alpha=a)
-    ax.text(L['total'] + 6, 1, '\\$134.40: 3.6× less; missed 71.4%', va='center', fontsize=12, color=C['text'], fontweight='bold', alpha=a)
-    ax.text(8, 1.44, 'caught', ha='left', va='bottom', fontsize=10.5, color=C['neutral'], fontweight='bold', alpha=a)
-    ax.text(94, 1.44, 'missed', ha='left', va='bottom', fontsize=10.5, color=C['danger'], fontweight='bold', alpha=a)
+    ax.text(L['total'] + 6, 1, '\\$134.40, 3.6× less', va='center', fontsize=13, color=C['text'], fontweight='bold', alpha=a)
+    ax.text(2, 1.36, 'caught', ha='left', va='bottom', fontsize=12, color=C['neutral'], fontweight='bold', alpha=a)
+    ax.text(76, 1.36, 'missed', ha='left', va='bottom', fontsize=12, color=C['danger'], fontweight='bold', alpha=a)
     b = 1.0 if k >= 3 else 0.0
     ax.barh(0, L90['caught'], color=C['neutral'], height=0.6, alpha=b)
     ax.barh(0, L90['missed'], left=L90['caught'], color=C['danger'], height=0.6, alpha=b)
-    ax.text(L90['total'] + 6, 0, '\\$91.20: \\$43.20 less per task', va='center', fontsize=12, color=C['data'], fontweight='bold', alpha=b)
-    ax.set_yticks([2, 1, 0])
+    ax.text(L90['total'] + 6, 0, '\\$91.20', va='center', fontsize=13, color=C['text'], fontweight='bold', alpha=b)
+    ax.set_yticks([2.4, 1, 0])
     ax.set_yticklabels([r[0] for r in rows], fontsize=12, fontweight='bold')
     ax.set_xlim(0, 560)
-    ax.set_ylim(-0.6, 2.65)
+    ax.set_ylim(-0.5, 2.85)
     ax.set_xlabel('Expected irreversible loss per task ($), illustrative')
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
@@ -374,7 +374,7 @@ for k in (1, 2):
     ax.grid(color=C['grid'], lw=0.6)
     sp.save(fig, out / f'loop_step{k}.svg')
 j = dict(burst_rate=64000.0, mean_rate=64.0)
-fig, ax = plt.subplots(figsize=(5.8, 1.9))
+fig, ax = plt.subplots(figsize=(6.2, 2.1))
 ax.barh(2, j['burst_rate'], color=C['danger'], height=0.55)
 ax.barh(1, j['mean_rate'], color=C['data'], height=0.55)
 ax.barh(0, j['burst_rate'], color='none', edgecolor=C['data'], ls='--', lw=2, height=0.55)
@@ -382,9 +382,9 @@ labels = ['Synchronized: 64,000/s', 'Jittered mean: 64/s', 'Jittered peak: up to
 cols = [C['danger'], C['data'], C['data']]
 xs = [j['burst_rate'] * 1.3, j['mean_rate'] * 1.3, j['burst_rate'] * 1.3]
 for y, lab, col, x in zip([2, 1, 0], labels, cols, xs):
-    ax.text(x, y, lab, va='center', fontsize=12, color=col, fontweight='bold')
+    ax.text(x, y, lab, va='center', fontsize=13, color=col, fontweight='bold')
 ax.set_xscale('log')
-ax.set_xlim(1, 30000000.0)
+ax.set_xlim(1, 20000000.0)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
 ax.set_xlabel('Retry arrivals per second, 128 retries (log)')
@@ -453,7 +453,6 @@ for y1 in (20, 50, 80):
         for e in (-3, 0, 3):
             tree += f'<line x1="180" y1="{y1 + d}" x2="245" y2="{y1 + d + e}" stroke="#ddd6fe" stroke-width="1.2"/><circle cx="245" cy="{y1 + d + e}" r="2.2" fill="{V}"/>'
 thumb('thumb_contain.svg', tree)
-thumb('thumb_recall.svg', ''.join((f'<rect x="{8 + i * 41}" y="34" width="35" height="32" rx="3" fill="#f3e8ff" stroke="{V}" stroke-width="2.5"/>' for i in range(5))) + f'<rect x="213" y="34" width="38" height="32" rx="3" fill="white" stroke="{R}" stroke-width="3" stroke-dasharray="6,4"/>')
 grid = ''
 import random
 rng = random.Random(13)
@@ -466,7 +465,7 @@ P = PALETTE
 
 def knight_servers():
     """Knight, 1 Aug 2012: the rollback moved all servers onto Power Peg."""
-    s = Svg(620, 290)
+    s = Svg(620, 226)
     for gx, label, after in ((10, 'Before rollback', False), (350, 'After rollback', True)):
         s.text(gx, 30, label, 24, '#0f172a', bold=True, anchor='start')
         for i in range(int(8.0)):
@@ -477,9 +476,21 @@ def knight_servers():
     s.arrow([(280, 104), (340, 104)], P['fault'][1], width=4)
     s.text(10, 210, 'RLP: the new code', 22, P['think'][2], anchor='start', bold=True)
     s.text(350, 210, 'Peg: the retired path', 22, P['fault'][2], anchor='start', bold=True)
-    s.text(310, 270, 'Uninstalling RLP from 7 servers put all 8 on Peg', 23, P['fault'][2], bold=True)
     s.save('knight_servers.svg')
 knight_servers()
+
+def recall_log():
+    """Lecture 11's log after the crash: five settled entries, one intent in doubt."""
+    s = Svg(560, 190)
+    for i in range(5):
+        s.rect(12 + i * 78, 50, 66, 62, P['store'][0], P['store'][1], rx=5, sw=2.4)
+    s.rect(402, 50, 146, 62, '#ffffff', P['fault'][1], rx=5, sw=2.8, dash=True)
+    s.text(475, 88, 'test_r18', 25, P['fault'][2], bold=True)
+    s.text(12, 32, 'The log after the crash', 25, bold=True, anchor='start')
+    s.text(12, 150, 'five settled entries', 25, P['store'][2], anchor='start')
+    s.text(475, 150, 'no result', 25, P['fault'][2])
+    s.save('recall_log.svg')
+recall_log()
 
 def timeout_seq():
     """Client-token sequence: request acts, reply is lost, lookup settles."""
@@ -560,7 +571,7 @@ def stuck_pairs():
     for k, (col, y) in enumerate(((P['think'][1], 170), ('#64748b', 200))):
         xs = [12 + 64 + (k + 2 * j) * 148 for j in range(3)]
         s.raw(f'<path d="M {xs[0]} 150 L {xs[0]} {y} L {xs[2]} {y} L {xs[2]} 150 M {xs[1]} 150 L {xs[1]} {y}" fill="none" stroke="{col}" stroke-width="3"/>')
-    s.text(450, 240, 'steps 1 = 3 = 5 and 2 = 4 = 6: period 2, stop the run', 24, P['fault'][2], bold=True)
+    s.text(450, 240, 'steps 1, 3, 5 match and 2, 4, 6 match: stop the run', 24, P['fault'][2], bold=True)
     s.save('stuck_pairs.svg')
 stuck_pairs()
 print('figures written')

@@ -42,18 +42,20 @@ def line(x1, y1, x2, y2, color='#555555', w=3, marker='n', dash=None, opacity=1.
 
 def save_svg(parts, name):
     (out / name).write_text('\n'.join(parts + ['</svg>']) + '\n')
-BW, BH = (250, 100)
+BW, BH = (290, 110)
 TOP, BOT = (140, 380)
-POS = {1: (150, TOP), 2: (450, TOP), 3: (750, TOP), 4: (750, BOT), 5: (450, BOT), 6: (150, BOT)}
+X1, X2, X3 = (165, 570, 975)
+GAP12, GAP23 = ((X1 + X2) / 2, (X2 + X3) / 2)
+POS = {1: (X1, TOP), 2: (X2, TOP), 3: (X3, TOP), 4: (X3, BOT), 5: (X2, BOT), 6: (X1, BOT)}
 NAMES = {1: ('Define the', 'problem'), 2: ('Collect and', 'prepare data'), 3: ('Develop and', 'train model'), 4: ('Evaluate and', 'validate'), 5: ('Deploy and', 'integrate'), 6: ('Monitor and', 'maintain')}
 DAM = {1: ('sets all three', C['text'], '#EEEEEE'), 2: ('Data', C['data'], C['data_l']), 3: ('Algorithm', C['compute'], C['compute_l']), 4: ('verifies', C['neutral'], '#F2F2F2'), 5: ('Machine', C['memory'], C['memory_l']), 6: ('verifies', C['neutral'], '#F2F2F2')}
-LOOP_H = 500
+LOOP_W, LOOP_H = (1140, 510)
 
 def stage_box(k, fill='#F4F4F4', stroke='#777777', tcol=None, opacity=1.0, sw=2.5):
     x, y = POS[k]
     a, b = NAMES[k]
     tcol = tcol or C['text']
-    return [f'<rect x="{x - BW / 2}" y="{y - BH / 2}" width="{BW}" height="{BH}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" opacity="{opacity}"/>', text(x - BW / 2 + 18, y - BH / 2 + 28, str(k), 24, stroke, 'bold', opacity=opacity), text(x + 10, y - 4, a, 26, tcol, 'bold', opacity=opacity), text(x + 10, y + 27, b, 26, tcol, 'bold', opacity=opacity)]
+    return [f'<rect x="{x - BW / 2}" y="{y - BH / 2}" width="{BW}" height="{BH}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" opacity="{opacity}"/>', text(x - BW / 2 + 18, y - BH / 2 + 30, str(k), 26, stroke, 'bold', opacity=opacity), text(x + 10, y - 5, a, 30, tcol, 'bold', opacity=opacity), text(x + 10, y + 30, b, 30, tcol, 'bold', opacity=opacity)]
 
 def flow_arrows(color='#555555', opacity=1.0, marker='n'):
     p = []
@@ -62,27 +64,27 @@ def flow_arrows(color='#555555', opacity=1.0, marker='n'):
         p.append(line(POS[a][0] + g, TOP, POS[b][0] - g - 3, TOP, color, 3.5, marker, opacity=opacity))
     for a, b in ((4, 5), (5, 6)):
         p.append(line(POS[a][0] - g, BOT, POS[b][0] + g + 3, BOT, color, 3.5, marker, opacity=opacity))
-    p.append(line(750, TOP + BH / 2 + 6, 750, BOT - BH / 2 - 10, color, 3.5, marker, opacity=opacity))
+    p.append(line(X3, TOP + BH / 2 + 6, X3, BOT - BH / 2 - 10, color, 3.5, marker, opacity=opacity))
     return p
-ARTIFACTS = [(300, 40, 'targets', 'and limits', 'middle'), (600, 40, 'versioned', 'dataset', 'middle'), (768, 252, 'trained', 'weights', 'start'), (600, 463, 'release', 'manifest', 'middle'), (300, 463, 'running', 'service', 'middle')]
+ARTIFACTS = [(GAP12, 36, 'targets', 'and limits', 'middle'), (GAP23, 36, 'versioned', 'dataset', 'middle'), (X3 + 18, 252, 'trained', 'weights', 'start'), (GAP23, 468, 'release', 'manifest', 'middle'), (GAP12, 468, 'running', 'service', 'middle')]
 
 def artifacts(opacity=1.0, color=None):
     color = color or C['neutral']
     p = []
     for x, y, a, b, align in ARTIFACTS:
-        p.append(text(x, y, a, 23, color, 'normal', align, opacity))
-        p.append(text(x, y + 26, b, 23, color, 'normal', align, opacity))
+        p.append(text(x, y, a, 28, color, 'normal', align, opacity))
+        p.append(text(x, y + 31, b, 28, color, 'normal', align, opacity))
     return p
 
 def return_arrow(opacity=1.0, label=True):
-    p = [line(150, BOT - BH / 2 - 6, 150, TOP + BH / 2 + 10, C['data'], 4.5, 'd', dash='10,6', opacity=opacity)]
+    p = [line(X1, BOT - BH / 2 - 6, X1, TOP + BH / 2 + 10, C['data'], 4.5, 'd', dash='10,6', opacity=opacity)]
     if label:
-        p.append(text(168, 254, 'monitoring', 23, C['data'], 'bold', 'start', opacity))
-        p.append(text(168, 281, 'evidence', 23, C['data'], 'bold', 'start', opacity))
+        p.append(text(X1 + 18, 252, 'monitoring', 28, C['data'], 'bold', 'start', opacity))
+        p.append(text(X1 + 18, 283, 'evidence', 28, C['data'], 'bold', 'start', opacity))
     return p
 
 def loop(name, show_art=True, show_return=True, hl=None, dam=False):
-    p = svg_open()
+    p = svg_open(LOOP_W, LOOP_H)
     for k in range(1, 7):
         if dam:
             tag, col, fill = DAM[k]
@@ -130,12 +132,8 @@ def loop_compact(name, tint=None):
 loop_compact('loop_compact.svg')
 loop_compact('loop_compact_fix.svg', tint={1: (C['compute'], C['compute_l']), 2: (C['data'], C['data_l']), 5: (C['memory'], C['memory_l'])})
 
-def badge(x, y, s, col, fill):
-    w = 14 * len(s) + 30
-    return [f'<rect x="{x - w / 2}" y="{y - 21}" width="{w}" height="40" rx="20" fill="{fill}" stroke="{col}" stroke-width="2.5"/>', text(x, y + 8, s, 23, col, 'bold')]
-
 def prop(step):
-    p = svg_open()
+    p = svg_open(LOOP_W, LOOP_H)
     redo = {2, 3, 4, 5} if step >= 2 else set()
     for k in range(1, 7):
         if k in redo:
@@ -146,12 +144,12 @@ def prop(step):
             p += stage_box(k)
     p += flow_arrows()
     p += return_arrow(label=False)
-    p += badge(450, 474, '500 MB limit found here', C['danger'], 'white')
+    p.append(text(X2, 474, '500 MB limit found here', 30, C['danger'], 'bold'))
     if step >= 2:
-        p.append(line(450, BOT - BH / 2 - 8, 450, TOP + BH / 2 + 12, C['danger'], 4.5, 'r', dash='9,6'))
-        p.append(text(468, 268, 'redo', 24, C['danger'], 'bold', 'start'))
+        p.append(line(X2, BOT - BH / 2 - 8, X2, TOP + BH / 2 + 12, C['danger'], 4.5, 'r', dash='9,6'))
+        p.append(text(X2 + 18, 270, 'redo', 30, C['danger'], 'bold', 'start'))
     if step == 3:
-        p += badge(170, 26, 'state it here, day 1', C['data'], 'white')
+        p.append(text(X1, 66, 'state it here, day 1', 30, C['data'], 'bold'))
     save_svg(p, f'propagation_step{step}.svg')
 for s in (1, 2, 3):
     prop(s)
@@ -248,9 +246,9 @@ def gantt():
         ax.text(-0.15, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
         ax.text(s + d / 2, y, f'{_VALS[key]} d', ha='center', va='center', fontsize=12, fontweight='bold', color='white')
     ax.annotate('', xy=(total, -0.75), xytext=(0, -0.75), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.5))
-    ax.text(total / 2, -1.1, '6 days in sequence', ha='center', va='top', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(total / 2, -0.75, '6 days in sequence', ha='center', va='center', bbox=dict(facecolor='white', edgecolor='none', pad=4), fontsize=13, fontweight='bold', color=C['text'])
     ax.set_xlim(0, total + 0.2)
-    ax.set_ylim(-1.6, len(tasks) - 0.4)
+    ax.set_ylim(-1.3, len(tasks) - 0.4)
     ax.set_yticks([])
     ax.set_xticks(range(0, int(total) + 1))
     ax.set_xlabel('Days')
@@ -281,9 +279,9 @@ def patients(step):
         ax.text(x0, 6.4, 'Accuracy  90%', fontsize=17, fontweight='bold', color=C['data'])
         ax.text(x0, 4.2, 'Sensitivity  0%', fontsize=17, fontweight='bold', color=C['danger'])
         ax.text(x0, 2.3, '10 of 10 cases missed', fontsize=13, color=C['danger'])
-    ax.text(0, -0.9, 'Illustrative population', fontsize=9, color=C['neutral'])
+    ax.text(0, -1.25, 'Illustrative population', fontsize=11, color=C['neutral'])
     ax.set_xlim(-0.2, 23)
-    ax.set_ylim(-1.3, 11.2)
+    ax.set_ylim(-1.7, 11.2)
     ax.set_aspect('equal')
     ax.axis('off')
     sp.save(fig, out / f'patients_step{step}.svg')
@@ -369,7 +367,7 @@ _cad_rows = [
 ]
 with sp.plt.rc_context({'xtick.labelsize': 14}):
     for s, nshow in ((1, 1), (2, 2), (3, 5)):
-        sp.hbars(out / f'cadences_step{s}.svg', _cad_rows, 'min', step=nshow, size=(5.4, 2.6),
+        sp.hbars(out / f'cadences_step{s}.svg', _cad_rows, 'min', step=nshow, size=(4.5, 2.7),
                  xlabel='How long each signal takes to trust (minutes, log scale)')
 
 def shrink_demo():
@@ -388,41 +386,47 @@ def shrink_demo():
     low = small.crop(sbox).resize((440, 400), Image.NEAREST)
     full.save(out / 'retina_full_crop.png')
     low.save(out / 'retina_224_crop.png')
+    sq.save(out / 'retina_dr.png')
     ov = sq.copy()
     d = ImageDraw.Draw(ov)
     d.rectangle(box, outline=(255, 255, 255), width=5)
     ov.resize((500, 500), Image.LANCZOS).save(out / 'retina_whole.png')
 shrink_demo()
 
-def chip_box(x, y, a, b, col, fill, w=290):
-    return [f'<rect x="{x - w / 2}" y="{y - 34}" width="{w}" height="68" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>', text(x, y - 7, a, 22, col, 'bold'), text(x, y + 22, b, 23, C['text'])]
+def chip_box(x, y, a, b, col, fill, w=370):
+    return [f'<rect x="{x - w / 2}" y="{y - 38}" width="{w}" height="76" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>', text(x, y - 8, a, 26, col, 'bold'), text(x, y + 25, b, 28, C['text'])]
 
 def contracts(step):
-    p = svg_open(900, 560)
-    p.append('<g transform="translate(0,30)">')
+    """The loop with one contract chip per hand-off (x of a hand-off: GAP12, GAP23)."""
+    dy = 35
+    top, bot = TOP + dy, BOT + dy
+    p = svg_open(LOOP_W, 590)
+    p.append(f'<g transform="translate(0,{dy})">')
     for k in range(1, 7):
-        p += stage_box(k)
+        if step >= 4 and k == 4:
+            p += stage_box(k, fill=C['danger_l'], stroke=C['danger'])
+        else:
+            p += stage_box(k)
     p += flow_arrows()
     p += return_arrow(label=False)
     p.append('</g>')
     ok = (C['data'], C['data_l'])
-    p.append(line(300, 106, 300, 160, C['data'], 3, None))
-    p += chip_box(300, 70, '1 → 2', 'criteria are numbers', *ok)
+    p.append(line(GAP12, 90, GAP12, top - 8, C['data'], 3, None))
+    p += chip_box(GAP12, 52, '1 → 2', 'criteria are numbers', *ok)
     if step >= 2:
-        p.append(line(287, 155, 313, 185, C['danger'], 6, None))
-        p.append(line(287, 185, 313, 155, C['danger'], 6, None))
-        p.append(text(300, 248, 'blocked:', 24, C['danger'], 'bold'))
-        p.append(text(300, 276, 'target “TBD”', 24, C['danger'], 'bold'))
+        p.append(line(GAP12 - 14, top - 16, GAP12 + 14, top + 16, C['danger'], 6, None))
+        p.append(line(GAP12 - 14, top + 16, GAP12 + 14, top - 16, C['danger'], 6, None))
+        p.append(text(GAP12, 266, 'blocked:', 28, C['danger'], 'bold'))
+        p.append(text(GAP12, 298, 'target “TBD”', 28, C['danger'], 'bold'))
     if step >= 3:
-        p.append(line(600, 106, 600, 160, C['data'], 3, None))
-        p += chip_box(600, 70, '2 → 3', 'provenance per image', *ok)
-        bad = step >= 4
-        col, fill = (C['danger'], C['danger_l']) if bad else ok
-        p.append(line(600, 470, 600, 418, col, 3, None))
-        p += chip_box(600, 506, '4 → 5', 'no subgroup below floor', col, fill, w=320)
+        p.append(line(GAP23, 90, GAP23, top - 8, C['data'], 3, None))
+        p += chip_box(GAP23, 52, '2 → 3', 'provenance per image', *ok)
+        col, fill = (C['danger'], C['danger_l']) if step >= 4 else ok
+        p.append(line(GAP23, 502, GAP23, bot + 8, col, 3, None))
+        p += chip_box(GAP23, 540, '4 → 5', 'no subgroup below floor', col, fill)
     if step >= 4:
-        p.append(text(560, 320, 'no result for', 24, C['danger'], 'bold'))
-        p.append(text(560, 348, 'patients over 70', 24, C['danger'], 'bold'))
+        for y, s_ in ((268, 'no result for'), (300, 'patients over 70:'), (332, 'stage 4 owns it')):
+            p.append(text(GAP23, y, s_, 28, C['danger'], 'bold'))
     save_svg(p, f'contracts_step{step}.svg')
 for s in (1, 2, 3, 4):
     contracts(s)

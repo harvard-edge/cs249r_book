@@ -104,12 +104,6 @@ def hook():
         ax.tick_params(labelsize=14)
         ax.set_xlabel("Top-1 next-word recall on phones' own typing (%)", fontsize=14)
         out(fig, f'hook_step{step}')
-    fig, ax = plt.subplots(figsize=(3.0, 1.3))
-    for i, (lab, v, e, col) in enumerate(rows):
-        ax.barh(2 - i, v, color=col, height=0.6)
-    ax.set_xlim(0, 17)
-    ax.axis('off')
-    out(fig, 'hook_thumb')
 
 def fleetlaw_edge():
     fig, ax = canvas(4.8, 3.5)
@@ -166,21 +160,21 @@ def boundary():
 def deadlines():
     rows = [('Safety control', 10.0), ('AR/VR motion to photon', 20.0), ('Camera frame', 33.0), ('Voice response', 500.0)]
     lo, hi = (50.0, 200.0)
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
-    ax.axvspan(lo, hi, color=C['network_l'], alpha=0.9, zorder=0)
-    ax.text((lo * hi) ** 0.5, 3.75, 'network round trip\n50 to 200 ms', ha='center', va='center', fontsize=13.2, color=C['network'], fontweight='bold')
+    fig, ax = plt.subplots(figsize=(5.8, 2.4))
+    ax.axvspan(lo, hi, ymax=4.15 / 5.6, color=C['network_l'], alpha=0.9, zorder=0)
+    ax.text((lo * hi) ** 0.5, 4.2, 'network round trip\n50 to 200 ms', ha='center', va='bottom', fontsize=13.2, color=C['network'], fontweight='bold')
     for i, (lab, v) in enumerate(rows):
         y = len(rows) - 1 - i
         col = C['danger'] if v < lo else C['data']
         ax.barh(y, v, color=col, height=0.55, zorder=2)
-        ax.text(v * 1.12, y, f'{v:.0f} ms', va='center', fontsize=13.2, color=col, fontweight='bold')
-        ax.text(5.6, y, lab, ha='right', va='center', fontsize=13.2, fontweight='bold', color=TXT)
+        ax.text(v * 0.9, y, f'{v:.0f} ms', ha='right', va='center', fontsize=13.2, color='white', fontweight='bold', zorder=3)
+        ax.text(0.92, y, lab, ha='right', va='center', fontsize=13.2, fontweight='bold', color=TXT)
     ax.set_xscale('log')
-    ax.set_xlim(6, 1500)
-    ax.set_ylim(-0.6, 4.4)
+    ax.set_xlim(1, 1500)
+    ax.set_ylim(-0.5, 5.1)
     ax.set_yticks([])
-    ax.set_xticks([10, 100, 1000])
-    ax.set_xticklabels(['10', '100', '1,000'])
+    ax.set_xticks([1, 10, 100, 1000])
+    ax.set_xticklabels(['1', '10', '100', '1,000'])
     ax.set_xlabel('Foreground deadline (ms, log scale)', fontsize=13.2)
     out(fig, 'deadlines')
 
@@ -285,7 +279,7 @@ def tinytl():
             if i < 2:
                 arrow(ax, x + 0.85, 2.20, x + 1.05, 2.20, V['c1'], lw=1.4)
             box(ax, x + 0.04, 1.66, 0.76, 0.28, V['bad_l'], V['bad'], 'save $A$', fs=11.0, color=V['bad_t'], bold=True)
-        box(ax, 4.18, 1.72, 1.96, 0.68, V['bad_l'], V['bad'], '200 MB activations\n(360 MB: killed)', fs=11.5, color=V['bad_t'], bold=True)
+        ax.text(4.26, 2.06, '200 MB activations\n(360 MB: killed)', ha='left', va='center', fontsize=12.5, color=V['bad_t'], fontweight='bold')
         if step >= 2:
             ax.text(0.04, 1.24, '2. Train\nbiases only', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['mute'])
             for i in range(3):
@@ -293,7 +287,7 @@ def tinytl():
                 box(ax, x, 1.02, 0.84, 0.44, V['fr_l'], V['fr'], f'Conv {i + 1}\nfrozen', fs=11.0, color=V['mute'])
                 if i < 2:
                     arrow(ax, x + 0.85, 1.24, x + 1.05, 1.24, V['mute'], lw=1.4)
-            box(ax, 4.18, 0.94, 1.96, 0.60, V['c2_l'], V['c2'], 'no saved conv inputs,\nbut lower accuracy', fs=11.5, color=V['c2_t'], bold=True)
+            ax.text(4.26, 1.24, 'no saved conv inputs,\nbut lower accuracy', ha='left', va='center', fontsize=12.5, color=V['mute'], fontweight='bold')
         if step >= 3:
             ax.text(0.04, 0.40, '3. TinyTL', ha='left', va='center', fontsize=12.5, fontweight='bold', color=V['ok_t'])
             for i in range(3):
@@ -302,7 +296,7 @@ def tinytl():
                 box(ax, x + 0.02, 0.06, 0.80, 0.30, V['ok_l'], V['ok'], 'module', fs=11.2, color=V['ok_t'], bold=True)
                 if i < 2:
                     arrow(ax, x + 0.85, 0.60, x + 1.05, 0.60, V['mute'], lw=1.3)
-            box(ax, 4.18, 0.08, 1.96, 0.68, V['ok_l'], V['ok'], 'recovers accuracy\nup to 6.5× less RAM', fs=11.5, color=V['ok_t'], bold=True)
+            ax.text(4.26, 0.42, 'recovers accuracy\nup to 6.5× less RAM', ha='left', va='center', fontsize=12.5, color=V['ok_t'], fontweight='bold')
         out(fig, f'tinytl_step{step}', tight=False)
 
 def personalize():
@@ -353,7 +347,7 @@ def tiny_energy():
     fig, ax = plt.subplots(figsize=(5.9, 2.8))
     t_lo, t_hi = ((lambda q, u: q.to(u).magnitude)(q, 'microjoule') for q in (Q_(2.0, 'J'), Q_(3.0, 'J')))
     ax.axvspan(t_lo, t_hi, color=C['danger_l'], zorder=0)
-    ax.text((t_lo * t_hi) ** 0.5, (len(rows) - 1) / 2.0, 'one second\nof phone\ntraining\n(2 to 3 W)', ha='center', va='center', fontsize=12.5, color=C['danger'], fontweight='bold')
+    ax.text(t_lo * 0.7, len(rows) - 1.5, 'one second\nof phone training\n(2 to 3 W)', ha='right', va='center', fontsize=12.5, color=C['danger'], fontweight='bold')
     for i, (lab, e) in enumerate(rows):
         y = len(rows) - 1 - i
         ax.scatter(e, y, s=70, color=C['compute'], zorder=3)
@@ -361,7 +355,7 @@ def tiny_energy():
         ax.text(e * 1.5, y, txt, va='center', fontsize=12.5, color=C['compute'], fontweight='bold')
         ax.text(12, y, lab, ha='right', va='center', fontsize=12.5, color=TXT)
     ax.set_xscale('log')
-    ax.set_xlim(15, 14000000.0)
+    ax.set_xlim(15, 5000000.0)
     ax.set_ylim(-0.6, len(rows) - 0.4)
     ax.set_yticks([])
     ax.set_xticks([100.0, 10000.0, 1000000.0])
@@ -516,14 +510,16 @@ def secagg_drop():
         out(fig, f'secagg_drop_step{step}', tight=False)
 
 def sessions():
-    rows = [('Completed and accepted', 1116401.0, C['data'], '75'), ('Completed, rejected as late', 327478.0, C['compute'], '22'), ('Interrupted (left idle)', 29771.0, C['danger'], '2')]
+    # Session strings are quoted from Bonawitz et al. 2019, Table 1.
+    rows = [('Completed and accepted', 1116401.0, C['data'], '75', '-v[]+^'), ('Completed, rejected as late', 327478.0, C['compute'], '22', '-v[]+#'), ('Interrupted (left idle)', 29771.0, C['danger'], '2', '-v[!')]
     tot = sum((r[1] for r in rows))
-    fig, ax = plt.subplots(figsize=(5.8, 1.95))
-    for i, (lab, v, col, pct) in enumerate(rows):
+    fig, ax = plt.subplots(figsize=(5.8, 2.35))
+    for i, (lab, v, col, pct, shape) in enumerate(rows):
         y = 2 - i
         ax.barh(y, v / tot * 100, color=col, height=0.55)
         ax.text(v / tot * 100 + 1.5, y, f'{pct}%  ({v:,.0f} sessions)', va='center', fontsize=13.2, color=col, fontweight='bold')
-        ax.text(-1.5, y, lab, ha='right', va='center', fontsize=13.2, fontweight='bold', color=TXT)
+        ax.text(-1.5, y + 0.17, lab, ha='right', va='center', fontsize=13.2, fontweight='bold', color=TXT)
+        ax.text(-1.5, y - 0.23, shape, ha='right', va='center', fontsize=14, family='Courier New', fontweight='bold', color=C['neutral'])
     ax.set_xlim(0, 125)
     ax.set_yticks([])
     ax.set_xticks([0, 25, 50, 75, 100])
@@ -535,7 +531,7 @@ def aibench():
     from mlsysim import Literature
     rows = [r for r in load_series('vol2/11_edge_intelligence/data/ai_benchmark_socs.csv').entries if r['ai_score']]
     fam = [('Snapdragon', C['danger']), ('Dimensity', C['compute']), ('Exynos', C['memory']), ('Google', C['data']), ('Kirin', C['network'])]
-    fig, ax = plt.subplots(figsize=(5.4, 2.7))
+    fig, ax = plt.subplots(figsize=(6.0, 2.7))
     ax.axvspan(2019.5, 2026.5, color=C['neutral_l'], alpha=0.5, zorder=0)
     for r in rows:
         f = r['processor'].split()[0]
@@ -548,7 +544,7 @@ def aibench():
     ax.text(lo['year'] + 0.2, lo['ai_score'] * 0.75, lo['processor'], fontsize=12.1, va='top', color=TXT)
     ax.text(hi['year'] - 0.2, hi['ai_score'] * 1.6, hi['processor'], fontsize=12.1, ha='right', va='bottom', color=TXT)
     ax.text(g4['year'], g4['ai_score'] * 0.3, 'Tensor G4', fontsize=12.1, ha='center', va='top', color=C['data'], fontweight='bold')
-    ax.text(2020.0, 0.6, 'phones a fleet may still hold (2020 on)', fontsize=12.1, color=C['neutral'])
+    ax.text(2023.0, 1.6, 'phones a fleet may\nstill hold (2020 on)', fontsize=12.1, ha='center', va='center', color=C['neutral'])
     ax.set_yscale('log')
     ax.set_ylim(0.3, 200000.0)
     ax.set_xlim(2009.5, 2028.6)
@@ -627,10 +623,10 @@ def forget():
 
 def gate():
     base, cand = (list('AABCABCA'), list('AABBABAA'))
-    W, H = (6.4, 2.7)
+    W, H = (6.75, 2.7)
     for step in (1, 2):
         fig, ax = canvas(W, H)
-        x0, cw = (1.55, 0.38)
+        x0, cw = (1.45, 0.38)
         ax.text(x0 - 0.1, 2.35, 'input', ha='right', va='center', fontsize=12.3, color=V['mute'])
         ax.text(x0 - 0.1, 1.95, 'frozen v1', ha='right', va='center', fontsize=12.3, color=V['mute'], fontweight='bold')
         ax.text(x0 - 0.1, 1.55, 'adapted v1.1', ha='right', va='center', fontsize=12.3, color=V['c1'], fontweight='bold')
@@ -643,11 +639,11 @@ def gate():
             same = base[k] == cand[k]
             box(ax, x + 0.03, 1.0, cw - 0.06, 0.3, 'white' if same else V['c3_l'], V['fr'] if same else V['c3'], '=' if same else '≠', fs=13.4, r=0.03, color=TXT if same else V['c3_t'])
         ax.text(x0, 0.62, '2 of 8 disagree: 25% (limit 10%)', ha='left', va='center', fontsize=13.4, color=V['bad_t'], fontweight='bold')
-        box(ax, 4.75, 1.45, 1.6, 0.6, V['bad_l'], V['bad'], 'hold: candidate\nout of service', fs=12.3)
-        arrow(ax, x0 + 8 * cw + 0.05, 1.15, 4.75, 1.6, V['bad'])
+        box(ax, 5.0, 0.85, 1.65, 0.6, V['bad_l'], V['bad'], 'hold: candidate\nout of service', fs=12.3)
+        arrow(ax, x0 + 8 * cw + 0.06, 1.15, 4.98, 1.15, V['bad'])
         if step == 2:
-            box(ax, 4.75, 0.3, 1.6, 0.9, V['ok_l'], V['ok'], 'validated outcome\nclears it or\nconfirms rollback', fs=11.8)
-            arrow(ax, 5.55, 1.2, 5.55, 1.44, V['ok'])
+            box(ax, 5.0, 1.78, 1.65, 0.8, V['ok_l'], V['ok'], 'validated outcome\nclears it or\nconfirms rollback', fs=11.8)
+            arrow(ax, 5.825, 1.77, 5.825, 1.47, V['ok'])
         ax.text(x0, 0.22, 'label-free: flags change, not which is right', ha='left', va='center', fontsize=12.3, color=V['mute'])
         out(fig, f'gate_step{step}', tight=False)
 def recall_edge_shift():

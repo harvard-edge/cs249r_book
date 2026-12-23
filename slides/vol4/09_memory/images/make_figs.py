@@ -57,7 +57,8 @@ def kalman():
         ax.axhline(0, color=C['text'], lw=1, ls=':')
         ax.text(4.45, -2, 'true range', fontsize=13, color=C['text'], ha='right', va='top')
         if step == 4:
-            ax.annotate('38.0 mm off', (3.86, shift + 2), xytext=(2.95, 60), fontsize=14, color=C['danger'], fontweight='bold', ha='center', arrowprops=dict(arrowstyle='->', color=C['danger']))
+            ax.annotate('', (4, shift - sig_s - 0.5), xytext=(4, 0), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.8, shrinkA=0, shrinkB=0))
+            ax.text(3.88, 21, '38.0 mm off', fontsize=14, color=C['danger'], fontweight='bold', ha='right', va='center')
         ax.set_xticks(range(5))
         ax.set_xticklabels([c[0] for c in cols], fontsize=14)
         for i, lab in enumerate(ax.get_xticklabels()):
@@ -66,24 +67,26 @@ def kalman():
         ax.set_ylim(-35, 70)
         ax.set_ylabel('Range error (mm)', fontsize=15)
         ax.tick_params(axis='y', labelsize=14)
+        for i, tk in enumerate(ax.xaxis.get_major_ticks()):
+            tk.tick1line.set_visible(i < n)
         sp.save(fig, out(f'kalman_step{step}.svg'))
 
 def gates():
-    fig, ax = plt.subplots(figsize=(4.6, 1.55))
+    fig, ax = plt.subplots(figsize=(5.8, 1.45))
     rows = [('Threshold 3.84 (95%)', 'p95', 0.6301859166), ('Threshold 6.63 (99%)', 'p99', 0.3883791284)]
     for i, (lab, key, v) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v, color=C['memory'], height=0.58)
-        ax.text(v + 0.015, y, f"{ {0.6301859166: '0.63', 0.3883791284: '0.39'}[v]}", va='center', fontsize=15.0, color=C['memory'], fontweight='bold')
-        ax.text(-0.01, y, lab, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=15.5, color=C['text'], fontweight='bold')
+        ax.text(v + 0.015, y, f"{ {0.6301859166: '0.63', 0.3883791284: '0.39'}[v]}", va='center', fontsize=13, color=C['memory'], fontweight='bold')
+        ax.text(-0.01, y, lab, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, color=C['text'], fontweight='bold')
     ax.axvline(1.0, color=C['neutral'], ls='--', lw=1.5)
-    ax.text(0.98, 1.44, 'every one caught', ha='right', fontsize=14.5, color=C['neutral'], fontweight='bold')
+    ax.text(0.98, 1.44, 'every one caught', ha='right', fontsize=12, color=C['neutral'], fontweight='bold')
     ax.set_xlim(0, 1.08)
     ax.set_ylim(-0.5, 1.78)
     ax.set_yticks([])
-    ax.tick_params(axis='x', labelsize=14.5)
+    ax.tick_params(axis='x', labelsize=12)
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Share of misdated updates rejected', fontsize=14.5)
+    ax.set_xlabel('Share of misdated updates rejected', fontsize=12.5)
     sp.save(fig, out('gates.svg'))
 
 def imu():
@@ -141,16 +144,16 @@ def epochs():
     b = []
     y = 150
     b.append(f'<line x1="40" y1="{y}" x2="610" y2="{y}" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
-    b.append(t(600, y + 45, 'time', 21, SLATE, 'end'))
-    pts = [(90, 'acquisition', 'photons strike', PETROL), (330, 'estimate', 'instant it describes', NAVY), (520, 'publication', 'message sent', '#64748B')]
+    b.append(t(612, y + 34, 'time', 23, SLATE, 'end'))
+    pts = [(95, 'acquisition', 'photons strike', PETROL), (330, 'estimate', 'instant it describes', NAVY), (535, 'publication', 'message sent', '#64748B')]
     for x, name, sub, col in pts:
         b.append(f'<line x1="{x}" y1="{y - 34}" x2="{x}" y2="{y + 34}" stroke="{col}" stroke-width="5"/>')
-        b.append(t(x, y - 92, name, 23, col, weight='bold'))
-        b.append(t(x, y - 60, sub, 20, col))
-    b.append(f'<line x1="90" y1="{y + 70}" x2="560" y2="{y + 70}" stroke="{RED}" stroke-width="3" marker-end="url(#arrR)"/>')
-    b.append(t(320, y + 108, 'evidence age: measured from acquisition', 21, RED, weight='bold'))
-    b.append(t(320, y + 160, 'Prediction moves the estimate epoch;', 21, SLATE))
-    b.append(t(320, y + 190, 'only a new measurement moves acquisition.', 21, SLATE))
+        b.append(t(x, y - 82, name, 27, col, weight='bold'))
+        b.append(t(x, y - 50, sub, 24, col))
+    b.append(f'<line x1="95" y1="{y + 70}" x2="575" y2="{y + 70}" stroke="{RED}" stroke-width="3" marker-end="url(#arrR)"/>')
+    b.append(t(320, y + 108, 'evidence age: measured from acquisition', 25, RED, weight='bold'))
+    b.append(t(320, y + 166, 'Prediction moves the estimate epoch;', 25, SLATE))
+    b.append(t(320, y + 200, 'only a new measurement moves acquisition.', 25, SLATE))
     svg('epochs.svg', '\n'.join(b), w=640, h=370)
 
 def lever():
@@ -175,7 +178,7 @@ def lever():
                     left += p
                 ax.text(left + 0.02, yy, f'{val_txt} mm', va='center', fontsize=13, fontweight='bold', color=C['danger'] if left > r_tol else C['data'], alpha=al)
                 ax.text(-0.02, yy, lab, ha='right', va='center', fontsize=12, color=C['text'], fontweight='bold', alpha=al)
-            key = [(0.0, 'initial 0.10', cols[0]), (0.26, 'drift 0.20', cols[1]), (0.50, 'lever arm 0.75', cols[2])]
+            key = [(0.0, 'initial 0.10', cols[0]), (0.285, 'drift 0.20', cols[1]), (0.54, 'lever arm 0.75', cols[2])]
             for x, s, c in key:
                 ax.text(x, 1.48, s, fontsize=11.8, color=c, fontweight='bold', ha='left', va='center')
         ax.axvline(r_tol, color=C['danger'], ls='--', lw=1.6)
@@ -226,7 +229,7 @@ def kitti():
     ax.axvline(thr, color=C['danger'], lw=1.5, ls='--')
     ax.text(120, -0.72, 'red: bound spent within one 30 m aisle', fontsize=12, color=C['danger'], fontweight='bold', ha='right')
     best = 0.53
-    ax.annotate('lowest 0.53%', (best, 1.93), xytext=(0.18, 1.42), fontsize=13, color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text']))
+    ax.annotate('lowest 0.53%', (best, 2.1), xytext=(0.18, 2.4), fontsize=13, color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text']))
     ax.set_xscale('log')
     ax.set_xlim(0.1, 130)
     ax.set_ylim(-0.9, 2.75)
@@ -323,15 +326,10 @@ def ray_grid():
         if step >= 3:
             b.append(t(x0 + 7.5 * cs, y0 + 4 * cs + 34, 'return', 27, SLATE, weight='bold'))
             b.append(t(x0 + 10.2 * cs, y0 + 4 * cs + 34, 'behind: still t0', 27, SLATE, weight='bold'))
+            b.append(t(x0 + 10 * cs, y0 + ray_row * cs - 12, 'unknown', 26, SLATE, weight='bold', halo=True))
         if step >= 4:
-            lx, ly = (40, 385)
-            leg = [('#FEE2E2', 'occupied'), ('#DCFCE7', 'free'), ('url(#hatch)', 'unknown'), ('#E2E8F0', 'expired')]
-            for i, (f, lab) in enumerate(leg):
-                xx = lx + i * 215
-                b.append(f'<rect x="{xx}" y="{ly}" width="40" height="40" fill="{f}" stroke="#64748B" stroke-width="2"/>')
-                b.append(t(xx + 52, ly + 31, lab, 28, SLATE, 'start'))
-            b.append(t(450, 475, 'Unknown and expired cells count as obstacles.', 28, SLATE, weight='bold'))
-        svg(f'ray_grid_step{step}.svg', '\n'.join(b), w=900, h=495)
+            b.append(t(466, 378, 'Unknown and expired cells count as obstacles.', 28, SLATE, weight='bold'))
+        svg(f'ray_grid_step{step}.svg', '\n'.join(b), w=860, h=395)
 
 def rack_top():
     s = 250
@@ -450,13 +448,13 @@ def frozen():
         a1.plot(tt, tt, color=C['neutral'], lw=2.5)
         a1.plot(tt, np.minimum(tt, loss), color=C['memory'], lw=3)
         a1.axvline(loss, color=C['danger'], lw=1.5, ls='--')
-        a1.text(end, end * 0.51, 'publication stamp', fontsize=14, color=C['neutral'], ha='right', va='top', fontweight='bold')
-        a1.text(end, loss + end * 0.06, 'capture epoch carried', fontsize=14, color=C['memory'], ha='right', va='bottom', fontweight='bold')
+        a1.text(end, end * 0.58, 'publication stamp', fontsize=14, color=C['neutral'], ha='right', va='top', fontweight='bold')
+        a1.text(end, loss + end * 0.035, 'capture epoch carried', fontsize=14, color=C['memory'], ha='right', va='bottom', fontweight='bold')
         a1.text(loss + end * 0.02, end * 0.93, 'camera dies, 10 ms', fontsize=13, color=C['danger'], va='top')
         a1.set_ylim(0, end * 1.05)
         a1.set_ylabel('Stamp (ms)', fontsize=14)
         a1.tick_params(labelsize=12)
-        a1.text(0.02 * end, -0.3 * end, 'Stamp age always under 1 ms: passes the 5 ms check', fontsize=13, color=C['data'], fontweight='bold', clip_on=False)
+        a1.text(end * 1.02, -0.3 * end, 'Stamp age always under 1 ms: passes the 5 ms check', fontsize=13, ha='right', color=C['data'], fontweight='bold', clip_on=False)
         a2.axhline(tol, color=C['danger'], lw=1.8, ls='--')
         a2.text(1, tol + 0.8, 'grasp tolerance 15 mm', fontsize=13, color=C['danger'], va='bottom')
         if step == 2:
@@ -516,15 +514,16 @@ def mug_margin():
 def force():
     f, sig, span = (5.0, 0.05, 15.0)
     tt = np.linspace(0, span, 100)
-    fig, ax = plt.subplots(figsize=COL)
+    fig, ax = plt.subplots(figsize=(4.5, 2.9))
     ax.fill_between(tt, f - sig, f + sig, color=C['memory_l'])
     ax.plot(tt, np.full_like(tt, f), color=C['memory'], lw=3)
     ax.text(0.3, 5.25, 'reported 5 N ± 0.05', fontsize=15, color=C['memory'], fontweight='bold')
     ax.plot(tt, f - 0.2 * tt, color=C['danger'], lw=3)
     ax.plot([span], [2.0], 'o', color=C['danger'], ms=10)
-    ax.text(14.8, 1.45, 'true 2 N', fontsize=15, color=C['danger'], fontweight='bold', ha='right')
+    ax.text(14.6, 1.25, 'true 2 N', fontsize=15, color=C['danger'], fontweight='bold', ha='right')
     ax.text(0.3, 0.45, 'innovation: 0 at every sample', fontsize=14, color=C['text'])
     ax.set_xlim(0, 15.5)
+    ax.set_xticks([0, 5, 10, 15])
     ax.set_ylim(0, 6)
     ax.set_xlabel('Minutes of thermal drift', fontsize=15)
     ax.set_ylabel('Grip force (N)', fontsize=15)

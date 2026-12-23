@@ -79,20 +79,20 @@ def arrow(ax, x0, y0, x1, y1, color, lw=2.0, style='-|>', ls='-', z=3):
 POOLS = [('A100-80 GB', 400.0), ('A100-40 GB', 424.0), ('V100-32 GB', 200.0)]
 
 def hook_pools():
-    fig, ax = plt.subplots(figsize=(4.2, 1.8))
+    fig, ax = plt.subplots(figsize=(3.4, 1.55))
     colors = [V['c1'], '#4a6fa5', V['gray']]
     for i, ((lab, n), col) in enumerate(zip(POOLS, colors)):
         y = 2 - i
         ax.barh(y, n, color=col, height=0.62)
         ax.text(n + 10, y, f'{n:.0f} GPUs', va='center', fontsize=13, color=col, fontweight='bold')
         ax.text(-10, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=V['ink'])
-    ax.set_xlim(0, 600)
+    ax.set_xlim(0, 590)
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.set_xticks([0, 200, 400])
     ax.tick_params(labelsize=12.5)
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('GPUs per pool, 1,024 in all (three cycles)', fontsize=13)
+    ax.set_xlabel('GPUs per pool, 1,024 in all (three cycles)', fontsize=12)
     sp.save(fig, out / 'hook_pools.svg')
 
 def hook_answer(path, k):
@@ -177,15 +177,15 @@ def kalos():
     sp.save(fig, out / 'kalos_hours.svg')
     parts = [('completed', states['completed'], C['data']), ('failed', states['failed'], C['danger']), ('canceled', states['canceled'], C['neutral'])]
     other = 1 - sum((p[1] for p in parts))
-    fig, ax = plt.subplots(figsize=(5.8, 1.6))
+    fig, ax = plt.subplots(figsize=(5.8, 2.1))
     x = 0
     for lab, s, col in parts + [('other', other, C['neutral_l'])]:
         ax.barh(0, s * 100, left=x, color=col, height=0.6, edgecolor='white', lw=1.5)
         if s > 0.1:
-            ax.text(x + s * 50, 0, f'{lab}\n{s * 100:.0f}%', ha='center', va='center', fontsize=12, color='white', fontweight='bold')
+            ax.text(x + s * 50, 0, f'{lab}\n{s * 100:.0f}%', ha='center', va='center', fontsize=15, color='white', fontweight='bold')
         x += s * 100
-    ax.annotate(f"failed {states['failed'] * 100:.0f}%", ((states['completed'] + states['failed'] / 2) * 100, 0.3), xytext=(28, 0.62), fontsize=11, color=C['danger'], fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=C['danger'], lw=1.2))
-    ax.annotate(f'other {other * 100:.0f}%', (99.2, -0.3), xytext=(88, -0.72), fontsize=11, color=C['neutral'], ha='left', arrowprops=dict(arrowstyle='-', color=C['neutral'], lw=1.2))
+    ax.annotate(f"failed {states['failed'] * 100:.0f}%", ((states['completed'] + states['failed'] / 2) * 100, 0.3), xytext=(28, 0.55), fontsize=13, color=C['danger'], fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=C['danger'], lw=1.2))
+    ax.annotate(f'other {other * 100:.0f}%', (99.2, -0.3), xytext=(86, -0.62), fontsize=13, color=C['neutral'], ha='left', arrowprops=dict(arrowstyle='-', color=C['neutral'], lw=1.2))
     ax.set_xlim(0, 100)
     ax.set_ylim(-0.85, 0.85)
     ax.set_yticks([])
@@ -195,27 +195,27 @@ def kalos():
     return cs
 
 def control_plane(k):
-    fig, ax = plt.subplots(figsize=(5.8, 2.35))
+    fig, ax = plt.subplots(figsize=(7.2, 2.75))
     stages = [('Admission', 'may it enter?', 'quota, priority,\ngang complete', V['c3'], V['c3_l']), ('Placement', 'where does it run?', 'capability, topology,\npower, I/O', V['c1'], V['c1_l']), ('Reconciliation', 'did it happen?', 'start, retry,\nevict, fence', V['ok'], V['ok_l'])]
-    xs = [0.0, 0.345, 0.69]
-    w = 0.31
+    w, gap = 0.285, 0.0725
+    xs = [i * (w + gap) for i in range(3)]
+    y0, h = 0.36, 0.62
     for i, (name, q, items, ec, fc) in enumerate(stages):
-        show = i < k
-        a = 1.0 if show else 0.0
-        b = box(ax, xs[i], 0.3, w, 0.55, fc, ec, lw=2)
-        b.set_alpha(a)
-        ax.text(xs[i] + w / 2, 0.75, name, ha='center', va='center', fontsize=12.5, fontweight='bold', color=ec, alpha=a)
-        ax.text(xs[i] + w / 2, 0.63, q, ha='center', va='center', fontsize=11, style='italic', color=V['ink'], alpha=a)
-        ax.text(xs[i] + w / 2, 0.44, items, ha='center', va='center', fontsize=10.5, color=V['ink'], alpha=a, linespacing=1.2)
-        if 0 < i and show:
-            arrow(ax, xs[i] - 0.033, 0.575, xs[i] - 0.002, 0.575, V['gray'], lw=2)
+        a = 1.0 if i < k else 0.0
+        box(ax, xs[i], y0, w, h, fc, ec, lw=1.8).set_alpha(a)
+        cx = xs[i] + w / 2
+        ax.text(cx, y0 + 0.51, name, ha='center', va='center', fontsize=14, fontweight='bold', color=ec, alpha=a)
+        ax.text(cx, y0 + 0.36, q, ha='center', va='center', fontsize=12, style='italic', color=V['ink'], alpha=a)
+        ax.text(cx, y0 + 0.14, items, ha='center', va='center', fontsize=11.5, color=V['ink'], alpha=a, linespacing=1.2)
+        if 0 < i < k:
+            arrow(ax, xs[i] - gap + 0.004, y0 + h / 2, xs[i] - 0.004, y0 + h / 2, V['gray'], lw=2)
     if k >= 3:
-        ax.add_patch(FancyArrowPatch((0.8, 0.29), (0.55, 0.29), connectionstyle='arc3,rad=-0.5', arrowstyle='-|>', mutation_scale=14, color=V['ok'], lw=1.6, ls='--'))
-        ax.text(0.53, 0.12, 'observed state differs:\nact again', ha='right', va='center', fontsize=10.5, color=V['ok'])
-        box(ax, 0.65, 0.9, 0.36, 0.11, V['bad_l'], V['bad'], lw=1.4)
-        ax.text(0.65 + 0.18, 0.955, 'partition: fence first', ha='center', va='center', fontsize=10.5, color=V['bad'], fontweight='bold')
-    ax.set_xlim(0, 1.02)
-    ax.set_ylim(0, 1.05)
+        x_from, x_to = xs[2] + w / 2, xs[1] + w / 2
+        ax.add_patch(FancyArrowPatch((x_from, y0 - 0.015), (x_to, y0 - 0.015), connectionstyle='arc3,rad=-0.28', arrowstyle='-|>', mutation_scale=15, color=V['ok'], lw=1.8, ls='--'))
+        ax.text(x_to - 0.03, 0.17, 'observed state differs:\nact again', ha='right', va='center', fontsize=12, color=V['ok'])
+        ax.text(x_from + 0.03, 0.17, 'partition:\nfence first', ha='left', va='center', fontsize=12, color=V['bad'])
+    ax.set_xlim(-0.005, 1.005)
+    ax.set_ylim(0, 1.0)
     hide_axis(ax)
     sp.save(fig, out / f'control_step{k}.svg')
 
@@ -255,7 +255,7 @@ def backfill(k):
     ax.add_patch(Rectangle((3.0, 0), 3.0, gang, fc=V['c3_l'], ec=V['c3'], lw=1.8, ls='--'))
     ax.text(5.15, 200, 'reserved:\n1,024-GPU\ngang', ha='center', va='center', fontsize=12, color=V['c3'], fontweight='bold')
     ax.axvline(3.0, color=V['c3'], lw=2)
-    ax.text(3.03, 1050, 'reservation start', fontsize=11, color=V['c3'], va='bottom')
+    ax.text(3.09, 1050, 'reservation start', fontsize=11, color=V['c3'], va='bottom')
     ax.add_patch(Rectangle((0, 0), 3.0, held, fc='#fafafa', ec=C['neutral'], lw=1, ls=':'))
     ax.text(1.5, 805, '900 free: the backfill window', ha='center', va='center', fontsize=11, color=C['neutral'])
     ax.add_patch(Rectangle((0.1, 60), 2.0, 280, fc=V['ok_l'], ec=V['ok'], lw=1.8))
@@ -274,25 +274,24 @@ def backfill(k):
 
 def drf(k):
     res = ['GPU', 'CPU', 'Memory', 'Network']
-    keys = ('accelerators', 'cpu_cores', 'memory_gb', 'network_gbps')
     A = [0.5, 0.5, 0.5, 0.5]
     B = [0.5, 0.125, 0.125, 0.5]
     dom = 0.5
-    fig, ax = plt.subplots(figsize=(5.4, 2.6))
+    fig, ax = plt.subplots(figsize=(3.5, 2.15))
     xs = np.arange(4)
     ax.bar(xs - 0.2, A, width=0.38, color=C['memory'])
     ax.bar(xs + 0.2, B if k >= 2 else [0] * 4, width=0.38, color=C['compute'])
-    for x, a, b in zip(xs, A, B):
-        ax.text(x - 0.2, a + 0.02, f'{a:.2f}', ha='center', fontsize=11, color=C['memory'], fontweight='bold')
-        ax.text(x + 0.2, b + 0.02, f'{b:.2f}' if b == dom else f'{b:.3f}', ha='center', fontsize=11, color=C['compute'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
+    for x, b in zip(xs, B):
+        if b < dom:
+            ax.text(x + 0.03, b + 0.015, f'{b:.3f}', ha='left', fontsize=10.5, color=C['compute'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
     ax.axhline(dom, color=C['text'], lw=1.2, ls='--')
-    ax.text(4.45, 0.66, 'dashed line:\ndominant share 0.50', fontsize=11, color=C['text'], va='bottom', ha='right')
-    ax.text(-0.45, 0.7, f'A: {4} replicas', fontsize=12, color=C['memory'], fontweight='bold')
-    ax.text(1.2, 0.7, f'B: {2} workers', fontsize=12, color=C['compute'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
+    ax.text(3.42, dom + 0.02, 'dominant share 0.50', fontsize=11, color=C['text'], va='bottom', ha='right')
+    ax.text(-0.4, 0.68, 'A: 4 replicas', fontsize=12, color=C['memory'], fontweight='bold')
+    ax.text(3.42, 0.68, 'B: 2 workers', ha='right', fontsize=12, color=C['compute'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
     ax.set_xticks(xs)
-    ax.set_xticklabels(res, fontsize=12)
-    ax.set_xlim(-0.6, 4.5)
-    ax.set_ylim(0, 0.88)
+    ax.set_xticklabels(res, fontsize=11.5)
+    ax.set_xlim(-0.5, 3.5)
+    ax.set_ylim(0, 0.78)
     ax.set_yticks([0, 0.25, 0.5])
     ax.set_ylabel('Share of the fleet')
     sp.save(fig, out / f'drf_step{k}.svg')
@@ -301,7 +300,7 @@ def frag_steps():
     free = {0: [6, 7], 1: [2, 5, 7], 2: [0, 7], 3: [3, 4, 7], 4: [5, 6], 5: [1, 6, 7], 6: [3, 7], 7: [4, 5]}
     assert sum((len(f) for f in free.values())) == 19, "layout must match the scenario's free slots"
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(3.9, 3.45))
+        fig, ax = plt.subplots(figsize=(3.0, 2.5))
         for n in range(8):
             y = 7 - n
             for s in range(8):
@@ -309,14 +308,14 @@ def frag_steps():
                     ax.add_patch(Rectangle((s + 0.06, y + 0.06), 0.88, 0.88, fc='white', ec=V['gray'], lw=1.2, ls='--'))
                 else:
                     ax.add_patch(Rectangle((s + 0.06, y + 0.06), 0.88, 0.88, fc=V['c1_l'], ec=V['c1'], lw=1.0))
-            ax.text(-0.15, y + 0.5, f'node {n}', ha='right', va='center', fontsize=11, color=V['ink'])
-            ax.text(8.15, y + 0.5, f'{len(free[n])} free', ha='left', va='center', fontsize=11, color=V['gray'])
+            ax.text(-0.15, y + 0.5, f'node {n}', ha='right', va='center', fontsize=10, color=V['ink'])
+            ax.text(8.15, y + 0.5, f'{len(free[n])} free', ha='left', va='center', fontsize=10, color=V['gray'])
         a2 = 1.0 if k >= 2 else 0.0
-        ax.add_patch(Rectangle((0.06, 8.25), 7.88, 0.8, fc=V['bad_l'], ec=V['bad'], lw=1.8, ls='--', alpha=a2))
-        ax.text(4, 8.65, 'pending: 8-GPU job (blocked)', ha='center', va='center', fontsize=9.0, color=V['bad'], fontweight='bold', alpha=a2)
-        ax.text(4, -0.45, '19 of 64 free (30%)' + (' $\\rightarrow$ 0 feasible nodes' if k >= 2 else ''), ha='center', va='center', fontsize=11.5, color=V['bad'] if k >= 2 else V['ink'], fontweight='bold')
+        ax.add_patch(Rectangle((0.06, 8.35), 7.88, 1.05, fc=V['bad_l'], ec=V['bad'], lw=1.8, ls='--', alpha=a2))
+        ax.text(4, 8.85, '8-GPU job: blocked', ha='center', va='center', fontsize=10.5, color=V['bad'], fontweight='bold', alpha=a2)
+        ax.text(4, -0.75, '19 of 64 free (30%)' + (', 0 feasible nodes' if k >= 2 else ''), ha='center', va='center', fontsize=11, color=V['bad'] if k >= 2 else V['ink'], fontweight='bold')
         ax.set_xlim(-1.6, 9.6)
-        ax.set_ylim(-0.85, 9.25)
+        ax.set_ylim(-1.2, 9.5)
         hide_axis(ax)
         sp.save(fig, out / f'frag_grid_step{k}.svg')
 
@@ -381,73 +380,71 @@ def nccl():
     sp.save(fig, out / 'nccl_node.svg')
 
 def placement(k):
-    fig, ax = plt.subplots(figsize=(4.6, 2.6))
+    fig, ax = plt.subplots(figsize=(4.25, 2.25))
     W = 0.29
     racks = [0.0, 0.33]
     spx = 0.31
-    box(ax, spx - 0.08, 0.87, 0.16, 0.1, V['c2_l'], V['c2'], lw=1.6)
-    ax.text(spx, 0.925, 'spine', ha='center', va='center', fontsize=13, color=V['c2'], fontweight='bold')
     for r, rx in enumerate(racks):
-        box(ax, rx, 0.105, W, 0.635, V['frame_l'], V['frame'], lw=1.2)
-        pass
-        box(ax, rx + W / 2 - 0.055, 0.595, 0.11, 0.08, V['c2_l'], V['c2'], lw=1.4)
-        ax.text(rx + W / 2, 0.635, 'leaf', ha='center', va='center', fontsize=12, color=V['c2'])
-        ax.plot([rx + W / 2, spx], [0.67, 0.88], color=V['c2'], lw=1.5)
+        cx = rx + W / 2
+        box(ax, rx, 0.13, W, 0.60, V['frame_l'], V['frame'], lw=1.2)
+        ax.plot([cx, spx], [0.69, 0.88], color=V['c2'], lw=1.5, zorder=2.5)
         for n in range(4):
             nx = rx + 0.01 + n * 0.069
-            box(ax, nx, 0.13, 0.062, 0.4, V['c1_l'], V['c1'], lw=1.2)
+            box(ax, nx, 0.155, 0.062, 0.36, V['c1_l'], V['c1'], lw=1.2)
             for g in range(8):
-                ax.add_patch(Rectangle((nx + 0.009 + g % 2 * 0.024, 0.155 + g // 2 * 0.09), 0.02, 0.07, fc=V['c1'], ec='none', zorder=4))
-            ax.plot([nx + 0.031, rx + W / 2], [0.53, 0.6], color=V['c2'], lw=1.0)
+                ax.add_patch(Rectangle((nx + 0.009 + g % 2 * 0.024, 0.175 + g // 2 * 0.082), 0.02, 0.064, fc=V['c1'], ec='none', zorder=4))
+            ax.plot([nx + 0.031, cx], [0.515, 0.6], color=V['c2'], lw=1.0, zorder=2.5)
+        box(ax, cx - 0.065, 0.575, 0.13, 0.12, V['c2_l'], V['c2'], lw=1.4, z=3)
+        ax.text(cx, 0.632, 'leaf', ha='center', va='center', fontsize=11.5, color=V['c2'], zorder=4)
+    box(ax, spx - 0.085, 0.85, 0.17, 0.13, V['c2_l'], V['c2'], lw=1.6, z=3)
+    ax.text(spx, 0.912, 'spine', ha='center', va='center', fontsize=12.5, color=V['c2'], fontweight='bold', zorder=4)
     if k == 1:
-        ax.add_patch(Rectangle((0.004, 0.12), 0.074, 0.42, fc='none', ec=V['ok'], lw=2.6, zorder=5))
-        ax.text(0.3, 0.09, 'TP group inside\none node', ha='center', va='top', fontsize=12, color=V['ok'], fontweight='bold')
+        ax.add_patch(Rectangle((0.004, 0.142), 0.074, 0.386, fc='none', ec=V['ok'], lw=2.6, zorder=5))
+        ax.text(0.31, 0.095, 'TP group inside\none node', ha='center', va='top', fontsize=12, color=V['ok'], fontweight='bold')
     if k >= 2:
-        ax.add_patch(Rectangle((0.145, 0.14), 0.13, 0.19, fc='none', ec=V['bad'], lw=2.6, ls='--', zorder=5))
-        ax.text(0.3, 0.09, 'TP group split\nover two nodes', ha='center', va='top', fontsize=12, color=V['bad'], fontweight='bold')
-    ax.text(0.84, 0.93, '1 GB exchange', ha='center', va='center', fontsize=12, color=V['ink'], fontweight='bold')
-    bars = [('NVLink\n450 GB/s', 2.2, '2.2', V['ok'], 0.735), ('InfiniBand\n50 GB/s', 20.0, '20', V['bad'], 0.945)]
+        ax.add_patch(Rectangle((0.1445, 0.162), 0.138, 0.17, fc='none', ec=V['bad'], lw=2.6, ls='--', zorder=5))
+        ax.text(0.31, 0.095, 'TP group split\nover two nodes', ha='center', va='top', fontsize=12, color=V['bad'], fontweight='bold')
+    ax.text(0.875, 0.95, '1 GB exchange', ha='center', va='center', fontsize=12, color=V['ink'], fontweight='bold')
+    bars = [('NVLink\n450 GB/s', 2.2, '2.2', V['ok'], 0.75), ('InfiniBand\n50 GB/s', 20.0, '20', V['bad'], 1.0)]
     top = 20.0
     for i, (lab, ms, ms_txt, col, x0) in enumerate(bars):
         a = 1.0 if i == 0 or k >= 2 else 0.0
-        h = ms / top * 0.58
-        ax.add_patch(Rectangle((x0 - 0.035, 0.2), 0.07, h, fc=col, ec='none', alpha=a))
-        ax.text(x0, 0.2 + h + 0.02, f'{ms_txt} ms', ha='center', fontsize=12, color=col, fontweight='bold', alpha=a)
-        ax.text(x0, 0.17, lab, ha='center', va='top', fontsize=11, color=V['ink'], linespacing=1.0, alpha=a)
-    ax.set_xlim(0, 1.06)
+        h = ms / top * 0.62
+        ax.add_patch(Rectangle((x0 - 0.04, 0.13), 0.08, h, fc=col, ec='none', alpha=a))
+        ax.text(x0, 0.13 + h + 0.02, f'{ms_txt} ms', ha='center', fontsize=12.5, color=col, fontweight='bold', alpha=a)
+        ax.text(x0, 0.095, lab, ha='center', va='top', fontsize=11, color=V['ink'], linespacing=1.05, alpha=a)
+    ax.set_xlim(-0.005, 1.12)
     ax.set_ylim(-0.12, 1)
     hide_axis(ax)
     sp.save(fig, out / f'place_step{k}.svg')
 
 def elastic(k):
-    fig, ax = plt.subplots(figsize=(5.8, 2.2))
+    """Three plans as lanes; bar height is proportional to the GPUs held."""
+    fig, ax = plt.subplots(figsize=(4.4, 1.95))
     T, W = (24.0, 4.0)
     g1, g2, g3 = (128.0, 512.0, 256.0)
-    wait_lab, step_lab = ('Wait for 512', 'Step up to 256')
-    lanes = [('Start small', [(0, T, g1)], '24 epochs', '3,072 GPU-h'), (wait_lab, [(W, T, g2)], '64 epochs', '10,240 GPU-h'), (step_lab, [(0, W, g1), (4.17, T, g3)], '39.7 epochs', '5,632 GPU-h')]
-    scale = 0.8 / g2
-    for i, (lab, segs, ep, gh) in enumerate(lanes):
-        y0 = 2 - i
-        ax.text(-0.4, y0 + 0.35, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=V['ink'])
-        if lab == wait_lab:
-            ax.add_patch(Rectangle((0, y0 + 0.02), W, 0.12, fc='white', ec=V['gray'], lw=1, hatch='///'))
-            ax.text(0.2, y0 + 0.22, 'queued', ha='left', fontsize=11, color=V['gray'])
+    unit = 0.25 / g1
+    # (label, lane floor, segments, epochs, GPU-hours)
+    lanes = [('Start small', 1.98, [(0, T, g1)], '24 epochs', '3,072 GPU-h'), ('Wait for 512', 0.80, [(W, T, g2)], '64 epochs', '10,240 GPU-h'), ('Step up to 256', 0.03, [(0, W, g1), (4.17, T, g3)], '39.7 epochs', '5,632 GPU-h')]
+    for lab, y0, segs, ep, gh in lanes:
+        mid = y0 + max(g for _, _, g in segs) * unit / 2
+        ax.text(-0.5, mid, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=V['ink'])
         for a, b, g in segs:
-            ax.add_patch(Rectangle((a, y0 + 0.02), b - a, g * scale, fc=V['c1_l'], ec=V['c1'], lw=1.4))
-            fs_g = 9.5 if g == g1 else 11
-            tx_g = (a + b) / 2 if (g == g2 or (b - a) <= 5) else a + 0.5
-            ha_g = 'center' if (g == g2 or (b - a) <= 5) else 'left'
-            ax.text(tx_g, y0 + 0.02 + g * scale / 2, f'{g:.0f}', ha=ha_g, va='center', fontsize=fs_g, color=V['c1'], fontweight='bold')
-        if lab == step_lab:
-            ax.plot([W + 0.08, W + 0.08], [y0, y0 + 0.45], color=V['bad'], lw=2)
-            ax.text(W + 0.25, y0 + 0.62, '10-min resize', fontsize=10.5, color=V['bad'])
+            ax.add_patch(Rectangle((a, y0), b - a, g * unit, fc=V['c1_l'], ec=V['c1'], lw=1.4))
+            ax.text((a + b) / 2, y0 + g * unit / 2 - 0.01, f'{g:.0f}', ha='center', va='center', fontsize=10.5 if g == g1 else 12, color=V['c1'], fontweight='bold')
+        if lab.startswith('Wait'):
+            ax.add_patch(Rectangle((0, y0), W, g2 * unit, fc='white', ec=V['gray'], lw=1, ls='--'))
+            ax.text(W / 2, mid, 'queued', ha='center', va='center', fontsize=10.5, color=V['gray'])
+        if lab.startswith('Step'):
+            ax.plot([W + 0.085, W + 0.085], [y0, y0 + g3 * unit], color=V['bad'], lw=2.4)
+            ax.text(W + 0.6, y0 + g3 * unit / 2, '10-min resize', ha='left', va='center', fontsize=10.5, color=V['bad'])
         a = 1.0 if k >= 2 else 0.0
-        ax.text(T + 0.6, y0 + 0.42, ep, fontsize=12.5, color=V['c1'], fontweight='bold', va='center', alpha=a)
-        ax.text(T + 0.6, y0 + 0.12, gh, fontsize=11, color=V['gray'], va='center', alpha=a)
+        ax.text(T + 0.7, mid + 0.14, ep, fontsize=12.5, color=V['c1'], fontweight='bold', va='center', alpha=a)
+        ax.text(T + 0.7, mid - 0.16, gh, fontsize=10.5, color=V['gray'], va='center', alpha=a)
         if k < 2:
-            ax.text(T + 0.6, y0 + 0.3, '?', fontsize=15, color=V['bad'], fontweight='bold', va='center')
-    ax.set_xlim(0, 30)
-    ax.set_ylim(-0.1, 3.0)
+            ax.text(T + 0.7, mid, '?', fontsize=15, color=V['bad'], fontweight='bold', va='center')
+    ax.set_xlim(0, 24.6)
+    ax.set_ylim(-0.08, 2.4)
     ax.set_xticks([0, 4, 8, 12, 16, 20, 24])
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
@@ -472,40 +469,39 @@ def preempt():
     sp.save(fig, out / 'preempt.svg')
 
 def cascade():
-    fig, ax = plt.subplots(figsize=(1.9, 1.8))
-    root = (0.5, 0.88)
-    lvl1 = [(0.25, 0.58), (0.75, 0.58)]
-    lvl2 = [(0.1, 0.12), (0.36, 0.12), (0.64, 0.12), (0.9, 0.12)]
+    fig, ax = plt.subplots(figsize=(1.75, 1.75))
+    root = (0.42, 0.9)
+    lvl1 = [(0.2, 0.52), (0.64, 0.52)]
+    lvl2 = [(0.08, 0.12), (0.32, 0.12), (0.52, 0.12), (0.76, 0.12)]
     for p in lvl1:
         ax.plot([root[0], p[0]], [root[1], p[1]], color=V['gray'], lw=1.4)
     for i, p in enumerate(lvl2):
         q = lvl1[i // 2]
         ax.plot([q[0], p[0]], [q[1], p[1]], color=V['gray'], lw=1.4)
-    ax.add_patch(Rectangle((root[0] - 0.06, root[1] - 0.06), 0.12, 0.12, fc=V['bad'], ec='none', zorder=4))
+    ax.add_patch(Rectangle((root[0] - 0.07, root[1] - 0.07), 0.14, 0.14, fc=V['bad'], ec='none', zorder=4))
     for p in lvl1:
-        ax.add_patch(plt.Circle(p, 0.06, fc=V['c3_l'], ec=V['c3'], lw=1.5, zorder=4))
+        ax.add_patch(plt.Circle(p, 0.075, fc=V['c3_l'], ec=V['c3'], lw=1.6, zorder=4))
     for p in lvl2:
-        ax.add_patch(plt.Circle(p, 0.06, fc=V['c1_l'], ec=V['c1'], lw=1.5, zorder=4))
-    ax.text(0.98, 0.58, 'k', fontsize=13, color=V['c3'], fontweight='bold', va='center', ha='right')
-    ax.text(0.5, -0.04, 'k$^2$', fontsize=13, color=V['c1'], fontweight='bold', ha='center', va='top')
-    ax.plot([0.0, 1.0], [0.4, 0.4], color=V['bad'], lw=1.5, ls='--')
-    ax.text(0.5, 0.4, 'requeue only', fontsize=10.5, color=V['bad'], ha='center', va='center', bbox=dict(fc='white', ec='none', pad=1.5), zorder=5)
-    ax.set_xlim(-0.02, 1.02)
-    ax.set_ylim(-0.17, 1.0)
+        ax.add_patch(plt.Circle(p, 0.075, fc=V['c1_l'], ec=V['c1'], lw=1.6, zorder=4))
+    ax.text(0.93, root[1], '1', fontsize=14, color=V['bad'], fontweight='bold', va='center', ha='left')
+    ax.text(0.93, 0.52, '$k$', fontsize=14, color=V['c3'], va='center', ha='left')
+    ax.text(0.93, 0.12, '$k^2$', fontsize=14, color=V['c1'], va='center', ha='left')
+    ax.set_xlim(-0.02, 1.08)
+    ax.set_ylim(0.0, 1.0)
     ax.set_aspect('equal')
     hide_axis(ax)
     sp.save(fig, out / 'cascade.svg')
 
 def spot(k):
     rows = [('On-demand', 344064.0, 'spotrun_od', C['neutral']), ('Spot', 161567.0, 'spotrun_spot', C['data'])]
-    fig, ax = plt.subplots(figsize=(4.6, 1.3))
+    fig, ax = plt.subplots(figsize=(5.2, 1.35))
     for i, (lab, cost, hrs, col) in enumerate(rows):
         y = 1 - i
         shown = k >= 2 or i == 0
         ax.barh(y, cost if shown else 0, color=col, height=0.6)
-        ax.text(cost + 6000, y, f"\\${ {344064.0: '344,064', 161567.0: '161,567'}[cost]} billed, { {344064.0: '336', 161567.0: '450.8'}[cost]} h", va='center', fontsize=12, color=col, fontweight='bold', alpha=1.0 if shown else 0.0)
-        ax.text(-6000, y, lab, ha='right', va='center', fontsize=12, fontweight='bold')
-    ax.set_xlim(0, 600000)
+        ax.text(cost + 6000, y, f"\\${ {344064.0: '344,064', 161567.0: '161,567'}[cost]} billed, { {344064.0: '336', 161567.0: '450.8'}[cost]} h", va='center', fontsize=14, color=col, fontweight='bold', alpha=1.0 if shown else 0.0)
+        ax.text(-6000, y, lab, ha='right', va='center', fontsize=14, fontweight='bold')
+    ax.set_xlim(0, 640000)
     ax.set_ylim(-0.6, 1.6)
     ax.set_yticks([])
     ax.set_xticks([])
@@ -539,9 +535,9 @@ def diurnal():
     demand = avg + (peak - avg) * np.cos((t - 14) / 24 * 2 * np.pi)
     reclaimed = np.clip(res - demand - buf, 0, None)
     print('diurnal mean demand', round(demand.mean(), 1), 'mean reclaimed', round(reclaimed.mean(), 1), 'peak', round(demand.max(), 1))
-    fig, ax = plt.subplots(figsize=(5.1, 2.35))
+    fig, ax = plt.subplots(figsize=(5.6, 2.2))
     ax.fill_between(t, 0, demand, color=C['data'], lw=0)
-    ax.fill_between(t, demand, demand + buf, color=C['data_l'], lw=0, hatch='..', edgecolor=C['data'])
+    ax.fill_between(t, demand, demand + buf, color=C['data_l'], lw=0)
     ax.fill_between(t, demand + buf, demand + buf + reclaimed, color=C['memory'], alpha=0.75, lw=0)
     ax.axhline(res, color=C['text'], lw=1.4, ls='--')
     ax.text(0.3, res + 10, 'static serving reservation: 400 GPUs', fontsize=11.5, color=C['text'], va='bottom')
@@ -584,7 +580,7 @@ def quota():
 
 def tiers(k):
     rows = [('Allocated', 500.0, C['neutral'], 'held'), ('Active', 350.0, C['compute'], 'busy (70%)'), ('Productive', 280.0, C['data'], 'useful (56%)')]
-    fig, ax = plt.subplots(figsize=(4.4, 2.0))
+    fig, ax = plt.subplots(figsize=(3.2, 2.1))
     for i, (lab, v, col, note) in enumerate(rows):
         y = 2 - i
         shown = i < k
@@ -592,7 +588,7 @@ def tiers(k):
         ax.text(v - 8, y, f'{v:.0f}', ha='right', va='center', fontsize=13, color='white', fontweight='bold', alpha=1.0 if shown else 0.0)
         ax.text(v + 8, y, note, va='center', fontsize=12, color=col, alpha=1.0 if shown else 0.0)
         ax.text(-8, y, lab, ha='right', va='center', fontsize=13, fontweight='bold')
-    ax.set_xlim(0, 680)
+    ax.set_xlim(0, 730)
     ax.set_ylim(-0.6, 2.6)
     ax.set_yticks([])
     ax.set_xticks([0, 250, 500])

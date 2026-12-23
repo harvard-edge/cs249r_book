@@ -63,10 +63,10 @@ def closed_loop(step):
     sp.save(fig, out(f'closed_loop_step{step}.svg'))
 
 def cell_schematic():
-    fig = plt.figure(figsize=(5.6, 3.0))
+    fig = plt.figure(figsize=(5.4, 2.5))
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 5.6)
-    ax.set_ylim(0, 3.0)
+    ax.set_xlim(-0.1, 5.3)
+    ax.set_ylim(0.1, 2.6)
     ax.axis('off')
     ax.plot([0.9, 5.2], [1.0, 1.0], color=PLANT, lw=4)
     ax.add_patch(Rectangle((0.15, 0.75), 0.75, 0.62, fc='#F8FAFC', ec=PLANT, lw=1.6))
@@ -77,8 +77,8 @@ def cell_schematic():
     ax.text(2.55, 1.61, 'carton', fontsize=12, ha='center', va='center', color=PLANT)
     ax.add_patch(Rectangle((2.3, 2.15), 0.5, 0.3, fc='white', ec=PLANT, lw=1.4))
     arrow(ax, 2.55, 2.15, 2.55, 1.8, PLANT)
-    arrow(ax, 3.15, 1.24, 3.75, 1.24, PLANT)
-    ax.text(3.45, 1.32, '1.50 m/s', fontsize=12, ha='center', color=PLANT)
+    arrow(ax, 3.2, 1.24, 4.1, 1.24, PLANT)
+    ax.text(3.65, 1.36, '1.50 m/s', fontsize=12, ha='center', color=PLANT)
     ax.add_patch(Rectangle((4.7, 1.05), 0.12, 0.6, fc='white', ec=PLANT, lw=1.4))
     ax.plot([4.6, 4.6], [0.55, 2.0], color=RED, lw=2, ls='--')
     ax.text(4.85, 1.85, 'gate', fontsize=14, color=PLANT, fontweight='bold')
@@ -271,8 +271,7 @@ def indist():
             ax.axvline(td, color=TEXT, lw=1.8, ls='--')
             ax.text(td + 0.15, 1.95, 'deadline: last moment a\nstop still ends in time', fontsize=11, color=TEXT, va='top')
         if step >= 3:
-            ax.text(8.1, 0.05, 'differs too late', fontsize=11, color=RED, ha='center', fontweight='bold')
-            ax.text(8.1, 0.96, 'no classifier beats\nidentical inputs', fontsize=10.5, color=RED, ha='center', va='center', fontweight='bold', bbox=dict(boxstyle='round,pad=0.25', fc='#FEE2E2', ec=RED, lw=1.2))
+            ax.text(8.1, 0.62, 'differs too late', fontsize=12, color=RED, ha='center', fontweight='bold')
         ax.set_xlim(0, 10)
         ax.set_ylim(-0.05, 2.0)
         ax.set_xticks([])
@@ -303,10 +302,10 @@ def overreserve():
     sp.save(fig, out('overreserve.svg'))
 
 def responses(step):
-    fig = plt.figure(figsize=(5.8, 3.0))
+    fig = plt.figure(figsize=(5.8, 2.75))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 5.8)
-    ax.set_ylim(0, 3.0)
+    ax.set_ylim(0.2, 2.95)
     ax.axis('off')
     box(ax, 0.05, 1.95, 1.9, 0.95, '#FEF3C7', AMBER)
     ax.text(1.0, 2.42, 'Can an admissible\nprobe separate the\nstates in time?', fontsize=12.5, ha='center', va='center', color=TEXT, fontweight='bold', linespacing=1.1)
@@ -351,25 +350,6 @@ def latch_bars():
     ax.set_xlabel('Peak latch force, torque removed at 15 N', fontsize=13)
     sp.save(fig, out('latch_bars.svg'))
 
-def thumb_register():
-    fig, ax = plt.subplots(figsize=(2.0, 1.0))
-    for i in range(3):
-        for j, col in enumerate((RED, AMBER, NERVE, NAVY)):
-            ax.add_patch(Rectangle((j * 1.05, 2 - i), 0.95, 0.8, fc=col, alpha=0.25 + 0.15 * j, ec='none'))
-    ax.set_xlim(-0.05, 4.2)
-    ax.set_ylim(-0.1, 2.9)
-    ax.axis('off')
-    sp.save(fig, out('thumb_register.svg'))
-
-def thumb_gaps():
-    fig, ax = plt.subplots(figsize=(2.0, 1.0))
-    for (x, y), col in zip(((0, 1), (1.1, 1), (0, 0), (1.1, 0)), (RED, AMBER, NAVY, PLANT)):
-        ax.add_patch(FancyBboxPatch((x, y), 1.0, 0.85, boxstyle='round,pad=0,rounding_size=0.08', fc='white', ec=col, lw=2.5))
-    ax.set_xlim(-0.1, 2.2)
-    ax.set_ylim(-0.1, 1.95)
-    ax.axis('off')
-    sp.save(fig, out('thumb_gaps.svg'))
-
 def main():
     for k in (1, 2):
         closed_loop(k)
@@ -389,7 +369,5 @@ def main():
     for k in (1, 2):
         responses(k)
     latch_bars()
-    thumb_register()
-    thumb_gaps()
 if __name__ == '__main__':
     main()

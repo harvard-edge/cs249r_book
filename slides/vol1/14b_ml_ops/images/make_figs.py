@@ -141,24 +141,37 @@ for k in (1, 2):
     unity_base(p, bars=k == 2)
     save_svg(p, f'unity_step{k}.svg')
 p = svg_open(900, 440)
-unity_base(p, bars=True, bar_opacity=0.25, head=False)
-p.append(rect(30, 64, 420, 96, C['data_l'], C['data'], 2.5, 8))
-p.append(text(240, 102, 'Input check on each batch:', 28, C['data'], 'bold'))
-p.append(text(240, 140, 'minutes after ingest, no labels', 28, C['data']))
-p.append(line(200, 160, 190, 197, C['data'], 3, 'd'))
-p.append(rect(470, 64, 420, 96, C['memory_l'], C['memory'], 2.5, 8))
-p.append(text(680, 102, 'Outcome layer: revenue,', 28, C['memory'], 'bold'))
-p.append(text(680, 140, 'reported a quarter later', 28, C['memory']))
+unity_base(p, bars=True, head=False)
+# Two plain annotations: the early check on the left, the late signal over the bars.
+p.append(text(60, 92, 'Input check on each batch:', 27, C['data'], 'bold', 'start'))
+p.append(text(60, 126, 'minutes after ingest, no labels', 27, C['data'], anchor='start'))
+p.append(line(mx(2), 138, mx(2), 192, C['data'], 3, 'd'))
+p.append(text(860, 92, 'Outcome layer: revenue,', 27, C['danger'], 'bold', 'end'))
+p.append(text(860, 126, 'reported a quarter later', 27, C['danger'], anchor='end'))
+p.append(text(860, 166, 'shares of the $110 million', 25, C['neutral'], anchor='end'))
 save_svg(p, 'unity_synth.svg')
-loop = [('Detect', 450, 62), ('Diagnose', 735, 180), ('Decide', 645, 372), ('Release', 255, 372), ('Recover', 165, 180)]
+LOOP = ['Detect', 'Diagnose', 'Decide', 'Release', 'Recover']
+LCX, LCY, LRX, LRY = (450, 240, 330, 185)
+LW, LH = (216, 92)
+
+def loop_pt(deg):
+    a = math.radians(deg)
+    return (LCX + LRX * math.cos(a), LCY + LRY * math.sin(a))
+
+def loop_arc(p, i):
+    """Arrow along the ring from box i to box i + 1, clear of both boxes."""
+    a0 = -90 + 72 * i
+    pts = [loop_pt(a0 + 0.5 * t) for t in range(145)]
+    ends = (loop_pt(a0), loop_pt(a0 + 72))
+    free = [q for q in pts if all(abs(q[0] - e[0]) > LW / 2 + 9 or abs(q[1] - e[1]) > LH / 2 + 9 for e in ends)]
+    p.append(path('M ' + ' L '.join(f'{x:.1f} {y:.1f}' for x, y in free), '#888888', 3.5, 'n'))
 for k in (1, 2):
-    p = svg_open(900, 470)
-    p.append('<ellipse cx="450" cy="225" rx="285" ry="160" fill="none" stroke="#BBBBBB" stroke-width="3" stroke-dasharray="8 6"/>')
-    p.append(text(450, 222, 'Ranking service', 30, C['neutral'], 'bold'))
-    p.append(text(450, 256, '(illustrative)', 27, C['neutral']))
-    for x1, y1, x2, y2 in ((572, 84, 650, 122), (722, 300, 700, 338), (535, 385, 370, 385), (195, 340, 175, 300), (240, 120, 320, 84)):
-        p.append(line(x1, y1, x2, y2, '#888888', 3.5, 'n'))
-    for i, (nm, cx, cy) in enumerate(loop):
+    p = svg_open(900, 480)
+    p.append(text(450, 236, 'Ranking service', 30, C['neutral'], 'bold'))
+    p.append(text(450, 270, '(illustrative)', 27, C['neutral']))
+    for i, nm in enumerate(LOOP):
+        loop_arc(p, i)
+        cx, cy = loop_pt(-90 + 72 * i)
         done = i >= 3
         lit = k == 2 and i < 3
         if done:
@@ -167,14 +180,10 @@ for k in (1, 2):
             fill, stroke = (C['compute_l'], C['compute'])
         else:
             fill, stroke = ('#F4F4F4', '#999999')
-        p.append(rect(cx - 105, cy - 34, 210, 68, fill, stroke, 3, 10))
-        p.append(text(cx, cy + 12, nm, 34, C['text'], 'bold'))
-        if done:
-            p.append(text(cx, cy + 68, 'Part 1', 30, C['data'], 'bold'))
-        if lit:
-            dy = -42 if i == 0 else 62
-            dx = 160 if i == 0 else 0
-            p.append(text(cx + dx, cy + 12 if i == 0 else cy + dy + 6, 'today', 30, C['compute'], 'bold', 'start' if i == 0 else 'middle'))
+        p.append(rect(cx - LW / 2, cy - LH / 2, LW, LH, fill, stroke, 3, 10))
+        p.append(text(cx, cy - 3, nm, 34, C['text'], 'bold'))
+        if done or lit:
+            p.append(text(cx, cy + 32, 'Part 1' if done else 'today', 28, stroke, 'bold'))
     save_svg(p, f'loopring_step{k}.svg')
 layers = [('Infrastructure telemetry', 'uptime, latency, load', 'within seconds, on every request', 'memory'), ('Input checks', 'schema, nulls, ranges', 'on each batch, before inference', 'data'), ('Drift statistics', 'inputs or predictions moved', 'after hundreds of samples, no labels', 'compute'), ('Outcomes', 'accuracy fell', 'after the label delay', 'danger')]
 
@@ -191,25 +200,25 @@ def iceberg(p, ox, oy, s):
     p.append(f'''<polygon points="{pts}" fill="#D4EFDF" stroke="{C['data']}" stroke-width="3"/>''')
     pts = ' '.join((f'{tx(a)},{ty(b)}' for a, b in ((130, 132), (470, 132), (525, 250), (470, 425), (130, 425), (75, 250))))
     p.append(f'''<polygon points="{pts}" fill="{C['data']}" stroke="{C['data']}" stroke-width="3"/>''')
-    p.append(text(tx(300), ty(250), 'Data health', 22, 'white', 'bold'))
-    p.append(text(tx(300), ty(330), 'Model health', 22, 'white', 'bold'))
-    p.append(text(tx(300), ty(18), 'Uptime', 22, C['data'], 'bold'))
+    p.append(text(tx(300), ty(250), 'Data health', 28, 'white', 'bold'))
+    p.append(text(tx(300), ty(330), 'Model health', 28, 'white', 'bold'))
+    p.append(text(tx(300), ty(18), 'Uptime', 28, C['data'], 'bold'))
 for k in (1, 2, 3, 4):
-    p = svg_open(900, 470)
-    iceberg(p, 0, 20, 0.52)
+    p = svg_open(1140, 480)
+    iceberg(p, 0, 50, 0.86)
     for i, (nm, sees, fires, ck) in enumerate(layers):
         if i >= k:
             continue
-        y = 30 + i * 110
-        p.append(rect(330, y, 560, 96, 'white', C[ck], 3, 10))
-        p.append(rect(330, y, 14, 96, C[ck], C[ck], 0, 4))
-        p.append(text(362, y + 34, nm, 26, C[ck], 'bold', 'start'))
-        p.append(text(362, y + 64, 'sees: ' + sees, 22, C['text'], anchor='start'))
-        p.append(text(362, y + 88, 'fires: ' + fires, 22, C['text'], 'bold', 'start'))
+        y = 6 + i * 119
+        p.append(rect(560, y, 575, 108, 'white', C[ck], 3, 10))
+        p.append(rect(560, y, 14, 108, C[ck], C[ck], 0, 4))
+        p.append(text(594, y + 35, nm, 28, C[ck], 'bold', 'start'))
+        p.append(text(594, y + 66, 'sees: ' + sees, 24, C['text'], anchor='start'))
+        p.append(text(594, y + 94, 'fires: ' + fires, 24, C['text'], 'bold', 'start'))
     save_svg(p, f'layers_step{k}.svg')
 rows = [('New feature column', 10.0, '65%'), ('Out-of-domain category', 6.0, '66%'), ('Missing feature column', 6.0, '53%'), ('Data completely missing', 3.0, '65%'), ('Feature in too few examples', 3.0, '82%')]
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(4.8, 2.35))
+    fig, ax = plt.subplots(figsize=(5.6, 2.35))
     for i, (lab, v, fx) in enumerate(rows):
         y = len(rows) - 1 - i
         ax.barh(y, v, color=C['data'], height=0.62)
@@ -226,25 +235,24 @@ for k in (1, 2):
     ax.set_xticks([0, 5, 10])
     ax.set_xticklabels(['0%', '5%', '10%'])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Share of 700+ pipelines where the check fired, 30 days', fontsize=10.5)
+    ax.set_xlabel('Share of 700+ Google pipelines where the check fired, 30 days', fontsize=10.5)
     axis_clean(ax)
     sp.save(fig, out / f'breck_bars_step{k}.svg')
 
 # 2-step monthly monitoring bill (Napkin Math 14.5); step 2 adds what multiplies series
 for k in (1, 2):
-    p = svg_open(900, 420)
+    p = svg_open(900, 395)
     p.append(text(20, 36, 'One model, 150 metric series, one sample every 15 s: about $261 a month', 25, C['text'], 'bold', 'start'))
     items = [('Dashboard queries', 253.44, '$253.44 (97%)', 'compute'), ('Metric ingestion', 7.78, '$7.78 (3%)', 'memory'), ('Storage', 0.21, '$0.21 (0.1%)', 'neutral')]
     for idx, (lab, v, val_s, ck) in enumerate(items):
-        yy = 72 + idx * 62
+        yy = 74 + idx * 70
         bw = max(3, v / 253.44 * 400)
-        p.append(text(250, yy + 31, lab, 25, C['text'], anchor='end'))
-        p.append(rect(268, yy, bw, 44, C[ck], C[ck], 0, 3))
-        p.append(text(268 + bw + 12, yy + 31, val_s, 25, C[ck], 'bold', 'start'))
+        p.append(text(250, yy + 33, lab, 27, C['text'], anchor='end'))
+        p.append(rect(268, yy, bw, 48, C[ck], C[ck], 0, 3))
+        p.append(text(268 + bw + 12, yy + 33, val_s, 27, C[ck], 'bold', 'start'))
     if k >= 2:
-        p.append(rect(20, 290, 860, 112, C['danger_l'], C['danger'], 2.5, 10))
-        p.append(text(450, 336, 'A user_id label creates one series per user', 26, C['danger'], 'bold'))
-        p.append(text(450, 376, 'Group users into a fixed set of buckets instead', 25, C['text']))
+        p.append(text(20, 340, 'A user_id label creates one series per user.', 27, C['danger'], 'bold', 'start'))
+        p.append(text(20, 378, 'Group users into a fixed set of buckets instead.', 27, C['text'], anchor='start'))
     save_svg(p, f'obs_budget_step{k}.svg')
 
 def logtable(p, x, y, title, cols, row, col):
@@ -302,41 +310,38 @@ for k in (1, 2):
     sp.save(fig, out / f'pending_step{k}.svg')
 
 def marginal(p, x, y, label, col):
-    p.append(text(x + 80, y, label, 24, C['text'], 'bold'))
-    for j, (nm, h) in enumerate((('off', 50), ('on', 50))):
-        bx = x + 20 + j * 75
-        p.append(rect(bx, y + 100 - h * 1.4, 55, h * 1.4, C[col], C[col], 0, 2))
-        p.append(text(bx + 27, y + 126, nm, 22, C['neutral']))
-        p.append(text(bx + 27, y + 92 - h * 1.4, '50%', 22, C[col], 'bold'))
+    p.append(text(x + 80, y, label, 25, C['text'], 'bold'))
+    for j, nm in enumerate(('off', 'on')):
+        bx = x + 12 + j * 76
+        p.append(text(bx + 30, y + 34, '50%', 23, C[col], 'bold'))
+        p.append(rect(bx, y + 43, 60, 62, C[col], C[col], 0, 2))
+        p.append(text(bx + 30, y + 130, nm, 23, C['neutral']))
 
 def joint(p, x, y, cells, col, title):
-    p.append(text(x + 120, y - 12, title, 25, C[col], 'bold'))
-    p.append(text(x - 10, y + 50, 'A off', 22, C['neutral'], anchor='end'))
-    p.append(text(x - 10, y + 110, 'A on', 22, C['neutral'], anchor='end'))
-    p.append(text(x + 60, y + 165, 'B off', 22, C['neutral']))
-    p.append(text(x + 180, y + 165, 'B on', 22, C['neutral']))
+    p.append(text(x + 140, y - 16, title, 26, C[col], 'bold'))
     for r in range(2):
+        p.append(text(x - 14, y + r * 62 + 39, ('A off', 'A on')[r], 23, C['neutral'], anchor='end'))
+        p.append(text(x + r * 140 + 70, y + 154, ('B off', 'B on')[r], 23, C['neutral']))
         for c_ in range(2):
             v = cells[r][c_]
             fill = C[col + '_l'] if v else 'white'
-            p.append(rect(x + c_ * 120, y + r * 60, 120, 60, fill, C[col], 2.5, 0))
-            p.append(text(x + c_ * 120 + 60, y + r * 60 + 39, f'{v}%', 26, C[col] if v else C['neutral'], 'bold'))
+            p.append(rect(x + c_ * 140, y + r * 62, 140, 62, fill, C[col], 2.5, 0))
+            p.append(text(x + c_ * 140 + 70, y + r * 62 + 41, f'{v}%', 28, C[col] if v else C['neutral'], 'bold'))
 for k in (1, 2, 3):
-    p = svg_open(900, 450)
-    p.append(text(225, 30, 'Training population', 24, C['memory'], 'bold'))
-    p.append(text(675, 30, 'Serving population', 24, C['danger'], 'bold'))
-    p.append(line(450, 10, 450, 440, '#CCCCCC', 2, None))
-    marginal(p, 30, 62, 'flag A', 'memory')
-    marginal(p, 250, 62, 'flag B', 'memory')
-    marginal(p, 480, 62, 'flag A', 'danger')
-    marginal(p, 700, 62, 'flag B', 'danger')
+    p = svg_open(1080, 460)
+    p.append(text(270, 30, 'Training population', 27, C['memory'], 'bold'))
+    p.append(text(810, 30, 'Serving population', 27, C['danger'], 'bold'))
+    p.append(line(540, 10, 540, 230 if k == 1 else 450, '#CCCCCC', 2, None))
+    for x0, col in ((0, 'memory'), (540, 'danger')):
+        marginal(p, x0 + 80, 74, 'flag A', col)
+        marginal(p, x0 + 300, 74, 'flag B', col)
     if k == 1:
-        p.append(text(450, 260, 'Each flag is on half the time, before and after.', 26, C['text'], 'bold'))
-        p.append(text(450, 292, 'A per-feature monitor reports no change.', 26, C['text']))
+        p.append(text(540, 300, 'Each flag is on half the time, before and after.', 28, C['text'], 'bold'))
+        p.append(text(540, 338, 'A per-feature monitor reports no change.', 28, C['text']))
     if k >= 2:
-        joint(p, 105, 250, [[50, 0], [0, 50]], 'memory', 'together: both off or both on')
+        joint(p, 130, 290, [[50, 0], [0, 50]], 'memory', 'together: both off or both on')
     if k >= 3:
-        joint(p, 555, 250, [[0, 50], [50, 0]], 'danger', 'together: reversed')
+        joint(p, 670, 290, [[0, 50], [50, 0]], 'danger', 'together: reversed')
     save_svg(p, f'joint_step{k}.svg')
 drops = [0.05, 0.02, 0.01]
 need = [185, 1031, 3932]
@@ -369,7 +374,7 @@ for k in (1, 2):
         y = n - 1 - i
         al = 1.0 if k >= st else 0.0
         ax.barh(y, b_ - a_, left=a_, color=C[ck], height=0.6, alpha=al)
-        ax.text(b_ * 1.3, y, s_, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=al)
+        ax.text(b_ * 1.3, y, s_, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=al, bbox=dict(facecolor='white', edgecolor='none', pad=1.2, alpha=al))
         ax.text(0.8, y, lab + ' ', ha='right', va='center', fontsize=12, color=C['text'], alpha=al, fontweight='bold' if st == 1 else 'normal')
     a = 1.0 if k == 2 else 0.0
     ax.axhline(2.5, color=C['grid'], lw=1, alpha=a)
@@ -407,13 +412,13 @@ for k in (1, 2):
     ax.set_ylabel('Detection accuracy', fontsize=11)
     ax.grid(axis='y', color=C['grid'], linewidth=0.6)
     sp.save(fig, out / f'rabanser_step{k}.svg')
-fig, ax = plt.subplots(figsize=(3.6, 0.7))
+fig, ax = plt.subplots(figsize=(4.6, 1.15))
 for i, ((lab, v), ck) in enumerate(zip([('Monthly review', 191780.8219), ('Daily check', 6849.315068)], ('danger', 'data'))):
     y = 1 - i
     ax.barh(y, v, color=C[ck], height=0.66)
-    ax.text(v + 5000, y, f'${v:,.0f}', va='center', fontsize=12, color=C[ck], fontweight='bold')
+    ax.text(v + 4000, y, f'${v:,.0f}', va='center', fontsize=13, color=C[ck], fontweight='bold')
     ax.text(-4000, y, lab + ' ', ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
-ax.set_xlim(0, 290000)
+ax.set_xlim(0, 250000)
 ax.set_xticks([0, 100000, 200000])
 ax.set_xticklabels(['$0', '$100K', '$200K'], fontsize=11)
 ax.set_yticks([])
@@ -466,8 +471,7 @@ ax.set_ylim(-0.6, 2.5)
 ax.set_xticks([0, 5, 10])
 ax.tick_params(labelsize=11)
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('False alerts a day, 150 series', fontsize=11)
-axis_clean(ax)
+ax.set_xlabel('False alerts a day', fontsize=11)
 sp.save(fig, out / 'falsealarm.svg')
 fig, ax = plt.subplots(figsize=(3.0, 0.5))
 ax.barh(0, 88.8, color=C['danger'], height=0.8)
@@ -494,51 +498,37 @@ ax.set_yticks([0, 10, 20])
 axis_clean(ax, 'y')
 sp.save(fig, out / 'psi_bars.svg')
 for k in (1, 2):
-    p = svg_open(580, 440)
+    p = svg_open(580, 420)
     p.append(text(14, 28, 'PSI escalation policy (bands)', 26, C['neutral'], 'bold', 'start'))
     bands = [('≥ 0.25', 'page the owning team', 'danger', 'danger_l'), ('0.10 to 0.25', 'investigate pipeline & cohort', 'compute', 'compute_l'), ('< 0.10', 'log; watch outcomes', 'data', 'data_l')]
     for i, (rng, act, ck, fk) in enumerate(bands):
-        y = 44 + i * 98
-        sw = 4.2 if (k == 2 and i == 2) else 2.8
-        p.append(rect(14, y, 552, 86, C[fk], C[ck], sw, 8))
-        p.append(text(34, y + 36, rng, 29, C[ck], 'bold', 'start'))
-        p.append(text(34, y + 71, act, 24.5, C['text'], anchor='start'))
-    if k == 2:
-        p.append(rect(322, 250, 232, 66, 'white', C['data'], 2.6, 6))
-        p.append(text(438, 278, 'age PSI = 0.029', 24, C['data'], 'bold'))
-        p.append(text(438, 307, '→ log and watch', 24, C['text'], 'bold'))
-        p.append(line(14, 346, 566, 346, '#CCCCCC', 1.8, None))
-        p.append(text(14, 375, 'Impact sets the response deadline:', 23.5, C['network'], 'bold', 'start'))
-        sev = [('P0', '15m'), ('P1', '1h'), ('P2', '4h'), ('P3', '24h')]
-        for i, (lv, t_) in enumerate(sev):
-            sx = 14 + i * 141
-            p.append(rect(sx, 389, 129, 44, 'white', C['network'], 2.0, 6))
-            p.append(text(sx + 64, 419, f'{lv} {t_}', 23.5, C['network'], 'bold'))
+        y = 48 + i * 124
+        hit = k == 2 and i == 2
+        p.append(rect(14, y, 552, 110, C[fk], C[ck], 4.5 if hit else 2.8, 8))
+        p.append(text(36, y + 46, rng, 32, C[ck], 'bold', 'start'))
+        p.append(text(36, y + 86, act, 27, C['text'], anchor='start'))
+        if hit:
+            p.append(text(546, y + 46, 'user age: 0.029', 28, C['text'], 'bold', 'end'))
     save_svg(p, f'psi_ladder_step{k}.svg')
 for k in (1, 2, 3):
-    p = svg_open(900, 470)
-    p.append(line(150, 120, 750, 120, C['text'], 5, None))
-    p.append('<polygon points="450,120 425,175 475,175" fill="#888888"/>')
-    p.append(line(150, 120, 150, 150, C['text'], 2, None))
-    p.append(line(750, 120, 750, 150, C['text'], 2, None))
-    p.append(rect(20, 150, 260, 150, C['data_l'], C['data'], 3, 10))
-    p.append(text(150, 186, 'Value recovered', 27, C['data'], 'bold'))
+    p = svg_open(900, 430)
+    p.append(line(160, 78, 740, 78, C['text'], 5, None))
+    p.append('<polygon points="450,78 412,160 488,160" fill="#888888"/>')
+    p.append(line(160, 78, 160, 116, C['text'], 2, None))
+    p.append(line(740, 78, 740, 116, C['text'], 2, None))
+    p.append(rect(10, 116, 300, 180, C['data_l'], C['data'], 3, 10))
+    p.append(text(160, 156, 'Value recovered', 31, C['data'], 'bold'))
     for j, s_ in enumerate(('from quality loss', 'feature drift', 'prediction shift')):
-        p.append(text(150, 224 + j * 30, s_, 25, C['text']))
-    p.append(rect(600, 150, 290, 150, C['compute_l'], C['compute'], 3, 10))
-    p.append(text(745, 186, 'Cost of a run', 27, C['compute'], 'bold'))
+        p.append(text(160, 199 + j * 36, s_, 28, C['text']))
+    p.append(rect(590, 116, 300, 180, C['compute_l'], C['compute'], 3, 10))
+    p.append(text(740, 156, 'Cost of a run', 31, C['compute'], 'bold'))
     for j, s_ in enumerate(('compute + validation', '+ deployment', '+ rollout risk')):
-        p.append(text(745, 224 + j * 30, s_, 25, C['text']))
-    p.append(text(450, 60, 'A drift alert adds evidence to the left pan.', 26, C['neutral']))
+        p.append(text(740, 199 + j * 36, s_, 28, C['text']))
+    p.append(text(450, 34, 'A drift alert adds evidence to the left pan.', 27, C['neutral']))
     if k >= 2:
-        p.append(rect(200, 330, 500, 64, 'white', C['text'], 3, 10))
-        p.append(text(450, 360, 'Run only if value > cost', 26, C['text'], 'bold'))
-        p.append(text(450, 388, 'and fresh validation data exist', 24, C['text']))
+        p.append(text(450, 362, 'Run only if value > cost, and fresh validation data exist', 29, C['text'], 'bold'))
     if k >= 3:
-        for j, (nm, ck) in enumerate((('scheduled', 'memory'), ('triggered', 'data'), ('continuous', 'danger'))):
-            x = 60 + j * 280
-            p.append(rect(x, 414, 220, 46, C[ck + '_l'], C[ck], 2.5, 22))
-            p.append(text(x + 110, 446, nm, 26, C[ck], 'bold'))
+        p.append(text(450, 412, 'Policies: scheduled, triggered, or continuous', 27, C['neutral']))
     save_svg(p, f'gate_step{k}.svg')
 fig, ax = plt.subplots(figsize=(2.7, 2.3))
 rungs = [('Hourly', 'Search'), ('Sub-daily', 'Sigma\n(anti-abuse)'), ('Daily', 'News Feed'), ('Weekly', 'Translation,\nSpeech'), ('Multi-monthly', 'Lumos\n(images)')]
@@ -605,7 +595,7 @@ ax.set_yticklabels(['0', '4,000', '8,000'])
 ax.grid(color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 sp.save(fig, out / 'tstar.svg')
-fig, ax = plt.subplots(figsize=(3.6, 1.9))
+fig, ax = plt.subplots(figsize=(3.7, 1.55))
 cad = [(1, 5553.575801), (3, 3327.39407), (7, 4589.316322), (30, 16773.9407)]
 names = {1: 'Daily', 7: 'Weekly', 30: 'Monthly'}
 best = min(cad, key=lambda r: abs(r[0] - TSTAR))[0]
@@ -645,7 +635,7 @@ for k in (1, 2, 3):
     if k >= 3:
         per = T_HIT + DELAY_LONG
         ax.plot(days, sawtooth(days, per), color=C['danger'], lw=2.2, ls=(0, (5, 3)))
-        ax.annotate('10-day detection delay:\nresets at 0.860', xy=(per, 0.8595126052), xytext=(92, 0.79), fontsize=11, color=C['danger'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['danger'], lw=1.5))
+        ax.annotate('10-day\ndetection delay:\nresets at 0.860', xy=(per, 0.8595126052), xytext=(3, 0.785), fontsize=11, color=C['danger'], fontweight='bold', arrowprops=dict(arrowstyle='->', color=C['danger'], lw=1.5))
     ax.set_xlim(0, 120)
     ax.set_ylim(0.74, 0.965)
     ax.set_yticks([0.75, 0.8, 0.85, 0.9, 0.94])

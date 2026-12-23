@@ -111,15 +111,17 @@ rows = [dict(r, num_accelerators=float(r['num_accelerators']), io_GBps=float(r['
         if r['division'] == 'Closed' and r['au_check'] == 'pass']
 assert len(rows) == 130, len(rows)
 WL = [('unet3d', '3D U-Net', 'memory'), ('cosmoflow', 'CosmoFlow', 'compute'), ('resnet50', 'ResNet-50', 'data')]
-fig, ax = plt.subplots(figsize=(3.9, 1.95))
+fig, ax = plt.subplots(figsize=(3.9, 2.35))
 for w, name, ck in WL:
     for acc, mk in zip(('A100', 'H100'), ('o', '^')):
         pts = [(r['num_accelerators'], r['io_GBps']) for r in rows if r['workload'] == w and r['accelerator'] == acc]
         x, y = zip(*pts)
         ax.scatter(x, y, s=34, marker=mk, color=C[ck], alpha=0.85, edgecolor='white', linewidth=0.5)
-for (w, name, ck), (tx, ty) in zip(WL, [(200, 2.6), (200, 1.0), (200, 0.38)]):
+for (w, name, ck), (tx, ty) in zip(WL, [(150, 3.0), (150, 1.0), (150, 0.33)]):
     ax.text(tx, ty, name, color=C[ck], fontsize=12.5, fontweight='bold')
-ax.text(1.05, 580, 'circle: A100  |  triangle: H100', fontsize=10.5, color=C['text'], bbox=dict(fc='white', ec='none', alpha=0.85, pad=1.5))
+for yk, mk, lab in ((700, 'o', 'A100'), (250, '^', 'H100')):
+    ax.scatter([1.35], [yk], s=40, marker=mk, color=C['neutral'])
+    ax.text(1.9, yk, lab, fontsize=12, color=C['text'], va='center')
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_ylim(top=1500)
@@ -182,7 +184,7 @@ ax.set_xlabel('Hit rate in the hot tier (%)')
 ax.set_ylabel('% of all-hot rate')
 ax.grid(color=C['grid'], lw=0.6)
 sp.save(fig, out / 'cache_hit.svg')
-sp.hbars(out / 'demand.svg', [('Images, 256 per GPU', 302.6232927, 'danger', '303 GB/s'), ('Text, 4,096 tokens per GPU', 0.16777216, 'data', '168 MB/s'), ('175B job, run average', 0.0025911, 'neutral', '2.6 MB/s')], 'GB/s', log=True, size=(4.1, 1.05), xlabel='GB/s for 2,048 GPUs (log scale)')
+sp.hbars(out / 'demand.svg', [('Images, 256 per GPU', 302.6232927, 'danger', '303 GB/s'), ('Text, 4,096 tokens per GPU', 0.16777216, 'data', '168 MB/s'), ('175B job, run average', 0.0025911, 'neutral', '2.6 MB/s')], 'GB/s', log=True, size=(4.1, 1.35), xlabel='GB/s for 2,048 GPUs (log scale)')
 for k in (1, 2):
     # Napkin Math 4.5: load 250 ms, compute 200 ms, on one time scale
     s = Svg(960, 290)
@@ -214,13 +216,13 @@ for k in (1, 2):
         s.text(712, 260, '20% stalled', 24, V['bad_text'], 'bold', anchor='start')
     s.save(out / f'stall_step{k}.svg')
 WIN, P99 = (200, 500)
-fig, ax = plt.subplots(figsize=(5.0, 0.85))
+fig, ax = plt.subplots(figsize=(5.6, 1.0))
 for i in range(3):
     ax.broken_barh([(i * WIN + 3, WIN - 6)], (0.55, 0.4), color=C['memory'])
     ax.text(i * WIN + WIN / 2, 0.75, f'batch {i + 1}', ha='center', va='center', color='white', fontsize=11.5, fontweight='bold')
 ax.broken_barh([(0, P99)], (0.0, 0.4), color=C['danger'])
 ax.text(P99 / 2, 0.2, 'one slow read: 500 ms (p99)', ha='center', va='center', color='white', fontsize=11.5, fontweight='bold')
-ax.text(610, 0.5, '500 / 200 = 2.5\nround up: 3', ha='left', va='center', fontsize=14, fontweight='bold', color=C['text'])
+ax.text(625, 0.475, '500 / 200 = 2.5\nround up: 3', ha='left', va='center', fontsize=13, fontweight='bold', color=C['text'], linespacing=1.4)
 for x in (WIN, 2 * WIN, 3 * WIN):
     ax.axvline(x, color=C['grid'], lw=1, zorder=0)
 ax.set_xlim(0, 860)
@@ -236,16 +238,17 @@ for k in (1, 2):
     box(s, 10, 42, 120, 60, 'fr', 'CPU')
     s.rect(165, 36, 270, 100, V['c1_fill'], V['c1'])
     s.text(300, 60, 'Host DRAM', 21, V['c1_text'], 'bold')
-    box(s, 178, 74, 115, 48, 'fr', 'kernel', tsize=20)
-    box(s, 308, 74, 115, 48, 'fr', 'pinned', tsize=20)
-    s.line(130, 72, 172, 98, V['mute'], 3)
-    s.text(110, 132, 'copy', 20, V['mute'], 'bold')
+    box(s, 176, 74, 96, 48, 'fr', 'kernel', tsize=20)
+    box(s, 328, 74, 96, 48, 'fr', 'pinned', tsize=20)
+    s.line(272, 98, 323, 98, V['mute'], 3.5, arrow=True)
+    s.text(70, 128, 'CPU copies', 20, V['mute'], 'bold')
+    s.line(130, 88, 176, 88, V['mute'], 3)
     box(s, 10, 222, 150, 60, 'st', 'NVMe SSD')
     box(s, 285, 222, 150, 60, 'c1', 'GPU HBM')
-    s.poly([(85, 222), (85, 180), (235, 180), (235, 128)], V['st'], 4, arrow=True)
+    s.poly([(85, 222), (85, 180), (224, 180), (224, 128)], V['st'], 4, arrow=True)
     s.text(150, 172, 'DMA 1', 20, V['st_text'], 'bold')
-    s.poly([(365, 122), (365, 216)], V['st'], 4, arrow=True)
-    s.text(382, 180, 'DMA 2', 20, V['st_text'], 'bold', anchor='start')
+    s.poly([(376, 122), (376, 216)], V['st'], 4, arrow=True)
+    s.text(364, 180, 'DMA 2', 20, V['st_text'], 'bold', anchor='end')
     if k >= 2:
         s.line(452, 36, 452, 285, V['fr'], 2, dash='6,6')
         s.text(470, 24, '(b) GPUDirect Storage', 22, V['text'], 'bold', anchor='start')
@@ -309,10 +312,10 @@ for i, (key, txt, ck) in enumerate([('weights_gb', 'FP16\nweights', 'memory'), (
     if i == 0:
         ax.text(0, 0.42, 'FP16 weights', ha='left', va='bottom', color=C[ck], fontsize=12, fontweight='bold')
     else:
-        ax.text(x + w / 2, -0.45, txt, ha='center', va='top', color=C[ck], fontsize=12, fontweight='bold', linespacing=1.05)
+        ax.text(x + w / 2, -0.45, txt, ha='center', va='top', color=C[ck], fontsize=12, fontweight='bold', linespacing=1.3)
     x += w
 ax.text(2470, 0, ' = 2,450 GB', va='center', fontsize=14, fontweight='bold', color=C['text'])
-ax.text(2490, -0.45, ' 2 + 4 + 8 bytes\n per parameter', va='top', fontsize=12, color=C['text'], linespacing=1.05)
+ax.text(2490, -0.45, ' 2 + 4 + 8 bytes\n per parameter', va='top', fontsize=12, color=C['text'], linespacing=1.3)
 ax.set_xlim(0, 3200)
 ax.set_ylim(-1.35, 0.85)
 ax.axis('off')
@@ -389,17 +392,18 @@ for k in (1, 2):
 sp.hbars(out / 'egress.svg', [('Store 100 TB for a year', 24000.0 / 1000, 'neutral', '$24,000'), ('Read it 10 times across regions', 90000.0 / 1000, 'danger', '$90,000')], '$', log=False, size=(3.55, 0.8), xlabel='Thousand US dollars')
 ep = np.linspace(0, 20, 200)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(3.9, 1.5))
+    fig, ax = plt.subplots(figsize=(3.9, 2.1))
     a = 1.0 if k == 2 else 0.0
     base = 12000.0
     per_epoch = 90000.0 / 20 * 4
     ax.plot(ep, (base + per_epoch * ep) / 1000, color=C['danger'], lw=3, alpha=a)
     ax.plot(ep, np.full_like(ep, 90000.0 / 1000), color=C['data'], lw=3, alpha=a)
     ax.text(5.5, 330, 'stream every epoch', color=C['danger'], ha='left', fontsize=12.5, fontweight='bold', alpha=a)
-    ax.text(19.5, 110, 'stage once per run', color=C['data'], ha='right', fontsize=12.5, fontweight='bold', alpha=a)
+    ax.text(19.5, 105, 'stage once per run', color=C['data'], ha='right', fontsize=12.5, fontweight='bold', alpha=a)
     ax.plot([4.333333333], [90000.0 / 1000], 'o', ms=10, color=C['text'], mec='white', mew=1.5, alpha=a)
-    ax.annotate('break-even: 4.3 epochs', (4.333333333, 90000.0 / 1000), xytext=(6, 8), fontsize=12, fontweight='bold', color=C['text'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['text'], lw=1.2, alpha=a))
+    ax.annotate('break-even: 4.3 epochs', (4.333333333, 90000.0 / 1000), xytext=(6, 28), fontsize=12, fontweight='bold', color=C['text'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['text'], lw=1.2, alpha=a))
     ax.plot([20] * 2, [90000.0 / 1000, 372000.0 / 1000], color=C['neutral'], lw=1, ls=':', alpha=a)
+    ax.text(19.6, 172, 'saves $282,000', color=C['text'], ha='right', va='center', fontsize=12, fontweight='bold', alpha=a, parse_math=False)
     ax.set_xlim(0, 21)
     ax.set_ylim(0, 400)
     ax.set_xlabel('Epochs per training run (4 runs a year)')
@@ -455,7 +459,7 @@ for k in (1, 2):
     s.save(out / f'hedge_timeline_step{k}.svg')
 
 # Recall F5: RDMA path mini-diagram (GPU -> NIC -> Switch -> NIC -> GPU, bypassing CPU)
-s = Svg(900, 200)
+s = Svg(900, 150)
 box(s, 125, 8, 245, 48, 'fr', 'Host CPU bypassed', tsize=24, dash='6,4')
 box(s, 530, 8, 245, 48, 'fr', 'Host CPU bypassed', tsize=24, dash='6,4')
 box(s, 10, 76, 146, 66, 'c1', 'GPU HBM', tsize=25)
@@ -467,6 +471,5 @@ s.line(528, 109, 578, 109, V['c2'], 3.5, arrow=True)
 box(s, 584, 76, 114, 66, 'st', 'NIC', tsize=26)
 s.line(698, 109, 738, 109, V['st'], 3.5, arrow=True)
 box(s, 744, 76, 146, 66, 'c1', 'GPU HBM', tsize=25)
-s.text(450, 178, 'shared switch queues: slowest flow sets collective finish', 25, V['c2_text'], 'bold')
 s.save(out / 'rdma_recall_strip.svg')
 print('figures written to', out)

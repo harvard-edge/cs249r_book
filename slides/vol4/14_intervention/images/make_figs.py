@@ -544,13 +544,7 @@ def masks():
             b.append(text(xx, 58, st, 22, SLATE, anchor='start' if x == 10 else 'middle'))
         if step == 2:
             b += bracket(679, 890, 264, 'trains', BLUE, 22, up=False)
-            wx = 10 + w * (4.465 - 2.0) / 4.465
-            bw = 10 + w - wx
-            b.append(box(wx, 184, bw, 20, AMBER, AMBER, rx=3, sw=1))
-            b.append(text(wx + bw / 2, 201, '2 s', 20, 'white', weight='bold'))
-            b.append(text(10, 326, 'A fixed 2 s window (Sirius) masks the last 2 s of the 4.465 s drift;', 22, '#92400E', anchor='start'))
-            b.append(text(10, 354, 'the first 2.465 s (2,465 ticks) stay in the data as if good.', 22, '#92400E', anchor='start'))
-        svg(f'masks_step{step}', 900, 366, b)
+        svg(f'masks_step{step}', 900, 304, b)
 
 def main():
     dmv()

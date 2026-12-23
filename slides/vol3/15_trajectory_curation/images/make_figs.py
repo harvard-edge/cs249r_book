@@ -154,21 +154,22 @@ def corpus_runs():
     ax.text(med + 0.8, max(hist.values()) * 0.92, f'median {med}', fontsize=13, color=INK)
     ax.grid(axis='y', color=sp.C['grid'], lw=0.6)
     sp.save(fig, HERE / 'corpus_runs.svg')
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
+    fig, ax = plt.subplots(figsize=(5.8, 2.1))
     gs = STATS['group_split']
-    rows = [('random split of runs', 100 * STATS['straddle']['measured'], '89.9', RED, 'of issues on both sides'), ('split by issue', 0.0, f'{0.0:.1f}', GREEN, 'of issues on both sides'), ('repository overlap', 100 * gs['test_repo_shared'] / gs['test_tasks'], '77.4', AMBER, 'of test issues, after the issue split')]
-    for i, (lab, v, shown, c, what) in enumerate(rows):
+    rows = [('Runs split at random', 'issues on both sides', 100 * STATS['straddle']['measured'], '89.9%', RED), ('Whole issues split', 'issues on both sides', 0.0, f'{0.0:.1f}%', GREEN), ('Whole issues split', 'test issues that share a repository', 100 * gs['test_repo_shared'] / gs['test_tasks'], '77.4%', AMBER)]
+    for i, (lab, what, v, shown, c) in enumerate(rows):
         y = 2 - i
-        ax.barh(y, max(v, 0.4), color=c, height=0.62)
-        ax.text(-2, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=INK)
-        ax.text(max(v, 0.4) + 1.5, y, f'{shown}%  {what}', va='center', fontsize=12.5, color=c, fontweight='bold')
-    ax.set_xlim(0, 175)
-    ax.set_ylim(-0.6, 2.6)
+        ax.barh(y, max(v, 0.4), color=c, height=0.55)
+        ax.text(-2, y + 0.19, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=INK)
+        ax.text(-2, y - 0.22, what, ha='right', va='center', fontsize=11.5, color=GRAY)
+        ax.text(max(v, 0.4) + 1.5, y, shown, va='center', fontsize=15, color=c, fontweight='bold')
+    ax.set_xlim(0, 110)
+    ax.set_ylim(-0.6, 2.5)
     ax.set_yticks([])
     ax.set_xticks([0, 50, 100])
     ax.tick_params(labelsize=12)
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Percent of 3,591 issues (or of 743 test issues)', fontsize=12)
+    ax.set_xlabel('Percent of 3,591 issues (last bar: of 743 test issues)', fontsize=12)
     sp.save(fig, HERE / 'corpus_split.svg')
 
 def groups():
@@ -191,7 +192,7 @@ def lsh():
     js = np.linspace(0, 1, 201)
     fig, ax = plt.subplots(figsize=(5.4, 2.7))
     ax.plot(js, [0.0, 2.000000143e-08, 3.19999952e-07, 1.619998728e-06, 5.119987303e-06, 1.249992432e-05, 2.591967458e-05, 4.801888309e-05, 8.19167495e-05, 0.00013121166, 0.0001999806262, 0.0002927784718, 0.0004146367018, 0.0005710619804, 0.0007680341345, 0.001012003597, 0.001309888191, 0.001669069152, 0.002097386283, 0.002603132113, 0.003195044956, 0.003882300721, 0.00467450335, 0.00558167375, 0.006614237065, 0.007783008146, 0.009099175076, 0.0105742806, 0.01222020128, 0.01404912434, 0.01607352181, 0.01830612219, 0.02075987913, 0.02344793723, 0.02638359482, 0.02958026349, 0.03305142442, 0.03681058139, 0.04087121034, 0.04524670559, 0.04995032259, 0.0549951173, 0.0603938822, 0.06615907909, 0.07230276866, 0.07883653721, 0.08577142051, 0.09311782521, 0.100885448, 0.1090831929, 0.1177190871, 0.1268001958, 0.1363325367, 0.1463209941, 0.156769234, 0.1676796208, 0.1790531352, 0.1908892959, 0.2031860843, 0.2159398738, 0.2291453645, 0.2427955239, 0.2568815354, 0.2713927542, 0.2863166725, 0.3016388951, 0.3173431247, 0.3334111604, 0.3498229076, 0.3665564015, 0.3835878449, 0.4008916598, 0.4184405542, 0.4362056049, 0.4541563542, 0.4722609236, 0.4904861415, 0.5087976873, 0.5271602484, 0.5455376921, 0.5638932494, 0.5821897116, 0.6003896359, 0.6184555605, 0.6363502268, 0.6540368063, 0.6714791305, 0.6886419221, 0.7054910242, 0.7219936252, 0.7381184777, 0.753836108, 0.7691190139, 0.7839418489, 0.7982815889, 0.8121176812, 0.8254321723, 0.8382098126, 0.8504381377, 0.8621075231, 0.8732112136, 0.8837453245, 0.8937088161, 0.9031034406, 0.911933663, 0.9202065557, 0.9279316696, 0.935120882, 0.9417882248, 0.9479496946, 0.9536230477, 0.9588275825, 0.9635839139, 0.9679137404, 0.9718396104, 0.9753846881, 0.978572524, 0.9814268323, 0.9839712789, 0.9862292817, 0.9882238254, 0.9899772948, 0.9915113248, 0.9928466719, 0.9940031048, 0.9949993173, 0.9958528603, 0.996580096, 0.99719617, 0.997715003, 0.9981492982, 0.9985105654, 0.9988091569, 0.999054316, 0.9992542344, 0.9994161172, 0.9995462527, 0.9996500866, 0.9997322967, 0.9997968689, 0.9998471708, 0.9998860237, 0.9999157701, 0.9999383377, 0.9999552981, 0.9999679206, 0.9999772198, 0.9999839991, 0.9999888877, 0.9999923733, 0.9999948294, 0.9999965391, 0.9999977141, 0.9999985109, 0.999999044, 0.9999993954, 0.9999996237, 0.9999997696, 0.9999998613, 0.9999999181, 0.9999999525, 0.999999973, 0.999999985, 0.9999999918, 0.9999999957, 0.9999999977, 0.9999999989, 0.9999999994, 0.9999999997, 0.9999999999, 0.9999999999, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], color=PURPLE, lw=3)
-    for jk, pk, tx, ty in (('mh_j_lo', 'mh_p_lo', 0.56, 0.62), ('mh_j_hi', 'mh_p_hi', 0.66, 0.8)):
+    for jk, pk, tx, ty in (('mh_j_lo', 'mh_p_lo', 0.13, 0.85), ('mh_j_hi', 'mh_p_hi', 0.66, 0.85)):
         j = {'mh_p_lo': 0.5, 'mh_p_hi': 0.8}[pk]
         ax.plot([j], [{'mh_p_lo': 0.8732112136, 'mh_p_hi': 0.9999999525}[pk]], 'o', color=RED, ms=9, zorder=5)
         ax.text(tx, ty, f"J = { {'mh_p_lo': '0.5', 'mh_p_hi': '0.8'}[pk]}: { {'mh_p_lo': '87', 'mh_p_hi': '100'}[pk]}%", fontsize=13, color=RED, fontweight='bold')
@@ -235,7 +236,7 @@ def cascade():
 def order():
     t_best, t_worst = ([Q_(6.2382, 's'), Q_(7.5036, 's')][i].to('second').magnitude for i in (0, 1 - 0))
     rows = [('process audit first', t_best, 'data', '6.24'), ('tests first', t_worst, 'danger', '7.50')]
-    sp.hbars(str(HERE / 'order.svg'), [(a, v, c, f'{shown} s') for a, v, c, shown in rows], 's', log=False, xlabel='Slot time per attempted record (s)', size=(3.6, 1.1))
+    sp.hbars(str(HERE / 'order.svg'), [(a, v, c, f'{shown} s') for a, v, c, shown in rows], 's', log=False, xlabel='Slot time per attempted record (s)', size=(3.6, 1.6))
 
 def typology():
     """Drawn 900 x 460 for a full-width slot about 13 cm wide."""
@@ -300,7 +301,7 @@ def plateau():
     sp.save(fig, HERE / 'plateau.svg')
     mix = STATS['outcome_mix']
     n = sum(mix.values())
-    fig, ax = plt.subplots(figsize=(3.3, 2.7))
+    fig, ax = plt.subplots(figsize=(3.5, 2.6))
     rows = [('all runs fail', mix['all_fail'], RED), ('some pass, some fail', mix['mixed'], PURPLE), ('all runs pass', mix['all_pass'], GREEN)]
     for i, (lab, v, c) in enumerate(rows):
         y = (2 - i) * 1.5
@@ -397,18 +398,32 @@ def dispositions():
     sp.save(fig, HERE / 'dispositions.svg')
 
 def synthesis():
-    """Drawn 900 x 200 for a full-width strip about 13 cm wide."""
-    W, H = (900, 200)
-    steps = [('3,000', 'failures', RED_L, RED), ('2,700', 'fixed below', GREEN_L, GREEN), ('300', 'residual', BLUE_L, BLUE), ('split', 'group fixed', PURPLE_L, PURPLE), ('5 checks', 'all pass', PURPLE_L, PURPLE), ('e3 e4 e6', 'targets', BLUE_L, BLUE), ('redacted', 're-admitted', PURPLE_L, PURPLE)]
+    """The five curation decisions on the opening case, one box each; 900 x 230, full width."""
+    W, H = (900, 230)
+    steps = [('Triage', '300 remain', '2,700 of 3,000', 'fixed below'), ('Split', 'one side', 'task group set', 'before collecting'), ('Admission', '5 checks', 'all pass for', 'this route'), ('Targets', 'e3, e4, e6', 'mistake e2 stays', 'as context'), ('Lineage', 'redacted copy', 're-admitted on', 'its own evidence')]
     b = ''
-    for i, (t, s, f, st) in enumerate(steps):
-        x = 4 + i * 128
-        b += card(x, 40, 120, 100, t, s, f, st, ts=23, ss=20)
+    for i, (head, t, l1, l2) in enumerate(steps):
+        x = 4 + i * 182
+        b += text(x + 82, 26, head, 22, PURPLE, weight='bold')
+        b += box(x, 40, 164, 122, GRAY_L, LINE)
+        b += text(x + 82, 76, t, 21, INK, weight='bold') + text(x + 82, 111, l1, 19, GRAY) + text(x + 82, 138, l2, 19, GRAY)
         if i < len(steps) - 1:
-            b += arrow(x + 120, 90, x + 128, 90)
-    b += text(450, 26, 'from 3,000 failures to a published corpus', 24, INK, weight='bold')
-    b += text(450, 180, 'published as repair_demonstrations_v1 with its manifest', 23, PURPLE, weight='bold')
+            b += arrow(x + 166, 101, x + 181, 101, sw=2)
+    b += text(450, 208, 'published as repair_demonstrations_v1 with its manifest', 22, INK, weight='bold')
     svg('synthesis.svg', W, H, b)
+
+def recovery_row():
+    """The recovery record alone (middle row of typology), for the bridge to Lecture 16."""
+    W, H = (900, 176)
+    cells = [('earlier', 'context', 'c'), ('e2 malformed', 'edit, refused', 'x'), ('e3 inspect', 'the schema', 't'), ('e4 corrected', 'edit', 't'), ('e5 check', 'summary', 'c'), ('e6 report', 'and scope', 't')]
+    b = ''
+    for i, (l1, l2, kind) in enumerate(cells):
+        x = 4 + i * 149
+        fill, st, dash = {'c': (GRAY_L, LINE, False), 't': (BLUE_L, BLUE, False), 'x': (RED_L, RED, True)}[kind]
+        b += box(x, 4, 143, 90, fill, st, dash=dash) + text(x + 71.5, 43, l1, 21) + text(x + 71.5, 71, l2, 21)
+        b += text(x + 71.5, 124, {'c': 'context', 't': 'target', 'x': 'never imitated'}[kind], 19, {'c': GRAY, 't': BLUE, 'x': RED}[kind], weight='bold')
+    b += text(450, 166, 'the recovery record trace_r19_01, as admitted today', 20, GRAY)
+    svg('recovery_row.svg', W, H, b)
 
 def recall_thumb():
     """Text-free: one saved prefix and three accepted continuation reruns (Lecture 14's paginated postmortem)."""
@@ -504,4 +519,5 @@ if __name__ == '__main__':
     lineage()
     dispositions()
     synthesis()
+    recovery_row()
     recipe_bars()

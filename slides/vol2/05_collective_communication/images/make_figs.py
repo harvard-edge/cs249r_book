@@ -11,7 +11,7 @@ the source of each figure. Derived and illustrative values say so on the slide.
   - Critical size alpha*beta per interconnect: Scenarios.CriticalSizeByInterconnect
     (table 4); bucket chunks: Scenarios.DdpBucketRingNdr (Napkin Math 5.1).
   - Scoreboard: Scenarios.GradientBufferAllReduceNdr (parameter server, simple
-    tree, ring) and Scenarios.HierarchicalAllReduce8x8DgxH100.
+    tree, ring).
   - Rounds: ring 2(N-1), tree 2 log2 N, marked at the reference cluster.
   - Crossover: Scenarios.RingVsTreeSmallBuffer; curves are MLSysIM's ring and
     tree time models (Napkin Math 5.3).
@@ -65,7 +65,7 @@ def horovod(k, col=False):
     tf = [_NUMS[f'hvd_tf_{k}'] for k in keys]
     hv = [_NUMS[f'hvd_hv_{k}'] for k in keys]
     fig, ax = plt.subplots(figsize=(3.5, 2.6) if col else (5.8, 2.0))
-    w = 0.34
+    w = 0.42 if col else 0.34
     for i in range(2):
         ax.bar(i - w / 2, ideal[i], w, facecolor='none', edgecolor=C['text'], lw=1.6, ls='--')
         ax.bar(i + w / 2, ideal[i], w, facecolor='none', edgecolor=C['text'], lw=1.6, ls='--')
@@ -93,19 +93,21 @@ def horovod(k, col=False):
 
 def traffic(k):
     rows = [('Data parallel', 'AllReduce', 'bandwidth'), ('Fully sharded (FSDP)', 'AllGather +\nReduceScatter', 'bandwidth, many calls'), ('Tensor parallel', 'AllReduce', 'critical path, in node'), ('Pipeline', 'Send / Recv', 'latency'), ('Mixture of experts', 'AllToAll', 'skew, narrowest cut')]
-    fig, ax = blank((5.8, 2.1))
-    ax.set_xlim(-2.0, 12.4)
-    ax.set_ylim(-0.5, 5.6)
+    fig, ax = blank((5.8, 2.6))
+    fig.subplots_adjust(0, 0, 1, 1)
+    ax.set_xlim(-2.0, 13.4)
+    ax.set_ylim(-0.5, 5.9)
+    ys = [4.35, 3.25, 2.15, 1.15, 0.15]
     heads = [(-2.0, 'Split'), (4.4, 'Primitive'), (8.7, 'Limited by')]
     for j, (x, h) in enumerate(heads):
-        label(ax, x, 5.15, h, C['neutral'], j == 0 or k > j, fontsize=12)
+        label(ax, x, 5.35, h, C['neutral'], j == 0 or k > j, fontsize=13.5)
     for i, (sname, prim, bind) in enumerate(rows):
-        y = 4.0 - i * 1.0
-        label(ax, -2.0, y, sname, C['c1'], True, fontsize=12, va='center')
+        y = ys[i]
+        label(ax, -2.0, y, sname, C['c1'], True, fontsize=13.5, va='center')
         a = 1.0 if k >= 2 else 0.0
         ax.annotate('', xy=(4.3, y), xytext=(3.75, y), arrowprops=dict(arrowstyle='-|>', color=C['c2'], lw=1.8, alpha=a))
-        label(ax, 4.4, y, prim, C['c2_t'], k >= 2, fontsize=12, va='center', linespacing=0.95)
-        label(ax, 8.7, y, bind, C['text'], k >= 3, fontsize=11, va='center', fontweight='normal')
+        label(ax, 4.4, y, prim, C['c2_t'], k >= 2, fontsize=13.5, va='center', linespacing=1.0)
+        label(ax, 8.7, y, bind, C['text'], k >= 3, fontsize=12.5, va='center', fontweight='normal')
     sp.save(fig, out / f'traffic_step{k}.svg')
 RANK = ['#c7d7ee', '#fde3b0', '#cdeed7', '#e7d9fb']
 RANK_T = ['#1F407A', '#b45309', '#15803d', '#6d28d9']
@@ -117,38 +119,39 @@ def cell(ax, x, y, fill, text='', tcolor=None, a=1.0, w=0.3, h=0.26, fs=10):
 
 def contracts(k):
     names = ['AllReduce', 'AllGather', 'ReduceScatter', 'AllToAll']
-    fig, ax = blank((5.8, 2.35))
-    ax.set_xlim(-0.95, 8.1)
-    ax.set_ylim(-2.45, 1.75)
+    fig, ax = blank((5.8, 2.6))
+    fig.subplots_adjust(0, 0, 1, 1)
+    ax.set_xlim(-0.95, 7.85)
+    ax.set_ylim(-2.15, 1.85)
     for r in range(4):
-        ax.text(-0.15, 1.13 - r * 0.3, f'R{r}', ha='right', va='center', fontsize=11, fontweight='bold', color=C['neutral'])
-        ax.text(-0.15, -0.95 - r * 0.3, f'R{r}', ha='right', va='center', fontsize=11, fontweight='bold', color=C['neutral'])
-    ax.text(-0.75, 0.68, 'before', fontsize=11, color=C['neutral'], va='center', ha='center', rotation=90)
-    ax.text(-0.75, -1.4, 'after', fontsize=11, color=C['neutral'], va='center', ha='center', rotation=90)
+        ax.text(-0.15, 1.17 - r * 0.38, f'R{r}', ha='right', va='center', fontsize=11, fontweight='bold', color=C['neutral'])
+        ax.text(-0.15, -0.78 - r * 0.38, f'R{r}', ha='right', va='center', fontsize=11, fontweight='bold', color=C['neutral'])
+    ax.text(-0.75, 0.6, 'before', fontsize=11, color=C['neutral'], va='center', ha='center', rotation=90)
+    ax.text(-0.75, -1.35, 'after', fontsize=11, color=C['neutral'], va='center', ha='center', rotation=90)
     for p, name in enumerate(names):
         x0 = p * 2.05
         a = 1.0 if p < k else 0.0
-        ax.text(x0 + 0.6, 1.62, name, ha='center', va='center', fontsize=11, fontweight='bold', color=C['c2_t'], alpha=a)
+        ax.text(x0 + 0.8, 1.62, name, ha='center', va='center', fontsize=11, fontweight='bold', color=C['c2_t'], alpha=a)
         for r in range(4):
-            yb = 1.0 - r * 0.3
-            ya = -1.08 - r * 0.3
+            yb = 1.0 - r * 0.38
+            ya = -0.95 - r * 0.38
             for c in range(4):
-                x = x0 + c * 0.3
+                x = x0 + c * 0.4
                 if name == 'AllReduce':
-                    cell(ax, x, yb, RANK[r], a=a)
-                    cell(ax, x, ya, '#94a3b8', 'Σ', 'white', a=a)
+                    cell(ax, x, yb, RANK[r], a=a, w=0.4, h=0.34)
+                    cell(ax, x, ya, '#94a3b8', 'Σ', 'white', a=a, w=0.4, h=0.34)
                 elif name == 'AllGather':
                     if c == r:
-                        cell(ax, x, yb, RANK[r], a=a)
-                    cell(ax, x, ya, RANK[c], a=a)
+                        cell(ax, x, yb, RANK[r], a=a, w=0.4, h=0.34)
+                    cell(ax, x, ya, RANK[c], a=a, w=0.4, h=0.34)
                 elif name == 'ReduceScatter':
-                    cell(ax, x, yb, RANK[r], a=a)
+                    cell(ax, x, yb, RANK[r], a=a, w=0.4, h=0.34)
                     if c == r:
-                        cell(ax, x, ya, '#94a3b8', f'Σ{r}', 'white', a=a, fs=8)
+                        cell(ax, x, ya, '#94a3b8', f'Σ{r}', 'white', a=a, w=0.4, h=0.34, fs=10)
                 else:
-                    cell(ax, x, yb, RANK[r], f'{c}', RANK_T[r], a=a)
-                    cell(ax, x, ya, RANK[c], f'{r}', RANK_T[c], a=a)
-        ax.annotate('', xy=(x0 + 0.6, -0.27), xytext=(x0 + 0.6, 0.0), arrowprops=dict(arrowstyle='-|>', color=C['c2'], lw=2, alpha=a))
+                    cell(ax, x, yb, RANK[r], f'{c}', RANK_T[r], a=a, w=0.4, h=0.34)
+                    cell(ax, x, ya, RANK[c], f'{r}', RANK_T[c], a=a, w=0.4, h=0.34)
+        ax.annotate('', xy=(x0 + 0.8, -0.55), xytext=(x0 + 0.8, -0.2), arrowprops=dict(arrowstyle='-|>', color=C['c2'], lw=2, alpha=a))
     sp.save(fig, out / f'contracts_step{k}.svg')
 
 def chunk(k):
@@ -182,17 +185,17 @@ def chunk(k):
     sp.save(fig, out / f'chunk_step{k}.svg')
 
 def scoreboard():
-    rows = [('Parameter server', 1280.0, 'bad', '1,280 ms (derived)'), ('Simple tree', 240.0, 'neutral', '240 ms'), ('Flat ring', 39.4, 'c2', '39.4 ms'), ('Hierarchical', 8.3, 'ok', '8.3 ms')]
-    sp.hbars_steps(str(out / 'scoreboard'), rows, 'ms', log=True, xlabel='Time for one 1 GB AllReduce, 64 GPUs (ms, log scale)', size=(5.8, 2.3))
+    rows = [('Parameter server', 1280.0, 'bad', '1,280 ms'), ('Simple tree', 240.0, 'neutral', '240 ms'), ('Flat ring', 39.4, 'c2', '39.4 ms')]
+    sp.hbars_steps(str(out / 'scoreboard'), rows, 'ms', log=True, xlabel='ms for 1 GB on 64 GPUs (log scale)', size=(3.5, 2.3))
 
 def rounds():
     n_ref = int(1024.0)
     N = np.arange(2, n_ref + 1)
-    fig, ax = plt.subplots(figsize=(5.8, 2.15))
+    fig, ax = plt.subplots(figsize=(4.4, 2.7))
     ax.plot(N, 2 * (N - 1), color=C['c2'], lw=3)
     ax.plot(N, 2 * np.log2(N), color=C['c1'], lw=3)
-    ax.text(120, 1500, 'ring: 2(N−1)', color=C['c2_t'], fontsize=13, fontweight='bold')
-    ax.text(560, 170, 'tree: 2 log₂ N', color=C['c1'], fontsize=13, fontweight='bold')
+    ax.text(90, 1500, 'ring: 2(N−1)', color=C['c2_t'], fontsize=13, fontweight='bold')
+    ax.text(420, 130, 'tree: 2 log₂ N', color=C['c1'], fontsize=13, fontweight='bold')
     ax.plot([n_ref], [2046.0], 'o', color=C['c2'], ms=9)
     ax.plot([n_ref], [20.0], 'o', color=C['c1'], ms=9)
     ax.text(1000, 2046.0, '2,046 ', ha='right', va='center', fontsize=12, fontweight='bold', color=C['c2_t'])
@@ -224,7 +227,6 @@ def crossover():
     m_b = 1000000.0
     ax.plot([m_b], [1456.9], 'o', color=C['c2'], ms=8)
     ax.plot([m_b], [1320.0], 'o', color=C['c1'], ms=8)
-    ax.text(1300.0, 8000.0, '1 MB: ring 1,457 μs\n          tree 1,320 μs', ha='left', fontsize=12.5, fontweight='bold', color=C['text'])
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(1000.0, 100000000.0)
@@ -258,6 +260,7 @@ def bw_tiers():
 
 def hier(k):
     fig, ax = blank((5.8, 2.3))
+    fig.subplots_adjust(0, 0, 1, 1)
     ax.set_xlim(-0.2, 10.4)
     ax.set_ylim(-0.35, 4.3)
     nodes, gpus = (4, 4)
@@ -275,7 +278,7 @@ def hier(k):
         ax.plot([1.1, 3 * 1.6 + 0.15], [y, y], color=C['c2'], lw=2.4, alpha=1.0 if k == 2 else 0.2 if k == 3 else 0.0, zorder=0)
     texts = ['1  ReduceScatter, NVLink\n   each GPU keeps one shard: 1.94 ms', '2  AllReduce of the shard,\n   InfiniBand, one ring per\n   GPU position: 4.40 ms', '3  AllGather, NVLink: 1.94 ms']
     for i, t in enumerate(texts):
-        label(ax, 6.55, (3.5, 2.35, 0.75)[i], t, C['c2_t'] if k == i + 1 else C['neutral'], k >= i + 1, fontsize=11, va='top')
+        label(ax, 6.55, (3.5, 2.4, 0.85)[i], t, C['c2_t'] if k == i + 1 else C['neutral'], k >= i + 1, fontsize=12, va='top', linespacing=1.3)
     sp.save(fig, out / f'hier_step{k}.svg')
 
 def a2a_matrix():
@@ -337,7 +340,7 @@ def a2a_hot(k):
     sp.save(fig, out / f'a2a_hot_step{k}.svg')
 
 def payback():
-    fig, ax = plt.subplots(figsize=(5.8, 1.35))
+    fig, ax = plt.subplots(figsize=(5.8, 1.9))
     comm, xfer, codec = (40.0, 5.0, 2.0)
     ax.barh(1, comm, color=C['c2'], height=0.55)
     ax.text(comm + 0.8, 1, '40 ms uncompressed', va='center', fontsize=12, fontweight='bold', color=C['c2_t'])
@@ -544,10 +547,8 @@ def errfb_steps():
                 ax.text(steps[i], 1.04, 'sent 1', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=C['ok'])
             px, py, ha_, va_ = pos[i]
             ax.text(px, py, f'{res[i]:+.1f}', ha=ha_, va=va_, fontsize=10.5, fontweight='bold', color=C['c1'])
-        if k >= 3:
-            ax.text(3.0, -1.04, 'True 1.6 = Sent 2.0 + Res (-0.4)\nNaive (no residual): 0.0', ha='center', va='center', fontsize=10.0, fontweight='bold', color=C['text'], bbox=dict(facecolor='#f8fafc', edgecolor=C['c1'], boxstyle='round,pad=0.30'))
         ax.set_xlim(0.32, 5.78)
-        ax.set_ylim(-1.38, 1.28)
+        ax.set_ylim(-0.78, 1.28)
         ax.set_xticks([1, 2, 3, 4, 5])
         ax.set_yticks([-0.5, 0.0, 0.5, 1.0])
         ax.set_xlabel('Step', fontsize=11.5)
@@ -651,17 +652,17 @@ def horovod_trace_steps():
         ax.set_xlabel('Trace time (ms after 18,500 ms)', fontsize=13)
         sp.save(fig, out / f'horovod_trace_step{k}.svg')
     # Wide vector banner replacing low-res horovod-timeline.png on synthesis slide
-    fig, ax = plt.subplots(figsize=(6.2, 1.32))
+    fig, ax = plt.subplots(figsize=(6.2, 1.55))
     for row in range(5):
         y = 4 - row
         for name, a, b in fast if row < 2 else slow:
             ax.barh(y, b - a, left=a, height=0.68, color=color[name], edgecolor='white', lw=0.6)
     ax.text(-8, 2, 'Five gradient\ntensors', ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
-    ax.text(78, -1.25, 'negotiate: 131 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c3'])
-    ax.text(208, -1.25, 'wait: ~175 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['neutral'])
-    ax.text(342, -1.25, 'NCCL: 19 ms (6%)', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c2_t'])
+    ax.text(78, -1.4, 'negotiate: 131 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c3'])
+    ax.text(208, -1.4, 'wait: ~175 ms', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['neutral'])
+    ax.text(342, -1.4, 'NCCL: 19 ms (6%)', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['c2_t'])
     ax.set_xlim(0, 385)
-    ax.set_ylim(-2.0, 4.55)
+    ax.set_ylim(-2.3, 4.55)
     ax.set_yticks([])
     ax.set_xticks([0, 100, 200, 300])
     ax.set_xticklabels(['0 ms', '100 ms', '200 ms', '300 ms'], fontsize=13)

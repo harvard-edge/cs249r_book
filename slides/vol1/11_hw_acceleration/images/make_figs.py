@@ -150,7 +150,7 @@ for k in (1, 2, 3):
         ax.text(ridge / 1.08 if left else ridge * 1.08, 1.25, f'ridge\n{ridge_text}', color=C[color_key], fontsize=10, fontweight='bold', ha='right' if left else 'left', va='bottom', alpha=alpha)
     sp.save(fig, out / f'roof_h100_step{k}.svg')
 PEAK16 = 989.0
-layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -7), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (9, -2), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (6, 14), 'right'), ('GPT-2 XL QKV prefill', 1046.7, 'compute', (0, -16), 'center')]
+layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -7), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (9, -2), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (0, 16), 'center'), ('GPT-2 XL QKV prefill', 1046.7, 'compute', (0, -16), 'center')]
 reveal = [2, 3, 4, 5]
 for k, shown in enumerate(reveal, start=1):
     fig, ax = roof_axes()
@@ -159,13 +159,22 @@ for k, shown in enumerate(reveal, start=1):
     ax.plot([PEAK16 / BW, XLIM[1]], [PEAK16, PEAK16], color=C['compute'], lw=3)
     ax.plot([PEAK16 / BW] * 2, [YLIM[0], 2.2], color=C['neutral'], lw=1.2, ls=':')
     ax.text(PEAK16 / BW * 1.1, 1.3, 'ridge 295', color=C['neutral'], fontsize=10, ha='left')
-    ax.text(0.02, 0.95, 'FP16 ceiling: 989 TFLOP/s', transform=ax.transAxes, color=C['compute'], fontsize=11, fontweight='bold', ha='left', va='top')
+    ax.plot([XLIM[0], PEAK16 / BW], [PEAK16, PEAK16], color=C['compute'], lw=1.2, ls=':')
+    ax.text(0.55, PEAK16 * 1.2, 'FP16 ceiling: 989 TFLOP/s', color=C['compute'], fontsize=11, fontweight='bold', ha='left', va='bottom')
     for i, (label, x, color_key, offset, align) in enumerate(layers):
         alpha = 1.0 if i < shown else 0.0
         y = min(PEAK16, BW * x)
         ax.plot([x], [y], 'o', ms=10, color=C[color_key], mec='white', mew=1.5, zorder=5, alpha=alpha)
         ax.annotate(label, (x, y), xytext=offset, textcoords='offset points', ha=align, va='center', fontsize=11, fontweight='bold', color=C[color_key], alpha=alpha)
     sp.save(fig, out / f'layers_step{k}.svg')
+# Next-lecture slide: the one operating point it asks about, drawn for a column
+fig, ax = roof_axes(size=(3.5, 2.9))
+slope(ax, PEAK16)
+ax.plot([PEAK16 / BW, XLIM[1]], [PEAK16, PEAK16], color=C['compute'], lw=3)
+ax.plot([563.1], [PEAK16], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5)
+ax.annotate('ResNet-50\nstage-3 conv', (563.1, PEAK16), xytext=(17, -11), textcoords='offset points', ha='center', va='top', fontsize=12, fontweight='bold', color=C['compute'])
+ax.text(0.98, PEAK16 * 1.25, '989 TFLOP/s', transform=ax.get_yaxis_transform(), ha='right', va='bottom', fontsize=12, fontweight='bold', color=C['compute'])
+sp.save(fig, out / 'next_roof.svg')
 crossing = 415.0
 batches = np.logspace(0, np.log10(4096), 200)
 for k in (1, 2, 3):
@@ -340,8 +349,8 @@ def sparse24_hw_svg(step):
     sel_x = [1, 4, 6, 7]
     prods = [2, 12, 24, 35]
     parts = [
-        '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360" viewBox="0 0 900 360">',
-        '<rect width="900" height="360" fill="white"/>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="284" viewBox="0 0 900 284">',
+        '<rect width="900" height="284" fill="white"/>',
         '<defs>',
     ]
     for col in (C['compute'], C['memory'], C['data'], C['neutral']):
@@ -393,19 +402,17 @@ def sparse24_hw_svg(step):
         # Arrow from tags to MUX
         parts.append(sarr(724, 117, 724, 135, C['compute'], 2.0))
 
-    # Step 3: 4 Sparse MACs + sum = 73 + bottom takeaway banner
+    # Step 3: 4 Sparse MACs + sum = 73 
     if step >= 3:
         parts.append(sarr(725, 178, 725, 202, C['data'], 2.8))
         parts.append(sbox(18, 206, 864, 66, '#F7FBF8', C['data'], 2.2, 7))
-        parts.append(svg_text(40, 239, '4 Sparse MACs:', 21, '700', C['data'], 'start'))
+        parts.append(svg_text(40, 239, 'Sparse: 4 MACs', 21, '700', C['data'], 'start'))
         for idx, (pw, sx, pr) in enumerate(zip(packed_w, sel_x, prods)):
             mx = 220 + idx * 126
             parts.append(sbox(mx, 218, 114, 42, C['data_l'], C['data'], 1.8, 5))
             parts.append(svg_text(mx + 57, 239, f'{pw}×{sx} = {pr}', 19, '700', C['text']))
-        parts.append(svg_text(738, 239, '→  Sum = 73', 22, '700', C['data'], 'start'))
+        parts.append(svg_text(738, 239, 'sum 73', 22, '700', C['data'], 'start'))
 
-        parts.append(sbox(18, 288, 864, 54, C['data_l'], C['data'], 2.2, 8))
-        parts.append(svg_text(450, 315, 'Same sum (73 = 73) in half the MACs (4 vs. 8); fixed 2:4 pattern keeps tensor lanes full.', 20, '700', C['data']))
 
     parts.append('</svg>')
     return '\n'.join(parts)

@@ -103,7 +103,9 @@ def roles(step, name='roles', size=(5.9, 2.5), fs=13, legend=True):
     ax.set_xlabel('Share of transcript characters (%)', fontsize=fs - 1)
     ax.tick_params(axis='x', labelsize=fs - 1)
     if not legend:
-        ax.set_ylim(-0.6, len(rows) - 0.4)
+        ax.text(38, len(rows) - 0.35, 'observations', fontsize=fs - 1, color=C['data'], fontweight='bold', ha='center')
+        ax.text(100, len(rows) - 0.35, 'model output', fontsize=fs - 1, color='#334155', fontweight='bold', ha='right')
+        ax.set_ylim(-0.6, len(rows) + 0.1)
         sp.save(fig, out / f'{name}_step{step}.svg')
         return
     ax.text(2, len(rows) - 0.2, 'prompt', fontsize=fs, color=C['neutral'], fontweight='bold')
@@ -250,7 +252,7 @@ def packrows():
     """Napkin Math 16.2: eight padded rows beside the two packed buffers."""
     lens = [32768, 8192, 4096, 2048, 1024, 1024, 512, 512]
     cap = max(lens)
-    fig, axes = plt.subplots(1, 2, figsize=(6.2, 2.4))
+    fig, axes = plt.subplots(1, 2, figsize=(8.0, 2.4))
     padded, packed = [[n] for n in lens], [lens[:1], lens[1:]]
     for ax, rows, title in zip(axes, (padded, packed), ('Padded: 8 rows', 'Packed: 2 buffers')):
         share = 100 * sum(lens) / (cap * len(rows))
@@ -271,7 +273,7 @@ def packrows():
 packrows()
 
 def blockmask(step):
-    s = Svg(640, 396)
+    s = Svg(640, 376)
     n, s1 = (8, 5)
     cell = 32
 
@@ -299,17 +301,14 @@ def blockmask(step):
     s.text(360 + s1 * cell / 2, 46 + 6.75 * cell, '−∞', 26, GRY, bold=True)
     if step < 2:
         s.rect(340, 0, 300, 330, 'white')
-    s.rect(20, 334, 20, 20, '#bae6fd')
-    s.text(46, 351, 'score', 22, INK, anchor='start')
-    s.rect(140, 334, 20, 20, '#e2e8f0')
-    s.text(166, 351, '−∞', 22, INK, anchor='start')
-    s.rect(240, 334, 20, 20, '#fca5a5')
-    s.text(266, 351, 'cross-example', 22, INK, anchor='start')
-    if step >= 3:
-        s.rect(20, 362, 600, 30, '#dcfce7', '#16a34a', rx=6, sw=1.8)
-        s.text(320, 383, 'Row softmax isolates ex. 2: max |Δ| = 0', 21, '#15803d', bold=True)
+    s.rect(20, 350, 20, 20, '#bae6fd')
+    s.text(46, 367, 'score', 22, INK, anchor='start')
+    s.rect(140, 350, 20, 20, '#e2e8f0')
+    s.text(166, 367, '−∞', 22, INK, anchor='start')
+    s.rect(240, 350, 20, 20, '#fca5a5')
+    s.text(266, 367, 'cross-example', 22, INK, anchor='start')
     s.save(f'blockmask_step{step}.svg')
-for k in (1, 2, 3):
+for k in (1, 2):
     blockmask(k)
 
 def offcorpus():
@@ -495,14 +494,4 @@ def _gate(s):
         s.circle(65 + i * 57, 55, 16, P['ok'][0] if i < 3 else P['fault'][0], P['ok'][1] if i < 3 else P['fault'][1], sw=3)
 thumb('gate', _gate)
 
-def _recall(s):
-    for i in range(5):
-        s.rect(10 + i * 58, 35, 50, 40, P['think'][0] if i in (1, 2, 4) else '#f1f5f9', P['think'][1] if i in (1, 2, 4) else '#94a3b8', sw=3, dash=i == 0)
-thumb('recall', _recall)
-
-def _next(s):
-    for i in range(6):
-        s.circle(30 + i * 48, 55, 16, P['ok'][0] if i % 2 == 0 else P['fault'][0], P['ok'][1] if i % 2 == 0 else P['fault'][1], sw=3)
-    s.arrow([(10, 95), (290, 95)], VIO, width=3)
-thumb('next', _next)
 print('figures written')

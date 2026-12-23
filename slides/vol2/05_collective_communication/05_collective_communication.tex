@@ -108,8 +108,8 @@
         opt = tf.train.AdagradOptimizer(0.01)\\
         \textcolor{commamber}{\textbf{opt = hvd.DistributedOptimizer(opt)}}
       \end{tabular}\\[0.25cm]
-      \normalfont\small Horovod replaced the parameter server with a ring AllReduce.\\[0.3cm]
-      \centering\safeimg[width=0.58\textwidth,height=1.7cm,keepaspectratio]{photo-p100-gp100.jpg}\\[0.02cm]
+      \normalfont\small Horovod replaced the parameter server with a ring AllReduce.\par\vspace{0.35cm}
+      \centering\safeimg[width=0.75\textwidth,height=2.4cm,keepaspectratio]{photo-p100-gp100.jpg}\\[0.02cm]
       {\scriptsize\textcolor{midgray}{NVIDIA's Pascal GP100 chip}}
     \end{column}
   \end{columns}
@@ -175,15 +175,11 @@
 
 \begin{frame}{Each way of splitting a model creates its own traffic}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=4.4cm,keepaspectratio]{traffic_step}{3}\\[0.05cm]
-  {\footnotesize\ttfamily\begin{tabular}{@{}l@{}}
-  \textcolor{midgray}{\# torch.distributed}\enspace all\_reduce\enspace all\_gather\_into\_tensor\\
-  reduce\_scatter\_tensor\enspace send\enspace recv\enspace all\_to\_all\_single
-  \end{tabular}}
-  \mlsyscredit{Collective Communication, table 1 (\S5.3), abridged. Function names: PyTorch v2.4.0, torch/distributed/distributed\_c10d.py.}
+  \mlsyssteps[width=0.92\textwidth,height=5.7cm,keepaspectratio]{traffic_step}{3}
+  \mlsyscredit{Collective Communication, table 1 (\S5.3), abridged.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Previewing the parallelism strategies of Lecture 6, five ways of splitting a model map onto the \texttt{torch.distributed} primitives listed below. Data parallelism replicates weights and synchronizes full gradients with AllReduce, making it bandwidth-limited. Sharded data parallelism, such as PyTorch's Fully Sharded Data Parallel (FSDP) and Stage 3 of the Zero Redundancy Optimizer (ZeRO-3), shards weights, gradients, and optimizer state across ranks to save memory, splitting synchronization into many per-layer AllGather and ReduceScatter calls. Tensor parallelism splits weight matrices inside a layer and must sum partial outputs with AllReduce before the next layer can run, placing that collective on the critical path and typically keeping it on fast intra-node links such as NVLink. Pipeline parallelism hands small activations between layer stages with point-to-point Send and Recv, where latency dominates. Expert or embedding parallelism routes Mixture-of-Experts (MoE) tokens or recommender lookups with AllToAll, limited by routing skew and fabric bisection bandwidth, the capacity across the narrowest cut dividing the network in half (Lecture 3).
+    Previewing the parallelism strategies of Lecture 6, five ways of splitting a model map onto the \texttt{torch.distributed} primitives, named \texttt{all\_reduce}, \texttt{all\_gather\_into\_tensor}, \texttt{reduce\_scatter\_tensor}, \texttt{send}, \texttt{recv}, and \texttt{all\_to\_all\_single} in PyTorch v2.4.0. Data parallelism replicates weights and synchronizes full gradients with AllReduce, making it bandwidth-limited. Sharded data parallelism, such as PyTorch's Fully Sharded Data Parallel (FSDP) and Stage 3 of the Zero Redundancy Optimizer (ZeRO-3), shards weights, gradients, and optimizer state across ranks to save memory, splitting synchronization into many per-layer AllGather and ReduceScatter calls. Tensor parallelism splits weight matrices inside a layer and must sum partial outputs with AllReduce before the next layer can run, placing that collective on the critical path and typically keeping it on fast intra-node links such as NVLink. Pipeline parallelism hands small activations between layer stages with point-to-point Send and Recv, where latency dominates. Expert or embedding parallelism routes Mixture-of-Experts (MoE) tokens or recommender lookups with AllToAll, limited by routing skew and fabric bisection bandwidth, the capacity across the narrowest cut dividing the network in half (Lecture 3).
 
     \notecue{Next}{What exact result must each of the four main collectives leave on every rank afterward?}
   }
@@ -296,7 +292,8 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
 \begin{frame}{The same 25 MB bucket takes 3.5$\times$ longer on 1,024 GPUs}
   \centering
-  \small
+  \normalsize
+  \renewcommand{\arraystretch}{1.25}
   \begin{tabular}{@{}lrrrr@{}}
     \toprule
     Ring of a 25 MB bucket, NDR & Chunk & Rounds & Byte term & Total \\
@@ -304,26 +301,33 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     64 GPUs & 390.6 KB & 126 & 1.0 ms & 1.2 ms \\
     1,024 GPUs & \textbf{24.4 KB} & \textbf{2,046} & 1.0 ms & \textbf{4.1 ms} \\
     \bottomrule
-  \end{tabular}\\[0.2cm]
-  \uncover<2->{{\normalsize Latency-bound levers: \textbf{fusion}, \textbf{fewer rounds}, \textbf{hierarchy}.}\\[0.06cm]
-  {\small Fusing 100 messages of 4 KB: $100\alpha = 150~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}\\[0.16cm]
-  {\footnotesize\ttfamily \$ ./build/all\_reduce\_perf -b 8 -e 128M -f 2 -g 8}\\[0.02cm]
-  {\footnotesize\textcolor{midgray}{NVIDIA's nccl-tests sweeps message sizes; the smallest ones measure startup.}}
-  \mlsyscredit{Collective Communication, Napkin Math 5.1 ($\alpha = 1.5~\mu$s, $\beta = 50$ GB/s), \S5.5. Command: nccl-tests README.}
+  \end{tabular}\\[0.55cm]
+  \uncover<2->{{\normalsize Latency-bound levers: \textbf{fusion}, \textbf{fewer rounds}, \textbf{hierarchy}.}\\[0.2cm]
+  {\small Fusing 100 messages of 4 KB: $100\alpha = 150~\mu$s becomes $\alpha + 400~\text{KB}/\beta = 9.5~\mu$s.}}
+  \mlsyscredit{Collective Communication, Napkin Math 5.1 ($\alpha = 1.5~\mu$s, $\beta = 50$ GB/s), \S5.5.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Pricing that 25 MB bucket round by round in Napkin Math 5.1 (InfiniBand NDR, $\alpha = 1.5$ \textmu s, $\beta = 50$ GB/s) shows the cost of dropping below 75 KB. At 64 GPUs, 126 rounds of 9.3 \textmu s take 1.2 ms in total, including 1.0 ms for bytes. At 1,024 GPUs, the byte term stays at 1.0 ms, yet 2,046 rounds of 1.5 \textmu s add 3.1 ms of startup. Total time rises to 4.1 ms, which is $3.5\times$ slower from unrounded values (derived). Three levers address latency-bound traffic, namely fusion, fewer rounds via trees, and hierarchy. Fusion packs 100 transfers of 4 KB together, cutting $100\alpha = 150$ \textmu s down to $\alpha + 400\text{ KB}/\beta = 9.5$ \textmu s, about 16$\times$ faster, as used in Horovod Tensor Fusion and PyTorch buckets. The \texttt{all\_reduce\_perf} sweep from NCCL's benchmark suite isolates fixed $\alpha$ at small sizes, where compression cannot help.
+    Pricing that 25 MB bucket round by round in Napkin Math 5.1 (InfiniBand NDR, $\alpha = 1.5$ \textmu s, $\beta = 50$ GB/s) shows the cost of dropping below 75 KB. At 64 GPUs, 126 rounds of 9.3 \textmu s take 1.2 ms in total, including 1.0 ms for bytes. At 1,024 GPUs, the byte term stays at 1.0 ms, yet 2,046 rounds of 1.5 \textmu s add 3.1 ms of startup. Total time rises to 4.1 ms, which is $3.5\times$ slower from unrounded values (derived). Three levers address latency-bound traffic, namely fusion, fewer rounds via trees, and hierarchy. Fusion packs 100 transfers of 4 KB together, cutting $100\alpha = 150$ \textmu s down to $\alpha + 400\text{ KB}/\beta = 9.5$ \textmu s, about 16$\times$ faster, as used in Horovod Tensor Fusion and PyTorch buckets. The \texttt{all\_reduce\_perf} sweep from NCCL's benchmark suite, run as \texttt{./build/all\_reduce\_perf -b 8 -e 128M -f 2 -g 8}, isolates fixed $\alpha$ at small sizes, where compression cannot help.
 
     \notecue{Next}{The next slide places the ring on the 64-GPU, 1 GB scoreboard beside Uber's parameter server.}
   }
 \end{frame}
 
 \begin{frame}{A parameter server pushes 32.5$\times$ the ring's bytes through one port}
-  \centering
-  \only<1|handout:0>{\safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{scoreboard_step1.pdf}}%
-  \only<2-|handout:1>{\safeimg[width=0.92\textwidth,height=4.6cm,keepaspectratio]{scoreboard_step3.pdf}}\\[0.15cm]
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.58\textwidth}
+      \centering
+      \only<1|handout:0>{\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{scoreboard_step1.pdf}}%
+      \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{scoreboard_step3.pdf}}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{infiniband-switch-cables.jpg}\par
+      {\scriptsize\textcolor{midgray}{InfiniBand cables, one per switch port}\par}
+    \end{column}
+  \end{columns}
+  \vspace{0.15cm}\centering
   {\small\uncover<2->{Some rank must send at least $2\frac{N-1}{N}M$ bytes; the ring meets that bound.}}
-  \mlsyscredit{Collective Communication, \S5.6.1 and \S5.6.2. 1 GB buffer, 64 workers, 50 GB/s. Server time $N M/\beta$ derived; ring byte term 39.4 ms; tree 240 ms (\S5.6.4).}
+  \mlsyscredit{Collective Communication, \S5.6.1 and \S5.6.2. 1 GB buffer, 64 workers, 50 GB/s. Server time $N M/\beta$ derived; ring byte term 39.4 ms; tree 240 ms (\S5.6.4). Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     On large, bandwidth-bound payloads, topology sets the byte ceiling, explaining why Uber's parameter server stalled. On the 64-worker, 1 GB scoreboard over 50 GB/s ports, a single parameter server must receive 64 GB and return 64 GB through one port. That takes $64\text{ GB} / 50\text{ GB/s} = 1{,}280\text{ ms}$ each way (derived), setting a 1,280 ms one-direction bottleneck even if receive and send overlap on a full-duplex link. That is $32.5\times$ slower (near $N/2 = 32$) than the ring's $2\frac{N-1}{N}M/\beta = 39.4\text{ ms}$ byte term, alongside a simple tree at 240 ms (derived in Section 3). Combining $N$ tensors and distributing the result requires moving at least $2(N-1)M$ bytes across all ranks, so at least one rank must send $2\frac{N-1}{N}M$ bytes. The ring meets this full-duplex lower bound, whereas the star topology funnels all traffic through one port.
@@ -348,8 +352,8 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
 \begin{frame}{How long does one 140 GB AllReduce take?}
   \mlsysactivity{Estimate}{2.5 min}
-  \begin{columns}[T]
-    \begin{column}{0.4\textwidth}
+  \begin{columns}[c]
+    \begin{column}{0.38\textwidth}
       \begin{mlsyscard}{mlsysaccent}
         \textbf{Given}\\[0.1cm]
         70B parameters, BF16 gradient\\
@@ -357,18 +361,16 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
         $\beta = 50$ GB/s, $\alpha = 1.5~\mu$s
       \end{mlsyscard}
     \end{column}
-    \begin{column}{0.56\textwidth}
+    \begin{column}{0.6\textwidth}
       \normalsize
       \uncover<2->{$M = 70\times10^9 \times 2~\text{B} = 140$ GB\\[0.15cm]}
       \uncover<3->{Bytes: $2\cdot\frac{63}{64}\cdot\frac{140}{50}$ s $= 5{,}512.5$ ms\\[0.15cm]}
       \uncover<4->{Startup: $126 \times 1.5~\mu$s $= 0.2$ ms\\[0.15cm]}
       \uncover<5->{\textbf{Total $\approx$ 5.5 s per step}, almost all bandwidth.\\[0.1cm]
-      {\small Halving it saves about 4,900 GPU-hours over 100,000 steps.}}
+      {\small Halving it saves about 4,900 GPU-hours\\over 100,000 steps.}}
     \end{column}
   \end{columns}
-  \vspace{0.2cm}\centering
-  {\footnotesize\ttfamily B = algbw * (2*(n-1)/n)\quad\textcolor{midgray}{\# nccl-tests bus bandwidth}}
-  \mlsyscredit{Collective Communication, Napkin Math 5.2 (communication-only baseline; each rank reduces the full gradient). Formula: nccl-tests doc/PERFORMANCE.md.}
+  \mlsyscredit{Collective Communication, Napkin Math 5.2 (communication-only baseline; each rank reduces the full gradient).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Napkin Math 5.2 tests that formula at 70B scale ($\beta = 50$ GB/s, $\alpha = 1.5$ \textmu s). Compute payload, byte term, startup term, total time, and useful levers. Recall Lecture 3's bus bandwidth: \texttt{nccl-tests} scales algorithm bandwidth (\texttt{algbw}, size over time) by $2(n-1)/n$ so healthy rings match link rate.
@@ -396,13 +398,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 \section{Algorithms}
 
 \begin{frame}{A tree needs 20 rounds where a ring needs 2,046}
-  \begin{columns}[c]
-    \begin{column}{0.71\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{rounds.pdf}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{0.57\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{rounds.pdf}
     \end{column}
-    \begin{column}{0.27\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{cscs-alps-hall.jpg}\\[0.05cm]
-      {\scriptsize\textcolor{midgray}{CSCS Alps hall: thousands of GPUs across racks}}
+    \begin{column}{0.41\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{cscs-alps-hall.jpg}\par
+      {\scriptsize\textcolor{midgray}{CSCS Alps hall: thousands of GPUs across racks}\par}
     \end{column}
   \end{columns}
   \vspace{0.08cm}
@@ -429,10 +431,10 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
         $\alpha = 10~\mu$s, $\beta = 10$ GB/s\\
         Tree: $2\log_2 N(\alpha + M/\beta)$
       \end{mlsyscard}
-      \vspace{0.05cm}
+      \vspace{0.15cm}\centering
       \footnotesize
       \uncover<2->{%
-      \begin{tabular}{@{}lrr@{}}
+      \begin{tabular}{@{}l@{\hspace{0.7cm}}r@{\hspace{0.7cm}}r@{}}
         \toprule
         $\mu$s & Ring & Tree \\
         \midrule
@@ -444,8 +446,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \end{column}
     \begin{column}{0.62\textwidth}
       \centering
-      \uncover<3->{\safeimg[width=\textwidth,height=4.15cm,keepaspectratio]{crossover.pdf}\\[0.04cm]
-      {\small $M^* \approx \dfrac{N\alpha\beta}{\log_2 N}$: 1.1 MB here, 7.7 MB on 1,024 NDR GPUs.}}
+      \uncover<3->{\safeimg[width=\textwidth,height=5.4cm,keepaspectratio]{crossover.pdf}}
     \end{column}
   \end{columns}
   \mlsyscredit{Collective Communication, Napkin Math 5.3 and \S5.6.7. Curves: the chapter's two cost models.}
@@ -615,13 +616,12 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
 \begin{frame}{Compression pays when it removes more time than it adds}
   \centering
-  \safeimg[width=0.92\textwidth,height=3.2cm,keepaspectratio]{payback.pdf}\\[0.3cm]
-  {\normalsize Pays only if $t_{\text{codec}} < T_{\text{comm}}\,(1 - 1/r)$, with compression ratio $r$.}\\[0.15cm]
-  {\small Best case for a BF16 gradient: INT8 2$\times$,\quad 1 bit per value 16$\times$,\quad largest 1\% of values 25$\times$.}
-  \mlsyscredit{Collective Communication, Napkin Math 5.7 (assumed 8$\times$ effective, 2 ms codec) and table 12.}
+  \safeimg[width=0.92\textwidth,height=4.3cm,keepaspectratio]{payback.pdf}\\[0.3cm]
+  {\normalsize Pays only if $t_{\text{codec}} < T_{\text{comm}}\,(1 - 1/r)$, with compression ratio $r$.}
+  \mlsyscredit{Collective Communication, Napkin Math 5.7 (assumed 8$\times$ effective, 2 ms codec).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because compression shrinks only the bandwidth term, it helps large payloads well above $\alpha\beta$ and never 4 KB control packets. It pays off only when compression and decompression overhead, called codec time, satisfies $t_{\text{codec}} < T_{\text{comm}}(1 - 1/r)$. In Napkin Math 5.7, compressing the 40 ms flat ring by an effective $8\times$ with a 2 ms codec cuts time to $5 + 2 = 7$ ms, which is $5.7\times$ faster. On a 1 ms NVLink collective, that same 2 ms codec makes the step slower. Headline ratios of $4\times$ for INT8 integer quantization, $50\times$ for keeping Top-1\% values plus indices, and $32\times$ for 1-bit sign encoding are measured against single-precision FP32; the slide shows them halved, against the BF16 gradients used in this lecture. PyTorch's Distributed Data Parallel (DDP) \texttt{fp16\_compress\_hook} provides a $2\times$ FP32-to-FP16 half-precision cast.
+    Because compression shrinks only the bandwidth term, it helps large payloads well above $\alpha\beta$ and never 4 KB control packets. It pays off only when compression and decompression overhead, called codec time, satisfies $t_{\text{codec}} < T_{\text{comm}}(1 - 1/r)$. In Napkin Math 5.7, compressing the 40 ms flat ring by an effective $8\times$ with a 2 ms codec cuts time to $5 + 2 = 7$ ms, which is $5.7\times$ faster. On a 1 ms NVLink collective, that same 2 ms codec makes the step slower. Headline ratios of $4\times$ for INT8 integer quantization, $50\times$ for keeping Top-1\% values plus indices, and $32\times$ for 1-bit sign encoding are measured against single-precision FP32; against the BF16 gradients used in this lecture they halve to $2\times$, $25\times$, and $16\times$ (table 12). PyTorch's Distributed Data Parallel (DDP) \texttt{fp16\_compress\_hook} provides a $2\times$ FP32-to-FP16 half-precision cast.
 
     \notecue{Next}{Even when compression passes that per-step codec test, can slower convergence still turn a speedup into a slowdown?}
   }
@@ -682,19 +682,12 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
 \begin{frame}{1-bit Adam cut communication volume up to 5$\times$}
   \centering
-  \safeimg[width=0.94\textwidth,height=3.1cm,keepaspectratio]{onebit.pdf}\\[0.10cm]
+  \safeimg[width=0.94\textwidth,height=3.1cm,keepaspectratio]{onebit.pdf}\\[0.3cm]
   \begin{columns}[c]
-    \begin{column}{0.50\textwidth}
-      \begin{columns}[c]
-        \begin{column}{0.38\textwidth}
-          \centering\mlsysphoto[width=\textwidth,height=1.5cm,keepaspectratio]{datacenter-server-racks.jpg}
-        \end{column}
-        \begin{column}{0.59\textwidth}
-          \footnotesize Full-precision Adam until variance settles; then 1-bit momentum with a local residual (up to 256 GPUs).
-        \end{column}
-      \end{columns}
+    \begin{column}{0.44\textwidth}
+      \small Full-precision Adam until variance settles; then 1-bit momentum with a local residual.
     \end{column}
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.50\textwidth}
       \scriptsize\ttfamily
       "optimizer": \{\\
       \hspace*{1em}"type": "OneBitAdam",\\
@@ -703,7 +696,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       \hspace*{2em}"comm\_backend\_name": "nccl" \}\}
     \end{column}
   \end{columns}
-  \mlsyscredit{Tang et al. 2021 (1-bit Adam), via Collective Communication, \S5.9.4. Config: DeepSpeed v0.14.0. Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  \mlsyscredit{Tang et al. 2021 (1-bit Adam), via Collective Communication, \S5.9.4. Config: DeepSpeed v0.14.0.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     Error feedback alone is not enough for adaptive optimizers. Because the Adam optimizer divides momentum by the square root of a running variance, raw 1-bit gradient noise destabilizes early training. Microsoft's DeepSpeed distributed training library addresses this with 1-bit Adam (Tang et al., 2021), running uncompressed Adam during an initial warmup phase controlled by \texttt{freeze\_step: 23000} until variance settles, then freezing the variance and compressing momentum to 1-bit signs plus a scale with local error feedback. Across up to 256 GPUs, Tang et al. measured up to $5\times$ less total communication volume, below the raw $32\times$ ratio because of warmup and uncompressed traffic, with up to $3.3\times$ higher throughput on BERT-Large pretraining and 2.9$\times$ on Stanford Question Answering Dataset (SQuAD) fine-tuning at matched convergence. Lecture 11 extends update compression to phone uplinks.
@@ -802,10 +795,9 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
 \begin{frame}{Each Horovod speedup reduced a different cost}
   \centering
-  \safeimg[width=0.96\textwidth,height=2.45cm,keepaspectratio]{horovod_trace_banner.pdf}\\[0.04cm]
-  {\footnotesize ResNet-101 in Horovod's timeline: long negotiate and wait phases; NCCL moves bytes only at the end.}\\[0.08cm]
+  \safeimg[width=0.96\textwidth,height=2.6cm,keepaspectratio]{horovod_trace_banner.pdf}\\[0.2cm]
   \footnotesize
-  \renewcommand{\arraystretch}{1.05}
+  \renewcommand{\arraystretch}{1.15}
   \begin{tabular}{@{}>{\raggedright\arraybackslash}p{6.8cm}>{\raggedright\arraybackslash}p{6.8cm}@{}}
     \toprule
     Horovod measured & Cost it reduced \\
@@ -815,7 +807,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \leavevmode\uncover<3->{RDMA: +3--4\% ResNet, +30\% VGG-16} & \leavevmode\uncover<3->{per-message cost; VGG-16 is byte-heavy} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Sergeev and Del Balso 2018, Sections 7 and 8 (128 Pascal GPUs; Tensor Fusion on TCP; RDMA against 25GbE TCP) and Figure 5 (vector redrawn).}
+  \mlsyscredit{Sergeev and Del Balso 2018, Sections 7 and 8 (128 Pascal GPUs; Tensor Fusion on TCP; RDMA against 25GbE TCP) and Figure 5 (ResNet-101 timeline, redrawn).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     In Uber's Horovod study (Sergeev and Del Balso, 2018, on 128 Pascal GPUs), three published speedups each moved one distinct term of the cost model. First, replacing parameter servers with ring AllReduce lifted scaling from about 50\% to 88\% by removing single-port concentration, illustrating the same bottleneck as the 1,280 ms versus 39.4 ms scoreboard. Second, adding 64 MB Tensor Fusion addressed the long negotiation and wait spans on small ResNet-101 tensors shown in the timeline banner, cutting $\alpha$ startups for gains of up to 65\% over TCP. Third, enabling RDMA (Lecture 3's kernel-bypass transport) lowered per-message cost, accelerating compute-heavy ResNet-101 by only 3 to 4\% while speeding the byte-heavy VGG-16 model by 30\%, because only VGG-16 had communication on its critical path.
@@ -880,7 +872,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DISTRIBUTED TRAINING}}\\[0.5cm]
   {\LARGE\bfseries How should a model too large for one node\\be split across a thousand accelerators?}\\[0.3cm]
-  \mlsysphoto[height=2.6cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.15cm]
+  \mlsysphoto[height=3.0cm,keepaspectratio,trim=0 110 0 90,clip]{google-tpu-v4-board.jpg}\\[0.15cm]
   {\normalsize\textcolor{midgray}{With collectives priced, the next lecture chooses the parallelism split that creates them.}}
   \mlsyscredit{Photo: a TPU v4 board; Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}
   \note{%

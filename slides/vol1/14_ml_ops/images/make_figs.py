@@ -307,21 +307,21 @@ p.append(text((30 + x7 + 80) / 2, 170, f'new code on {UPDATED} of {SERVERS}', 25
 save_svg(p, 'knight_servers.svg')
 
 def ktime(k):
-    p = svg_open(900, 250)
-    p.append(line(20, 130, 880, 130, '#999999', 4, None))
-    marks = [(130, '8:01', 'first automated e-mail:', '“Power Peg disabled”'), (440, '9:30', 'market opens;', '97 e-mails by now'), (770, 'about 10:15', 'about 45 minutes', 'after the open')]
+    # Drawn for a 10.5 cm column beside the photo of the exchange floor.
+    p = svg_open(900, 330)
+    p.append(line(20, 90, 880, 90, '#999999', 4, None))
+    marks = [(145, '8:01', 'first automated e-mail:', '“Power Peg disabled”'), (465, '9:30', 'market opens;', '97 e-mails by now'), (760, 'about 10:15', 'about 45 minutes', 'after the open')]
     for i, (x, t, a_, b_) in enumerate(marks):
         if i == 2 and k < 2:
             continue
         col = C['danger'] if i == 2 else C['text']
-        p.append(f'<circle cx="{x}" cy="130" r="11" fill="{col}"/>')
-        p.append(text(x, 104, t, 27, col, 'bold'))
-        p.append(text(x, 172, a_, 23, C['neutral']))
-        p.append(text(x, 200, b_, 23, C['neutral']))
+        p.append(f'<circle cx="{x}" cy="90" r="12" fill="{col}"/>')
+        p.append(text(x, 58, t, 32, col, 'bold'))
+        p.append(text(x, 138, a_, 27, C['neutral']))
+        p.append(text(x, 171, b_, 27, C['neutral']))
     if k >= 2:
-        p.append(rect(470, 8, 420, 54, C['danger_l'], C['danger'], 2, 8))
-        p.append(text(680, 44, '212 orders: over 4 million executions', 23, C['danger'], 'bold'))
-        p.append(text(450, 240, '154 stocks, over 397 million shares, over $460 million lost', 25, C['danger'], 'bold'))
+        p.append(text(450, 246, '212 orders became over 4 million executions:', 29, C['text']))
+        p.append(text(450, 290, '154 stocks, over 397 million shares', 29, C['text']))
     save_svg(p, f'knight_timeline_step{k}.svg')
 ktime(1)
 ktime(2)
@@ -399,29 +399,27 @@ for k in (1, 2, 3):
     save_svg(p, f'release_step{k}.svg')
 print('release written')
 for k in (1, 2, 3):
-    p = svg_open(560, 420)
-    wv = 'v2' if k == 1 else 'v1 (reverted)'
-    ok = k == 1 or k == 3
-    p.append(rect(4, 8, 250, 86, C['memory_l'], C['memory'], 2.5, 8))
-    p.append(text(129, 44, 'Model weights', 26, C['text'], 'bold'))
-    p.append(text(129, 78, 'v1' if k == 3 else wv, 25, C['memory'], 'bold'))
+    p = svg_open(900, 400)
+    wv = {1: 'v2', 2: 'v1 (reverted)', 3: 'v1'}[k]
+    ok = k != 2
+    p.append(rect(80, 8, 320, 100, C['memory_l'], C['memory'], 2.5, 8))
+    p.append(text(240, 50, 'Model weights', 29, C['text'], 'bold'))
+    p.append(text(240, 88, wv, 28, C['memory'], 'bold'))
     cfill, cst = (C['data_l'], C['data']) if ok else (C['danger_l'], C['danger'])
-    p.append(rect(306, 8, 250, 86, cfill, cst, 2.5, 8))
-    p.append(text(431, 44, 'Embedding cache', 26, C['text'], 'bold'))
-    p.append(text(431, 78, 'v1 vectors' if k == 3 else 'v2 vectors', 25, cst, 'bold'))
+    p.append(rect(500, 8, 320, 100, cfill, cst, 2.5, 8))
+    p.append(text(660, 50, 'Embedding cache', 29, C['text'], 'bold'))
+    p.append(text(660, 88, 'v1 vectors' if k == 3 else 'v2 vectors', 28, cst, 'bold'))
+    p.append(line(403, 58, 494, 58, cst, 3.5, 'd' if ok else 'r'))
     if k == 1:
-        p.append(text(280, 150, 'v2 serving: weights and cache agree', 25, C['data'], 'bold'))
-    if k >= 2:
-        p.append(line(256, 51, 302, 51, C['danger'] if k == 2 else C['data'], 3, 'r' if k == 2 else 'd'))
+        p.append(text(450, 160, 'v2 serving: weights and cache agree', 27, C['data'], 'bold'))
     if k == 2:
-        p.append(text(280, 150, "v1 reads vectors from v2's space", 25, C['danger'], 'bold'))
-        p.append(text(280, 182, '(v2 changed the embedding size)', 23, C['neutral']))
+        p.append(text(450, 160, "v1 reads vectors from v2's space", 27, C['danger'], 'bold'))
+        p.append(text(450, 196, '(v2 changed the embedding size)', 25, C['neutral']))
     if k == 3:
-        p.append(text(280, 146, 'restored together: v1 agrees again', 24, C['data'], 'bold'))
-        p.append(rect(4, 178, 552, 236, '#F7F7F7', C['data'], 2.5, 10))
-        p.append(text(280, 214, 'A tested rollback restores the bundle:', 24, C['data'], 'bold'))
+        p.append(text(450, 160, 'restored together: v1 agrees again', 27, C['data'], 'bold'))
+        p.append(text(80, 240, 'A tested rollback restores the bundle:', 27, C['text'], 'bold', 'start'))
         for j, s_ in enumerate(('weights (v1), from the registry', 'feature transform + cache namespace', 'drain in-flight v2 before releasing it', 'quarantine degraded-window logs')):
-            p.append(text(28, 256 + j * 40, '• ' + s_, 22, C['text'], anchor='start'))
+            p.append(text(80, 280 + j * 37, '• ' + s_, 26, C['text'], anchor='start'))
     save_svg(p, f'rollback_step{k}.svg')
 inputs = [('Code', 'Git commit'), ('Data', 'DVC hash'), ('Config', 'config file'), ('Environment', 'container image')]
 for k in (1, 2):
@@ -470,29 +468,27 @@ for k in (1, 2):
             p.append(line(x + 262, 78, x + 296, 78, '#555555', 3))
     if k == 2:
         checks = ['same outputs, slice by slice', 'peak memory at load', 'warm-up and startup time', 'runtime version pinned']
-        p.append(text(450, 186, 'Check the engine, not the checkpoint:', 25, C['danger'], 'bold'))
+        p.append(text(450, 206, 'Check the engine, not the checkpoint:', 28, C['danger'], 'bold'))
         for i, c_ in enumerate(checks):
-            x = 40 + i % 2 * 440
-            y = 236 + i // 2 * 56
-            p.append(rect(x, y - 34, 400, 48, 'white', C['danger'], 2.5, 8))
-            p.append(text(x + 200, y - 2, c_, 24, C['text'], 'bold'))
+            x = 90 + i % 2 * 420
+            y = 268 + i // 2 * 54
+            p.append(text(x, y, '• ' + c_, 27, C['text'], anchor='start'))
     save_svg(p, f'artifact_step{k}.svg')
-fig, ax = plt.subplots(figsize=(3.0, 1.1))
+fig, ax = plt.subplots(figsize=(6.2, 1.7))
 rows = (('Needed', 745643.5748, 'danger', '745,644'), ('Have', 25000.0, 'data', '25,000'))
 for i, (lab, v, ck, s_) in enumerate(rows):
     y = 1 - i
-    ax.barh(y, v, color=C[ck], height=0.6)
-    ax.text(v * 1.3, y, s_, va='center', fontsize=14, color=C[ck], fontweight='bold')
-    ax.text(700, y, lab + ' ', ha='right', va='center', fontsize=14, color=C['text'], fontweight='bold')
-ax.set_xscale('log')
-ax.minorticks_off()
-ax.set_xlim(1000, 10000000.0)
-ax.set_xticks([1000.0, 10000.0, 100000.0, 1000000.0])
-ax.set_xticklabels(['1K', '10K', '100K', '1M'], fontsize=13.5)
+    ax.barh(y, v, color=C[ck], height=0.62)
+    ax.text(v + 10000, y, s_, va='center', fontsize=13, color=C[ck], fontweight='bold')
+    ax.text(-10000, y, lab, ha='right', va='center', fontsize=13, color=C['text'], fontweight='bold')
+ax.text(15000, 1, 'to see a lift of 0.1 points (5.0 to 5.1%)', va='center', fontsize=12, color='white')
+ax.text(165000, 0, 'sees a lift of about 0.55 points or more (5.0 to 5.55%)', va='center', fontsize=12, color=C['text'], bbox=dict(facecolor='white', edgecolor='none', pad=1))
+ax.set_xlim(0, 1000000)
+ax.set_xticks([0, 200000, 400000, 600000, 800000])
+ax.set_xticklabels(['0', '200K', '400K', '600K', '800K'], fontsize=11)
 ax.set_yticks([])
-ax.set_ylim(-0.6, 1.6)
-ax.spines['left'].set_visible(False)
-ax.set_xlabel('Users per variant (log)', fontsize=14)
+ax.set_ylim(-0.6, 1.5)
+ax.set_xlabel('Users per variant', fontsize=11)
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 sp.save(fig, out / 'ab_users.svg')

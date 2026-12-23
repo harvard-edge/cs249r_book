@@ -92,7 +92,7 @@ hook(out / 'hook_step2.svg', 2)
 def hook_synth(path):
     """The 8,192-GPU step alone, for the closing retrieval slide."""
     comp, exch, bub, step = S8K
-    fig, ax = plt.subplots(figsize=(3.1, 1.45))
+    fig, ax = plt.subplots(figsize=(3.1, 1.15))
     ax.barh(0, comp, color=C1, height=0.6)
     ax.barh(0, exch, left=comp, color=C2, height=0.6)
     ax.barh(0, bub, left=comp + exch, color=C3, height=0.6)
@@ -474,11 +474,11 @@ def anplot(path, k):
 anplot(out / 'an_step1.svg', 1)
 anplot(out / 'an_step2.svg', 2)
 
-# Visual anchor for F3 Recall (C3 chips + 3.05 h failure interval)
+# Visual anchor for F3 Recall (C3 chips; the failure interval is slide text)
 def _recall_c3_mttf():
-    fig, ax = plt.subplots(figsize=(4.2, 1.65))
+    fig, ax = plt.subplots(figsize=(4.2, 0.8))
     ax.set_xlim(0, 10)
-    ax.set_ylim(0, 4.4)
+    ax.set_ylim(2.4, 4.25)
     ax.axis('off')
     chips = [
         ('Compute', 'C1', 0.1, C1L, C1, C1T),
@@ -489,9 +489,6 @@ def _recall_c3_mttf():
         rbox(ax, x, 2.55, 3.15, 1.55, fc, ec, lw=2.0, r=0.18)
         ax.text(x + 1.575, 3.62, tag, ha='center', va='center', fontsize=15, fontweight='bold', color=tc)
         ax.text(x + 1.575, 2.95, name, ha='center', va='center', fontsize=13.5, fontweight='bold', color=tc)
-    rbox(ax, 0.1, 0.15, 9.75, 1.95, REDL, RED, lw=1.8, r=0.16)
-    ax.text(4.975, 1.48, '1 GPU: a failure every 50,000 h', ha='center', va='center', fontsize=13.0, fontweight='bold', color='#b91c1c')
-    ax.text(4.975, 0.68, '16,384 GPUs: every 3.05 h', ha='center', va='center', fontsize=13.0, fontweight='bold', color='#b91c1c')
     sp.save(fig, out / 'recall_c3_mttf.svg')
 
 # Visual anchor for F15 CAP partition vote
@@ -510,33 +507,11 @@ def _cap_partition():
     rbox(ax, 4.85, 2.35, 2.9, 0.95, REDL, RED, lw=2.2, ls='--', r=0.12)
     ax.text(6.3, 2.82, 'W3 silent', ha='center', va='center', fontsize=13, fontweight='bold', color='#b91c1c')
     ax.plot([2.25, 4.8], [2.82, 2.82], color=GRAY, lw=1.8, ls=':')
-    rbox(ax, 4.45, 3.9, 3.5, 0.9, C3L, C3, lw=1.6, r=0.12)
-    ax.text(6.2, 4.35, 'A: halt', ha='center', va='center', fontsize=11, fontweight='bold', color=C3T)
-    rbox(ax, 4.45, 0.75, 3.5, 0.9, C2L, C2, lw=1.6, r=0.12)
-    ax.text(6.2, 1.2, 'B: continue', ha='center', va='center', fontsize=11, fontweight='bold', color=C2T)
     sp.save(fig, out / 'cap_partition.svg')
-
-# Visual anchor for F24 PyTorch step timeline strip
-def _pytorch_step_strip():
-    fig, ax = plt.subplots(figsize=(3.1, 1.15))
-    ax.set_xlim(0, 10)
-    ax.set_ylim(-0.45, 2.65)
-    ax.axis('off')
-    segs = [
-        (0.1, 3.4, C1L, C1, C1T, 'C1', 'fwd+bwd'),
-        (3.65, 3.9, C2L, C2, C2T, 'C2', 'AllReduce'),
-        (7.7, 2.2, C3L, C3, C3T, 'C3', 'barrier'),
-    ]
-    for x, w, fc, ec, tc, top, bot in segs:
-        rbox(ax, x, 0.52, w, 1.8, fc, ec, lw=2.0, r=0.14)
-        ax.text(x + w / 2, 1.75, top, ha='center', va='center', fontsize=15, fontweight='bold', color=tc)
-        ax.text(x + w / 2, 1.0, bot, ha='center', va='center', fontsize=10, fontweight='bold', color=tc)
-    ax.text(5.0, -0.05, 'one sync step (no overlap)', ha='center', va='center', fontsize=12, color=GRAY, fontweight='bold')
-    sp.save(fig, out / 'pytorch_step_strip.svg')
 
 # Visual anchor for F27 Diagnose step profile bar
 def _diagnose_profile():
-    fig, ax = plt.subplots(figsize=(3.4, 1.55))
+    fig, ax = plt.subplots(figsize=(3.4, 1.3))
     ax.barh(0, 0.8, color=C1, height=0.55)
     ax.barh(0, 1.0, left=0.8, color=C2, height=0.55)
     ax.barh(0, 0.2, left=1.8, color=C3, height=0.55)
@@ -545,18 +520,13 @@ def _diagnose_profile():
     ax.text(0.4, 0.44, 'compute', ha='center', va='bottom', fontsize=13.5, fontweight='bold', color=C1T)
     ax.text(1.3, 0.44, 'comm', ha='center', va='bottom', fontsize=13.5, fontweight='bold', color=C2T)
     ax.text(1.9, 0.44, 'sync\n0.2 s', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C3T, linespacing=0.95)
-    ax.text(1.0, -0.58, 'total = 2.0 s  (overlap = 0)', ha='center', va='top', fontsize=13.5, fontweight='bold', color=C['text'])
-    ax.set_xlim(0, 2.2)
-    ax.set_ylim(-0.95, 1.0)
-    ax.set_yticks([])
-    ax.set_xticks([0, 1, 2])
-    ax.spines['left'].set_visible(False)
-    ax.set_xlabel('seconds per step', fontsize=13)
-    ax.tick_params(labelsize=12.5)
+    ax.text(1.0, -0.42, 'one step: 2.0 s, no overlap', ha='center', va='top', fontsize=13, color=C['text'])
+    ax.set_xlim(0, 2.02)
+    ax.set_ylim(-0.8, 1.0)
+    ax.axis('off')
     sp.save(fig, out / 'diagnose_profile.svg')
 
 _recall_c3_mttf()
 _cap_partition()
-_pytorch_step_strip()
 _diagnose_profile()
 print('figures written to', out)

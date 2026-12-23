@@ -22,6 +22,10 @@ MARGINS = {}
 
 def _fixed_save(fig, path):
     if MARGINS:
+        for ax in fig.axes:
+            if ax.get_xscale() == 'linear':
+                ax.set_xticks([0, 10000, 20000])
+                ax.xaxis.set_major_formatter(lambda v, _: comma(v))
         fig.subplots_adjust(**MARGINS)
         fig.savefig(path, format='svg', facecolor='white')
         sp.plt.close(fig)
@@ -32,12 +36,11 @@ sys.path.insert(0, str(out))
 
 def comma(v):
     return f'{v:,.0f}'
-MARGINS.update(left=0.26, right=0.66, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'params', [('Dense layer', 205520896, 'danger', 'about 205.5 million'), ('3×3 convolution', 36864.0, 'compute', '36,864: 5,575× fewer')], 'weights', xlabel='Weights for 64 features from a 224×224×64 input (log scale)', size=sp.SHORT)
-MARGINS.update(left=0.37, right=0.7, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'intensity_cnn', [('Dense layer, batch one', 0.5, 'memory', '0.5'), ('ResNet-50', 80.2, 'compute', '80.2: 160× more')], 'FLOP/byte', xlabel='Arithmetic intensity (FLOP per weight byte, FP32, log scale)', size=sp.SHORT)
-MARGINS.update(left=0.33, right=0.7, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'mnist_detectors', [('32 dense features', 25088.0, 'danger', '25,088'), ('32 shared 3×3 filters', 288.0, 'compute', '288: 87× fewer')], 'weights', xlabel='Weights for 32 feature detectors on a 28×28 image (log scale)', size=sp.SHORT)
+MARGINS.update(left=0.37, right=0.93, bottom=0.3, top=0.97)
+sp.hbars_steps(out / 'intensity_cnn', [('Dense layer, batch one', 0.5, 'memory', '0.5'), ('ResNet-50', 80.2, 'compute', '80.2: 160× more')], 'FLOP/byte', xlabel='FLOP per byte of FP32 weights (log scale)', size=sp.SHORT)
+# Linear axis on purpose: a log axis hides the 87-times gap this slide is about.
+MARGINS.update(left=0.33, right=0.97, bottom=0.3, top=0.97)
+sp.hbars_steps(out / 'mnist_detectors', [('32 dense features', 25088.0, 'danger', '25,088'), ('32 shared 3×3 filters', 288.0, 'compute', '288: 87× fewer')], 'weights', log=False, xlabel='Weights for 32 feature detectors on a 28×28 image', size=sp.SHORT)
 MARGINS.clear()
 
 def conv_slide():

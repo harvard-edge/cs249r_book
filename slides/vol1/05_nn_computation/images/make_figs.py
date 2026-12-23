@@ -71,8 +71,8 @@ for k in (1, 2):
     sp.save(fig, out / f'slopes_step{k}.svg')
 sp.hbars_steps(out / 'transistor_tax', [('ReLU: compare and select', 50, 'compute', '50'), ('Sigmoid: exponential', 2500, 'danger', '2,500  = 50× ReLU')], '', xlabel='Transistor equivalents per activation unit (illustrative ratio; log scale)', size=sp.SHORT)
 fwd = [('Layer 1 MatMul', 6.422528, 'compute', '6,422,528'), ('Layer 2 MatMul', 0.524288, 'compute', '524,288'), ('Layer 3 MatMul', 0.04096, 'compute', '40,960')]
-fwd.append(('Bias + activation, all layers', 12928 / 1000000.0, 'neutral', '12,928  (0.2% of the total)'))
-sp.hbars_steps(out / 'fwd_ops', fwd, '', log=False, xlabel='Million operations for one batch of 32 digits (total about 7 million)')
+fwd.append(('Bias + activation,\nall layers', 12928 / 1000000.0, 'neutral', '12,928  (0.2% of the total)'))
+sp.hbars_steps(out / 'fwd_ops', fwd, '', log=False, xlabel='Million operations, one batch of 32 digits', size=(3.6, 2.6), fontsize=12)
 
 def training_flops(path, step):
     fig, ax = plt.subplots(figsize=(5.8, 2.1))
@@ -114,14 +114,11 @@ def epoch_plot(path, step):
     if step == 1:
         ax.text(80, 0.65, 'Work alone: the accelerator is 67× faster', fontsize=13, color=sp.C['compute'], fontweight='bold')
     else:
-        ax.text(338, 0.65, "fixed overhead: 99.8% of the accelerator's epoch", fontsize=13, fontweight='bold', color=sp.C['neutral'], ha='right', va='center')
-    alpha = 1.0 if step == 2 else 0.0
-    for j, (txt, fc, ec) in enumerate((('arithmetic and data movement', sp.C['compute'], sp.C['compute']), ('fixed per-operation overhead', sp.C['neutral_l'], sp.C['neutral']))):
-        x0, y0 = (5, 2.35 - j * 0.32)
-        ax.add_patch(plt.Rectangle((x0, y0 - 0.1), 14, 0.2, facecolor=fc, edgecolor=ec, lw=0.8, alpha=alpha, clip_on=False))
-        ax.text(x0 + 20, y0, txt, fontsize=13, va='center', color=sp.C['text'], alpha=alpha)
+        ax.text(46 + 225 / 2, 1.3, 'fixed per-operation overhead', fontsize=12, color=sp.C['text'], ha='center', va='center')
+        ax.text(338 / 2, 0, "fixed overhead: 99.8% of the epoch", fontsize=12, color=sp.C['text'], ha='center', va='center')
+    ax.text(0, 1.62, 'arithmetic and data movement', fontsize=12, fontweight='bold', va='bottom', color=sp.C['compute'])
     ax.set_xlim(0, 420)
-    ax.set_ylim(-0.5, 2.5)
+    ax.set_ylim(-0.5, 2.0)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Time for one epoch of MNIST at batch 32 (ms); modeled estimate')
@@ -167,9 +164,9 @@ for k in (1, 2, 3):
     memory_plot(out / f'memory_step{k}.svg', k)
 
 def usci(v):
-    """2.5e-08 -> '2.5×10⁻⁸' for matplotlib labels."""
+    """2.5e-08 -> 2.5×10 with a readable superscript, for matplotlib labels."""
     m, e = f'{v:.1e}'.split('e')
-    return f'{m}×10' + str(int(e)).translate(str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'))
+    return f'{m}×10$^{{\\mathregular{{{int(e)}}}}}$'
 
 def ranges_plot(path, step):
     fig, ax = plt.subplots(figsize=(5.8, 2.0))
@@ -329,7 +326,7 @@ def gd_steps():
         traces.append((title, lr, col, pts))
     step_counts = {1: 1, 2: 3, 3: 6}
     for step, n_upd in step_counts.items():
-        fig, axes = plt.subplots(1, 2, figsize=(6.0, 2.35), sharey=True)
+        fig, axes = plt.subplots(1, 2, figsize=(7.6, 2.7), sharey=True)
         for ax, (title, lr, col, pts) in zip(axes, traces):
             ax.plot(ws, ls, color='#BBBBBB', lw=2.2, zorder=1)
             ax.axvline(w_min, color=K['neutral'], lw=1.0, ls=':', zorder=1)
@@ -341,9 +338,9 @@ def gd_steps():
             ax.scatter(xs[:-1], ys[:-1], s=32, color='white', edgecolors=col, lw=1.6, zorder=4)
             ax.scatter([xs[-1]], [ys[-1]], s=65, color=col, zorder=5)
             ax.text(w_min, -0.75, 'minimum', ha='center', va='top', fontsize=10.5, color=K['neutral'], zorder=2, bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
-            ax.text(0.50, 0.96, f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.3f}' if ys[-1] < 0.01 else f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.2f}',
-                    transform=ax.transAxes, ha='center', va='top', fontsize=10.5, fontweight='bold', color=col,
-                    bbox=dict(facecolor='white', alpha=0.95, edgecolor=col, lw=0.9, pad=2.5))
+            ax.text(0.50, 0.96, f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.3f}' if ys[-1] < 0.01 else f'After {n_upd} {"step" if n_upd == 1 else "steps"}: w = {xs[-1]:.2f}, L = {ys[-1]:.2f}'.replace('-', '−'),
+                    transform=ax.transAxes, ha='center', va='top', fontsize=11.5, color=col,
+                    bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
             ax.set_title(title, fontsize=11.5, fontweight='bold', color=col)
             ax.set_xlim(-1.8, 5.8)
             ax.set_ylim(-2.6, 14.4)
@@ -471,6 +468,17 @@ def mnist_digit():
     side = 28
     return np.array(d['pixels'], dtype=float).reshape(side, side) / (256 - 1)
 
+def mnist_sevens():
+    """Eight 7s from the MNIST test set, one row, unretouched pixels."""
+    d = json.loads((out / 'data' / 'mnist_sevens.json').read_text())
+    fig, axes = plt.subplots(1, len(d['pixels']), figsize=(5.8, 0.7))
+    for ax, px in zip(axes, d['pixels']):
+        ax.imshow(np.array(px, dtype=float).reshape(28, 28), cmap='Greys', interpolation='nearest')
+        ax.axis('off')
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1, wspace=0.05)
+    sp.save(fig, out / 'mnist_sevens.svg')
+mnist_sevens()
+
 def mnist_net(path, step):
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     cols = list(zip((1.9, 3.25, 4.45, 5.5), [784, 128, 64, 10], (7, 6, 5, 4)))
@@ -554,7 +562,7 @@ def risk_coverage():
     ax.set_yticks([0, 1, 2, 3])
     ax.set_yticklabels(['0%', '1%', '2%', '3%'])
     ax.set_xlabel('Digits accepted by the machine (%)')
-    ax.set_ylabel('Error among\naccepted digits')
+    ax.set_ylabel('Error among\naccepted digits', linespacing=1.4)
     ax.text(1.0, 1.02, 'curve schematic; point measured', transform=ax.transAxes, ha='right', va='bottom', fontsize=11, color=K['neutral'])
     ax.grid(axis='y', color=K['grid'], lw=0.5)
     ax.set_axisbelow(True)

@@ -46,7 +46,7 @@ peak_lo = 2012 * 100 + 40
 peak_hi = (2012 + 1) * 100 + 20
 xs = [epiweek_to_date(w) for w in weeks]
 
-def gft_plot(path, cut=None, annotate=False, size=(5.8, 2.6), gft_label=(201027, 9.6), font=11):
+def gft_plot(path, cut=None, annotate=False, size=(7.2, 2.6), gft_label=(201033, 9.85), font=11):
     """gft_label: (epiweek, y) of the top-left corner of the red series label."""
     fig, ax = sp.plt.subplots(figsize=size)
     ax.plot(xs, [cdc[w] for w in weeks], color=C['neutral'], lw=3)
@@ -59,10 +59,11 @@ def gft_plot(path, cut=None, annotate=False, size=(5.8, 2.6), gft_label=(201027,
         ck = max((w for w in weeks if peak_lo <= w <= peak_hi), key=lambda w: cdc[w])
         ax.annotate('10.6%', (epiweek_to_date(pk), gft[pk]), xytext=(8, -2), textcoords='offset points', color=C['danger'], fontsize=12, fontweight='bold', va='center')
         ax.annotate('6.1%', (epiweek_to_date(ck), cdc[ck]), xytext=(-6, 4), textcoords='offset points', ha='right', color=C['neutral'], fontsize=12, fontweight='bold')
-    ax.set_xlim(xs[0], epiweek_to_date(201452))
+    ax.set_xlim(xs[0], epiweek_to_date(201430))
     ax.set_xticks([date(y, 1, 1) for y in range(2011, 2015)])
     ax.set_xticklabels([str(y) for y in range(2011, 2015)])
     ax.set_ylim(0, 11.5)
+    ax.set_yticks(range(0, 11, 2))
     ax.set_ylabel('Flu-like illness\n(% of doctor visits)')
     ax.grid(axis='y', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
@@ -94,8 +95,8 @@ def iron_bars(path, show_double):
     """Stacked memory, compute, and overhead bars with each segment's value
     in ms, so students can halve the memory term and add. Values sit inside
     the segments; the term names sit above the first bar."""
-    fig, ax = sp.plt.subplots(figsize=(4.4, 1.75))
-    ypos = [3.6, 2.75, 1.55, 0.7]
+    fig, ax = sp.plt.subplots(figsize=(4.8, 2.3))
+    ypos = [4.0, 3.2, 1.65, 0.85]
     names = ['ResNet-50\nbatch 64', 'GPT-2 XL decode\nbatch 1']
     rows = []
     for name, (key, sc) in zip(names, (('rn', SimpleNamespace(batch_size=64, efficiency=0.5, hardware=SimpleNamespace(accelerator_count=None, battery_capacity=None, compute=SimpleNamespace(clock_rate=None, core_count=None, fp32_core_count=16896, fp32_cores_per_sm=128, max_registers_per_thread=255, max_threads_per_sm=2048, peak_flops=Q_(989.0, 'TFLOPs / s'), precision_flops={'tf32': Q_(494.5, 'TFLOPs / s'), 'fp16_dense': Q_(989.0, 'TFLOPs / s'), 'fp16_sparse': Q_(1979.0, 'TFLOPs / s'), 'fp8': Q_(1979.0, 'TFLOPs / s'), 'int8': Q_(1979, 'TOPS'), 'tf32_sparse': Q_(989.0, 'TFLOPs / s'), 'int8_sparse': Q_(3958, 'TOPS'), 'fp32': Q_(67.0, 'TFLOPs / s')}, sm_count=132, systolic_array_dim=None, systolic_macs_per_cycle=None, tensor_core_count=528, tensor_cores_per_sm=4, warp_size=32), die_area=Q_(814, 'mm ** 2'), die_to_die_bandwidth=None, dispatch_tax=Q_(0.01, 'ms'), embodied_carbon=Q_(164.0, 'kg'), embodied_carbon_kg=164.0, interconnect=SimpleNamespace(bandwidth=Q_(64.0, 'GB / s'), bandwidth_per_direction=Q_(64.0, 'GB / s'), direction='per_direction', latency=None, name='PCIe Gen5 x16'), memory=SimpleNamespace(bandwidth=Q_(3.35, 'TB / s'), bus_width=None, capacity=Q_(80, 'GiB'), flash_bandwidth=None, flash_capacity=None, hbm_stacks=5, l2_cache=Q_(50, 'MiB'), pin_data_rate=None, register_file_per_sm=Q_(256, 'KiB'), shared_memory_per_sm=Q_(228, 'KiB'), sram_bandwidth=None, sram_capacity=None), metadata=SimpleNamespace(last_verified=None, source_label='NVIDIA H100 datasheet; NVIDIA Hopper Architecture In-Depth; Choquette (2023), IEEE Micro; NVIDIA HGX H100 product carbon footprint', version=None), mig_profiles=None, name='NVIDIA H100', nvlink=SimpleNamespace(bandwidth=Q_(900.0, 'GB / s'), bandwidth_per_direction=Q_(450.0, 'GB / s'), direction='bidirectional_total', latency=Q_(500, 'ns'), name='NVLink 4.0'), release_year=2022, storage=SimpleNamespace(bandwidth=Q_(7.0, 'GB / s'), capacity=Q_(2, 'TiB'), latency=None), tdp=Q_(700, 'W'), tdp_max=None, tdp_min=None, transistor_count=80000000000.0, unit_cost=Q_(25000, 'dollar'), unit_cost_max=Q_(30000, 'dollar')), iron_law=SimpleNamespace(compute_time=Q_(1.061274014, 'ms'), memory_time=Q_(0.1129086787, 'ms'), naive_upgraded_time=Q_(0.8420913464, 'ms'), overhead=Q_(0.51, 'ms'), overlapped_time=Q_(1.571274014, 'ms'), sequential_reduction=0.03352031795, sequential_time=Q_(1.684182693, 'ms'), upgraded_compute_time=Q_(1.061274014, 'ms'), upgraded_memory_time=Q_(0.05645433934, 'ms'), upgraded_overlapped_time=Q_(1.571274014, 'ms'), upgraded_sequential_time=Q_(1.627728353, 'ms')), memory_speedup=2.0, memory_traffic=Q_(0.3782440736, 'GB'), name='ResNet-50 inference at batch 64 on one H100', precision='fp16', result=SimpleNamespace(arithmetic_intensity=Q_(1387.463907, 'flop / B'), bottleneck='Compute', energy=Q_(0.5899796764, 'J'), energy_per_inference=Q_(0.5899796764, 'J'), feasible=True, hfu=0.3377113109, latency=Q_(1.571274014, 'ms'), latency_compute=Q_(1.061274014, 'ms'), latency_memory=Q_(0.1129086787, 'ms'), latency_overhead=Q_(0.51, 'ms'), memory_footprint=Q_(51114064.0, 'B'), mfu=0.3377113109, offload_effective_bw=None, offload_spill_bytes=None, overhead_dominated=False, peak_bw_actual=Q_(3.35, 'TB / s'), peak_flops_actual=Q_(494.5, 'TFLOPs / s'), throughput=Q_(40731.27884, '1 / s')), workload=SimpleNamespace(architecture='CNN', data_rate=None, embedding_entries=None, inference_energy=None, inference_flops=Q_(8200000000.0, 'flop'), layers=50, metadata=SimpleNamespace(last_verified=None, source_label='He et al. (2016), Deep Residual Learning for Image Recognition', version=None), model_size=None, name='ResNet-50', parameter_range_max=None, parameter_range_min=None, parameters=Q_(25557032.0, 'param'), release_year=2015, training_dataset_size=None, width_multiplier=None))), ('g2', SimpleNamespace(batch_size=1, efficiency=0.5, hardware=SimpleNamespace(accelerator_count=None, battery_capacity=None, compute=SimpleNamespace(clock_rate=None, core_count=None, fp32_core_count=16896, fp32_cores_per_sm=128, max_registers_per_thread=255, max_threads_per_sm=2048, peak_flops=Q_(989.0, 'TFLOPs / s'), precision_flops={'tf32': Q_(494.5, 'TFLOPs / s'), 'fp16_dense': Q_(989.0, 'TFLOPs / s'), 'fp16_sparse': Q_(1979.0, 'TFLOPs / s'), 'fp8': Q_(1979.0, 'TFLOPs / s'), 'int8': Q_(1979, 'TOPS'), 'tf32_sparse': Q_(989.0, 'TFLOPs / s'), 'int8_sparse': Q_(3958, 'TOPS'), 'fp32': Q_(67.0, 'TFLOPs / s')}, sm_count=132, systolic_array_dim=None, systolic_macs_per_cycle=None, tensor_core_count=528, tensor_cores_per_sm=4, warp_size=32), die_area=Q_(814, 'mm ** 2'), die_to_die_bandwidth=None, dispatch_tax=Q_(0.01, 'ms'), embodied_carbon=Q_(164.0, 'kg'), embodied_carbon_kg=164.0, interconnect=SimpleNamespace(bandwidth=Q_(64.0, 'GB / s'), bandwidth_per_direction=Q_(64.0, 'GB / s'), direction='per_direction', latency=None, name='PCIe Gen5 x16'), memory=SimpleNamespace(bandwidth=Q_(3.35, 'TB / s'), bus_width=None, capacity=Q_(80, 'GiB'), flash_bandwidth=None, flash_capacity=None, hbm_stacks=5, l2_cache=Q_(50, 'MiB'), pin_data_rate=None, register_file_per_sm=Q_(256, 'KiB'), shared_memory_per_sm=Q_(228, 'KiB'), sram_bandwidth=None, sram_capacity=None), metadata=SimpleNamespace(last_verified=None, source_label='NVIDIA H100 datasheet; NVIDIA Hopper Architecture In-Depth; Choquette (2023), IEEE Micro; NVIDIA HGX H100 product carbon footprint', version=None), mig_profiles=None, name='NVIDIA H100', nvlink=SimpleNamespace(bandwidth=Q_(900.0, 'GB / s'), bandwidth_per_direction=Q_(450.0, 'GB / s'), direction='bidirectional_total', latency=Q_(500, 'ns'), name='NVLink 4.0'), release_year=2022, storage=SimpleNamespace(bandwidth=Q_(7.0, 'GB / s'), capacity=Q_(2, 'TiB'), latency=None), tdp=Q_(700, 'W'), tdp_max=None, tdp_min=None, transistor_count=80000000000.0, unit_cost=Q_(25000, 'dollar'), unit_cost_max=Q_(30000, 'dollar')), iron_law=SimpleNamespace(compute_time=Q_(0.006066734075, 'ms'), memory_time=Q_(0.9850746269, 'ms'), naive_upgraded_time=Q_(0.7405706805, 'ms'), overhead=Q_(0.49, 'ms'), overlapped_time=Q_(1.475074627, 'ms'), sequential_reduction=0.3325390313, sequential_time=Q_(1.481141361, 'ms'), upgraded_compute_time=Q_(0.006066734075, 'ms'), upgraded_memory_time=Q_(0.4925373134, 'ms'), upgraded_overlapped_time=Q_(0.9825373134, 'ms'), upgraded_sequential_time=Q_(0.9886040475, 'ms')), memory_speedup=2.0, memory_traffic=Q_(3.3, 'GB'), name='GPT-2 XL decoding one token for one user on one H100', precision='fp16', result=SimpleNamespace(arithmetic_intensity=Q_(0.9090909091, 'flop / B'), bottleneck='Memory', energy=Q_(0.3112520215, 'J'), energy_per_inference=Q_(0.3112520215, 'J'), feasible=True, hfu=0.002056415982, latency=Q_(1.475074627, 'ms'), latency_compute=Q_(0.006066734075, 'ms'), latency_memory=Q_(0.9850746269, 'ms'), latency_overhead=Q_(0.49, 'ms'), memory_footprint=Q_(3000000000.0, 'B'), mfu=0.002056415982, offload_effective_bw=None, offload_spill_bytes=None, overhead_dominated=False, peak_bw_actual=Q_(3.35, 'TB / s'), peak_flops_actual=Q_(494.5, 'TFLOPs / s'), throughput=Q_(677.9318021, '1 / s')), workload=SimpleNamespace(architecture='Transformer', context_length=1024, data_rate=None, embedding_entries=None, head_dim=None, head_width=64, heads=25, hidden_dim=1600, inference_energy=None, inference_flops=Q_(3000000000.0, 'flop'), kv_heads=None, kv_lora_rank=None, kv_width=1600, layers=48, metadata=SimpleNamespace(last_verified=None, source_label='Radford et al. (2019), Language Models are Unsupervised Multitask Learners', version=None), model_size=None, name='GPT-2 (1.5B)', parameter_range_max=None, parameter_range_min=None, parameters=Q_(1500000000.0, 'param'), qk_rope_head_dim=None, queries_per_kv_head=1, release_year=None, training_accelerators_ref=None, training_co2e=None, training_dataset_size=Q_(40, 'GB'), training_days_ref=None, training_energy_mwh=None, training_gpu_days=None, training_hardware_label=None, training_ops=Q_(1.5e+21, 'flop'), training_tokens=None, vocab_size=50257))))):
@@ -132,7 +133,7 @@ def iron_bars(path, show_double):
     ax.spines['left'].set_visible(False)
     ax.set_xlim(0, 3.15)
     ax.set_xticks([0, 0.5, 1.0, 1.5, 2.0, 2.5])
-    ax.set_ylim(0.3, 4.45)
+    ax.set_ylim(0.4, 4.85)
     ax.set_xlabel('Time per step on one H100 (ms)')
     ax.grid(axis='x', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
@@ -141,7 +142,7 @@ iron_bars(out / 'ironlaw_bars_step1.svg', False)
 iron_bars(out / 'ironlaw_bars_step2.svg', True)
 
 def degradation(path, step):
-    fig, ax = sp.plt.subplots(figsize=(3.9, 1.2))
+    fig, ax = sp.plt.subplots(figsize=(4.4, 1.5))
     winter = 0.6
     xs_line = [0, 1]
     r0, r1 = (95.0, 85.0)
@@ -163,7 +164,7 @@ def degradation(path, step):
     ax.set_xlim(0, 1)
     ax.set_ylim(75, 101)
     ax.set_xticks([0])
-    ax.set_xticklabels(['training conditions'])
+    ax.set_xticklabels(['training conditions'], ha='left')
     ax.set_yticks([80, 90, 100])
     ax.set_xlabel('Distance from the training data (drift)', labelpad=2)
     ax.set_ylabel('Recall (%)')
@@ -211,8 +212,8 @@ ax.scatter([a[1] for a in ALGO], [a[2] for a in ALGO], s=60, color=C['compute'],
 for name, yr, f in ALGO:
     if name in ('AlexNet', 'MobileNet-v2', 'EfficientNet-B0'):
         lab = 'EfficientNet: 44×' if name == 'EfficientNet-B0' else name
-        off = {'AlexNet': (0, 10), 'MobileNet-v2': (8, -6), 'EfficientNet-B0': (-6, 0)}[name]
-        ax.annotate(lab, (yr, f), xytext=off, textcoords='offset points', ha={'EfficientNet-B0': 'right', 'MobileNet-v2': 'left'}.get(name, 'center'), va='bottom' if name == 'AlexNet' else 'center', fontsize=11, fontweight='bold', color=C['compute'] if name == 'EfficientNet-B0' else C['text'])
+        off = {'AlexNet': (2, 12), 'MobileNet-v2': (8, -6), 'EfficientNet-B0': (-6, 0)}[name]
+        ax.annotate(lab, (yr, f), xytext=off, textcoords='offset points', ha='right' if name == 'EfficientNet-B0' else 'left', va='center', fontsize=11, fontweight='bold', color=C['compute'] if name == 'EfficientNet-B0' else C['text'])
 ax.set_xlim(2012, 2020)
 ax.set_ylim(0, 50)
 ax.set_xticks([2012, 2014, 2016, 2018, 2020])
@@ -228,6 +229,7 @@ for name, yr, fl in COMP:
         off = {'AlexNet': (8, -3), 'GPT-3': (-6, 6), 'GPT-4-class': (-6, 6)}[name]
         ax.annotate(name, (yr, fl), xytext=off, textcoords='offset points', ha='left' if name == 'AlexNet' else 'right', va='center' if name == 'AlexNet' else 'bottom', fontsize=11, fontweight='bold', color=C['text'])
 ax.set_yscale('log')
+ax.set_ylim(bottom=1e17)
 ax.set_xlim(2011, 2026)
 ax.set_xticks([2012, 2016, 2020, 2024])
 ax.set_ylabel('Training compute (FLOPs)')
@@ -238,15 +240,15 @@ ax.set_axisbelow(True)
 sp.save(fig, out / 'compute_growth.svg')
 print('literature figures written')
 REC = [('pnasnet_large_tf', 82.9, 72.2), ('pnasnet5large', 82.7, 72.1), ('nasnet_large_tf', 82.7, 72.2), ('nasnetalarge', 82.5, 72.2), ('senet154', 81.3, 70.5), ('polynet', 80.9, 70.3), ('inception_resnet_v2_tf', 80.4, 69.7), ('inceptionresnetv2', 80.3, 69.6), ('se_resnext101_32x4d', 80.2, 69.3), ('inception_v4_tf', 80.2, 68.8), ('inceptionv4', 80.1, 69.1), ('dpn107', 79.7, 68.1), ('dpn131', 79.4, 67.9), ('dpn92', 79.4, 67.3), ('dpn98', 79.2, 67.8), ('se_resnext50_32x4d', 79.1, 67.9), ('resnext101_64x4d', 79.0, 67.1), ('xception', 78.8, 67.2), ('se_resnet152', 78.7, 67.5), ('se_resnet101', 78.4, 67.2), ('resnet152', 78.3, 67.0), ('resnext101_32x4d', 78.2, 66.2), ('inception_v3_tf', 78.0, 66.1), ('resnet_v2_152_tf', 77.8, 66.1), ('se_resnet50', 77.6, 66.2), ('fbresnet152', 77.4, 65.8), ('resnet101', 77.4, 65.7), ('inceptionv3', 77.3, 65.7), ('inception_v3', 77.2, 65.4), ('densenet161', 77.1, 65.3), ('dpn68b', 77.0, 64.7), ('resnet_v2_101_tf', 77.0, 64.6), ('densenet201', 76.9, 64.7), ('resnet_v1_152_tf', 76.8, 64.6), ('resnet_v1_101_tf', 76.4, 64.5), ('cafferesnet101', 76.2, 64.3), ('resnet50', 76.1, 63.3), ('dpn68', 75.9, 63.4), ('densenet169', 75.6, 63.9), ('resnet_v2_50_tf', 75.6, 62.7), ('resnet_v1_50_tf', 75.2, 62.6), ('densenet121', 74.4, 62.2), ('vgg19_bn', 74.2, 61.9), ('pnasnet_mobile_tf', 74.1, 60.9), ('nasnetamobile', 74.1, 61.6), ('inception_v2_tf', 74.0, 61.2), ('nasnet_mobile_tf', 74.0, 60.8), ('bninception', 73.5, 62.1), ('vgg16_bn', 73.4, 60.8), ('resnet34', 73.3, 61.2), ('vgg19', 72.4, 59.7), ('vgg16', 71.6, 58.8), ('vgg13_bn', 71.6, 59.0), ('mobilenet_v1_tf', 71.0, 57.4), ('vgg_19_tf', 71.0, 58.6), ('vgg_16_tf', 70.9, 58.4), ('vgg11_bn', 70.4, 57.4), ('vgg13', 69.9, 57.1), ('inception_v1_tf', 69.8, 56.6), ('resnet18', 69.8, 57.2), ('vgg11', 69.0, 55.8), ('squeezenet1_1', 58.2, 45.3), ('squeezenet1_0', 58.1, 45.0), ('alexnet', 56.5, 44.0), ('fv_64k', 35.1, 24.1), ('fv_16k', 28.3, 19.2), ('fv_4k', 21.2, 15.0)]
-fig, ax = sp.plt.subplots(figsize=(5.4, 1.6))
+fig, ax = sp.plt.subplots(figsize=(5.8, 2.5))
 ox = [r[1] for r in REC]
 ny = [r[2] for r in REC]
 slope, icpt = (0.9676271793, -9.452284493)
 ax.plot([15, 90], [15, 90], color=C['neutral'], lw=1.5, ls='--', zorder=1)
-ax.text(54, 57, 'no loss (new = original)', color=C['neutral'], fontsize=11, rotation=0, ha='right', va='bottom')
+ax.text(58, 63, 'no loss (new = original)', color=C['neutral'], fontsize=11, rotation=0, ha='right', va='bottom')
 ax.plot([18, 86], [icpt + slope * 18, icpt + slope * 86], color=C['danger'], lw=2.2, zorder=2)
-ax.scatter(ox, ny, s=34, color=C['compute'], edgecolors='white', linewidths=0.6, zorder=3)
-ax.text(55, 30, 'fit: new = 0.97 × original − 9.5', color=C['danger'], fontsize=12, fontweight='bold', ha='left')
+ax.scatter(ox, ny, s=34, color=C['compute'], edgecolors='none', alpha=0.6, zorder=3)
+ax.text(50, 26, 'fit: new = 0.97 × original − 9.5', color=C['danger'], fontsize=12, fontweight='bold', ha='left')
 ax.text(19, 84, '67 models', color=C['compute'], fontsize=12, fontweight='bold', ha='left', va='top')
 ax.set_xlim(15, 90)
 ax.set_ylim(10, 90)
@@ -260,7 +262,7 @@ sp.save(fig, out / 'recht_scatter.svg')
 H100_RUN, H200_RUN, CTS_RUN = ({'system': 'DGX-H100_H100-SXM-80GBx8_TRT', 'accelerator': 'H100', 'accelerators': 8.0, 'tokens_per_s': 21805.8, 'result': 'VALID'}, {'system': 'H200-SXM-141GBx8_TRT', 'accelerator': 'H200', 'accelerators': 8.0, 'tokens_per_s': 27738.3, 'result': 'VALID'}, {'system': 'H200-SXM-141GB-CTSx8_TRT', 'accelerator': 'H200', 'accelerators': 8.0, 'tokens_per_s': 31712.0, 'result': 'VALID'})
 bw_ratio = 1.432835821
 rows = [('H100, 700 W', H100_RUN, 'neutral', '1.00', 'mlperf_h100_tps_c'), ('H200, 700 W', H200_RUN, 'memory', '1.27', 'mlperf_h200_tps_c'), ('H200, 1000 W', CTS_RUN, 'memory', '1.45', 'mlperf_cts_tps_c')]
-fig, ax = sp.plt.subplots(figsize=(5.0, 1.3))
+fig, ax = sp.plt.subplots(figsize=(4.2, 2.3))
 for i, (lab, run, ck, mult, tkey) in enumerate(rows):
     y = len(rows) - 1 - i
     r = run['tokens_per_s'] / H100_RUN['tokens_per_s']
@@ -271,7 +273,7 @@ for i, (lab, run, ck, mult, tkey) in enumerate(rows):
 ax.axvline(1.0, color=C['compute'], lw=1.8, ls='--', zorder=0)
 ax.text(0.98, 2.45, 'compute ratio 1.00', color=C['compute'], fontsize=10, ha='right', va='bottom', fontweight='bold')
 ax.axvline(bw_ratio, color=C['memory'], lw=1.8, ls='--', zorder=0)
-ax.text(bw_ratio + 0.02, 2.45, 'bandwidth ratio 1.43', color=C['memory'], fontsize=10, ha='left', va='bottom', fontweight='bold')
+ax.text(bw_ratio + 0.04, 2.45, 'bandwidth ratio 1.43', color=C['memory'], fontsize=10, ha='left', va='bottom', fontweight='bold')
 ax.set_xlim(0, 2.2)
 ax.set_ylim(-0.5, 2.95)
 ax.set_yticks([])

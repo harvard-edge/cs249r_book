@@ -163,7 +163,7 @@ for k in (1, 2):
         ax.barh(y, comp, color=V['c1'], height=0.6, alpha=a)
         ax.barh(y, comm, left=comp, color=V['c2'], height=0.6, alpha=a)
         ax.text(-60, y, name, ha='right', va='center', fontsize=12, fontweight='bold')
-        label(ax, comp + comm + 80, y, f'{total} ms   {eff}', C['data'] if i == 0 else C['danger'], shown, va='center', fontsize=12.5)
+        label(ax, comp + comm + 80, y, f'{eff} efficient', C['data'] if i == 0 else C['danger'], shown, va='center', fontsize=12.5)
     label(ax, 900, 1, 'compute', 'white', True, ha='center', va='center', fontsize=11)
     label(ax, 900, 0, 'compute', 'white', k >= 2, ha='center', va='center', fontsize=11)
     label(ax, 1800.0 + 3611.7 / 2, 0, 'communication 3,612 ms', 'white', k >= 2, ha='center', va='center', fontsize=11)
@@ -269,11 +269,9 @@ sweep = sorted(((r['global_batch'], r['top1_error_pct']) for r in ({'source': 't
 bs = [b for b, _ in sweep]
 err = [e for _, e in sweep]
 fig, ax = plt.subplots(figsize=(5.4, 3.4))
-ax.axvspan(11000, 90000, color=C['danger_l'], zorder=0)
 ax.plot(bs, err, '-o', color=C['memory'], lw=3, ms=8, zorder=3)
 ax.annotate(f'{k8}: 23.74%', (8192.0, 23.74), xytext=(-110, 22), textcoords='offset points', fontsize=15, fontweight='bold', color=C['memory'])
-ax.annotate('64k: 33.96%', (bs[-1], err[-1]), xytext=(-125, -6), textcoords='offset points', fontsize=15, fontweight='bold', color=C['danger'])
-ax.text(14000, 31, f'past\n{k8}', fontsize=15, fontweight='bold', color=C['danger'])
+ax.annotate('64k: 33.96%', (bs[-1], err[-1]), xytext=(-100, -6), textcoords='offset points', fontsize=15, fontweight='bold', color=C['danger'])
 ax.set_xscale('log', base=2)
 ax.set_xticks([128, 512, 2048, 8192, 32768])
 ax.set_xticklabels(['128', '512', '2k', '8k', '32k'])
@@ -306,10 +304,13 @@ fig, ax = plt.subplots(figsize=(5.8, 2.35))
 ax.plot(gx, gy, '--s', color=C['memory'], lw=2.5, ms=7)
 ax.plot(mx, my, '-o', color=C['danger'], lw=2.5, ms=7)
 for x, y, lab in zip(gx, gy, gl):
-    ax.annotate(lab, (x, y), xytext=(0, 9) if lab == 'B300' else (0, -16), textcoords='offset points', ha='center', fontsize=10.5, fontweight='bold', color=C['memory'])
-offs = {'AlexNet': (4, -16), '': (0, 0), 'GPT-2': (8, -12), 'GPT-3': (-10, 8), 'PaLM': (0, 9), 'Llama 3 405B': (0, 9)}
+    above = lab in ('A100', 'H100', 'B300')
+    ax.annotate(lab, (x, y), xytext=(-3 if lab == 'A100' else 0, 9 if above else -16), textcoords='offset points', ha='left' if lab == 'A100' else 'center', fontsize=10.5, fontweight='bold', color=C['memory'])
+offs = {'AlexNet': (4, -16), '': (0, 0), 'GPT-2': (8, -12), 'PaLM': (0, 9), 'Llama 3 405B': (0, 9)}
 for x, y, lab in zip(mx, my, ml):
-    ax.annotate(lab, (x, y), xytext=offs[lab], textcoords='offset points', ha='right' if lab == 'GPT-3' else 'left' if lab == 'GPT-2' else 'center', fontsize=10.5, fontweight='bold', color=C['danger'])
+    if lab == 'GPT-3':
+        continue  # named by the callout
+    ax.annotate(lab, (x, y), xytext=offs[lab], textcoords='offset points', ha='left' if lab == 'GPT-2' else 'center', fontsize=10.5, fontweight='bold', color=C['danger'])
 ax.annotate('GPT-3: 2.8 TB of state,\n35× one 80 GB GPU', (2020.4, gpt3['Memory_GB']), xytext=(2013.6, 1500), fontsize=11, fontweight='bold', color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text'], lw=1.2))
 ax.text(2012.3, 70, "one accelerator's memory", fontsize=11, fontweight='bold', color=C['memory'])
 ax.text(2015.6, 0.35, 'training state, 16 B per parameter', fontsize=11, fontweight='bold', color=C['danger'])
@@ -552,21 +553,16 @@ for k in (1, 2, 3):
         rx = 340 + ri * 66
         s.rect(rx, 64, 58, 38, V['c1_l'], V['c1'], sw=1.6, rx=4, op=op2)
         s.text(rx + 29, 83, f'R{ri}', 19, V['c1'], op=op2)
-    s.line(369, 102, 498, 144, V['c2'], 3, arrow=True, op=op2)
-    s.line(435, 102, 369, 144, V['c2'], 2.2, arrow=True, op=op2)
-    s.line(501, 102, 567, 144, V['c2'], 2.2, arrow=True, op=op2)
-    s.rect(380, 113, 180, 26, '#f8fafc', 'none', sw=0, rx=4, op=op2)
-    s.text(470, 126, 'Dispatch AllToAll', 19, '#b45309', op=op2)
+    for r_from, e_to in ((0, 2), (1, 0), (2, 3), (3, 2)):
+        s.line(369 + r_from * 66, 103, 369 + e_to * 66 + (-10 if (r_from, e_to) == (0, 2) else 10 if (r_from, e_to) == (3, 2) else 0), 149, V['c2'], 2.6, arrow=True, op=op2)
     for ei in range(4):
         ex = 340 + ei * 66
         fc = V['bad_l'] if ei == 2 else V['c2_l']
         ec = V['bad'] if ei == 2 else V['c2']
-        s.rect(ex, 148, 58, 44, fc, ec, sw=2, rx=4, op=op2)
-        s.text(ex + 29, 170, f'E{ei}', 19, V['bad'] if ei == 2 else '#b45309', op=op2)
-    s.line(498, 192, 369, 232, V['c2'], 3, arrow=True, op=op2)
-    s.rect(380, 205, 180, 26, '#f8fafc', 'none', sw=0, rx=4, op=op2)
-    s.text(470, 218, 'Combine AllToAll', 19, '#b45309', op=op2)
-    s.text(470, 254, '2 AllToAlls per MoE layer', 19, V['text'], op=op2)
+        s.rect(ex, 152, 58, 44, fc, ec, sw=2, rx=4, op=op2)
+        s.text(ex + 29, 174, f'E{ei}', 19, V['bad'] if ei == 2 else '#b45309', op=op2)
+    s.text(470, 222, 'One AllToAll dispatches,', 19, V['text'], op=op2)
+    s.text(470, 246, 'a second one combines', 19, V['text'], op=op2)
     s.text(470, 286, 'A popular expert (E2)', 18, V['bad'], op=op2)
     s.text(470, 308, 'overflows its buffer', 18, V['bad'], op=op2)
     # Panel 3: DLRM Embeddings
@@ -593,15 +589,15 @@ for k in (1, 2):
         f = np.array([calc_pipeline_bubble(p, int(mm)) for mm in m])
         ax.plot(m, 100 * f, color=col, lw=2.6, alpha=1 if show else 0)
         label(ax, 240, ly, f'p = {p} stages', col, show, fontsize=15, ha='right')
-    pts = [(SimpleNamespace(bubble=0.4285714286, fill_slots=3, idle_slots=6, microbatches=4, name='GPipe, four stages and four microbatches', phase_slots=7, slots=14, stages=4), C['memory'], 'p=4, m=4: 43%', None, True), (SimpleNamespace(bubble=0.1794871795, fill_slots=7, idle_slots=14, microbatches=32, name='Eight pipeline stages at 32 microbatches', phase_slots=39, slots=78, stages=8), C['compute'], 'p=8, m=32: 18%', None, True), (SimpleNamespace(bubble=0.3191489362, fill_slots=15, idle_slots=30, microbatches=32, name='Sixteen pipeline stages at 32 microbatches', phase_slots=47, slots=94, stages=16), C['network'], 'm=32: 32%', (10, 14), k >= 2)]
+    pts = [(SimpleNamespace(bubble=0.4285714286, fill_slots=3, idle_slots=6, microbatches=4, name='GPipe, four stages and four microbatches', phase_slots=7, slots=14, stages=4), C['memory'], 'm=4: 43%', None, True), (SimpleNamespace(bubble=0.1794871795, fill_slots=7, idle_slots=14, microbatches=32, name='Eight pipeline stages at 32 microbatches', phase_slots=39, slots=78, stages=8), C['compute'], 'm=32: 18%', None, True), (SimpleNamespace(bubble=0.3191489362, fill_slots=15, idle_slots=30, microbatches=32, name='Sixteen pipeline stages at 32 microbatches', phase_slots=47, slots=94, stages=16), C['network'], 'm=32: 32%', (10, 14), k >= 2)]
     for sc, col, lab, off, show in pts:
         p, mm, v = (sc.stages, sc.microbatches, 100 * sc.bubble)
         ax.plot([mm], [v], 'o', ms=9, color=col, mec='white', mew=1.5, alpha=1 if show else 0)
         if p == 4:
-            ax.annotate(lab, (mm, v), xytext=(1.15, 19), fontsize=14, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
+            ax.annotate(lab, (mm, v), xytext=(-8, -16), textcoords='offset points', ha='right', fontsize=14, fontweight='bold', color=col)
             continue
         if p == 8:
-            ax.annotate(lab, (mm, v), xytext=(46, 26), fontsize=13.5, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
+            ax.annotate(lab, (mm, v), xytext=(68, 27), fontsize=13.5, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
             continue
         ax.annotate(lab, (mm, v), xytext=off, textcoords='offset points', fontsize=14, fontweight='bold', color=col, alpha=1 if show else 0)
     ax.axhline(10.0, color=C['neutral'], lw=1.4, ls='--')
@@ -700,11 +696,12 @@ for k in (1, 2, 3, 4):
             a1.barh(y, 100 * eff, color=C['memory'], height=0.56, alpha=1 if sh else 0)
             label(a1, 100 * eff + 2, y, f'{100 * eff:.0f}%', C['memory'], sh, va='center', fontsize=12.5)
         col = C['danger'] if mem > cap else C['data']
-        a2.barh(y, mem, color=col, height=0.56, alpha=1 if sh else 0)
-        label(a2, max(mem, cap) * 1.15, y, f'{mem_s} GB', col, sh, va='center', fontsize=12.5)
+        ym, hm = (y + 0.17, 0.3) if z1 else (y, 0.56)
+        a2.barh(ym, mem, color=col, height=hm, alpha=1 if sh else 0)
+        label(a2, max(mem, cap) * (1.25 if z1 else 1.15), ym + (0.05 if z1 else 0), f'{mem_s} GB', col, sh, va='center', fontsize=12.5)
         if z1:
-            a2.barh(y - 0.4, z1, color=C['data'], height=0.22, alpha=1 if sh else 0)
-            label(a2, 1500, y - 0.02, f'({z1:.0f} with ZeRO-1)', C['data'], sh, va='center', fontsize=10.5)
+            a2.barh(y - 0.17, z1, color=C['data'], height=0.3, alpha=1 if sh else 0)
+            label(a2, 87.5 * 1.25, y - 0.24, f'{z1:.0f} GB with ZeRO-1', C['data'], sh, va='center', fontsize=11)
     a1.set_xlim(0, 110)
     a1.set_ylim(-0.6, 3.6)
     a1.set_yticks([])
@@ -750,33 +747,9 @@ s.text(740, 270, 'Data (DP) = 32', 23, '#b45309')
 s.text(740, 296, 'replicas, 10.9 GB gradients', 21, '#b45309', weight='normal')
 s.save(out / 'grid3d.svg')
 print('figures written to', out)
-_pol, _ref = (1120.0, 140.0)
-_rew, _valg = (26.0, 208.0)
-for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 1.15))
-    rows_rl = (
-        (1, [(_pol, C['memory'], 'policy'), (_ref, C['neutral'], 'ref.'), (_rew, C['data'], ''), (_valg, C['compute'], 'value')], 'PPO 1,494 GB', True),
-        (0, [(_pol, C['memory'], 'policy'), (_ref, C['neutral'], 'ref.')], 'DPO 1,260 GB (-15.7%)', k >= 2),
-    )
-    for y, parts, tot, show in rows_rl:
-        a = 1.0 if show else 0.0
-        left = 0
-        for w, col, lab in parts:
-            ax.barh(y, w, 0.62, left=left, color=col, edgecolor='white', lw=1, alpha=a)
-            if lab:
-                ax.text(left + w / 2, y, lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white', alpha=a)
-            left += w
-        ax.text(left + 15, y, tot, va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=a)
-    _x = _pol + _ref + _rew / 2
-    ax.annotate('reward', (_x, 1.31), xytext=(_x - 25, 1.62), ha='right', va='center', fontsize=11, fontweight='bold', color=C['data'], arrowprops=dict(arrowstyle='-', color=C['data'], lw=1.2))
-    ax.set_xlim(0, (_pol + _ref + _rew + _valg) * 1.46)
-    ax.set_ylim(-0.4, 1.8)
-    ax.axis('off')
-    sp.save(fig, out / f'rlhf_state_step{k}.svg')
-
 # F25: ZeRO-3 175B on 64 GPUs: fits memory, stalls on wire (2-step)
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(4.6, 2.35), gridspec_kw={'height_ratios': [1, 1], 'hspace': 0.78})
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(4.6, 2.75), gridspec_kw={'height_ratios': [1, 1], 'hspace': 0.95})
     al = 1.0 if k >= 2 else 0.0
     # Top: Memory bar (fits 80 GB)
     a1.barh(0, 43.75, color=C['memory'], height=0.58, alpha=al)
@@ -793,7 +766,7 @@ for k in (1, 2):
     a1.tick_params(axis='x', labelsize=12.5)
     a1.spines['left'].set_visible(False)
     a1.set_title(
-        'Memory per GPU (64 GPUs): FITS' if k >= 2 else 'Memory per GPU (64 GPUs): ?',
+        'Memory per GPU: fits in 80 GB' if k >= 2 else 'Memory per GPU',
         loc='left', fontsize=14, fontweight='bold',
         color=C['data'] if k >= 2 else C['text'], pad=3,
     )
@@ -802,7 +775,6 @@ for k in (1, 2):
     a2.barh(0, 20.7, left=7.25, color=C['danger'], height=0.58, alpha=al)
     a2.text(3.6, 0, '7.25 s', ha='center', va='center', fontsize=12.5, fontweight='bold', color='white', alpha=al)
     a2.text(17.6, 0, '1.03 TB, 20.7 s', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
-    a2.text(28.6, 0, '3×', ha='left', va='center', fontsize=14.5, fontweight='bold', color=C['danger'], alpha=al)
     a2.set_xlim(0, 33)
     a2.set_ylim(-0.45, 0.55)
     a2.set_yticks([])
@@ -810,7 +782,7 @@ for k in (1, 2):
     a2.set_xlabel('seconds per step: compute, then network', fontsize=13.5, alpha=al)
     a2.tick_params(axis='x', labelsize=12.5, colors=C['text'] if k >= 2 else 'white')
     a2.spines['bottom'].set_alpha(al)
-    a2.set_title('Network time on one port: SLOW', loc='left', fontsize=14, fontweight='bold', color=C['danger'], pad=3, alpha=al)
+    a2.set_title('Network time: about 3× the compute', loc='left', fontsize=14, fontweight='bold', color=C['danger'], pad=3, alpha=al)
     sp.save(fig, out / f'zero3_175b_step{k}.svg')
 
 # F26: DDP vs FSDP compact schematic
@@ -832,24 +804,23 @@ s.text(210, 274, 'two gathers, one reduce: 1.5×', 18, '#b45309', weight='normal
 s.save(out / 'ddp_vs_fsdp.svg')
 
 # F41: Activation recomputation cost bar (3 fwd -> 4 fwd, +33%)
-fig, ax = plt.subplots(figsize=(4.4, 1.35))
-ax.barh(1, 1.0, color=C['memory'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(1, 2.0, left=1.0, color=C['compute'], height=0.56, edgecolor='white', lw=1.2)
-ax.text(0.5, 1, 'Fwd', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(2.0, 1, 'Bwd (2)', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(3.12, 1, '3× fwd (1.1 TB)', ha='left', va='center', fontsize=13, fontweight='bold', color=C['text'])
-ax.barh(0, 1.0, color=C['memory'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(0, 1.0, left=1.0, color=C['danger'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(0, 2.0, left=2.0, color=C['compute'], height=0.56, edgecolor='white', lw=1.2)
-ax.text(0.5, 0, 'Fwd', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(1.5, 0, 'Rec', ha='center', va='center', fontsize=12.5, fontweight='bold', color='white')
-ax.text(3.0, 0, 'Bwd (2)', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(4.12, 0, '4× (+33%, 19 GB)', ha='left', va='center', fontsize=13, fontweight='bold', color=C['danger'])
+fig, ax = plt.subplots(figsize=(5.8, 2.1))
+for y, parts, total, tc in (
+    (1, [(1.0, 'memory', 'forward'), (2.0, 'compute', 'backward')], 'holds 1.1 TB', C['text']),
+    (0, [(1.0, 'memory', 'forward'), (1.0, 'danger', 'forward\nagain'), (2.0, 'compute', 'backward')], '+33%, holds 19 GB', C['danger']),
+):
+    left = 0.0
+    for w, ck, lab in parts:
+        ax.barh(y, w, left=left, color=C[ck], height=0.6, edgecolor='white', lw=1.2)
+        ax.text(left + w / 2, y, lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white')
+        left += w
+    ax.text(left + 0.1, y, total, ha='left', va='center', fontsize=12.5, fontweight='bold', color=tc)
 ax.set_yticks([0, 1])
-ax.set_yticklabels(['Full ckpt', 'Baseline'], fontsize=13.5, fontweight='bold')
-ax.set_xlim(0, 6.7)
-ax.set_ylim(-0.5, 1.55)
+ax.set_yticklabels(['Recompute\nactivations', 'Store every\nactivation'], fontsize=12.5, fontweight='bold')
+ax.tick_params(axis='y', length=0)
+ax.set_xlim(0, 6.2)
+ax.set_ylim(-0.5, 1.5)
+ax.spines['left'].set_visible(False)
 ax.set_xticks([0, 1, 2, 3, 4])
-ax.set_xticklabels(['0', '1', '2', '3', '4'], fontsize=12.5)
-ax.set_xlabel('Forward-pass equivalents per step', fontsize=13)
+ax.set_xlabel('work per step, in forward passes', fontsize=12)
 sp.save(fig, out / 'recomp_bars.svg')

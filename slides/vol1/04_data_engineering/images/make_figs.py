@@ -75,7 +75,7 @@ def steps(stem, rows, **kw):
         bars_lines(out / f'{stem}_step{k}.svg', rows, step=k, **kw)
 
 def picovoice():
-    fig, ax = plt.subplots(figsize=(5.8, 2.5))
+    fig, ax = plt.subplots(figsize=(6.6, 2.5))
     names = ['PocketSphinx', 'Snowboy', 'Porcupine']
     vals = [_NUMS[f'pv_{n.lower()}'] for n in names]
     cols = [C['neutral'], C['neutral'], C['memory']]
@@ -84,17 +84,17 @@ def picovoice():
         ax.text(i, v + 2, f"{ {52.0: '52.0', 31.9: '31.9', 2.7: '2.7'}[v]}%", ha='center', va='bottom', fontsize=14, fontweight='bold', color=cols[i])
     ax.set_xticks(range(3))
     ax.set_xticklabels(names, fontsize=13)
-    ax.set_ylim(0, 65)
-    ax.set_yticks([0, 20, 40, 60])
+    ax.set_ylim(0, 62)
+    ax.set_yticks([0, 20, 40])
     ax.set_ylabel('Wake words missed (%)')
     ax.grid(axis='y', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
-    ax.text(2.45, 58, 'All three held to 1 false alarm per 10 h\n= 72 a month; budget: 1 a month', ha='right', va='top', fontsize=12, color=C['danger'], fontweight='bold')
+    ax.text(2.45, 58, 'All three held to 1 false alarm per 10 h,\nor 72 a month. The budget is 1 a month.', ha='right', va='top', fontsize=12, color=C['text'])
     sp.save(fig, out / 'pv_missrate.svg')
 picovoice()
-bars_lines(out / 'listen_hours.svg', [('One month of listening', 720.0, 'neutral', '720 h'), ('Needed, zero false wakes', 2160.0, 'data', '2,160 h  = 248 GB at 16 kHz')], log=False, xlim=(0, 4200), size=sp.SHORT, xlabel='Hours of representative non-keyword audio')
+bars_lines(out / 'listen_hours.svg', [('One month\nof listening', 720.0, 'neutral', '720 h'), ('Needed, with\nzero false wakes', 2160.0, 'data', '2,160 h')], log=False, xlim=(0, 2900), size=(3.6, 2.2), xlabel='Hours of non-keyword audio', xticks=[(0, '0'), (1000, '1,000'), (2000, '2,000')])
 steps('label_entries', [('Class label', 1, 'data', '1'), ('Ten boxes', 40.0, 'data', '40'), ('Mask, 1920×1080', 2073600, 'data', '2.1 M', 'in')], xlim=(0.3, 10000000.0), xlabel='Label entries per image (log)', size=(3.6, 2.5), xticks=[(1, '1'), (100, '100'), (10000.0, '10$^4$'), (1000000.0, '10$^6$')])
-steps('label_cost', [('Label 1M images', 100000.0, 'data', '\\$100,000   (2 to 4 weeks)'), ('Train ResNet-50 once', 40.03646875, 'compute', '\\$20 to \\$40   (1.3 hours)')], xlim=(5, 20000000.0), size=sp.SHORT, xlabel='Cost (US dollars, log scale)', xticks=[(10, '\\$10'), (1000, '\\$1,000'), (100000.0, '\\$100,000')])
+steps('label_cost', [('Label\n1M images', 100000.0, 'data', '\\$100,000\n2 to 4 weeks', 'in'), ('Train ResNet-50\nonce', 40.03646875, 'compute', '\\$20 to \\$40\n1.3 hours')], xlim=(5, 200000.0), size=(3.4, 2.2), xlabel='Cost (US dollars, log scale)', xticks=[(10, '\\$10'), (1000, '\\$1,000'), (100000.0, '\\$100,000')])
 FONT = 'font-family="Helvetica, Arial, sans-serif"'
 HEX = {'text': '#1A1A2E', 'grid': '#CCCCCC'}
 
@@ -290,14 +290,14 @@ def synthetic_audio():
     panels = [('1  Text-to-speech', S0), ('2  + room echo', S1), ('3  + masks', S2)]
     vmax = max(S0.max(), S1.max())
     for k in (1, 2, 3):
-        fig, axes = plt.subplots(1, 3, figsize=(6.2, 1.5), sharey=True)
+        fig, axes = plt.subplots(1, 3, figsize=(7.8, 1.5), sharey=True)
         for i, (ax, (title, S)) in enumerate(zip(axes, panels)):
-            ax.set_title(title, fontsize=11, fontweight='bold', color=C['text'], loc='left', alpha=1.0 if i < k else 0.0)
+            ax.set_title(title, fontsize=13, fontweight='bold', color=C['text'], loc='left', alpha=1.0 if i < k else 0.0)
             if i < k:
                 ax.pcolormesh(tt, f, S, shading='auto', cmap='magma', vmin=vmax - 80, vmax=vmax, rasterized=True)
                 if i == 2:
-                    ax.text(0.97, 2.6, 'band', color='white', fontsize=10, ha='right', va='center', fontweight='bold')
-                    ax.text(0.515, 6.0, 'span', color='white', fontsize=10, ha='center', va='center', fontweight='bold', rotation=90)
+                    ax.text(0.97, 2.6, 'band', color='white', fontsize=12, ha='right', va='center', fontweight='bold')
+                    ax.text(0.515, 6.0, 'span', color='white', fontsize=12, ha='center', va='center', fontweight='bold', rotation=90)
             else:
                 ax.set_facecolor('white')
             ax.set_xlim(0, 1)

@@ -67,14 +67,14 @@ def hb(name, rows, xlabel, size, xlim, vlines=()):
         ax.text(v * 1.15, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck])
     for x, label, ck in vlines:
         ax.axvline(x, color=C[ck], lw=1.5, ls='--', zorder=1)
-        ax.text(x * 1.1, n - 0.45, label, color=C[ck], fontsize=11, fontweight='bold', va='bottom')
+        ax.text(x * 1.35, n - 0.45, label, color=C[ck], fontsize=11, fontweight='bold', va='bottom')
     ax.set_xscale('log')
     ax.set_xlim(*xlim)
     ax.set_ylim(-0.6, n - 0.4 + (0.5 if vlines else 0))
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.grid(axis='x', color=C['grid'], linewidth=0.6)
-    ax.set_axisbelow(True)
+    # Every bar carries its value, so the log axis needs no gridlines.
+    ax.minorticks_off()
     ax.set_xlabel(xlabel)
     save(fig, name)
 
@@ -135,16 +135,15 @@ def zones():
         ax.annotate('', (0, 3.45), (pref, 3.45), arrowprops=dict(arrowstyle='<->', color=R['ink'], lw=1.3))
         ax.text(pref + 0.15, 3.45, 'shared invariant prefix: 14,336 tokens (43.8%)', fontsize=11, color=R['ink'], va='center')
         a2 = 1.0 if k == 2 else 0.0
-        ax.text(0, 2.65, 'Every token keeps a key (K) and a value (V) at every layer:', fontsize=12, color=R['ink'], alpha=a2, va='center')
         for j, lab in enumerate(('K', 'V')):
             x0 = 0.45 + j * 2.15
             for r in range(4):
                 for c in range(8):
-                    ax.add_patch(Rectangle((x0 + c * 0.19, 0.85 + r * 0.33), 0.17, 0.3, fc=R['mem_l'], ec=R['mem'], lw=0.8, alpha=a2))
-            ax.text(x0 - 0.12, 1.5, lab, ha='right', va='center', fontsize=14, fontweight='bold', color=R['mem_t'], alpha=a2)
-        ax.text(0, 0.35, '8 KV heads × 128 values × 2 bytes, in each of 80 layers', fontsize=11, color=R['mem_t'], va='center', alpha=a2)
-        ax.text(10.1, 1.75, '327,680 bytes per token', ha='right', va='center', fontsize=13, fontweight='bold', color=R['mem_t'], alpha=a2)
-        ax.text(10.1, 0.95, '× 32,768 tokens = 10.7 GB', ha='right', va='center', fontsize=13, fontweight='bold', color=R['ink'], alpha=a2)
+                    ax.add_patch(Rectangle((x0 + c * 0.19, 1.15 + r * 0.33), 0.17, 0.3, fc=R['mem_l'], ec=R['mem'], lw=0.8, alpha=a2))
+            ax.text(x0 - 0.12, 1.8, lab, ha='right', va='center', fontsize=14, fontweight='bold', color=R['mem_t'], alpha=a2)
+        ax.text(0, 0.5, '8 KV heads × 128 values × 2 bytes, in each of 80 layers', fontsize=11, color=R['mem_t'], va='center', alpha=a2)
+        ax.text(10.0, 2.15, '327,680 bytes per token', ha='right', va='center', fontsize=13, fontweight='bold', color=R['mem_t'], alpha=a2)
+        ax.text(10.0, 1.4, '× 32,768 tokens = 10.7 GB', ha='right', va='center', fontsize=13, fontweight='bold', color=R['ink'], alpha=a2)
         save(fig, f'zones_step{k}')
 
 def fit_curve():
@@ -334,7 +333,7 @@ def radix():
         save(fig, f'radix_step{k}')
 
 def hit():
-    fig, ax = plt.subplots(figsize=(2.9, 1.3))
+    fig, ax = plt.subplots(figsize=(2.9, 1.6))
     rows = [('Recompute\n4,096 tokens', 168.6174117, C['compute'], '169 ms'), ('Process 32\nnew tokens', 5.268656716, C['memory'], 'at least 5 ms')]
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 1 - i
@@ -347,7 +346,7 @@ def hit():
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Modeled time (ms)')
     save(fig, 'hit_time')
-    fig, ax = plt.subplots(figsize=(2.9, 1.3))
+    fig, ax = plt.subplots(figsize=(2.9, 1.6))
     sglang = [('LLaVA-Next-34B', 52.4, '52.4'), ('Vicuna-33B', 74.1, '74.1')]
     for i, (lab, v, printed) in enumerate(sglang):
         y = 1 - i
@@ -459,7 +458,7 @@ def burst():
     save(fig, 'burst')
 
 def stream():
-    fig, ax = plt.subplots(figsize=(3.05, 1.75))
+    fig, ax = plt.subplots(figsize=(3.05, 2.1))
     entries = (
         {'model': 'Llama-2-13B', 'cache_tokens': 1024.0, 'sink_tokens': 4.0, 'window_perplexity': 5158.07, 'sink_perplexity': 5.4, 'table': 1.0},
         {'model': 'Llama-2-7B', 'cache_tokens': 4096.0, 'sink_tokens': 4.0, 'window_perplexity': 3359.95, 'sink_perplexity': 9.59, 'table': 2.0},
@@ -476,10 +475,11 @@ def stream():
         ax.text(xi, v * 1.25, f'{v:,.2f}' if v < 100 else f'{v:,.0f}', ha='center', fontsize=12, fontweight='bold', color=C['text'])
     ax.set_yscale('log')
     ax.set_ylim(1, 100000.0)
+    ax.set_xlim(-0.65, 3.5)
     ax.set_xticks(x, labs, fontsize=10)
     for xi, e in zip((0.5, 2.5), entries):
-        ax.text(xi, -0.24, e['model'], transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=11, fontweight='bold', color=C['text'])
-        ax.text(xi, -0.37, f"cache: {int(e['cache_tokens']):,}", transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=10, color=C['text'])
+        ax.text(xi, -0.19, e['model'], transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=11, fontweight='bold', color=C['text'])
+        ax.text(xi, -0.30, f"cache: {int(e['cache_tokens']):,}", transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=10, color=C['text'])
     ax.set_ylabel('Perplexity (log)')
     ax.minorticks_off()
     save(fig, 'stream')

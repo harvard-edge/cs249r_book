@@ -54,7 +54,7 @@ def scoreboard(path, k, costs=None, alt=False):
         ax.bar(i, t - STATIC, 0.58, bottom=STATIC, color=C['data'], alpha=a)
         label(ax, i, max(t, CAP) + 18, f"{ {598.0: '598', 311.0: '311', 109.6: '109.6', 66.8: '66.8'}[t]} GB", C['data'] if t < CAP else C['danger'], shown, ha='center', fontsize=13 if alt else 15)
         if costs:
-            label(ax, i, 420, costs[i], C['compute'], i > 0, ha='center', va='bottom', fontsize=11.5, linespacing=1.1)
+            label(ax, i - (0.1 if i == 1 else 0), 420, costs[i], C['compute'], i > 0, ha='center', va='bottom', fontsize=11.5, linespacing=1.1)
     right = 4.5 if alt else 3.5
     if alt:
         ax.bar(4, 35.5, 0.58, color='white', edgecolor=C['compute'], lw=1.8, ls='--')
@@ -225,7 +225,7 @@ for k in (1, 2):
     ax.text(-19, 250, 'sub-\nnormal', color=C['data'], fontsize=11, ha='center', va='top', linespacing=1.0)
     ax.text(-43, 250, 'becomes zero in FP16', color=C['danger'], fontsize=12, fontweight='bold', ha='center', va='top')
     ax.text(-60.5, 1.6, '+ 67% exactly\nzero (own bin)', color=C['neutral'], fontsize=10.5, ha='left', va='center', linespacing=1.0)
-    label(ax, 15.3, 0.062, 'orange: × 8 (shift +3):\nSSD matched FP32', C['compute'], k == 2, ha='right', va='bottom', fontsize=10.0, linespacing=1.08)
+    label(ax, -9.5, 0.3, 'loss × 8', C['compute'], k == 2, ha='left', va='bottom', fontsize=12)
     ax.set_yscale('log')
     ax.set_ylim(0.005, 300)
     ax.set_yticks([0.01, 0.1, 1, 10], ['0.01%', '0.1%', '1%', '10%'])
@@ -354,11 +354,9 @@ for k in (1, 2, 3, 4):
             extra.append(f'<polygon points="{tip}" fill="{green}"/>')
             extra.append(f'<circle cx="{xa}" cy="347" r="15" fill="white" stroke="{green}" stroke-width="2.5"/>')
             extra.append(text(xa, 348, str(j + 1), green, 20, 700, 'middle'))
-        extra.append(f'<rect x="565" y="182" width="322" height="128" rx="8" fill="{C["data_l"]}" stroke="{green}" stroke-width="2.5"/>')
-        extra.append(text(580, 208, 'FlashAttention (tiled):', green, 24))
-        extra.append(text(580, 242, '1-2 stream Q, K, V tiles', green, 23, 400))
-        extra.append(text(580, 276, '3 write O + (m, l) only', green, 23, 400))
-        extra.append(text(10, 485, 'Tiled SRAM: S and P never cross HBM; online softmax stays on-chip', green, 23))
+        extra.append(text(575, 208, 'FlashAttention (tiled):', green, 25))
+        extra.append(text(575, 242, '1, 2 stream Q, K, V tiles', green, 25, 400))
+        extra.append(text(575, 276, '3 write O + (m, l) only', green, 25, 400))
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500">\n<rect width="900" height="500" fill="white"/>\n' + body + '\n' + '\n'.join(extra) + '\n</svg>\n'
     (out / f'attention_io_step{k}.svg').write_text(svg)
 for k in (1, 2):
@@ -373,8 +371,8 @@ for k in (1, 2):
     axm.add_patch(plt.Rectangle((0, n - 1), n, 1, fc=C['memory_l'], ec=C['memory'], lw=1.5))
     axm.add_patch(plt.Rectangle((5, n - 1), 1, 1, fc=C['memory'], ec=C['memory'], lw=1.5))
     axm.annotate('', xy=(14, n - 2.6), xytext=(6.5, n - 2.6), arrowprops=dict(arrowstyle='-|>', color=C['memory'], lw=2))
-    axm.text(6.5, n - 3.6, 'K, V blocks stream by', color=C['memory'], fontsize=11, fontweight='bold', va='top')
-    axm.text(n / 2, n / 2 - 3, '4,096 × 4,096 scores\n= 32 × 32 tiles of 128', ha='center', va='center', fontsize=11.5, fontweight='bold', color=C['danger'])
+    axm.text(6.5, n - 3.6, 'K, V blocks stream by', color=C['memory'], fontsize=11, fontweight='bold', va='top', bbox=dict(facecolor=C['danger_l'], edgecolor='none', pad=1.5))
+    axm.text(n / 2, n / 2 - 3, '4,096 × 4,096 scores\n= 32 × 32 tiles of 128', ha='center', va='center', fontsize=11.5, fontweight='bold', color=C['danger'], bbox=dict(facecolor=C['danger_l'], edgecolor='none', pad=2.5))
     axm.text(n / 2, n + 0.6, 'one query block (128 rows)', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['memory'])
     axm.set_xlim(-0.5, n + 0.5)
     axm.set_ylim(-0.5, n + 3)
@@ -401,7 +399,7 @@ for k in (1, 2):
         axb.spines['bottom'].set_alpha(0)
         axb.xaxis.label.set_alpha(0)
     sp.save(fig, out / f'tile_grid_step{k}.svg')
-sp.hbars(out / 'flash_store.svg', [('Standard attention', 138.4, 'danger', '138.4 MB'), ('FlashAttention', 4.2, 'memory', '4.2 MB: Q, K, V, O, and m, l per row')], 'MB', xlabel='Stored for backward, per head, 4,096 tokens (MB, log scale)', size=sp.SHORT)
+sp.hbars(out / 'flash_store.svg', [('Standard attention', 138.4, 'danger', '138.4 MB'), ('FlashAttention', 4.2, 'memory', '4.2 MB: Q, K, V, O,\nand m, l per row')], 'MB', xlabel='MB stored per head, 4,096 tokens (log scale)', size=(4.0, 2.2))
 bs = np.arange(0, 41)
 PER_SEQ = 2.6738688
 FIT = 23.14973192
@@ -464,7 +462,7 @@ for k in (1, 2):
     ax.set_axisbelow(True)
     sp.save(fig, out / f'sqrt_ckpt_step{k}.svg')
 krows = [('No recompute', 19.6, 'neutral', '19.6 ms'), ('Full recompute', 27.2, 'danger', '27.2 ms (+39%)'), ('Selective recompute', 20.9, 'data', '20.9 ms (+7%)')]
-sp.hbars(out / 'selective_recompute.svg', krows, 'ms', log=False, size=(5.8, 1.9), xlabel='One layer of a 22B GPT, forward + backward, A100 (ms)')
+sp.hbars(out / 'selective_recompute.svg', krows, 'ms', log=False, size=(4.9, 2.6), xlabel='One 22B GPT layer, forward + backward, A100 (ms)')
 
 # --- Pass 2 vector \mlsyssteps replacements for Explore animations + §8.7 sharding ---
 def _box(x, y, w, h, fc, ec, sw=2.4, rx=8, dash=''):
@@ -481,7 +479,7 @@ def _arr(x1, y1, x2, y2, col='#555555', sw=3.2):
 
 def mixed_precision_steps():
     """3-step vector loop matching vol1:fig-mixed-precision (§8.6.3)."""
-    W, H = 920, 360
+    W, H = 920, 290
     for step in (1, 2, 3):
         s = []
         # Step 1: FP32 master -> Cast FP16 -> Forward FP16
@@ -517,12 +515,10 @@ def mixed_precision_steps():
             s.append(text(144, 208, '5. Divide by S', C['network'], 21, 700, 'middle'))
             s.append(text(144, 242, 'FP32; skip on overflow', C['text'], 20, 400, 'middle'))
 
-        # Step 3: Return arrow (Stage 6: Update FP32 Master) + summary banner
+        # Step 3: Return arrow (Stage 6: Update FP32 Master)
         if step >= 3:
             s.append(_arr(144, 174, 144, 136, C['memory'], 3.6))
             s.append(text(162, 155, '6. Update', C['memory'], 20, 700, 'start'))
-            s.append(_box(24, 294, 872, 52, C['memory_l'], C['memory'], 2.2))
-            s.append(text(460, 320, 'BF16 needs no loss scaling (steps 3 and 5) but keeps the master weights.', C['memory'], 21, 700, 'middle'))
 
         (out / f'mixed_precision_step{step}.svg').write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">\n'
@@ -564,7 +560,7 @@ grad_accum_steps()
 def act_ckpt_steps():
     """3-step vector diagram matching vol1:fig-activation-checkpointing (§8.6.5).
     5 positions a0..a4: checkpoints saved at a0 & a3 (green), interior a1, a2, a4 dropped -> recomputed (orange)."""
-    W, H = 900, 355
+    W, H = 900, 290
     xs = [190, 345, 500, 655, 810]
     for step in (1, 2, 3):
         s = []
@@ -598,7 +594,7 @@ def act_ckpt_steps():
             s.append(text(xs[4], 274, 'recomputed', C['compute'], 20, 700, 'middle'))
             s.append(text((xs[3] + xs[4]) / 2, 166, 'replay →', C['compute'], 20, 700, 'middle'))
 
-        # Step 3: Backward replays from a0 to recompute a1, a2, then banner
+        # Step 3: Backward replays from a0 to recompute a1, a2
         if step >= 3:
             s.append(_box(xs[0] - 34, 188, 68, 64, C['data_l'], C['data'], 2.8, 10))
             s.append(text(xs[0], 220, 'a0', C['data'], 23, 700, 'middle'))
@@ -609,8 +605,6 @@ def act_ckpt_steps():
                 s.append(text(xs[i], 220, f'a{i}', C['compute'], 23, 700, 'middle'))
             s.append(text((xs[1] + xs[2]) / 2, 274, 'recomputed, then freed', C['compute'], 20, 700, 'middle'))
             s.append(text((xs[0] + xs[1]) / 2, 166, 'replay →', C['compute'], 20, 700, 'middle'))
-            s.append(_box(24, 296, 852, 48, C['compute_l'], C['compute'], 2.2))
-            s.append(text(450, 320, 'Only 1 segment + saved checkpoints live at once; pays ~1 extra forward.', C['compute'], 21, 700, 'middle'))
 
         (out / f'act_ckpt_step{step}.svg').write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">\n'

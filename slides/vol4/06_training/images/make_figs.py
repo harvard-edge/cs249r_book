@@ -232,10 +232,10 @@ HELD = (C['compute_l'], C['compute'])
 ASK = ('white', C['memory'])
 
 def cells_support():
-    fig, ax = plt.subplots(figsize=(3.7, 2.8))
+    fig, ax = plt.subplots(figsize=(3.3, 2.15))
     fills = [[GREEN, GRAY], [GRAY, GRAY], [GRAY, GRAY]]
     labels = [['supported', 'absent'], ['absent', 'absent'], ['absent', 'absent']]
-    grid(ax, fills, labels, fs=11.5)
+    grid(ax, fills, labels, fs=10.5)
     for c, s in enumerate(SPEEDS):
         ax.text(c + 0.47, 3.0, s, ha='center', va='bottom', fontsize=12, color=C['text'], linespacing=1.0)
     for r, p in enumerate(PLATES):
@@ -244,20 +244,35 @@ def cells_support():
     ax.set_ylim(-0.1, 3.55)
     sp.save(fig, out / 'cells_support.svg')
 
+def next_cell():
+    """latch-bc-01's declared ODD, drawn at the size of the next-lecture slide."""
+    fig, ax = plt.subplots(figsize=(3.0, 1.25))
+    fills = [[GREEN, RED], [GRAY, RED], [GRAY, RED]]
+    labels = [['declared', 'out'], ['absent', 'out'], ['absent', 'out']]
+    grid(ax, fills, labels, fs=9.5)
+    for c, s in enumerate(('guarded', 'fast')):
+        ax.text(c + 0.47, 3.0, s, ha='center', va='bottom', fontsize=9.5, color=C['text'])
+    for r, p in enumerate(PLATES):
+        ax.text(-0.08, 2 - r + 0.45, p, ha='right', va='center', fontsize=9.5, color=C['text'])
+    ax.set_xlim(-0.95, 2.0)
+    ax.set_ylim(-0.1, 3.6)
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
+    sp.save(fig, out / 'next_cell.svg')
+
 def odd(k):
-    fig, axs = plt.subplots(1, 3, figsize=(6.6, 3.0), gridspec_kw={'width_ratios': [1.6, 1, 1]})
+    fig, axs = plt.subplots(1, 3, figsize=(6.6, 2.35), gridspec_kw={'width_ratios': [1.6, 1, 1]})
     fast = RED
     specs = [('latch-bc-01', [[GREEN, fast], [GRAY, fast], [GRAY, fast]], [['declared', 'out'], ['absent', 'out'], ['absent', 'out']], 1), ('latch-res-03', [[HELD, fast], [GRAY, fast], [GRAY, fast]], [['held', 'out'], ['absent', 'out'], ['absent', 'out']], 2), ('bc-recovery-02', [[GREEN, fast], [ASK, fast], [GRAY, fast]], [['declared', 'out'], ['requested', 'out'], ['absent', 'out']], 3)]
     for i, (ax, (title, fills, labels, s)) in enumerate(zip(axs, specs)):
         grid(ax, fills, labels, None, fs=10.5)
         for c, sp_ in enumerate(('guarded', 'fast')):
-            ax.text(c + 0.47, 3.0, sp_, ha='center', va='bottom', fontsize=11, color=C['text'])
-        ax.text(0.97, 3.42, title, ha='center', va='bottom', fontsize=12, fontweight='bold', color=C['text'])
+            ax.text(c + 0.47, 3.0, sp_, ha='center', va='bottom', fontsize=11.5, color=C['text'])
+        ax.text(0.97, 3.5, title, ha='center', va='bottom', fontsize=12, fontweight='bold', color=C['text'])
         if i == 0:
             for r, pl in enumerate(PLATES):
-                ax.text(-0.08, 2 - r + 0.45, pl, ha='right', va='center', fontsize=11, color=C['text'])
+                ax.text(-0.08, 2 - r + 0.45, pl, ha='right', va='center', fontsize=11.5, color=C['text'])
             ax.set_xlim(-1.25, 2.0)
-        ax.set_ylim(-0.05, 3.85)
+        ax.set_ylim(-0.05, 4.0)
         for art in ax.patches + ax.texts:
             if i > 0 or not hasattr(art, 'get_text') or art.get_position()[0] >= 0:
                 art.set_alpha(a(k >= s))
@@ -265,7 +280,7 @@ def odd(k):
     sp.save(fig, out / f'odd_step{k}.svg')
 
 def reset_wall():
-    rows = [('Manual resets', 439.8, 'danger', '439.8 days'), ('Automated resets', 138.9, 'compute', '138.9 days'), ('Execution only', 92.6, 'neutral', '92.6 days'), ('14 rigs, manual', 31.4, 'network', '31.4 days'), ('RL seeded by demos', 0.1041666667, 'data', '2.5 h, 750 trials'), ('Simulation', 0.0301408179, 'memory', '43.4 min')]
+    rows = [('Manual resets', 439.8, 'danger', '439.8 days'), ('Automated resets', 138.9, 'neutral', '138.9 days'), ('Execution only', 92.6, 'neutral', '92.6 days'), ('14 rigs, manual', 31.4, 'neutral', '31.4 days'), ('RL seeded by demos', 0.1041666667, 'memory', '2.5 h, 750 trials'), ('Simulation', 0.0301408179, 'memory', '43.4 min')]
     for k, n in ((1, 3), (2, 4), (3, 6)):
         fig, ax = plt.subplots(figsize=(5.8, 2.4))
         for i, (lab, v, ck, txt) in enumerate(rows):
@@ -273,7 +288,7 @@ def reset_wall():
             sh = i < n
             ax.barh(y, v, color=C[ck], height=0.62, alpha=a(sh))
             ax.text(0.0075, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
-            ax.text(v * 1.2, y, txt, va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a(sh))
+            ax.text(v * 1.2, y, txt, va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a(sh), bbox=dict(fc='white', ec='none', pad=1.0, alpha=a(sh)))
         ax.set_xscale('log')
         ax.set_xlim(0.01, 10000.0)
         ticks = [0.01, 0.1, 1, 10, 100, 1000]
@@ -291,7 +306,7 @@ def spring(k):
     f_lim = 100.0
     kr = np.logspace(3, 8, 400)
     f = np.array([9.474996628, 9.612334515, 9.75165269, 9.892979249, 10.03634266, 10.18177179, 10.32929588, 10.47894456, 10.63074786, 10.7847362, 10.94094043, 11.09939178, 11.2601219, 11.42316286, 11.58854715, 11.75630768, 11.92647779, 12.09909125, 12.27418228, 12.45178551, 12.63193606, 12.81466945, 13.00002169, 13.18802922, 13.37872896, 13.57215827, 13.76835499, 13.96735745, 14.16920441, 14.37393515, 14.5815894, 14.79220739, 15.00582982, 15.22249791, 15.44225333, 15.66513828, 15.89119543, 16.12046798, 16.3529996, 16.58883448, 16.82801731, 17.07059329, 17.31660812, 17.56610801, 17.81913969, 18.07575038, 18.33598783, 18.59990029, 18.86753653, 19.1389458, 19.41417788, 19.69328307, 19.97631215, 20.2633164, 20.55434763, 20.84945811, 21.14870063, 21.45212846, 21.75979536, 22.07175555, 22.38806375, 22.70877513, 23.03394535, 23.36363048, 23.69788708, 24.03677211, 24.380343, 24.72865756, 25.08177403, 25.43975103, 25.80264758, 26.17052306, 26.54343721, 26.9214501, 27.30462214, 27.69301404, 28.0866868, 28.48570168, 28.89012019, 29.30000409, 29.71541531, 30.13641599, 30.5630684, 30.99543495, 31.43357816, 31.87756059, 32.32744487, 32.78329361, 33.2451694, 33.71313478, 34.18725217, 34.66758385, 35.15419193, 35.64713827, 36.14648448, 36.65229185, 37.16462129, 37.68353331, 38.20908794, 38.74134468, 39.28036246, 39.82619956, 40.37891356, 40.93856127, 41.50519866, 42.0788808, 42.65966181, 43.24759472, 43.84273146, 44.44512277, 45.05481808, 45.67186547, 46.29631157, 46.92820145, 47.56757856, 48.21448461, 48.86895952, 49.53104125, 50.20076575, 50.87816685, 51.56327613, 52.25612283, 52.95673375, 53.6651331, 54.38134242, 55.10538046, 55.83726301, 56.57700285, 57.32460959, 58.08008953, 58.84344556, 59.61467704, 60.39377961, 61.18074515, 61.97556157, 62.77821273, 63.58867827, 64.40693352, 65.23294932, 66.06669192, 66.90812285, 67.75719878, 68.61387139, 69.47808726, 70.34978771, 71.22890874, 72.11538084, 73.00912892, 73.91007221, 74.81812411, 75.73319211, 76.6551777, 77.58397627, 78.51947701, 79.46156288, 80.41011049, 81.36499003, 82.32606528, 83.29319349, 84.26622539, 85.24500514, 86.22937031, 87.21915191, 88.21417433, 89.21425544, 90.21920653, 91.22883242, 92.24293147, 93.26129569, 94.28371078, 95.30995625, 96.33980551, 97.37302602, 98.40937943, 99.44862168, 100.4905032, 101.5347693, 102.5811598, 103.6294099, 104.67925, 105.7304062, 106.7826003, 107.8355503, 108.8889703, 109.9425715, 110.9960618, 112.0491465, 113.1015285, 114.1529088, 115.2029867, 116.2514601, 117.2980261, 118.3423813, 119.384222, 120.423245, 121.4591474, 122.4916276, 123.5203853, 124.5451222, 125.565542, 126.5813512, 127.5922593, 128.5979792, 129.5982277, 130.5927258, 131.5811989, 132.5633776, 133.5389975, 134.5078, 135.4695325, 136.4239487, 137.3708086, 138.3098795, 139.2409356, 140.1637586, 141.0781378, 141.9838703, 142.8807615, 143.768625, 144.6472827, 145.5165651, 146.3763116, 147.2263704, 148.0665983, 148.8968614, 149.7170347, 150.5270024, 151.3266576, 152.1159025, 152.8946484, 153.6628156, 154.4203332, 155.1671395, 155.9031812, 156.6284138, 157.3428013, 158.0463163, 158.7389394, 159.4206593, 160.0914728, 160.7513843, 161.4004057, 162.0385564, 162.6658626, 163.2823577, 163.8880818, 164.483081, 165.0674082, 165.6411219, 166.2042863, 166.7569713, 167.2992519, 167.831208, 168.3529244, 168.8644904, 169.3659993, 169.8575487, 170.3392397, 170.8111771, 171.2734688, 171.726226, 172.1695625, 172.6035947, 173.0284415, 173.4442239, 173.8510647, 174.2490886, 174.638422, 175.0191922, 175.3915281, 175.7555593, 176.1114165, 176.4592307, 176.7991337, 177.1312574, 177.455734, 177.7726958, 178.0822748, 178.384603, 178.679812, 178.9680328, 179.2493961, 179.5240316, 179.7920686, 180.0536352, 180.3088588, 180.5578656, 180.8007808, 181.0377285, 181.2688314, 181.494211, 181.7139874, 181.9282794, 182.1372042, 182.3408777, 182.5394141, 182.7329261, 182.9215249, 183.10532, 183.2844191, 183.4589286, 183.628953, 183.7945951, 183.955956, 184.1131352, 184.2662305, 184.4153377, 184.5605512, 184.7019636, 184.8396657, 184.9737467, 185.1042939, 185.2313932, 185.3551286, 185.4755826, 185.5928357, 185.7069672, 185.8180544, 185.9261732, 186.0313978, 186.133801, 186.2334536, 186.3304255, 186.4247844, 186.516597, 186.6059283, 186.6928419, 186.7773999, 186.859663, 186.9396906, 187.0175405, 187.0932695, 187.1669328, 187.2385843, 187.3082768, 187.3760616, 187.4419891, 187.5061081, 187.5684665, 187.6291109, 187.6880868, 187.7454386, 187.8012096, 187.855442, 187.9081769, 187.9594545, 188.0093139, 188.0577931, 188.1049295, 188.1507592, 188.1953174, 188.2386387, 188.2807565, 188.3217034, 188.3615114, 188.4002113, 188.4378333, 188.4744069, 188.5099606, 188.5445224, 188.5781195, 188.6107781, 188.6425241, 188.6733826, 188.7033779, 188.7325337, 188.7608733, 188.788419, 188.8151929, 188.8412161, 188.8665095, 188.8910932, 188.914987, 188.9382098, 188.9607803, 188.9827166, 189.0040363, 189.0247566, 189.044894, 189.0644649, 189.0834849, 189.1019695, 189.1199335, 189.1373915, 189.1543576, 189.1708455, 189.1868686, 189.2024398, 189.2175719, 189.232277, 189.2465672, 189.260454, 189.2739488, 189.2870626, 189.299806, 189.3121893, 189.3242228, 189.3359163, 189.3472792, 189.3583209])
-    fig, ax = plt.subplots(figsize=(5.1, 2.55))
+    fig, ax = plt.subplots(figsize=(4.9, 2.75))
     ax.axhspan(f_lim, 220, color=C['danger_l'], alpha=0.5, zorder=0)
     ax.axhline(f_lim, color=VETO, lw=2, ls='--')
     ax.text(1200.0, f_lim + 6, 'latch limit 100 N', color=VETO, fontsize=12, fontweight='bold')
@@ -317,7 +332,7 @@ def spring(k):
     sp.save(fig, out / f'spring_step{k}.svg')
 
 def gap_vector(k):
-    fig, axs = plt.subplots(2, 2, figsize=(6.0, 3.1))
+    fig, axs = plt.subplots(2, 2, figsize=(6.3, 2.75))
     sim_kw = dict(color=C['neutral'], lw=2.2, ls='--')
     hw_kw = dict(color=C['memory'], lw=2.6)
     show = [k >= 1, k >= 2, k >= 3, k >= 4]
@@ -329,25 +344,25 @@ def gap_vector(k):
     ax.text(17.5, 6.6, '20 ms', color=C['neutral'], fontsize=12, fontweight='bold')
     ax.text(42.0, 4.6, '48 ms', color=C['memory'], fontsize=12, fontweight='bold')
     ax.set_title('Dynamics: time to 10 N', fontsize=13)
-    ax.set_xlabel('ms', fontsize=12, labelpad=0)
+    ax.set_xticks([0, 20, 40, 60], ['0', '20', '40', '60 ms'])
     ax = axs[0, 1]
     t = np.linspace(0, 120, 300)
     mm_per_ms = 0.2
     ax.plot(t, mm_per_ms * t, **sim_kw)
     ax.plot(t, mm_per_ms * np.clip(t - 49.5, 0, None), **hw_kw)
-    ax.text(3, 26, 'p99 delay 49.5 ms:\n9.9 mm unobserved', color=C['memory'], fontsize=12, fontweight='bold', linespacing=1.0)
-    ax.set_ylim(0, 40)
+    ax.text(3, 24, 'p99 delay 49.5 ms:\n9.9 mm unobserved', color=C['memory'], fontsize=12, fontweight='bold', linespacing=1.0)
+    ax.set_ylim(0, 44)
     ax.set_title('Timing: command to motion', fontsize=13)
-    ax.set_xlabel('ms', fontsize=12, labelpad=0)
+    ax.set_xticks([0, 50, 100], ['0', '50', '100 ms'])
     ax = axs[1, 0]
     t = np.linspace(0, 10, 200)
     ax.plot(t, 0 * t, **sim_kw)
     y = 3.2 + 0 * t
-    y[(t > 5) & (t < 6.6)] = np.nan
+    y[(t > 5) & (t < 7.8)] = np.nan
     ax.plot(t, y, **hw_kw)
-    ax.axvspan(5, 6.6, color=C['neutral_l'])
+    ax.axvspan(5, 7.8, color=C['neutral_l'])
     ax.text(0.3, 1.0, 'bias +3.2 mm', color=C['memory'], fontsize=12, fontweight='bold')
-    ax.text(5.8, 4.3, 'dropout', ha='center', fontsize=11.5, color=C['neutral'], fontweight='bold', linespacing=1.0)
+    ax.text(6.4, 4.3, 'dropout', ha='center', fontsize=11.5, color=C['neutral'], fontweight='bold', linespacing=1.0)
     ax.set_ylim(-1, 6)
     ax.set_title('Sensing: range error', fontsize=13)
     ax = axs[1, 1]
@@ -357,8 +372,8 @@ def gap_vector(k):
     ax.plot([shift], [0.5], 'o', ms=10, color=VETO)
     ax.text(0, 0.8, 'sim', ha='center', fontsize=12, color=C['neutral'], fontweight='bold')
     ax.text(shift, 0.8, 'real: 6 mm', ha='center', fontsize=12, color=VETO, fontweight='bold')
-    ax.text(0, 0.15, '±2 mm tolerance', ha='center', fontsize=12, color=C['data'], fontweight='bold')
-    ax.set_xlim(-4, 9)
+    ax.text(-2.2, 0.5, 'tolerance\n±2 mm', ha='right', va='center', linespacing=1.0, fontsize=12, color=C['data'], fontweight='bold')
+    ax.set_xlim(-7.5, 9)
     ax.set_ylim(0, 1.1)
     ax.set_title('Appearance: contact patch', fontsize=13)
     for i, ax in enumerate(axs.flat):
@@ -408,8 +423,7 @@ def denoise(k):
         else:
             ax.axhline(1.94, color=C['danger'], lw=2.0, ls='--', zorder=6)
             ax.text(-2.22, 2.02, 'proposal\nboundary', ha='left', va='bottom', fontsize=12.6, color=C['danger'], fontweight='bold', linespacing=0.92)
-            ax.text(1.42, 2.34, 'Permission:\ncheck limits', ha='center', va='center', fontsize=12.6, color=C['data'], fontweight='bold', linespacing=0.92, bbox=dict(boxstyle='round,pad=0.22', fc='#DCFCE7', ec=C['data'], lw=1.2), zorder=7)
-            ax.text(0, 2.98, 'Limits are still checked', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['data'])
+            ax.text(0, 2.98, 'Limits are still checked', ha='center', va='center', fontsize=13.5, fontweight='bold', color=C['danger'])
     fig.subplots_adjust(left=0.01, right=0.99, top=0.97, bottom=0.02)
     sp.save(fig, out / f'denoise_step{k}.svg')
 
@@ -431,6 +445,7 @@ if __name__ == '__main__':
     for k in (1, 2):
         offline(k)
     cells_support()
+    next_cell()
     reset_wall()
     for k in (1, 2, 3, 4):
         gap_vector(k)

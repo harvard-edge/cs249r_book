@@ -118,26 +118,39 @@ def corridor():
         s.text(445, 112, 'drift into contact', 25, RED, anchor='start', weight='bold', op=o)
         s.save(f'corridor_step{k}.svg')
 
+def corridor_vote():
+    """The corridor picture for the vote slide: two labels, sized for a column."""
+    s = Svg(560, 330)
+    s.rect(10, 10, 540, 60, '#E2E8F0', 'none', 0, rx=0)
+    s.text(280, 50, 'fixture', 30, SLATE)
+    s.rect(60, 104, 40, 40, '#EFF6FF', BLUE, 3, rx=2)
+    s.text(118, 135, 'gripper, off the path', 30, BLUE, anchor='start')
+    s.rect(10, 180, 540, 90, '#DCFCE7', GREEN, 2, rx=0)
+    for x in (35, 165, 295, 425):
+        s.line(x, 225, x + 95, 225, GREEN, 3, arrow=True)
+    s.text(280, 310, 'the demonstrated corridor', 30, GREEN)
+    s.save('corridor_vote.svg')
+
 def bounds():
     S = np.logspace(1, np.log10(3000), 200)
     e = 0.001
     s0 = 500
     for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.8, 2.75))
+        fig, ax = plt.subplots(figsize=(6.3, 2.05))
         ax.plot(S, S, color=C['neutral'], lw=1.5, ls='--')
-        ax.text(1500, 900, 'episode\nmaximum', color=C['neutral'], fontsize=11, ha='center', va='top')
+        ax.text(88, 330, 'episode maximum', color=C['neutral'], fontsize=11, ha='left', va='bottom')
         ax.plot(S, S * e, color=C['memory'], lw=3)
-        ax.text(2200, 2200 * e * 0.45, 'open loop\n$S\\varepsilon$', color=C['memory'], fontsize=12, fontweight='bold', ha='center', va='top')
+        ax.text(1150, 0.32, 'open loop $S\\varepsilon$', color=C['memory'], fontsize=12, fontweight='bold', ha='left', va='top')
         a2 = alpha(k >= 2)
         ax.plot(S, np.minimum(S, S ** 2 * e), color=C['danger'], lw=3, alpha=a2)
-        ax.text(60, 0.9, 'cloning $S^2\\varepsilon$', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='top', alpha=a2)
+        ax.text(75, 1.6, 'cloning $S^2\\varepsilon$', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='top', alpha=a2)
         ax.plot([s0], [s0 ** 2 * e], 'o', ms=9, color=C['danger'], alpha=a2)
-        ax.text(s0 * 1.12, s0 ** 2 * e * 0.62, '250', color=C['danger'], fontsize=13, fontweight='bold', alpha=a2)
+        ax.text(s0 * 1.1, s0 ** 2 * e * 0.2, '250', color=C['danger'], fontsize=13, fontweight='bold', alpha=a2)
         ax.plot([s0], [s0 * e], 'o', ms=9, color=C['memory'])
-        ax.text(s0 * 1.12, s0 * e * 0.4, '0.5', color=C['memory'], fontsize=13, fontweight='bold')
+        ax.text(s0 * 1.08, s0 * e * 0.17, '0.5', color=C['memory'], fontsize=13, fontweight='bold')
         a3 = alpha(k >= 3)
         ax.plot(S, 1.0 * S * e, color=C['data'], lw=3, ls=(0, (6, 3)), alpha=a3)
-        ax.text(12, 0.0042, 'DAgger, $u=1$: $uS\\varepsilon$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
+        ax.text(28, 0.0045, 'DAgger, $u=1$: $uS\\varepsilon$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
         ax.axvline(s0, color=C['grid'], lw=1, zorder=0)
         ax.set_xscale('log')
         ax.set_yscale('log')
@@ -149,8 +162,8 @@ def bounds():
         ax.set_yticks([0.01, 1, 100])
         ax.set_yticklabels(['0.01', '1', '100'])
         ax.set_xlabel('Horizon $S$ (control steps)')
-        ax.set_ylabel('Worst-case excess cost')
-        ax.text(0.02, 0.97, 'error $\\varepsilon = 0.001$ per step', transform=ax.transAxes, ha='left', va='top', fontsize=11, color=C['text'])
+        ax.set_ylabel('Worst-case\nexcess cost')
+        ax.text(0.015, 1.0, 'error $\\varepsilon = 0.001$ per step', transform=ax.transAxes, ha='left', va='top', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'bound_step{k}.svg')
 
 def lerobot():
@@ -477,7 +490,7 @@ def takeover():
     err = np.where((t >= tb) & (t < ts), 1.02 + 0.12 * np.sin((t - tb) * 4 * np.pi / (ts - tb)), err)
     err = np.where(t >= ts, 1.02 * np.clip(1 - (t - ts) / (tr - ts), 0, 1) ** 1.3, err)
     for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.8, 3.05))
+        fig, ax = plt.subplots(figsize=(6.3, 2.45))
         ax.plot(t[t < tt], err[t < tt], color=C['danger'], lw=3)
         ax.plot(t[(t >= tt) & (t < tb)], err[(t >= tt) & (t < tb)], color=C['neutral'], lw=3, ls='--')
         ax.plot(t[(t >= tb) & (t < ts)], err[(t >= tb) & (t < ts)], color=C['neutral'], lw=2)
@@ -487,19 +500,19 @@ def takeover():
             ax.text(x, 1.62, lab, ha='center', va='bottom', fontsize=11.5, color=C['text'])
         look = 5.0
         ax.annotate('', (tt - look + 0.08, 1.24), (tt - 0.05, 1.24), arrowprops=dict(arrowstyle='<->', color=C['memory'], lw=1.8))
-        ax.text(0.18, 1.31, '5 s lookback, frozen at takeover', ha='left', fontsize=9.8, color=C['memory'], fontweight='bold')
+        ax.text(0.18, 1.31, '5 s lookback, frozen at takeover', ha='left', fontsize=10.4, color=C['memory'], fontweight='bold')
         a2, a3 = (alpha(k >= 2), alpha(k >= 3))
         for x, lab, col in (((td + tt) / 2, 'drift', C['danger']), ((tt + tb) / 2, 'blend', C['neutral']), ((tb + ts) / 2, 're-orient', C['neutral']), ((ts + tr) / 2, 'stabilized', C['data'])):
-            ax.text(x, -0.28, lab, ha='center', fontsize=10.2, fontweight='bold', color=col, alpha=a2)
+            ax.text(x, -0.28, lab, ha='center', va='center', fontsize=11, fontweight='bold', color=col, alpha=a2)
         for x, lab, col in (((td + tt) / 2, 'states: relabel\ncommands: mask', C['danger']), ((tt + ts) / 2, 'excluded', C['neutral']), ((ts + tr) / 2, 'expert labels', C['data'])):
-            ax.text(x, -0.55, lab, ha='center', va='top', fontsize=10.5, color=col, alpha=a3)
+            ax.text(x, -0.55, lab, ha='center', va='top', fontsize=11.5, color=col, alpha=a3)
         ax.set_xlim(0, 10.3)
-        ax.set_ylim(-1.05, 1.62)
+        ax.set_ylim(-1.15, 1.62)
         ax.set_yticks([])
         ax.set_xticks([])
         ax.spines['bottom'].set_position(('data', -0.12))
         ax.set_ylabel('Tracking error')
-        ax.text(10.3, -0.28, 'time', ha='right', va='top', fontsize=11, color=C['text'])
+        ax.text(10.35, -0.12, 'time', ha='left', va='center', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'takeover_step{k}.svg')
 
 def thrifty():
@@ -545,6 +558,7 @@ def normalize():
 if __name__ == '__main__':
     loops()
     corridor()
+    corridor_vote()
     bounds()
     lerobot()
     taps()

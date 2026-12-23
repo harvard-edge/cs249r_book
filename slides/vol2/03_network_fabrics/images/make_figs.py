@@ -192,8 +192,9 @@ for k, (loads, caption, ccol) in layouts.items():
         if n == 0:
             ax.text(0.1, y, 'idle', va='center', fontsize=13, color=V['gray'], fontweight='bold')
     ax.axvline(max(loads), color=V['bad'] if max(loads) > max(even) else V['ok'], lw=2, ls='--')
-    ax.text(5.0, 1.5, caption + ':', ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
-    ax.text(5.0, 0.9, 'done at ' + str(max(loads)), ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
+    cx = 3.5 if k == 3 else 5.0
+    ax.text(cx, 1.5, caption + ':', ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
+    ax.text(cx, 0.9, 'done at ' + str(max(loads)), ha='center', va='center', fontsize=13, fontweight='bold', color=ccol)
     ax.set_xlim(0, 5.9)
     ax.set_ylim(-0.6, 3.6)
     ax.set_yticks([])
@@ -279,7 +280,7 @@ for k in (1, 2):
     b.append(f'<g opacity="{a2}">' + ''.join(r) + '</g>')
     write(f'ib_roce_step{k}.svg', 1000, 265, ''.join(b))
 sizes = np.logspace(1, 9.3, 400)
-fig, ax = plt.subplots(figsize=(4.8, 2.25))
+fig, ax = plt.subplots(figsize=(4.8, 2.4))
 paths = [(1.5, 50.0, '#d97706'), (5.0, 12.5, '#64748b')]
 for alpha_us, beta_gb, col in paths:
     t_us = alpha_us + sizes / (beta_gb * 1000000000.0) * 1000000.0
@@ -291,14 +292,15 @@ ax.text(15, 20000.0, 'NDR: α 1.5 μs, β 50 GB/s', color=V['comm'], fontsize=11
 ctrl_b, shard_b = ({'control': Q_(4000, 'B'), 'shard': Q_(350, 'MB')}[k].to('byte').magnitude for k in ('control', 'shard'))
 ctrl_t, shard_t = (1.58, 7.0 * 10 ** 3)
 ax.plot([ctrl_b, shard_b], [ctrl_t, shard_t], 's', ms=8, color=V['coord'], zorder=6)
-ax.annotate('4 KB control: 1.58 μs', (ctrl_b, ctrl_t), xytext=(60, 0.35), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
+ax.annotate('4 KB control: 1.58 μs', (ctrl_b, ctrl_t), xytext=(14, 0.13), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
 ax.annotate('350 MB shard: 7.0 ms', (shard_b, shard_t), xytext=(2000000.0, 2.5), color=V['coord'], fontsize=12, fontweight='bold', arrowprops=dict(arrowstyle='-', color=V['coord'], lw=1.2))
 ax.text(15, 150, 'latency bound', color=V['ink'], fontsize=12, fontstyle='italic')
-ax.text(1500000000.0, 0.25, 'bandwidth bound', color=V['ink'], fontsize=12, fontstyle='italic', ha='right')
+ax.text(1500000000.0, 0.13, 'bandwidth bound', color=V['ink'], fontsize=12, fontstyle='italic', ha='right')
+ax.text(110000.0, 0.75, '75 KB', color=V['comm_t'], fontsize=12, fontweight='bold')
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_xlim(10, 2000000000.0)
-ax.set_ylim(0.15, 600000.0)
+ax.set_ylim(0.05, 600000.0)
 ax.set_xticks([100.0, 10000.0, 1000000.0, 100000000.0])
 ax.set_xticklabels(['100 B', '10 KB', '1 MB', '100 MB'])
 ax.set_yticks([1, 100, 10000.0])
@@ -348,9 +350,9 @@ def bisection(k):
         live = k == 1 or i % 4 == 0
         b.append(line(332, y, 568, y, V['comm'], 4 if live else 2.5, opacity=1.0 if live else 0.22))
     if k == 1:
-        b.append(text(450, 362, '1:1 · 512 links × 50 GB/s = 25.6 TB/s each way', 24, V['comm_t'], weight='bold'))
+        b.append(text(450, 362, '1:1: 512 links × 50 GB/s = 25.6 TB/s each way', 24, V['comm_t'], weight='bold'))
     else:
-        b.append(text(450, 362, '4:1 oversubscribed · 25.6 ÷ 4 = 6.4 TB/s each way', 23, V['bad_t'], weight='bold'))
+        b.append(text(450, 362, '4:1 oversubscribed: only 6.4 TB/s each way', 24, V['bad_t'], weight='bold'))
     write(f'bisection_step{k}.svg', 900, 385, ''.join(b))
 for k in (1, 2):
     bisection(k)
@@ -407,30 +409,24 @@ def fattree(k):
     write(f'fattree_step{k}.svg', 1010, 395, ''.join(b))
 for k in (1, 2):
     fattree(k)
-fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.2, 2.8), gridspec_kw=dict(wspace=0.55))
+fig, a1 = plt.subplots(figsize=(3.4, 2.7))
 times = (('os_t_full_s', 0.2), ('os_t_over_s', 0.799))
 a1.bar([0, 1], [t for _, t in times], color=[V['comm'], V['bad']], width=0.6)
 for x, (key, v) in enumerate(times):
     a1.text(x, v + 0.03, f"{ {0.2: '0.200', 0.799: '0.799'}[v]} s", ha='center', fontsize=15, fontweight='bold', color=V['comm_t'] if x == 0 else V['bad_t'])
 a1.set_ylim(0, 1.0)
-a1.set_title('Crossing time', fontsize=15, fontweight='bold')
-a2.bar([0, 1], [1.0, 0.53], color=[V['comm'], V['bad']], width=0.6)
-for x, (v, s) in enumerate(((1.0, '1.00'), (0.53, '0.53'))):
-    a2.text(x, v + 0.03, s, ha='center', fontsize=15, fontweight='bold', color=V['comm_t'] if x == 0 else V['bad_t'])
-a2.set_ylim(0, 1.25)
-a2.set_title('Throughput', fontsize=15, fontweight='bold')
-for ax in (a1, a2):
-    ax.set_xticks([0, 1])
-    ax.set_xticklabels(['1:1', '4:1'], fontsize=15)
-    ax.set_yticks([])
-    ax.spines['left'].set_visible(False)
+a1.set_title('Time to cross the cut', fontsize=15, fontweight='bold')
+a1.set_xticks([0, 1])
+a1.set_xticklabels(['1:1', '4:1'], fontsize=15)
+a1.set_yticks([])
+a1.spines['left'].set_visible(False)
 sp.save(fig, out / 'oversub_bars.svg')
 
 def rails(k):
     b = []
     rail_x = [180, 360, 540, 720]
     node_x = [60, 330, 600]
-    sw_y, node_y = (70, 230)
+    sw_y, node_y = (98, 240)
     if k >= 3:
         b.append(box(180, 2, 540, 36, V['coord_l'], V['coord'], 2, 4, dash='6 4'))
         b.append(text(450, 20, 'a spine connects different rails', 17, V['coord_t'], weight='bold'))
@@ -447,17 +443,17 @@ def rails(k):
         b.append(box(x - 82, sw_y - 18, 164, 36, V['comm'] if hot else V['comm_l'], V['comm'], 2, 4))
         b.append(text(x, sw_y, f'rail {r} switch', 18, 'white' if hot else V['comm_t'], weight='bold'))
     for n, nx in enumerate(node_x):
-        b.append(box(nx, node_y, 250, 120, V['frame_l'], V['frame'], 2, 8))
+        b.append(box(nx, node_y, 250, 132, V['frame_l'], V['frame'], 2, 8))
         for g in range(4):
             gx = nx + 30 + g * 55
             hot = g == 0 and k >= 2
             b.append(box(gx, node_y + 16, 42, 40, V['comp'] if hot else V['comp_l'], V['comp'], 2, 3))
             b.append(text(gx + 21, node_y + 36, f'{g}', 20, 'white' if hot else V['comp_t'], weight='bold'))
-        b.append(box(nx + 20, node_y + 70, 210, 22, V['coord_l'], V['coord'], 1.5, 3))
-        b.append(text(nx + 125, node_y + 81, 'NVSwitch', 16, V['coord_t'], weight='bold'))
-        b.append(text(nx + 125, node_y + 108, f'node {n}', 18, V['gray']))
-    b.append(text(450, 378, 'GPU 0 of every node shares rail 0; GPU 1 shares rail 1; ...' if k >= 2 else "Each GPU's port is cabled by its slot number", 20, V['ink'], weight='bold'))
-    write(f'rails_step{k}.svg', 900, 395, ''.join(b))
+        b.append(box(nx + 20, node_y + 68, 210, 28, V['coord_l'], V['coord'], 1.5, 3))
+        b.append(text(nx + 125, node_y + 83, 'NVSwitch', 16, V['coord_t'], weight='bold'))
+        b.append(text(nx + 125, node_y + 114, f'node {n}', 18, V['gray']))
+    b.append(text(450, 402, 'GPU 0 of every node shares rail 0; GPU 1 shares rail 1; ...' if k >= 2 else "Each GPU's port is cabled by its slot number", 20, V['ink'], weight='bold'))
+    write(f'rails_step{k}.svg', 900, 425, ''.join(b))
 for k in (1, 2, 3):
     rails(k)
 fig, (a1, a2) = plt.subplots(1, 2, figsize=(4.2, 2.8), gridspec_kw=dict(wspace=0.6))
@@ -614,28 +610,28 @@ bus = np.array([r['oop_busbw_GBps'] for r in nccl])
 fig, ax = plt.subplots(figsize=(4.8, 2.0))
 ax.axvspan(mid_lo, mid_hi, color=V['comm_l'], lw=0)
 ax.plot(xs[xs >= 1024], bus[xs >= 1024], 'o-', color=V['comp'], lw=2.4, ms=6)
-ax.text(300000.0, 470, '8 to 128 MB:\n177 to 401 GB/s', color=V['comm_t'], fontsize=12, fontweight='bold', ha='right', va='top')
-ax.text(xs[-1], 560, '480 GB/s at 16 GB', color=V['comp'], fontsize=12, fontweight='bold', ha='right')
+ax.text(mid_lo / 1.5, 375, '8 to 128 MB:\n177 to 401 GB/s', color=V['comm_t'], fontsize=12, fontweight='bold', ha='right', va='top')
+ax.text(xs[-1], 375, '480 GB/s\nat 16 GB', color=V['comp'], fontsize=12, fontweight='bold', ha='right', va='top')
 ax.set_xscale('log', base=2)
 ax.set_xticks([2 ** 10, 2 ** 20, 2 ** 30, 16 * 2 ** 30])
 ax.set_xticklabels(['1 KB', '1 MB', '1 GB', '16 GB'])
 ax.minorticks_off()
-ax.set_ylim(0, 650)
+ax.set_ylim(0, 540)
 ax.set_yticks([0, 200, 400])
 ax.set_xlabel('Message size')
 ax.set_ylabel('Bus bandwidth (GB/s)')
 ax.grid(axis='y', color=C['grid'], lw=0.6)
 sp.save(fig, out / 'nccl_busbw.svg')
-steps = [('1  Utilization vs. timeline', 'nvidia-smi', V['comp'], V['comp_l']), ('2  Collective log', 'NCCL_DEBUG=INFO', V['comm'], V['comm_l']), ('3  Pairwise RDMA test', 'ib_write_bw', V['comm'], V['comm_l']), ('4  Pause, ECN counters', 'switch', V['coord'], V['coord_l']), ('5  Symbol errors, CRC', 'port', V['bad'], V['bad_l'])]
+steps = [('1  Utilization vs. timeline', 'nvidia-smi'), ('2  Collective log', 'NCCL_DEBUG=INFO'), ('3  Pairwise RDMA test', 'ib_write_bw'), ('4  Pause, ECN counters', 'switch'), ('5  Symbol errors, CRC', 'port')]
 b = []
-for i, (title, tool, stroke, fill) in enumerate(steps):
-    y = 4 + i * 64
-    b.append(box(6, y, 588, 54, fill, stroke, 2.5, 6))
+for i, (title, tool) in enumerate(steps):
+    y = 4 + i * 74
+    b.append(box(6, y, 588, 54, V['comp_l'], V['comp'], 2, 6))
     b.append(text(20, y + 27, title, 21, V['ink'], 'start', 'bold'))
     b.append(text(580, y + 27, tool, 18, V['gray'], 'end'))
     if i < 4:
-        b.append(line(300, y + 54, 300, y + 64, V['gray'], 2.5, 'gray'))
-write('diag_ladder.svg', 600, 330, ''.join(b))
+        b.append(line(300, y + 55, 300, y + 73, V['gray'], 2, 'gray'))
+write('diag_ladder.svg', 600, 358, ''.join(b))
 fig, ax = plt.subplots(figsize=(4.4, 1.7))
 vf, nic = (50.0, 400.0)
 for i in range(round(8.0)):

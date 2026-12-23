@@ -166,7 +166,7 @@ def quadratic():
 def decode_ridge():
     ridge = 295.2238806
     fig, ax = plt.subplots(figsize=(3.4, 1.1))
-    rows = [('Decode,\nbatch 1', 1.0, 'memory', '1 FLOP/byte'), ('H100\nridge', ridge, 'compute', '295 FLOP/byte')]
+    rows = [('Decode,\nbatch 1', 1.0, 'memory', '1 FLOP/byte'), ('H100 ridge', ridge, 'compute', '295 FLOP/byte')]
     for i, (label, v, ck, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v - 0.3, left=0.3, color=C[ck], height=0.6)

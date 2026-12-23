@@ -99,6 +99,7 @@ mttf_h = 50000.0
 ns = np.logspace(2, 4.6, 100)
 pts = [(1024.0, 48.828125, '1,024: 48.8 h'), (2048.0, 24.4140625, '2,048: 24.4 h')]
 x_llama = 16384.0
+halo = dict(facecolor='white', edgecolor='none', pad=1.0)
 llama_h = 1296.0 / 419.0
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.75))
@@ -106,10 +107,10 @@ for k in (1, 2):
     ax.text(150, mttf_h / 150 * 1.5, 'model: 50,000 h / N', color=C['memory'], fontsize=12, fontweight='bold')
     for (x, y, lab), off, ha, va in zip(pts, [(-8, -6), (8, 6)], ['right', 'left'], ['top', 'bottom']):
         ax.plot([x], [y], 'o', ms=9, color=C['memory'], mec='white', mew=1.5, zorder=5)
-        ax.annotate(lab, (x, y), xytext=off, textcoords='offset points', ha=ha, va=va, fontsize=13, color=C['memory'], fontweight='bold')
+        ax.annotate(lab, (x, y), xytext=off, textcoords='offset points', ha=ha, va=va, fontsize=13, color=C['memory'], fontweight='bold', bbox=halo)
     a2 = 1.0 if k >= 2 else 0.0
     ax.plot([x_llama], [llama_h], 'D', ms=9, color=C['danger'], zorder=6, alpha=a2)
-    ax.annotate('Llama 3, measured: 3.1 h', (x_llama, 3.1), xytext=(-14, -16), textcoords='offset points', ha='right', va='top', fontsize=12, color=C['danger'], fontweight='bold', alpha=a2)
+    ax.annotate('Llama 3, measured: 3.1 h', (x_llama, 3.1), xytext=(-14, -16), textcoords='offset points', ha='right', va='top', fontsize=12, color=C['danger'], fontweight='bold', alpha=a2, bbox=halo if k >= 2 else None)
     ax.plot([x_llama], [1.8], 'o', ms=8, mfc='white', mec=C['danger'], mew=2, zorder=6, alpha=a2)
     ax.annotate('projected: 1.8 h', (x_llama, 1.8), xytext=(-14, -22), textcoords='offset points', ha='right', va='top', fontsize=12, color=C['danger'], alpha=a2)
     ax.set_xscale('log')
@@ -125,7 +126,7 @@ for k in (1, 2):
     ax.set_ylabel('Hours between interruptions')
     ax.grid(color=C['grid'], lw=0.6)
     sp.save(fig, out / f'mtbi_step{k}.svg')
-fig, ax = plt.subplots(figsize=(2.9, 1.35))
+fig, ax = plt.subplots(figsize=(2.3, 1.75))
 bars = [('run time', 1 + -0.4964585305, '≈ −50%'), ('accel.-hours', 1 + 0.007082939005, '+0.7%')]
 for i, (lab, r, txt) in enumerate(bars):
     y = 1 - i
@@ -134,7 +135,7 @@ for i, (lab, r, txt) in enumerate(bars):
     ax.text(-0.04, y, lab, ha='right', va='center', fontsize=14, fontweight='bold', color=C['text'])
     ax.text(r + 0.03, y - 0.19, txt, va='center', fontsize=14, fontweight='bold', color=C['memory'])
 ax.text(1.03, 1.19, '1,024', va='center', fontsize=13, color=C['neutral'])
-ax.text(0.03, 0.81, '2,048', va='center', fontsize=13, color='white', fontweight='bold')
+ax.text(0.03, 0.81, '2,048', va='center_baseline', fontsize=12, color='white', fontweight='bold')
 ax.set_xlim(0, 1.45)
 ax.set_ylim(-0.5, 1.5)
 ax.set_yticks([])
@@ -152,7 +153,7 @@ for k in (1, 2):
         n, v = ({'right': 1024.0, 'left': 2048.0}[ha], 100 * ov_n)
         ax.plot([n], [v], 'o', ms=9, color=C['network'], mec='white', mew=1.5, zorder=5, alpha=a)
         ax.annotate(f"{ {'right': '1,024', 'left': '2,048'}[ha]} GPUs: { {'right': '1.7', 'left': '2.4'}[ha]}%", (n, v), xytext=off, textcoords='offset points', ha=ha, fontsize=12, color=C['network'], fontweight='bold', alpha=a)
-    ax.text(3800, 5.3, '×1.41 per doubling\n(grows as √N)', fontsize=12, color=C['text'], ha='center', alpha=1.0 if k >= 2 else 0.0)
+    ax.text(3800, 5.3, '×1.41 per doubling\n(grows as √N)', fontsize=12, color=C['text'], ha='center', alpha=1.0 if k >= 2 else 0.0, bbox=halo if k >= 2 else None)
     ax.set_xscale('log')
     ax.set_xlim(128, 16384)
     ax.set_ylim(0, 7.5)
@@ -192,7 +193,7 @@ ls = [1.0, 0.9659363289, 0.9330329915, 0.9012504626, 0.8705505633]
 ax.plot(xs, ls, 'o-', color=C['memory'], lw=2.5, ms=9, mec='white', mew=1.5)
 for k in range(1, 4 + 1):
     ax.annotate(f"−{ {1: '0.034', 2: '0.033', 3: '0.032', 4: '0.031'}[k]}", (xs[k], ls[k]), xytext=(0, 12), textcoords='offset points', ha='center', fontsize=11, color=C['memory'], fontweight='bold')
-ax.text(xs[-1], 0.995, 'each doubling: ×0.966 (−3.4%)', ha='right', fontsize=12, color=C['text'], fontweight='bold')
+ax.text(xs[-1], 1.006, 'each doubling: ×0.966 (−3.4%)', ha='right', fontsize=12, color=C['text'], fontweight='bold')
 ax.set_xscale('log', base=2)
 ax.set_xticks(xs)
 ax.set_xticklabels([f'{x:.0f}×' for x in xs])
@@ -203,7 +204,7 @@ ax.set_ylabel('Loss (today = 1)')
 ax.grid(color=C['grid'], lw=0.6)
 sp.save(fig, out / 'loss_doublings.svg')
 g = Svg(900, 285)
-steps = [('1 Symptom', 'run falls\nbehind\nschedule', SLATE, SLATE_L, 1), ('2 Metric', 'MFU per\nstep has\ndropped', SLATE, SLATE_L, 1), ('3 C³ term', 'per-rank\ntraces: more\nexposed\ntransfer', AMBER, AMBER_L, 2), ('4 Row', 'Distributed\nExecution', AMBER, AMBER_L, 2), ('5 Cost\nmoved', 'compression\nmoves risk\nto quality', RED, RED_L, 3), ('6 Evidence', 'convergence\nand eval\nrecord', GREEN, GREEN_L, 3)]
+steps = [('1 Symptom', 'run falls\nbehind\nschedule', SLATE, SLATE_L, 1), ('2 Metric', 'MFU per\nstep has\ndropped', SLATE, SLATE_L, 1), ('3 C³ term', 'per-rank\ntraces: more\nexposed\ntransfer', AMBER, AMBER_L, 2), ('4 Row', 'Distributed\nExecution', AMBER, AMBER_L, 2), ('5 Cost\nmoved', 'compression\nmoves risk\nto quality', SLATE, SLATE_L, 3), ('6 Evidence', 'convergence\nand eval\nrecord', SLATE, SLATE_L, 3)]
 for i, (head, body, stroke, fill, step) in enumerate(steps):
     x = 4 + i * 152
     g.rect(x, 4, 128, 58, stroke, stroke, first=step, sw=1, rx=6)
@@ -212,7 +213,7 @@ for i, (head, body, stroke, fill, step) in enumerate(steps):
     g.text(x + 64, 145, body, 20, TEXT, 'normal', first=step)
     if i < 5:
         g.line(x + 130, 33, x + 151, 33, SLATE, sw=2.5, first=steps[i + 1][4])
-g.text(450, 262, 'Barrier wait alone cannot tell slow transfer from late arrival.', 21, AMBER, 'bold', first=2)
+g.text(450, 262, 'Barrier wait alone cannot tell slow transfer from late arrival.', 21, TEXT, first=2)
 g.write('diagnose', 3)
 g = Svg(520, 420)
 nodes = [(260, 55, 'plan'), (430, 210, 'call a tool'), (260, 365, 'observe'), (90, 210, 'act')]
@@ -228,7 +229,7 @@ moe_rows = [('MoE, all experts resident', 1342.0, 'memory', '1,342 GB'), ('Dense
 for k, step in ((1, 2), (2, 3)):
     sp.hbars(out / f'moe_bytes_step{k}.svg', moe_rows, '', log=False, step=step, size=(5.8, 1.9))
 
-fig, ax = plt.subplots(figsize=(4.4, 1.15))
+fig, ax = plt.subplots(figsize=(3.6, 1.75))
 ax.barh(1, 1.0, height=0.58, color=C['compute'], edgecolor='white', lw=1.2)
 ax.barh(1, 0.25, left=1.0, height=0.58, color=C['danger_l'], edgecolor=C['danger'], hatch='//', lw=1.4)
 ax.barh(0, 1.25, height=0.58, color=C['network'], edgecolor='white', lw=1.2)
@@ -236,14 +237,14 @@ ax.axvline(1.25, color=C['danger'], ls='--', lw=2.0, zorder=5)
 ax.text(-0.03, 1, '7,999 fast', ha='right', va='center', fontsize=14.0, fontweight='bold', color=C['text'])
 ax.text(-0.03, 0, '1 slow (80%)', ha='right', va='center', fontsize=14.0, fontweight='bold', color=C['network'])
 ax.text(0.50, 1, 'compute (1.0×)', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white')
-ax.text(1.125, 1, 'wait', ha='center', va='center', fontsize=13.0, fontweight='bold', color=C['danger'])
+ax.text(1.125, 1, 'wait', ha='center', va='center', fontsize=13.0, fontweight='bold', color=C['danger'], bbox=dict(facecolor='white', edgecolor='none', pad=1.2))
 ax.text(0.625, 0, 'compute (1.25×)', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white')
 ax.text(1.28, 0.5, 'barrier\n(+25%)', ha='left', va='center', fontsize=13.5, fontweight='bold', color=C['danger'])
 ax.set_xlim(0, 1.56)
 ax.set_ylim(-0.48, 1.48)
 ax.set_yticks([])
-ax.set_xticks([0, 0.5, 1.0, 1.25])
-ax.set_xticklabels(['0', '0.5×', '1.0×', '1.25×'])
+ax.set_xticks([0, 0.5, 1.0])
+ax.set_xticklabels(['0', '0.5×', '1.0×'])
 ax.spines['left'].set_visible(False)
 ax.tick_params(labelsize=13.5)
 sp.save(fig, out / 'barrier_straggler.svg')

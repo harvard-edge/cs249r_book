@@ -102,15 +102,16 @@ def cadence_fig():
     n = np.logspace(7, 11, 200)
     for bpp, lab, ls in ((2, 'FP16 ceiling', '-'), (0.5, 'INT4 ceiling', '--')):
         ax.plot(n, 142800000000.0 / (n * bpp), color=C['memory'], lw=2, ls=ls)
-    ax.text(30000000.0, 142800000000.0 / (30000000.0 * 2) * 0.55, 'FP16 ceiling', color=C['memory'], fontsize=FS, fontweight='bold', rotation=-17, ha='left', va='top')
-    ax.text(4000000000.0, 142800000000.0 / (4000000000.0 * 0.5) * 1.35, 'INT4 ceiling', color=C['memory'], fontsize=FS, fontweight='bold', rotation=-17, ha='left', va='bottom')
-    for r, lab, x, ha in ((1000.0, 'permission tick 1 kHz', 110000000000.0, 'right'), (20.0, 'chunk renewal 20 Hz', 11000000.0, 'left'), (2.0, 'intent revision 2 Hz', 11000000.0, 'left')):
+    # labels run parallel to the lines (slope on this canvas: -13.6 degrees)
+    ax.text(170000000.0, 142800000000.0 / (170000000.0 * 2) * 0.8, 'FP16 ceiling', color=C['memory'], fontsize=FS, fontweight='bold', rotation=-13.6, rotation_mode='anchor', ha='left', va='top')
+    ax.text(1500000000.0, 142800000000.0 / (1500000000.0 * 0.5) * 1.25, 'INT4 ceiling', color=C['memory'], fontsize=FS, fontweight='bold', rotation=-13.6, rotation_mode='anchor', ha='left', va='bottom')
+    for r, lab, x, ha in ((1000.0, 'permission tick 1 kHz', 110000000000.0, 'right'), (20.0, 'renewal 20 Hz', 11000000.0, 'left'), (2.0, 'intent revision 2 Hz', 11000000.0, 'left')):
         ax.axhline(r, color=C['neutral'], lw=1, ls=':')
         ax.text(x, r * 1.12, lab, fontsize=SFS, color=C['neutral'], ha=ha, va='bottom')
-    pts = [(80000000.0, 20.0, 'chunk policy 80M', (6, 4), 'left'), (7000000000.0, 2.0, 'intent model 7B', (-6, 6), 'right')]
+    pts = [(80000000.0, 20.0, 'chunk policy 80M', (6, -5), 'left'), (7000000000.0, 2.0, 'intent model 7B', (-6, 6), 'right')]
     for x, y, lab, off, ha in pts:
         ax.plot([x], [y], 'o', ms=8, color=NAVY, mec='white', mew=1.2, zorder=5)
-        ax.annotate(lab, (x, y), xytext=off, textcoords='offset points', fontsize=FS, fontweight='bold', color=NAVY, ha=ha, va='bottom')
+        ax.annotate(lab, (x, y), xytext=off, textcoords='offset points', fontsize=FS, fontweight='bold', color=NAVY, ha=ha, va='bottom' if off[1] > 0 else 'top')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(10000000.0, 120000000000.0)
@@ -168,7 +169,7 @@ for k in (1, 2, 3):
 
 def eval_fig(k, size=(14.2, 2.7), name='eval'):
     fig, ax = plt.subplots(figsize=cm(*size))
-    fig.subplots_adjust(left=0.09, right=0.98, top=0.95, bottom=0.35)
+    fig.subplots_adjust(left=0.09, right=0.98, top=0.97, bottom=0.34)
     pref = 188.5461987
     if k == 1:
         ax.barh(0, pref, color=C['compute'], height=0.6)
@@ -194,7 +195,7 @@ def eval_fig(k, size=(14.2, 2.7), name='eval'):
     ax.set_ylim(1.8, -0.5)
     ax.set_xlim(0, 990)
     ax.tick_params(axis='x', labelsize=TFS, pad=1)
-    ax.set_xlabel('ms for one fresh evaluation (computed, Napkin Math 3.1)', fontsize=FS, labelpad=1)
+    ax.set_xlabel('ms for one fresh evaluation (computed)', fontsize=FS, labelpad=1)
     save_slot(fig, out / f'{name}_step{k}.svg')
 for k in (1, 2, 3):
     eval_fig(k)
@@ -234,7 +235,8 @@ def decoder_fig(k):
         a = 1.0 if k >= 2 else 0.0
         ax.barh(i, v, color=NAVY, height=0.6, alpha=a)
         ax.text(v * 1.08, i, f'{txt}   ({why})', va='center', fontsize=FS, fontweight='bold', color=NAVY, alpha=a)
-    ax.axvline(188.5461987, color=C['compute'], ls=':', lw=1.8)
+    # the prefill line stops below the renewal label
+    ax.plot([188.5461987] * 2, [len(rows) - 0.5, -0.72], color=C['compute'], ls=':', lw=1.8)
     ax.text(188.5461987 * 1.05, -0.55, 'shared prefill 189 ms', color=C['compute'], fontsize=SFS, fontweight='bold', ha='left', va='center')
     ax.axvline(50.0, color=C['danger'], ls='--', lw=1.8)
     ax.text(50.0 * 1.05, -1.0, 'renewal 50 ms', color=C['danger'], fontsize=SFS, fontweight='bold', ha='left', va='center')
@@ -274,7 +276,7 @@ def dual_fig():
     ax.tick_params(axis='y', length=0)
     ax.set_ylim(len([('Helix', 7.0, 9.0, 200.0), ('GR00T N1', 10.0, 10.0, 120.0), ('This machine', 2.0, 2.0, 20.0)]) - 0.5, -1.3)
     ax.set_xscale('log')
-    ax.set_xlim(0.8, 900)
+    ax.set_xlim(0.5, 900)
     ax.set_xticks([1, 10, 100])
     ax.set_xticklabels(['1', '10', '100'])
     ax.minorticks_off()
@@ -313,7 +315,7 @@ twospeed_fig()
 
 def drift_fig(k):
     fig, ax = plt.subplots(figsize=cm(14.2, 4.7))
-    fig.subplots_adjust(left=0.08, right=0.98, top=0.95, bottom=0.22)
+    fig.subplots_adjust(left=0.09, right=0.98, top=0.95, bottom=0.22)
     t = np.linspace(0, 420, 400)
     ax.axhline(12.0, color=C['danger'], ls='--', lw=1.6)
     ax.text(415, 12.0 - 1.0, 'grasp margin 12 mm', color=C['danger'], fontsize=SFS, fontweight='bold', ha='right', va='top')
@@ -328,7 +330,7 @@ def drift_fig(k):
         ax.plot([219.089023], [12.0], 'o', ms=8, color=C['data'], zorder=5)
         ax.annotate('tracked, slip only:\nevidence horizon 219 ms', (219.089023, 12.0), xytext=(125, 30), textcoords='data', ha='left', va='center', fontsize=FS, color=C['data'], fontweight='bold', arrowprops=dict(arrowstyle='-', color=C['data'], lw=1))
         ax.plot([90.0], [2.025], 'o', ms=7, color=NAVY, zorder=5)
-        ax.annotate('replaced at 90 ms: 2.0 mm', (90.0, 2.025), xytext=(135, 0.8), textcoords='data', ha='left', va='bottom', fontsize=SFS, color=NAVY, arrowprops=dict(arrowstyle='-', color=NAVY, lw=1), fontweight='bold')
+        ax.annotate('replaced at 90 ms: 2.0 mm', (90.0, 2.025), xytext=(162, 0.5), textcoords='data', ha='left', va='bottom', fontsize=SFS, color=NAVY, arrowprops=dict(arrowstyle='-', color=NAVY, lw=1), fontweight='bold')
     if k >= 3:
         ax.plot([400.0], [40.0], 'o', ms=8, color=C['danger'], zorder=5)
         ax.annotate('chunk end 400 ms:\n40 mm', (400.0, 40.0), xytext=(-8, 4), textcoords='offset points', ha='right', va='bottom', fontsize=FS, color=C['danger'], fontweight='bold')
@@ -338,7 +340,7 @@ def drift_fig(k):
     ax.set_xticklabels(['0', '60', '90', '150', '219', '300', '400'])
     ax.tick_params(labelsize=TFS, pad=1)
     ax.set_xlabel('Evidence age since capture (ms)', fontsize=FS, labelpad=1)
-    ax.set_ylabel('Mug drift (mm)', fontsize=FS, labelpad=1)
+    ax.set_ylabel('Mug drift (mm)', fontsize=FS, labelpad=4)
     save_slot(fig, out / f'drift_step{k}.svg')
 for k in (1, 2, 3):
     drift_fig(k)
@@ -429,8 +431,8 @@ def kv_fig():
 kv_fig()
 
 def depth_fig():
-    fig, axs = plt.subplots(1, 2, figsize=cm(7.4, 4.0), sharey=True)
-    fig.subplots_adjust(left=0.13, right=0.98, top=0.83, bottom=0.27, wspace=0.12)
+    fig, axs = plt.subplots(1, 2, figsize=cm(7.4, 4.8), sharey=True)
+    fig.subplots_adjust(left=0.13, right=0.98, top=0.88, bottom=0.12, wspace=0.12)
     x = np.linspace(0, 100, 200)
     real = 30 * np.exp(-((x - 50) / 14) ** 2)
     for ax, y, title, col in ((axs[0], real, 'mug handle', GREEN), (axs[1], 0 * x, 'printed photo', RED)):
@@ -499,7 +501,7 @@ def patches_fig():
     im = Image.open(out / 'mug.jpg').convert('RGB')
     s = min(im.size)
     im = im.crop((im.size[0] - s, 0, im.size[0], s)).resize((448, 448))
-    fig, ax = plt.subplots(figsize=cm(3.1, 3.1))
+    fig, ax = plt.subplots(figsize=cm(4.2, 4.2))
     fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
     ax.imshow(im, extent=(0, 16, 16, 0))
     for g in range(17):
@@ -535,4 +537,63 @@ def orin_fig(k):
     save_slot(fig, out / f'orin_memory_step{k}.svg')
 for k in (1, 2):
     orin_fig(k)
+
+def fresh_fig():
+    """Slide 4 recall: error grows with age until it reaches the ceiling (schematic, no values)."""
+    fig, ax = plt.subplots(figsize=cm(5.9, 3.9))
+    fig.subplots_adjust(left=0.1, right=0.98, top=0.97, bottom=0.13)
+    ax.axvspan(0, 6, color=C['data_l'], alpha=0.6, lw=0)
+    ax.plot([0, 9], [0, 9], color=C['neutral'], lw=2.4)
+    ax.axhline(6, color=C['danger'], ls='--', lw=1.6)
+    ax.plot([6], [6], 'o', ms=8, color=C['neutral'], zorder=5)
+    ax.text(0.3, 6.3, 'error ceiling', color=C['danger'], fontsize=FS, fontweight='bold', ha='left', va='bottom')
+    ax.text(5.7, 0.5, 'fresh', color=C['data'], fontsize=FS, fontweight='bold', ha='right', va='bottom')
+    ax.text(6.4, 0.5, 'too old', color=C['neutral'], fontsize=FS, fontweight='bold', ha='left', va='bottom')
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 9.5)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_xlabel('age of the measurement', fontsize=FS, labelpad=3)
+    ax.set_ylabel('error', fontsize=FS, labelpad=3)
+    save_slot(fig, out / 'fresh_recall.svg')
+fresh_fig()
+
+def claim_drift_fig():
+    """Slide 32, claim 1: initial error plus slip drift against the grasp tolerance."""
+    fig, ax = plt.subplots(figsize=cm(5.6, 2.9))
+    fig.subplots_adjust(left=0.21, right=0.96, top=0.96, bottom=0.31)
+    t = np.linspace(0, 400, 200)
+    err = 3.0 + 0.5 * 0.5 * (t / 1000) ** 2 * 1000
+    ax.plot(t, err, color=C['neutral'], lw=2.2)
+    ax.axhline(15.0, color=C['danger'], ls='--', lw=1.6)
+    ax.text(5, 17, 'limit 15 mm', color=C['danger'], fontsize=SFS, fontweight='bold', va='bottom')
+    ax.plot([400], [err[-1]], 'o', ms=7, color=C['danger'], zorder=5, clip_on=False)
+    ax.text(375, err[-1], f'{err[-1]:.0f} mm', color=C['danger'], fontsize=FS, fontweight='bold', ha='right', va='center')
+    ax.set_xlim(0, 410)
+    ax.set_ylim(0, 48)
+    ax.set_xticks([0, 200, 400])
+    ax.set_yticks([0, 20, 40])
+    ax.tick_params(labelsize=SFS, pad=1)
+    ax.set_xlabel('age of the evidence (ms)', fontsize=SFS, labelpad=1)
+    ax.set_ylabel('error (mm)', fontsize=SFS, labelpad=4)
+    save_slot(fig, out / 'claim_drift.svg')
+claim_drift_fig()
+
+def claim_conf_fig():
+    """Slide 32, claim 2: the near-OOD pair from the chapter's table 4 (illustrative)."""
+    fig, ax = plt.subplots(figsize=cm(5.6, 2.0))
+    fig.subplots_adjust(left=0.36, right=0.98, top=0.98, bottom=0.26)
+    for i, (lab, v, col) in enumerate([('confidence', 0.89, NAVY), ('task success', 0.52, C['data'])]):
+        ax.barh(i, v, color=col, height=0.62)
+        ax.text(v - 0.03, i, f'{v:.2f}', color='white', fontsize=FS, fontweight='bold', ha='right', va='center')
+    ax.set_yticks([0, 1])
+    ax.set_yticklabels(['confidence', 'task success'], fontsize=SFS)
+    ax.tick_params(axis='y', length=0)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xticks([])
+    ax.spines['bottom'].set_visible(False)
+    ax.set_xlabel('near OOD, illustrative', fontsize=SFS, labelpad=3)
+    save_slot(fig, out / 'claim_conf.svg')
+claim_conf_fig()
 print('figures written')

@@ -108,7 +108,7 @@ for k in (1, 2):
     ax.set_xlabel("Run time relative to the system's median run")
     sp.save(fig, out / f'strip_step{k}.svg')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 2.05))
+    fig, ax = plt.subplots(figsize=(5.8, 2.75))
     offsets = {'eos_ngc24.04_mxnet': -0.27, 'XE9680x8H100-SXM-80GB': -0.09, 'h200_ngc24.04_mxnet': 0.09, 'eos_n8_ngc24.04_mxnet': 0.27}
     colors = {'eos_ngc24.04_mxnet': 'memory', 'XE9680x8H100-SXM-80GB': 'compute', 'h200_ngc24.04_mxnet': 'data', 'eos_n8_ngc24.04_mxnet': 'network'}
     for r in ({'submitter': 'NVIDIA', 'system': 'eos_ngc24.04_mxnet', 'label': 'Eos 8x H100', 'run': 0.0, 'minutes': 13.3062, 'top1': 75.936, 'epochs': 35.0, 'status': 'success', 'seed': 5675.0}, {'submitter': 'NVIDIA', 'system': 'eos_ngc24.04_mxnet', 'label': 'Eos 8x H100', 'run': 1.0, 'minutes': 13.3178, 'top1': 75.958, 'epochs': 35.0, 'status': 'success', 'seed': 21142.0}, {'submitter': 'NVIDIA', 'system': 'eos_ngc24.04_mxnet', 'label': 'Eos 8x H100', 'run': 2.0, 'minutes': 13.30162, 'top1': 76.206, 'epochs': 35.0, 'status': 'success', 'seed': 13541.0}, {'submitter': 'NVIDIA', 'system': 'eos_ngc24.04_mxnet', 'label': 'Eos 8x H100', 'run': 3.0, 'minutes': 13.20308, 'top1': 76.056, 'epochs': 35.0, 'status': 'success', 'seed': 11999.0}, {'submitter': 'NVIDIA', 'system': 'eos_ngc24.04_mxnet', 'label': 'Eos 8x H100', 'run': 4.0, 'minutes': 13.18598, 'top1': 75.9, 'epochs': 35.0, 'status': 'success', 'seed': 16155.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 0.0, 'minutes': 13.15873, 'top1': 76.09, 'epochs': 35.0, 'status': 'success', 'seed': 1304.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 1.0, 'minutes': 13.16148, 'top1': 76.144, 'epochs': 35.0, 'status': 'success', 'seed': 19251.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 2.0, 'minutes': 13.14803, 'top1': 75.96, 'epochs': 35.0, 'status': 'success', 'seed': 4927.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 3.0, 'minutes': 13.16812, 'top1': 76.018, 'epochs': 35.0, 'status': 'success', 'seed': 27344.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 4.0, 'minutes': 13.94403, 'top1': 75.894, 'epochs': 35.0, 'status': 'aborted', 'seed': 8443.0}, {'submitter': 'NVIDIA', 'system': 'h200_ngc24.04_mxnet', 'label': 'NVIDIA 8x H200', 'run': 0.0, 'minutes': 12.01915, 'top1': 76.072, 'epochs': 35.0, 'status': 'success', 'seed': 16768.0}, {'submitter': 'NVIDIA', 'system': 'h200_ngc24.04_mxnet', 'label': 'NVIDIA 8x H200', 'run': 1.0, 'minutes': 12.02395, 'top1': 76.118, 'epochs': 35.0, 'status': 'success', 'seed': 26019.0}, {'submitter': 'NVIDIA', 'system': 'h200_ngc24.04_mxnet', 'label': 'NVIDIA 8x H200', 'run': 2.0, 'minutes': 12.03392, 'top1': 75.998, 'epochs': 35.0, 'status': 'success', 'seed': 10990.0}, {'submitter': 'NVIDIA', 'system': 'h200_ngc24.04_mxnet', 'label': 'NVIDIA 8x H200', 'run': 3.0, 'minutes': 12.04, 'top1': 75.932, 'epochs': 35.0, 'status': 'success', 'seed': 8496.0}, {'submitter': 'NVIDIA', 'system': 'h200_ngc24.04_mxnet', 'label': 'NVIDIA 8x H200', 'run': 4.0, 'minutes': 12.02242, 'top1': 75.992, 'epochs': 35.0, 'status': 'success', 'seed': 12050.0}, {'submitter': 'NVIDIA', 'system': 'eos_n8_ngc24.04_mxnet', 'label': 'Eos 64x H100', 'run': 0.0, 'minutes': 2.50543, 'top1': 76.074, 'epochs': 35.0, 'status': 'success', 'seed': 19424.0}, {'submitter': 'NVIDIA', 'system': 'eos_n8_ngc24.04_mxnet', 'label': 'Eos 64x H100', 'run': 1.0, 'minutes': 2.50527, 'top1': 76.146, 'epochs': 35.0, 'status': 'success', 'seed': 16963.0}, {'submitter': 'NVIDIA', 'system': 'eos_n8_ngc24.04_mxnet', 'label': 'Eos 64x H100', 'run': 2.0, 'minutes': 2.50357, 'top1': 75.964, 'epochs': 35.0, 'status': 'success', 'seed': 2223.0}, {'submitter': 'NVIDIA', 'system': 'eos_n8_ngc24.04_mxnet', 'label': 'Eos 64x H100', 'run': 3.0, 'minutes': 2.50593, 'top1': 76.02, 'epochs': 35.0, 'status': 'success', 'seed': 7618.0}, {'submitter': 'NVIDIA', 'system': 'eos_n8_ngc24.04_mxnet', 'label': 'Eos 64x H100', 'run': 4.0, 'minutes': 2.64088, 'top1': 75.882, 'epochs': 35.0, 'status': 'aborted', 'seed': 23246.0}):
@@ -138,7 +138,7 @@ for k in (1, 2):
     sp.save(fig, out / f'seedacc_step{k}.svg')
 dell = sorted(({'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 0.0, 'minutes': 13.15873, 'top1': 76.09, 'epochs': 35.0, 'status': 'success', 'seed': 1304.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 1.0, 'minutes': 13.16148, 'top1': 76.144, 'epochs': 35.0, 'status': 'success', 'seed': 19251.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 2.0, 'minutes': 13.14803, 'top1': 75.96, 'epochs': 35.0, 'status': 'success', 'seed': 4927.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 3.0, 'minutes': 13.16812, 'top1': 76.018, 'epochs': 35.0, 'status': 'success', 'seed': 27344.0}, {'submitter': 'Dell', 'system': 'XE9680x8H100-SXM-80GB', 'label': 'Dell XE9680 8x H100', 'run': 4.0, 'minutes': 13.94403, 'top1': 75.894, 'epochs': 35.0, 'status': 'aborted', 'seed': 8443.0}), key=lambda r: r['minutes'])
 for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(5.8, 1.7))
+    fig, ax = plt.subplots(figsize=(5.8, 2.6))
     for j, r in enumerate(dell):
         x = r['minutes']
         y = 4 - j
@@ -159,11 +159,11 @@ for k in (1, 2, 3):
             if ok:
                 ax.text(xp + 0.0072, y + 0.05, 'fastest: dropped', va='center', fontsize=11, color=C['danger'], fontweight='bold')
             else:
-                ax.text(xp - 0.0015, y - 0.5, 'counts as slowest: dropped', ha='right', va='center', fontsize=11, color=C['danger'], fontweight='bold')
+                ax.text(xp - 0.0015, y - 0.42, 'counts as slowest: dropped', ha='right', va='center', fontsize=11, color=C['danger'], fontweight='bold')
     if k >= 3:
         sc = 13.16277667
         ax.plot([sc, sc], [0.6, 3.4], color=C['text'], lw=2.5, zorder=5)
-        ax.text(13.1385, 0.0, 'mean of runs 2 to 4:\n13.163 min', ha='left', va='center', fontsize=11, fontweight='bold', color=C['text'])
+        ax.text(sc + 0.0008, 2.55, 'mean of runs 2 to 4:\n13.163 min', ha='left', va='center', fontsize=11, fontweight='bold', color=C['text'])
     ax.set_xlim(13.137, 13.1835)
     ax.set_ylim(-0.8, 4.4)
     ax.set_yticks([])
@@ -494,10 +494,10 @@ for k in (1, 2):
         a1.text(x + 0.2, {'guo_lenet_ece': 4.85, 'guo_resnet_ece': 16.53}[c] + 1.2, {'guo_lenet_ece': '4.85', 'guo_resnet_ece': '16.53'}[c], ha='center', fontsize=10.5, fontweight='bold', color=C['danger'])
     a1.set_xticks(xs)
     a1.set_xticklabels(['LeNet 5\n(1998)', 'ResNet-110\n(2016)'], fontsize=10.5)
-    a1.set_ylim(0, 55)
+    a1.set_ylim(0, 58)
     a1.set_ylabel('percent')
-    a1.text(0.62, 0.97, 'error', transform=a1.transAxes, fontsize=10.5, fontweight='bold', color=C['neutral'], va='top')
-    a1.text(0.62, 0.85, 'ECE', transform=a1.transAxes, fontsize=10.5, fontweight='bold', color=C['danger'], va='top')
+    a1.text(-0.2, 50.5, 'error', ha='center', fontsize=10.5, fontweight='bold', color=C['neutral'])
+    a1.text(0.2, 10.5, 'ECE', ha='center', fontsize=10.5, fontweight='bold', color=C['danger'])
     a1.set_title('CIFAR-100', fontsize=12, fontweight='bold')
     al = 1.0 if k >= 2 else 0.0
     ts = ['guo_in_ece', 'guo_in_ece_ts']
@@ -529,6 +529,7 @@ ax.set_xlim(-0.65, 2.25)
 ax.set_ylim(0, 112)
 ax.set_yticks([0, 25, 50, 75])
 ax.set_ylabel('percent')
-ax.legend(handles=[Rectangle((0, 0), 1, 1, color=C['memory']), Rectangle((0, 0), 1, 1, color=C['danger'])], labels=['traps seen in training', 'unseen traps'], fontsize=11, frameon=False, loc='upper center', bbox_to_anchor=(0.5, -0.24), ncol=2, handlelength=1.0, columnspacing=1.0)
+ax.text(0.0, -0.33, 'traps seen in training', transform=ax.transAxes, fontsize=11, fontweight='bold', color=C['memory'])
+ax.text(1.0, -0.33, 'unseen traps', transform=ax.transAxes, ha='right', fontsize=11, fontweight='bold', color=C['danger'])
 sp.save(fig, out / 'wilds.svg')
 print('figures written')

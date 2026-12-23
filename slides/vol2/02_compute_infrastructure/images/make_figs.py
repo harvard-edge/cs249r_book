@@ -109,7 +109,7 @@ for k in range(1, 5):
         b += text(cx, 438, small[1], 24, '#334155', op=op)
     svg_write(out / f'walls_step{k}.svg', b, h=478)
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.0, 2.6), gridspec_kw={'width_ratios': [1, 1.8], 'wspace': 0.5})
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.0, 2.75), gridspec_kw={'width_ratios': [1, 1.7], 'wspace': 0.42})
     a1.bar([0], [141.2], 0.55, color=C['memory'])
     a1.axhline(80.0, color=C['danger'], lw=2, ls='--')
     a1.text(0.34, 84, 'one H100\n80 GB', color=C['danger'], fontsize=13.5, fontweight='bold', va='bottom', ha='left', linespacing=1.0)
@@ -147,7 +147,6 @@ for k in range(1, 4):
     ax.axvline(RIDGE, color=C['neutral'], lw=1, ls='--')
     ax.text(RIDGE * 1.1, 0.32, 'ridge\n295 FLOP/byte', color=C['neutral'], fontsize=13.5, fontweight='bold', va='bottom')
     ax.text(5000, PEAK * 1.25, '989 TFLOP/s', color=C['compute'], fontsize=13.5, fontweight='bold', ha='right', va='bottom')
-    ax.text(12, BW * 12 / 4.5, '3.35 TB/s', color=C['memory'], fontsize=13.5, fontweight='bold', rotation=25, ha='center')
     for i, (lab, x, ck, off, ha) in enumerate(pts):
         shown = i < k
         y = min(PEAK, BW * x)
@@ -162,6 +161,10 @@ for k in range(1, 4):
     ax.minorticks_off()
     ax.set_xlabel('Arithmetic intensity, FLOP per byte from HBM')
     ax.set_ylabel('TFLOP/s (FP16)')
+    # Drawn after the axes are scaled, so the label runs parallel to the slope
+    _p = ax.transData.transform([(1, BW), (100, 100 * BW)])
+    _ang = np.degrees(np.arctan2(_p[1][1] - _p[0][1], _p[1][0] - _p[0][0]))
+    ax.annotate('3.35 TB/s', (13, BW * 13), xytext=(5, -12), textcoords='offset points', color=C['memory'], fontsize=13.5, fontweight='bold', rotation=_ang, rotation_mode='anchor', ha='center', va='center')
     sp.save(fig, out / f'roofline_step{k}.svg')
 fig, ax = plt.subplots(figsize=(3.9, 2.1))
 rows = [('FP16 peak', 1.0, 'compute'), ('HBM bandwidth', 1.4, 'memory'), ('HBM capacity', 1.8, 'memory'), ('Decode speed', 1.4, 'data')]
@@ -210,60 +213,47 @@ ax.scatter(xs[nv], ys[nv], s=26, color=C['data'], zorder=3)
 xx = np.linspace(2017, 2026.3, 50)
 ax.plot(xx, 10 ** (kfit * xx + bfit), '--', color=C['text'], lw=1.4, zorder=2)
 ax.text(2026.4, 0.118, f'dashed fit: {annual:.1f}× per year', fontsize=13.5, fontweight='bold', ha='right', color=C['text'])
-for lab, name, off in (('V100 0.42', 'NVIDIA Tesla V100 SXM2', (60, -26)), ('A100 0.78', 'NVIDIA A100 SXM4 40 GB', (-4, 14)), ('H100 1.41', 'NVIDIA H100 SXM5 80GB', (-8, 14)), ('B200 2.25', 'NVIDIA B200', (-8, 12))):
+for lab, name, off in (('V100 0.42', 'NVIDIA Tesla V100 SXM2', (44, 17)), ('A100 0.78', 'NVIDIA A100 SXM4 40 GB', (-4, 14)), ('H100 1.41', 'NVIDIA H100 SXM5 80GB', (-8, 14)), ('B200 2.25', 'NVIDIA B200', (-8, 12))):
     r = next((r for r in rows if r['device'] == name))
     p = (dyear(r['release_date']), r['flops_per_w'] / 1000000000000.0)
     ax.scatter([p[0]], [p[1]], s=110, facecolors='none', edgecolors=C['data'], lw=1.6, zorder=4)
     ax.annotate(lab, p, xytext=off, textcoords='offset points', ha='right', fontsize=13.5, fontweight='bold', color=C['data'])
-ax.set_title('green: NVIDIA    gray: other vendors (Epoch AI, 64 devices)', fontsize=13, color=C['neutral'], fontweight='bold')
+ax.text(2016.8, 2.9, 'NVIDIA', fontsize=13.5, color=C['data'], fontweight='bold')
+ax.text(2016.8, 1.9, 'Other vendors', fontsize=13.5, color=C['neutral'], fontweight='bold')
 ax.set_yscale('log')
 ax.set_xlim(2016.6, 2026.6)
 ax.set_ylim(0.1, 4.5)
 ax.set_yticks([0.2, 0.5, 1, 2], ['0.2', '0.5', '1', '2'])
 ax.minorticks_off()
 ax.set_xlabel('Release date')
-ax.set_ylabel('Dense FP16 TFLOP/s per W')
+ax.set_ylabel('Dense FP16 TFLOP/s per W', fontsize=12.5)
 sp.save(fig, out / 'perwatt.svg')
 print(f'perwatt: {len(rows)} devices, fit {annual:.2f}x per year')
+# Whole model against one node, and one GPU's share against its HBM. The lower
+# row is one eighth of the upper, so one line marks 640 GB / 8 = 80 GB for both.
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.6, 2.4), gridspec_kw={'width_ratios': [1, 1], 'wspace': 0.6})
-    parts = [('weights', 350.0, C['memory']), ('gradients', 350.0, C['network']), ('master', 700.0, C['neutral']), ('Adam m', 700.0, C['compute']), ('Adam v', 700.0, '#B85A0B')]
-    bot = 0
-    for lab, v, col in parts:
-        a1.bar(0, v, 0.6, bottom=bot, color=col, edgecolor='white')
-        a1.text(0.36, bot + v / 2, lab, va='center', fontsize=12.5, color=col, fontweight='bold')
-        bot += v
-    a1.bar(0, 250, 0.6, bottom=bot, color=C['data_l'], edgecolor=C['data'], hatch='//')
-    a1.text(0.36, bot + 125, 'activations', va='center', fontsize=12.5, color=C['data'], fontweight='bold', linespacing=1.0)
-    a1.plot([-1.9, 0.32], [640.0, 640.0], color=C['danger'], lw=2, ls='--')
-    a1.text(-1.85, 700, 'node\n640 GB', color=C['danger'], fontsize=13, fontweight='bold', ha='left', va='bottom', linespacing=1.0)
-    a1.text(0, 3330, '2.8 TB + act.', ha='center', fontsize=13.5, fontweight='bold', color=C['text'])
-    a1.set_xlim(-1.9, 1.5)
-    a1.set_ylim(0, 3700)
-    a1.set_xticks([])
-    a1.set_ylabel('GB, whole model')
-    a1.set_title('175B training state', fontsize=14.5, fontweight='bold', color=C['text'])
-    shown = k >= 2
-    al = 1.0 if shown else 0.0
-    gp = [('weights, grads', 87.5, C['memory']), ('master', 87.5, C['neutral']), ('Adam m, v', 175.0, C['compute']), ('activations', 25.0, C['data'])]
-    bot = 0
-    for lab, v, col in gp:
-        a2.bar(0, v, 0.6, bottom=bot, color=col, edgecolor='white', alpha=al)
-        label(a2, 0.36, bot + v / 2, lab, col, shown, va='center', fontsize=12.5)
-        bot += v
-    a2.plot([-1.9, 0.32], [80.0, 80.0], color=C['danger'], lw=2, ls='--', alpha=al)
-    label(a2, -1.85, 92, '80 GB\navailable', C['danger'], shown, fontsize=13, ha='left', va='bottom', linespacing=1.0)
-    label(a2, 0, 408, '375 GB', C['text'], shown, ha='center', fontsize=13.5)
-    a2.set_xlim(-1.9, 1.5)
-    a2.set_ylim(0, 470)
-    a2.set_xticks([])
-    a2.set_ylabel('GB per GPU', alpha=al)
-    a2.set_title('One GPU of the eight', fontsize=14.5, fontweight='bold', color=C['text'], alpha=al)
-    for s in ('left', 'bottom'):
-        a2.spines[s].set_alpha(al)
-    a2.tick_params(colors=C['text'] if shown else 'white')
+    fig, ax = plt.subplots(figsize=(6.4, 2.3))
+    whole = [('weights,\ngradients', 700.0, C['memory']), ('master\ncopy', 700.0, C['neutral']), ('Adam m', 700.0, C['compute']), ('Adam v', 700.0, '#B85A0B')]
+    share = [('weights,\ngradients', 87.5, C['memory']), ('master\ncopy', 87.5, C['neutral']), ('Adam m, v', 175.0, C['compute'])]
+    for y, name, parts, act, scale, total, shown in ((1, 'Whole model', whole, 250.0, 1.0, '2.8 TB + act.', True), (0, 'One GPU\nof eight', share, 25.0, 8.0, '375 GB', k >= 2)):
+        al = 1.0 if shown else 0.0
+        left = 0
+        for lab, v, col in parts:
+            ax.barh(y, v * scale, 0.56, left=left, color=col, edgecolor='white', alpha=al)
+            label(ax, left + v * scale / 2 - (55 if left == 0 else 0), y, lab, 'white', shown, ha='center', va='center', fontsize=11, linespacing=1.0)
+            left += v * scale
+        ax.barh(y, act * scale, 0.56, left=left, color=C['data_l'], edgecolor=C['data'], hatch='//', alpha=al)
+        label(ax, left + act * scale / 2, y + 0.33, 'activations', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
+        label(ax, left + act * scale + 40, y, total, C['text'], shown, va='center', fontsize=14)
+        label(ax, -50, y, name, C['text'], shown, ha='right', va='center', fontsize=14, linespacing=1.0)
+        lim = 'one node holds 640 GB' if y == 1 else 'one H100 holds 80 GB'
+        ax.plot([640.0, 640.0], [y - 0.36, y + 0.42], color=C['danger'], lw=2.4, ls='--', alpha=al)
+        label(ax, 670, y + 0.33, lim, C['danger'], shown, va='bottom', fontsize=12.5)
+    ax.set_xlim(0, 3900)
+    ax.set_ylim(-0.4, 1.65)
+    ax.axis('off')
     sp.save(fig, out / f'node_state_step{k}.svg')
-sp.hbars_steps(str(out / 'staircase'), [('HBM, 3,350 GB/s', 3.0, 'memory', '3.0 ms'), ('NVLink, 450 GB/s', 22.2, 'compute', '22.2 ms'), ('InfiniBand, 50 GB/s', 200.0, 'network', '200 ms')], 'ms', log=True, xlabel='Time to move 10 GB, ms (log)', size=(4.3, 2.5))
+sp.hbars_steps(str(out / 'staircase'), [('HBM, 3,350 GB/s', 3.0, 'memory', '3.0 ms'), ('NVLink, 450 GB/s', 22.2, 'compute', '22.2 ms'), ('InfiniBand, 50 GB/s', 200.0, 'network', '200 ms')], 'ms', log=True, xlabel='Time to move 10 GB, ms (log)', size=(4.3, 2.9))
 lanes = [('Tensor parallel', 'Inside one node: NVLink, 450 GB/s', '50 MB, 384 times per microbatch', 'compute waits', 'c1'), ('Pipeline parallel', 'Between nodes: InfiniBand, 50 GB/s', '50 MB each way per microbatch', 'partly overlaps compute', 'c2'), ('Data parallel', 'Across the cluster: InfiniBand, 50 GB/s', '5.47 GB per GPU, once per step', 'overlaps the backward pass', 'green')]
 for k in range(1, 4):
     b = ''
@@ -372,12 +362,12 @@ for k, upto in ((1, 2), (2, 3), (3, 6)):
             ax.bar(i, v - prev, 0.62, bottom=prev, color=C[ck], alpha=a)
         label(ax, i, v + 1.7, f'{v:.1f} h', C['text'], shown, ha='center', fontsize=14.5)
         prev = v
-    ax.set_xticks(range(len(chain)), [c[0] for c in chain], fontsize=13)
+    ax.set_xticks(range(len(chain)), [c[0] for c in chain], fontsize=12)
     ax.set_ylim(0, 66)
     ax.set_ylabel('Hours of wall clock')
     ax.text(0, 18.5, 'derived', ha='center', fontsize=12.5, color=C['neutral'], fontweight='bold')
     sp.save(fig, out / f'pod_chain_step{k}.svg')
-sp.hbars(out / 'delivered.svg', [('Decode, batch 1 (FP16)', 0.34, 'memory', '0.34%'), ('Local training (FP16)', 45.0, 'compute', '45%'), ('Llama 3 405B (BF16)', 41.0, 'data', '41% MFU'), ('8,192-GPU scenario (FP16)', 19.0, 'network', '19%')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.5, 2.15))
+sp.hbars(out / 'delivered.svg', [('Decode, batch 1\n(FP16)', 0.34, 'memory', '0.34%, a bound'), ('Local training\n(FP16)', 45.0, 'compute', '45%, assumed'), ('Llama 3 405B\n(BF16)', 41.0, 'data', '41% MFU, measured'), ('8,192-GPU scenario\n(FP16)', 19.0, 'network', '19%, derived')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.3, 2.9))
 # State per GPU as pipeline stages are added: 2,800 GB / (8 GPUs x stages) (Sec. 2.5.3)
 _pipe = [(1, 350.0), (2, 175.0), (4, 87.5), (8, 43.8)]
 for k in (1, 2):
@@ -402,25 +392,25 @@ _ts, _tf = (1.0, 100.0 / 10 ** 3)
 _ds, _df = (18.75, 187.5)
 _t0 = 0.5
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(3.4, 1.85), sharex=True, gridspec_kw={'hspace': 0.3})
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(4.3, 3.0), sharex=True, gridspec_kw={'hspace': 0.3})
     a1.plot([0, _t0, _t0 + _ts, 2.2], [_lo, _lo, _hi, _hi], color=C['memory'], lw=2.2)
     a1.plot([0, _t0, _t0 + _tf, 2.2], [_lo, _lo, _hi, _hi], color=C['danger'], lw=2.2, alpha=1.0 if k >= 2 else 0.0)
-    a1.set_ylim(_lo - 80, _hi + 190)
+    a1.set_ylim(_lo - 80, _hi + 130)
     a1.set_yticks([_lo, _hi])
-    a1.set_ylabel('W', fontsize=10)
-    a1.text(_t0 + _ts + 0.05, _hi - 170, '1 µs edge', color=C['memory'], fontsize=10.5, fontweight='bold')
-    a1.text(_t0 + _tf + 0.04, _hi + 25, '100 ns edge', color=C['danger'], fontsize=10.5, fontweight='bold', va='bottom', alpha=1.0 if k >= 2 else 0.0)
+    a1.set_ylabel('Power, W', fontsize=13)
+    a1.text(_t0 + _ts - 0.28, _hi - 215, '1 µs edge', color=C['memory'], fontsize=13.5, fontweight='bold')
+    a1.text(_t0 + _tf + 0.04, _hi + 25, '100 ns edge', color=C['danger'], fontsize=13.5, fontweight='bold', va='bottom', alpha=1.0 if k >= 2 else 0.0)
     a2.plot([0, _t0, _t0, _t0 + _ts, _t0 + _ts, 2.2], [0, 0, -_ds, -_ds, 0, 0], color=C['memory'], lw=2.2)
     a2.plot([0, _t0, _t0, _t0 + _tf, _t0 + _tf, 2.2], [0, 0, -_df, -_df, 0, 0], color=C['danger'], lw=2.2, alpha=1.0 if k >= 2 else 0.0)
-    a2.text(_t0 + _ts + 0.05, -_ds - 8, '−19 mV', color=C['memory'], fontsize=10.5, fontweight='bold', va='top')
-    a2.text(_t0 + _tf + 0.06, -_df + 10, '−188 mV', color=C['danger'], fontsize=10.5, fontweight='bold', va='bottom', alpha=1.0 if k >= 2 else 0.0)
+    a2.text(_t0 + _ts - 0.3, -_ds - 12, '−19 mV (2.3%)', color=C['memory'], fontsize=13.5, fontweight='bold', va='top')
+    a2.text(_t0 + _tf + 0.06, -_df + 10, '−188 mV (23%)', color=C['danger'], fontsize=13.5, fontweight='bold', va='bottom', alpha=1.0 if k >= 2 else 0.0)
     a2.set_ylim(-_df - 30, 30)
     a2.set_yticks([0, -round(_df, -2)])
-    a2.set_ylabel('mV', fontsize=10)
+    a2.set_ylabel('Dip, mV', fontsize=13)
     a2.set_xlim(0, 2.2)
-    a2.set_xlabel('time (µs)', fontsize=10)
+    a2.set_xlabel('Time, µs', fontsize=13)
     for a in (a1, a2):
-        a.tick_params(labelsize=9.5)
+        a.tick_params(labelsize=12)
     sp.save(fig, out / f'droop_step{k}.svg')
 
 # Eta GPU-hours bar (replaces inline TikZ on peak-vs-sustained slide)
@@ -433,7 +423,7 @@ for k in (1, 2):
     ax.barh(0, 1000, 0.56, color=C['compute'], alpha=al)
     ax.barh(0, 1500, 0.56, left=1000, color=C['compute_l'], edgecolor=C['compute'], lw=1.4, alpha=al)
     ax.text(-35, 0, 'At 40% of peak', ha='right', va='center', fontsize=13.5, fontweight='bold', color=C['text'], alpha=al)
-    ax.text(1750, 0, 'stalls, waits, overhead', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=al)
+    ax.text(1750, 0, 'lost time', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['text'], alpha=al)
     ax.text(2540, 0, '2,500', va='center', fontsize=13.5, fontweight='bold', color=C['compute'], alpha=al)
     ax.set_xlim(0, 2950)
     ax.set_ylim(-0.55, 1.55)

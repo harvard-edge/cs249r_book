@@ -184,6 +184,33 @@ def crossover():
         ax.set_ylabel('distance (mm)')
         save_plot(fig, f'crossover_step{step}')
 
+def stop_bar():
+    """The stopping equation as one bar against the clear distance (Napkin Math 1.1)."""
+    delay, brake, clear = 200.4, 562.5, 1100.0
+    for step in (1, 2):
+        used = delay + (brake if step == 2 else 0)
+        fig, ax = plt.subplots(figsize=(5.7, 1.45))
+        fig.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.31)
+        ax.barh(0, delay, color=AMBER, edgecolor='white', height=0.7)
+        ax.text(delay / 2, 0, 'delay\n200.4', ha='center', va='center', fontsize=10, fontweight='bold', color='white')
+        if step == 2:
+            ax.barh(0, brake, left=delay, color=SLATE, edgecolor='white', height=0.7)
+            ax.text(delay + brake / 2, 0, 'braking 562.5', ha='center', va='center', fontsize=10, fontweight='bold', color='white')
+            ax.annotate('', xy=(0, 0.55), xytext=(used, 0.55), arrowprops=dict(arrowstyle='<->', color=INK, lw=1.1, shrinkA=0, shrinkB=0))
+            ax.text(used / 2, 0.62, 'the stop needs 762.9 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=INK)
+        ax.barh(0, clear - used, left=used, color='white', edgecolor='#D1D5DB', lw=1.0, height=0.7)
+        ax.text((used + clear) / 2, 0, f'spare {clear - used:.1f}', ha='center', va='center', fontsize=10, color=GRAY)
+        ax.plot([clear, clear], [-0.45, 0.6], color=RED, lw=1.8, ls='--')
+        ax.text(clear, 0.62, 'clear distance 1,100 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=RED)
+        ax.set_xlim(0, 1300)
+        ax.set_ylim(-0.5, 1.0)
+        ax.set_yticks([])
+        ax.spines['left'].set_visible(False)
+        ax.set_xticks([0, 200, 400, 600, 800, 1000, 1200], ['0', '200', '400', '600', '800', '1,000', '1,200'])
+        ax.set_xlabel('distance from detection (mm)')
+        save_plot(fig, f'stop_bar_step{step}')
+
+
 def tempe_bars():
     rows = [('traveled during the 1 s pause', 'tempe_supp_m', RED), ("full stop at the road's 0.92 g", 'tempe_brake_road_m', SLATE), ("full stop at the software's 0.71 g limit", 'tempe_brake_cap_m', GRAY)]
     fig, ax = plt.subplots(figsize=(5.6, 1.55))
@@ -250,8 +277,8 @@ def tempe_track():
     changes = [-5.2, -4.2, -2.6, -1.5, -1.2]
     path = [(-5.6, -5.2, 'none', '#E5E7EB', INK), (-5.2, -3.9, 'static', '#E5E7EB', INK), (-3.9, -2.6, 'next lane\nor static', '#E5E7EB', INK), (-2.6, -1.5, 'static, then\nnext lane', '#E5E7EB', INK), (-1.5, -1.2, '', '#FDE68A', INK), (-1.2, 0.0, "in the\nSUV's lane", '#FECACA', RED)]
     for step in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.75, 2.7))
-        fig.subplots_adjust(left=0.13, right=0.985, top=0.89, bottom=0.23)
+        fig, ax = plt.subplots(figsize=(5.8, 2.0))
+        fig.subplots_adjust(left=0.115, right=0.985, top=0.905, bottom=0.235)
         for i, (a, b, lab, col) in enumerate(cls):
             if col is None:
                 ax.barh(1, b - a, left=a, height=0.62, color='white', edgecolor=PETROL, hatch='//', lw=1.0)
@@ -309,6 +336,7 @@ def main():
     delay_bar('delay_bar')
     delay_bar('delay_bar_scanner', scanner=True)
     crossover()
+    stop_bar()
     tempe_bars()
     epoch()
     venn()
