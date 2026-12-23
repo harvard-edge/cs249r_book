@@ -121,7 +121,7 @@ def load_accept_list(path: Path) -> list[AcceptEntry]:
     """Load and validate an accept-list JSON file.
 
     Missing file is NOT an error — an empty list is returned and the
-    scanner behaves exactly as it did before Pass 16. A corrupt file IS
+    scanner behaves exactly as it did without one. A corrupt file IS
     an error and raises; we do not silently silence-failed editorial
     policy.
     """

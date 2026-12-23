@@ -252,7 +252,7 @@ def scan(
             file=sys.stderr,
         )
 
-    # Apply the persistent accept-list (Pass 16 Item A). This is the stage
+    # Apply the persistent accept-list. This is the stage
     # where editorially reviewed scanner exceptions get flipped from `open`
     # to `accepted`. Runs after all check modules so the accept-list can match
     # issues from any category, and runs regardless of --categories filter
