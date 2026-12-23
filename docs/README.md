@@ -23,7 +23,7 @@ Display names may retain product capitalization, such as SocratiQ.
 | Storage resource, when needed | `<product>-<role>-<purpose>[-<environment>]` | `socratiq-api-quota-staging` |
 | Public API base | `/api/<service>` on the product's published origin | `https://mlsysbook.ai/api/socratiq` |
 | Runtime bindings and secrets | Uppercase snake case describing their purpose | `AI_RATE_LIMITER`, `GROQ_API_KEY` |
-| New validation workflow | `<product>-validate[-<target>].yml` | `socratiq-validate.yml` |
+| New validation workflow | `<product>-validate-<target>.yml` | `socratiq-validate-dev.yml` |
 | New release workflow | `<product>-publish-<target>.yml` | `socratiq-publish-live.yml` |
 
 Production names have no environment suffix; use `staging` and `local` for

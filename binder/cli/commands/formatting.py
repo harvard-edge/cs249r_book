@@ -11,7 +11,7 @@ Usage:
                            — Also format displayed code (layout-changing opt-in)
     binder format lists    — Fix bullet list spacing
     binder format divs     — Fix div/callout spacing
-    binder format tables   — Prettify grid tables
+    binder format prettify — Align pipe tables
     binder format all      — Run all formatters
 """
 
@@ -39,7 +39,6 @@ console = Console()
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent.parent / "tools" / "scripts"
 _SCRIPT_PATHS = {
     "python": _SCRIPTS_DIR / "content" / "format_python_in_qmd.py",
-    "tables": _SCRIPTS_DIR / "content" / "format_tables.py",
     "divs": _SCRIPTS_DIR / "content" / "format_div_spacing.py",
 }
 
@@ -47,7 +46,7 @@ _SCRIPT_PATHS = {
 class FormatCommand:
     """Auto-format QMD content."""
 
-    TARGETS = ["blanks", "python", "lists", "divs", "percent-tables", "mitpress-terms", "tables", "prettify", "pre-commit", "all"]
+    TARGETS = ["blanks", "python", "lists", "divs", "percent-tables", "mitpress-terms", "prettify", "pre-commit", "all"]
 
     def __init__(self, config_manager, chapter_discovery):
         """Store the shared config manager and chapter discovery helpers."""
@@ -87,7 +86,6 @@ class FormatCommand:
             "divs": self._run_divs,
             "percent-tables": self._run_percent_tables,
             "mitpress-terms": self._run_mitpress_terms,
-            "tables": self._run_tables,
             "prettify": self._run_prettify,
             "pre-commit": self._run_pre_commit,
         }
@@ -147,7 +145,6 @@ class FormatCommand:
         table.add_row("divs", "Fix div/callout spacing (paragraph <-> list gaps)")
         table.add_row("percent-tables", "Rewrite 'percent' -> % inside pipe tables (native)")
         table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, etc.)")
-        table.add_row("tables", "Prettify grid tables (align columns, bold headers)")
         table.add_row("prettify", "Prettify pipe tables (align columns)")
         table.add_row("pre-commit", "Tidy layout only: python, blanks, lists, prettify")
         table.add_row("all", "Run all formatters")
@@ -162,7 +159,7 @@ class FormatCommand:
         console.print("  [cyan]--include-display[/cyan]  [dim]For `python` target only: also format displayed code blocks[/dim]")
         console.print("[dim]Examples:[/dim]")
         console.print("  [cyan]./binder/binder format blanks[/cyan]                [dim]# fix all files[/dim]")
-        console.print("  [cyan]./binder/binder format tables --check[/cyan]        [dim]# check only, no writes (alias: -c)[/dim]")
+        console.print("  [cyan]./binder/binder format prettify --check[/cyan]      [dim]# check only, no writes (alias: -c)[/dim]")
         console.print("  [cyan]./binder/binder format python path/to/ch.qmd[/cyan] [dim]# single file[/dim]")
         console.print("  [cyan]./binder/binder format python --include-display path/to/ch.qmd[/cyan]")
         console.print("                                              [dim]# intentional layout-changing opt-in[/dim]")
@@ -180,7 +177,7 @@ class FormatCommand:
         True only when every formatter reports its files clean.
         """
         results = []
-        for target in ("blanks", "lists", "divs", "python", "percent-tables", "mitpress-terms", "tables", "prettify"):
+        for target in ("blanks", "lists", "divs", "python", "percent-tables", "mitpress-terms", "prettify"):
             dispatch = {
                 "blanks": self._run_blanks,
                 "python": self._run_python,
@@ -188,7 +185,6 @@ class FormatCommand:
                 "divs": self._run_divs,
                 "percent-tables": self._run_percent_tables,
                 "mitpress-terms": self._run_mitpress_terms,
-                "tables": self._run_tables,
                 "prettify": self._run_prettify,
             }
             ok = dispatch[target](files, check_only)
@@ -549,29 +545,8 @@ class FormatCommand:
         return self._report_modified("divs", modified, check_only)
 
     # ------------------------------------------------------------------
-    # Tables  (delegates to format_tables.py)
+    # Pipe tables
     # ------------------------------------------------------------------
-
-    def _run_tables(self, file_args: List[str], check_only: bool) -> bool:
-        """Prettify grid tables."""
-        script = _SCRIPT_PATHS["tables"]
-        if not script.exists():
-            console.print(f"[red]tables: Script not found: {script}[/red]")
-            return False
-
-        mode = "--check" if check_only else "--fix"
-        # The grid-table script accepts only one file or directory per run.
-        # Repeating -f would silently check just the last path.
-        clean = True
-        for path in map(Path, file_args or [self.config_manager.book_dir]):
-            selector = "-d" if path.is_dir() else "-f"
-            cmd = [sys.executable, str(script), mode, selector, str(path.resolve())]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode:
-                clean = False
-                console.print(f"[yellow]tables: {_rich_escape(str(path))} (exit {result.returncode})[/yellow]")
-                console.print((result.stderr or result.stdout).strip(), markup=False)
-        return clean
 
     def _run_prettify(self, file_args: List[str], check_only: bool) -> bool:
         """Align pipe-table columns."""
