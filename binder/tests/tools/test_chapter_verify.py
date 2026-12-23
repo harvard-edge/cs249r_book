@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -106,6 +106,7 @@ def test_a_clean_page_passes_and_is_kept(repo, monkeypatch):
         ("<p>See ?@sec-a</p>", "unresolved crossref"),
         ("<p>So $(p) = 1$ here</p>", "unrendered math"),
         ("<p>It is 3 x 4 wide</p>", "spaced ASCII multiplication"),
+        ("<p>It took 153.0 percent.</p>", "spurious .0"),
         ("", "the page has no text"),
     ],
 )
@@ -129,18 +130,10 @@ def test_the_verdict_of_the_cell_placement_check(tmp_path):
     chapter.write_text("# A\n")
     assert chapter_html_verify._lego_focal(chapter) == (True, "no inline Python refs")
     chapter.write_text("```{python}\nclass A:\n    x_str = '1'\n```\n`{python} A.x_str`\n")
-    assert chapter_html_verify._lego_focal(chapter) == (True, "ok=1/1  cross=0  issues=0")
+    assert chapter_html_verify._lego_focal(chapter) == (True, "1 of 1 cells are well placed")
     chapter.write_text("```{python}\nclass B:\n    x_str = '1'\n```\n`{python} A.x_str`\n")
-    assert chapter_html_verify._lego_focal(chapter) == (False, "ok=0/1  cross=0  issues=1")
+    assert chapter_html_verify._lego_focal(chapter) == (False, "0 of 1 cells are well placed")
     assert chapter_html_verify._lego_focal(tmp_path / "none.qmd")[0] is None
-
-
-@pytest.mark.parametrize(("code", "issues"), [(1, ""), (-9, "\n  - A: no_prose_refs")])
-def test_a_cell_placement_check_that_dies_after_its_summary(monkeypatch, code, issues):
-    summary = "FAIL a.qmd  ok=0/1  cross=0  issues=1"
-    done = subprocess.CompletedProcess([], code, summary + issues, "")
-    monkeypatch.setattr(chapter_html_verify.subprocess, "run", lambda *a, **k: done)
-    assert chapter_html_verify._lego_focal(chapter_verify.BOOK_DIR / "a.qmd")[0] is None
 
 
 def test_an_old_page_is_not_checked_in_place_of_a_new_one(repo, monkeypatch):
@@ -171,9 +164,10 @@ def pdf_text(monkeypatch):
     return text
 
 
-def verify_pdf(repo, monkeypatch, tex="Text $x$ and\n\\begin{align}a\\end{align}\n"):
+def verify_pdf(repo, monkeypatch, tex="Text $x$ and\n\\begin{align}a\\end{align}\n", log=""):
     pdf = repo / "books/_build/pdf-vol1/chapters/01_intro/01_intro.pdf"
-    commands = builds(monkeypatch, {pdf: "PDF", repo / "books/01_intro.tex": tex})
+    files = {pdf: "PDF", repo / "books/01_intro.tex": tex, pdf.parent / "latex-build.log": log}
+    commands = builds(monkeypatch, files)
     result = chapter_pdf_verify.verify_chapter("vol1", "01_intro/01_intro")
     # References to other chapters would otherwise fail every build of one chapter.
     assert commands == [["build", "pdf", "--vol1", "01_intro", "--skip-validate"]]
@@ -198,6 +192,27 @@ def test_a_clean_pdf_passes_and_is_kept(repo, monkeypatch, pdf_text):
 def test_an_error_in_the_latex_fails(repo, monkeypatch, pdf_text, tex, note):
     result = verify_pdf(repo, monkeypatch, tex)
     assert result.status == "fail" and note in result.notes
+
+
+@pytest.mark.parametrize(
+    ("text", "log", "note"),
+    [
+        ("Text UserWarning: x", "", "leak"),
+        ("Text", "Missing character: There is no x in font y!", "missing-glyph"),
+        ("Text", "Unable to resolve crossref @sec-other", None),
+    ],
+)
+def test_what_the_build_would_check(repo, monkeypatch, pdf_text, text, log, note):
+    pdf_text[""] = text
+    result = verify_pdf(repo, monkeypatch, log=log)
+    assert result.status == ("fail" if note else "pass") and (note or "OK") in result.notes
+
+
+def test_the_table_of_the_pdf_audit(repo, monkeypatch, pdf_text):
+    entry = asdict(verify_pdf(repo, monkeypatch))
+    table = chapter_pdf_verify.AUDIT.table({"updated_at": "", "chapters": {"vol1/a": entry}})
+    [row] = [line for line in table.splitlines() if "01_intro" in line]
+    assert row.split(" | ")[3:8] == ["✅", "✅", "✅", "✅", "1"]
 
 
 def test_a_latex_comment_is_not_an_error(repo, monkeypatch, pdf_text):

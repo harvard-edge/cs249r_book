@@ -47,7 +47,7 @@ def lookup(tmp_path, monkeypatch):
             raise subprocess.TimeoutExpired(command, options["timeout"])
         if status == "crash":
             return subprocess.CompletedProcess(command, 1, "", "")
-        return subprocess.CompletedProcess(command, 0, f"{status}\tDBLP\t{reference['title']}\n")
+        return subprocess.CompletedProcess(command, 0, "a log line\n" + json.dumps([status, "DBLP", reference["title"]]))
 
     monkeypatch.setattr(_references, "Reference", lambda title, **kw: SimpleNamespace(
         title=title, **kw))
@@ -150,7 +150,7 @@ def test_entries_with_other_authors_are_both_looked_up(lookup):
 
 
 @pytest.mark.parametrize(
-    "answer", ["verified\n", "verified\tDBLP\t \n", "verified\tDBLP\t\nnot_found\tDBLP\tTitle\n"]
+    "answer", ["verified", '["verified"]', '["verified", "", "T"]\nlast', "1"]
 )
 def test_an_incomplete_answer_is_an_error(lookup, monkeypatch, answer):
     monkeypatch.setattr(
@@ -171,6 +171,13 @@ def test_each_chosen_twin_is_reported(lookup):
     lookup.answers["A"] = "not_found"
     result = check(lookup, refs_only_keys_file="keys.txt")
     assert [issue.file for issue in result.issues] == ["good2020", "twin2020"]
+    assert len(lookup.asked) == 1
+
+
+def test_a_limit_below_one_is_an_error(lookup):
+    for limit in (0, -1):
+        assert check(lookup, refs_limit=limit).issues
+    assert lookup.asked == []
 
 
 @pytest.mark.parametrize("keys", ["good2020\nnone2020\n", "none2020\n"])

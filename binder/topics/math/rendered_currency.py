@@ -20,7 +20,7 @@ _VOID_TAGS = {
     "wbr",
 }
 # The block of macro definitions that MathJax reads at the top of every page.
-_HIDDEN = re.compile(r"display:\s*none")
+_HIDDEN = re.compile(r"(?:^|;)\s*display\s*:\s*none\b", re.I)
 
 # (pattern, code, message, suggestion) for text outside math.
 _FAULTS = (
@@ -53,6 +53,7 @@ def find(page: Page) -> Iterator[Finding]:
     """Report currency and math markup that a reader would see."""
     parser = _TextParser()
     parser.feed(page.text)
+    parser.close()
     is_notation = PurePath(page.path).name == "notation.html"
     for line, text in parser.prose:
         for pattern, code, message, suggestion in _FAULTS:
@@ -91,34 +92,37 @@ class _TextParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.prose: list[tuple[int, str]] = []
         self.math: list[tuple[int, str]] = []
-        self._skip_depth = 0
-        self._math_depth = 0
+        # The element with math or skipped text that the parser is in, and how many elements with
+        # the same tag are open in it. Other tags are not counted: HTML lets some stay open.
+        self._tag: str | None = None
+        self._depth = 0
+        self._in_math = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Enter math or skipped text, or go one level deeper in it."""
-        if tag in _VOID_TAGS:
-            return
-        attributes = dict(attrs)
-        is_math = "math" in (attributes.get("class") or "").split()
-        is_skipped = tag in _SKIPPED_TAGS or _HIDDEN.search(attributes.get("style") or "")
-        self._math_depth += bool(self._math_depth or is_math)
-        self._skip_depth += bool(self._skip_depth or is_math or is_skipped)
+        if tag == self._tag:
+            self._depth += 1
+        elif self._tag is None and tag not in _VOID_TAGS:
+            attributes = dict(attrs)
+            in_math = "math" in (attributes.get("class") or "").split()
+            if in_math or tag in _SKIPPED_TAGS or _HIDDEN.search(attributes.get("style") or ""):
+                self._tag, self._depth, self._in_math = tag, 1, in_math
 
     def handle_endtag(self, tag: str) -> None:
         """Go one level up."""
-        if tag in _VOID_TAGS:
-            return
-        self._math_depth = max(0, self._math_depth - 1)
-        self._skip_depth = max(0, self._skip_depth - 1)
+        if tag == self._tag:
+            self._depth -= 1
+            if not self._depth:
+                self._tag = None
 
     def handle_data(self, data: str) -> None:
         """Keep text that is not blank."""
         if not data.strip():
             return
-        if self._math_depth:
-            self.math.append((self.getpos()[0], data))
-        elif not self._skip_depth:
+        if self._tag is None:
             self.prose.append((self.getpos()[0], data))
+        elif self._in_math:
+            self.math.append((self.getpos()[0], data))
 
 
 CHECK = Check(

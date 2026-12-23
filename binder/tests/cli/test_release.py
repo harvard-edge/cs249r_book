@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from binder.cli.commands import build, layout, release
+from binder.cli.commands._build_args import parse_build_args
+from binder.cli.commands._check_args import check_parser
 from binder.cli.commands.release import ReleaseCommand
+from binder.cli.commands.validate import ValidateCommand
 from binder.cli.core.pdf import default_pdf_path
 from binder.cli.layout import plan
 from binder.topics.pdf import purpose_overflow, verify
@@ -95,14 +98,16 @@ def test_network_checks_run_only_on_request(command, capsys):
 
 def test_every_stage_is_a_command_that_binder_accepts(command):
     """A renamed scope or option would otherwise fail only in the middle of a release."""
-    from binder.cli.commands.validate import ValidateCommand
-
+    parser = check_parser(ValidateCommand.GROUPS)
     for stage in command._build_stage_plan(["vol1"], include_layout=True):
-        if stage.argv[0] != "check" or stage.argv[1] == "all":
+        if stage.argv[0] == "build":
+            parsed = parse_build_args(list(stage.argv[1:]))
+            assert parsed[:4] == ("pdf", "vol1", False, None)
             continue
-        scopes = {scope.name for scope in ValidateCommand.GROUPS[stage.argv[1]]}
-        if "--scope" in stage.argv:
-            assert stage.argv[stage.argv.index("--scope") + 1] in scopes, stage.id
+        options = parser.parse_intermixed_args(stage.argv[1:])
+        if options.subcommand != "all":
+            scopes = {scope.name for scope in ValidateCommand.GROUPS[options.subcommand]}
+            assert set(options.scope or []) <= scopes, stage.id
 
 
 def test_a_required_failure_stops_the_release(command, stages, capsys):

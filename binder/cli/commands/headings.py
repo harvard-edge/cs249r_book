@@ -92,7 +92,7 @@ class HeadingsCommand:
             return False
         vols = selected_volumes(ns, default_all=False, book_dir=book_dir)
         files = self._resolve_files(ns.path, vols)
-        if not files:
+        if not any(file.endswith(".qmd") for file in files):
             console.print(f"[red]❌ No .qmd files in {ns.path or ', '.join(vols) or book_dir}[/red]")
             return False
 

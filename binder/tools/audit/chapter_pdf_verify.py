@@ -11,7 +11,7 @@ Usage (repo root)::
 
 Ledger: books/_build/audit/chapter_pdf_audit.json
 Table:  books/_build/audit/chapter_pdf_audit.md
-Copies: books/_build/pdf-audit/<vol>/<chapter>.pdf and .tex
+Copies: books/_build/pdf-audit/<vol>/<chapter>.{pdf,tex,log}
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from binder.tools.audit import chapter_verify  # noqa: E402
 from binder.tools.audit.chapter_verify import Audit, ChapterResult, mark  # noqa: E402
+from binder.topics.pdf import verify  # noqa: E402
 
 TEX_ERROR_PATTERNS = [
     re.compile(r"! LaTeX Error", re.I),
@@ -84,7 +85,7 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> PdfRe
     """Check one chapter's source, build its PDF, and check the PDF and its LaTeX.
 
     A reference to another chapter cannot be resolved in this PDF. That is only noted here, and
-    the build must not fail on it, so the build's own validation is off. With
+    the build must not fail on it, so the build does not validate the PDF; this does. With
     ``skip_build`` the files that the last run kept are checked instead, and the status is
     ``pending`` if there are none.
     """
@@ -93,26 +94,28 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> PdfRe
         return result
 
     folder = chapter_verify.BUILD_DIR / "pdf-audit" / volume
-    pdf, tex = folder / f"{result.chapter}.pdf", folder / f"{result.chapter}.tex"
+    pdf, tex, log = (folder / f"{result.chapter}{suffix}" for suffix in (".pdf", ".tex", ".log"))
     if skip_build:
-        if not (pdf.is_file() and tex.is_file()):
-            result.notes += "no archived PDF/TEX (--skip-build)"
+        if not all(path.is_file() for path in (pdf, tex, log)):
+            result.notes += "no archived PDF, LaTeX, and log (--skip-build)"
             return result
         result.build_ok = True
     else:
         site = chapter_verify.BUILD_DIR / f"pdf-{volume}" / "chapters" / result.chapter
         built_pdf = site / f"{result.chapter}.pdf"
         built_tex = chapter_verify.BOOK_DIR / f"{result.chapter}.tex"
+        built_log = site / "latex-build.log"
         options = (f"--{volume}", result.chapter, "--skip-validate")
-        if not chapter_verify.build(result, "pdf", options, [built_pdf, built_tex]):
+        if not chapter_verify.build(result, "pdf", options, [built_pdf, built_tex, built_log]):
             return result
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built_pdf, pdf)
         shutil.copy2(built_tex, tex)
+        shutil.copy2(built_log, log)
 
     result.pdf, result.tex = (str(path.relative_to(REPO_ROOT)) for path in (pdf, tex))
     result.pdf_bytes = pdf.stat().st_size
-    _check_files(result, pdf, tex)
+    _check_files(result, pdf, tex, log)
     passed = (
         not result.tex_error_hits
         and not result.math_imbalance
@@ -129,8 +132,8 @@ def verify_chapter(volume: str, chapter: str, skip_build: bool = False) -> PdfRe
     return result
 
 
-def _check_files(result: PdfResult, pdf: Path, tex: Path) -> None:
-    """Record the errors in a PDF and in the LaTeX it was made from."""
+def _check_files(result: PdfResult, pdf: Path, tex: Path, log: Path) -> None:
+    """Record the errors in a PDF, in the LaTeX it was made from, and in the log."""
     (
         result.tex_error_hits,
         result.math_imbalance,
@@ -138,6 +141,11 @@ def _check_files(result: PdfResult, pdf: Path, tex: Path) -> None:
         result.inline_math_lines,
     ) = _scan_tex(tex)
     result.pdf_text_hits, result.pdf_text_warnings = _scan_pdf_text(pdf)
+    result.pdf_text_hits += [
+        f"{error.code}: {error.message}"
+        for error in verify.examine(pdf, log).errors
+        if "crossref" not in error.code  # to a chapter that is not in this PDF
+    ]
     if result.pdf_text_warnings:
         count = len(result.pdf_text_warnings)
         result.note("xref warnings (single-chapter PDF)", f"{count} patterns")
@@ -231,7 +239,7 @@ AUDIT = Audit(
         "TeX": lambda c: mark(not c["tex_error_hits"] if c["tex"] else None),
         "Math": lambda c: mark(not c["math_imbalance"] if c["tex"] else None),
         "PDF text": lambda c: mark(not c["pdf_text_hits"] if c["pdf"] else None),
-        "KB": lambda c: str(round(c["pdf_bytes"] / 1024) or ""),
+        "KB": lambda c: str(-(-c["pdf_bytes"] // 1024) or ""),
     },
 )
 

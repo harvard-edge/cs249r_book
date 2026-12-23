@@ -50,6 +50,11 @@ def test_a_volume_without_files_does_not_pass(headings, capsys):
     assert "No .qmd files in vol2, vol3" in capsys.readouterr().out
 
 
+def test_a_file_that_is_not_a_chapter_does_not_pass(headings, tmp_path):
+    (tmp_path / "a.md").write_text(WRONG)
+    assert not headings(["check", "--path", str(tmp_path / "a.md")])
+
+
 def test_dry_run_shows_the_change_and_makes_none(headings, book, capsys):
     assert headings(["dry-run"])
     output = capsys.readouterr().out

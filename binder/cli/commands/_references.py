@@ -62,7 +62,7 @@ if os.environ.get("S2_API_KEY"):
 validator = Validator(config)
 results = validator.check([ref])
 r = results[0]
-print(r.status, r.source or "", r.title, sep="\t")
+print(json.dumps([r.status, r.source or "", r.title]))
 """
 
 
@@ -196,10 +196,12 @@ def _validate_resilient(keys: List[str], refs: List[Any], console: Optional[Any]
             if console:
                 console.print(f"  [{i+1:>{len(str(n))}}/{n}]  {key[:key_w]:<{key_w}}  ! error (crash)")
             continue
-        answer = re.fullmatch(
-            r"(verified|not_found|author_mismatch)\t([^\t\n]*)\t([^\n]*\S)", proc.stdout.strip("\n")
-        )
-        status, source, title_out = answer.groups() if answer else ("error", "", ref.title)
+        try:  # the answer is the last line; the validator may print others before it
+            status, source, title_out = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (ValueError, TypeError):
+            status, source, title_out = "error", "answer not understood", ref.title
+        if status not in ("verified", "not_found", "author_mismatch"):
+            status = "error"
         results.append(SimpleNamespace(status=status, title=title_out, source=source))
         if console:
             icon = {"verified": "\u2713", "not_found": "?", "author_mismatch": "~"}.get(status, "!")
@@ -217,9 +219,9 @@ def _fingerprint(ref: Any) -> str:
     return hashlib.sha256(fields.encode()).hexdigest()
 
 
-def _is_verified(cached: dict, ref: Any) -> bool:
-    """Tell whether the cache has this reference, as it is now, as verified."""
-    return cached.get("status") == "verified" and cached.get("fingerprint") == _fingerprint(ref)
+def _verified_fingerprints(cache: Dict[str, dict]) -> set:
+    """Return the fingerprints that the cache has as verified."""
+    return {entry.get("fingerprint") for entry in cache.values() if entry.get("status") == "verified"}
 
 
 def _load_cache(cache_path: Path) -> Dict[str, dict]:
@@ -324,13 +326,13 @@ def run(
                 message = "no entry with this key and a title that can be looked up"
                 issues.append({"file": key, "line": 0, "code": "references", "message": message, "severity": "error"})
         all_refs = [(k, r) for k, r in all_refs if k in only_keys]
-    else:  # each chosen key gets its own answer, also when two entries are the same
-        all_refs = _dedupe_refs(all_refs)
 
     if skip_verified and not thorough and cache_path:
-        cache = _load_cache(cache_path)
-        all_refs = [(k, r) for k, r in all_refs if not _is_verified(cache.get(k, {}), r)]
+        verified_before = _verified_fingerprints(_load_cache(cache_path))
+        all_refs = [(k, r) for k, r in all_refs if _fingerprint(r) not in verified_before]
 
+    chosen = all_refs
+    all_refs = _dedupe_refs(all_refs)
     if limit is not None:  # after the verified ones are gone, so each run checks new ones
         all_refs = all_refs[:limit]
 
@@ -351,6 +353,12 @@ def run(
             console.print("(Optional: OPENALEX_KEY, S2_API_KEY for better coverage)\n")
 
     results = _validate_resilient(keys, refs, console)
+    if only_keys is not None:  # the answer for an entry is also the answer for its twins
+        answers = {_fingerprint(ref): result for ref, result in zip(refs, results)}
+        chosen = [(key, ref) for key, ref in chosen if _fingerprint(ref) in answers]
+        keys, refs = [key for key, _ in chosen], [ref for _, ref in chosen]
+        results = [answers[_fingerprint(ref)] for ref in refs]
+        n = len(refs)
     elapsed_ms = int((time.time() - t0) * 1000)
     verified = sum(1 for r in results if r.status == "verified")
     not_found = sum(1 for r in results if r.status == "not_found")
@@ -424,7 +432,7 @@ def run(
         if console:
             console.print(f"\nReport written to {output_path}")
 
-    if cache_path is not None:
+    if cache_path is not None and results:
         now = datetime.now(timezone.utc).isoformat()
         updates = {
             key: {
@@ -448,6 +456,9 @@ def check_references(
     def path_of(option: str) -> Optional[Path]:
         return repo_root / options[option] if options.get(option) else None  # keeps absolute paths
 
+    limit = options.get("refs_limit")
+    if limit is not None and limit < 1:
+        return _result([ValidationIssue("--limit", 0, "references", "must be 1 or more")])
     report, keys_file = path_of("refs_only_from_report"), path_of("refs_only_keys_file")
     chosen = report or keys_file
     only_keys: Optional[List[str]] = None
@@ -465,7 +476,7 @@ def check_references(
     _, elapsed_ms, found, files_checked = run(
         [repo_root / path for path in options.get("refs_file") or DEFAULT_BIB_REL_PATHS],
         output_path=Path(output) if output else None,
-        limit=options.get("refs_limit"),
+        limit=limit,
         console=console,
         cache_path=path_of("refs_cache") or repo_root / ".references_verified.json",
         skip_verified=options.get("refs_skip_verified", False),

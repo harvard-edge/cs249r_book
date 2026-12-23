@@ -91,8 +91,13 @@ CASES = {
     ),
     "hidden macro definitions": (
         "rendered-currency",
-        '<div style="display: none;">\n$$\n\\newcommand{\\T}{\\text{T}}\n$$\n</div><p>Text</p>',
-        [],
+        '<div style="display: none;">\n$$\n\\newcommand{\\T}{\\text{T}}\n$$\n</div><p>USD 5</p>',
+        [(5, "rendered_usd_literal")],
+    ),
+    "markup after skipped text with an open tag": (
+        "rendered-currency",
+        "<div style='color:red; DISPLAY : none'><p>$$</div>\n<p>USD 5</p>",
+        [(2, "rendered_usd_literal")],
     ),
     "markup after a line break in code": (
         "rendered-currency",

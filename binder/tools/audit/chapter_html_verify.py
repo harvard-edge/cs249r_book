@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from binder.tools.audit import chapter_verify  # noqa: E402
+from binder.tools.audit import chapter_verify, lego_focal_verify  # noqa: E402
 from binder.tools.audit.chapter_verify import Audit, ChapterResult, mark  # noqa: E402
 
 SCRIPTS = REPO_ROOT / "binder" / "tools" / "audit"
@@ -189,24 +189,18 @@ def _audit_spurious(page: Path) -> tuple[bool, list[str]]:
 
 
 def _lego_focal(qmd: Path) -> tuple[bool | None, str]:
-    """Run ``lego_focal_verify.py`` on a chapter; return its verdict and its summary.
+    """Check that each cell is near the prose that uses it; return the verdict and a summary.
 
-    The verdict is None if the script did not finish.
+    The verdict is None if the check itself failed.
     """
-    done = subprocess.run(
-        [sys.executable, str(SCRIPTS / "lego_focal_verify.py"), str(qmd)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if done.returncode == 0 and not done.stdout.strip():
+    try:
+        found = lego_focal_verify.analyze(qmd)
+    except Exception as error:
+        return None, f"{type(error).__name__}: {error}"
+    if found.get("skipped"):
         return True, "no inline Python refs"
-    # It prints a summary and then each issue, so with all of them there it got to the end.
-    summary = re.search(r"ok=\d+/\d+ .*issues=(\d+)", done.stdout)
-    listed = len(re.findall(r"^  - ", done.stdout, re.M))
-    if not summary or int(summary[1]) != listed or done.returncode not in (0, 1):
-        return None, (done.stderr or done.stdout).strip()[-200:]
-    return done.returncode == 0, summary[0]
+    issues, shared = len(found["issues"]), found["cross_cell_violations"]
+    return not (issues or shared), f"{found['ok']} of {found['classes']} cells are well placed"
 
 
 AUDIT = Audit(
