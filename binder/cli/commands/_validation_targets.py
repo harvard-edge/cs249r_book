@@ -32,7 +32,7 @@ def expand_qmd_roots(roots: list[Path]) -> list[Path]:
 
 def is_chapter_qmd(path: Path) -> bool:
     """Exclude Quarto scaffolding and partials within the manuscript tree."""
-    if path.name.startswith("index-vol") or path.stem in {"index", "404"}:
+    if path.stem in {"index", "404"}:
         return False
     if path.parent.name in VOLUME_DIRS or "_shelved" in path.name:
         return False

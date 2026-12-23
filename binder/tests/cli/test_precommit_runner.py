@@ -60,7 +60,7 @@ def test_validate_scope_specs_rejects_unregistered_default_scope() -> None:
 
 def test_staged_partition_distinguishes_chapter_entry_and_volume_buckets(tmp_path: Path) -> None:
     books = tmp_path / "books"
-    entry_qmd = books / "index-vol1.qmd"
+    entry_qmd = books / "vol1" / "index.qmd"
     vol1_ch = books / "vol1" / "01_intro" / "01_intro.qmd"
     vol4_ch = books / "vol4" / "01_case" / "01_case.qmd"
     vol1_not = books / "vol1" / "frontmatter" / "notation.qmd"

@@ -144,7 +144,7 @@ The invariant: **every local pre-commit hook in `.pre-commit-config.yaml` whose 
 
 ## Build Config Lifecycle and Parallel Worktrees
 
-Quarto expects `books/_quarto.yml` and `books/index.qmd` at the project root. Binder generates both from canonical configs under `books/config/` (such as `books/config/_quarto-html-vol1.yml` through `books/config/_quarto-pdf-vol4.yml`) and volume index sources (`books/index-vol1.qmd`, `books/index-vol2.qmd`, `books/index-vol3.qmd`, `books/vol4/index.qmd`, and `books/vol4/frontmatter/about.qmd`) before rendering, and restores previous generated files on exit or interruption. Canonical files under `books/config/` are never mutated.
+Quarto expects `books/_quarto.yml` and `books/index.qmd` at the project root. Binder generates both from canonical configs under `books/config/` (such as `books/config/_quarto-html-vol1.yml` through `books/config/_quarto-pdf-vol4.yml`) and volume index sources (`books/volN/index.qmd`, or `books/vol4/frontmatter/about.qmd` for the Volume IV PDF and EPUB) before rendering, and restores previous generated files on exit or interruption. Canonical files under `books/config/` are never mutated.
 
 Because Quarto writes shared root state, concurrent builds in a single checkout conflict. Adding `--parallel [N]` (handled by `binder/cli/core/workspace.py` and `binder/cli/core/parallel.py`) snapshots the working tree (staged, unstaged, and untracked edits), creates isolated disposable git worktrees with private `XDG_CACHE_HOME` directories, collects logs and outputs under `books/_build/parallel/`, and cleans up worktrees on completion or signal.
 

@@ -256,7 +256,7 @@ The four-volume book (`books/vol1`–`books/vol4`, 71 chapters) uses format-spec
 - **`books/config/_quarto-pdf-vol{1..4}.yml`** → Academic PDF (full citations, LuaLaTeX rendering, book structure)
 - **`books/config/_quarto-epub-vol{1..4}.yml`** → EPUB (e-reader format, reflowable content)
 
-Quarto reads `books/_quarto.yml`, so each build copies the chosen config there and generates `books/index.qmd` from the volume's canonical source. For Volume IV, edit `books/vol4/index.qmd` for the HTML homepage and `books/vol4/frontmatter/about.qmd` for the PDF/EPUB preface. The HTML site renders that preface separately; PDF/EPUB include it once through the generated index. Volumes I–III retain `books/index-volN.qmd`. Both root build files are generated and gitignored. Binder and Linux/Windows CI use the same entry-point generator, so **no manual file management is needed.**
+Quarto reads `books/_quarto.yml`, so each build copies the chosen config there and generates `books/index.qmd` from the volume's canonical source. Edit `books/volN/index.qmd` for a volume's HTML homepage and `books/volN/frontmatter/about.qmd` for its preface. In a PDF or EPUB the homepage prints nothing, and the preface appears once: where the config lists it, or first if the config does not list it (Volume IV). Both root build files are generated and gitignored. Binder and Linux/Windows CI use the same entry-point generator, so **no manual file management is needed.**
 
 ---
 
@@ -322,7 +322,7 @@ If you need direct control without the Binder CLI:
 ```sh
 cd books
 cp config/_quarto-html-vol1.yml _quarto.yml
-cp index-vol1.qmd index.qmd
+cp vol1/index.qmd index.qmd
 quarto render --to html
 ```
 
@@ -330,7 +330,7 @@ quarto render --to html
 ```sh
 cd books
 cp config/_quarto-pdf-vol1.yml _quarto.yml
-cp index-vol1.qmd index.qmd
+cp vol1/index.qmd index.qmd
 quarto render --to=titlepage-pdf
 ```
 
@@ -338,7 +338,7 @@ quarto render --to=titlepage-pdf
 ```sh
 cd books
 cp config/_quarto-epub-vol1.yml _quarto.yml
-cp index-vol1.qmd index.qmd
+cp vol1/index.qmd index.qmd
 quarto render --to epub
 ```
 

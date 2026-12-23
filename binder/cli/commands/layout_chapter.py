@@ -20,6 +20,8 @@ from typing import Any, Iterator
 
 import yaml
 
+from binder.cli.core.volume_index import volume_index_bytes, volume_index_source
+
 
 XREF_RE = re.compile(
     r"@(?P<kind>Sec|sec|Fig|fig|Tbl|tbl|Eq|eq|Lst|lst|Alg|alg)-"
@@ -687,7 +689,8 @@ def render_mapped_chapter(
         raise RuntimeError("Expected _quarto.yml and index.qmd; run a volume build first")
     original_config = active_config.read_bytes()
     original_index = active_index.read_bytes()
-    target_index = f"index-{volume}.qmd"
+    # The homepage is HTML only, so it fills the first slot without adding pages.
+    homepage = volume_index_source(quarto_dir, volume, "html")
     xref_path = quarto_dir / "._pdfbook_xref.json"
     xref_existed = xref_path.is_file()
     xref_snapshot = xref_path.read_bytes() if xref_existed else None
@@ -698,7 +701,7 @@ def render_mapped_chapter(
         try:
             config_manager.activate_config_file(harness_config)
             active_index.unlink()
-            shutil.copyfile(quarto_dir / target_index, active_index)
+            active_index.write_bytes(volume_index_bytes(quarto_dir, homepage))
             subprocess.run(
                 ["quarto", "render", "--to=titlepage-pdf"],
                 cwd=quarto_dir,

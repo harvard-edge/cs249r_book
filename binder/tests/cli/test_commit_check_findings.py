@@ -79,7 +79,7 @@ def test_finds_refs_math_code_figures(tmp_path: Path, capsys) -> None:
 
 def test_finds_pdf_entry_numbering_unfiltered_raw_qmds(tmp_path: Path, capsys) -> None:
     books = tmp_path / "books"
-    entry = books / "index-vol1.qmd"
+    entry = books / "vol1" / "index.qmd"
     entry.parent.mkdir(parents=True)
     entry.write_text("---\ntitle: Volume I\nnumber-sections: false\n---\n\nLanding.\n", encoding="utf-8")
 
