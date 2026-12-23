@@ -2,6 +2,10 @@
 // Used by the import and download buttons in the flashcard modal.
 import { MAX_IMPORT_BYTES, validateFlashcardImport } from './import-validation.js';
 
+// The header lines that Anki writes. Any other line that starts with "#" is a card if
+// it contains a separator, and a comment if not.
+const HEADER = /^#(separator|html|tags|columns|notetype|deck|(?:notetype|deck|tags|guid) column):/;
+
 export class AnkiConverter {
     // Returns validated import data with every card in one deck.
     static parseAnkiCSV(csvContent) {
@@ -42,7 +46,8 @@ export class AnkiConverter {
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i].trim();
             if (!line) { headers.headerEndIndex = i + 1; continue; }
-            if (line.startsWith('#')) {
+            const isCard = headers.separator ? line.includes(headers.separator) : /[\t;]/.test(line);
+            if (line.startsWith('#') && (HEADER.test(line) || !isCard)) {
                 const colon = line.indexOf(':');
                 const key = line.slice(1, colon < 0 ? undefined : colon).trim();
                 const value = colon < 0 ? '' : line.slice(colon + 1).trim();
@@ -84,8 +89,8 @@ export class AnkiConverter {
         return separators[value.toLowerCase()] || value;
     }
     
-    // Quoted fields may contain separators, newlines and doubled quotes. A row that
-    // starts with an unquoted "#" is a comment and is skipped.
+    // Quoted fields may contain separators, newlines and doubled quotes. A row
+    // that starts with "#" and has no separator is a comment and is skipped.
     static parseRows(content, separator) {
         const rows = [];
         let row = [];
@@ -102,9 +107,13 @@ export class AnkiConverter {
         for (let index = 0; index < content.length; index++) {
             const char = content[index];
             if (!quoted && row.length === 0 && !field.trim() && char === '#') {
-                while (index < content.length && content[index] !== '\n') index++;
-                field = '';
-                continue;
+                const end = content.indexOf('\n', index);
+                const line = content.slice(index, end < 0 ? undefined : end);
+                if (!line.includes(separator)) {
+                    index += line.length;
+                    field = '';
+                    continue;
+                }
             }
             if (quoted) {
                 if (char === '"') {
@@ -197,9 +206,9 @@ export class AnkiConverter {
     }
     
     static escapeField(field) {
-        if (field.includes(';') || field.includes('\n') || field.includes('"')) {
+        if (/^\s*#/.test(field) || field.includes(';') || field.includes('\n') || field.includes('"')) {
             return `"${field.replace(/"/g, '""')}"`;
         }
         return field;
     }
-} 
+}

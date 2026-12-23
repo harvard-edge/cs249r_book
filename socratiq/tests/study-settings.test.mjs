@@ -303,15 +303,13 @@ test('constructed legacy settings and import corruption preserve stored data', {
     });
     assert.deepEqual(readerClear, ['sk-ant-constructed-cleared-key', false, '']);
     const imports = await page.evaluate(async () => {
-      const { SpacedRepetitionIndexDBHandler } = await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
+      const { FlashcardStore } = await import('/js/components/spaced_repetition/flashcard-store.js');
       const { getDBInstance } = await import('/js/libs/utils/indexDb.js');
-      const handler = Object.create(SpacedRepetitionIndexDBHandler.prototype);
-      handler.dbManager = await getDBInstance();
-      handler.inMemoryData = { currentChapter: null };
-      handler.useFallback = false;
+      const handler = new FlashcardStore();
+      const manager = await getDBInstance();
       const snapshot = async () => {
         const result = {};
-        for (const name of ['chapters', 'cards', 'card_tags', 'current_chapter']) result[name] = await new Promise((resolve, reject) => { const request = handler.dbManager.db.transaction(name, 'readonly').objectStore(name).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        for (const name of ['chapters', 'cards', 'card_tags', 'current_chapter']) result[name] = await new Promise((resolve, reject) => { const request = manager.db.transaction(name, 'readonly').objectStore(name).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
         return JSON.stringify(result);
       };
       const data = { chapter_card_sets: [{ chapter: 876, title: 'Constructed import deck', cards: [{ id: 'constructed-import', question: 'Constructed import question', answer: 'Constructed import answer', tags: ['constructed'], compatibility: 'keep' }] }] };
@@ -322,21 +320,15 @@ test('constructed legacy settings and import corruption preserve stored data', {
       let rejected = false;
       try { await handler.mergeImportedData({ chapter_card_sets: [data.chapter_card_sets[0], { chapter: 877, cards: [null] }] }); } catch { rejected = true; }
       const after = await snapshot();
-      const originalTransaction = handler.performTransaction;
-      handler.performTransaction = function(names, mode, operation) {
-        return originalTransaction.call(this, names, mode, (tx, resolve, reject) => {
-          const originalStore = tx.objectStore.bind(tx);
-          let puts = 0;
-          tx.objectStore = name => {
-            const store = originalStore(name);
-            if (name === 'cards') { const originalPut = store.put.bind(store); store.put = card => { if (++puts === 2) throw new Error('Constructed write failure'); return originalPut(card); }; }
-            return store;
-          };
-          operation(tx, resolve, reject);
-        });
+      const originalPut = IDBObjectStore.prototype.put;
+      let puts = 0;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === 'cards' && ++puts === 2) throw new Error('Constructed write failure');
+        return originalPut.apply(this, args);
       };
       let writeRejected = false;
       try { await handler.mergeImportedData({ chapter_card_sets: [{ chapter: 879, cards: [{ id: 'constructed-rollback-1', question: 'Q', answer: 'A' }, { id: 'constructed-rollback-2', question: 'Q2', answer: 'A2' }] }] }); } catch { writeRejected = true; }
+      IDBObjectStore.prototype.put = originalPut;
       await new Promise(resolve => setTimeout(resolve, 100));
       return { rejected, unchanged: before === after, writeRejected, rolledBack: before === await snapshot(), snapshot: JSON.parse(after) };
     });

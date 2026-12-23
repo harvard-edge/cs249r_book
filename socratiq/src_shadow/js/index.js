@@ -338,14 +338,6 @@ function initializeSocratiqToggle() {
           document.cookie =
             "socratiq=true; path=/; max-age=" + 60 * 60 * 24 * 365;
 
-          if (!localStorage.getItem('current_chapter')) {
-              localStorage.setItem('current_chapter', JSON.stringify({
-                  chapter: 0,
-                  title: "Introduction",
-                  is_current: 1
-              }));
-          }
-
           const existingHost = document.querySelector("#widget-chat-container");
           if (existingHost) {
             existingHost.hidden = false;
@@ -448,12 +440,13 @@ async function inject() {
         (e) => {
           if (e.key !== "Escape" || !embeddedMode || hostElement.hidden ||
               document.querySelector("dialog[data-sq-ui][open]")) return;
+          // The flashcard window covers everything else and closes its own dialogs.
+          if (SpacedRepetitionModal.instance?.closeTopLayer()) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
           const overlaySelectors = [
-            "#cardReviewModal",
-            "#deckCreationModal",
-            "#searchModal",
-            "#editCardModal",
-            ".format-dialog-overlay",
             "#modal1",
             "#helpModalContainer",
             "#helpModalOverlay",

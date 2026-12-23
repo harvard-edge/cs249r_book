@@ -5,7 +5,7 @@ import { highlightNextMatch } from '../settings/copy_download.js';
 import { findSimilarParagraphsNonBlocking } from '../../libs/agents/fuzzy_match.js';
 import {showPopover, cleanupPopovers} from '../../libs/utils/utils.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
-import { SpacedRepetitionStorageHandler } from '../spaced_repetition/handlers/storage-handler.js';
+import { SpacedRepetitionModal } from '../spaced_repetition/spaced-repetition-modal-handler.js';
 
 let shadowEl;
 let cachedSaveChatHistory;
@@ -284,19 +284,7 @@ export function createButtonGroup(shadowRoot) {
 
             const content = markdownPreview.innerText || markdownPreview.textContent;
 
-                const storageHandler = new SpacedRepetitionStorageHandler();
-                
-                const result = await storageHandler.addFlashcardsFromText2(content);
-
-                if (result.success) {
-                    showPopover(shadowEl, `Created ${result.flashcards.length} flashcards!`, "success", 3000);
-                } else {
-                    showPopover(shadowEl, "Failed to create flashcards", "error", 3000);
-                }
-
-            } catch (error) {
-                console.error('Failed to create flashcards:', error);
-                showPopover(shadowEl, "Error creating flashcards", "error", 3000);
+                await SpacedRepetitionModal.instance.addCardsFromText(content);
             } finally {
                 setTimeout(() => {
                     srButton.innerHTML = originalHTML;

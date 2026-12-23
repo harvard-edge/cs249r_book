@@ -65,3 +65,20 @@ test('import validation rejects duplicate card ids across chapters', () => {
   const distinct = { chapter_card_sets: [{ chapter: 1, cards: [{ id: 7, question: 'Q1', answer: 'A1' }, { id: 8, question: 'Q2', answer: 'A2' }] }] };
   assert.equal(validateFlashcardImport(distinct).chapter_card_sets[0].cards.length, 2);
 });
+
+test('import shortens intervals that earlier versions let grow without limit', () => {
+  const input = backup();
+  Object.assign(input.chapter_card_sets[0].cards[0], { interval: 2000000, nextReviewDate: '+007500-01-01T00:00:00.000Z' });
+  const [card] = validateFlashcardImport(input).chapter_card_sets[0].cards;
+  assert.equal(card.interval, 3650);
+  assert.ok(Date.parse(card.nextReviewDate) - Date.now() <= 3650 * 86400000);
+});
+
+test('Anki cards that start with # survive import and a round trip', () => {
+  const cards = text => AnkiConverter.parseAnkiCSV(text).chapter_card_sets[0].cards.map(card => card.question);
+  assert.deepEqual(cards('#separator:tab\n#html:true\n#tag one\tBack one\nFront two\tBack two'), ['#tag one', 'Front two']);
+  assert.deepEqual(cards('#include <stdio.h>\tA C header\nFront two\tBack two'), ['#include &lt;stdio.h&gt;', 'Front two']);
+  const input = backup();
+  input.chapter_card_sets[0].cards[0].question = '#hashtag question';
+  assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['#hashtag question']);
+});

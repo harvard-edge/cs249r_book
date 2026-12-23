@@ -1,6 +1,9 @@
 // Validates flashcard decks from imported files and from model output.
-// Imports are validated in full before either storage backend starts writing.
+// An import is validated in full before anything is written.
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+// The longest time between reviews, in days. Without a limit, a card that is always
+// rated 5 would be scheduled thousands of years ahead.
+export const MAX_INTERVAL_DAYS = 3650;
 const MAX_CARDS = 10000;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = () => { throw new Error('Invalid or oversized flashcard import'); };
@@ -61,10 +64,14 @@ export function validateFlashcardImport(data) {
                 if (card[key] !== undefined && (typeof card[key] !== 'number' || !Number.isFinite(card[key]) || card[key] < 0)) fail();
             }
             if (card.repetitions !== undefined && (!Number.isSafeInteger(card.repetitions) || card.repetitions > 1000000)) fail();
-            if (card.interval !== undefined && card.interval > 365000) fail();
+            if (card.interval !== undefined && card.interval > Number.MAX_SAFE_INTEGER) fail();
             if (card.easeFactor !== undefined && card.easeFactor > 100) fail();
             if (card.lastReviewQuality !== undefined && (!Number.isInteger(card.lastReviewQuality) || card.lastReviewQuality > 5)) fail();
-            return { repetitions: 0, easeFactor: 2.5, interval: 0, nextReviewDate: null, ...card, id, chapter: set.chapter, tags: [...tags], reviewHistory: reviewHistory.map(review => ({ ...review })) };
+            // Earlier versions had no longest interval, so their backups may exceed it.
+            const interval = Math.min(card.interval ?? 0, MAX_INTERVAL_DAYS);
+            const latest = Date.now() + MAX_INTERVAL_DAYS * 86400000;
+            const nextReviewDate = Date.parse(card.nextReviewDate) > latest ? new Date(latest).toISOString() : card.nextReviewDate ?? null;
+            return { repetitions: 0, easeFactor: 2.5, ...card, interval, nextReviewDate, id, chapter: set.chapter, tags: [...tags], reviewHistory: reviewHistory.map(review => ({ ...review })) };
         });
         return { ...set, cards };
     });

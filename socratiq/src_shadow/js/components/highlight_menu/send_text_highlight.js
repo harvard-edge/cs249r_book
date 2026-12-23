@@ -3,7 +3,6 @@
 
 import { menu_slide_on } from '../menu/open_close_menu.js';
 import { SpacedRepetitionModal } from '../../components/spaced_repetition/spaced-repetition-modal-handler.js';
-import { showPopover } from '../../libs/utils/utils.js';
 
 // The latest selection, shared by the menu and the mouse handlers.
 let selectedText = '';
@@ -143,23 +142,7 @@ function injectFloatingButton(shadowRoot) {
           }
         } else if (index === 1) {
           button.style.display = 'none';
-          try {
-            const modal = SpacedRepetitionModal.instance;
-            if (!modal) {
-              throw new Error('Spaced repetition modal not initialized');
-            }
-
-            const result = await modal.storageHandler.addFlashcardsFromText(selectedText);
-
-            if (result.success) {
-              showPopover(shadowRoot, `Created ${result.flashcards.length} flashcards!`, "success", 3000);
-            } else {
-              showPopover(shadowRoot, "Failed to create flashcards", "error", 3000);
-            }
-          } catch (error) {
-            console.error('Failed to create flashcards:', error);
-            showPopover(shadowRoot, "Error creating flashcards", "error", 3000);
-          }
+          await SpacedRepetitionModal.instance.addCardsFromText(selectedText);
         }
       });
 
