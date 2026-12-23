@@ -30,6 +30,10 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 - Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer with a note instead of reporting a network error, and it no longer repeats a quiz request that was declined or cut off.
 - Keep Ollama working in Study Tools after the page reloads.
 
+### Progress
+
+- Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
+
 ### Preview build 1.5.0
 
 - Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.

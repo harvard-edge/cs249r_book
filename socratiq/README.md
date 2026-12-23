@@ -384,6 +384,7 @@ python3 -m unittest discover -s tests -p 'test_deploy*.py'
 SOCRATIQ_READER_BROWSER=webkit npm run test:progress
 SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:gateway
+npm run test:quizzes  # needs Quarto
 npm run test:reader:browser
 cd ..
 python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests

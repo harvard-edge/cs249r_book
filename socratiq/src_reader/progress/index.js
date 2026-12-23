@@ -408,8 +408,12 @@ export function mountProgress(volume, reportPDF) {
       });
     };
   }
-  withProgressLock(() => {
+  const matchPage = () => {
+    ledger.reconcileSections(entries.map(entry => entry.key));
     for (const entry of entries) ledger.reconcileQuestions(entry.key, entry.items.filter(k => k !== 'recall'));
+  };
+  withProgressLock(() => {
+    matchPage();
     // Backfill previously completed chapters without replaying old celebrations.
     if (chapter) ledger.recordChapter(entries);
     previous = awards();
@@ -449,7 +453,11 @@ export function mountProgress(volume, reportPDF) {
     }
     refreshProgress();
   }
-  window.addEventListener('pageshow', reconcile);
+  window.addEventListener('pageshow', event => {
+    // Another edition of this chapter may have been open since.
+    if (event.persisted) withProgressLock(() => { matchPage(); reconcile(); });
+    else reconcile();
+  });
   window.addEventListener('storage', event => {
     if (isResumeKey(event.key)) {
       const local = event.key === resumeKey(volume);
