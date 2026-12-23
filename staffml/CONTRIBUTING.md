@@ -4,8 +4,7 @@ Thanks for your interest. This guide covers contributing to the StaffML vault
 (question corpus) and the site (`staffml/app/`).
 
 For the full architecture of the vault pipeline, see
-[`vault/ARCHITECTURE.md`](vault/ARCHITECTURE.md). For the review ledger behind
-it, see [`vault/REVIEWS.md`](vault/REVIEWS.md).
+[`vault/ARCHITECTURE.md`](vault/ARCHITECTURE.md).
 
 ---
 
@@ -144,7 +143,7 @@ What works today:
 
 - `vault --version`, `vault --help`.
 - `pip install -e vault-cli/[dev]` and `pytest`.
-- Documentation (ARCHITECTURE.md, REVIEWS.md, TESTING.md, EVOLUTION.md, this file).
+- Documentation (ARCHITECTURE.md, TESTING.md, EVOLUTION.md, this file).
 
 What's coming per Phase (see [`vault/ARCHITECTURE.md`](vault/ARCHITECTURE.md) §14):
 
@@ -180,8 +179,6 @@ unchanged from the repository's historical state.
 ## Asking for help
 
 - Architecture questions → read [`vault/ARCHITECTURE.md`](vault/ARCHITECTURE.md).
-- "Why was X decided this way?" → check [`vault/REVIEWS.md`](vault/REVIEWS.md).
-  Most non-obvious decisions map to a reviewer finding.
 - "Is this bug or intended?" → open an issue with the command you ran and the
   output.
 

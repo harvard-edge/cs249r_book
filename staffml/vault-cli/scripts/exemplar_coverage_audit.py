@@ -10,7 +10,7 @@ explicitly mark exemplar eligibility as ``unknown`` pending Phase-1 provenance
 backfill. The audit shape is stable so Phase-1 re-runs slot in without
 refactoring.
 
-Referenced from ARCHITECTURE.md §14 Phase 0 milestone and REVIEWS.md R2-3 N-H3.
+Referenced from ARCHITECTURE.md §14 Phase 0 milestone.
 """
 
 from __future__ import annotations

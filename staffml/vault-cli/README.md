@@ -136,7 +136,6 @@ vault-cli/
 See the sibling [`vault/`](../vault/) directory:
 
 - [`ARCHITECTURE.md`](../vault/ARCHITECTURE.md) — full design doc.
-- [`REVIEWS.md`](../vault/REVIEWS.md) — adversarial review ledger.
 - [`TESTING.md`](../vault/TESTING.md) — test plan.
 - [`schema/EVOLUTION.md`](../vault/schema/EVOLUTION.md) — schema-version rules.
 

@@ -3,7 +3,7 @@
  *
  * Mirror of @staffml/vault-types (codegen'd from LinkML). During Phase 3 the
  * shared package is defined at staffml/vault-types/ via pnpm
- * workspace protocol (ARCHITECTURE.md §13 fix for H-2).
+ * workspace protocol (ARCHITECTURE.md §13).
  */
 
 export interface Env {
@@ -64,7 +64,7 @@ export interface Cursor {
   /**
    * Keyset cursor — ``after_id`` is the last row's ``id`` in the previous
    * page. Server pages by ``WHERE id > after_id ORDER BY id LIMIT N`` so
-   * pagination cost is O(N) per page, not O(offset + N). (Chip R3-H2 fix.)
+   * pagination cost is O(N) per page, not O(offset + N).
    */
   after_id: string;
   /** Hash of the filter params at cursor-mint time; server rejects cross-filter reuse. */

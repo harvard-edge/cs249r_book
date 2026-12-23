@@ -18,14 +18,14 @@ import { checkRateLimit } from "./rate_limit";
 import type { Cursor, Env, Manifest, QuestionRow } from "./types";
 
 // Cold-start memo for schema fingerprint check (per-instance; warm workers skip).
-// Chip R7-M-3 + Gemini R9: soft-fail (transient D1 error) gets a 5min retry
+// Soft-fail (transient D1 error) gets a 5min retry
 // window; hard-fail (wrong fingerprint from release_metadata) stays sticky
 // until release rollover invalidates schemaOk.
 let schemaOk: boolean | undefined;
 let schemaCheckedAt = 0;
 const SCHEMA_RECHECK_MS = 5 * 60 * 1000;
 
-// Chip R7-M-5: memoized FTS5 presence probe (reset on release change).
+// Memoized FTS5 presence probe (reset on release change).
 let ftsProbed: boolean | undefined;
 
 async function checkSchemaFingerprint(env: Env, expectedFromDb: string | undefined): Promise<boolean> {
@@ -40,7 +40,7 @@ async function checkSchemaFingerprint(env: Env, expectedFromDb: string | undefin
     return schemaOk;
   }
   try {
-    // Chip R7-H-2 + Gemini R9-C-1: FTS5 shadow tables
+    // FTS5 shadow tables
     // (questions_fts_data/idx/docsize/content/config) have auto-generated DDL
     // that differs across SQLite versions (host Python vs Cloudflare D1).
     // Must mirror the compiler.py filter exactly or fingerprint permanently
@@ -74,7 +74,7 @@ async function checkSchemaFingerprint(env: Env, expectedFromDb: string | undefin
 
 /**
  * Forget the cached schema-fingerprint decision so the next request re-checks.
- * Called on release_id change (Dean R3-NH-4): every deploy advances release_id,
+ * Called on release_id change: every deploy advances release_id,
  * which surfaces via /manifest. That natural cadence keeps the check fresh
  * without per-request cost.
  */
@@ -83,14 +83,14 @@ function maybeInvalidateSchemaCache(releaseId: string | undefined): void {
   if (!releaseId) return;
   if (lastSeenRelease !== null && lastSeenRelease !== releaseId) {
     schemaOk = undefined;
-    ftsProbed = undefined;   // Chip R7-M-5: FTS5 presence can change across releases
-    // Chip R7-L-7: don't null manifestMemo — 60s TTL handles rollover, and
+    ftsProbed = undefined;   // FTS5 presence can change across releases
+    // Don't null manifestMemo — 60s TTL handles rollover, and
     // nulling mid-write caused concurrent-request stampedes on D1.
   }
   lastSeenRelease = releaseId;
 }
 
-// Gemini R5-H-1: module-level manifest memo (60s TTL). Before this,
+// Module-level manifest memo (60s TTL). Before this,
 // getManifest hit D1 on every request — including cache-hit requests —
 // which silently blew the §10.4 "~5 D1 reads/session" cost target.
 let manifestMemo: { manifest: Manifest; at: number } | null = null;
@@ -122,7 +122,7 @@ async function getManifest(env: Env): Promise<Manifest> {
 }
 
 function corsHeaders(env: Env, origin: string | null): Record<string, string> {
-  // Fail-closed on empty/missing env var (Chip R4-H-2): a misconfigured
+  // Fail-closed on empty/missing env var: a misconfigured
   // deploy that blanked CORS_ALLOWLIST must NOT silently flip to wildcard.
   // Emit no Access-Control-Allow-Origin header; browsers enforce deny.
   const raw = (env.CORS_ALLOWLIST || "").trim();
@@ -310,7 +310,7 @@ async function handleQuestions(env: Env, req: Request, url: URL): Promise<Respon
     }
   }
 
-  // Keyset pagination (Chip R3-H2 fix).
+  // Keyset pagination.
   if (cursor?.after_id) {
     where.push("id > ?");
     binds.push(cursor.after_id);
@@ -351,16 +351,16 @@ async function handleSearch(env: Env, req: Request, url: URL): Promise<Response>
   if (!qRaw) {
     return json({ error: "missing-query-q" }, { status: 400, headers: corsHeaders(env, origin) });
   }
-  // Chip R4-C-1 hardening: cap query length (prevents NEAR/OR DoS).
+  // Cap query length (prevents NEAR/OR DoS).
   if (qRaw.length > MAX_SEARCH_Q_CHARS) {
     return json(
       { error: "query-too-long", max_chars: MAX_SEARCH_Q_CHARS },
       { status: 400, headers: corsHeaders(env, origin) },
     );
   }
-  // Chip R7-M-5 + Gemini R9: memoized FTS5 probe at module level.
+  // Memoized FTS5 probe at module level.
   // Previously probed sqlite_master on every /search request — 1 D1 row-read
-  // per search, directly undoing R5-H-1's manifest-memo cost fix.
+  // per search, directly undoing the manifest-memo cost fix.
   // ftsProbed resets on release_id change (FTS5 presence only changes across
   // releases).
   if (ftsProbed === undefined) {
@@ -377,7 +377,7 @@ async function handleSearch(env: Env, req: Request, url: URL): Promise<Response>
 
   let rows;
   if (ftsAvailable) {
-    // Chip R4-C-1 hardening: reject FTS5 operator keywords (NEAR/AND/OR/NOT)
+    // Reject FTS5 operator keywords (NEAR/AND/OR/NOT)
     // in raw input — the char-class strip keeps them intact as bare words.
     // Then wrap the whole user term in a PHRASE literal so anything that
     // survived becomes a literal to match, not an operator.
@@ -599,7 +599,7 @@ export default {
       }
       return json({ error: "unknown-endpoint" }, { status: 404, headers: corsHeaders(env, origin) });
     } catch (e) {
-      // Chip R4-H-2: never echo exception detail to clients — can leak SQL
+      // Never echo exception detail to clients — can leak SQL
       // fragments, D1 internals, etc. Log to console for tail visibility,
       // return generic message.
       console.error("worker-internal-error", { path: url.pathname, error: String(e) });

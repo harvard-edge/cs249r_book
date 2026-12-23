@@ -1,4 +1,4 @@
-"""Tests for vault ship commit protocol (§6.1.1, Dean R3-NH-1)."""
+"""Tests for vault ship commit protocol (§6.1.1)."""
 
 from __future__ import annotations
 

@@ -326,7 +326,7 @@ jobs:
 | Phase 0 | nothing | — |
 | Phase 1 | Phase 0 deliverables green | EVOLUTION.md committed; vault-cli/README.md; vault-cli skeleton + pytest green |
 | Phase 2 | Phase 1 milestone: `vault build` release_hash matches equivalence-hash | Data-migration tests green; drift fixtures cover all invariant classes |
-| Phase 3 | License decision resolved (L-10) | Content-hash parity test green; policy-filter-parity test green; rollback-symmetry test green on test corpus |
+| Phase 3 | License decision resolved | Content-hash parity test green; policy-filter-parity test green; rollback-symmetry test green on test corpus |
 | Phase 4 | FTS5 load-test gate: p99 warm ≤100ms, p99 cold ≤500ms, row-reads ≤500/query | k6 load test artifacts; worker contract tests green; smoke-test infrastructure deployed to staging |
 | Phase 4 cutover | Lighthouse CI green on practice/gauntlet/landing; E2E suite green; rollback drill executed in staging | Lighthouse artifacts; Playwright reports; rollback-drill recording |
 | Phase 5 | Phase 4 cutover stable 48h | Chain-badge instrumentation emitting events; SLI dashboards green |

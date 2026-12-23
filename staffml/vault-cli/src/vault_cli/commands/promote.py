@@ -2,8 +2,8 @@
 
 Sets ``status: published`` and bumps ``provenance: llm-draft`` →
 ``llm-then-human-edited`` (since promoting implies human review). Records
-the reviewer via ``--reviewed-by`` (must match the committer email per
-Soumith L-NEW-1; CI enforces).
+the reviewer via ``--reviewed-by`` (must match the committer email;
+CI enforces).
 """
 
 from __future__ import annotations

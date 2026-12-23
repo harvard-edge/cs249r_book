@@ -6,7 +6,7 @@
  * ARCHITECTURE.md §9 + §14 Phase 6: academic readers land on About wanting to
  * cite the work. v1 buried the paper link in the footer. This card surfaces
  * it near the hero with copy-able BibTeX tied to the release hash — so
- * citations are reproducible-by-release (C-3 academic integrity).
+ * citations are reproducible-by-release.
  */
 
 import { useState } from "react";

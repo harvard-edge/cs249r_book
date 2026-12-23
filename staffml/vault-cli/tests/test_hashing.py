@@ -26,7 +26,7 @@ def _base_question() -> dict:
 
 
 def test_content_hash_stable_across_key_reorder() -> None:
-    """Soumith M-NEW-4 / R3-F-4: top-level AND nested-dict hashing must be
+    """Top-level AND nested-dict hashing must be
     key-order-invariant.
 
     The prior version of this test only reordered top-level keys and collapsed
@@ -87,7 +87,7 @@ def test_content_hash_changes_with_semantic_edit() -> None:
 
 
 def test_release_hash_includes_canon_and_policy_leaves() -> None:
-    """Chip N-H5: release_hash must bind canon version and policy."""
+    """release_hash must bind canon version and policy."""
     leaves = [("a", "1" * 64), ("b", "2" * 64)]
     base = release_hash(
         per_question=leaves,

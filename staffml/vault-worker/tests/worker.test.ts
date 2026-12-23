@@ -126,7 +126,7 @@ describe("schema-fingerprint degraded mode", () => {
   });
 
   it("real fingerprint value clears the flag", async () => {
-    // Gemini R5-C-3: fingerprint now comes from release_metadata, not env.
+    // Fingerprint now comes from release_metadata, not env.
     // Mock DB must return it alongside other metadata rows.
     const fp = await mockFingerprint();
     const env: Env = {

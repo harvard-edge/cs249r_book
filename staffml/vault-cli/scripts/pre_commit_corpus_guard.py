@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-commit hook guarding vault/corpus.json from direct edits.
 
-Per ARCHITECTURE.md §11.1 (fixes C-2): YAML is the sole authoring surface from
+Per ARCHITECTURE.md §11.1: YAML is the sole authoring surface from
 Day 1 of Phase 1. ``corpus.json`` is generated-only; this hook refuses any
 commit that touches it unless the commit carries the override trailer.
 

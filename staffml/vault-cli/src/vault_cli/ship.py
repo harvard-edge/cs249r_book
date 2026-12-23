@@ -1,6 +1,6 @@
 """Coordinator for ``vault ship`` — atomic release across D1 + Next.js + paper.
 
-Implements ARCHITECTURE.md §6.1.1 commit protocol and closes Dean R3-NH-1.
+Implements ARCHITECTURE.md §6.1.1 commit protocol.
 
 Ordering (load-bearing, §6.1.1):
     1. D1 deploy               (rollback: R2 snapshot restore; always works)
@@ -137,7 +137,7 @@ def run_ship(
       the earlier legs once we've advertised the release upstream.
     - ``--resume`` starts from the first non-DEPLOYED leg.
     """
-    # Load or create journal. Hardened per Chip R4-C-3: a journal from a
+    # Load or create journal. Hardened: a journal from a
     # different version MUST NOT be resumed against the current version —
     # that would publish a mixed-release state.
     if resume and journal_path.exists():

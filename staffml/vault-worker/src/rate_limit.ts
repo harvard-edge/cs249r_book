@@ -1,5 +1,5 @@
 /**
- * Token-bucket rate limiter backed by Workers KV (Chip R3-H4 / ARCHITECTURE.md §10.3).
+ * Token-bucket rate limiter backed by Workers KV (ARCHITECTURE.md §10.3).
  *
  * One bucket per (IP, endpoint-class) keyed in RATE_LIMIT_KV. Endpoint classes:
  *   - 'default' : 60 req/min per IP on GET endpoints (overridable via env).
@@ -17,7 +17,7 @@ const BUCKET_CAP_DEFAULT = 60;
 const BUCKET_CAP_SEARCH = 10;
 
 /**
- * Resolve client IP — trust only the CF-Connecting-IP header (Chip R4-H-3).
+ * Resolve client IP — trust only the CF-Connecting-IP header.
  *
  * X-Forwarded-For is client-settable; trusting it lets an attacker rotate
  * their bucket with `X-Forwarded-For: $(uuidgen)` and bypass rate limits.
@@ -50,7 +50,7 @@ export async function checkRateLimit(
   if (!env.RATE_LIMIT_KV) return { ok: true };
 
   const ip = clientIp(req);
-  // R4-H-3: fail-closed when CF-Connecting-IP is missing. This only happens
+  // Fail-closed when CF-Connecting-IP is missing. This only happens
   // if the request bypassed Cloudflare's edge (direct worker-to-worker,
   // misconfigured route). Force caller through CF.
   if (ip === null) {
@@ -71,7 +71,7 @@ export async function checkRateLimit(
     return { ok: false, retryAfterSec };
   }
 
-  // NOTE on atomicity (Chip R4-H-3): KV read-then-write is not atomic across
+  // NOTE on atomicity: KV read-then-write is not atomic across
   // concurrent requests on the same POP. Worst case: 2-3× cap leak per
   // minute per (IP, class) during bursts. Acceptable for the "prevent
   // abusive scraper blowing D1 budget" goal. Tight enforcement requires

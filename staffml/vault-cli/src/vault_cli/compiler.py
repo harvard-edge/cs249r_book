@@ -349,7 +349,7 @@ def build(
             policy_hash=policy_hash,
         )
 
-        # Gemini R5-C-3 + Chip R7-H-2: schema_fingerprint is computed over
+        # schema_fingerprint is computed over
         # USER-AUTHORED DDL only. Previously hashed all of sqlite_master
         # including FTS5 auto-generated shadow tables (questions_fts_data,
         # _idx, _docsize, _content, _config) whose DDL text varies across

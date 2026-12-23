@@ -1,8 +1,7 @@
 """``vault api`` and ``vault serve`` — local dev surfaces.
 
 ``vault api`` mirrors the production Worker endpoint surface from a local
-vault.db so contributors can run the site without a Cloudflare account
-(REVIEWS.md H-17 resolution).
+vault.db so contributors can run the site without a Cloudflare account.
 
 ``vault serve`` launches Datasette for ad-hoc exploration of vault.db.
 """

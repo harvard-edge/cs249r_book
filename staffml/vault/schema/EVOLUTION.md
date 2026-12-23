@@ -3,7 +3,7 @@
 > **Purpose**: Rules for evolving the per-question schema (`schema_version`) and the
 > canonicalization function used to compute `content_hash` / `release_hash`.
 > **Referenced from**: ARCHITECTURE.md §3.3 (schema_version), §3.5 (content-hash
-> canonicalization), §13 ("Version skew"), §14 (Phase 0 deliverables), H-1 in REVIEWS.md.
+> canonicalization), §13 ("Version skew"), §14 (Phase 0 deliverables).
 > **Status**: v1 — Phase 0 deliverable.
 
 ---

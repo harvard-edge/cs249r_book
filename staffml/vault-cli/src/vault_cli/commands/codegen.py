@@ -1,6 +1,6 @@
 """``vault codegen`` — regenerate shared artifacts from the LinkML schema (B.7).
 
-Codegen contract (ARCHITECTURE.md §13, Soumith H-NEW-3): PR authors run
+Codegen contract (ARCHITECTURE.md §13): PR authors run
 ``vault codegen`` locally and commit the regenerated files; CI runs
 ``vault codegen --check`` which re-runs in a tempdir and diffs. CI never
 auto-pushes follow-up commits.

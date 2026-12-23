@@ -13,7 +13,6 @@ got us here.
 ```
 staffml/vault/
 ├── ARCHITECTURE.md          ← v2.2 design doc (definitive)
-├── REVIEWS.md               ← 3-round adversarial review ledger
 ├── TESTING.md               ← test plan; see vault-cli for impl
 ├── README.md                ← this file
 ├── release-policy.yaml      ← SINGLE filter predicate for "what is published"
@@ -144,14 +143,6 @@ vault ship 1.0.0 --env production --canary-percent 10
 - **Weekly**: secret-leak grep.
 
 Full specification: ARCHITECTURE.md §5.
-
-## Three-round adversarial review
-
-This architecture survived **three full rounds of adversarial review** with
-four reviewers each (Chip Huyen, Jeff Dean, Soumith Chintala, and an industry
-ML engineer "David"). Every convergent finding was resolved in spec + code
-with inline engineering decisions. See [`REVIEWS.md`](REVIEWS.md) for the
-finding-by-finding ledger and the deferred-items list with rationale.
 
 ## License
 
