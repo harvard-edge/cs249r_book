@@ -86,6 +86,11 @@ class TestUpdateCommand:
 
     def test_create_backup(self, temp_project):
         """Test backup snapshot creation preserves student work."""
+        perf = temp_project / "tinytorch" / "perf"
+        perf.mkdir(parents=True, exist_ok=True)
+        (perf / "profiling.py").write_text("# student", encoding="utf-8")
+        (temp_project / "tinytorch" / "olympics.py").write_text("# student", encoding="utf-8")
+
         cmd = UpdateCommand(CLIConfig.from_project_root(temp_project))
         backup_path = cmd._create_backup()
 
@@ -94,6 +99,8 @@ class TestUpdateCommand:
         assert (backup_path / "progress.json").exists()
         assert (backup_path / "modules" / "01_tensor.ipynb").exists()
         assert (backup_path / "core" / "tensor.py").exists()
+        assert (backup_path / "perf" / "profiling.py").exists()
+        assert (backup_path / "olympics.py").exists()
 
     def test_update_directory_safe_replacement(self, temp_project, tmp_path):
         """Test that directory updating safely swaps contents and handles tito in-place."""
@@ -155,3 +162,24 @@ class TestUpdateCommand:
         assert (dst_pkg / "core" / "__init__.py").read_text(encoding="utf-8") == "# new core init"
         # Student tensor preserved!
         assert (dst_pkg / "core" / "tensor.py").read_text(encoding="utf-8") == "# student tensor"
+
+    def test_update_package_refreshes_shipped_folders(self, temp_project, tmp_path):
+        """extensions/ and models/ are shipped code, not student exports."""
+        cmd = UpdateCommand(CLIConfig.from_project_root(temp_project))
+        new_pkg = tmp_path / "new_pkg"
+        for folder in ("extensions", "models"):
+            (new_pkg / folder).mkdir(parents=True)
+            (new_pkg / folder / "shipped.py").write_text("# new", encoding="utf-8")
+            installed = temp_project / "tinytorch" / folder
+            installed.mkdir()
+            (installed / "shipped.py").write_text("# old", encoding="utf-8")
+            (installed / "mine.py").write_text("# student", encoding="utf-8")
+
+        backup = cmd._create_backup()
+        assert cmd._update_tinytorch_package(new_pkg, temp_project / "tinytorch") is True
+        for folder in ("extensions", "models"):
+            installed = temp_project / "tinytorch" / folder
+            assert (installed / "shipped.py").read_text(encoding="utf-8") == "# new"
+            assert (installed / "mine.py").read_text(encoding="utf-8") == "# student"
+            assert (backup / folder / "shipped.py").read_text(encoding="utf-8") == "# old"
+        assert (temp_project / "tinytorch" / "core" / "tensor.py").read_text(encoding="utf-8") == "# student tensor"

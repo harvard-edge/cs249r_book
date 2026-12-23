@@ -4,7 +4,7 @@ Integration tests for Module 15: Quantization.
 
 These check the properties the module promises: that INT8 round-trips inside the
 quantization grid, that a QuantizedLinear tracks the FP32 layer it replaces, and
-that the reported memory saving is real. They are written to fail if quantization
+that the modeled packed size is computed correctly. They are written to fail if quantization
 silently becomes a no-op or loses the zero point.
 """
 

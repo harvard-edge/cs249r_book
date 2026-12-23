@@ -11,17 +11,10 @@ This tool measures the hole directly. For each module it builds the real
 student-tier source, executes it with no student code, and records which graded
 cells still pass.
 
-2026-09-20: first run reported that a large majority of modules award points on an
-empty notebook, and that ``01_tensor`` is the only clean module. Two independent
-measurements put the total at 553 and 738 of 1897 points; treat this tool's figure
-as an UPPER BOUND and the shape of the table, not the exact total, as the finding.
-
-The gap has a cause worth knowing. Several modules import their own export target
-(``04_losses`` opens with ``from tinytorch.core.losses import MSELoss, ...``), and
-``tinytorch/`` is generated and gitignored, so whatever it currently holds is what
-those imports resolve to. Run ``tito dev export --all`` from a clean checkout
-before trusting the absolute number, or the locally generated instructor solutions
-will satisfy tests that a student's stripped notebook could not.
+Run ``tito dev export --all`` first. Each module then runs against a temporary
+package that holds only the earlier modules' exports, as a student's does. Before
+2026-12-23 the full package was importable, so a module that imports its own export
+target passed on the reference solution and the total came out too high.
 
     python3 tools/check_grading_holes.py            # summary table
     python3 tools/check_grading_holes.py --verbose  # name every offending cell
@@ -36,7 +29,10 @@ import argparse
 import io
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
+import types
 import contextlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -83,6 +79,12 @@ def student_cells(text: str):
     return out
 
 
+def export_target(py: pathlib.Path) -> pathlib.Path:
+    """The generated file this module exports to, relative to the package."""
+    target = re.search(r"(?m)^#\| default_exp (\S+)", py.read_text(encoding="utf-8")).group(1)
+    return pathlib.Path(target.replace(".", "/") + ".py")
+
+
 def audit_module(name: str, py: pathlib.Path, verbose: bool):
     text = py.read_text(encoding="utf-8")
     strips = [
@@ -93,7 +95,9 @@ def audit_module(name: str, py: pathlib.Path, verbose: bool):
     ]
     cells = student_cells(text)
 
-    namespace: dict = {"__name__": "student_module"}
+    module = types.ModuleType("student_module")
+    sys.modules["student_module"] = module  # dataclasses look their module up here
+    namespace = module.__dict__
     total = free = 0
     offenders = []
 
@@ -120,16 +124,9 @@ def audit_module(name: str, py: pathlib.Path, verbose: bool):
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 exec(compile(body, f"{name}:{gid}", "exec"), namespace)
-                fn = next(
-                    (
-                        v
-                        for k, v in namespace.items()
-                        if k.startswith("test_") and callable(v) and k in body
-                    ),
-                    None,
-                )
-                if fn is not None:
-                    fn()
+                defined = re.search(r"(?m)^def (test_\w+)\(", body)
+                if defined:
+                    namespace[defined.group(1)]()
         except NotImplementedError:
             continue  # correct: it reached stripped student code
         except Exception:
@@ -149,17 +146,32 @@ def main() -> int:
     args = ap.parse_args()
 
     print("Graded points that pass on an EMPTY student notebook")
-    print(
-        "Upper bound: modules that import their own export target resolve it to\n"
-        "whatever tinytorch/ currently holds. Export from a clean checkout first.\n"
+    modules = list(module_sources())
+    exports = {name: export_target(py) for name, py in modules}
+    missing = [str(t) for t in exports.values() if not (ROOT / "tinytorch" / t).exists()]
+    if missing:
+        print(f"Not exported: {', '.join(missing)}. Run `tito dev export --all` first.")
+        return 2
+
+    # A package with no module exports yet. Each one is added after its audit.
+    sandbox = pathlib.Path(tempfile.mkdtemp(prefix="grading-holes-"))
+    generated = {str(ROOT / "tinytorch" / t) for t in exports.values()}
+    shutil.copytree(
+        ROOT / "tinytorch", sandbox / "tinytorch",
+        ignore=lambda folder, names: [
+            n for n in names if n == "__pycache__" or str(pathlib.Path(folder) / n) in generated],
     )
+    sys.path.insert(0, str(sandbox))
     print(f"{'module':18s} {'strips':>6s} {'points':>7s} {'free':>6s} {'%':>5s}")
     print("-" * 48)
 
     grand_total = grand_free = 0
     clean = []
-    for name, py in module_sources():
+    for name, py in modules:
+        for loaded in [m for m in sys.modules if m.split(".")[0] == "tinytorch"]:
+            del sys.modules[loaded]
         total, free, strips, offenders = audit_module(name, py, args.verbose)
+        shutil.copy2(ROOT / "tinytorch" / exports[name], sandbox / "tinytorch" / exports[name])
         grand_total += total
         grand_free += free
         pct = (100 * free / total) if total else 0.0

@@ -1967,7 +1967,9 @@ class ModuleWorkflowCommand(BaseCommand):
         from datetime import datetime, timedelta
 
         module_mapping = get_module_mapping()
-        progress = self.get_progress_data()
+        progress, problem = read_progress(self.config.project_root)
+        if problem:
+            self.console.print(f"[yellow]⚠️  {problem}[/yellow]")
 
         started = progress.get('started_modules', [])
         completed = progress.get('completed_modules', [])

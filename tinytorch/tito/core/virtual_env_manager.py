@@ -65,8 +65,10 @@ def get_venv_path() -> Path:
     return Path(DEFAULT_VENV).resolve()
 
 
-def list_kernelspecs():
+def list_kernelspecs(python: str = sys.executable):
     """Registered Jupyter kernels as {name: spec}, from `jupyter kernelspec list --json`.
+
+    `python` is the interpreter whose Jupyter is asked.
 
     Returns None when Jupyter runs but can't list them. Raises FileNotFoundError
     when Jupyter isn't installed, and ValueError when the listing isn't the
@@ -77,7 +79,7 @@ def list_kernelspecs():
     import subprocess
 
     result = subprocess.run(
-        [sys.executable, "-m", "jupyter", "kernelspec", "list", "--json"],
+        [python, "-m", "jupyter", "kernelspec", "list", "--json"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
     )
     if result.returncode != 0:

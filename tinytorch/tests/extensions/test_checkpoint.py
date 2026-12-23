@@ -1,5 +1,6 @@
 import numpy as np
 from tinytorch.core.tensor import Tensor
+from tinytorch.core.layers import Linear
 from tinytorch.extensions.checkpoint import checkpoint
 
 def test_activation_checkpointing():
@@ -17,6 +18,22 @@ def test_activation_checkpointing():
     # Backward check
     out.backward(Tensor(np.array([1.0], dtype=np.float32)))
     assert np.allclose(x.grad, [2.0])
+
+
+def test_checkpoint_first_block_fed_raw_data_still_trains():
+    """The segment's own weights must get gradients when its input needs none."""
+    layer = Linear(3, 2)
+    x = Tensor(np.array([[1.0, 2.0, 3.0]], dtype=np.float32))
+
+    layer.forward(x).sum().backward()
+    expected = [np.array(p.grad) for p in layer.parameters()]
+    for p in layer.parameters():
+        p.grad = None
+
+    checkpoint(layer.forward, x).sum().backward()
+    for p, want in zip(layer.parameters(), expected):
+        assert p.grad is not None, "a checkpointed first block silently stopped training"
+        assert np.allclose(p.grad, want)
 
 
 def test_checkpoint_multi_input():

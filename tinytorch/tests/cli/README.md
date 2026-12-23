@@ -31,7 +31,7 @@ Smoke tests for actual command execution:
   - Bare `tito` command shows welcome screen
   - `tito -h` shows help
   - `tito --version` works
-  - All 18 commands can show help (`tito <cmd> -h`)
+  - All 11 commands can show help (`tito <cmd> -h`)
   - All subcommands can show help
 
 - **TestCommandGrouping**: Discoverability
@@ -96,8 +96,8 @@ pytest tests/cli/ -v -s
 
 ## Test Coverage
 
-**52 tests** covering:
-- 18 registered commands
+Tests covering:
+- 11 registered commands
 - 8 subcommand groups
 - Registry validation
 - Execution smoke tests

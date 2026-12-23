@@ -386,55 +386,6 @@ def test_gradient_accumulation():
     print("\n✅ TEST PASSED: Gradients accumulate correctly")
 
 
-def main():
-    """Run all gradient flow tests"""
-    print("\n" + "="*70)
-    print("  TINYTORCH GRADIENT FLOW TEST SUITE")
-    print("="*70)
-
-    tests = [
-        ("Simple Linear", test_simple_linear_gradient_flow),
-        ("MLP Gradient Flow", test_mlp_gradient_flow),
-        ("MLP Training", test_mlp_training_updates),
-        ("CNN Gradient Flow", test_cnn_gradient_flow),
-        ("CNN Training", test_cnn_training_updates),
-        ("Gradient Accumulation", test_gradient_accumulation),
-    ]
-
-    results = []
-
-    for name, test_func in tests:
-        try:
-            result = test_func()
-            results.append((name, "PASSED" if result else "FAILED"))
-        except Exception as e:
-            print(f"\n❌ TEST FAILED: {name}")
-            print(f"Error: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            results.append((name, "FAILED"))
-
-    # Summary
-    print("\n" + "="*70)
-    print("  TEST SUMMARY")
-    print("="*70)
-
-    passed = sum(1 for _, status in results if status == "PASSED")
-    total = len(results)
-
-    for name, status in results:
-        symbol = "✅" if status == "PASSED" else "❌"
-        print(f"{symbol} {name}: {status}")
-
-    print(f"\nTotal: {passed}/{total} tests passed")
-
-    if passed == total:
-        print("\n🎉 ALL TESTS PASSED! Gradients flow correctly through TinyTorch.")
-        return 0
-    else:
-        print(f"\n⚠️  {total - passed} tests failed. Please review the errors above.")
-        return 1
-
-
 if __name__ == "__main__":
-    exit(main())
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-q"]))

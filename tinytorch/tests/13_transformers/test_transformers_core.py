@@ -92,7 +92,7 @@ class TestTransformerGradients:
 
         STUDENT LEARNING: Residual connections help gradients flow:
         output = x + f(x)
-        d_output/d_x = 1 + df/dx (always ≥ 1!)
+        d_output/d_x = 1 + df/dx (the 1 is a direct path; df/dx may add to it or cancel it)
         """
         block = TransformerBlock(embed_dim=64, num_heads=4)
         x = Tensor(rng.standard_normal((1, 5, 64)), requires_grad=True)

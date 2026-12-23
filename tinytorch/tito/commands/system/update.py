@@ -278,6 +278,18 @@ class UpdateCommand(BaseCommand):
             if student_core.exists():
                 shutil.copytree(student_core, backup_root / "core", dirs_exist_ok=True)
 
+            # Module 20 exports to a single file beside the packages
+            olympics = self.config.project_root / "tinytorch" / "olympics.py"
+            if olympics.exists():
+                shutil.copy2(olympics, backup_root / "olympics.py")
+
+            # Backup the exported Modules 14-19 (perf), and the shipped package
+            # folders the update copies over, in case the student edited them
+            for subpkg in ["perf", "extensions", "models"]:
+                shipped = self.config.project_root / "tinytorch" / subpkg
+                if shipped.exists():
+                    shutil.copytree(shipped, backup_root / subpkg, dirs_exist_ok=True)
+
             try:
                 rel_path = backup_root.relative_to(self.config.project_root)
                 self.console.print(f"[dim]  ✓ Snapshot created at: {rel_path}[/dim]")
@@ -418,6 +430,7 @@ class UpdateCommand(BaseCommand):
 
         Updates:
         - core/__init__.py and perf/__init__.py
+        - extensions/ and models/ (shipped, hand-written code)
 
         Preserves:
         - core/*.py (student implementations)
@@ -436,6 +449,12 @@ class UpdateCommand(BaseCommand):
                     if src_sub_init.exists():
                         shutil.copy2(src_sub_init, dst_sub_init)
                         self.console.print(f"[dim]  ✓ Updated tinytorch/{subpkg}/__init__.py[/dim]")
+
+            # Not exports: copy over the shipped files and keep any the student added.
+            for subpkg in ["extensions", "models"]:
+                if (src_pkg / subpkg).exists():
+                    shutil.copytree(src_pkg / subpkg, dst_pkg / subpkg, dirs_exist_ok=True)
+                    self.console.print(f"[dim]  ✓ Updated tinytorch/{subpkg}/[/dim]")
 
             return True
         except Exception as e:
@@ -741,7 +760,9 @@ class UpdateCommand(BaseCommand):
                 self.console.print(Panel(
                     "[bold]This will update TinyTorch while preserving your work.[/bold]\n\n"
                     "[green]Preserved:[/green] modules/, tinytorch/core/, progress\n"
-                    "[yellow]Updated:[/yellow] src/, tito/, tests/, milestones/",
+                    "[yellow]Replaced (files you added or edited here are deleted):[/yellow]\n"
+                    "  src/, tests/, milestones/, datasets/, bin/\n"
+                    "[yellow]Updated in place:[/yellow] tito/, tinytorch/extensions/, tinytorch/models/",
                     title="Warning",
                     border_style="yellow"
                 ))

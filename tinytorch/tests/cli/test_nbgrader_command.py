@@ -576,3 +576,52 @@ def test_report_accepts_module_alias_for_assignment_filter(tmp_path, monkeypatch
         "--student",
         "student_a",
     ]]
+
+
+def _staged_cells(project_root: Path) -> list:
+    staged = project_root / "assignments" / "source" / "01_tensor" / "tensor.ipynb"
+    return json.loads(staged.read_text(encoding="utf-8"))["cells"]
+
+
+def test_generate_runs_the_integration_test_in_its_graded_cell(tmp_path):
+    """nbgrader scores a cell by whether it raises, so a cell that only defines
+    test_module() paid its points to every submission (2026-12-22)."""
+    make_module(tmp_path)
+    notebook_file = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
+    notebook = json.loads(notebook_file.read_text(encoding="utf-8"))
+    notebook["cells"].append({
+        "cell_type": "code",
+        "execution_count": None,
+        "metadata": {"nbgrader": {"grade": True, "grade_id": "module-integration",
+                                  "locked": True, "points": 20}},
+        "outputs": [],
+        "source": "def test_module():\n    assert add_one(1) == 2\n",
+    })
+    notebook_file.write_text(json.dumps(notebook), encoding="utf-8")
+
+    command = NBGraderCommand(make_config(tmp_path))
+    assert command._generate(Namespace(all=False, module_range=None, module="01")) == 0
+
+    source = "".join(_staged_cells(tmp_path)[-1]["source"])
+    assert source.endswith("\ntest_module()\n")
+    assert source.count("test_module()") == 2  # the definition and one call
+
+
+def test_generate_does_not_stage_a_notebook_that_lost_its_markers(tmp_path, monkeypatch):
+    """Answers typed into an --exercise notebook carry no markers to strip."""
+    make_module(tmp_path)
+    source_file = tmp_path / "src" / "01_tensor" / "01_tensor.py"
+    notebook_file = tmp_path / "modules" / "01_tensor" / "tensor.ipynb"
+    marked = notebook_file.read_text(encoding="utf-8")
+    source_file.write_text(
+        "def add_one(x):\n    ### BEGIN SOLUTION\n    return x + 1\n    ### END SOLUTION\n",
+        encoding="utf-8")
+    typed = marked.replace("### BEGIN SOLUTION", "# my answer").replace("### END SOLUTION", "# done")
+    notebook_file.write_text(typed, encoding="utf-8")  # newer than src
+
+    fresh = tmp_path / "fresh.ipynb"
+    fresh.write_text(marked, encoding="utf-8")
+    command = NBGraderCommand(make_config(tmp_path))
+    monkeypatch.setattr(command, "_convert_source_to_notebook", lambda *a, **k: fresh, raising=False)
+    assert command._ensure_module_notebook("01_tensor") != notebook_file
+    assert notebook_file.read_text(encoding="utf-8") == typed, "the notebook itself must not change"

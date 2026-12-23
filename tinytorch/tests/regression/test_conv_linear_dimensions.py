@@ -189,19 +189,5 @@ def test_typical_cnn_architectures():
 
 
 if __name__ == "__main__":
-    print("="*60)
-    print("REGRESSION TEST: Conv2d to Linear Dimension Compatibility")
-    print("="*60)
-
-    # Run all tests
-    all_pass = True
-    all_pass &= test_conv_output_size_calculation()
-    all_pass &= test_conv_to_linear_dimension_match()
-    all_pass &= test_typical_cnn_architectures()
-
-    if all_pass:
-        print("\n🏆 ALL REGRESSION TESTS PASSED!")
-        print("The Conv->Linear dimension bug is prevented.")
-    else:
-        print("\n❌ SOME TESTS FAILED")
-        sys.exit(1)
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-q"]))

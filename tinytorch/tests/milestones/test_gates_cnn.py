@@ -203,8 +203,10 @@ FREEZE_CONV_HOOK = textwrap.dedent("""
 def _run_digits(extra_pythonpath=None):
     env = dict(os.environ, TINYTORCH_NON_INTERACTIVE="1", CI="true")
     if extra_pythonpath:
-        env["PYTHONPATH"] = os.pathsep.join(
-            [str(extra_pythonpath)] + [p for p in [env.get("PYTHONPATH")] if p])
+        # The hook runs before the script edits sys.path, so it needs the repo
+        # root too. Without it the hook cannot import tinytorch, nothing is
+        # sabotaged, and the gate looks broken (2026-12-22).
+        env["PYTHONPATH"] = os.pathsep.join([str(extra_pythonpath), str(TINYTORCH_ROOT)])
     result = subprocess.run([sys.executable, str(DIGITS)], cwd=TINYTORCH_ROOT, env=env,
                             capture_output=True, text=True, encoding="utf-8",
                             errors="replace", timeout=900)

@@ -9,7 +9,7 @@ Comprehensive tests to ensure TinyTorch environment is correctly configured.
 tito system health
 
 # Verbose output for debugging
-tito system health --verbose
+tito --verbose system health
 ```
 
 **Use when**:

@@ -29,6 +29,7 @@ from .login import LoginCommand
 from ..core.console import get_console
 from ..core.auth import is_logged_in
 from ..core.browser import open_url
+from ..core.virtual_env_manager import get_venv_bin_dir
 
 def _print_file_update(console, file_path: Path) -> None:
     """Print a notification when a file is created or updated."""
@@ -43,6 +44,8 @@ def _print_file_update(console, file_path: Path) -> None:
 
 class SetupCommand(BaseCommand):
     """First-time setup command for Tiny🔥Torch development environment."""
+
+    _skip_venv = False  # set from --skip-venv in run()
 
     @property
     def name(self) -> str:
@@ -116,11 +119,42 @@ class SetupCommand(BaseCommand):
             "venv_path": venv_path,
         }
 
+    def _target_python(self) -> str:
+        """The interpreter packages and the Jupyter kernel belong to.
+
+        That is the .venv from step 1, which the student is told to activate
+        next, even when tito is running from another environment. With
+        --skip-venv it is the running interpreter.
+        """
+        if self._skip_venv:
+            return sys.executable
+        venv_path = self.get_existing_venv_path()
+        if venv_path is None:
+            return sys.executable
+        name = "python.exe" if platform.system() == "Windows" else "python"
+        python = get_venv_bin_dir(venv_path) / name
+        if not python.exists():
+            # Falling back to the running interpreter would install into an
+            # environment the student never activates.
+            raise FileNotFoundError(
+                f"{venv_path} has no Python interpreter. "
+                "Move that folder aside and run tito setup again."
+            )
+        return str(python)
+
+    def _can_import(self, *modules: str) -> bool:
+        """Whether the target interpreter can import every named module."""
+        result = subprocess.run(
+            [self._target_python(), "-c", "import " + ", ".join(modules)],
+            cwd=self.config.project_root, capture_output=True, timeout=120,
+        )
+        return result.returncode == 0
+
     def _check_package_installed(self, package_name: str) -> bool:
         """Check if a package is already installed."""
         try:
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "show", package_name],
+                [self._target_python(), "-m", "pip", "show", package_name],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10
             )
             return result.returncode == 0
@@ -180,7 +214,7 @@ class SetupCommand(BaseCommand):
 
                     try:
                         result = subprocess.run([
-                            sys.executable, "-m", "pip", "install", "-q", pkg_spec
+                            self._target_python(), "-m", "pip", "install", "-q", pkg_spec
                         ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
                         if result.returncode == 0:
@@ -217,7 +251,7 @@ class SetupCommand(BaseCommand):
 
                 try:
                     result = subprocess.run([
-                        sys.executable, "-m", "pip", "install", "-q", "-e", "."
+                        self._target_python(), "-m", "pip", "install", "-q", "-e", "."
                     ], cwd=self.config.project_root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
                     if result.returncode == 0:
@@ -237,7 +271,7 @@ class SetupCommand(BaseCommand):
         self.console.print("[bold]Registering Jupyter kernel...[/bold]")
         try:
             result = subprocess.run([
-                sys.executable, "-m", "ipykernel", "install",
+                self._target_python(), "-m", "ipykernel", "install",
                 "--user",
                 "--name", "tinytorch",
                 "--display-name", "TinyTorch (Python 3)"
@@ -268,13 +302,23 @@ class SetupCommand(BaseCommand):
         Args:
             force: If True, recreate even if venv exists (after user confirmation).
         """
-        venv_path = self.config.project_root / ".venv"
+        venv_path = self.get_existing_venv_path() or self.config.project_root / ".venv"
 
         if venv_path.exists():
             if not force:
                 # Silently use existing - this is idempotent behavior
                 self.console.print(f"[green]✅ Using existing virtual environment[/green] [dim]({venv_path})[/dim]")
                 return True
+
+            if Path(sys.prefix).resolve() == venv_path.resolve():
+                # Deleting it would take away the Python that has to rebuild it.
+                self.console.print(f"[red]❌ tito is running from {venv_path}, so it cannot rebuild it.[/red]")
+                self.console.print(
+                    "💡 Run [bold]deactivate[/bold] and move that folder aside. Then run "
+                    "[bold]python3 -m venv .venv[/bold], activate it, and run "
+                    "[bold]python -m pip install -e .[/bold] and [bold]tito setup[/bold]."
+                )
+                return False
 
             # Force mode - ask before destroying
             self.console.print()
@@ -475,43 +519,36 @@ class SetupCommand(BaseCommand):
 
     def check_python_version(self) -> bool:
         """Check if Python version is compatible."""
-        return sys.version_info >= (3, 10)
+        result = subprocess.run(
+            [self._target_python(), "-c", "import sys; sys.exit(sys.version_info < (3, 10))"],
+            capture_output=True, timeout=30,
+        )
+        return result.returncode == 0
 
     def check_numpy(self) -> bool:
         """Check if NumPy is installed and working."""
-        try:
-            import numpy as np
-            # Test basic operation
-            arr = np.array([1, 2, 3])
-            return len(arr) == 3
-        except ImportError:
-            return False
+        return self._can_import("numpy")
 
     def check_jupyter(self) -> bool:
         """Check if Jupyter is installed."""
-        try:
-            import jupyter
-            import jupyterlab
-            return True
-        except ImportError:
-            return False
+        return self._can_import("jupyter", "jupyterlab")
 
     def check_jupyter_kernel(self) -> bool:
-        """Check if a TinyTorch Jupyter kernel is registered."""
-        from ..core.virtual_env_manager import list_kernelspecs
+        """Check if a TinyTorch Jupyter kernel is registered and starts this environment."""
+        from ..core.virtual_env_manager import list_kernelspecs, same_interpreter
 
         try:
-            return "tinytorch" in (list_kernelspecs() or {})
+            target = self._target_python()
+            kernel = (list_kernelspecs(target) or {}).get("tinytorch", {})
+            argv = kernel.get("spec", {}).get("argv") or []
+            return bool(argv) and same_interpreter(argv[0], target)
         except Exception:
             return False
 
     def check_tinytorch_package(self) -> bool:
         """Check if Tiny🔥Torch package is installed (tito CLI)."""
-        try:
-            import tito
-            return True
-        except ImportError:
-            return False
+        # The import alone would also succeed from the project folder's own tito/.
+        return self._check_package_installed("tinytorch") and self._can_import("tito.main")
 
     def print_success_message(self, profile: Dict[str, Any]) -> None:
         """Print success message with next steps."""
@@ -523,12 +560,14 @@ class SetupCommand(BaseCommand):
         success_text.append(f"💻 Platform: {profile['platform']}\n", style="dim")
         success_text.append(f"🐍 Python: {profile['python_version']}\n\n", style="dim")
 
-        success_text.append("🔥 Activate your environment:\n\n", style="bold yellow")
-        success_text.append("  source .venv/bin/activate", style="bold cyan")
-        success_text.append("  # On Windows: .venv\\Scripts\\activate\n\n", style="dim")
+        if not self._skip_venv:
+            venv_path = self.get_existing_venv_path() or self.config.project_root / ".venv"
+            activate = f"source {venv_path.name}/{get_venv_bin_dir(venv_path).name}/activate"
+            success_text.append("🔥 Activate your environment:\n\n", style="bold yellow")
+            success_text.append(f"  {activate}\n\n", style="bold cyan")
 
         success_text.append("🚀 Start building ML systems:\n\n", style="bold green")
-        success_text.append("  tito module start 01", style="bold green")
+        success_text.append("  tito module start 01 --exercise", style="bold green")
         success_text.append("  # Begin with tensor foundations\n\n", style="dim")
 
         success_text.append("💡 Essential commands:\n", style="bold")
@@ -567,8 +606,8 @@ class SetupCommand(BaseCommand):
             "[bold cyan]🌍 Join the TinyTorch Community[/bold cyan]\n\n"
             "Connect at [link=https://mlsysbook.ai/tinytorch/community/?action=join]mlsysbook.ai/tinytorch/community/?action=join[/link]\n\n"
             "[dim]• See learners worldwide\n"
-            "• Leaderboard submissions\n"
-            "• Progress syncing[/dim]",
+            "• Your progress on the dashboard\n"
+            "• Optional; you choose what syncs[/dim]",
             border_style="cyan",
             box=box.ROUNDED
         ))
@@ -611,7 +650,7 @@ class SetupCommand(BaseCommand):
     def prompt_community_login(self) -> None:
         """Prompt user to log in to the TinyTorch community via CLI."""
         self.console.print()
-        if Confirm.ask("[bold]Would you like to connect your TinyTorch CLI to the community now (for leaderboard submissions, progress syncing, etc.)?[/bold]", default=True):
+        if Confirm.ask("[bold]Would you like to connect your TinyTorch CLI to the community now (to share your progress)?[/bold]", default=True):
             self.console.print("\n[cyan]Starting community login process...[/cyan]")
             login_cmd = LoginCommand(self.config)
 
@@ -633,6 +672,7 @@ class SetupCommand(BaseCommand):
 
     def run(self, args: Namespace) -> int:
         """Execute the setup command."""
+        self._skip_venv = args.skip_venv
         self.console.print(Panel(
             "🔥 Tiny🔥Torch First-Time Setup\n\n"
             "This will configure your development environment for building ML systems from scratch.",
@@ -654,7 +694,8 @@ class SetupCommand(BaseCommand):
             self.console.print("[bold]Step 1/4:[/bold] Virtual Environment")
             if not args.skip_venv:
                 if not self.create_virtual_environment(force=args.force):
-                    self.console.print("[yellow]⚠️  Virtual environment setup failed, but continuing...[/yellow]")
+                    self.console.print("[red]❌ Virtual environment setup failed[/red]")
+                    return 1
             else:
                 self.console.print("[dim]  ⏭️  Skipped (--skip-venv)[/dim]")
             self.console.print()
@@ -680,16 +721,18 @@ class SetupCommand(BaseCommand):
 
             # Step 4: Validate environment
             self.console.print("[bold]Step 4/4:[/bold] Environment Validation")
-            if not self.validate_environment():
-                self.console.print("[yellow]⚠️  Some validation checks failed, but setup completed[/yellow]")
+            valid = self.validate_environment()
             self.console.print()
 
-            # Success!
+            if not valid:
+                self.console.print("[yellow]⚠️  Setup finished, but the checks marked ❌ above failed.[/yellow]")
+                self.console.print("💡 Fix them, then run [bold]tito setup[/bold] again; finished steps are skipped.")
+                return 1
             if profile:
                 self.print_success_message(profile)
             else:
                 self.console.print("[green]✅ Setup completed successfully![/green]")
-                self.console.print("💡 Try: [bold]tito module start 01[/bold]")
+                self.console.print("💡 Try: [bold]tito module start 01 --exercise[/bold]")
 
             # Prompt to join community only if skip_profile wasn't passed
             if not args.skip_profile:

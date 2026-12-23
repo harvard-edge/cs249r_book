@@ -70,31 +70,31 @@ MILESTONE_SCRIPTS = {
         "id": "01",
         "name": "Perceptron (1958)",
         "year": 1958,
-        "title": "Frank Rosenblatt's First Neural Network",
+        "title": "A single layer making predictions",
         "script": "milestones/01_1958_perceptron/01_rosenblatt_forward.py",
         "required_parts": [1],
         "required_modules": [1, 2, 3],  # Tensor, Activations, Layers (forward pass only)
-        "description": "Build the first neural network (forward pass)",
-        "historical_context": "Rosenblatt's perceptron proved machines could learn",
+        "description": "Run a perceptron forward with random weights",
+        "historical_context": "Frank Rosenblatt's perceptron learned to classify patterns from examples",
         "emoji": "🧠"
     },
     "02": {
         "id": "02",
         "name": "XOR Crisis (1969)",
         "year": 1969,
-        "title": "The Problem That Stalled AI",
+        "title": "The limit of a single layer",
         "script": "milestones/02_1969_xor/01_xor_crisis.py",
         "required_parts": [1],
         "required_modules": [1, 2, 3],  # Just forward pass: Tensor, Activations, Layers
-        "description": "Single-layer perceptron CANNOT solve XOR (75% max)",
-        "historical_context": "Minsky & Papert proved limits of single-layer networks",
+        "description": "See why a single layer gets at most 75% of XOR right",
+        "historical_context": "Minsky and Papert proved limits of single-layer networks",
         "emoji": "🔀"
     },
     "03": {
         "id": "03",
         "name": "MLP Revival (1986)",
         "year": 1986,
-        "title": "Backpropagation Breakthrough",
+        "title": "Training a network with a hidden layer",
         # Both parts are the milestone: XOR shows hidden layers are sufficient,
         # TinyDigits shows the same MLP learns real data.
         "required_parts": [1, 2],
@@ -102,28 +102,28 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "XOR Solved",
                 "script": "milestones/02_1969_xor/02_xor_solved.py",
-                "description": "Hidden layers + backprop SOLVE the impossible XOR problem!",
+                "description": "Train a hidden layer with backpropagation to solve XOR",
                 # Runs 01-04, 06, 07 (manual loop, no DataLoader or Trainer).
                 "required_modules": [1, 2, 3, 4, 6, 7]
             },
             {
                 "name": "TinyDigits",
                 "script": "milestones/03_1986_mlp/01_rumelhart_tinydigits.py",
-                "description": "Scale up to real data - handwritten digit recognition",
+                "description": "Train on images of handwritten digits",
                 # Runs 01-07 (YOUR DataLoader, manual loop; no Trainer).
                 "required_modules": [1, 2, 3, 4, 5, 6, 7]
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7],  # Union of both parts
-        "description": "Solve XOR with hidden layers, then train on real data",
-        "historical_context": "Rumelhart, Hinton & Williams (Nature, 1986) ended the AI Winter",
+        "description": "Solve XOR with a hidden layer, then read handwritten digits",
+        "historical_context": "Rumelhart, Hinton, and Williams (Nature, 1986) popularized backpropagation",
         "emoji": "🎓"
     },
     "04": {
         "id": "04",
         "name": "CNN Revolution (1998)",
         "year": 1998,
-        "title": "LeNet - Computer Vision Breakthrough",
+        "title": "A convolutional network for images",
         # Part 1 (TinyDigits, offline) is the milestone. Part 2 (CIFAR-10) is an
         # optional extension: it needs a large download, so it is recorded per
         # part when run but never required for completion.
@@ -139,21 +139,21 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "CIFAR-10",
                 "script": "milestones/04_1998_cnn/02_lecun_cifar10.py",
-                "description": "Scale to natural images with YOUR DataLoader (requires download)",
+                "description": "Train on color photographs with your DataLoader (requires download)",
                 # Imports 01-05, 07, 09 (+06 via autograd); no Trainer.
                 "required_modules": [1, 2, 3, 4, 5, 6, 7, 9]
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7, 9],  # Union of both parts
-        "description": "Build LeNet for digit recognition, then scale to natural images",
-        "historical_context": "Yann LeCun's convolutional networks revolutionized computer vision",
+        "description": "Train a LeNet-style network on digits, then optionally on photographs",
+        "historical_context": "LeCun and colleagues used LeNet-5 to read handwritten digits",
         "emoji": "👁️"
     },
     "05": {
         "id": "05",
         "name": "Transformer Era (2017)",
         "year": 2017,
-        "title": "TinyGPT: Autoregressive Language Modeling (ChatGPT Foundation)",
+        "title": "TinyGPT, a small language model",
         # Parts 1-2 are the milestone: train an autoregressive transformer
         # (TinyGPT) and prove attention routes information (sequence tasks).
         # Parts 3-4 (TinyCopilot, Conversational Q&A) are optional extensions:
@@ -170,7 +170,7 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "Sequence Routing",
                 "script": "milestones/05_2017_transformer/02_vaswani_attention.py",
-                "description": "Prove attention mechanism on sequence reversal and copying",
+                "description": "Check attention by reversing and copying short sequences",
                 # Runs 01-07 and 11-13 (no Trainer, no tokenizer).
                 "required_modules": [1, 2, 3, 4, 5, 6, 7, 11, 12, 13]
             },
@@ -191,15 +191,15 @@ MILESTONE_SCRIPTS = {
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13],  # TinyGPT training requirements
-        "description": "Train TinyGPT from scratch on Shakespeare, TinyCopilot code generation, and concept Q&A",
-        "historical_context": "Vaswani et al. (2017) and the Generative LLM revolution (2020-2022) proved transformers and emergent autoregressive scaling",
+        "description": "Train TinyGPT to generate text, then check attention on short sequences",
+        "historical_context": "Vaswani et al. (2017) introduced the transformer for machine translation",
         "emoji": "🤖"
     },
     "06": {
         "id": "06",
         "name": "MLPerf to Generative Serving (2018)",
         "year": 2018,
-        "title": "MLPerf to ChatGPT Serving (The Optimization Olympics)",
+        "title": "Measuring smaller and faster models",
         # Both parts are the milestone: compression (Part 1) and generation
         # speedup via KV caching (Part 2) cover different optimization modules.
         "required_parts": [1, 2],
@@ -222,22 +222,22 @@ MILESTONE_SCRIPTS = {
             }
         ],
         "required_modules": [1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19],  # Union of both parts
-        "description": "Compress and accelerate TinyGPT across the MLPerf Pareto frontier",
-        "historical_context": "MLPerf standardized ML benchmarks (2018), paving the way for ChatGPT-scale production serving (2022)",
+        "description": "Compare quantized, pruned, and cached models with their baselines",
+        "historical_context": "MLPerf (2018) gave the field shared rules for measuring ML performance",
         "emoji": "🏆"
     },
     "07": {
         "id": "07",
         "name": "Custom Kernels (2024)",
         "year": 2024,
-        "title": "Your Kernels vs. Native Silicon: C++ SIMD, Apple Metal & Triton",
+        "title": "Your kernels beside compiled ones",
         "script": "milestones/07_2024_kernels/01_custom_kernels.py",
         "required_parts": [1],
         # Only Module 17's code runs; 01, 06, 09, 14 are its declared
         # prerequisites (Module Dependencies), which its export depends on.
         "required_modules": [1, 6, 9, 14, 17],
-        "description": "Verify YOUR Module 17 kernels on ragged shapes, then time them against bundled C++ SIMD, Metal, and Triton kernels",
-        "historical_context": "Modern AI systems rely on custom GPU shaders to bypass framework overhead (2024)",
+        "description": "Check your Module 17 kernels against NumPy, then time C++, Metal, or Triton kernels if your machine has them",
+        "historical_context": "Frameworks call hand-written kernels for operations that a compiler does not fuse well",
         "emoji": "⚡"
     }
 }
@@ -701,7 +701,7 @@ class MilestoneCommand(BaseCommand):
         test_parser.add_argument(
             'milestone_id',
             nargs='?',
-            help='Milestone ID to test (1-6), or test next available'
+            help='Milestone ID to test (01-07), or test next available'
         )
 
         # Demo subcommand
@@ -711,7 +711,7 @@ class MilestoneCommand(BaseCommand):
         )
         demo_parser.add_argument(
             'milestone_id',
-            help='Milestone ID to demonstrate (1-6)'
+            help='Milestone ID to demonstrate (01-07)'
         )
 
     def run(self, args: Namespace) -> int:
@@ -1019,7 +1019,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
+                f"Valid milestone IDs: {', '.join(sorted(milestone_system.MILESTONES))}",
                 title="Invalid Milestone",
                 border_style="red"
             ))
@@ -1073,7 +1073,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
+                f"Valid milestone IDs: {', '.join(sorted(milestone_system.MILESTONES))}",
                 title="Invalid Milestone",
                 border_style="red"
             ))

@@ -1,15 +1,13 @@
-"""Exercise the source of truth without requiring a package export."""
-from pathlib import Path
-import runpy
-
+"""Pooling regressions, run against the exported package."""
 import numpy as np
 import pytest
 
 
 @pytest.fixture(scope="module")
 def spatial():
-    source = Path(__file__).resolve().parents[2] / "src/09_convolutions/09_convolutions.py"
-    return runpy.run_path(str(source))
+    import tinytorch.core.autograd  # completes every operation with its backward half
+    from tinytorch.core import spatial as module
+    return vars(module)
 
 
 @pytest.mark.parametrize("name,expected", [

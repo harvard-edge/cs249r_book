@@ -169,7 +169,7 @@ def test_generation_speedup_import_error_lists_actual_requirements():
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Traceback" not in result.stderr, result.stderr
-    assert "modules 01-08, 11-13, and 18" in result.stdout
+    assert "modules 01-04, 06, 11-14, and 18" in result.stdout
     assert "modules 11-17" not in result.stdout
 
 
