@@ -55,7 +55,9 @@ fixtures:
 | Test Module | What It Guards |
 |---|---|
 | `topics/selfcheck/test_commands.py` | Public `./binder/binder` command surface, `--help`/`-h`/`help` output, exit codes, and retirement of legacy `binder concepts` in favor of `./taxonomy/taxonomy`. |
-| `cli/test_precommit_runner.py` | Single-process batched `book-check-all` runner (`SCOPE_SPECS`, `Locality` tiers, `CorpusCache`, `StagedPartition` escalations, and formatters). |
+| `cli/test_precommit_runner.py` | Which checks a commit runs, and on which pages (`SCOPE_SPECS`, `Locality`, `CorpusCache`, `StagedPartition`). |
+| `cli/test_commit_check_findings.py` | What those checks find, also in pages that the commit did not touch. |
+| `repo/test_precommit_config.py` | The hooks in `.pre-commit-config.yaml` and the files that start them. |
 | `repo/test_monorepo_boundaries.py` | Cross-subsystem coupling invariants: Binder stays scoped to `books/` + `bibs/`, retired taxonomy shims stay deleted, no shadow CLI imports, and `GRANDFATHERED_CLI_TO_TOOLS` may only shrink. |
 | `topics/selfcheck/test_boundary.py` | Compiler vs. book-data invariants (`BINDER-BOUND-001` through `BINDER-BOUND-006`): `binder.yaml` schema/path validation, `repo2docker` coexistence, scratch-file tracking, and public privacy guard. |
 | `book/test_all_qmd_execution.py` | Full-corpus execution sweep running every `{python}` cell across `books/vol1`–`books/vol4` via `binder/cli/core/cell_runner.py` (marked `slow`; run it before pushing changes to chapters or MLSysIM). |

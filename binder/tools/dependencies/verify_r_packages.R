@@ -15,17 +15,8 @@ script_dir <- if (length(fa)) {
 } else {
   "."
 }
-# Docker: C:/temp; local: repo locations (verify lives under binder/docker/windows/)
-candidates <- c(
-  if (file.exists("C:/temp/required_r_packages.R")) "C:/temp/required_r_packages.R" else NULL,
-  file.path(script_dir, "required_r_packages.R"),
-  normalizePath(file.path(script_dir, "..", "..", "tools", "dependencies", "required_r_packages.R"), mustWork = FALSE)
-)
-candidates <- candidates[file.exists(candidates)]
-rpf <- if (length(candidates)) candidates[1] else {
-  stop("required_r_packages.R not found (checked C:/temp, script dir, binder/tools/dependencies).", call. = FALSE)
-}
-source(rpf, local = FALSE)
+# The list is beside this script, in the repository and where the Dockerfiles copy both.
+source(file.path(script_dir, "required_r_packages.R"), local = FALSE)
 
 missing_packages <- required_packages[!sapply(required_packages, requireNamespace, quietly = TRUE)]
 

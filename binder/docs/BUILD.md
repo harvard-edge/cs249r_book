@@ -555,6 +555,7 @@ If you're still having issues:
             ├── requirements.lock.txt    # Pinned container Python dependencies
             ├── install_packages.R       # R dependency installer
             ├── required_r_packages.R    # R package list
+            ├── verify_r_packages.R      # R package check, run by both images
             └── tl_packages              # TeX Live package list
 ```
 
@@ -602,7 +603,6 @@ Once everything is set up, you'll be able to:
 
 ### Tools and Scripts
 The `binder/tools/scripts/` directory contains supporting automation:
-- **`audit/`** - Citation-claim audit packet workflow documentation
 - **`content/`** - Content and formatting helpers
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
 - **`publish/`** - Release and media-deployment helpers (`fetch_audio_overviews.py`)

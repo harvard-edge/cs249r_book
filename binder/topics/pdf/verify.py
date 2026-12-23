@@ -62,13 +62,16 @@ class Report:
         return [found for found in self.findings if found.severity == "error"]
 
 
-def examine(pdf: Path, log: Optional[Path] = None) -> Report:
-    """Look for the faults that fail a build, in the PDF and in its log."""
+def examine(pdf: Path, log: Optional[Path] = None, volume: Optional[str] = None) -> Report:
+    """Look for the faults that fail a build, in the PDF and in its log.
+
+    The name of a volume's PDF says which volume it is; for another PDF, give the volume.
+    """
     report = Report(pdf)
     if shutil.which("pdftotext"):
         text = text_of(pdf)
         report.findings += references.faults(text)
-        report.findings += numbering.faults(text, volume_of(pdf))
+        report.findings += numbering.faults(text, volume or volume_of(pdf))
         report.findings += leaks.faults(text)
     else:
         report.not_run.update(_TEXT_CODES)

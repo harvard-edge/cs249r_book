@@ -11,11 +11,10 @@ binder/docker/linux/
 ├── Dockerfile                  # Ubuntu 24.04 container definition (Phases 0–12)
 ├── README.md                   # This file
 ├── install-texlive-base.sh     # TeX Live base installer (CTAN tlnet)
-├── install-tl-collections.sh   # TeX Live collection and tl_packages installer
-└── verify_r_packages.R         # Post-install R package verification
+└── install-tl-collections.sh   # TeX Live collection and tl_packages installer
 ```
 
-All shared dependency manifests (`requirements.lock.txt`, `install_packages.R`, `required_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
+All shared dependency manifests (`requirements.lock.txt`, `install_packages.R`, `required_r_packages.R`, `verify_r_packages.R`, `tl_packages`) live in [`binder/tools/dependencies/`](../../tools/dependencies/README.md).
 
 ## Build Phases (`Dockerfile`)
 

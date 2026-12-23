@@ -22,6 +22,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from binder.cli.commands.layout import PURPOSE_FITS
 from binder.cli.core.cli_args import (
     add_volume_flags,
     parse_exit_ok,
@@ -543,7 +544,9 @@ class ReleaseCommand:
                 output_excerpt=self._excerpt(output, ns.output_limit),
             )
         except subprocess.TimeoutExpired as exc:
-            output = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
+            output = exc.stdout or ""
+            if isinstance(output, bytes):  # even with text=True
+                output = output.decode("utf-8", errors="replace")
             return StageResult(
                 stage=stage,
                 status="failed",
@@ -580,8 +583,8 @@ class ReleaseCommand:
     def _is_layout_advisory_only(output: str) -> bool:
         """Return True when a build log shows a clean PDF with only layout-planner findings.
 
-        Requires the build-completed, clean-text, Auto Layout Plan, and zero
-        Purpose-overflow markers, and the absence of any PDF-validation failure.
+        Requires the build-completed, clean-text, Auto Layout Plan, and
+        Purpose-fits markers, and the absence of any PDF-validation failure.
         """
         return (
             "PDF validation failed" not in output
@@ -589,7 +592,7 @@ class ReleaseCommand:
             and "PDF build completed" in output
             and "no unresolved refs or render errors in text" in output
             and "Auto Layout Plan" in output
-            and "PASS: 0 Purpose overflow" in output
+            and PURPOSE_FITS in output
         )
 
     def _print_stage_result(self, result: StageResult) -> None:
@@ -718,8 +721,8 @@ class ReleaseCommand:
         return completed.stdout.strip() if completed.returncode == 0 else ""
 
     def _excerpt(self, text: str, limit: int) -> str:
-        """Normalize line endings, strip, and truncate to ``limit`` chars with a marker."""
+        """Return the last ``limit`` characters, where a stage says what went wrong."""
         cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
         if len(cleaned) <= limit:
             return cleaned
-        return cleaned[:limit] + "\n... [truncated]"
+        return "[truncated] ...\n" + cleaned[len(cleaned) - limit :]

@@ -179,3 +179,37 @@ def test_main_configures_texinputs(monkeypatch) -> None:
 def test_explicit_volume_excludes_all(target):
     with pytest.raises(ValueError, match="--all"):
         MLSysBookCLI._parse_build_args(None, ["html", target, "--all"])
+
+
+def test_canonical_imports_succeed_without_shadow_roots() -> None:
+    """binder.cli.main and command modules import cleanly under repo root with no shadow modules."""
+    stmt = (
+        "import sys; "
+        "from binder.cli.main import main; "
+        "import binder.cli.commands.validate, binder.cli.commands._validation_targets, "
+        "binder.cli.commands._precommit_runner, binder.cli.commands.formatting, "
+        "binder.topics.registry; "
+        "shadows = [m for m in ('cli', 'core', 'commands', 'checks', 'layout') if m in sys.modules]; "
+        "assert not shadows, f'Shadow modules loaded: {shadows}'"
+    )
+    pypath = str(REPO_ROOT)
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {pypath!r}); {stmt}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Fallback without -I if user site-packages (rich/yaml) are outside stdlib
+    if proc.returncode != 0 and "No module named 'rich'" in proc.stderr:
+        env = {k: v for k, v in __import__("os").environ.items() if k != "PYTHONPATH"}
+        env["PYTHONPATH"] = pypath
+        proc = subprocess.run(
+            [sys.executable, "-c", stmt],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    assert proc.returncode == 0, f"Canonical import failed for PYTHONPATH={pypath}:\n{proc.stderr}"
