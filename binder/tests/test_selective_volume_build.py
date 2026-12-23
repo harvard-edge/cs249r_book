@@ -190,6 +190,33 @@ def test_parser_rejects_conflicting_volumes():
         cli._parse_build_args(['pdf', '--vol4', '--vol1'])
 
 
+@pytest.mark.parametrize('query', ('intro', 'scaling', 'agentic', 'physical'))
+def test_bare_chapter_words_are_not_silent_full_volume_aliases(query):
+    """Bare words like 'intro' must parse as chapter queries, never silently build a full volume."""
+    cli = object.__new__(MLSysBookCLI)
+    assert cli._parse_build_args([query])[:4] == ('html', None, False, query)
+    assert cli._parse_build_args(['pdf', query])[:4] == ('pdf', None, False, query)
+
+
+@pytest.mark.parametrize('token,expected', [
+    ('--vol1', 'vol1'),
+    ('vol1', 'vol1'),
+    ('v1', 'vol1'),
+    ('-1', 'vol1'),
+    ('--vol4', 'vol4'),
+    ('--physical', 'vol4'),
+])
+def test_explicit_volume_selectors_still_select_volumes(token, expected):
+    cli = object.__new__(MLSysBookCLI)
+    assert cli._parse_build_args(['pdf', token])[:4] == ('pdf', expected, False, None)
+
+
+def test_parser_rejects_physical_flag_combined_with_other_volume():
+    cli = object.__new__(MLSysBookCLI)
+    with pytest.raises(ValueError, match='only one volume'):
+        cli._parse_build_args(['pdf', '--physical', '--vol1'])
+
+
 def test_prefixed_build_routes_to_volume_scoped_path(tmp_path):
     books, source, chapter, canonical, command = fixture_book(tmp_path)
     command.build_chapters_with_volume = Mock(return_value=True)

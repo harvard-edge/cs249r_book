@@ -19,7 +19,7 @@ script_dir <- if (length(fa)) {
 candidates <- c(
   if (file.exists("/tmp/required_r_packages.R")) "/tmp/required_r_packages.R" else NULL,
   file.path(script_dir, "required_r_packages.R"),
-  normalizePath(file.path(script_dir, "..", "tools", "dependencies", "required_r_packages.R"), mustWork = FALSE)
+  normalizePath(file.path(script_dir, "..", "..", "tools", "dependencies", "required_r_packages.R"), mustWork = FALSE)
 )
 candidates <- candidates[file.exists(candidates)]
 rpf <- if (length(candidates)) candidates[1] else {

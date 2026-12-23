@@ -32,11 +32,11 @@ export function getRepoRoot(): string | undefined {
 }
 
 export function parseQmdFile(uri: vscode.Uri): QmdFileContext | undefined {
-  const match = uri.fsPath.match(/contents\/(vol[12])\/(.+)\.qmd$/i);
+  const match = uri.fsPath.match(/(?:books|contents)[/\\](vol[1-4])[/\\](.+)\.qmd$/i);
   if (!match) { return undefined; }
   const stem = match[2].split(/[/\\]/).pop() ?? '';
   return {
-    volume: match[1] as VolumeId,
+    volume: match[1].toLowerCase() as VolumeId,
     chapter: stem,
   };
 }

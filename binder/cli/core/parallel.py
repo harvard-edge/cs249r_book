@@ -28,10 +28,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .config import ConfigManager, get_output_file
-from .discovery import VOLUME_DIRS
-from .process import interrupts_as_keyboard_interrupt, start_process_group, stop_process_group
-from .workspace import (
+from binder.cli.core.config import ConfigManager, get_output_file
+from binder.cli.core.discovery import VOLUME_DIRS
+from binder.cli.core.process import interrupts_as_keyboard_interrupt, start_process_group, stop_process_group
+from binder.cli.core.workspace import (
     Snapshot,
     Workspace,
     create_workspace,

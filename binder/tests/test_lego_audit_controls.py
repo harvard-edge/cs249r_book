@@ -1,4 +1,4 @@
-"""Mutation controls for the executable source, equation, and HTML audit gates."""
+"""Mutation controls for the executable source and HTML audit gates."""
 
 import json
 import sys
@@ -7,14 +7,12 @@ from pathlib import Path
 import pytest
 
 AUDIT = Path(__file__).resolve().parents[1] / "tools/audit"
-sys.path.insert(0, str(AUDIT))
 sys.path.insert(0, str(AUDIT / "fmt"))
 
 import audit_lego_html as html
 import audit_lego_rendered_prose as rendered
 import audit_prose
 import audit_prose_semantics as semantics
-import book_check_lego_equations as equations
 
 
 def test_prose_refs_in_captions_tables_footnotes_math_but_not_examples(tmp_path, monkeypatch, capsys):
@@ -45,22 +43,6 @@ def test_semantics_cli_fails_on_unchecked_input(tmp_path, monkeypatch):
     assert semantics.main() != 0
     qmd.write_text("```{python}\nx = 4\n```\n`{python} x`\n")
     assert semantics.main() == 0
-
-
-def test_division_checks_display_units_and_values(tmp_path):
-    qmd = tmp_path / "equations.qmd"
-    body = (
-        "```{python}\nclass C:\n    a_str = '2 GB'\n    b_str = '500 MB/s'\n"
-        "    c_str = '4000 ms'\n    c_value = 4\n```\n"
-    )
-    equation = "`{python} C.a_str` / `{python} C.b_str` = `{python} C.c_str`\n"
-    qmd.write_text(body + equation)
-    assert equations.check_file(qmd) == []
-    for mutation in ("4 ms", "4000 MB"):
-        qmd.write_text(body.replace("4000 ms", mutation) + equation)
-        assert len(equations.check_file(qmd)) == 1
-    qmd.write_text(body.replace("4000 ms", "4 ms") + "```text\n" + equation + "```\n")
-    assert equations.check_file(qmd) == []
 
 
 @pytest.mark.parametrize("audit_chapter", [html.audit_chapter, rendered.audit_chapter])
@@ -112,25 +94,6 @@ def test_missing_html_and_empty_selection_fail_even_with_json(tmp_path, monkeypa
     monkeypatch.setattr(sys, "argv", ["audit_lego_rendered_prose", "--chapter", "vol3/absent"])
     with pytest.raises(SystemExit, match="2"):
         rendered.main()
-
-
-@pytest.mark.parametrize(("a", "b", "c", "tail", "ok"), [
-    ("$150,000", "$120,000/month", "1.25", "", False),
-    ("$150,000/month", "$120,000/month", "1.25", "", True),
-    ("6 MB", "2 ms", "3", " kg/s", False),
-    ("6 MB", "2 ms", "3000", " MB/s", True),
-    ("6 GFLOP", "2 MB", "3000", " FLOP/byte", True),
-    ("6", "2 s", "3", " count/s", True),
-    ("6 MB", "2 ms", "3", " unrecognized_unit", False),
-    ("6 MB", "2 ms", "see 3000", " MB/s", False),
-])
-def test_quotient_requires_a_compatible_displayed_result(tmp_path, a, b, c, tail, ok):
-    qmd = tmp_path / "units.qmd"
-    qmd.write_text(
-        f"```{{python}}\na={a!r}\nb={b!r}\nc={c!r}\n```\n"
-        f"`{{python}} a` / `{{python}} b` = `{{python}} c`{tail}.\n"
-    )
-    assert (equations.check_file(qmd) == []) == ok
 
 
 def test_ordered_inline_evaluation_and_exponents(tmp_path):

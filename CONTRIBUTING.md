@@ -16,6 +16,7 @@ right place.
 | If you want to... | Project | Read this guide |
 |---|---|---|
 | Fix a typo, improve a chapter, add a figure | **Textbook** | [`binder/docs/CONTRIBUTING.md`](binder/docs/CONTRIBUTING.md) |
+| Improve book build/check tooling, rules, or VS Code extension | **Binder** | [`binder/README.md`](binder/README.md) · [`binder/docs/ARCHITECTURE.md`](binder/docs/ARCHITECTURE.md) |
 | Add or fix a TinyTorch module / test / milestone | **TinyTorch** | [`tinytorch/CONTRIBUTING.md`](tinytorch/CONTRIBUTING.md) |
 | Improve a hardware lab or board recipe | **Hardware Kits** | [`kits/README.md`](kits/README.md) |
 | Add or fix an interactive Co-Lab | **Labs** | [`labs/README.md`](labs/README.md) |
@@ -57,7 +58,7 @@ README. Each links to the canonical doc rather than restating it.
   [#1393](https://github.com/harvard-edge/cs249r_book/issues/1393) and
   [#1175](https://github.com/harvard-edge/cs249r_book/issues/1175)). The
   root `.gitattributes` is set up so future EPUB / PDF / MP3 / MP4 / WAV /
-  WASM additions land in Git LFS automatically. Generated artefacts
+  WASM additions land in Git LFS automatically. Generated artifacts
   (`bundle.js`, `corpus.json`, search indexes) are gitignored — regenerate
   them locally rather than committing.
 * **Where each area lives** — the table above is the authoritative map.
@@ -88,10 +89,11 @@ Branch names should reference the issue number when one exists
 
 ### 2. Set up pre-commit hooks (one time per clone)
 
-This repo runs ~60 pre-commit checks (BibTeX validation, figure-div syntax,
-markdown link checks, EPUB hygiene, vault schema drift, and more) defined in
-`.pre-commit-config.yaml`. They catch issues that would otherwise burn
-maintainer review cycles. Install them once per fresh clone:
+This repo runs pre-commit checks (batched Binder QMD formatters and validators,
+BibTeX verification, markdown link checks, EPUB hygiene, MLSys·im contracts,
+vault schema drift, and more) defined in `.pre-commit-config.yaml`. They catch
+issues that would otherwise burn maintainer review cycles. Install them once per
+fresh clone:
 
 ```bash
 pip install pre-commit

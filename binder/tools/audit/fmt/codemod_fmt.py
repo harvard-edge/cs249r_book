@@ -21,7 +21,7 @@ AMBIGUOUS (never auto-touched) — emitted to an adjudication queue
 
 DEFAULT IS DRY-RUN. Nothing is written without ``--write``. After ``--write``,
 run the gauntlet: assess_equiv (value+visible-prose diff) then
-fmt_prose_contract, then the render checks (MIGRATION.md Phase 3).
+`check math --scope prose-contract`, then the render checks (MIGRATION.md Phase 3).
 
 Usage::
 
@@ -1162,7 +1162,7 @@ def cmd_multiple(args) -> int:
     print(f"\n{verb}: {total_cell} cell rewrites, {total_prose} prose $\\times$ insertions.")
     if not args.write and (total_cell or total_prose):
         print("After --write, verify: assess_equiv (values change, visible prose IDENTICAL) "
-              "+ fmt_prose_contract (clean).")
+              "+ check math --scope prose-contract (clean).")
     return 0
 
 

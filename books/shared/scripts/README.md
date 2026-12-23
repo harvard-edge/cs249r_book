@@ -1,85 +1,44 @@
-# Post-Render Scripts
+# Quarto Render Hook Scripts (`books/shared/scripts/`)
 
-This directory contains scripts that run after Quarto builds to fix various issues.
+Pre-render and post-render scripts invoked by Quarto across Volumes I–IV (`books/config/_quarto-{html,pdf,epub}-vol{1..4}.yml`), plus publisher-facing helper scripts under `mit_press/`.
 
-## resolve_cross_references.py
+All paths in Quarto configs are relative to `books/` (for example `shared/scripts/clean_svgs.py`).
 
-### Problem It Solves
+## Quarto Render Hooks
 
-When using **selective rendering** to speed up builds (only building index + introduction instead of all 20+ chapters), Quarto cannot resolve cross-references to chapters that weren't built. This results in broken references appearing as `?@sec-chapter-name` in the HTML output.
+| Script | Stage / Format | Purpose |
+| --- | --- | --- |
+| `build_concept_maps.py` | `pre-render` (HTML) | Builds per-chapter concept-map viewer data for `--vol1`–`--vol4` with no model calls at render time. |
+| `clean_svgs.py` | `post-render` (HTML, PDF, EPUB) | Cleans generated SVG artifacts after Quarto renders. |
+| `resolve_cross_references.py` | `post-render` (HTML) | Dynamically scans QMD sources to build a section/figure/table/equation/listing/principle label map and resolves cross-chapter `?@xxx-yyy` references across rendered HTML and `search.json`. |
+| `fix_lightbox_paths.py` | `post-render` (HTML) | Repairs Quarto lightbox `href` paths for mediabag SVGs. |
+| `frontmatter_float_labels.py` | `post-render` (HTML) | Numbers front-matter figures and tables (`P.1`, `P.2`, …). |
+| `fix_figure_alts.py` | `post-render` (HTML) | Repairs rendered image alt descriptions, lightbox titles, and home-logo link accessibility. |
+| `verify_rendered_xrefs.py` | `post-render` (HTML) | Fails the build if any unresolved cross-reference literal (`?@xxx-yyy`) remains in rendered HTML. |
+| `epub_postprocess.py` | `post-render` (EPUB) | Extracts the built EPUB, fixes cross-references and W3C `epubcheck` XHTML/SVG issues, and repackages it. |
+| `save_latex_log.py` | `post-render` (PDF) | Preserves authoritative LuaLaTeX `.log` / `.aux` intermediates needed by `binder check pdf` and `binder layout chapter`. |
+| [`mit_press/`](mit_press/README.md) | `pre-render` / `post-render` (PDF) | Production figure-list generation (`generate_figure_list.py`), permissions logs (`check_permissions_log.py`), MIT Press release PDF builder (`mit-press-release.sh`), and submission templates. |
 
-This particularly affects:
-- **Glossary**: Contains 800+ cross-references to all chapters (hence the original script name)
-- **Introduction**: References many other chapters for context
-- **Any chapter** that references other chapters
+## Book Generators and Standalone Helpers
 
-### How It Works
+| Script / Folder | Purpose |
+| --- | --- |
+| `extract_epoch_sustainability_data.py` | Extracts reproducible Epoch AI compute/energy series and `epoch_sustainability_manifest.json` for Volume II Chapters 1 and 15. |
+| `check_original_convolution.py` | Exercises the Volume I convolution figure checkpoint and scan walkthrough through shared player controls. |
+| `margin_figures/` | Volume IV margin-figure generator (`generate_margin_figures.py`), device renderers (`devices.py`), and reviewed-art digest ledger (`reviewed_art.json`). |
+| `images/build_locator_stack.py` | Generates Volume IV chapter locator stack SVGs (`fig_locator.svg`). |
+| `fix_times_math.py` | One-off helper for dimension-like `N×M` inline math normalization. |
+| `revert_times_multipliers.py` | Companion helper reverting multiplier/range `×` to `N$\times$` form. |
 
-1. **Runs automatically** as a post-render hook after Quarto finishes building
-2. **Scans ALL HTML files** and the generated `search.json` in the `_build/html/` directory
-3. **Finds unresolved references** that appear as `<strong>?@sec-xxx</strong>`
-4. **Converts them to proper links**: `<strong><a href="../path/to/chapter.html#sec-xxx">Chapter Title</a></strong>`
+## How `resolve_cross_references.py` Works
 
-### Configuration
+Because the HTML volumes build as `project.type: website` (each chapter is its own Pandoc invocation), Quarto cannot natively resolve cross-chapter `@sec-`, `@fig-`, `@tbl-`, `@eq-`, `@lst-`, `@pri-`, or `@nb-` links—especially during selective single-chapter builds.
 
-The script is configured as a post-render hook in the Quarto configuration files:
+`resolve_cross_references.py` scans the QMD sources dynamically at post-render time (so you do not need to maintain manual chapter dictionaries when adding or renaming chapters) and rewrites unresolved references in rendered HTML and `search.json` to working links.
 
-```yaml
-# In config/_quarto-html.yml
-project:
-  post-render:
-    - scripts/clean_svgs.py
-    - scripts/resolve_cross_references.py  # Fixes cross-references
-```
-
-### Maintenance
-
-When adding new chapters to the book:
-
-1. Add the chapter's section ID to `CHAPTER_MAPPING` dictionary
-2. Add the chapter's display title to `CHAPTER_TITLES` dictionary
-3. Ensure the section ID matches what's in the `.qmd` file (e.g., `{#sec-new-chapter}`)
-
-Example:
-```python
-CHAPTER_MAPPING = {
-    # ... existing chapters ...
-    "sec-new-chapter": "../core/new_chapter/new_chapter.html#sec-new-chapter",
-}
-
-CHAPTER_TITLES = {
-    # ... existing chapters ...
-    "sec-new-chapter": "New Chapter Title",
-}
-```
-
-### Manual Testing
+Manual testing from `books/`:
 
 ```bash
-# Test on all HTML files
-python3 scripts/resolve_cross_references.py
-
-# Test on specific file
-python3 scripts/resolve_cross_references.py _build/html/contents/backmatter/glossary/glossary.html
+python3 shared/scripts/resolve_cross_references.py
+python3 shared/scripts/resolve_cross_references.py _build/html-vol1/vol1/01_introduction/01_introduction.html
 ```
-
-### Output
-
-The script provides clear output showing what it fixed:
-
-```
-🔗 [Cross-Reference Fix] Scanning 3 HTML files and 1 search index file(s)...
-✅ Fixed 850 cross-references in 2 files:
-   📄 contents/backmatter/glossary/glossary.html: 810 refs
-   📄 contents/core/introduction/introduction.html: 40 refs
-```
-
-## clean_svgs.py
-
-Cleans up SVG files generated during the build process.
-
----
-
-## Why These Scripts Exist
-
-These post-render scripts enable **fast iterative development** by allowing selective chapter builds while maintaining a fully functional website with working cross-references. Without them, developers would need to build all 20+ chapters every time (taking minutes) just to test changes to a single chapter.

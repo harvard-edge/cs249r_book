@@ -43,7 +43,8 @@ def test_reading_duration_uses_gif_ticks_and_longer_text_gets_more_time():
 
 def test_capture_expands_scroll_pane_and_rejects_clipped_svg_text():
     import pytest
-    from playwright.sync_api import sync_playwright
+    playwright_sync = pytest.importorskip("playwright.sync_api")
+    sync_playwright = playwright_sync.sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={'width': 1100, 'height': 900})
