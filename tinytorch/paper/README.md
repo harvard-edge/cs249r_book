@@ -6,8 +6,8 @@ Complete LaTeX source for the TinyTorch research paper.
 
 ## Files
 
-- **[paper.tex](paper.tex)** - Main paper (~26 pages, two-column format)
-- **[references.bib](references.bib)** - Bibliography (57 references)
+- **[paper.tex](paper.tex)** - Main paper (14 pages, ACM two-column format)
+- **[references.bib](references.bib)** - Bibliography
 - **[Makefile](Makefile)** - Build rules (requires LaTeX installation)
 
 ---
@@ -34,12 +34,12 @@ Requires LaTeX installation (MacTeX or BasicTeX with LuaLaTeX).
 
 ## Paper Details
 
-- **Format**: Two-column LaTeX (conference-standard)
-- **Length**: ~26 pages
+- **Format**: ACM conference format (`acmart`, `sigconf`), compiled with LuaLaTeX
+- **Length**: 14 pages
 - **Sections**: 9 complete sections
-- **Tables**: 5 (framework comparison, learning objectives, performance benchmarks, competency matrix, coverage)
+- **Tables**: 5 (related material, modules, milestones, faulty convolutions, competencies)
 - **Code listings**: 7 (syntax-highlighted Python examples)
-- **References**: 57 citations
+- **References**: 41 citations
 
 ---
 
