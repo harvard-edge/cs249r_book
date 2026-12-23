@@ -1,5 +1,4 @@
 import { ink } from "ink-mde";
-import { showPopover } from "../../libs/utils/utils.js";
 import { escapeSidebarText } from "./utils/sidebar-text.js";
 import { SpacedRepetitionDragHandler } from "./handlers/drag-handler.js";
 

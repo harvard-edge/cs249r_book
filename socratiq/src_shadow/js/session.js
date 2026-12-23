@@ -1,0 +1,15 @@
+// What the parts of Study tools share while they are open. index.js fills it in at
+// startup. Settings and preferences change model and systemPrompt through
+// aiActionCompleted events (see actions.js).
+import { SYSTEM_PROMPT_ORIG } from "../configs/client.config.js";
+import { saveOpenChat } from "./libs/utils/save_chats.js";
+
+export const session = {
+  root: null, // The shadow root that holds the interface.
+  model: undefined,
+  systemPrompt: SYSTEM_PROMPT_ORIG,
+};
+
+export async function saveChatHistory() {
+  await saveOpenChat(session.root);
+}

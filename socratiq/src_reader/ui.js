@@ -4,64 +4,30 @@ import { renderSafeMarkdown } from './render.js';
 import { createParagraphPicker } from './picker.js';
 import { createPassageSessions, passageKey } from './passage-sessions.js';
 import { createReaderEnvironment } from './environment.js';
-import {
-  readLearnerPreferences,
-  saveLearnerPreferences,
-  clearLearnerPreferences,
-  SELECTION_CLIP_OPTIONS,
-  DEFAULT_CLIP_ACTIONS,
-  readClipActions,
-  saveClipActions,
-} from '../src_shared/preferences.js';
+import { readLearnerPreferences } from '../src_shared/preferences.js';
 import {showGuide} from './guides.js';
 import {createReaderTour} from './onboarding.js';
-import {
-  BYOK_PROVIDERS,
-  BYOK_PERSISTED_KEY,
-  byokNeedsKey,
-  isOfficialHost,
-  keepsStoredKey,
-  readActiveByokConfig,
-  saveByokConfig,
-  clearByokConfig,
-  isByokCleared,
-  KEY_NOT_CLEARED,
-  startOpenRouterPKCE,
-  completeOpenRouterPKCE,
-  validateByokKeyFormat,
-} from '../src_shared/byok-provider.js';
+import { readActiveByokConfig } from '../src_shared/byok-provider.js';
 import { resolveChapterTaxonomy } from '../src_shared/taxonomy-map.js';
 import {
-  HINT_LADDER_ATTEMPTS,
-  MODE_QUESTIONS,
-  modeHasNotes,
-  normalizeCheckKey,
-  normalizeConfidence,
-  normalizeVerdict,
-  redactKeyTermLeaks,
-  scrubKeyEchoes,
-  NEUTRAL_HINT,
-  HELP_WITHHELD,
-  splitTutorReply,
-  UNCONFIRMED_FEEDBACK,
-  verifyCorrectVerdict,
+  HINT_LADDER_ATTEMPTS, HELP_WITHHELD, MODE_QUESTIONS, modeHasNotes, normalizeConfidence, splitTutorReply,
 } from '../src_shared/tutor-policy.mjs';
+import { hostLayoutStyles, readerMarkup } from './markup.js';
+import { createPreferences } from './preferences.js';
+import { createModelSettings } from './model-settings.js';
+import {
+  advanceCheck, busyMessage, CHECK_ENDING_MODES, CHECK_STEP_MODES, checkPayload, composerMode, HINT_REQUEST,
+  keyToProtect, readyMessage, triesUsed,
+} from './check-steps.js';
+import { reviewReply } from './review-reply.js';
+import { boundHistory, createCopyButton, createTurn, getReadableError, safeSourceUrl } from './turns.js';
 
-const MAX_HISTORY_MESSAGES = 12;
 const MAX_VISIBLE_TURNS = 12;
 const INITIAL_QUESTION = MODE_QUESTIONS.explain;
 // Explicit reader actions select a tutoring mode; free text never does.
 const ACTION_MODES = new Set(['simplify', 'example', 'check', 'taxonomy', 'more', 'reveal', 'reflect']);
 // The longest Retry-After the reader waits out before trying once more on its own.
 const MAX_AUTO_RETRY_SECONDS = 120;
-// Check steps change state only on a complete reply; a cut-off one is retried.
-const CHECK_STEP_MODES = new Set(['check', 'check-respond', 'check-restate', 'reveal']);
-// Modes that start a new line of explanation and therefore end a check exchange.
-// Simplify, Show an example, and Map to taxonomy are help during a check and keep it open.
-const CHECK_ENDING_MODES = new Set(['explain', 'more', 'reflect']);
-const CHECK_HELP_MODES = new Set(['simplify', 'example', 'taxonomy']);
-const HINT_REQUEST = 'Give me a hint.';
-const HELP_LABELS = Object.freeze({ simplify: 'Simplify', example: 'an example', taxonomy: 'the taxonomy map' });
 
 /**
  * Mount the focused SocratiQ reader.
@@ -89,25 +55,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   if (!document.getElementById('socratiq-host-layout')) {
     const hostLayoutStyle = document.createElement('style');
     hostLayoutStyle.id = 'socratiq-host-layout';
-    hostLayoutStyle.textContent = `
-      #tbl-socratiq-controls table.table, #tbl-socratiq-controls table { display: table !important; width: 100% !important; table-layout: fixed !important; }
-      #tbl-socratiq-controls th, #tbl-socratiq-controls td { white-space: normal !important; overflow-wrap: break-word !important; word-break: normal !important; }
-      html[data-socratiq-picking="true"] main p:hover,
-      html[data-socratiq-picking="true"] main li:hover,
-      html[data-socratiq-picking="true"] main blockquote:hover,
-      html[data-socratiq-picking="true"] main figcaption:hover,
-      html[data-socratiq-picking="true"] main dd:hover,
-      html[data-socratiq-picking="true"] [data-socratiq-candidate] {
-        cursor: pointer !important;
-        outline: 2px dashed rgba(165, 28, 48, 0.55) !important;
-        outline-offset: 4px !important;
-        border-radius: 4px !important;
-      }
-      @media (max-width: 800px) {
-        #quarto-back-to-top { bottom: 4.5rem !important; }
-        body { padding-bottom: 4.25rem; }
-      }
-    `;
+    hostLayoutStyle.textContent = hostLayoutStyles;
     document.head.appendChild(hostLayoutStyle);
   }
   const root = host.attachShadow({ mode: 'open' });
@@ -118,135 +66,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   const shell = document.createElement('div');
   shell.className = 'reader-shell';
-  shell.innerHTML = `
-    <button class="reader-launcher" type="button" aria-expanded="false" aria-controls="reader-panel">
-      <span class="reader-mark" aria-hidden="true">S</span>
-      <span>Ask SocratiQ</span>
-    </button>
-    <div class="selection-clip" role="toolbar" aria-label="Selection actions" hidden>
-      <div class="selection-clip-bar">
-        <button class="selection-action" type="button" data-clip-action="explain" title="Explain this passage">
-          <span class="reader-mark" aria-hidden="true">S</span>
-          <span>Explain this</span>
-        </button>
-        <button class="selection-clip-btn" type="button" data-clip-action="ask" title="Ask a custom question about this passage">Ask…</button>
-        <button class="selection-clip-btn" type="button" data-clip-action="check" title="Quiz me on this passage">Check me</button>
-        <button class="selection-clip-btn" type="button" data-clip-action="taxonomy" title="Map this passage to the ML Systems Taxonomy">Taxonomy</button>
-        <button class="selection-clip-btn" type="button" data-clip-action="simplify" title="Rewrite this passage in simpler terms" hidden>Simplify</button>
-        <button class="selection-clip-btn" type="button" data-clip-action="example" title="Give a concrete worked example" hidden>Example</button>
-        <button class="selection-clip-btn" type="button" data-clip-action="study" title="Open Study Tools with this passage" hidden>Study tools</button>
-        <button class="selection-clip-config-btn" type="button" aria-label="Configure selection actions" aria-expanded="false" title="Configure selection actions">
-          <span aria-hidden="true">⚙</span>
-        </button>
-      </div>
-      <div class="selection-clip-menu" role="group" aria-label="Selection clip actions" hidden>
-        <p class="selection-clip-menu-title">Selection bar actions</p>
-        <div class="selection-clip-options"></div>
-      </div>
-    </div>
-    <section class="reader-panel" id="reader-panel" role="region" aria-label="SocratiQ focused reader" hidden>
-      <header class="reader-header">
-        <div class="reader-heading">
-          <p class="reader-eyebrow">SocratiQ reader</p>
-          <h2 class="reader-title">Ask about the text</h2>
-          <p class="reader-header-note">A focused explanation, grounded in this passage.</p>
-        </div>
-        <button class="reader-icon-button reader-close" type="button" aria-label="Close SocratiQ reader" title="Close">
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
-      <label class="reader-sessions" hidden>Recent passages
-        <select class="reader-session-select" aria-label="Recent passages"></select>
-      </label>
-      <p class="reader-privacy">The selected passage and surrounding section are sent with your learning preferences for AI explanation when you ask.</p>
-      <div class="reader-body" role="region" aria-label="Selected passage and answers" tabindex="0">
-      <details class="reader-preferences">
-        <summary>Learning preferences</summary>
-        <div class="reader-preferences-fields">
-          <label>Explanation level<select class="reader-level"><option value="beginner">Beginner — define the essentials</option><option value="intermediate">Intermediate — connect concepts</option><option value="advanced">Advanced — examine trade-offs</option></select></label>
-          <label>What do you already know? <span>(optional)</span><textarea class="reader-background" rows="1" maxlength="1200" placeholder="For example: I know Python; hardware is new to me."></textarea></label>
-          <label>How should explanations help you? <span>(optional)</span><textarea class="reader-teaching" rows="1" maxlength="800" placeholder="For example: Define symbols and use everyday analogies."></textarea></label>
-          <fieldset class="reader-clip-prefs">
-            <legend>Selection bar actions</legend>
-            <div class="reader-clip-prefs-options"></div>
-          </fieldset>
-          <fieldset class="reader-byok-box">
-            <legend>Connect your own AI (optional) <button type="button" class="reader-byok-back-inline">← Learning preferences</button></legend>
-            <button type="button" class="reader-byok-sso">Sign in with OpenRouter (Gemini / Claude / GPT)</button>
-            <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (${BYOK_PROVIDERS['google-gemini'].defaultModel})</option><option value="anthropic">Anthropic Claude (${BYOK_PROVIDERS.anthropic.defaultModel})</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (${BYOK_PROVIDERS.openai.defaultModel})</option><option value="groq">Groq (${BYOK_PROVIDERS.groq.defaultModel})</option><option value="ollama">Local Ollama (${BYOK_PROVIDERS.ollama.defaultModel})</option></select></label>
-            <label>Model<input type="text" class="reader-byok-model" value="${BYOK_PROVIDERS['google-gemini'].defaultModel}" maxlength="160"></label>
-            <p class="reader-byok-address" id="reader-byok-address" hidden></p>
-            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" aria-describedby="reader-byok-address" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
-            <label class="selection-clip-option"><input type="checkbox" class="reader-byok-remember"><span>Remember key in this browser</span></label>
-            <div class="reader-preference-actions"><button type="button" class="reader-byok-connect">Connect model</button><button type="button" class="reader-byok-disconnect">Use free shared model</button></div>
-            <p class="reader-byok-status" role="status" aria-live="polite"></p>
-          </fieldset>
-          <p>Saved in this browser. Included when you ask AI; avoid sensitive details. Changes apply to your next question.</p>
-          <div class="reader-preference-actions"><button type="button" class="reader-preferences-save">Save preferences</button><button type="button" class="reader-preferences-clear">Clear preferences</button><button type="button" class="reader-byok-open-inline" aria-label="Personal AI model (Gemini, Claude, OpenRouter)…" title="Personal AI model (Gemini, Claude, OpenRouter)…">Personal AI model…</button></div>
-          <p class="reader-preferences-status" role="status" aria-live="polite"></p>
-        </div>
-      </details>
-      <div class="reader-tools" hidden>
-        <button class="reader-study" type="button">Study tools</button>
-        <button class="reader-tour-replay" type="button">Replay tour</button>
-        <button class="reader-tour-replay reader-guides" type="button" aria-haspopup="dialog">Guides</button>
-        <span class="reader-study-status" role="status" aria-live="polite"></span>
-      </div>
-        <section class="reader-source" aria-label="Selected source" hidden>
-          <div class="reader-source-head">
-            <p class="reader-source-label">Selected passage</p>
-            <span class="reader-taxonomy-badge" hidden></span>
-          </div>
-          <a class="reader-source-link" target="_blank" rel="noopener noreferrer"></a>
-          <p class="reader-quote"></p>
-        </section>
-        <div class="reader-instruction">
-          <strong>Select a passage to begin.</strong>
-          Choose a paragraph to preview, or highlight text and select “Explain this.”<span class="reader-keyboard-tip"> For a selection, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.</span>
-          <button class="reader-choose" type="button">Choose a paragraph</button>
-        </div>
-        <div class="reader-thread" role="log" aria-label="Explanation conversation" aria-live="off"></div>
-        <div class="reader-learning" role="group" aria-label="Learning actions" hidden>
-          <button class="reader-explain" type="button">Explain passage</button>
-          <button type="button" data-learning="simplify">Simplify</button>
-          <button type="button" data-learning="example">Show an example</button>
-          <button type="button" data-learning="check">Check my understanding</button>
-          <button type="button" data-learning="taxonomy">Map to taxonomy</button>
-          <button type="button" data-learning="more" hidden>More detail</button>
-          <button type="button" class="reader-reset">Start over</button>
-          <button class="reader-choose" type="button">Choose another paragraph</button>
-        </div>
-      </div>
-      <p class="reader-status" role="status" aria-live="polite"></p>
-      <div class="reader-error" hidden>
-        <span class="reader-error-text" role="alert"></span>
-        <span class="reader-retry-countdown" aria-hidden="true"></span>
-        <button class="reader-retry" type="button">Retry</button>
-      </div>
-      <div class="reader-check-bar" role="group" aria-label="Check actions" hidden>
-        <p class="reader-check-progress" id="socratiq-reader-check-progress" hidden></p>
-        <button type="button" data-learning="hint" hidden>Give me a hint</button>
-        <button type="button" data-learning="reveal" hidden>Show the answer</button>
-        <button type="button" data-learning="next" hidden>Next question</button>
-        <button type="button" data-learning="reflect" hidden>End check</button>
-      </div>
-      <div class="reader-confidence" role="group" aria-label="How sure are you? Optional" hidden>
-        <span class="reader-confidence-label" aria-hidden="true">How sure are you?</span>
-        <button type="button" data-confidence="guess" aria-pressed="false">Guessing</button>
-        <button type="button" data-confidence="fair" aria-pressed="false">Fairly sure</button>
-        <button type="button" data-confidence="sure" aria-pressed="false">Sure</button>
-      </div>
-      <form class="reader-composer" aria-disabled="true">
-        <textarea rows="1" aria-label="Ask a follow-up question" aria-describedby="socratiq-reader-footnote" placeholder="Select a passage to begin" disabled></textarea>
-        <button class="reader-send" type="submit" aria-label="Send question" title="Send" disabled>
-          <span aria-hidden="true">↑</span>
-        </button>
-        <button class="reader-stop" type="button" aria-label="Stop explanation" hidden>Stop</button>
-      </form>
-      <p id="socratiq-reader-footnote" class="reader-footnote">SocratiQ uses AI and can make mistakes. Check claims in the book.</p>
-      <p class="reader-model-bar"><span class="reader-model-status">Free shared model</span> · <button type="button" class="reader-footnote-link">Connect your own Gemini or Claude</button></p>
-    </section>
-  `;
+  shell.innerHTML = readerMarkup;
   root.appendChild(shell);
 
   const sessionPicker = shell.querySelector('.reader-session-select');
@@ -262,8 +82,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const clipButtons = [...shell.querySelectorAll('[data-clip-action]')];
   const clipConfigButton = shell.querySelector('.selection-clip-config-btn');
   const clipMenu = shell.querySelector('.selection-clip-menu');
-  const clipOptionsBox = shell.querySelector('.selection-clip-options');
-  const prefsClipOptionsBox = shell.querySelector('.reader-clip-prefs-options');
   const sourceCard = shell.querySelector('.reader-source');
   const sourceLink = shell.querySelector('.reader-source-link');
   const sourceQuote = shell.querySelector('.reader-quote');
@@ -295,274 +113,24 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   });
   const environment = createReaderEnvironment({ host, shell });
   const preferencesControl = shell.querySelector('.reader-preferences');
-  const levelInput = shell.querySelector('.reader-level');
-  const backgroundInput = shell.querySelector('.reader-background');
-  const teachingInput = shell.querySelector('.reader-teaching');
-  const preferenceStatus = shell.querySelector('.reader-preferences-status');
-  const modelStatusNode = shell.querySelector('.reader-model-status');
-  const footnoteLink = shell.querySelector('.reader-footnote-link');
-  const byokSsoBtn = shell.querySelector('.reader-byok-sso');
-  const byokProviderSelect = shell.querySelector('.reader-byok-provider');
-  const byokModelInput = shell.querySelector('.reader-byok-model');
-  const byokPortalLink = shell.querySelector('.reader-byok-portal');
-  const byokKeyInput = shell.querySelector('.reader-byok-key');
-  const byokAddressNode = shell.querySelector('.reader-byok-address');
-  const byokRememberInput = shell.querySelector('.reader-byok-remember');
-  const byokConnectBtn = shell.querySelector('.reader-byok-connect');
-  const byokDisconnectBtn = shell.querySelector('.reader-byok-disconnect');
-  const byokStatusNode = shell.querySelector('.reader-byok-status');
-  const byokOpenInlineBtn = shell.querySelector('.reader-byok-open-inline');
-  const byokBackInlineBtn = shell.querySelector('.reader-byok-back-inline');
 
-  byokOpenInlineBtn?.addEventListener('click', () => {
-    preferencesControl.dataset.byokFocus = 'true';
-    preferencesControl.open = true;
-    refreshByokUI();
-    requestAnimationFrame(() => {
-      readerBody.scrollTop = 0;
-      byokKeyInput?.focus({ preventScroll: true });
-    });
+
+
+
+  const preferences = createPreferences({
+    shell,
+    hasStudy: typeof onOpenStudy === 'function',
+    onClipChange() {
+      if (!selectionClip.hidden && pendingSource?.rect) environment.positionSelectionAction(selectionClip, pendingSource.rect);
+    },
   });
-
-  byokBackInlineBtn?.addEventListener('click', () => {
-    delete preferencesControl.dataset.byokFocus;
-    refreshPreferences();
-  });
-
-  function updateByokPortal(providerId) {
-    const spec = BYOK_PROVIDERS[providerId] || BYOK_PROVIDERS['google-gemini'];
-    if (byokPortalLink) {
-      if (spec.portalUrl) {
-        byokPortalLink.href = spec.portalUrl;
-        byokPortalLink.textContent = spec.portalLabel || 'Get API key ↗';
-        byokPortalLink.hidden = false;
-      } else {
-        byokPortalLink.hidden = true;
-      }
-    }
-  }
-
-  // The key this form was filled with, as opposed to one the reader entered.
-  let loadedKey = '';
-  // The provider and address it was filled with. Every other provider uses its own address.
-  let loaded = {};
-  const addressFor = (config, provider) => (config.enabled && config.provider === provider ? config.endpoint : BYOK_PROVIDERS[provider].endpoint);
-
-  // Say where a key would go before the reader pastes one. Only the host is
-  // shown, because an address can also carry credentials.
-  function refreshByokAddress(provider) {
-    const endpoint = addressFor(loaded, provider);
-    byokAddressNode.hidden = isOfficialHost({ provider, endpoint });
-    let host = 'an address that cannot be read';
-    try { host = new URL(endpoint).host || host; } catch { /* Keep the general text. */ }
-    // A server on this computer needs no key, and the reader sends it none.
-    const sent = byokNeedsKey({ provider, endpoint }) ? 'questions and key' : 'questions';
-    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your ${sent} go to ${host}, the address set in Study tools.`;
-  }
-
-  function refreshByokUI() {
-    const cfg = readActiveByokConfig();
-    const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
-    loadedKey = cfg.apiKey;
-    loaded = cfg;
-    if (byokProviderSelect) byokProviderSelect.value = cfg.provider;
-    if (byokModelInput) byokModelInput.value = cfg.model || spec.defaultModel;
-    if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
-    if (byokRememberInput) byokRememberInput.checked = Boolean(cfg.saveLocally);
-    updateByokPortal(cfg.provider);
-    refreshByokAddress(cfg.provider);
-    refreshByokStatus();
-  }
-
-  function refreshByokStatus() {
-    const cfg = readActiveByokConfig();
-    const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
-    if (cfg.enabled) {
-      if (modelStatusNode) modelStatusNode.textContent = byokNeedsKey(cfg) ? `${spec.shortLabel} needs its API key` : `Connected: ${spec.shortLabel} (${cfg.model})`;
-      if (footnoteLink) footnoteLink.textContent = 'Manage model';
-    } else {
-      if (modelStatusNode) modelStatusNode.textContent = 'Free shared model';
-      if (footnoteLink) footnoteLink.textContent = 'Connect your own Gemini or Claude';
-    }
-  }
-  refreshByokUI();
-
-  footnoteLink?.addEventListener('click', () => {
-    preferencesControl.dataset.byokFocus = 'true';
-    preferencesControl.open = true;
-    refreshPreferences();
-    refreshByokUI();
-    requestAnimationFrame(() => {
-      readerBody.scrollTop = 0;
-      byokKeyInput?.focus({ preventScroll: true });
-    });
-  });
-
-  byokProviderSelect?.addEventListener('change', () => {
-    const spec = BYOK_PROVIDERS[byokProviderSelect.value] || BYOK_PROVIDERS['google-gemini'];
-    // Credentials and permission to remember them are provider-specific.
-    byokKeyInput.value = '';
-    byokRememberInput.checked = false;
-    byokStatusNode.textContent = '';
-    byokModelInput.value = spec.defaultModel;
-    updateByokPortal(spec.id);
-    refreshByokAddress(spec.id);
-  });
-
-  byokSsoBtn?.addEventListener('click', () => {
-    void startOpenRouterPKCE().catch((err) => {
-      if (byokStatusNode) byokStatusNode.textContent = err?.message || 'Could not start OpenRouter sign-in.';
-    });
-  });
-
-  byokConnectBtn?.addEventListener('click', () => {
-    const provider = byokProviderSelect.value;
-    const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
-    const apiKey = byokKeyInput.value.trim();
-    // Keep the address saved for this provider, which Study Tools can set.
-    const active = readActiveByokConfig();
-    const sameProvider = active.enabled && active.provider === provider;
-    const endpoint = addressFor(active, provider);
-    if (endpoint !== addressFor(loaded, provider)) {
-      refreshByokUI();
-      byokStatusNode.textContent = `Nothing was sent or saved, because another tab changed the address for ${spec.shortLabel}. Check the service in Study tools, then enter your key again.`;
-      return;
-    }
-    if (byokNeedsKey({ provider, endpoint, apiKey })) {
-      byokStatusNode.textContent = 'Paste an API key or use Sign in with OpenRouter.';
-      return;
-    }
-    const validation = validateByokKeyFormat(provider, apiKey);
-    if (apiKey && !validation.valid) {
-      byokStatusNode.textContent = validation.reason;
-      return;
-    }
-    if (apiKey && apiKey === loadedKey && !(sameProvider && active.apiKey === apiKey)) {
-      loadedKey = byokKeyInput.value = '';
-      loaded = { ...loaded, apiKey: '', saveLocally: false };
-      refreshByokStatus();
-      byokStatusNode.textContent = 'This key is no longer saved here. Paste your key again. If it needs a custom address, set that in Study tools first.';
-      return;
-    }
-    const next = {
-      enabled: true,
-      provider,
-      model: byokModelInput.value.trim() || spec.defaultModel,
-      endpoint,
-      apiKey,
-      saveLocally: byokRememberInput.checked,
-      authMethod: 'manual',
-    };
-    const keepStored = keepsStoredKey(loaded, next);
-    const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
-    refreshByokUI();
-    const label = `Selected ${spec.shortLabel} (${saved.model})${isOfficialHost(saved) ? '' : ' at your saved custom address'}.`;
-    byokStatusNode.textContent = label;
-    if (saved.saveLocally && apiKey) {
-      let confirmed = false;
-      try {
-        const stored = JSON.parse(localStorage.getItem(BYOK_PERSISTED_KEY));
-        confirmed = stored?.provider === provider && stored.apiKey === apiKey && stored.saveLocally === true;
-      } catch { /* The current page can still use the configured model. */ }
-      byokStatusNode.textContent += confirmed ? ' Key remembered in this browser.' : ' Could not confirm key storage.';
-    }
-  });
-
-  byokDisconnectBtn?.addEventListener('click', () => {
-    clearByokConfig();
-    refreshByokUI();
-    byokStatusNode.textContent = isByokCleared()
-      ? 'Switched back to the free shared model. Personal key cleared.' : KEY_NOT_CLEARED;
-  });
-
-  const handleByokChanged = () => refreshByokUI();
-  window.addEventListener('socratiq:byok-changed', handleByokChanged);
-  // Another tab can connect or clear the model that the next question would use.
-  window.addEventListener('storage', refreshByokStatus);
-
-  if (typeof window !== 'undefined' && window.location?.search?.includes('code=')) {
-    void completeOpenRouterPKCE().then((res) => {
-      if (res?.enabled) {
-        refreshByokUI();
-        if (byokStatusNode) byokStatusNode.textContent = 'Connected via OpenRouter SSO for this session.';
-      }
-    }).catch(() => {
-      if (byokStatusNode) byokStatusNode.textContent = 'The OpenRouter sign-in did not finish. Please try again.';
-    });
-  }
-  function renderClipOptionCheckboxes(container) {
-    if (!container) return;
-    container.replaceChildren();
-    for (const option of SELECTION_CLIP_OPTIONS) {
-      if (option.id === 'study' && typeof onOpenStudy !== 'function') continue;
-      const label = document.createElement('label');
-      label.className = 'selection-clip-option';
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = option.id;
-      checkbox.dataset.clipOption = option.id;
-      checkbox.addEventListener('change', () => {
-        const checked = [...container.querySelectorAll('input[data-clip-option]:checked')].map(el => el.value);
-        saveClipActions(checked);
-        syncClipButtons();
-        if (!selectionClip.hidden && pendingSource?.rect) {
-          environment.positionSelectionAction(selectionClip, pendingSource.rect);
-        }
-      });
-      const text = document.createElement('span');
-      text.textContent = option.shortLabel;
-      label.append(checkbox, text);
-      container.appendChild(label);
-    }
-  }
-  renderClipOptionCheckboxes(clipOptionsBox);
-  renderClipOptionCheckboxes(prefsClipOptionsBox);
-
-  function syncClipButtons() {
-    const enabled = new Set(readClipActions());
-    for (const button of clipButtons) {
-      const action = button.dataset.clipAction;
-      if (action === 'study' && typeof onOpenStudy !== 'function') {
-        button.hidden = true;
-        continue;
-      }
-      button.hidden = !enabled.has(action);
-    }
-    for (const checkbox of shell.querySelectorAll('input[data-clip-option]')) {
-      checkbox.checked = enabled.has(checkbox.dataset.clipOption);
-    }
-  }
-  syncClipButtons();
+  const modelSettings = createModelSettings({ shell, refreshPreferences: preferences.refresh });
 
   function closeClipMenu() {
-    if (!clipMenu) return;
     clipMenu.hidden = true;
-    clipConfigButton?.setAttribute('aria-expanded', 'false');
+    clipConfigButton.setAttribute('aria-expanded', 'false');
   }
 
-  function refreshPreferences() {
-    const preferences = readLearnerPreferences();
-    levelInput.value = preferences.level;
-    backgroundInput.value = preferences.background;
-    teachingInput.value = preferences.instructions;
-    syncClipButtons();
-  }
-  refreshPreferences();
-  preferencesControl.querySelector('summary').addEventListener('click', () => {
-    delete preferencesControl.dataset.byokFocus;
-    if (!preferencesControl.open) {refreshPreferences(); preferenceStatus.textContent = '';}
-  });
-  shell.querySelector('.reader-preferences-save').addEventListener('click', () => {
-    const {persisted} = saveLearnerPreferences({level: levelInput.value, background: backgroundInput.value, instructions: teachingInput.value});
-    refreshPreferences();
-    preferenceStatus.textContent = persisted ? 'Preferences saved in this browser.' : 'Preferences apply on this page. Browser storage is unavailable.';
-  });
-  shell.querySelector('.reader-preferences-clear').addEventListener('click', () => {
-    const {persisted} = clearLearnerPreferences();
-    saveClipActions([...DEFAULT_CLIP_ACTIONS]);
-    refreshPreferences();
-    preferenceStatus.textContent = persisted ? 'Preferences cleared. Explanation level reset to Intermediate.' : 'Preferences cleared for this page. Browser storage is unavailable.';
-  });
   const tour = createReaderTour({shell, targets: {
     preferences: () => preferencesControl.querySelector('summary'),
     choose: () => [...shell.querySelectorAll('.reader-choose')].find(button => button.getClientRects().length) || sourceCard,
@@ -583,9 +151,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   let lastFailedQuestion = null;
   let lastFailedMode = 'followup';
   let failedUserTurn = null;
-  // Check my understanding: null, or {phase, current, log, asked}. phase is
-  // 'asking' (answers are graded), 'restate' (the answer was shown; the next
-  // message is a restatement), or 'done' (finished; offer Next question).
+  // Check my understanding; see check-steps.js.
   let check = null;
   let pendingConfidence = null;
   let retryTimer = 0;
@@ -661,8 +227,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   function resumeFromStudy() {
     if (!studyActive || destroyed) return;
     studyActive = false;
-    refreshPreferences();
-    refreshByokUI();
+    preferences.refresh();
+    modelSettings.refresh();
     shell.hidden = false;
     studyStatus.textContent = '';
     studyButton.textContent = 'Study tools';
@@ -797,7 +363,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     if (!question || !activeSource || activeController) return;
     input.value = '';
     input.style.height = '';
-    void submitQuestion(question, { mode: composerMode() });
+    void submitQuestion(question, { mode: composerMode(check) });
   });
 
   input.addEventListener('keydown', (event) => {
@@ -955,7 +521,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         return;
       }
       pendingSource = source;
-      syncClipButtons();
+      preferences.syncClipButtons();
       closeClipMenu();
       selectionClip.hidden = false;
       environment.positionSelectionAction(selectionClip, source.rect);
@@ -1041,15 +607,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     instruction.hidden = true;
   }
 
-  function safeSourceUrl(value) {
-    try {
-      const url = new URL(String(value || ''), window.location.href);
-      return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
-    } catch {
-      return '';
-    }
-  }
-
   function clearConversation() {
     stopRequest('');
     cancelRetryCountdown();
@@ -1070,8 +627,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     errorText.textContent = '';
   }
 
-  const triesUsed = () => (check?.current?.attempts || 0) > HINT_LADDER_ATTEMPTS;
-
   function updateComposerState() {
     learningActions.hidden = !activeSource;
     explainButton.hidden = !activeSource || visibleTurns > 0;
@@ -1088,11 +643,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (mode === 'more') button.hidden = visibleTurns === 0 || Boolean(check);
       button.disabled = !activeSource || Boolean(activeController);
     });
-    confidenceGroup.hidden = !activeSource || check?.phase !== 'asking' || triesUsed();
+    confidenceGroup.hidden = !activeSource || check?.phase !== 'asking' || triesUsed(check);
     // A check's own controls sit in a bar outside the scrolling area, above the answer
     // box, so they are always in view and come right before it in the tab order.
     checkBar.hidden = !activeSource || !check;
-    checkBar.toggleAttribute('data-tries-used', Boolean(check?.phase === 'asking' && triesUsed()));
+    checkBar.toggleAttribute('data-tries-used', Boolean(check?.phase === 'asking' && triesUsed(check)));
     shell.toggleAttribute('data-checking', Boolean(activeSource && check));
     const tries = check?.current?.attempts || 0;
     checkProgress.hidden = !activeSource || check?.phase !== 'asking';
@@ -1107,11 +662,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     sendButton.disabled = !activeSource || Boolean(activeController);
     const phase = check?.phase;
     input.placeholder = !activeSource ? 'Select a passage to begin'
-      : phase === 'asking' && triesUsed() ? 'Send to see the answer…'
+      : phase === 'asking' && triesUsed(check) ? 'Send to see the answer…'
       : phase === 'asking' ? 'Type your answer…'
         : phase === 'restate' ? 'Restate it in your own words…'
           : phase === 'done' ? 'Ask a follow-up, or choose Next question…' : 'Ask a follow-up…';
-    input.setAttribute('aria-label', phase === 'asking' && triesUsed() ? 'Ask to see the answer'
+    input.setAttribute('aria-label', phase === 'asking' && triesUsed(check) ? 'Ask to see the answer'
       : phase === 'asking' ? 'Answer the check question'
       : phase === 'restate' ? 'Restate the answer in your own words' : 'Ask a follow-up question');
     sendButton.setAttribute('aria-label', phase === 'asking' || phase === 'restate' ? 'Send answer' : 'Send question');
@@ -1121,42 +676,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   function syncConfidenceButtons() {
     confidenceButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.confidence === pendingConfidence)));
-  }
-
-  // Typed text never chooses a mode; the state of a check exchange does.
-  function composerMode() {
-    // With every try used (the answer was withheld), what the reader sends asks for the answer.
-    if (check?.phase === 'asking' && triesUsed()) return 'reveal';
-    if (check?.phase === 'asking') return 'check-respond';
-    if (check?.phase === 'restate') return 'check-restate';
-    return 'followup';
-  }
-
-  // The check state sent with a request. The application, not the model, counts attempts.
-  function checkPayload(mode, question = '') {
-    if (!check && mode !== 'check') return undefined;
-    const current = check?.current;
-    const log = [...(check?.log || [])];
-    if (mode === 'reflect' && current && !current.logged && current.attempts > 0) log.push(current);
-    return {
-      question: current?.question || '',
-      key: current?.key || null,
-      attempt: mode === 'check-respond' ? (current?.attempts || 0) + 1 : current?.attempts || 0,
-      // A hint request is not an answer, so no confidence goes with it.
-      confidence: mode === 'check-respond' && question !== HINT_REQUEST ? pendingConfidence : null,
-      // Help prompts guard the question only while it is still open.
-      open: check?.phase === 'asking',
-      asked: check?.asked || [],
-      log: log.map(({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key }) => ({ question: asked, attempts, outcome, confidences, verdicts, restated, help, key })),
-    };
-  }
-
-  function finishCurrentQuestion(outcome) {
-    const current = check?.current;
-    if (!current || current.logged) return;
-    current.outcome = outcome;
-    current.logged = true;
-    check.log = [...check.log, current].slice(-6);
   }
 
   // Stopping a countdown puts back the plain message, so a frozen number is never
@@ -1200,68 +719,30 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }, 1000);
   }
 
-  function appendUserTurn(question) {
-    const turn = document.createElement('article');
-    turn.className = 'reader-turn reader-turn-user';
-    const label = document.createElement('p');
-    label.className = 'reader-turn-label';
-    label.textContent = 'You';
-    const text = document.createElement('p');
-    text.className = 'reader-user-text';
-    text.textContent = question;
-    turn.append(label, text);
+  function appendTurn(role, content) {
+    const turn = createTurn(role, content);
     thread.appendChild(turn);
-    visibleTurns += 1;
-    trimVisibleTurns();
     return turn;
   }
 
-  function appendAssistantTurn() {
-    const turn = document.createElement('article');
-    turn.className = 'reader-turn reader-turn-assistant';
-    const label = document.createElement('p');
-    label.className = 'reader-turn-label';
-    label.textContent = 'SocratiQ';
-    const answer = document.createElement('div');
-    answer.className = 'reader-answer';
-    turn.append(label, answer);
-    thread.appendChild(turn);
-    return answer;
+  function appendUserTurn(question) {
+    const turn = appendTurn('user', question);
+    visibleTurns += 1;
+    trimVisibleTurns();
+    return turn;
   }
 
   async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null, isAutoRetry = false } = {}) {
     if (!activeSource || activeController) return;
     cancelRetryCountdown();
     if (!isAutoRetry) autoRetryUsed = false;
-    const requestCheck = checkPayload(mode, question);
     const hintRequest = mode === 'check-respond' && question === HINT_REQUEST;
+    const requestCheck = checkPayload(check, mode, { hintRequest, confidence: pendingConfidence });
     const notesMode = modeHasNotes(mode);
-    // Hints must not give the answer away; this is enforced here, not only in the prompt.
-    // The reader's own count decides when the answer is due, so the full answer on the
-    // last try is never redacted, whatever verdict the model writes.
-    const hintRung = mode === 'check-respond' && requestCheck?.key && requestCheck.attempt <= HINT_LADDER_ATTEMPTS;
-    // Naming a listed misconception is asked for, and the reader's own words are theirs.
-    const guardHint = text => (hintRung
-      ? scrubKeyEchoes(redactKeyTermLeaks(text, requestCheck.key, { question: requestCheck.question, attempt: question, attemptNumber: requestCheck.attempt }).text,
-        requestCheck.key, { question: requestCheck.question, attempt: question, passage: String(requestSource?.quote || ''), misconceptions: false }).text || NEUTRAL_HINT
-      : text);
-    // Help during an open question (Simplify, an example, the taxonomy map) must not
-    // give its answer away either; such a reply is checked whole before it is shown.
-    const helpKey = CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' ? check.current?.key : null;
-    const guardHelp = text => {
-      if (!helpKey) return text;
-      // Words already on screen (the question and the selected passage) give nothing away.
-      const known = `${check?.current?.question || ''} ${requestSource?.quote || ''}`;
-      const redacted = redactKeyTermLeaks(text, helpKey, { question: known, nudge: false }).text;
-      const scrubbed = scrubKeyEchoes(redacted, helpKey, { question: known, glossary: true });
-      const body = scrubbed.text.replace(HELP_WITHHELD, '').trim();
-      // Whatever was left out, the reader is told so.
-      return scrubbed.removed || redacted.includes(HELP_WITHHELD) ? `${body}${body ? '\n\n' : ''}${HELP_WITHHELD}` : scrubbed.text;
-    };
+    const protectedKey = keyToProtect(check, mode);
     let usedBackup = false;
     const userTurn = reuseUserTurn || appendUserTurn(question);
-    const answerNode = appendAssistantTurn();
-    answerNode.textContent = 'Thinking…';
+    const answerNode = appendTurn('assistant', 'Thinking…').querySelector('.reader-answer');
     // Bring the start of the new exchange into view; the stream then grows below it
     // without moving the reader's place.
     scrollAnswerToStart(initial ? answerNode : userTurn);
@@ -1305,85 +786,24 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           if (controller.signal.aborted || activeController !== controller) return;
           // Questions, feedback and checked help appear whole, after the checks are done:
           // no key, praise, or give-away word is ever shown and then taken back.
-          if (notesMode || helpKey) return;
+          if (notesMode || protectedKey) return;
           answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true }).visible);
         },
       });
       if (controller.signal.aborted || activeController !== controller) return;
-      const reply = splitTutorReply(String(answer || ''), { notesMode });
-      if (mode === 'check') {
-        // A key written out in another format (a table, YAML, "Answer: ...") never
-        // reaches the page; the question itself is kept.
-        // Words from the selected passage are already on the reader's screen: a question
-        // that quotes them gives nothing away.
-        reply.visible = scrubKeyEchoes(reply.visible, reply.notes, { keepQuestions: true, keyTerms: true, question: String(requestSource?.quote || '') }).text;
-        // A reply sent as one object with a "question" field still has its question.
-        if (!reply.visible.trim() && typeof reply.notes?.question === 'string') reply.visible = reply.notes.question.trim();
-      }
-      if (helpKey) reply.visible = guardHelp(reply.visible);
-      let verdict = normalizeVerdict(reply.notes);
-      // "Correct" stands only if the model's quotes of the reader's words are really in
-      // the attempt and the attempt is not a request to the grader. Otherwise the
-      // reader sees a neutral message, never praise for words they did not write.
-      let unconfirmed = null;
-      let uncounted = false;
-      let answerWithheld = false;
-      let appendedAnswer = '';
-      const lastTry = (requestCheck?.attempt || 0) > HINT_LADDER_ATTEMPTS;
-      // On the last try the answer is due. Word matching cannot tell a hint from a stated
-      // answer, so the key's answer is always shown after the model's reply, which is left
-      // as written. Showing it twice is harmless; hiding it is not. The status line and the
-      // answer box ask for the restatement. A last-try hint request gets the answer too.
-      const keyAnswer = normalizeCheckKey(requestCheck?.key)?.answer;
-      if (mode === 'check-respond' && lastTry && keyAnswer && verdict !== 'correct') {
-        appendedAnswer = keyAnswer;
-      } else if (mode === 'check-respond' && lastTry && !keyAnswer && !['correct', 'revealed'].includes(verdict)) {
-        // Without a key, an answer the model did not mark as given is not claimed as shown:
-        // the question stays open and Show the answer asks for it.
-        answerWithheld = true;
-      }
-      // A hint request before the last try is never graded; on the last try it cannot be correct.
-      if (mode === 'check-respond' && verdict === 'correct' && !(hintRequest && !lastTry)) {
-        const decision = hintRequest ? { accepted: false, reason: 'evidence' } : verifyCorrectVerdict(question, reply.notes, { question: requestCheck?.question });
-        if (!decision.accepted) {
-          const answerKey = keyAnswer;
-          if (lastTry && answerKey) {
-            // The answer is due: show it from the key rather than unconfirmed praise.
-            verdict = 'revealed';
-            unconfirmed = `That could not be confirmed as correct. Here is the answer:\n\n${answerKey}\n\nRestate the key step in your own words.`;
-          } else if (!lastTry && check?.current && !check.current.recheckUsed) {
-            // The model may have paraphrased the reader instead of quoting them (or an
-            // honest answer looked like a request to the grader). The first time on a question, the try is not counted.
-            check.current.recheckUsed = true;
-            uncounted = true;
-            unconfirmed = decision.reason === 'request'
-              ? `${UNCONFIRMED_FEEDBACK.request} This try was not counted.`
-              : 'I could not check that answer against your exact words, so this try was not counted. Please send it again in a sentence or two.';
-          } else {
-            // "Correct" never stands once rejected. Without a key, Show the answer asks for it.
-            verdict = 'not confirmed';
-            answerWithheld = lastTry;
-            unconfirmed = lastTry
-              ? 'That could not be confirmed as correct.'
-              : UNCONFIRMED_FEEDBACK[decision.reason];
-          }
-        }
-      }
-      // A hint request gets a hint: it is never graded, and never turned into an early reveal.
-      if (hintRequest && !lastTry) verdict = 'asked for a hint';
-      const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
-      // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
-      const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
-      // A check step that leaves no text to show, such as a reply with only notes, is
-      // offered again; it is not counted.
+      const { text, dueAnswer, verdict, notes, uncounted, answerWithheld } = reviewReply(String(answer || ''), {
+        mode, question, hintRequest, check, sentCheck: requestCheck, protectedKey, passage: String(requestSource.quote || ''),
+      });
       // The key's answer is rendered on its own, so no Markdown in the reply (an open code
       // fence, an image) can absorb or hide it.
-      const answerBlock = appendedAnswer ? `**Answer:** ${appendedAnswer}` : '';
-      const shownAnswer = [completeAnswer, answerBlock].filter(Boolean).join('\n\n');
+      const answerBlock = dueAnswer ? `**Answer:** ${dueAnswer}` : '';
+      const shownAnswer = [text, answerBlock].filter(Boolean).join('\n\n');
+      // A check step that leaves no text to show, such as a reply with only notes, is
+      // offered again; it is not counted.
       if (!shownAnswer && CHECK_STEP_MODES.has(mode)) {
         throw new Error('SocratiQ did not return a usable reply. Retry to get the complete reply.');
       }
-      answerNode.innerHTML = (completeAnswer || !answerBlock ? renderSafeMarkdown(completeAnswer || 'SocratiQ did not return an explanation.') : '')
+      answerNode.innerHTML = (text || !answerBlock ? renderSafeMarkdown(text || 'SocratiQ did not return an explanation.') : '')
         + (answerBlock ? renderSafeMarkdown(answerBlock) : '');
       if (usedBackup) {
         const note = document.createElement('p');
@@ -1392,17 +812,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         answerNode.appendChild(note);
       }
       // Questions and hints are not worth copying; explanations and shown answers are.
-      if (shownAnswer && (!CHECK_STEP_MODES.has(mode) || verdict === 'revealed' || mode === 'reveal')) addCopyButton(answerNode, shownAnswer, requestSource);
+      if (shownAnswer && (!CHECK_STEP_MODES.has(mode) || verdict === 'revealed' || mode === 'reveal')) answerNode.after(createCopyButton(shownAnswer, requestSource, status));
       history.push({ role: 'user', content: question }, { role: 'assistant', content: shownAnswer });
       history = boundHistory(history);
       trimVisibleTurns();
       lastFailedQuestion = null;
       failedUserTurn = null;
-      updateCheckState(mode, shownAnswer, notes, { hintRequest, uncounted, answerWithheld });
+      finishStep(mode, shownAnswer, notes, { hintRequest, uncounted, answerWithheld });
       succeeded = true;
       const ready = uncounted ? 'That answer could not be checked, so the try was not counted. Please send it again.'
-        : helpKey && shownAnswer.includes(HELP_WITHHELD) ? `${readyMessage(mode, verdict)} Part was left out to protect the check question.`
-          : readyMessage(mode, verdict);
+        : protectedKey && shownAnswer.includes(HELP_WITHHELD) ? `${readyMessage(check, mode, verdict)} Part was left out to protect the check question.`
+          : readyMessage(check, mode, verdict);
       status.textContent = historyTrimmed ? `${ready} Older turns were left out to fit this request.` : ready;
     } catch (error) {
       if (controller.signal.aborted || activeController !== controller) return;
@@ -1410,7 +830,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       // A cut-off check step has lost its notes (verdict or key); counting it
       // would move the hint ladder. Offer the same step again instead.
       // Help cut off during an open question is unchecked text: it is offered again too.
-      const cutOffCheckStep = Boolean(partial) && (CHECK_STEP_MODES.has(mode) || Boolean(helpKey));
+      const cutOffCheckStep = Boolean(partial) && (CHECK_STEP_MODES.has(mode) || Boolean(protectedKey));
       if (partial && !cutOffCheckStep) {
         // Keep what the reader already saw, clearly marked as incomplete.
         answerNode.innerHTML = renderSafeMarkdown(partial);
@@ -1418,13 +838,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         notice.className = 'reader-cutoff';
         notice.textContent = 'This answer was cut off before it finished.';
         answerNode.appendChild(notice);
-        addCopyButton(answerNode, partial, requestSource);
+        answerNode.after(createCopyButton(partial, requestSource, status));
         history.push({ role: 'user', content: question }, { role: 'assistant', content: partial });
         history = boundHistory(history);
         trimVisibleTurns();
         lastFailedQuestion = null;
         failedUserTurn = null;
-        updateCheckState(mode, partial, null);
+        finishStep(mode, partial, null);
         succeeded = true;
         status.textContent = check
           ? 'The answer was cut off. Reply to continue the check.'
@@ -1464,82 +884,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
-  function updateCheckState(mode, visibleAnswer, notes, { hintRequest = false, uncounted = false, answerWithheld = false } = {}) {
-    // Feedback that could not be matched to the reader's words is not counted as a try.
-    if (uncounted) return;
-    if (mode === 'check') {
-      if (check?.current && check.current.attempts > 0) finishCurrentQuestion('open');
-      check = {
-        phase: 'asking',
-        log: check?.log || [],
-        asked: [...(check?.asked || []), visibleAnswer].filter(Boolean).slice(-4),
-        current: { question: visibleAnswer, key: normalizeCheckKey(notes), attempts: 0, confidences: [], verdicts: [], restated: false, help: [], outcome: 'open', logged: false },
-      };
-    } else if (mode === 'check-respond' && check?.current) {
-      const current = check.current;
-      current.attempts += 1;
-      // A hint request leaves the reader's confidence choice for their real answer.
-      current.confidences = [...current.confidences, hintRequest ? null : pendingConfidence].slice(-6);
-      if (!hintRequest) pendingConfidence = null;
-      syncConfidenceButtons();
-      const verdict = ['asked for a hint', 'not confirmed'].includes(notes?.verdict) ? notes.verdict : normalizeVerdict(notes);
-      // An unsuccessful last try shows the answer, unless there was no key and the model
-      // gave none.
-      const shown = verdict === 'revealed' || (current.attempts > HINT_LADDER_ATTEMPTS && !answerWithheld);
-      current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
-      if (verdict === 'correct') {
-        finishCurrentQuestion('correct');
-        check.phase = 'done';
-      } else if (shown) {
-        finishCurrentQuestion('revealed');
-        check.phase = 'restate';
-      }
-    } else if (mode === 'reveal' && check) {
-      finishCurrentQuestion('revealed');
-      check.phase = 'restate';
-    } else if (mode === 'check-restate' && check) {
-      if (check.current) {
-        const how = normalizeVerdict(notes);
-        check.current.restated = ['correct', 'partial', 'wrong'].includes(how) ? how : true;
-      }
-      check.phase = 'done';
-    } else if (CHECK_HELP_MODES.has(mode) && check?.phase === 'asking' && check.current) {
-      check.current.help = [...(check.current.help || []), HELP_LABELS[mode]].slice(-3);
-    } else if (CHECK_ENDING_MODES.has(mode)) {
-      check = null;
-      pendingConfidence = null;
-      syncConfidenceButtons();
-    }
-  }
-
-  function busyMessage(mode, hintRequest) {
-    if (mode === 'check') return 'Writing a question…';
-    if (mode === 'check-respond') return hintRequest ? 'Getting a hint…' : 'Checking your answer…';
-    if (mode === 'check-restate') return 'Checking your restatement…';
-    if (mode === 'reveal') return 'Getting the answer…';
-    if (mode === 'reflect') return 'Summarizing your check…';
-    return 'Generating an explanation…';
-  }
-
-  // Step-specific status text, announced once, so a screen-reader user hears the result.
-  function readyMessage(mode, verdict) {
-    if (mode === 'check') return 'Question ready. Type your answer.';
-    if (mode === 'check-respond') {
-      if (check?.phase === 'done') return 'Feedback ready: correct.';
-      const label = verdict === 'partial' ? ': partly right' : verdict === 'wrong' ? ': not yet' : verdict === 'not confirmed' ? ': not confirmed' : '';
-      if (check?.phase === 'asking' && triesUsed()) return verdict === 'not confirmed' ? 'Not confirmed. Your tries are used.' : `Feedback ready${label}. Your tries are used.`;
-      if (check?.phase === 'restate') return 'Answer shown. Restate it in your own words.';
-      const tries = check?.current?.attempts || 0;
-      const last = tries >= HINT_LADDER_ATTEMPTS ? ' Your next try shows the answer.' : '';
-      if (verdict === 'not confirmed') return `Not confirmed: your answer did not clearly cover the key idea yet.${last}`;
-      if (verdict === 'asked for a hint') return `Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS} ready.${last}`;
-      return `Feedback ready${label}. Hint ${Math.min(tries, HINT_LADDER_ATTEMPTS)} of ${HINT_LADDER_ATTEMPTS}.${last}`;
-    }
-    if (mode === 'reveal') return 'Answer shown. Restate it in your own words.';
-    if (mode === 'check-restate') return 'Feedback on your restatement is ready.';
-    if (mode === 'reflect') return 'Check summary ready.';
-    if (check && CHECK_HELP_MODES.has(mode)) return 'Explanation ready. Answer the check question when you are ready.';
-    return 'Explanation ready.';
+  function finishStep(mode, reply, notes, { hintRequest = false, ...outcome } = {}) {
+    check = advanceCheck(check, mode, reply, notes, { hintRequest, ...outcome, confidence: pendingConfidence });
+    // A hint request leaves the reader's confidence choice for their real answer.
+    if ((mode === 'check-respond' && !hintRequest && !outcome.uncounted) || CHECK_ENDING_MODES.has(mode)) pendingConfidence = null;
+    syncConfidenceButtons();
   }
 
   // A control that was disabled during the request drops focus to the page;
@@ -1552,33 +901,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     target.focus({ preventScroll: true });
   }
 
-  function addCopyButton(answerNode, markdown, source) {
-    const title = String(source.section || source.title || 'Textbook passage');
-    const url = safeSourceUrl(source.url);
-    const quote = String(source.quote || '').split('\n').map(line => `> ${line}`).join('\n');
-    const notes = `SocratiQ AI explanation — check against the source.\n\n${markdown}\n\nSource: ${title}${url ? ` — ${url}` : ''}\n\n${quote}`;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'reader-copy';
-    button.textContent = 'Copy answer';
-    button.setAttribute('aria-label', 'Copy answer as Markdown');
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try {
-        if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-        await navigator.clipboard.writeText(notes);
-        if (!button.isConnected) return;
-        status.textContent = 'Answer copied as Markdown.';
-      } catch {
-        if (!button.isConnected) return;
-        status.textContent = 'Could not copy the answer. Select the answer text and copy it manually.';
-      } finally {
-        button.disabled = false;
-      }
-    });
-    answerNode.after(button);
-  }
-
   function trimVisibleTurns() {
     while (visibleTurns > MAX_VISIBLE_TURNS) {
       const firstTurn = thread.querySelector('.reader-turn-user');
@@ -1588,20 +910,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       followingAnswer?.remove();
       visibleTurns -= 1;
     }
-  }
-
-  function boundHistory(turns) {
-    const bounded = [];
-    let totalCharacters = 0;
-    for (const turn of turns.slice(-MAX_HISTORY_MESSAGES).reverse()) {
-      const content = String(turn.content || '').slice(0, 6000);
-      const remaining = 12000 - totalCharacters;
-      if (remaining <= 0) break;
-      const keptContent = content.length > remaining ? content.slice(0, remaining) : content;
-      bounded.push({ role: turn.role, content: keptContent });
-      totalCharacters += keptContent.length;
-    }
-    return bounded.reverse();
   }
 
   function scrollAnswerToStart(node) {
@@ -1624,17 +932,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     status.textContent = '';
   }
 
-  function getReadableError(error, captureFailure = false) {
-    const rawMessage = String(error?.message || '');
-    if (captureFailure && /large|length|too many|limit|maximum|exceed|shorter passage/i.test(rawMessage)) {
-      return 'That passage is too long to explain at once. Select a shorter passage and try again.';
-    }
-    if (captureFailure) return 'That passage could not be captured. Select a shorter passage and try again.';
-    return rawMessage && rawMessage.length < 180
-      ? rawMessage
-      : 'The explanation could not be completed. Check your connection and try again.';
-  }
-
   return {
     host,
     destroy() {
@@ -1643,8 +940,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       window.removeEventListener('socratiq:open', suspendForStudy);
       window.removeEventListener('socratiq:study-open', suspendForStudy);
       window.removeEventListener('socratiq:close', resumeFromStudy);
-      window.removeEventListener('socratiq:byok-changed', handleByokChanged);
-      window.removeEventListener('storage', refreshByokStatus);
+      modelSettings.destroy();
       document.getElementById('socratiq-host-layout')?.remove();
       picker?.destroy();
       stopRequest('Response stopped.');

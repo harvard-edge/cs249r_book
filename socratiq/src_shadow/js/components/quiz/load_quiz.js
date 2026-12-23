@@ -1,23 +1,11 @@
 // Draws a quiz as a chat message, shows its result, and reconnects the quizzes of a
-// saved chat. index.js imports this file, so it is imported here only when needed.
+// saved chat.
 
 import { validQuiz, sourceForQuote } from './validation.js';
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
-let cachedSaveChatHistory = null;
-
- async function saveIndexChatHistory() {
-    if (!cachedSaveChatHistory) {
-      const { saveChatHistory } = await import('../../index.js');
-      cachedSaveChatHistory = saveChatHistory;
-      await saveChatHistory();
-    }
-
-    else {
-       await cachedSaveChatHistory();
-    }
-  }
+import { saveChatHistory } from '../../session.js';
 
 function attachQuizSubmitListener(button, handler) {
     let pending = false;
@@ -216,7 +204,7 @@ export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWit
     // Cancel the generation scroll and show the question in its final layout.
     // This also avoids motion for readers who request reduced animation.
     quizForm.querySelector('h4')?.scrollIntoView({behavior: 'instant', block: 'start'});
-    await saveIndexChatHistory();
+    await saveChatHistory();
 }
 
 // Show precisely the selection captured before the IndexedDB transaction.
@@ -309,7 +297,7 @@ async function handleReinitializedExplanation(form) {
 export function reinitializeQuizButtons(shadowRoot) {
     const aiMessages = shadowRoot.querySelectorAll('.ai-message-chat');
     
-    aiMessages.forEach((message, index) => {
+    aiMessages.forEach((message) => {
         const quizForm = message.querySelector('.socratiq-quiz');
         const submitButton = message.querySelector('.socratiq-quiz-submit');
 

@@ -42,7 +42,7 @@ export class SettingsManager {
   }
 
   // Connects the controls to the stored settings, then sends the current system
-  // prompt and settings to index.js. Call it once.
+  // prompt and settings to actions.js. Call it once.
   init() {
     this.isInitializing = true;
     if (!this.isNoSlider) {
@@ -77,7 +77,7 @@ export class SettingsManager {
       this.initializeCustomAPISettings();
       this.initializeLearnerPreferences();
 
-      this.dispatchAndUpdate("init", true);
+      this.sendSystemPrompt();
       this.dispatchAndUpdate_settings("init", true);
     } else {
       const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
@@ -110,7 +110,7 @@ export class SettingsManager {
         if (slider) slider.value = String(level);
         this.updateSlider(level);
         this.isInitializing = initializing;
-        if (!initializing) this.dispatchAndUpdate('learnerPreferences', level);
+        if (!initializing) this.sendSystemPrompt();
       }
       refresh();
     });
@@ -130,15 +130,15 @@ export class SettingsManager {
     });
   }
 
-  // Sends the system prompt to index.js. The arguments are not used.
-  dispatchAndUpdate(key, value) {
+  // Sends the system prompt to actions.js.
+  sendSystemPrompt() {
     const event = new CustomEvent("aiActionCompleted", {
       detail: { type: "system_prompt", text: this.generateSystemPrompt() },
     });
     window.dispatchEvent(event);
   }
 
-  // Sends the settings to index.js and confirms the change to the reader.
+  // Sends the settings to actions.js and confirms the change to the reader.
   dispatchAndUpdate_settings(key, value) {
     const event = new CustomEvent("aiActionCompleted", {
       detail: {
@@ -209,7 +209,7 @@ export class SettingsManager {
     this.saveSettings();
 
     if (id === "show-answers") {
-      this.dispatchAndUpdate(id, isChecked);
+      this.sendSystemPrompt();
     } else {
       this.dispatchAndUpdate_settings(id, isChecked);
     }

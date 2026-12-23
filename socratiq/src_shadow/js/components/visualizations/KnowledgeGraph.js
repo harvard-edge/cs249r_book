@@ -1453,7 +1453,7 @@ export class KnowledgeGraph {
             .on('mouseover', (event, d) => {
                 this.showNodeTooltip(event, d);
             })
-            .on('mouseout', (event, d) => {
+            .on('mouseout', () => {
                 this.hideNodeTooltip();
             })
             .on('click', (event, d) => {

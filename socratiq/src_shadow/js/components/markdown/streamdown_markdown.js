@@ -1211,12 +1211,7 @@ function submitEditedText(text, e) {
       text,
       type: "query",
       diagramId,
-      ele: aiMessageElement,
-      fromRightClickMenu: false,
-      source: {
-        type: 'editableText',
-        containerId: aiMessageElement.id
-      }
+      ele: aiMessageElement
     }
   });
   window.dispatchEvent(event);

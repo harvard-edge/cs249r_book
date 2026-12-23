@@ -1,4 +1,4 @@
-// Makes a fill-in-the-blank quiz from the section text without AI. index.js uses it
+// Makes a fill-in-the-blank quiz from the section text without AI. answers/quiz.js uses it
 // when the AI service is unavailable.
 import nlp from "compromise";
 

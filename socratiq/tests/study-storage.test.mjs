@@ -346,7 +346,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
     }));
 
     await t.test('dashboard reports recorded results and cumulative outcomes without an invented chapter denominator', () => withPage(async page => {
-      await page.route('**/js/index.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
+      await page.route('**/js/session.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
       await page.route('**/js/components/quiz/showQuizStats.js',async route=>{
         const response=await route.fetch();
         return route.fulfill({response,body:(await response.text())+'\nwindow.constructedChart = Chart;'});

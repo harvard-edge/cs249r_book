@@ -20,7 +20,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
     const page=await browser.newPage();
     await page.route('**/quiz-fixture.html',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Constructed quiz storage harness</title><body></body>'}));
     // Keep ini_quiz's chat callback isolated from the widget bootstrap.
-    await page.route('**/js/index.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
+    await page.route('**/js/session.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
     if(process.env.QUIZ_STORAGE_BASELINE) {
       const source=await readFile(process.env.QUIZ_STORAGE_BASELINE,'utf8');
       await page.route('**/js/components/quiz/quiz-storage.js',route=>route.fulfill({contentType:'text/javascript',body:source}));

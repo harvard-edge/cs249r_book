@@ -1,5 +1,5 @@
 // Meditation timer: a dial for the session length, a breathing animation, sounds
-// and an optional repeating reminder. index.js loads it on demand.
+// and an optional repeating reminder. toolbar.js loads it on demand.
 
 const MODAL_ID     = 'socratiq-meditation-modal';
 const NUDGE_ID     = 'socratiq-meditation-nudge';

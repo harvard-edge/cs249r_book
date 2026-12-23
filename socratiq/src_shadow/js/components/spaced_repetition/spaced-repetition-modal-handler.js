@@ -291,7 +291,7 @@ export class SpacedRepetitionModal {
     this.window.addEventListener("click", event => {
       if (event.target === this.window) this.hide();
     });
-    // Inside the reader, index.js handles Escape first and calls closeTopLayer.
+    // Inside the reader, escape-key.js handles Escape first and calls closeTopLayer.
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.closeTopLayer()) event.preventDefault();
     });

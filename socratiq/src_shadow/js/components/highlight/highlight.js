@@ -1,5 +1,5 @@
 // Connects the chat input to the Study tools. Enter or the send button dispatches an
-// aiActionCompleted event, which index.js answers. Also provides the quiz form markup.
+// aiActionCompleted event, which actions.js receives. Also provides the quiz form markup.
 import { isComposing } from '../../../../src_shared/composing.js';
 import { containsWordReference } from "../../libs/diagram/mermaid.js";
 import { generateUniqueId } from "../../libs/utils/utils.js";

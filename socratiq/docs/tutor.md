@@ -1,8 +1,9 @@
 # How the tutor works
 
 This guide is for people who change the tutor. The prompts, word limits and
-answer checks are in `src_shared/tutor-policy.mjs`. The panel and the steps of a
-check are in `src_reader/ui.js`.
+answer checks are in `src_shared/tutor-policy.mjs`. In `src_reader/`,
+`check-steps.js` holds the steps of a check, `review-reply.js` decides what a
+reader sees of a reply, and `ui.js` runs the panel.
 
 ## Modes
 

@@ -247,6 +247,6 @@ test('embedded context button and keyboard mentions select context before sendin
 });
 
 test('Focused Reader .reader-learning includes Map to taxonomy button (data-learning="taxonomy")', async () => {
-  const uiSource = await readFile(new URL('../src_reader/ui.js', import.meta.url), 'utf8');
-  assert.match(uiSource, /data-learning="taxonomy">\s*Map to taxonomy\s*<\/button>/);
+  const markup = await readFile(new URL('../src_reader/markup.js', import.meta.url), 'utf8');
+  assert.match(markup, /data-learning="taxonomy">\s*Map to taxonomy\s*<\/button>/);
 });

@@ -1,5 +1,5 @@
 // Draw to select: the reader draws a loop on the page, and the text inside it goes to a
-// callback. index.js uses it to add the text to the chat.
+// callback. toolbar.js uses it to add the text to the chat.
 
 let active = false;
 let canvas = null;

@@ -34,13 +34,13 @@ class PersistentTooltipManager {
     
     const allReferenceNumbers = [...mainDocReferenceNumbers, ...shadowReferenceNumbers];
     
-    allReferenceNumbers.forEach((element, index) => {
+    allReferenceNumbers.forEach((element) => {
       const hasSourceData = element.getAttribute('data-source-reference') || 
                            element.getAttribute('data-source-label') || 
                            element.getAttribute('data-source-url');
       
       if (hasSourceData) {
-        this.attachTooltipToElement(element, index);
+        this.attachTooltipToElement(element);
       }
     });
   }
@@ -60,7 +60,7 @@ class PersistentTooltipManager {
     return shadowReferenceNumbers;
   }
 
-  attachTooltipToElement(element, index) {
+  attachTooltipToElement(element) {
     // Each element gets its listeners only once.
     if (element._tooltipMouseEnter) {
       return;
@@ -135,19 +135,19 @@ class PersistentTooltipManager {
                                    node.getAttribute('data-source-label') || 
                                    node.getAttribute('data-source-url');
               if (hasSourceData) {
-                this.attachTooltipToElement(node, 0);
+                this.attachTooltipToElement(node);
               }
             }
             
             const referenceNumbers = node.querySelectorAll && 
               node.querySelectorAll('.reference-number');
             if (referenceNumbers && referenceNumbers.length > 0) {
-              referenceNumbers.forEach((element, index) => {
+              referenceNumbers.forEach((element) => {
                 const hasSourceData = element.getAttribute('data-source-reference') || 
                                      element.getAttribute('data-source-label') || 
                                      element.getAttribute('data-source-url');
                 if (hasSourceData) {
-                  this.attachTooltipToElement(element, index);
+                  this.attachTooltipToElement(element);
                 }
               });
             }
@@ -155,12 +155,12 @@ class PersistentTooltipManager {
             if (node.shadowRoot) {
               const shadowReferenceNumbers = node.shadowRoot.querySelectorAll('.reference-number');
               if (shadowReferenceNumbers.length > 0) {
-                shadowReferenceNumbers.forEach((element, index) => {
+                shadowReferenceNumbers.forEach((element) => {
                   const hasSourceData = element.getAttribute('data-source-reference') || 
                                        element.getAttribute('data-source-label') || 
                                        element.getAttribute('data-source-url');
                   if (hasSourceData) {
-                    this.attachTooltipToElement(element, index);
+                    this.attachTooltipToElement(element);
                   }
                 });
               }

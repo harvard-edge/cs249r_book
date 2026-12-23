@@ -15,7 +15,7 @@ test('Study rejects ungradable attempts and uses the submitted selection and mat
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.route('**/test.html', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><body></body>'}));
-  await page.route('**/js/index.js', route => route.fulfill({contentType: 'text/javascript', body: 'export async function saveChatHistory() {}'}));
+  await page.route('**/js/session.js', route => route.fulfill({contentType: 'text/javascript', body: 'export async function saveChatHistory() {}'}));
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/vol1/test.html');
   const result = await page.evaluate(async () => {
     const {getDBInstance} = await import('/js/libs/utils/indexDb.js');

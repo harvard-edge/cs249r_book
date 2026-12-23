@@ -20,14 +20,14 @@ let lastTOCExtractionTime = 0;
 
 /**
  * Collect the page headings with a short text snippet each. Retries while the page has
- * no headings. Returns window.pageTOC, or an empty list, if another extraction is
+ * no headings. Returns an empty list if another extraction is
  * running or started less than a second ago. Options: contentSelector,
  * headingSelector, waitTime (ms) and maxRetries.
  */
 async function extractPageTOC(options = {}) {
   const now = Date.now();
   if (tocExtractionInProgress || (now - lastTOCExtractionTime < 1000)) {
-    return window.pageTOC || [];
+    return [];
   }
   
   tocExtractionInProgress = true;

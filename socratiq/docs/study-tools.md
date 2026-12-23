@@ -25,7 +25,17 @@ opening Study tools.
 
 The interface lives in a shadow root, so book styles do not affect it. The parts
 talk through window events. The main one is `aiActionCompleted`, which asks
-`index.js` to answer a question, make a quiz or draw a diagram.
+`actions.js` to answer a question, make a quiz or draw a diagram.
+
+| File in `src_shadow/js/` | Role |
+| --- | --- |
+| `index.js` | Startup and the four members above |
+| `session.js` | What the parts share: the shadow root, the model, the system prompt |
+| `actions.js` | Receives `aiActionCompleted` and calls the right file in `answers/` |
+| `answers/` | Questions, quizzes, diagrams, progress reports, shared messages |
+| `toolbar.js`, `escape-key.js` | The quiz picker and menu, and what Escape closes |
+| `components/` | The other parts of the interface |
+| `libs/` | Model requests, storage and utilities |
 
 `npm run dev` opens Study tools on a small sample page, without the reader.
 
@@ -121,8 +131,7 @@ paragraph with a preview. After `%%%` in an answer, each line that ends in a
 question mark becomes a suggested follow-up. Other lines are dropped.
 
 An answer and its diagram are requested together, and either can arrive first.
-The comments in `handleQueryActionStream` in `index.js` explain how they are
-joined.
+`answers/diagram.js` holds the one that is ready until the other arrives.
 
 ## Tests
 

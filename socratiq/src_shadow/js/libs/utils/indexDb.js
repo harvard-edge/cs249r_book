@@ -245,7 +245,7 @@ async function deleteDatabase(dbName) {
             reject(event.target.error);
         };
         
-        request.onblocked = (event) => {
+        request.onblocked = () => {
             console.warn(`Database deletion blocked, possibly due to open connections`);
             if (dbInstances.socratiqDB && dbInstances.socratiqDB.db) {
                 dbInstances.socratiqDB.db.close();

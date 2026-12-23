@@ -6,23 +6,14 @@ import { findSimilarParagraphsNonBlocking } from '../../libs/agents/fuzzy_match.
 import {showPopover, cleanupPopovers} from '../../libs/utils/utils.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 import { SpacedRepetitionModal } from '../spaced_repetition/spaced-repetition-modal-handler.js';
+import { saveChatHistory } from '../../session.js';
 
 let shadowEl;
-let cachedSaveChatHistory;
 
-async function saveIndexChatHistory() {
+async function saveWithoutPopovers() {
     // Popovers must not be saved as part of the chat.
-    if (shadowEl) {
-        cleanupPopovers(shadowEl);
-    }
-
-    if (!cachedSaveChatHistory) {
-        const { saveChatHistory } = await import('../../index.js');
-        cachedSaveChatHistory = saveChatHistory;
-        await saveChatHistory();
-    } else {
-        await cachedSaveChatHistory();
-    }
+    if (shadowEl) cleanupPopovers(shadowEl);
+    await saveChatHistory();
 }
 
 function createIconButton(iconPath, title, id) {
@@ -145,7 +136,7 @@ export function createButtonGroup(shadowRoot) {
             // Wait for the popover to be visible before cleaning up and saving.
             await new Promise(resolve => setTimeout(resolve, 2000));
             cleanupPopovers(shadowEl);
-            await saveIndexChatHistory();
+            await saveWithoutPopovers();
         } catch (error) {
             console.error('Failed to save the rating:', error);
             showPopover(shadowEl, "Could not save the rating in this browser", "error", 3000);
