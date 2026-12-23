@@ -15,7 +15,11 @@ from ..physics.memory import optimizer_state_bytes
 # decode with compiled graphs still spends about 50 to 60 microseconds of GPU
 # time per layer at batch 1, beyond what the compute and memory terms cover.
 # This was fitted on 2 to 8 GPUs and includes the AllReduces
-# (paper/data/gpu-tp-decode). Callers modeling eager Python execution, or
+# (paper/data/gpu-tp-decode). It leaves out the time the GPU waits for the host,
+# which in the same runs is 1.0 to 1.5 ms per step on vLLM 0.6.4.post1 and about
+# 0.04 ms on 0.35.0. The paper divides the whole fixed cost per step, including
+# that wait, by the number of layers. That gives about 70 to 110 microseconds on
+# 0.6.4.post1 and 52 to 54 on 0.35.0. Callers modeling eager Python execution, or
 # calibrating to a measured engine, pass layer_overhead_ms explicitly.
 KERNEL_LAUNCH_LATENCY_US = 15.0
 FRAMEWORK_LAYER_TAX_MS = 0.0
