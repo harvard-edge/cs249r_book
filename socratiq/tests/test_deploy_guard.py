@@ -1,4 +1,4 @@
-"""Check the approval and revision guards shared by both live release workflows."""
+"""Check the guards shared by both live release workflows."""
 
 import json
 import os
@@ -13,22 +13,7 @@ GUARD = ROOT / "socratiq/scripts/release_guard.sh"
 WORKFLOWS = ROOT / ".github/workflows"
 SHA = "a" * 40
 
-PROTECTED = {
-    "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
-                          "reviewers": [{"type": "User", "reviewer": {"login": "reviewer"}}]}],
-    "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-}
-MAIN_ONLY = {"branch_policies": [{"type": "branch", "name": "main"}]}
-ENVIRONMENT = "api repos/owner/repo/environments/live"
-POLICIES = ENVIRONMENT + "/deployment-branch-policies"
 MAIN_TIP = "api repos/owner/repo/git/ref/heads/main"
-
-
-def changed(rule=None, policy=None):
-    """The protected environment with one rule field or the branch policy replaced."""
-    rules = [{**PROTECTED["protection_rules"][0], **(rule or {})}]
-    return {"protection_rules": rules,
-            "deployment_branch_policy": PROTECTED["deployment_branch_policy"] if policy is None else policy}
 
 
 class ReleaseGuard(unittest.TestCase):
@@ -48,51 +33,15 @@ class ReleaseGuard(unittest.TestCase):
                 env={"PATH": f"{folder}:{os.environ['PATH']}",
                      "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": SHA})
 
-    def approval(self, environment=PROTECTED, policies=MAIN_ONLY, status=0, policy_status=0):
-        return self.run_guard("approval", "live", responses={
-            ENVIRONMENT: (json.dumps(environment), status),
-            POLICIES: (json.dumps(policies), policy_status)})
-
-    def test_protected_environment_passes(self):
-        result = self.approval()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_unprotected_environments_stop_the_release(self):
-        branch = MAIN_ONLY["branch_policies"][0]
-        cases = {
-            "missing environment": {"environment": {"message": "Not Found"}, "status": 1},
-            "failed request with a valid body": {"status": 1},
-            "no rules": {"environment": {**PROTECTED, "protection_rules": []}},
-            "another rule type": {"environment": changed({"type": "wait_timer"})},
-            "no reviewers": {"environment": changed({"reviewers": []})},
-            "self-review allowed": {"environment": changed({"prevent_self_review": False})},
-            "any branch": {"environment": {**PROTECTED, "deployment_branch_policy": None}},
-            "empty branch policy": {"environment": changed(policy={})},
-            "any protected branch": {"environment": changed(
-                policy={"protected_branches": True, "custom_branch_policies": False})},
-            "no allowed branch listed": {"policies": {"branch_policies": []}},
-            "another branch": {"policies": {"branch_policies": [branch, {"type": "branch", "name": "*"}]}},
-            "only another branch": {"policies": {"branch_policies": [{"type": "branch", "name": "dev"}]}},
-            "a tag named main": {"policies": {"branch_policies": [{"type": "tag", "name": "main"}]}},
-            "unreadable branch rules": {"policy_status": 1},
-        }
-        for name, case in cases.items():
-            with self.subTest(name):
-                result = self.approval(**case)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("::error::", result.stdout)
-
     def test_only_the_current_main_commit_may_deploy(self):
         for sha, status, allowed in ((SHA, 0, True), ("b" * 40, 0, False), (SHA, 1, False)):
             with self.subTest(sha=sha[0], status=status):
-                result = self.run_guard("current", "main", responses={
+                result = self.run_guard("main", responses={
                     MAIN_TIP: (json.dumps({"object": {"sha": sha}}), status)})
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
-    def test_unknown_or_incomplete_commands_fail(self):
-        for args in ((), ("approval",), ("current",), ("other", "x")):
-            with self.subTest(args=args):
-                self.assertNotEqual(self.run_guard(*args).returncode, 0)
+    def test_a_missing_branch_name_fails(self):
+        self.assertNotEqual(self.run_guard().returncode, 0)
 
 
 # Changing when a live job may run needs a matching, reviewed change here.
@@ -110,16 +59,6 @@ GATEWAY_CONDITION = (
 # A rollback checks out only the scripts and tests, not the workflow files.
 @unittest.skipUnless(WORKFLOWS.is_dir(), "Workflow files are not in this checkout")
 class LiveWorkflows(unittest.TestCase):
-    def guard_step(self, job, command):
-        """Return the position of an unconditional guard step that can fail the job."""
-        run = "bash socratiq/scripts/release_guard.sh " + command
-        found = [i for i, step in enumerate(job["steps"]) if step.get("run", "").strip() == run]
-        self.assertTrue(found, f"Missing step: {run}")
-        step = job["steps"][found[-1]]
-        self.assertLessEqual(set(step), {"name", "env", "run"})
-        self.assertEqual(step["env"], {"GH_TOKEN": "${{ github.token }}"})
-        return found[-1]
-
     def confirmation(self, job, names, allowed, refused):
         """Run the job's first step as GitHub does, with accepted and refused inputs."""
         step = job["steps"][0]
@@ -136,37 +75,40 @@ class LiveWorkflows(unittest.TestCase):
                                         env={"PATH": os.environ["PATH"], **valid, **inputs})
                 self.assertEqual(result.returncode == 0, expected)
 
-    def check(self, name, first_job, environment, needs, condition, push):
+    def check(self, name, first_job, needs, condition, push):
         import yaml  # Fail rather than skip if CI stops installing it.
         workflow = yaml.safe_load((WORKFLOWS / name).read_text())
         self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "read"})
         first, deploy = workflow["jobs"][first_job], workflow["jobs"]["deploy"]
         for job in (first, deploy):
             self.assertNotIn("continue-on-error", job)
-            checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
-            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-            self.assertNotIn("if", checkout)
+            for step in job["steps"]:
+                self.assertNotIn("continue-on-error", step)
+        checkout = next(s for s in deploy["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+        self.assertNotIn("if", checkout)
         self.assertNotIn("if", first)
         self.assertNotIn("permissions", first)
-        self.assertEqual(deploy.get("permissions", workflow["permissions"])["actions"], "read")
-        self.guard_step(first, "approval " + environment)
+        self.assertEqual(workflow["jobs"]["guard"]["uses"], "./.github/workflows/infra-publish-guard.yml")
+        self.assertEqual(workflow["jobs"]["guard"]["with"], {"validate_workflow": "socratiq-validate-dev.yml"})
+        self.assertTrue((WORKFLOWS / "socratiq-validate-dev.yml").is_file())
         self.assertEqual(deploy["needs"], needs)
         self.assertEqual(" ".join(deploy["if"].split()), condition)
-        target = deploy["environment"]
-        self.assertEqual(target["name"] if isinstance(target, dict) else target, environment)
         pushes = [i for i, step in enumerate(deploy["steps"])
                   if step.get("run", "").strip().splitlines()[-1:] == [push]]
         self.assertEqual(len(pushes), 1)
         # A condition here could deploy after a failed check.
         self.assertLessEqual(set(deploy["steps"][pushes[0]]), {"name", "env", "run"})
-        # Nothing may run between the last checks and the deployment.
-        self.assertEqual([self.guard_step(deploy, "approval " + environment),
-                          self.guard_step(deploy, "current main")], [pushes[0] - 2, pushes[0] - 1])
+        # Nothing may run between the last check and the deployment.
+        guard = deploy["steps"][pushes[0] - 1]
+        self.assertLessEqual(set(guard), {"name", "env", "run"})
+        self.assertEqual(guard["env"], {"GH_TOKEN": "${{ github.token }}"})
+        self.assertEqual(guard["run"], "bash socratiq/scripts/release_guard.sh main")
         return first
 
     def test_browser_release(self):
         confirm = self.check(
-            "socratiq-browser-publish-live.yml", "confirm", "socratiq-browser-production",
+            "socratiq-publish-live.yml", "confirm",
             ["confirm", "guard", "build"], BROWSER_CONDITION, "bash socratiq/scripts/deploy_push.sh gh-pages")
         self.confirmation(
             confirm, ["CONFIRM", "ROLLBACK"],
@@ -176,10 +118,21 @@ class LiveWorkflows(unittest.TestCase):
 
     def test_gateway_release(self):
         validate = self.check(
-            "socratiq-publish-live.yml", "validate", "socratiq-production", "validate",
+            "socratiq-gateway-publish-live.yml", "validate", ["validate", "guard"],
             GATEWAY_CONDITION, "wrangler deploy --config socratiq/cloudflare/wrangler.toml")
         self.confirmation(validate, ["CONFIRM"], allowed=[{"CONFIRM": "PUBLISH"}],
                           refused=[{"CONFIRM": ""}, {"CONFIRM": "publish"}])
+
+    def test_cache_purge_follows_both_releases(self):
+        import yaml
+        purge = (WORKFLOWS / "infra-cloudflare-purge.yml").read_text()
+        # PyYAML reads the key `on` as True.
+        watched = yaml.safe_load(purge)[True]["workflow_run"]["workflows"]
+        reader, gateway = (yaml.safe_load((WORKFLOWS / name).read_text())["name"]
+                           for name in ("socratiq-publish-live.yml", "socratiq-gateway-publish-live.yml"))
+        self.assertLessEqual({reader, gateway}, set(watched))
+        # The final URL check runs only after a reader release.
+        self.assertIn(f"github.event.workflow_run.name == '{reader}' && github.event.workflow_run.head_branch == 'main'", purge)
 
 
 if __name__ == "__main__":

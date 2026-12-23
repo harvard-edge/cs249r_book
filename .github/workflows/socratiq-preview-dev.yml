@@ -1,18 +1,58 @@
-name: SocratiQ browser preview (dev)
+name: '💬 SocratiQ · 👁️ Preview (Dev)'
+
+# =============================================================================
+# SocratiQ — Dev Preview Deploy
+# =============================================================================
+#
+# Deploys the reader to all four volumes of the dev site. Live releases must
+# match this preview byte for byte.
+#
+# Flow:
+#   1. VALIDATE — socratiq-validate-dev.yml
+#   2. PACKAGE  — socratiq-build-component.yml
+#   3. DEPLOY   — replace the reader files in each volume, then check them online
+#
+# Triggers:
+#   - push: dev branch, the shipped reader files or the scripts that deploy them
+#   - workflow_dispatch: manual, from dev
+#
+# Deploys to: harvard-edge.github.io/cs249r_book_dev/ (reader files only)
+# Secrets:    SSH_DEPLOY_KEY
+# Vars:       DEV_REPO_URL
+#
+# Related:
+#   - socratiq-publish-live.yml — production release
+#
+# =============================================================================
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - 'books/shared/assets/scripts/socratiq/**'
+      - 'socratiq/package.json'
+      - 'socratiq/scripts/**'
+      - '.github/workflows/socratiq-build-component.yml'
+      - '.github/workflows/socratiq-preview-dev.yml'
 
 permissions:
   contents: read
   actions: read
 
+# A newer preview replaces an older one that is still validating.
+concurrency:
+  group: socratiq-preview-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: '🔨 Validate & Package'
     if: github.ref == 'refs/heads/dev'
-    uses: ./.github/workflows/socratiq-component-build.yml
+    uses: ./.github/workflows/socratiq-build-component.yml
 
   preview:
+    name: '👁️ Deploy Reader (Dev)'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -20,15 +60,6 @@ jobs:
       group: cs249r-book-dev-deploy
       cancel-in-progress: false
     steps:
-      - name: Refuse a superseded source revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '.object.sha')
-          if [[ "$current" != "$GITHUB_SHA" ]]; then
-            echo "::error::dev advanced during validation or approval. Dispatch again from the current revision."
-            exit 1
-          fi
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
