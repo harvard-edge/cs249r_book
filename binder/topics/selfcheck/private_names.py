@@ -26,7 +26,7 @@ _NAMED = re.compile("|".join(map(re.escape, NAMES)), re.I)
 EXEMPT = (
     "binder/topics/selfcheck/private_names.py",
     "binder/tests/topics/selfcheck/test_boundary.py",
-    "binder/tests/test_monorepo_boundaries.py",
+    "binder/tests/repo/test_monorepo_boundaries.py",
 )
 
 

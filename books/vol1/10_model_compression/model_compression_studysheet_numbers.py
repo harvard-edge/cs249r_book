@@ -36,14 +36,12 @@ def numbers() -> dict:
     # check against the scenario's own byte counts
     assert abs(params * b16 / 1e9 - w16) < 1e-9 and abs(params * b4 / 1e9 - w4) < 1e-9
     n.update(gptparams=f"{params / 1e9:.1f}", phonebw=f"{bw:.1f}", context=c(fp16.context_tokens),
-             layers=c(model.layers), width=c(model.hidden_dim),
              kvmb=c(kv * 1e3), weightsixteen=c(w16 * 1e3), weightfour=c(w4 * 1e3),
              totalsixteen=c((w16 + kv) * 1e3), totalfour=c((w4 + kv) * 1e3),
              timesixteen=f"{t16:.1f}", timefour=f"{t4:.1f}", ratesixteen=f"{1000 / t16:.0f}",
              ratefour=f"{1000 / t4:.0f}", speedfour=f"{t16 / t4:.1f}",
              weightcut=f"{w16 / w4:.0f}",
              weightreadsixteen=f"{w16 / bw * 1e3:.1f}", kvread=f"{kv / bw * 1e3:.1f}",
-             weightreadfour=f"{w4 / bw * 1e3:.1f}",
              # comma-free copies for TikZ lengths (MB)
              drawsixteen=f"{w16 * 1e3:.0f}", drawfour=f"{w4 * 1e3:.0f}",
              drawtotalsixteen=f"{(w16 + kv) * 1e3:.0f}", drawtotalfour=f"{(w4 + kv) * 1e3:.0f}")
@@ -57,13 +55,10 @@ def numbers() -> dict:
     n.update(weighteight=c(w8 * 1e3), totaleight=c((w8 + kv) * 1e3), timeeight=f"{t8:.1f}",
              rateeight=f"{1000 / t8:.0f}", speedeight=f"{t16 / t8:.1f}")
 
-    # ---- Energy tiles and the DRAM energy per token (chapter: PrecisionEnergy, 45 nm reference energies)
+    # ---- Energy to know and the DRAM energy per token (chapter: PrecisionEnergy, 45 nm reference energies)
     from mlsysim import Hardware
-    en = Scenarios.Int8VsFp32OperationEnergy45nm
     pj_byte = Hardware.Tech.Memory.DRAM.energy_per_byte.to("pJ/B").magnitude
-    n.update(drampj=c(pj_byte), dramread=c(en.memory_read.to("pJ").magnitude),
-             macfp=f"{en.wide_mac.to('pJ/flop').magnitude:.1f}", macint=f"{en.narrow_mac.to('pJ/flop').magnitude:.1f}",
-             macratio=f"{en.mac_ratio:.0f}")
+    n.update(drampj=c(pj_byte))
     # energy per token from the printed MB and printed pJ/byte (J)
     mb16, mb4, mb8 = round((w16 + kv) * 1e3), round((w4 + kv) * 1e3), round((w8 + kv) * 1e3)
     pjb = round(pj_byte)
@@ -77,9 +72,8 @@ def numbers() -> dict:
     budget = cam.frame_budget.to("ms").magnitude
     mob_read = mread.read_time.to("ms").magnitude
     n.update(framerate=c(cam.frame_rate.to("1/second").magnitude), framebudget=f"{budget:.0f}",
-             mobilemb=f"{mread.weight_bytes.to('MB').magnitude:.0f}", mobileread=f"{mob_read:.2f}",
+             mobileread=f"{mob_read:.2f}",
              mobileshare=f"{mob_read / budget * 100:.0f}",
-             mobilemflop=f"{mread.workload.inference_flops.to('MFLOPs').magnitude:.0f}",
              cpuframe=f"{cam.cpu_frame.to('ms').magnitude:.0f}",
              npuframe=f"{cam.accelerator_frame.to('ms').magnitude:.0f}")
 
@@ -87,10 +81,6 @@ def numbers() -> dict:
     paper = Scenarios.PrunedInt8PaperVsRealized
     n.update(prunex=f"{paper.factors['pruning']:.0f}", quantx=f"{paper.factors['quantization']:.0f}",
              paperx=f"{paper.paper:.0f}", measuredx=f"{paper.realized:.1f}")
-
-    # ---- Key idea 3: break-even for 16-bit values with 16-bit indices (chapter: MobileNetCompressionAnchor)
-    i16 = BYTES_INT16.to("byte").magnitude
-    n.update(breakevensixteen=f"{i16 / (b16 + i16) * 100:.0f}")
 
     # ---- Q1: affine UINT8 quantization, ASSUMED range [-2, 6], value 1.0
     lo, hi, bits, x = -2.0, 6.0, 8, 1.0
@@ -100,10 +90,11 @@ def numbers() -> dict:
     q = min(max(round(x / s + z), 0), steps)
     back = s * (q - z)
     n.update(qlo=f"{lo:.0f}", qhi=f"{hi:.0f}", qx=f"{x:.1f}", qsteps=c(steps), qrange=f"{hi - lo:.0f}",
-             qscale=f"{s:.5f}", qzexact=f"{-lo / round(s, 5):.2f}", qzero=c(z), qdiv=f"{x / s:.2f}", qcode=c(q),
+             qscale=f"{s:.5f}", qneglo=f"{-lo:.0f}", qzero=c(z), qdiv=f"{x / s:.2f}", qcode=c(q),
              qback=f"{back:.3f}", qerr=f"{abs(back - x):.3f}", qhalf=f"{s / 2:.3f}")
 
     # ---- Q3: ASSUMED INT8 values with 16-bit column indices, 60% unstructured sparsity
+    i16 = BYTES_INT16.to("byte").magnitude
     sparsity = 0.60
     per_kept = b8 + i16
     stored = (1 - sparsity) * per_kept / b8

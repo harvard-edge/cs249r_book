@@ -1,16 +1,14 @@
 """Persistent accept-list for editorially reviewed scanner exceptions.
 
-Pass 16 — Item A (the highest-leverage Pass 16 change).
-
 Context
 -------
-The mechanism was introduced because the Pass 15 h3_titlecase scanner's
+The mechanism was introduced because the h3_titlecase scanner's
 multi-cap-token heuristic over-flags any
 heading that contains two or more capitalized tokens, even when the capitals
 are proper nouns, acronyms, named principles (Amdahl's Law), legislation
 (EU AI Act), D·A·M / C³ taxonomy axis labels, or the first word after a
-colon (CMS 8.158). Pass 15 manually walked all 626 vol1 + 747 vol2 hits,
-fixed the real violations, and left behind 22 vol1 + 53 vol2 entries that
+colon (CMS 8.158). A review of all 626 vol1 + 747 vol2 hits
+fixed the real violations and left behind 22 vol1 + 53 vol2 entries that
 are editorially correct per MIT Press style §10.9. Without a durable
 mechanism, those 75 known-good hits re-appear as "open" in every future
 scan, drowning the signal from any new category the scanner gains.
@@ -123,7 +121,7 @@ def load_accept_list(path: Path) -> list[AcceptEntry]:
     """Load and validate an accept-list JSON file.
 
     Missing file is NOT an error — an empty list is returned and the
-    scanner behaves exactly as it did before Pass 16. A corrupt file IS
+    scanner behaves exactly as it did without one. A corrupt file IS
     an error and raises; we do not silently silence-failed editorial
     policy.
     """

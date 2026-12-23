@@ -68,7 +68,7 @@ binder/
 
 ### What Still Runs Scripts in `binder/tools/`
 
-A few subcommands and four checks still run scripts in `binder/tools/`. `binder/tests/test_monorepo_boundaries.py` lists them, so no new ones can be added.
+A few subcommands and four checks still run scripts in `binder/tools/`. `binder/tests/repo/test_monorepo_boundaries.py` lists them, so no new ones can be added.
 
 ## Check Architecture and Batched Pre-Commit Runner
 
@@ -167,7 +167,7 @@ pytest binder/tests/topics/selfcheck
   - `BINDER-BOUND-004` — no git-tracked scratch or audit artifacts under `binder/.layout/`, `binder/tools/audit/artifacts/`, or `binder/tools/audit/out/`.
   - `BINDER-BOUND-005` — validates `books/config/binder/binder.yaml` structure, supported `schema_version`, repo-root path containment (blocking absolute or escaping paths), and verifies every declared path exists on disk.
   - `BINDER-BOUND-006` — public privacy guard scanning tracked files under `binder/` to block private AI assistant configuration references from leaking into public compiler files.
-- `binder/tests/test_monorepo_boundaries.py` ratchets cross-subsystem boundaries so Binder stays scoped to `books/` + `bibs/` (consuming `mlsysim` and `taxonomy/` read-only) and remaining `binder/tools/` dependencies only shrink over time.
+- `binder/tests/repo/test_monorepo_boundaries.py` ratchets cross-subsystem boundaries so Binder stays scoped to `books/` + `bibs/` (consuming `mlsysim` and `taxonomy/` read-only) and remaining `binder/tools/` dependencies only shrink over time.
 
 ## Critical Constraint: `mybinder.org` / `repo2docker` Coexistence
 

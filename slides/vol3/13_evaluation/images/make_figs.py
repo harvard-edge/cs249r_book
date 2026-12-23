@@ -59,7 +59,7 @@ def hook():
         ax.plot(ks, [100 * calc_independent_success(p, j) for j in ks], color=BLUE, lw=3, alpha=1 if step == 2 else 0)
         ax.plot(ks, [100 * calc_unchecked_success(p, j) for j in ks], color=PURPLE, lw=3, alpha=1 if step == 2 else 0)
         ax.plot([1], [90.0], 'o', color=INK, ms=9)
-        ax.annotate('one run: 90%', (1, 90.0), xytext=(1.6, 50), fontsize=13, color=INK, arrowprops=dict(arrowstyle='-', color=INK, lw=1))
+        ax.annotate('one run: 90%', (1, 90.0), xytext=(1.5, 57), fontsize=13, color=INK, arrowprops=dict(arrowstyle='-', color=INK, lw=1))
         if step == 1:
             ax.text(k, 50, 'all 8 pass?', fontsize=15, color=PURPLE, ha='right', fontweight='bold')
         else:
@@ -67,7 +67,7 @@ def hook():
             ax.plot([k], [pow_k], 'o', color=PURPLE, ms=10)
             ax.text(7.8, pow_k - 12, 'pass$^8$ = 43%', fontsize=14, color=PURPLE, ha='right', fontweight='bold')
             ax.text(7.8, 104, 'pass@8: at least one of 8', fontsize=13, color=BLUE, ha='right')
-            ax.text(4.6, 74, 'all of k pass', fontsize=13, color=PURPLE)
+            ax.text(4.6, 79, 'all of k pass', fontsize=13, color=PURPLE)
         ax.set_xlim(0.7, 8.4)
         ax.set_ylim(0, 112)
         ax.set_xticks(ks)
@@ -77,32 +77,63 @@ def hook():
         ax.grid(axis='y', color=sp.C['grid'], lw=0.6)
         sp.save(fig, HERE / f'hook_step{step}.svg')
 
+def hook_recall():
+    """The opening curve again, drawn at the size of the closing slide's column."""
+    p, k = (0.9, 8)
+    ks = list(range(1, k + 1))
+    vals = [100 * calc_unchecked_success(p, j) for j in ks]
+    fig, ax = plt.subplots(figsize=(2.2, 1.6))
+    ax.plot(ks, vals, color=PURPLE, lw=2.5)
+    ax.plot([1], [vals[0]], 'o', color=INK, ms=6)
+    ax.plot([k], [vals[-1]], 'o', color=PURPLE, ms=6)
+    ax.text(1.4, vals[0] + 3, f'one run: {vals[0]:.0f}%', fontsize=10, color=INK)
+    ax.text(8.1, vals[-1] - 15, f'all 8 runs: {vals[-1]:.0f}%', fontsize=10, color=PURPLE, ha='right', fontweight='bold')
+    ax.set_xlim(0.6, 8.4)
+    ax.set_ylim(0, 105)
+    ax.set_xticks([1, 8])
+    ax.set_yticks([0, 50, 100])
+    ax.set_xlabel('Runs of the same task')
+    ax.set_ylabel('Probability (%)')
+    axis_type(ax, 9)
+    sp.save(fig, HERE / 'hook_recall.svg')
+
 def scaffold():
-    """Terminal-Bench 2.0: same model, many scaffolds (MLSysIM)."""
-    by = {}
-    for r in ({'model': 'gemini-2.5-flash', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.1707865169, 'accuracy_se': 0.02491558276, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-pro', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.2606741573, 'accuracy_se': 0.0254928543, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-pro', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3264044944, 'accuracy_se': 0.03021576243, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-pro', 'harness': 'Gemini CLI', 'harness_org': 'Google', 'accuracy': 0.195505618, 'accuracy_se': 0.0285868312, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-flash', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.1685393258, 'accuracy_se': 0.02371892814, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-pro', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.1640449438, 'accuracy_se': 0.0275060586, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-flash', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.1640449438, 'accuracy_se': 0.02392252782, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-flash', 'harness': 'Gemini CLI', 'harness_org': 'Google', 'accuracy': 0.154494382, 'accuracy_se': 0.02315852543, 'release_date': '2025-06-17'}, {'model': 'grok-4-0709', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.2719101124, 'accuracy_se': 0.0305152322, 'release_date': '2025-07-09'}, {'model': 'grok-4-0709', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.2539325843, 'accuracy_se': 0.02921611051, 'release_date': '2025-07-09'}, {'model': 'grok-4-0709', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2314606742, 'accuracy_se': 0.02904963559, 'release_date': '2025-07-09'}, {'model': 'Kimi-K2-Instruct', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2779026217, 'accuracy_se': 0.02521655844, 'release_date': '2025-07-12'}, {'model': 'Kimi-K2-Instruct', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.2674157303, 'accuracy_se': 0.02697190953, 'release_date': '2025-07-12'}, {'model': 'Qwen3-Coder-480B-A35B-Instruct', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.2539325843, 'accuracy_se': 0.02587054679, 'release_date': '2025-07-31'}, {'model': 'Qwen3-Coder-480B-A35B-Instruct', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2389513109, 'accuracy_se': 0.02801079902, 'release_date': '2025-07-31'}, {'model': 'Qwen3-Coder-480B-A35B-Instruct', 'harness': 'Dakou Agent', 'harness_org': 'iflow', 'accuracy': 0.2719101124, 'accuracy_se': 0.02568239486, 'release_date': '2025-07-31'}, {'model': 'gpt-oss-120b', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.1415730337, 'accuracy_se': 0.02267352256, 'release_date': '2025-08-05'}, {'model': 'gpt-oss-20b', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.03370786517, 'accuracy_se': 0.01357556342, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': 'Claude Code', 'harness_org': 'Anthropic', 'accuracy': 0.3483146067, 'accuracy_se': 0.02899393154, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.3505617978, 'accuracy_se': 0.02510948127, 'release_date': '2025-08-05'}, {'model': 'gpt-oss-120b', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.1868913858, 'accuracy_se': 0.02659972661, 'release_date': '2025-08-05'}, {'model': 'gpt-oss-20b', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.03071161049, 'accuracy_se': 0.01518681472, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.3685393258, 'accuracy_se': 0.02697190953, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3797752809, 'accuracy_se': 0.026242804, 'release_date': '2025-08-05'}, {'model': 'gpt-5-mini-2025-08-07', 'harness': 'spoox-o-m', 'harness_org': 'TUM', 'accuracy': 0.3483146067, 'accuracy_se': 0.02715112685, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.06966292135, 'accuracy_se': 0.01919874591, 'release_date': '2025-08-07'}, {'model': 'gpt-5-mini-2025-08-07', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.2921348315, 'accuracy_se': 0.0275060586, 'release_date': '2025-08-07'}, {'model': 'gpt-5-2025-08-07', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.4382022472, 'accuracy_se': 0.02987273431, 'release_date': '2025-08-07'}, {'model': 'gpt-5-mini-2025-08-07', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.3185393258, 'accuracy_se': 0.02998751301, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.07865168539, 'accuracy_se': 0.01868668707, 'release_date': '2025-08-07'}, {'model': 'gpt-5-mini-2025-08-07', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2404494382, 'accuracy_se': 0.0253018939, 'release_date': '2025-08-07'}, {'model': 'gpt-5-2025-08-07', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.3393258427, 'accuracy_se': 0.02904963559, 'release_date': '2025-08-07'}, {'model': 'gpt-5-mini-2025-08-07', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.2224719101, 'accuracy_se': 0.026242804, 'release_date': '2025-08-07'}, {'model': 'gpt-5-2025-08-07', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.4960674157, 'accuracy_se': 0.02897301491, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07', 'harness': 'spoox-o-m', 'harness_org': 'TUM', 'accuracy': 0.2179775281, 'accuracy_se': 0.02803003061, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.09887640449, 'accuracy_se': 0.021123213, 'release_date': '2025-08-07'}, {'model': 'gpt-5-2025-08-07', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3516853933, 'accuracy_se': 0.03055493975, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.1146067416, 'accuracy_se': 0.02267352256, 'release_date': '2025-08-07'}, {'model': 'grok-code-fast-1', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.1415730337, 'accuracy_se': 0.0254928543, 'release_date': '2025-08-28'}, {'model': 'grok-code-fast-1', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.2584269663, 'accuracy_se': 0.026242804, 'release_date': '2025-08-28'}, {'model': 'gpt-5-codex', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.443258427, 'accuracy_se': 0.02705419817, 'release_date': '2025-09-15'}, {'model': 'gpt-5-codex', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.4134831461, 'accuracy_se': 0.02768181795, 'release_date': '2025-09-15'}, {'model': 'gpt-5-codex', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.4342696629, 'accuracy_se': 0.02873489569, 'release_date': '2025-09-15'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'Claude Code', 'harness_org': 'Anthropic', 'accuracy': 0.4005617978, 'accuracy_se': 0.02915379382, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'Goose', 'harness_org': 'Block', 'accuracy': 0.4314606742, 'accuracy_se': 0.02587054679, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'MAYA-V2', 'harness_org': 'ADYA', 'accuracy': 0.4269662921, 'accuracy_se': None, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.4280898876, 'accuracy_se': 0.02788547043, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'CAMEL-AI', 'harness_org': 'CAMEL-AI', 'accuracy': 0.4651685393, 'accuracy_se': 0.02351356559, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.4252808989, 'accuracy_se': 0.02805165038, 'release_date': '2025-09-29'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.4258426966, 'accuracy_se': 0.0277110028, 'release_date': '2025-09-29'}, {'model': 'glm-4.6', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2453183521, 'accuracy_se': 0.02444615624, 'release_date': '2025-09-30'}, {'model': 'claude-haiku-4-5-20251001', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.1393258427, 'accuracy_se': 0.02732916893, 'release_date': '2025-10-15'}, {'model': 'claude-haiku-4-5-20251001', 'harness': 'Goose', 'harness_org': 'Block', 'accuracy': 0.3550561798, 'accuracy_se': 0.02888220114, 'release_date': '2025-10-15'}, {'model': 'claude-haiku-4-5-20251001', 'harness': 'Claude Code', 'harness_org': 'Anthropic', 'accuracy': 0.2752808989, 'accuracy_se': 0.02775472252, 'release_date': '2025-10-15'}, {'model': 'claude-haiku-4-5-20251001', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2831460674, 'accuracy_se': 0.02875598553, 'release_date': '2025-10-15'}, {'model': 'claude-haiku-4-5-20251001', 'harness': 'Mini-SWE-Agent', 'harness_org': 'Princeton', 'accuracy': 0.2983146067, 'accuracy_se': 0.02513361341, 'release_date': '2025-10-15'}, {'model': 'MiniMax-M2', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3003745318, 'accuracy_se': 0.0274079275, 'release_date': '2025-10-27'}, {'model': 'gpt-5-2025-08-07_medium', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.352, 'accuracy_se': 0.031, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07_medium', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.079, 'accuracy_se': 0.019, 'release_date': '2025-08-07'}, {'model': 'grok-4-0709', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.231, 'accuracy_se': 0.029, 'release_date': '2025-07-09'}, {'model': 'claude-opus-4-1-20250805', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.38, 'accuracy_se': 0.026, 'release_date': '2025-08-05'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.428, 'accuracy_se': 0.028, 'release_date': '2025-09-29'}, {'model': 'gemini-2.5-pro', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.326, 'accuracy_se': 0.03, 'release_date': '2025-06-17'}, {'model': 'gpt-5-mini-2025-08-07_medium', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.24, 'accuracy_se': 0.025, 'release_date': '2025-08-07'}, {'model': 'grok-code-fast-1', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.142, 'accuracy_se': 0.025, 'release_date': '2025-08-28'}, {'model': 'claude-haiku-4-5-20251001', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.283, 'accuracy_se': 0.029, 'release_date': '2025-10-15'}, {'model': 'gpt-5-codex', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.434, 'accuracy_se': 0.029, 'release_date': '2025-09-15'}, {'model': 'gemini-2.5-flash-preview-09-2025', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.169, 'accuracy_se': 0.024, 'release_date': '2025-09-25'}, {'model': None, 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.3, 'accuracy_se': 0.027, 'release_date': None}, {'model': 'glm-4.6', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.245, 'accuracy_se': 0.024, 'release_date': '2025-09-30'}, {'model': 'Qwen3-Coder-480B-A35B-Instruct', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.239, 'accuracy_se': 0.028, 'release_date': '2025-07-31'}, {'model': 'gpt-oss-120b', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.187, 'accuracy_se': 0.027, 'release_date': '2025-08-05'}, {'model': 'Kimi-K2-Instruct', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.278, 'accuracy_se': 0.025, 'release_date': '2025-07-12'}, {'model': 'gpt-oss-20b', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.031, 'accuracy_se': 0.015, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.369, 'accuracy_se': 0.027, 'release_date': '2025-08-05'}, {'model': 'gpt-5-2025-08-07_medium', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.438, 'accuracy_se': 0.03, 'release_date': '2025-08-07'}, {'model': 'gpt-5-nano-2025-08-07_medium', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.099, 'accuracy_se': 0.021, 'release_date': '2025-08-07'}, {'model': 'gemini-2.5-flash-preview-09-2025', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.164, 'accuracy_se': 0.024, 'release_date': '2025-09-25'}, {'model': 'Kimi-K2-Instruct', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.267, 'accuracy_se': 0.027, 'release_date': '2025-07-12'}, {'model': 'Qwen3-Coder-480B-A35B-Instruct', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.254, 'accuracy_se': 0.026, 'release_date': '2025-07-31'}, {'model': 'gpt-5-mini-2025-08-07_medium', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.292, 'accuracy_se': 0.028, 'release_date': '2025-08-07'}, {'model': 'grok-4-0709', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.272, 'accuracy_se': 0.031, 'release_date': '2025-07-09'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.426, 'accuracy_se': 0.028, 'release_date': '2025-09-29'}, {'model': 'gemini-2.5-pro', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.164, 'accuracy_se': 0.028, 'release_date': '2025-06-17'}, {'model': 'claude-haiku-4-5-20251001', 'harness': ' OpenHands      ', 'harness_org': ' OpenHands ', 'accuracy': 0.139, 'accuracy_se': 0.027, 'release_date': '2025-10-15'}, {'model': 'gpt-5-nano-2025-08-07_medium', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.07, 'accuracy_se': 0.019, 'release_date': '2025-08-07'}, {'model': 'gpt-oss-20b', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.034, 'accuracy_se': 0.014, 'release_date': '2025-08-05'}, {'model': 'gemini-2.5-pro', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.261, 'accuracy_se': 0.025, 'release_date': '2025-06-17'}, {'model': 'gemini-2.5-flash-preview-09-2025', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.171, 'accuracy_se': 0.025, 'release_date': '2025-09-25'}, {'model': 'gpt-5-mini-2025-08-07_medium', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.222, 'accuracy_se': 0.026, 'release_date': '2025-08-07'}, {'model': 'gpt-5-2025-08-07_medium', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.339, 'accuracy_se': 0.029, 'release_date': '2025-08-07'}, {'model': 'claude-haiku-4-5-20251001', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.298, 'accuracy_se': 0.025, 'release_date': '2025-10-15'}, {'model': 'grok-4-0709', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.254, 'accuracy_se': 0.029, 'release_date': '2025-07-09'}, {'model': 'grok-code-fast-1', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.258, 'accuracy_se': 0.026, 'release_date': '2025-08-28'}, {'model': 'gpt-oss-120b', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.142, 'accuracy_se': 0.023, 'release_date': '2025-08-05'}, {'model': 'claude-opus-4-1-20250805', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.351, 'accuracy_se': 0.025, 'release_date': '2025-08-05'}, {'model': 'gpt-5-codex', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.413, 'accuracy_se': 0.028, 'release_date': '2025-09-15'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': ' Mini-SWE-Agent ', 'harness_org': ' Princeton ', 'accuracy': 0.425, 'accuracy_se': 0.028, 'release_date': '2025-09-29'}, {'model': 'claude-opus-4-1-20250805', 'harness': ' Claude Code    ', 'harness_org': ' Anthropic ', 'accuracy': 0.348, 'accuracy_se': 0.029, 'release_date': '2025-08-05'}, {'model': 'gpt-5-nano-2025-08-07_medium', 'harness': ' Codex CLI      ', 'harness_org': ' OpenAI    ', 'accuracy': 0.115, 'accuracy_se': 0.023, 'release_date': '2025-08-07'}, {'model': 'claude-sonnet-4-5-20250929', 'harness': ' Claude Code    ', 'harness_org': ' Anthropic ', 'accuracy': 0.401, 'accuracy_se': 0.029, 'release_date': '2025-09-29'}, {'model': 'gpt-5-2025-08-07_medium', 'harness': ' Codex CLI      ', 'harness_org': ' OpenAI    ', 'accuracy': 0.496, 'accuracy_se': 0.029, 'release_date': '2025-08-07'}, {'model': 'gemini-2.5-pro', 'harness': ' Gemini CLI     ', 'harness_org': ' Google    ', 'accuracy': 0.196, 'accuracy_se': 0.029, 'release_date': '2025-06-17'}, {'model': 'claude-haiku-4-5-20251001', 'harness': ' Claude Code    ', 'harness_org': ' Anthropic ', 'accuracy': 0.275, 'accuracy_se': 0.028, 'release_date': '2025-10-15'}, {'model': 'gemini-2.5-flash-preview-09-2025', 'harness': ' Gemini CLI     ', 'harness_org': ' Google    ', 'accuracy': 0.154, 'accuracy_se': 0.023, 'release_date': '2025-09-25'}, {'model': 'gpt-5-codex', 'harness': ' Codex CLI      ', 'harness_org': ' OpenAI    ', 'accuracy': 0.443, 'accuracy_se': 0.027, 'release_date': '2025-09-15'}, {'model': 'gpt-5-mini-2025-08-07_medium', 'harness': ' Codex CLI      ', 'harness_org': ' OpenAI    ', 'accuracy': 0.319, 'accuracy_se': 0.03, 'release_date': '2025-08-07'}, {'model': 'kimi-k2-thinking', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3573033708, 'accuracy_se': 0.02820252473, 'release_date': '2025-11-06'}, {'model': 'kimi-k2-thinking', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.357, 'accuracy_se': 0.028, 'release_date': '2025-11-06'}, {'model': 'gpt-5.1-2025-11-13', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.4758426966, 'accuracy_se': 0.02761603928, 'release_date': '2025-11-13'}, {'model': 'gpt-5.1-codex', 'harness': 'Crux', 'harness_org': 'Roam', 'accuracy': 0.5775280899, 'accuracy_se': 0.02938164221, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex-mini', 'harness': 'Crux', 'harness_org': 'Roam', 'accuracy': 0.4314606742, 'accuracy_se': 0.03003464733, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex', 'harness': 'Letta Code', 'harness_org': 'Letta', 'accuracy': 0.5348314607, 'accuracy_se': 0.02837397023, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex-mini', 'harness': 'hookele', 'harness_org': 'Dmitry Barakhov', 'accuracy': 0.6157303371, 'accuracy_se': 0.01894444666, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3685393258, 'accuracy_se': 0.03236629143, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex', 'harness': 'Codex CLI', 'harness_org': ' OpenAI      ', 'accuracy': 0.578, 'accuracy_se': 0.029, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-2025-11-13_medium', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.476, 'accuracy_se': 0.028, 'release_date': '2025-11-13'}, {'model': 'gpt-5.1-2025-11-13_medium', 'harness': 'Terminus 2', 'harness_org': 'Stanford', 'accuracy': 0.476, 'accuracy_se': 0.028, 'release_date': '2025-11-13'}, {'model': 'gpt-5.1-codex', 'harness': ' Terminus 2     ', 'harness_org': ' Stanford  ', 'accuracy': 0.369, 'accuracy_se': 0.032, 'release_date': '2025-11-12'}, {'model': 'gpt-5.1-codex-mini', 'harness': ' Codex CLI      ', 'harness_org': ' OpenAI    ', 'accuracy': 0.431, 'accuracy_se': 0.03, 'release_date': '2025-11-12'}, {'model': 'gemini-3-pro-preview', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.6112359551, 'accuracy_se': 0.02785646838, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.5685393258, 'accuracy_se': 0.02472016341, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'CodeBrain-1.5', 'harness_org': 'Feeling AI', 'accuracy': 0.6224719101, 'accuracy_se': 0.02605734017, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'SageAgent', 'harness_org': 'OpenSage', 'accuracy': 0.6516853933, 'accuracy_se': 0.02065890986, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'Ante', 'harness_org': 'Antigma Labs', 'accuracy': 0.6942571785, 'accuracy_se': 0.02088661871, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'II-Agent', 'harness_org': 'Intelligent Internet', 'accuracy': 0.6179775281, 'accuracy_se': 0.02820252473, 'release_date': '2025-11-18'}, {'model': 'gemini-3-pro-preview', 'harness': 'Letta Code', 'harness_org': 'Letta', 'accuracy': 0.5595505618, 'accuracy_se': 0.0297099389, 'release_date': '2025-11-18'}, {'model': 'gpt-5.1-codex-max', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.604494382, 'accuracy_se': 0.02660985405, 'release_date': '2025-11-19'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Letta Code', 'harness_org': 'Letta', 'accuracy': 0.591011236, 'accuracy_se': 0.02412440927, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Mux', 'harness_org': 'Coder', 'accuracy': 0.5842696629, 'accuracy_se': None, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.5775280899, 'accuracy_se': 0.0253018939, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Goose', 'harness_org': 'Block', 'accuracy': 0.543258427, 'accuracy_se': 0.02626589491, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Claude Code', 'harness_org': 'Anthropic', 'accuracy': 0.5213483146, 'accuracy_se': 0.0253018939, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'OpenCode', 'harness_org': 'Anomaly Innovations', 'accuracy': 0.5168539326, 'accuracy_se': None, 'release_date': '2025-11-24'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'OpenHands', 'harness_org': 'OpenHands', 'accuracy': 0.5191011236, 'accuracy_se': 0.02888220114, 'release_date': '2025-11-24'}, {'model': 'deepseek/deepseek-v3.2', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.395505618, 'accuracy_se': 0.0275060586, 'release_date': '2025-12-01'}, {'model': 'gpt-5.2-2025-12-11', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.6292134831, 'accuracy_se': 0.03003464733, 'release_date': '2025-12-11'}, {'model': 'gpt-5.2-2025-12-11', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.5404494382, 'accuracy_se': 0.02891017422, 'release_date': '2025-12-11'}, {'model': 'gpt-5.2-2025-12-11', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.6494382022, 'accuracy_se': 0.02768181795, 'release_date': '2025-12-11'}, {'model': 'claude-opus-4-5-20251101', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.631, 'accuracy_se': 0.027, 'release_date': '2025-11-24'}, {'model': 'gpt-5.2-2025-12-11', 'harness': 'Mux', 'harness_org': 'Coder', 'accuracy': 0.606741573, 'accuracy_se': None, 'release_date': '2025-12-11'}, {'model': None, 'harness': 'Warp', 'harness_org': 'Warp', 'accuracy': 0.612, 'accuracy_se': 0.03, 'release_date': None}, {'model': 'gemini-3-flash-preview', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.5168539326, 'accuracy_se': 0.03129981347, 'release_date': '2025-12-17'}, {'model': 'gemini-3-flash-preview', 'harness': 'Gemini CLI', 'harness_org': 'Google', 'accuracy': 0.4741573034, 'accuracy_se': 0.03035588264, 'release_date': '2025-12-17'}, {'model': 'claude-opus-4-5-20251101_128K', 'harness': 'Letta Code', 'harness_org': 'Letta', 'accuracy': 0.591, 'accuracy_se': 0.024, 'release_date': '2025-11-24'}, {'model': 'gemini-3-flash-preview', 'harness': 'Junie CLI', 'harness_org': 'JetBrains', 'accuracy': 0.6426966292, 'accuracy_se': 0.02785646838, 'release_date': '2025-12-17'}, {'model': 'gpt-5.2-2025-12-11_medium', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.629, 'accuracy_se': 0.03, 'release_date': '2025-12-11'}, {'model': 'glm-4.7', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.3338951311, 'accuracy_se': 0.02841429946, 'release_date': '2025-12-22'}, {'model': 'glm-4.7', 'harness': 'Crux', 'harness_org': 'Roam', 'accuracy': 0.3325842697, 'accuracy_se': 0.02452318686, 'release_date': '2025-12-22'}, {'model': 'MiniMax-M2.1', 'harness': 'Crux', 'harness_org': 'Roam', 'accuracy': 0.3662921348, 'accuracy_se': 0.02888220114, 'release_date': '2025-12-23'}, {'model': 'MiniMax-M2.1', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.2921348315, 'accuracy_se': 0.02904963559, 'release_date': '2025-12-23'}, {'model': 'gemini-3-flash-preview', 'harness': ' Gemini CLI     ', 'harness_org': 'Google', 'accuracy': 0.51, 'accuracy_se': 0.03, 'release_date': '2025-12-17'}, {'model': 'gpt-5.2-2025-12-11_medium', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.649, 'accuracy_se': 0.028, 'release_date': '2025-12-11'}, {'model': 'gpt-5.2-codex', 'harness': 'Deep Agents', 'harness_org': 'LangChain', 'accuracy': 0.6651685393, 'accuracy_se': 0.03062100456, 'release_date': '2025-12-18'}, {'model': 'kimi-k2.5', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.4320224719, 'accuracy_se': 0.02877705991, 'release_date': '2026-01-27'}, {'model': 'claude-opus-4-6', 'harness': 'MAYA-V2', 'harness_org': 'ADYA', 'accuracy': 0.7207865169, 'accuracy_se': 0.02208661072, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'TongAgents', 'harness_org': 'Bigai', 'accuracy': 0.7191011236, 'accuracy_se': 0.02679149339, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'spoox-o-m', 'harness_org': 'TUM', 'accuracy': 0.7146067416, 'accuracy_se': 0.02491558276, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.6988764045, 'accuracy_se': 0.02472016341, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'SageAgent', 'harness_org': 'OpenSage', 'accuracy': 0.7842696629, 'accuracy_se': 0.02202247191, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'IndusAGI Coding Agent', 'harness_org': 'Varun Israni (SoloVpx)', 'accuracy': 0.6913857678, 'accuracy_se': 0.02279204674, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Crux', 'harness_org': 'Roam', 'accuracy': 0.6687265918, 'accuracy_se': None, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'CodeBrain-1.5', 'harness_org': 'Feeling AI', 'accuracy': 0.7584269663, 'accuracy_se': 0.02030371588, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Capy', 'harness_org': 'Capy', 'accuracy': 0.7528089888, 'accuracy_se': 0.02392252782, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'Simple Codex', 'harness_org': 'OpenAI', 'accuracy': 0.7505617978, 'accuracy_se': 0.02392252782, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'Droid', 'harness_org': 'Factory', 'accuracy': 0.7730337079, 'accuracy_se': 0.02157752762, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'Codelia', 'harness_org': 'kousw', 'accuracy': 0.7573033708, 'accuracy_se': 0.02157752762, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.6471910112, 'accuracy_se': 0.02715112685, 'release_date': '2026-02-05'}, {'model': 'gpt-5.3-codex', 'harness': 'Mux', 'harness_org': 'Coder', 'accuracy': 0.7460674157, 'accuracy_se': 0.02510948127, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Meta-Harness', 'harness_org': 'Stanford IRIS', 'accuracy': 0.7640449438, 'accuracy_se': 0.02432461527, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Claude Code', 'harness_org': 'Anthropic', 'accuracy': 0.5797752809, 'accuracy_se': 0.02904963559, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.6292134831, 'accuracy_se': 0.02660985405, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Mux', 'harness_org': 'Coder', 'accuracy': 0.6651685393, 'accuracy_se': 0.0253018939, 'release_date': '2026-02-05'}, {'model': 'claude-opus-4-6', 'harness': 'Terminus-KIRA', 'harness_org': 'KRAFTON AI', 'accuracy': 0.7471910112, 'accuracy_se': 0.02596411146, 'release_date': '2026-02-05'}, {'model': 'glm-5', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.5241573034, 'accuracy_se': 0.02626589491, 'release_date': '2026-02-11'}, {'model': 'MiniMax-M2.5', 'harness': 'Terminus 2', 'harness_org': 'Terminal-Bench', 'accuracy': 0.4224719101, 'accuracy_se': 0.026242804, 'release_date': '2026-02-12'}, {'model': 'MiniMax-M2.5', 'harness': 'cchuter', 'harness_org': 'teamblobfish.com', 'accuracy': 0.4269662921, 'accuracy_se': 0.02824548367, 'release_date': '2026-02-12'}, {'model': 'claude-sonnet-4-6', 'harness': 'Simplai Agent', 'harness_org': 'SimplAI', 'accuracy': 0.5342696629, 'accuracy_se': 0.02830028074, 'release_date': '2026-02-17'}, {'model': 'gemini-3.1-pro-preview', 'harness': 'TongAgents', 'harness_org': 'BIGAI', 'accuracy': 0.802247191, 'accuracy_se': 0.026242804, 'release_date': '2026-02-19'}, {'model': 'gemini-3.1-pro-preview', 'harness': 'Gemini CLI', 'harness_org': 'Google', 'accuracy': 0.5936329588, 'accuracy_se': 0.04200978532, 'release_date': '2026-02-19'}, {'model': 'gemini-3.1-pro-preview', 'harness': 'Terminus-KIRA', 'harness_org': 'KRAFTON AI', 'accuracy': 0.7483146067, 'accuracy_se': 0.02568239486, 'release_date': '2026-02-19'}, {'model': 'qwen3.5-9B', 'harness': 'little-coder', 'harness_org': 'Itay Inbar', 'accuracy': 0.09213483146, 'accuracy_se': 0.02351356559, 'release_date': '2026-02-24'}, {'model': 'gemini-3.1-pro-preview', 'harness': 'ForgeCode', 'harness_org': 'ForgeCode', 'accuracy': 0.784, 'accuracy_se': 0.018, 'release_date': '2026-02-19'}, {'model': 'gemini-3.1-pro-preview', 'harness': 'Forge Code', 'harness_org': 'Forge Code', 'accuracy': 0.784, 'accuracy_se': 0.018, 'release_date': '2026-02-19'}, {'model': 'grok-4-20', 'harness': 'Grok CLI', 'harness_org': 'Superagent', 'accuracy': 0.5730337079, 'accuracy_se': None, 'release_date': '2026-02-17'}, {'model': 'claude-opus-4-6', 'harness': 'ForgeCode', 'harness_org': 'ForgeCode', 'accuracy': 0.798, 'accuracy_se': 0.016, 'release_date': '2026-02-05'}, {'model': 'gpt-5.4-2026-03-05', 'harness': 'ForgeCode', 'harness_org': 'ForgeCode', 'accuracy': 0.818, 'accuracy_se': 0.02, 'release_date': '2026-03-05'}, {'model': 'MiniMax-M2.7', 'harness': 'Harness Agent', 'harness_org': 'lazyFrogLOL', 'accuracy': 0.4292134831, 'accuracy_se': 0.02938164221, 'release_date': '2026-03-18'}, {'model': 'MiniMax-M2.7', 'harness': 'IndusAGI Coding Agent', 'harness_org': 'Varun Israni (SoloVpx)', 'accuracy': 0.4505617978, 'accuracy_se': None, 'release_date': '2026-03-18'}, {'model': 'grok-4-20', 'harness': 'grok-cli', 'harness_org': 'Vibe Kit', 'accuracy': 0.573, 'accuracy_se': None, 'release_date': '2026-02-17'}, {'model': 'claude-opus-4-7', 'harness': 'WOZCODE', 'harness_org': 'WOZCODE', 'accuracy': 0.802247191, 'accuracy_se': 0.021123213, 'release_date': '2026-04-16'}, {'model': 'qwen3.6-35b-a3b', 'harness': 'little-coder', 'harness_org': 'Itay Inbar', 'accuracy': 0.2303370787, 'accuracy_se': 0.03205049478, 'release_date': '2026-04-14'}, {'model': 'gpt-5.5', 'harness': 'Capy', 'harness_org': 'Capy', 'accuracy': 0.8314606742, 'accuracy_se': 0.021123213, 'release_date': '2026-04-23'}, {'model': 'gpt-5.5', 'harness': 'clnkr', 'harness_org': 'clnkr', 'accuracy': 0.6606741573, 'accuracy_se': 0.02491558276, 'release_date': '2026-04-23'}, {'model': 'gpt-5.5', 'harness': 'Codex', 'harness_org': 'OpenAI', 'accuracy': 0.82, 'accuracy_se': 0.022, 'release_date': '2026-04-23'}, {'model': 'gpt-5.5', 'harness': 'Codex CLI', 'harness_org': 'OpenAI', 'accuracy': 0.8224719101, 'accuracy_se': 0.02224160638, 'release_date': '2026-04-23'}, {'model': 'gpt-5.5', 'harness': 'NexAU-AHE', 'harness_org': 'china-qijizhifeng', 'accuracy': 0.8471910112, 'accuracy_se': 0.02089235128, 'release_date': '2026-04-23'}):
-        by.setdefault(r['model'], []).append(100 * r['accuracy'])
-    by = {m: v for m, v in by.items() if m in {'gemini-2.5-pro': 0.1624044944, 'grok-4-0709': 0.041, 'Qwen3-Coder-480B-A35B-Instruct': 0.0329588015, 'claude-opus-4-1-20250805': 0.032, 'gpt-5-mini-2025-08-07': 0.1258426966, 'gpt-5-nano-2025-08-07': 0.1483146067, 'gpt-5-codex': 0.03025842697, 'claude-sonnet-4-5-20250929': 0.06460674157, 'claude-haiku-4-5-20251001': 0.2160561798, 'gpt-5.1-codex': 0.2094606742, 'gemini-3-pro-preview': 0.1347066167, 'claude-opus-4-5-20251101': 0.1141460674, 'claude-opus-4-6': 0.2182247191, 'gpt-5.3-codex': 0.1370786517, 'gemini-3.1-pro-preview': 0.2086142322, 'gpt-5.5': 0.1865168539}}
-    order = sorted(by, key=lambda m: sorted(by[m])[len(by[m]) // 2])
-    fig, ax = plt.subplots(figsize=(6.2, 2.75))
-    for y, m in enumerate(order):
-        v = by[m]
-        hi = m == 'claude-opus-4-6'
-        ax.plot([min(v), max(v)], [y, y], color=PURPLE if hi else BLUE_L, lw=4 if hi else 3.5, solid_capstyle='round', alpha=0.5 if hi else 1)
-        ax.plot(v, [y] * len(v), 'o', color=PURPLE if hi else BLUE, ms=4.5)
-        ax.text(101, y, f"{100 * {'gemini-2.5-pro': 0.1624044944, 'grok-4-0709': 0.041, 'Qwen3-Coder-480B-A35B-Instruct': 0.0329588015, 'claude-opus-4-1-20250805': 0.032, 'gpt-5-mini-2025-08-07': 0.1258426966, 'gpt-5-nano-2025-08-07': 0.1483146067, 'gpt-5-codex': 0.03025842697, 'claude-sonnet-4-5-20250929': 0.06460674157, 'claude-haiku-4-5-20251001': 0.2160561798, 'gpt-5.1-codex': 0.2094606742, 'gemini-3-pro-preview': 0.1347066167, 'claude-opus-4-5-20251101': 0.1141460674, 'claude-opus-4-6': 0.2182247191, 'gpt-5.3-codex': 0.1370786517, 'gemini-3.1-pro-preview': 0.2086142322, 'gpt-5.5': 0.1865168539}[m]:.0f} pts, n={len(v)}", va='center', fontsize=10, color=PURPLE if hi else GRAY, fontweight='bold' if hi else 'normal')
-    ax.set_yticks(range(len(order)))
-    ax.set_yticklabels(order, fontsize=10)
-    for t, m in zip(ax.get_yticklabels(), order):
-        if m == 'claude-opus-4-6':
-            t.set_color(PURPLE)
-            t.set_fontweight('bold')
-    ax.set_xlim(0, 100)
-    ax.set_xlabel('Terminal-Bench 2.0 accuracy (%), one dot per scaffold')
+    """Terminal-Bench 2.0: same model, many scaffolds (chapter figure 1).
+
+    Accuracy (%), one value per distinct scaffold, models with 5 or more
+    scaffolds, from books/vol3/13_evaluation/data/terminal_bench_2_harness.csv,
+    in order of median accuracy.
+    """
+    by = {
+        'GPT-5 nano': [6.97, 7.87, 9.89, 11.46, 21.8],
+        'Claude Haiku 4.5': [13.93, 27.53, 28.31, 29.83, 35.51],
+        'GPT-5 mini': [22.25, 24.04, 29.21, 31.85, 34.83],
+        'Claude Sonnet 4.5': [40.06, 42.53, 42.58, 42.7, 42.81, 43.15, 46.52],
+        'Claude Opus 4.5': [51.69, 51.91, 52.13, 54.33, 57.75, 58.43, 59.1, 63.15],
+        'Gemini 3 Pro': [55.96, 56.85, 61.12, 61.8, 62.25, 65.17, 69.43],
+        'Claude Opus 4.6': [57.98, 62.92, 66.52, 66.87, 69.89, 71.91, 72.08, 74.72, 75.28, 76.4, 79.8],
+        'GPT-5.3-Codex': [64.72, 69.14, 71.46, 74.61, 75.06, 75.73, 75.84, 77.3, 78.43],
+        'GPT-5.5': [66.07, 82.0, 82.25, 83.15, 84.72],
+    }
+    fig, ax = plt.subplots(figsize=(6.2, 2.95))
+    for y, (m, v) in enumerate(by.items()):
+        hi = m == 'Claude Opus 4.6'
+        ax.plot([min(v), max(v)], [y, y], color=PURPLE if hi else BLUE_L, lw=6, solid_capstyle='round', alpha=0.35 if hi else 1)
+        ax.plot(v, [y] * len(v), 'o', color=PURPLE if hi else BLUE, ms=5.5)
+        ax.text(max(v) + 3, y, f'{max(v) - min(v):.0f} points, {len(v)} scaffolds', va='center', fontsize=11, color=PURPLE if hi else GRAY, bbox=dict(fc='white', ec='none', pad=1), fontweight='bold' if hi else 'normal')
+    ax.set_yticks(range(len(by)))
+    ax.set_yticklabels(by)
+    ax.set_xlim(0, 125)
+    ax.set_xlabel('Terminal-Bench 2.0 accuracy (%), one dot per scaffold', x=0.4)
     ax.set_xticks([0, 25, 50, 75, 100])
+    ax.spines['bottom'].set_bounds(0, 100)  # the space past 100 only holds labels
     ax.grid(axis='x', color=sp.C['grid'], lw=0.6)
     ax.tick_params(axis='y', length=0)
-    axis_type(ax, 10)
+    axis_type(ax, 12)
+    for t in ax.get_yticklabels():
+        if t.get_text() == 'Claude Opus 4.6':
+            t.set_color(PURPLE)
+            t.set_fontweight('bold')
     sp.save(fig, HERE / 'scaffold.svg')
 
 def verdicts():
@@ -151,13 +182,13 @@ def zheng():
     for i, (j, cons, first, second, err) in enumerate(rows):
         y = 2 - i
         left = 0
-        for v, c in ((cons, GREEN), (first, RED), (second, AMBER), (err, GRAY)):
+        for v, c in ((cons, GRAY), (first, RED), (second + err, '#cbd5e1')):
             ax.barh(y, v, left=left, color=c, height=0.62)
             if v >= 12:
                 ax.text(left + v / 2, y, f'{v:.1f}%', ha='center', va='center', fontsize=11.5, color='white', fontweight='bold')
             left += v
         ax.text(-2, y, j, ha='right', va='center', fontsize=12, color=INK, fontweight='bold')
-    ax.text(1, 2.52, 'same verdict after swap', fontsize=11, color=GREEN, fontweight='bold')
+    ax.text(1, 2.52, 'same verdict after swap', fontsize=11, color=GRAY, fontweight='bold')
     ax.text(66, 2.52, 'favors first position', fontsize=11, color=RED, fontweight='bold')
     ax.set_xlim(0, 100)
     ax.set_ylim(-0.5, 2.85)
@@ -188,7 +219,7 @@ def designs():
         sp.save(fig, HERE / f'{name}.svg')
 
 def wilson_fig():
-    """Wald against Wilson at 50 tasks (§13.5.2, figure 4 panel B)."""
+    """Wald against Wilson at 50 tasks (§13.5.2, figure 3 panel B)."""
     n = 50
     fig, ax = plt.subplots(figsize=(5.6, 2.5))
     ax.axvspan(-8, 0, color=RED_L)
@@ -247,7 +278,9 @@ def run_curves():
             ax.text(8.15, pw[-1] + 2, f'pass$^{runs}$\n50.0%', va='center', fontsize=13, color=PURPLE, fontweight='bold')
         else:
             ax.text(8.15, at[-1] - 6, '75.0%', va='center', fontsize=13, color=BLUE)
-    ax.text(1.2, 36, 'solid: candidate_v2\ndashed: baseline_v1', fontsize=12.5, color=GRAY)
+    ax.text(4.1, 90.5, 'candidate_v2', ha='right', fontsize=12.5, color=BLUE)
+    ax.text(5.6, 64.5, 'baseline_v1', ha='center', fontsize=12.5, color=BLUE)
+    ax.text(5.0, 46, 'both configurations', ha='center', fontsize=12.5, color=PURPLE)
     ax.set_xlim(0.7, runs + 0.1)
     ax.set_ylim(30, 100)
     ax.set_xticks([1, 2, 4, 6, 8])
@@ -331,7 +364,7 @@ def gym():
     """Trial sandbox and grading boundary (after figure 2, §13.3.4)."""
     for step in (1, 2, 3):
         b = []
-        b.append(box(15, 15, 420, 450, '#fffbeb', AMBER))
+        b.append(box(15, 15, 408, 450, '#fffbeb', AMBER))
         b.append(text(225, 50, 'Task sandbox, one per trial', 22, AMBER, weight='bold'))
         b.append(box(45, 75, 360, 70, PURPLE_L, PURPLE))
         b.append(text(225, 108, 'agent under test', 22, PURPLE, weight='bold'))
@@ -350,7 +383,7 @@ def gym():
         b.append(text(225, 450, 'credentials, discard the layer', 19, GRAY))
         if step >= 2:
             b.append(arrow(405, 221, 495, 221, 'a', AMBER, sw=3.5))
-            b.append(text(450, 205, 'ws_r19', 19, AMBER, weight='bold'))
+            b.append(text(461, 205, 'ws_r19', 19, AMBER, weight='bold'))
             b.append(box(500, 15, 385, 450, '#faf5ff', PURPLE))
             b.append(text(692, 50, 'Grading boundary', 22, PURPLE, weight='bold'))
             b.append(box(530, 75, 325, 150, 'white', PURPLE))
@@ -378,9 +411,9 @@ def confusion():
     for step in (1, 2):
         b = []
         x0, y0, cw, ch = (240, 95, 180, 110)
-        b.append(text(x0 + cw, 40, 'Grader under study', 22, GRAY, weight='bold'))
-        b.append(text(x0 + cw / 2, 78, 'accepts', 22, INK, weight='bold'))
-        b.append(text(x0 + 1.5 * cw, 78, 'rejects', 22, INK, weight='bold'))
+        b.append(text(x0 + cw, 32, 'Grader under study', 22, GRAY, weight='bold'))
+        b.append(text(x0 + cw / 2, 68, 'accepts', 22, INK, weight='bold'))
+        b.append(text(x0 + 1.5 * cw, 68, 'rejects', 22, INK, weight='bold'))
         b.append(text(80, y0 + 40, 'Reference', 21, GRAY, weight='bold', anchor='middle'))
         b.append(text(80, y0 + 66, 'assessment', 21, GRAY, weight='bold', anchor='middle'))
         b.append(text(x0 - 22, y0 + ch / 2 + 8, 'fails', 22, INK, anchor='end', weight='bold'))
@@ -402,10 +435,10 @@ def confusion():
 def kappa():
     """Two judges that each pass 90 percent at random (§13.4.3)."""
     b = []
-    x0, y0, c = (140, 70, 150)
-    b.append(text(x0 + c, 30, 'Judge B', 30, GRAY, weight='bold'))
-    b.append(text(x0 + c / 2, 60, 'pass', 28, INK))
-    b.append(text(x0 + 1.5 * c, 60, 'fail', 28, INK))
+    x0, y0, c = (140, 88, 150)
+    b.append(text(x0 + c, 32, 'Judge B', 30, GRAY, weight='bold'))
+    b.append(text(x0 + c / 2, 74, 'pass', 28, INK))
+    b.append(text(x0 + 1.5 * c, 74, 'fail', 28, INK))
     b.append(text(52, y0 + c - 10, 'Judge', 30, GRAY, weight='bold'))
     b.append(text(52, y0 + c + 22, 'A', 30, GRAY, weight='bold'))
     b.append(text(x0 - 12, y0 + c / 2 + 8, 'pass', 28, INK, anchor='end'))
@@ -416,23 +449,30 @@ def kappa():
             agree = i == j
             b.append(box(x0 + j * c, y0 + i * c, c, c, GREEN_L if agree else 'white', GRAY, rx=0, sw=1.5))
             b.append(text(x0 + j * c + c / 2, y0 + i * c + c / 2 + 14, f'{vals[i][j]}%', 38, GREEN if agree else INK, weight='bold'))
-    svg(HERE / 'kappa.svg', 470, 390, '\n'.join(b))
+    svg(HERE / 'kappa.svg', 470, 400, '\n'.join(b))
 
 def recall_thumbs():
-    """Text-free cues: a saga with compensations (Lecture 12) and a staged
-    release (Lecture 14). Shapes only; the slide text carries the words."""
+    """Labeled sketches: a saga with compensations (Lecture 12) and a staged
+    release (Lecture 14), drawn at the size of their slides' columns."""
     b = []
     for i in range(4):
-        x = 20 + i * 120
-        b.append(box(x, 40, 80, 50, GREEN_L if i < 3 else RED_L, GREEN if i < 3 else RED))
+        x = 10 + i * 124
+        b.append(box(x, 40, 92, 56, GREEN_L if i < 3 else RED_L, GREEN if i < 3 else RED))
+        b.append(text(x + 46, 75, f'step {i + 1}' if i < 3 else 'fails', 23, GREEN if i < 3 else RED, weight='bold'))
         if i < 3:
-            b.append(arrow(x + 80, 65, x + 118, 65, 'g'))
-    for i in range(2, 0, -1):
-        x = 20 + i * 120
-        b.append(f'<path d="M{x + 40},92 C{x + 30},140 {x - 50},140 {x - 80 + 40},92" fill="none" stroke="{PURPLE}" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#ap)"/>')
-    svg(HERE / 'thumb_saga.svg', 500, 150, '\n'.join(b))
-    b = [box(20, 30, 460, 40, GRAY_L, GRAY, rx=6), box(20, 30, 46, 40, PURPLE, PURPLE, rx=6), box(20, 90, 460, 40, GRAY_L, GRAY, rx=6), box(20, 90, 230, 40, PURPLE, PURPLE, rx=6), arrow(250, 80, 470, 80, 'p', PURPLE)]
-    svg(HERE / 'thumb_canary.svg', 500, 150, '\n'.join(b))
+            b.append(arrow(x + 92, 68, x + 121, 68, 'g'))
+    b.append(text(10, 24, 'forward steps', 23, GRAY, 'start'))
+    for i in range(3, 0, -1):
+        x = 10 + i * 124
+        b.append(f'<path d="M{x + 38},99 C{x + 28},142 {x - 60},142 {x - 70},100" fill="none" stroke="{PURPLE}" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#ap)"/>')
+    b.append(text(242, 168, 'compensations, in reverse order', 23, PURPLE))
+    svg(HERE / 'recall_saga.svg', 484, 180, '\n'.join(b))
+    b = []
+    for y, w, lab in ((40, 46, 'first, a small share of live traffic'), (150, 230, 'then a larger share')):
+        b.append(text(10, y - 12, lab, 25, INK, 'start'))
+        b.append(box(10, y, 460, 48, GRAY_L, GRAY, rx=6))
+        b.append(box(10, y, w, 48, PURPLE, PURPLE, rx=6))
+    svg(HERE / 'staged_release.svg', 480, 210, '\n'.join(b))
 
 def thumbs_src():
     """Text-free sources for goals and takeaways thumbnails are made by
@@ -460,17 +500,17 @@ def seq_batch():
     n = int(3.0)
     b = [text(6, 26, 'Batch: all 3, every trial', 25, GRAY, 'start', 'bold')]
     for i in range(n):
-        b.append(box(6 + i * 146, 38, 126, 46, GRAY_L, GRAY))
-        b.append(text(69 + i * 146, 70, f'cand. {i + 1}', 24))
+        b.append(box(6 + i * 154, 38, 114, 46, GRAY_L, GRAY))
+        b.append(text(63 + i * 154, 70, f'cand. {i + 1}', 24))
     b.append(text(6, 122, 'Sequential: stop at a pass', 25, PURPLE, 'start', 'bold'))
     for i in range(n):
-        b.append(box(6 + i * 146, 134, 126, 46, PURPLE_L, PURPLE, dash=i > 0))
-        b.append(text(69 + i * 146, 166, f'cand. {i + 1}', 24, PURPLE))
+        b.append(box(6 + i * 154, 134, 114, 46, PURPLE_L, PURPLE, dash=i > 0))
+        b.append(text(63 + i * 154, 166, f'cand. {i + 1}', 24, PURPLE))
         if i < n - 1:
-            b.append(arrow(132 + i * 146, 157, 150 + i * 146, 157, 'p', PURPLE))
+            b.append(arrow(121 + i * 154, 157, 158 + i * 154, 157, 'p', PURPLE))
     b.append(text(6, 212, '1.96 candidates on average', 23, INK, 'start'))
     svg(HERE / 'seq_batch.svg', 440, 222, '\n'.join(b))
 if __name__ == '__main__':
-    for f in (hook, scaffold, verdicts, coverage, zheng, designs, wilson_fig, ranks, run_curves, kapoor, batch, dims, gym, confusion, kappa, recall_thumbs, run_hsa, seq_batch):
+    for f in (hook, hook_recall, scaffold, verdicts, coverage, zheng, designs, wilson_fig, ranks, run_curves, kapoor, batch, dims, gym, confusion, kappa, recall_thumbs, run_hsa, seq_batch):
         f()
         print('wrote', f.__name__)

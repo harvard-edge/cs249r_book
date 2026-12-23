@@ -931,6 +931,49 @@ test('re-selecting the same passage during a countdown still retries', async ({p
   expect(requests).toHaveLength(2);
 });
 
+// Another tab can connect, change or turn off a personal model during the wait.
+const personal = {version: 1, modelChecked: true, enabled: true, provider: 'openai', model: 'constructed-model', endpoint: 'https://api.openai.com/v1/chat/completions', apiKey: 'sk-constructed-key', saveLocally: true};
+for (const [change, before, after] of [
+  ['a personal model is connected', null, personal],
+  ['the personal model is turned off', personal, null],
+  ['the key changes', personal, {...personal, apiKey: 'sk-constructed-second-key'}],
+  ['the model changes', personal, {...personal, model: 'constructed-second-model'}],
+  ['the address changes', personal, {...personal, endpoint: 'https://openrouter.ai/api/v1/chat/completions'}],
+  ['nothing changes', personal, personal],
+]) {
+  test(`an automatic retry goes only to the service that was busy: ${change}`, async ({page}) => {
+    const hosts = [];
+    const cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'};
+    for (const url of [endpoint, 'https://api.openai.com/**', 'https://openrouter.ai/**']) {
+      await page.route(url, async route => {
+        if (route.request().method() !== 'POST') return route.fulfill({headers: cors});
+        hosts.push(new URL(route.request().url()).host);
+        return route.fulfill(hosts.length === 1 ? busyFor(2) : {contentType: 'text/event-stream', headers: cors, body: sse('Answer after waiting.')});
+      });
+    }
+    const store = value => page.evaluate(record => {
+      if (record) localStorage.setItem('socratiq_byok_persisted_v1', JSON.stringify(record)); else localStorage.removeItem('socratiq_byok_persisted_v1');
+    }, value);
+    await page.goto('/vol1/chapter/');
+    await store(before);
+    await select(page, '#passage');
+    await page.getByRole('button', {name: 'Explain this', exact: true}).click();
+    const error = page.locator('#socratiq-reader .reader-error-text');
+    await expect(error).toContainText('Trying again automatically');
+    await store(after);
+    if (before !== after) {
+      await expect(error).toHaveText(/right now\. Wait a moment, then try again\.$/);
+      await page.waitForTimeout(500);
+      expect(hosts).toHaveLength(1);
+      // The reader can still choose to ask the current service.
+      await page.getByRole('button', {name: 'Retry', exact: true}).click();
+    }
+    await ready(page);
+    expect(hosts).toHaveLength(2);
+    expect(hosts[1]).toBe(after ? new URL(after.endpoint).host : new URL(endpoint).host);
+  });
+}
+
 test('leaving a passage during a countdown cancels it and keeps the plain message', async ({page}) => {
   const requests = await stub(page, (entry, count) => (count === 1 ? busyFor(30) : {body: sse('Other passage.')}));
   await page.goto('/vol1/chapter/');

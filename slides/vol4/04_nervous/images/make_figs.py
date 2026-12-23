@@ -124,25 +124,25 @@ def phase(step):
     fig, ax = plot_axes(w, h, left=3.3, bottom=1.0, right=0.3, top=0.15)
     hold, comp, bus = (3.6, 1.8, 7.2)
     y1, y2 = (1.0, 0.0)
-    ax.barh(y1, hold, color=AMBER, height=0.5)
-    ax.barh(y1, comp, left=hold, color=GREEN, height=0.5)
-    ax.text(hold / 2, y1, 'hold\n3.6°', ha='center', va='center', fontsize=FS_S, color='white', fontweight='bold')
-    ax.text(hold + comp / 2, y1 - 0.42, 'compute 1.8°', ha='center', va='top', fontsize=FS_S, color=GREEN_D)
+    ax.barh(y1, hold, color=AMBER, height=0.6)
+    ax.barh(y1, comp, left=hold, color=GREEN, height=0.6)
+    ax.text(hold / 2, y1, 'hold\n3.6°', ha='center', va='center', fontsize=FS_S, color='white', fontweight='bold', linespacing=0.95)
+    ax.text(4.8, y1 - 0.36, 'compute 1.8°', ha='right', va='top', fontsize=FS_S, color=GREEN_D)
     x0 = hold + comp
     if step == 1:
-        ax.add_patch(Rectangle((x0, y1 - 0.25), bus, 0.5, fc='white', ec=SLATE, ls='--', lw=1.2))
-        ax.text(x0 + bus / 2, y1, 'bus cycle 1 ms:  ???', ha='center', va='center', fontsize=FS, color=SLATE, fontweight='bold')
+        ax.add_patch(Rectangle((x0, y1 - 0.3), bus, 0.6, fc='white', ec=SLATE, ls='--', lw=1.2))
+        ax.text(x0 + bus / 2, y1, '1 ms bus:  ?', ha='center', va='center', fontsize=FS, color=SLATE, fontweight='bold')
     else:
-        ax.barh(y1, bus, left=x0, color=SLATE, height=0.5)
+        ax.barh(y1, bus, left=x0, color=SLATE, height=0.6)
         ax.text(x0 + bus / 2, y1, 'bus 7.2°', ha='center', va='center', fontsize=FS, color='white', fontweight='bold')
         tot = x0 + bus
         ax.text(tot + 0.15, y1, '12.6° = 2.5× the allowance', ha='left', va='center', fontsize=FS, color=RED_D, fontweight='bold')
     if step >= 3:
-        ax.barh(y2, bus, color=SLATE, height=0.5)
-        ax.text(bus / 2, y2, 'bus alone 7.2°', ha='center', va='center', fontsize=FS, color='white', fontweight='bold')
+        ax.barh(y2, bus, color=SLATE, height=0.6)
+        ax.text(2.5, y2, 'bus 7.2°', ha='center', va='center', fontsize=FS, color='white', fontweight='bold')
         ax.text(bus + 0.15, y2, 'still over: no tick rate fixes it', ha='left', va='center', fontsize=FS, color=RED_D, fontweight='bold')
     ax.axvline(5.0, color=RED, ls='--', lw=1.5)
-    ax.text(5.0, 1.62, 'allowed 5°', ha='center', va='bottom', fontsize=FS_S, color=RED, fontweight='bold')
+    ax.text(4.8, 1.55, 'allowed 5°', ha='right', va='bottom', fontsize=FS_S, color=RED, fontweight='bold')
     ax.set_yticks([y1, y2])
     ax.set_yticklabels(['1 kHz tick', 'Infinitely fast tick'], fontsize=FS, fontweight='bold')
     ax.set_ylim(-0.45, 1.95)
@@ -155,16 +155,18 @@ def phase(step):
     save_slot(fig, f'phase_step{step}')
 
 def jitter():
-    w, h = (9.4, 4.6)
+    w, h = (9.4, 5.2)
     fig, ax = plot_axes(w, h, left=1.6, bottom=1.0, right=0.2, top=0.55)
     rows = [('p50', 'p50'), ('p99', 'p99'), ('p99.9', 'p999'), ('max', 'maximum')]
     for i, (lab, key) in enumerate(rows):
         y = 3 - i
         lv, hv = ((lambda q, u: q.to(u).magnitude)(getattr({'light': SimpleNamespace(count=60000, maximum=Q_(9876.583008, 'µs'), over_threshold=123, p50=Q_(203.4583282, 'µs'), p99=Q_(251.875, 'µs'), p999=Q_(2347.520792, 'µs')), 'heavy': SimpleNamespace(count=60000, maximum=Q_(35822.5, 'µs'), over_threshold=401, p50=Q_(202.375, 'µs'), p99=Q_(597.6087299, 'µs'), p999=Q_(4945.666833, 'µs'))}[k], key), 'us') for k in ('light', 'heavy'))
-        ax.barh(y + 0.18, lv, color=GRAY, height=0.32)
-        ax.barh(y - 0.18, hv, color=RED, height=0.32)
-        ax.text(lv * 1.12, y + 0.18, f'{lv:,.0f}', va='center', fontsize=FS_S, color=GRAY)
-        ax.text(hv * 1.12, y - 0.18, f'{hv:,.0f}', va='center', fontsize=FS_S, color=RED, fontweight='bold')
+        ax.barh(y + 0.2, lv, color=GRAY, height=0.34)
+        ax.barh(y - 0.2, hv, color=RED, height=0.34)
+        ax.text(lv * 1.12, y + 0.2, f'{lv:,.0f}', va='center', fontsize=FS_S, color=GRAY)
+        # The p99 label would sit on the 1 ms line, so it goes inside its bar
+        inside = hv < 1000 < hv * 2
+        ax.text(hv / 1.08 if inside else hv * 1.12, y - 0.2, f'{hv:,.0f}', va='center', ha='right' if inside else 'left', fontsize=FS_S, color='white' if inside else RED, fontweight='bold', zorder=5)
     ax.axvline(1000.0, color=SLATE, ls='--', lw=1.2)
     ax.text(1000.0, 3.62, 'one period, 1 ms', ha='center', va='bottom', fontsize=FS_S, color=SLATE)
     ax.text(380000, 3.2, 'ordinary load', color=GRAY, fontsize=FS_S, fontweight='bold', va='center', ha='right')
@@ -183,17 +185,17 @@ def jitter():
     save_slot(fig, 'jitter')
 
 def relay():
-    w, h = (8.6, 4.3)
+    w, h = (8.6, 4.6)
     fig, ax = plot_axes(w, h, left=0.2, bottom=1.0, right=0.2, top=0.1)
     rows = [('Safety relay, E-STOP, typical', 'relay_typ', 'd_relay_typ', GREEN), ('Safety relay, E-STOP, maximum', 'relay_max', 'd_relay_max', GREEN_D), ('Laptop 1 ms task, worst seen', 'jit_max_heavy_ms', 'd_jit_heavy', RED)]
     for i, (lab, tk, dk, c) in enumerate(rows):
         y = 2 - i
         v = {'d_relay_typ': 10.0, 'd_relay_max': 20.0, 'd_jit_heavy': 35.8}[dk]
-        ax.barh(y - 0.12, v, color=c, height=0.36)
-        ax.text(0.3, y + 0.25, lab, fontsize=FS_S, color=c, fontweight='bold', va='bottom')
-        ax.text(v + 0.6, y - 0.12, f"{ {'d_relay_typ': '10', 'd_relay_max': '20', 'd_jit_heavy': '35.8'}[dk]} ms = { {'d_relay_typ': '15', 'd_relay_max': '30', 'd_jit_heavy': '53.7'}[dk]} mm", fontsize=FS_S, va='center', color=c)
+        ax.barh(y - 0.2, v, color=c, height=0.36)
+        ax.text(0.0, y + 0.03, lab, fontsize=FS_S, color=c, fontweight='bold', va='bottom')
+        ax.text(v + 0.6, y - 0.2, f"{ {'d_relay_typ': '10', 'd_relay_max': '20', 'd_jit_heavy': '35.8'}[dk]} ms = { {'d_relay_typ': '15', 'd_relay_max': '30', 'd_jit_heavy': '53.7'}[dk]} mm", fontsize=FS_S, va='center', color=c)
     ax.set_xlim(0, 62)
-    ax.set_ylim(-0.5, 2.65)
+    ax.set_ylim(-0.55, 2.4)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Delay before the drives lose torque (ms)', fontsize=FS_S)
@@ -203,7 +205,7 @@ def twoproc(step):
     w, h = (14.6, 5.0)
     fig, ax = canvas(w, h)
     box(ax, 0.1, 3.4, 9.6, 1.55, fc=NAVY_L, ec=NAVY, lw=1.4)
-    ax.text(0.25, 4.72, 'Application processor (may only propose)', fontsize=FS, color=NAVY, fontweight='bold', va='center')
+    ax.text(0.25, 4.72, 'Application processor (may only propose)', fontsize=FS_S, color=NAVY, fontweight='bold', va='center')
     box(ax, 0.3, 3.5, 2.7, 0.85, 'Chunk policy\n20 Hz', fc='white', ec=BLUE, ls='--')
     box(ax, 3.5, 3.5, 2.7, 0.85, 'Intent model\n2 Hz', fc='white', ec=NAVY)
     box(ax, 6.7, 3.5, 2.8, 0.85, 'Perception', fc='white', ec=NAVY)
@@ -213,7 +215,7 @@ def twoproc(step):
     ax.text(2.1, 2.97, 'Untrusted board link: CRC and sequence number', fontsize=FS_S, color=GRAY, va='center')
     if step >= 2:
         box(ax, 0.1, 0.1, 9.6, 2.45, fc=GREEN_L, ec=GREEN, lw=1.4)
-        ax.text(0.25, 2.33, 'Safety microcontroller (may command)', fontsize=FS, color=GREEN_D, fontweight='bold', ha='left', va='center')
+        ax.text(1.85, 2.33, 'Safety microcontroller (may command)', fontsize=FS_S, color=GREEN_D, fontweight='bold', ha='left', va='center')
         arrow(ax, 1.65, 3.5, 1.65, 2.05, BLUE, ls='--')
         box(ax, 0.3, 0.95, 2.7, 1.1, 'Mailbox\n(own SRAM)', fc='white', ec=GREEN)
         box(ax, 3.5, 0.8, 2.9, 1.3, 'Permission tick\n1 kHz: freshness,\nlease, limits', fc='white', ec=GREEN_D, lw=1.6, fs=FS_S)
@@ -260,23 +262,26 @@ def queue(step):
     save_slot(fig, f'queue_step{step}')
 
 def mailbox_meas(step):
-    w, h = (11.0, 3.9)
-    fig, ax = plot_axes(w, h, left=0.2, bottom=1.0, right=0.2, top=0.1)
-    rows = [('Blocking mutex', 'mbx_mutex_max', RED, '3,766 µs; 99 reads over 1 ms'), ('One try-lock (as ros2_control)', 'mbx_trylock_max', GREEN, '4.4 µs'), ('One-attempt seqlock', 'mbx_seqlock_max', GREEN_D, '3.7 µs; 358 torn reads rejected')]
-    for i, (lab, key, c, txt) in enumerate(rows):
+    w, h = (14.6, 4.5)
+    fig, ax = plot_axes(w, h, left=4.6, bottom=1.0, right=0.2, top=0.5)
+    rows = [('Blocking mutex', 'waits for the lock', 3766.0, RED, '3,766 µs'), ('One try-lock (ros2_control)', 'asks once, then moves on', 4.4, GREEN, '4.4 µs'), ('One-attempt seqlock', 'copies, then checks a counter', 3.7, GREEN_D, '3.7 µs')]
+    ax.axvline(1000.0, color=SLATE, ls='--', lw=1.2, zorder=3)
+    ax.text(1000.0, 2.55, 'one tick, 1 ms', fontsize=FS_S, color=SLATE, va='bottom', ha='center')
+    for i, (lab, how, mx, c, txt) in enumerate(rows):
         y = 2 - i
-        ax.text(0.12, y + 0.26, lab, fontsize=FS_S, fontweight='bold', color=c, va='bottom')
+        ax.text(0.085, y + 0.17, lab, fontsize=FS, fontweight='bold', color=c, va='center', ha='right')
+        ax.text(0.085, y - 0.19, how, fontsize=FS_S, color=GRAY, va='center', ha='right')
         if step >= 2:
-            mx = {'#DC2626': 3766.0, '#059669': 4.4, '#047857': 3.7}[c]
-            ax.barh(y - 0.1, mx, left=0.1, color=c, height=0.36)
-            ax.text(mx * 1.25, y - 0.1, txt, fontsize=FS_S, color=c, va='center', fontweight='bold', zorder=5, bbox=dict(fc='white', ec='none', pad=0.5))
+            ax.barh(y, mx, left=0.1, color=c, height=0.5)
+            ax.text(mx * 1.3, y, txt, fontsize=FS, color=c, va='center', fontweight='bold')
         else:
-            ax.text(0.15, y - 0.1, '?', fontsize=FS, color=c, va='center', fontweight='bold')
-    ax.axvline(1000.0, color=SLATE, ls='--', lw=1.2)
-    ax.text(1000.0 * 1.15, 2.45, 'one tick', fontsize=FS_S, color=SLATE, va='bottom')
+            ax.text(0.15, y, '?', fontsize=FS, color=c, va='center', fontweight='bold')
+    if step >= 2:
+        ax.text(130000.0, 2, '99 reads over 1 ms', fontsize=FS_S, color=RED, va='center')
+        ax.text(1400.0, 0, '358 torn reads rejected', fontsize=FS_S, color=GREEN_D, va='center')
     ax.set_xscale('log')
     ax.set_xlim(0.1, 30000000.0)
-    ax.set_ylim(-0.55, 2.7)
+    ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.minorticks_off()
     ax.set_xticks([0.1, 1, 10, 100, 1000, 10000])
@@ -341,7 +346,6 @@ def lease(step):
     if step >= 2:
         ax.add_patch(Rectangle((stall, yP - 0.22), x_end - stall, 0.44, fc=RED_L, ec=RED, hatch='///', lw=1))
         ax.text(stall + 25, yP + 0.33, 'stalled', fontsize=FS_S, color=RED_D, ha='center', fontweight='bold')
-        ax.text(122, yA - 0.04, 'seq=10 unchanged\nlease: 60 to 0 ms', fontsize=FS_S - 1, color=SLATE, ha='center', va='center', bbox=dict(fc='#F1F5F9', ec=SLATE, lw=0.8, pad=2.0))
         ax.barh(yL, lease_ms, left=last, color=GREEN, height=0.44)
         ax.text(last + lease_ms / 2, yL, 'lease 60 ms', color='white', fontsize=FS, fontweight='bold', ha='center', va='center')
         ax.barh(yD, expiry, left=0, color=SLATE, height=0.45)
@@ -350,11 +354,11 @@ def lease(step):
         ax.barh(yD, brake - expiry, left=expiry, color=AMBER, height=0.45)
         ax.barh(yD, x_end - brake, left=brake, color=RED, height=0.45)
         ax.text((brake + x_end) / 2, yD, 'stop', color='white', fontsize=FS_S, ha='center', va='center', fontweight='bold')
-        ax.axvline(expiry, color=GREEN_D, ls='--', lw=1)
+        ax.plot([expiry, expiry], [yD - 0.22, 3.55], color=GREEN_D, ls='--', lw=1)
         ax.axvline(brake, color=RED, ls='--', lw=1.2)
         ax.text((brake + x_end) / 2, yA, 'tick + bus\n+ onset 22 ms', fontsize=FS_S - 1, color=AMBER, ha='center', va='center', fontweight='bold')
         ax.annotate('', xy=(brake, -0.72), xytext=(last, -0.72), arrowprops=dict(arrowstyle='<->', color=RED_D, lw=1.2))
-        ax.text((last + brake) / 2 - 5, -0.64, '82 ms = 123 mm to brake onset', fontsize=FS_S, color=RED_D, ha='center', va='bottom', fontweight='bold', zorder=5, bbox=dict(fc='white', ec='none', pad=0.5))
+        ax.text((last + brake) / 2, -0.64, '82 ms = 123 mm', fontsize=FS_S, color=RED_D, ha='center', va='bottom', fontweight='bold', zorder=5, bbox=dict(fc='white', ec='none', pad=0.5))
     ax.set_yticks([yP, yA, yL, yD])
     ax.set_yticklabels(['Chunk policy', 'Admission', 'Lease', 'Drives'], fontsize=FS, fontweight='bold')
     ax.tick_params(axis='y', length=0)
@@ -412,17 +416,22 @@ def leaserule(step):
     save_slot(fig, f'leaserule_step{step}')
 
 def timers():
-    w, h = (8.2, 5.0)
+    w, h = (8.4, 4.9)
     fig, ax = canvas(w, h)
-    items = [('Evidence deadline passes', NAVY), ('Chunk lease (60 ms) expires', GREEN_D), ('Host heartbeat silent 30 ms', SLATE), ('Protective scanner trips', RED)]
+    items = [('Evidence deadline passes', SLATE), ('Chunk lease (60 ms) expires', GREEN_D), ('Host heartbeat silent 30 ms', SLATE), ('Protective scanner trips', SLATE)]
+    xb = 4.72
+    mids = []
     for i, (lab, c) in enumerate(items):
-        y = 4.0 - i * 0.95
-        box(ax, 0.1, y, 4.3, 0.72, lab, fc='white', ec=c, tc=c, fs=FS_S, bold=False)
-        arrow(ax, 4.4, y + 0.36, 5.0, 2.92, c, lw=1.2)
-    box(ax, 5.0, 2.35, 3.1, 1.15, 'Earliest one\nends authority', fc=RED_L, ec=RED, tc=RED_D, bold=True, fs=FS_S)
-    arrow(ax, 6.55, 2.35, 6.55, 1.72, RED)
-    box(ax, 5.0, 1.05, 3.1, 0.65, 'State-matched stop', fc='white', ec=RED, tc=RED_D, fs=FS_S, bold=True)
-    box(ax, 0.1, 0.1, 8.0, 0.8, 'Only an admitted chunk renews the lease.\nA heartbeat never does.', fc=GREEN_L, ec=GREEN, tc=GREEN_D, fs=FS_S, bold=True)
+        y = 4.1 - i * 0.95
+        mids.append(y + 0.36)
+        box(ax, 0.1, y, 4.3, 0.72, lab, fc='white', ec=c, tc=TEXT, fs=FS_S)
+        ax.plot([4.4, xb], [y + 0.36] * 2, color=SLATE, lw=1.4)
+    ax.plot([xb, xb], [mids[-1], mids[0]], color=SLATE, lw=1.4, solid_capstyle='projecting')
+    arrow(ax, xb, 3.51, 5.05, 3.51, SLATE)
+    box(ax, 5.05, 2.92, 3.25, 1.18, 'Earliest one\nends authority', fc=RED_L, ec=RED, tc=RED_D, bold=True, fs=FS_S)
+    arrow(ax, 6.67, 2.92, 6.67, 2.02, RED)
+    box(ax, 5.05, 1.25, 3.25, 0.77, 'State-matched stop', fc='white', ec=RED, tc=RED_D, fs=FS_S, bold=True)
+    ax.text(0.1, 0.4, 'Only an admitted chunk renews the lease.', fontsize=FS, color=GREEN_D, fontweight='bold', va='center')
     save_slot(fig, 'timers')
 
 def events():
@@ -449,7 +458,7 @@ def rta(step):
     y1, y2 = (1.0, 0.0)
     c0, c, b, i_, r, d = (_NUMS[k] for k in ('c_unloaded', 't_wcet', 'rta_b', 'rta_i', 'rta_r', 'rta_d'))
     ax.barh(y1, c0, color=GRAY, height=0.45)
-    ax.text(c0 + 4, y1, '135 µs, one unloaded run', va='center', fontsize=FS_S, color=GRAY)
+    ax.text(c0 + 4, y1, '135 µs, one unloaded run (illustrative)', va='center', fontsize=FS_S, color=GRAY)
     ax.barh(y2, c0, color=GREEN, height=0.45)
     ax.add_patch(Rectangle((c0, y2 - 0.225), c - c0, 0.45, fc=GREEN_L, ec=GREEN, hatch='///'))
     ax.text(c / 2, y2 - 0.38, 'C = 250 (declared WCET)', ha='center', va='top', fontsize=FS_S, color=GREEN_D, fontweight='bold')
@@ -465,7 +474,7 @@ def rta(step):
         ax.annotate('', xy=(d, y2), xytext=(r, y2), arrowprops=dict(arrowstyle='<->', color=RED_D, lw=1.2))
         ax.text(d + 4, y2, 'margin 60', va='center', fontsize=FS_S, color=RED_D, fontweight='bold')
     ax.set_yticks([y1, y2])
-    ax.set_yticklabels(['Observed', 'Bound'], fontsize=FS, fontweight='bold')
+    ax.set_yticklabels(['One run', 'Bound'], fontsize=FS, fontweight='bold')
     ax.tick_params(axis='y', length=0)
     ax.spines['left'].set_visible(False)
     ax.set_xlim(0, 480)
@@ -485,7 +494,9 @@ def runmax():
         ax.plot(ns, p99, color=c, lw=1.5, ls='--')
     ax.text(60000, 35822.5 * 1.15, 'max 35.8 ms', ha='right', va='bottom', fontsize=FS_S, color=RED, fontweight='bold')
     ax.text(60000, 597.6087299 * 1.2, 'p99 598 µs', ha='right', va='bottom', fontsize=FS_S, color=RED)
-    ax.text(12, 25000, 'solid: largest so far\ndashed: p99 so far', fontsize=FS_S, color=TEXT, va='bottom')
+    ax.text(150, 6900, 'all 18 cores loaded', fontsize=FS_S, color=RED, va='bottom', fontweight='bold')
+    ax.text(1450, 2900, 'ordinary load', fontsize=FS_S, color=GRAY, va='top', fontweight='bold')
+    ax.text(12, 35000, 'solid: largest so far\ndashed: p99 so far', fontsize=FS_S, color=TEXT, va='bottom')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(10, 70000)
@@ -549,11 +560,11 @@ def solewriter(step):
 
 def pathfinder(step):
     """Priority inversion on Mars Pathfinder (Jones 1997), schematic: no time scale."""
-    w, h = (15.6, 4.7)
+    w, h = (15.6, 5.0)
     fig, ax = canvas(w, h)
     x0, sc, lh = (3.85, 2.02, 0.42)
     lanes = [('Bus task (high)', NAVY), ('Comms task (medium)', AMBER), ('Weather task (low)', SLATE)]
-    panels = [('As flown, without priority inheritance', [3.8, 3.25, 2.7], 4.5, 1), ('The fix, with priority inheritance', [1.55, 1.0, 0.45], 2.25, 2)]
+    panels = [('As flown, without priority inheritance', [4.08, 3.54, 3.0], 4.78, 1), ('The fix, with priority inheritance', [1.53, 0.99, 0.45], 2.23, 2)]
     for title, ys, ty, k in panels:
         if step < k:
             continue

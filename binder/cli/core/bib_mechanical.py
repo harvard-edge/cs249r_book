@@ -14,6 +14,7 @@ from binder.cli.core.bib_parser import (
     Field,
     format_entry,
     parse_bib,
+    replace_entries,
 )
 
 
@@ -156,20 +157,11 @@ def _apply_to_entry_fields(entry) -> int:
 
 def apply_mechanical_fixes_to_text(text: str) -> str:
     """Return bibliography text with deterministic section 5 fixes applied."""
-    entries, preamble = parse_bib(text)
+    entries, _ = parse_bib(text)
     for entry in entries:
         _apply_to_entry_fields(entry)
 
-    out: list[str] = []
-    if preamble and preamble[0].strip():
-        # One newline, not two: bibtex-tidy strips a blank line between a
-        # leading comment block and the first entry, so emitting one here
-        # would make `bib normalize` and that hook undo each other.
-        out.append(preamble[0].rstrip() + "\n")
-    for entry in entries:
-        out.append(format_entry(entry, align_col=0))
-        out.append("\n\n")
-    return "".join(out).rstrip() + "\n"
+    return replace_entries(text, [format_entry(entry, align_col=0) for entry in entries])
 
 
 def apply_mechanical_fixes_to_file(

@@ -13,7 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
-from mlsysim.fmt import MarkdownStr, fmt_word
+from mlsysim.fmt import fmt_word
 from mlsysim.physics.statistics import calc_poisson_reserve, calc_poisson_tail
 
 
@@ -25,10 +25,6 @@ def fx(x, nd):
 
 def r(x, nd):
     return float(fx(x, nd))
-
-
-def ints(x):
-    return f"{x:,.0f}"
 
 
 def pct(x, nd=0):
@@ -76,28 +72,23 @@ def numbers() -> dict:
     near(private_gb, res.private_memory.to("GB").magnitude, 1e-9)
     ratio = r(private_gb, 1) / r(pool_gb, 1)
     assert fx(ratio, 1) == fx(res.memory_ratio, 1), (ratio, res.memory_ratio)
-    n["initialreserve"] = MarkdownStr(fmt_word(sc.initial_reserve).capitalize())
+    assert sc.initial_reserve == 1                                   # the sheet says "one standby"
     n.update(lam=fx(lam, 0), hold=fx(hold, 0), restore=fx(restore_ms, 0), restoresec=fx(restore_ms / 1000, 3),
              guestmib=fx(guest_mib, 0), guestgb=fx(guest_gb, 3), dirty=fx(dirty_mb, 0), standby=fx(standby_mb, 0),
              target=pct(target, 1), active=fx(active, 0), mu=fx(mu, 2), pone=pct(p1, 2), ptwo=pct(p2, 3),
-             reserve=f"{reserve}", activegb=fx(active_gb, 1), standbygb=fx(standby_gb, 3),
-             poolgb=fx(pool_gb, 1), privategb=fx(private_gb, 1), memratio=fx(ratio, 1),
-             privatemib=ints(active * guest_mib))
-    assert fx(active * guest_mib * 2**20 / 1e9, 1) == fx(private_gb, 1)   # 307,200 MiB is the printed 322.1 GB
+             reserve=f"{reserve}", poolgb=fx(pool_gb, 1), privategb=fx(private_gb, 1), memratio=fx(ratio, 1))
+    assert fx(active * guest_mib * 2**20 / 1e9, 1) == fx(private_gb, 1)   # 600 images of 512 MiB are the printed 322.1 GB
 
-    # ---- Your turn. ASSUMED: restores contend under burst concurrency and take 120 ms (8x), all else equal
+    # ---- Your turn. ASSUMED: on a loaded host each restore takes 120 ms (8x), all else equal
     slow_ms = 120
     mu_s = lam * slow_ms / 1000
     tails = [tail(mu_s, s) for s in range(1, 6)]
     reserve_s = calc_poisson_reserve(mu_s, target)
     assert reserve_s == 4 and tails[2] > target > tails[3]
     near(tails[3], calc_poisson_tail(mu_s, 4), 1e-12)
-    pool_s = r(guest_gb, 3) + active_gb + reserve_s * standby_mb / 1000
     n.update(slow=fx(slow_ms, 0), slowsec=fx(slow_ms / 1000, 2), muslow=fx(mu_s, 2),
-             muslowsq=fx(mu_s ** 2 / 2, 4), muslowcube=fx(mu_s ** 3 / 6, 5),
              sone=pct(tails[0], 1), stwo=pct(tails[1], 2), sthree=pct(tails[2], 2), sfour=pct(tails[3], 3),
-             reserveslow=f"{reserve_s}", addedmb=fx((reserve_s - reserve) * standby_mb, 0),
-             poolslowgb=fx(pool_s, 1))
+             reserveslow=f"{reserve_s}", addedreserve=f"{reserve_s - reserve}", addedmb=fx((reserve_s - reserve) * standby_mb, 0))
 
     # ---- Check yourself Q1. ASSUMED: 200 parser calls of 5 ms, the chapter's 15 ms setup, a 20 percent cap
     ea = SC.ParserCallsEnvelopeSetup
@@ -111,8 +102,8 @@ def numbers() -> dict:
     assert w_cap > work
     n.update(qcalls=f"{calls}", qwork=fx(work, 0), qcap=pct(cap), qcapfrac=fx(cap, 1), qcapleft=fx(1 - cap, 1),
              qfresh=fx(fresh / 1000, 1), qkept=fx(kept / 1000, 3), qspeed=fx(r(fresh / 1000, 1) / r(kept / 1000, 3), 1),
-             qstep=fx(setup + work, 0), qusefulsec=fx(calls * work / 1000, 0),
-             qshare=pct(share), qwcap=fx(w_cap, 0), chapcap=pct(ea.overhead_cap))
+             qstep=fx(setup + work, 0),
+             qshare=pct(share), qwcap=fx(w_cap, 0))
 
     # ---- Mistake: first-write granularity (chapter: WorkspaceCost, nbk-08-workspace-copy-vs-overlay)
     wc = SC.CopyOnWriteRepairWorkspaces

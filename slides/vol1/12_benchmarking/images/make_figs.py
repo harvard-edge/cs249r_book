@@ -68,26 +68,11 @@ for k in (1, 2, 3):
     ax.set_xlabel('Efficiency (TOPS per watt)')
     tag(ax, 'Illustrative (Benchmarking, §12.7)', (0.0, -0.5))
     sp.save(fig, out / f'hook_step{k}.svg')
-tail_rows = [dict(label='One leaf, median', value=1.0, color='memory', text='1 ms', step=1), dict(label='One leaf, p99', value=10.0, color='memory', text='10 ms', step=1), dict(label='All leaves, median', value=40.0, color='danger', text='40 ms', step=2), dict(label='All leaves, p99', value=140.0, color='danger', text='140 ms  (14× one leaf)', step=2)]
-TAIL_LO, TAIL_HI = (150, 200)
-gap_rows = [dict(label='Model-only mean', value=15, color='neutral', text='15 ms', step=3), dict(label='Production p99', value=TAIL_HI, color='danger', text='150 to 200 ms', step=3)]
-for k in (1, 2, 3):
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(5.8, 3.3), gridspec_kw=dict(height_ratios=[2.0, 1.0], hspace=0.75))
+tail_rows = [dict(label='One server, median', value=1.0, color='memory', text='1 ms', step=1), dict(label='One server, p99', value=10.0, color='memory', text='10 ms', step=1), dict(label='All servers, median', value=40.0, color='danger', text='40 ms', step=2), dict(label='All servers, p99', value=140.0, color='danger', text='140 ms  (14×)', step=2)]
+for k in (1, 2):
+    fig, ax = plt.subplots(figsize=(5.8, 2.3))
     bars(ax, tail_rows, k, xmax=215)
     ax.set_xlabel('Latency (ms), measured Google service')
-    bars(ax2, gap_rows, k, xmax=215)
-    if k >= 3:
-        ax2.barh(0, TAIL_HI - TAIL_LO, left=TAIL_LO, color=C['danger_l'], height=0.62)
-        deadline = 33.0
-        ax2.plot([deadline, deadline], [-0.31, 0.31], color='white', lw=2)
-        ax2.text(deadline + 3, 0, '33 ms frame deadline', color='white', fontsize=10, fontweight='bold', va='center')
-        tag(ax2, 'Illustrative (Benchmarking, §12.10)', (0.62, 1.12))
-    else:
-        for side in ('bottom',):
-            ax2.spines[side].set_visible(False)
-        ax2.set_xticks([])
-        ax2.grid(False)
-    ax2.set_xlabel('Latency (ms)' if k >= 3 else '')
     sp.save(fig, out / f'tail_step{k}.svg')
 stall = (300, 800)
 for k in (1, 2, 3):
@@ -104,7 +89,8 @@ for k in (1, 2, 3):
             continue
         ax.add_patch(Rectangle((t, y - 0.18), 20, 0.36, color=C['memory']))
         t += 35
-    ax.text(-15, y, 'Closed loop', ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
+    ax.text(-15, y + 0.17, 'Closed loop', ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
+    ax.text(-15, y - 0.19, 'waits for each reply', ha='right', va='center', fontsize=10, color=C['text'])
     ax.text(1010, y, '1 slow request', va='center', fontsize=11, fontweight='bold', color=C['danger'])
     y = 0.6
     slow = 0
@@ -116,10 +102,11 @@ for k in (1, 2, 3):
             slow += 1
         else:
             ax.add_patch(Rectangle((a_, y - 0.18), 20, 0.36, color=C['memory'], alpha=alpha))
-    ax.text(-15, y, 'Open loop', ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=alpha)
+    ax.text(-15, y + 0.17, 'Open loop', ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=alpha)
+    ax.text(-15, y - 0.19, 'sends on a schedule', ha='right', va='center', fontsize=10, color=C['text'], alpha=alpha)
     ax.text(1010, y, f'{slow} slow requests', va='center', fontsize=11, fontweight='bold', color=C['danger'], alpha=alpha)
     if k >= 3:
-        ax.text(500, -0.34, f'Coordinated omission: closed loop hides {slow - 1} of {slow} slow requests', ha='center', va='center', fontsize=11, fontweight='bold', color=C['danger'], bbox=dict(facecolor=C['danger_l'], edgecolor=C['danger'], boxstyle='round,pad=0.25', lw=1.2))
+        ax.text(500, -0.34, f'Coordinated omission: closed loop hides {slow - 1} of {slow} slow requests', ha='center', va='center', fontsize=11, fontweight='bold', color=C['danger'])
     ax.set_xlim(0, 1000)
     ax.set_ylim(-0.62, 2.55)
     ax.set_yticks([])
@@ -179,7 +166,7 @@ def async_timing_svg(step):
 
 for k in (1, 2, 3):
     async_timing_svg(k)
-tiers = [('ML layers', 'one GEMM\nkernel', 'Micro'), ('ML model', 'ResNet-50\nforward pass', 'Macro'), ('AI task', '+ decode,\npostprocess', 'Application'), ('End to end', '+ network,\nqueue, storage', 'End to end')]
+tiers = [('ML layers', 'one GEMM\nkernel', 'Micro'), ('ML model', 'ResNet-50\nforward pass', 'Macro'), ('AI task', '+ decode,\npostprocess', 'Application'), ('End to end', '+ network,\nstorage', 'End to end')]
 for k in (1, 2, 3, 4):
     fig, ax = plt.subplots(figsize=(5.8, 2.5))
     ax.set_xlim(0, 100)
@@ -197,23 +184,18 @@ for k in (1, 2, 3, 4):
     ax.add_patch(FancyBboxPatch((0.8, 12.5), right - 0.8, 25.5, boxstyle='round,pad=0.3', fc='none', ec='#A51C30', lw=2.6))
     ax.text(0.8, 43, 'Timed region', color='#A51C30', fontsize=11, fontweight='bold')
     sp.save(fig, out / f'granularity_step{k}.svg')
-mfu_rows = [dict(label='Roofline ceiling', value=CEIL, color='compute', text='40,200 images/s', step=1), dict(label='MLPerf, per H100', value=MEASURED, color='danger', text='about 5,000 (chapter estimate)', step=3, pending='???', pending_from=2)]
-for k in (1, 2, 3, 4):
+mfu_rows = [dict(label='Roofline ceiling', value=CEIL, color='compute', text='40,200 images/s', step=1), dict(label='MLPerf v3.1, per H100', value=MEASURED, color='danger', text='about 5,000 images/s', step=3, pending='???', pending_from=2)]
+for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 2.0))
     bars(ax, mfu_rows, k, xmax=56000)
     if k >= 3:
         ax.annotate('', xy=(MEASURED, 0.5), xytext=(CEIL, 0.5), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.4))
         ax.text(CEIL + 800, 0.5, '8.0× below', ha='left', va='center', fontsize=12, fontweight='bold', color=C['text'])
-    if k >= 4:
-        ax.plot([4660.587279, 7039.662034], [-0.42, -0.42], color=C['text'], lw=2)
-        for x in (4660.587279, 7039.662034):
-            ax.plot([x, x], [-0.52, -0.32], color=C['text'], lw=2)
-        ax.text(7039.662034 + 550, -0.42, 'MLPerf v4.0 logs: 7,040 (8 GPUs), 4,660 (64 GPUs)', va='center', fontsize=11, color=C['text'])
-    ax.set_ylim(-0.75, 1.6)
+    ax.set_ylim(-0.6, 1.6)
     ax.set_xlabel('Training throughput (images/s per H100)')
     sp.save(fig, out / f'mfu_step{k}.svg')
 for k in (1, 2, 3):
-    fig, axes = plt.subplots(1, 3, figsize=(4.3, 2.35), gridspec_kw=dict(width_ratios=[3, 2, 2], wspace=0.5))
+    fig, axes = plt.subplots(1, 3, figsize=(5.4, 2.7), gridspec_kw=dict(width_ratios=[3, 2, 2], wspace=0.42))
     a1, a2, a3 = axes
     iso = [50, 15, 2]
     a1.bar([0, 1, 2], iso, color=[C['data'], C['data'], C['compute']], width=0.62)
@@ -237,7 +219,7 @@ for k in (1, 2, 3):
     a2.bar([0, 1], model, color=[C['data'], C['compute']], width=0.62, alpha=al2)
     a2.bar([0, 1], [e2e[0] - model[0], e2e[1] - model[1]], bottom=model, color=C['network_l'], hatch='///', edgecolor=C['network'], width=0.62, alpha=al2)
     for x, v, key in zip([0, 1], e2e, ('edge_e2e_host', 'edge_e2e_acc')):
-        a2.text(x, v + 1.5, f"{ {18: '18', 6: '6'}[v]} ms", ha='center', fontsize=10.5, fontweight='bold', alpha=al2)
+        a2.text(x + (0.16 if x == 0 else 0.1), v + 1.5, f"{ {18: '18', 6: '6'}[v]} ms", ha='center', fontsize=10.5, fontweight='bold', alpha=al2)
     a2.text(0.5, 32, '3×', ha='center', fontsize=13, fontweight='bold', color=C['compute'], alpha=al2)
     a2.text(0.5, 47, 'hatched:\nprep + link', ha='center', fontsize=9, color=C['network'], alpha=al2)
     a2.set_ylim(0, 62)
@@ -251,12 +233,12 @@ for k in (1, 2, 3):
         a3.text(x, ev_[x] + 0.06, v, ha='center', fontsize=10.5, fontweight='bold', alpha=al3)
     a3.set_ylim(0, 2.5)
     a3.set_xlim(-0.6, 1.6)
-    a2.set_xlim(-0.6, 1.6)
+    a2.set_xlim(-0.7, 1.6)
     a3.set_xticks([0, 1])
     a3.set_xticklabels(['CPU', 'Acc.'], fontsize=10)
     a3.set_title('Energy (mJ)', fontsize=11.5, fontweight='bold', alpha=al3)
     a3.set_yticks([0, 1, 2])
-    tag(a1, 'Illustrative (Lighthouse 12.2)', (0.0, -0.5))
+    tag(a1, 'Illustrative (Lighthouse 12.2)', (0.0, -0.33))
     sp.save(fig, out / f'waterfall_step{k}.svg')
 lee_rows = [dict(label='iPhone Xs, TFLite GPU', value=2.3, color='compute', text='2.3 ms', step=1), dict(label='iPhone Xs, Metal (MPSCNN)', value=4.1, color='compute', text='4.1 ms', step=1), dict(label='iPhone Xs, Core ML', value=7.1, color='compute', text='7.1 ms  (3.1×)', step=1), dict(label='Pixel 3, TFLite GPU', value=12.5, color='memory', text='12.5 ms', step=2), dict(label='Pixel 3, TFLite CPU', value=51.7, color='memory', text='51.7 ms  (4.1×)', step=2)]
 for k in (1, 2):
@@ -302,6 +284,7 @@ for k in (1, 2):
     a1.set_xticks([0, 1])
     a1.set_xticklabels(['Single-\nStream', 'Offline'], fontsize=10)
     a1.set_ylim(0, 55000)
+    a1.set_xlim(-0.75, 1.5)
     a1.set_yticks([0, 20000, 40000])
     a1.set_yticklabels(['0', '20k', '40k'])
     a1.set_ylabel('images/s')
@@ -314,23 +297,23 @@ for k in (1, 2):
     kilo = [f'{v / 1000:.0f}k' for v in vals]
     for x, v, lab in zip(xs, vals, [kilo[0], f'{kilo[1]}\n−9%', kilo[2], f'{kilo[3]}\n−18%']):
         a2.text(x, v + 15000, lab, ha='center', fontsize=9.5, fontweight='bold', alpha=al)
-    a2.set_xticks(xs)
-    a2.set_xticklabels(['Off.', 'Srv.', 'Off.', 'Srv.'], fontsize=10)
-    a2.text(0.39, -230000, 'Cisco', ha='center', fontsize=10, fontweight='bold', alpha=al)
-    a2.text(2.34, -230000, 'Quanta', ha='center', fontsize=10, fontweight='bold', alpha=al)
+    a2.set_xticks([0.39, 2.34])
+    a2.set_xticklabels(['Cisco', 'Quanta'], fontsize=11)
+    for x, name in zip(xs, ('Offline', 'Server', 'Offline', 'Server')):
+        a2.text(x, 40000, name, ha='center', va='bottom', rotation=90, fontsize=11, fontweight='bold', color='white', alpha=al)
     a2.set_ylim(0, 900000)
     a2.set_yticks([0, 400000, 800000])
     a2.set_yticklabels(['0', '400k', '800k'])
-    a2.set_title('8× H100, two submitters', fontsize=12, fontweight='bold', alpha=al)
+    a2.set_title('Two 8× H100 servers', fontsize=12, fontweight='bold', alpha=al)
     for s in a2.spines.values():
         s.set_alpha(al)
     a2.tick_params(colors=C['text'] if k >= 2 else 'white')
     sp.save(fig, out / f'mlperf_step{k}.svg')
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 1.65))
-    narrow, full = (0.1, 0.24)
+    narrow, full = (0.14, 0.24)
     ax.barh(1, narrow, color=C['compute'], height=0.55)
-    ax.text(narrow + 0.003, 1, '0.10 Wh', va='center', fontsize=12, fontweight='bold', color=C['compute'])
+    ax.text(narrow + 0.003, 1, '0.14 Wh', va='center', fontsize=12, fontweight='bold', color=C['compute'])
     parts = [(full * 0.5833333333, C['compute'], 'accelerators 58%'), (full * 0.25, C['memory'], 'host CPU, DRAM 25%'), (full * 0.1666666667, C['neutral'], 'idle, facility 17%')]
     left = 0
     for i, (w, col, lab) in enumerate(parts):
@@ -339,9 +322,9 @@ for k in (1, 2):
         if k >= 2:
             ax.text(left + w / 2, -0.52 if i != 1 else 0.48, lab, ha='center', va='center', fontsize=10, color=col, fontweight='bold')
         left += w
-    ax.text(full + 0.003, 0, '0.24 Wh (2.4×)', va='center', fontsize=12, fontweight='bold', color=C['danger'])
-    ax.text(-0.004, 1, 'Active accelerators only\n(most efficient data centers)', ha='right', va='center', fontsize=12, fontweight='bold')
-    ax.text(-0.004, 0, 'Whole serving system\n(fleet-wide)', ha='right', va='center', fontsize=12, fontweight='bold')
+    ax.text(full + 0.003, 0, '0.24 Wh (1.7×)', va='center', fontsize=12, fontweight='bold', color=C['danger'])
+    ax.text(-0.004, 1, 'Active accelerators only', ha='right', va='center', fontsize=12, fontweight='bold')
+    ax.text(-0.004, 0, 'Whole serving system', ha='right', va='center', fontsize=12, fontweight='bold')
     ax.set_yticks([])
     ax.set_ylim(-0.85, 1.5)
     ax.set_xlim(0, 0.32)
@@ -395,7 +378,31 @@ ax.set_xlim(0, 100)
 ax.set_ylim(-0.5, 0.5)
 ax.axis('off')
 sp.save(fig, out / 'duty.svg')
-sp.roofline_steps(out / 'recall_roof', [('ResNet-50', 3000.0, 'compute')], ridge=295.0, xticks=[1, 10, 100, 1000], ridge_label='ridge: 295', xlabel='FLOPs per byte (log scale)', note='Schematic', size=(4.2, 2.4))
+# Recall roofline: x range centered on the ridge so both region names fit
+fig, ax = plt.subplots(figsize=(4.2, 2.4))
+RIDGE, X0, X1 = (295.0, 1.0, 1e5)
+ax.fill_between([X0, RIDGE], 1e-4, [X0 / RIDGE, 1.0], color=C['memory_l'], alpha=0.6)
+ax.fill_between([RIDGE, X1], 1e-4, [1.0, 1.0], color=C['compute_l'], alpha=0.6)
+ax.plot([X0, RIDGE], [X0 / RIDGE, 1.0], color=C['memory'], lw=3)
+ax.plot([RIDGE, X1], [1.0, 1.0], color=C['compute'], lw=3)
+ax.plot([RIDGE, RIDGE], [1e-4, 1.0], color=C['neutral'], lw=1, ls='--')
+ax.text(25, 2.2e-3, 'Memory bound', color=C['memory'], fontsize=12, fontweight='bold', ha='center')
+ax.text(5400, 2.2e-3, 'Compute bound', color=C['compute'], fontsize=12, fontweight='bold', ha='center')
+ax.text(430, 0.02, 'ridge: 295', color=C['neutral'], fontsize=11)
+ax.plot([3000.0], [1.0], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5)
+ax.annotate('ResNet-50', (3000.0, 1.0), xytext=(0, -22), textcoords='offset points', ha='center', fontsize=12, fontweight='bold', color=C['compute'])
+ax.set_xscale('log')
+ax.set_yscale('log')
+ax.set_xlim(X0, X1)
+ax.set_ylim(1e-3, 3)
+ax.minorticks_off()
+ax.set_xticks([1, 10, 100, 1000, 10000])
+ax.set_xticklabels(['1', '10', '100', '1,000', '10,000'])
+ax.set_yticks([])
+ax.set_xlabel('FLOPs per byte (log scale)')
+ax.set_ylabel('Achieved performance')
+tag(ax, 'Schematic', (0.02, 0.9))
+sp.save(fig, out / 'recall_roof_step1.svg')
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(4.0, 2.5))
     N, N10 = (100, 10)
@@ -456,27 +463,27 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Minutes to 75.9% top-1 (published)')
     sp.save(fig, out / f'scale_step{k}.svg')
-tiers = [('Tiny', ['compute cores', 'on-chip SRAM', 'power manager'], [], 'at the DC rail'), ('Inference', ['host CPU, DRAM', 'accelerators', 'local storage', 'fans'], ['remote storage'], 'the whole node'), ('Training', ['compute nodes', 'top-of-rack switches'], ['chillers', 'facility PDUs', 'storage cluster'], 'nodes and switches')]
+tiers = [('Tiny', ['compute cores', 'on-chip SRAM', 'power manager'], [], 'at the DC rail'), ('Inference', ['host CPU, DRAM', 'accelerators', 'local storage', 'fans'], ['remote storage'], 'the whole node'), ('Training', ['compute nodes', 'top-of-rack switches'], ['chillers', 'facility PDUs', 'storage cluster'], 'nodes + switches')]
 for k in (1, 2, 3, 4):
-    fig, ax = plt.subplots(figsize=(5.8, 2.5))
+    fig, ax = plt.subplots(figsize=(5.8, 2.7))
     ax.set_xlim(0, 100)
-    ax.set_ylim(-7, 54)
+    ax.set_ylim(-9, 62)
     ax.axis('off')
     xs = [1, 34.5, 68]
     for i, (name, inside, outside, cap) in enumerate(tiers):
         x = xs[i]
         lit = i == k - 1 or k == 4
         al = 1.0 if lit else 0.3
-        ax.text(x + 15.5, 51, name, ha='center', va='center', fontsize=13, fontweight='bold', color=C['text'], alpha=al)
-        ax.add_patch(Rectangle((x, 19), 31, 28.5, fc='none', ec='#A51C30', lw=2.6 if lit else 1.2, alpha=al))
+        ax.text(x + 15.5, 59.5, name, ha='center', va='center', fontsize=13, fontweight='bold', color=C['text'], alpha=al)
+        ax.add_patch(Rectangle((x, 20), 31, 35.5, fc='none', ec='#A51C30', lw=2.6 if lit else 1.2, alpha=al))
         for j, item in enumerate(inside):
-            ax.add_patch(Rectangle((x + 2, 41 - j * 4.9), 27, 4.1, fc=C['compute_l'], ec=C['compute'], lw=0.8, alpha=al))
-            ax.text(x + 15.5, 43.05 - j * 4.9, item, ha='center', va='center', fontsize=9.5, color=C['text'], alpha=al)
-        ax.text(x + 15.5, 22, cap, ha='center', va='center', fontsize=10, color='#A51C30', fontweight='bold', alpha=al)
+            ax.add_patch(Rectangle((x + 1.6, 48 - j * 6.9), 27.8, 5.6, fc=C['compute_l'], ec=C['compute'], lw=0.8, alpha=al))
+            ax.text(x + 15.5, 50.6 - j * 6.9, item, ha='center', va='center_baseline', fontsize=9.5, color=C['text'], alpha=al)
+        ax.text(x + 15.5, 23.4, cap, ha='center', va='center_baseline', fontsize=10, color='#A51C30', fontweight='bold', alpha=al)
         for j, item in enumerate(outside):
-            ax.add_patch(Rectangle((x + 2, 12.5 - j * 5.6), 27, 4.6, fc='white', ec=C['neutral'], lw=0.8, ls='--', alpha=al))
-            ax.text(x + 15.5, 14.8 - j * 5.6, item, ha='center', va='center', fontsize=9.5, color=C['neutral'], alpha=al)
-    ax.text(1, -5.5, 'Crimson: measured boundary. Dashed: outside it.', fontsize=9.5, color=C['neutral'])
+            ax.add_patch(Rectangle((x + 1.6, 12.2 - j * 6.9), 27.8, 5.6, fc='white', ec=C['neutral'], lw=0.8, ls='--', alpha=al))
+            ax.text(x + 15.5, 14.8 - j * 6.9, item, ha='center', va='center_baseline', fontsize=9.5, color=C['neutral'], alpha=al)
+    ax.text(1, -8, 'Crimson: measured.  Dashed: left out.', fontsize=9.5, color=C['neutral'])
     sp.save(fig, out / f'powerbound_step{k}.svg')
 fig, ax = plt.subplots(figsize=(4.4, 1.15))
 ax.barh(1, EFF_DS, color=C['compute'], height=0.6)
@@ -512,7 +519,7 @@ def _gran(ax):
     ax.set_ylim(0, 2)
 
 def _boundary(ax):
-    ax.barh(1, 4.2, color=C['compute'], height=0.6)
+    ax.barh(1, 5.8, color=C['compute'], height=0.6)
     for left, w, c in ((0, 5.8, 'compute'), (5.8, 2.5, 'memory'), (8.3, 1.7, 'neutral')):
         ax.barh(0, w, left=left, color=C[c], height=0.6)
     ax.set_xlim(0, 10.2)
@@ -548,12 +555,27 @@ thumb('thumb_mfu', _mfu)
 thumb('thumb_scen', _scen)
 thumb('thumb_throttle', _throttle)
 
-def _next(ax):
-    for y, c, mid in ((1, C['memory'], 5.0), (0, C['compute'], 5.15)):
-        xs = [mid - 0.4 + 0.2 * i for i in range(5)]
-        ax.plot([min(xs), max(xs)], [y, y], color=c, lw=10, alpha=0.3, solid_capstyle='round')
-        ax.plot(xs, [y] * 5, 'o', ms=13, color=c, mec='white', mew=1.5, clip_on=False)
-    ax.set_xlim(4.35, 5.8)
-    ax.set_ylim(-0.7, 1.7)
-thumb('thumb_next', _next, size=(2.9, 1.8))
+# Next lecture: the two published scores, computed from the logged runs
+# (mean of the middle three of five runs times the scaling.json factor).
+import csv
+_runs = {}
+with open(out / 'data' / 'mlperf_training_v4_0_resnet_runs.csv') as fh:
+    for r_ in csv.DictReader(line for line in fh if not line.startswith('#')):
+        _runs.setdefault(r_['label'], []).append((r_['status'] != 'success', float(r_['minutes'])))
+def _score(label):
+    mid = sorted(_runs[label])[1:4]
+    return sum(m for _, m in mid) / 3 * 1.0042232
+fig, ax = plt.subplots(figsize=(4.2, 1.9))
+for y, name, label, col in ((1, 'Dell XE9680', 'Dell XE9680 8x H100', 'compute'), (0, 'NVIDIA Eos', 'Eos 8x H100', 'memory')):
+    v = _score(label)
+    ax.barh(y, v, color=C[col], height=0.6)
+    ax.text(v + 0.25, y, f'{v:.2f} min', va='center', fontsize=13, fontweight='bold', color=C[col])
+    ax.text(-0.3, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+ax.set_xlim(0, 18.5)
+ax.set_xticks([0, 5, 10, 15])
+ax.set_ylim(-0.6, 1.6)
+ax.set_yticks([])
+ax.spines['left'].set_visible(False)
+ax.set_xlabel('Minutes to 75.9% top-1 (published)')
+sp.save(fig, out / 'next_scores.svg')
 print('figures written')

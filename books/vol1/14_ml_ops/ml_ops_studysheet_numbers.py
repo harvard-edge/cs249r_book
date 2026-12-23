@@ -27,8 +27,7 @@ def numbers() -> dict:
     gamma = math.log(a0 / a28) / days
     gamma_p = float(f"{gamma:.3g}")                      # printed value; later steps use it
     n.update(accstart=f"{a0:.2f}", accweek=f"{a28:.2f}", slidedays=c(days),
-             ratio=f"{a0 / a28:.4f}", lnratio=f"{math.log(a0 / a28):.4f}", gamma=f"{gamma_p}",
-             gammapct=f"{gamma_p * 100:.2f}")
+             lnratio=f"{math.log(a0 / a28):.4f}", gamma=f"{gamma_p}")
 
     # ---- Optimal interval (chapter: RetrainingInterval): T* = sqrt(2C / (Q V A0 gamma))
     iv = Scenarios.RankingRetrainingInterval
@@ -38,9 +37,8 @@ def numbers() -> dict:
     slope = q * v * float(f"{a0:.2f}") * gamma_p      # $ per day^2 of staleness growth
     slope_p = round(slope)
     tstar = math.sqrt(2 * run / slope_p)
-    n.update(queries=c(q), qmillion=f"{q / 1e6:.0f}", value=f"{v:.2f}", runcost=c(run),
-             slope=c(slope_p), tstar=f"{tstar:.1f}", tstarfour=f"{math.sqrt(2 * run / (4 * slope_p)):.1f}",
-             costatstar=c(run / tstar), totalatstar=c(2 * run / tstar))
+    n.update(queries=c(q), value=f"{v:.2f}", runcost=c(run),
+             slope=c(slope_p), tstar=f"{tstar:.1f}", tstarfour=f"{math.sqrt(2 * run / (4 * slope_p)):.1f}")
     # plot inputs (plain numbers for TikZ)
     n.update(two=c(2))                                   # the 2 in T* = sqrt(2C / ...)
     n.update(plotslope=f"{slope_p}", plotrun=f"{run:.0f}", plottstar=f"{tstar:.3f}")
@@ -61,24 +59,20 @@ def numbers() -> dict:
 
     # ---- Release memory (chapter: OpsRunningCases, ReleaseControlFootprint)
     copy_gb = rk.copy_bytes.to("GB").magnitude
-    hbm_gib = rk.device.memory.capacity.to("GiB").magnitude
     hbm_gb = rk.device.memory.capacity.to("GB").magnitude
     per_copy = rk.accelerators_per_copy
     node = rk.node_accelerators
-    free = node - per_copy - accels
-    n.update(tablegb=c(copy_gb), hbmgib=c(hbm_gib), hbmgb=f"{hbm_gb:.1f}", percopy=c(per_copy),
+    free = node - 2 * per_copy - accels                  # Q2: live copy, hot standby, training run
+    n.update(tablegb=c(copy_gb), hbmgb=f"{hbm_gb:.1f}", percopy=c(per_copy),
              twocopies=c(rk.accelerators_for(2)), canarypct=c(rk.canary_share * 100),
-             canaryshare=c(1 / rk.canary_share), node=c(node), freeaccels=c(free),
-             freecopies=c(free // per_copy), busyaccels=c(per_copy + accels))
+             canaryshare=c(1 / rk.canary_share), node=c(node), freeaccels=c(free))
 
     # ---- Detection delay (chapter: DriftDetectionDelay): time = evidence budget / labeled rate
     conf = Scenarios.LabeledOutcomeDriftConfirmation
     budget = conf.evidence_budget
-    hi = conf.label_rates["high"].to("1/s").magnitude
     lo = conf.label_rates["low"].to("1/day").magnitude
-    fraud_rate = 40                                      # ASSUMED Q1: chargeback labels per day
-    n.update(budget=c(budget), ratehigh=c(hi), minuteshigh=f"{budget / hi / 60:.0f}",
-             ratelow=c(lo), dayslow=c(budget / lo), fraudrate=c(fraud_rate),
+    fraud_rate = 40                                      # ASSUMED Q1: labeled payments per day
+    n.update(budget=c(budget), ratelow=c(lo), dayslow=c(budget / lo), fraudrate=c(fraud_rate),
              frauddays=c(budget / fraud_rate))
 
     # ---- PSI bands (chapter: Ops.Monitoring thresholds)

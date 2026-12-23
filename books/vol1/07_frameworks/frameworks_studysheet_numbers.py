@@ -8,7 +8,7 @@ can reproduce it.
 """
 from pathlib import Path
 
-from mlsysim import BITS_PER_BYTE, FP32_BITS, Scenarios
+from mlsysim import BITS_PER_BYTE, Scenarios
 from mlsysim.fmt import fmt_word
 
 
@@ -34,7 +34,7 @@ def numbers() -> dict:
     ln_ms = r(kernels * ln_us / 1e3, 2)
     host_ms = r(py_ms + ln_ms, 2)
     read_ms = r(disp.device_time.to("millisecond").magnitude, 2)
-    n.update(dbatchword=fmt_word(decode.batch_size), pyus=c(py_us), lnus=c(ln_us), opus=c(py_us + ln_us), dkern=c(kernels),
+    n.update(dbatchword=fmt_word(decode.batch_size), pyus=c(py_us), lnus=c(ln_us), dkern=c(kernels),
              dlayers=c(decode.workload.layers), dperblock=c(disp.ops_per_block),
              dpy=f"{py_ms:.2f}", dln=f"{ln_ms:.2f}", dhost=f"{host_ms:.2f}", dread=f"{read_ms:.2f}",
              dgb=f"{decode.result.weight_bytes.to('GB').magnitude:.0f}",
@@ -63,33 +63,25 @@ def numbers() -> dict:
     y_entries, y_launches = 1, 3
     y_host = y_entries * py_us + y_launches * ln_us
     y_ratio = y_host / t_dev
-    n.update(yentries=c(y_entries), ylaunch=c(y_launches), ythost=c(y_host), yratio=c(y_ratio),
-             yshare=f"{100 * y_ratio / (1 + y_ratio):.0f}",
-             ybatch=c(step.batch_size * round(y_ratio)))
+    n.update(yentries=c(y_entries), ylaunch=c(y_launches), ythost=c(y_host), yratio=c(y_ratio), yratioplus=c(r(y_ratio, 0) + 1),
+             yshare=f"{100 * y_ratio / (1 + y_ratio):.0f}")
 
     # ---- Mistake 2: compilation overhead (chapter: CompilationBenchmark / CompilationOverheadCalc)
     be = Scenarios.ResNet50CompileBreakeven
     n.update(m2img=c(be.experiment_items), m2rec=c(be.recompiles),
              m2comp=c(be.compile_time.to("second").magnitude),
              m2eager=f"{be.experiment_eager.to('second').magnitude:.1f}",
-             m2compiled=f"{be.experiment_compiled_total.to('second').magnitude:.1f}",
-             m2slow=f"{be.experiment_slowdown:.0f}",
-             m2be=c(round(be.breakeven_items, -3)))
-
-    # ---- Mistake 3: the chapter's hypothetical embedded project (prose values, Choosing a Framework)
-    budget_ms, budget_mb = 20, 256
-    tfl_ms, tfl_mb, onnx_ms, onnx_mb = 15, 90, 18, 140
-    n.update(m3ms=c(budget_ms), m3mb=c(budget_mb), m3tflms=c(tfl_ms), m3tflmb=c(tfl_mb),
-             m3onnxms=c(onnx_ms), m3onnxmb=c(onnx_mb))
+             m2compiled=f"{be.experiment_compiled_total.to('second').magnitude:.1f}")
 
     # ---- Q1: ASSUMED bias add -> dropout -> ReLU on 16M 16-bit values, same device memory bandwidth
     q1n, q1k, q1b = 16e6, 3, 2
     unf = 2 * q1k * q1n * q1b
     fus = 2 * q1n * q1b
-    n.update(q1n=f"{q1n / 1e6:.0f}M", q1k=c(q1k), q1bytes=c(q1b), q1bits=c(q1b * BITS_PER_BYTE), q1rw=c(2),  # q1rw: one read + one write per operation
+    n.update(q1n=f"{q1n / 1e6:.0f} million", q1k=c(q1k), q1kword=fmt_word(q1k), q1bytes=c(q1b), q1bits=c(q1b * BITS_PER_BYTE), q1rw=c(2),  # q1rw: one read + one write per operation
              q1unf=c(unf / 1e6), q1fus=c(fus / 1e6),
              q1tunf=c(unf / (bw * 1e12) * 1e6), q1tfus=c(fus / (bw * 1e12) * 1e6),
-             q1fewerword=fmt_word(q1k - 1).capitalize(), q1saved=c((q1k - 1) * (py_us + ln_us)))
+             q1fewerword=fmt_word(q1k - 1).capitalize(), q1fewer=c(q1k - 1),
+             q1saved=c((q1k - 1) * (py_us + ln_us)))
 
     # ---- Q2: ASSUMED serving model: 8 ms eager, 5 ms compiled, 60 s compile; 50 req/s; 200 runs per edit
     te, tc, tcomp, rps, nb = 8.0, 5.0, 60, 50, 200
@@ -111,9 +103,8 @@ def numbers() -> dict:
     q4mb = r(feed.batch_bytes.to("MB").magnitude, 1)
     q4t = r(q4mb / 1e3 / link * 1e3, 1)   # ms, from the printed MB and GB/s
     q4c = 0.4
-    n.update(q4batch=c(feed.batch_size), q4bits=c(FP32_BITS), q4mb=f"{q4mb:.1f}", q4link=c(link), q4t=f"{q4t:.1f}",
-             q4c=f"{q4c:.1f}", q4serial=f"{q4t + q4c:.1f}", q4ovl=f"{max(q4t, q4c):.1f}",
-             q4u8=f"{q4mb / 4:.1f}", q4tu8=f"{q4mb / 4 / 1e3 / link * 1e3:.2f}")
+    n.update(q4mb=f"{q4mb:.1f}", q4link=c(link), q4t=f"{q4t:.1f}",
+             q4c=f"{q4c:.1f}", q4serial=f"{q4t + q4c:.1f}", q4ovl=f"{max(q4t, q4c):.1f}")
     return n
 
 

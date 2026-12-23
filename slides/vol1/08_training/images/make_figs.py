@@ -14,8 +14,7 @@ label, num() for a plotted value, or the scenario itself for a curve):
     the H100's 80 GiB in decimal GB.
   - Llama 3.1 8B full and LoRA fine-tuning (Llama3_8B*OnH100).
   - ResNet-50 feeding (ResNet50H100InputFeed).
-Illustrative figures (the PaLM loss-spike shape, the MFU bars of the
-busy-time scenarios) say so on the figure. Figures that moved to Lecture 8b
+Illustrative figures (the PaLM loss-spike shape) say so on the figure. Figures that moved to Lecture 8b
 (bandwidth ladder, precision run time, FlashAttention tile, checkpoint
 segments, scoreboard) and the dropped pipeline and overlap diagrams are no
 longer generated here (2026-10-18).
@@ -53,7 +52,7 @@ for k in (1, 2):
     label(ax, 318, spike[310] + 0.12, 'spike', C['danger'], ha='left')
     show = k == 2
     ax.annotate('', xy=(200, loss[200] - 0.55), xytext=(300, loss[200] - 0.55), arrowprops=dict(arrowstyle='-|>', color=C['memory'], lw=2.2), alpha=1.0 if show else 0.0)
-    label(ax, 250, loss[200] - 0.85, 'rewind about 100 steps', C['memory'], show, ha='center', va='top', fontsize=11)
+    label(ax, 292, loss[200] - 0.85, 'rewind about 100 steps', C['memory'], show, ha='right', va='top', fontsize=11)
     ax.axvspan(300, 330, color=C['data_l'], alpha=0.9 if show else 0.0, lw=0)
     label(ax, 335, 4.2, 'skip 200 to\n500 batches', C['data'], show, ha='left', va='top', fontsize=11)
     ax.set_xlim(0, 420)
@@ -64,8 +63,24 @@ for k in (1, 2):
     ax.set_ylabel('Training loss')
     ax.text(0.0, -0.2, 'Illustrative shape, not PaLM data', transform=ax.transAxes, fontsize=9, color=C['neutral'])
     sp.save(fig, out / f'palm_spike_step{k}.svg')
-with sp.plt.rc_context({'xtick.labelsize': 14}):
-    sp.hbars_steps(out / 'train_vs_token', [('One generated token', 3000000000.0, 'neutral', '3 × 10⁹ FLOPs'), ('One training run', 1.5e+21, 'compute', '1.5 × 10²¹  = 500 billion tokens')], 'FLOPs', xlabel='Arithmetic (FLOPs, log scale), GPT-2', size=sp.SHORT)
+for k in (1, 2):
+    fig, ax = plt.subplots(figsize=(5.8, 1.7))
+    rows = [('One generated token', 3e9, 'neutral', '3 × 10⁹ FLOPs'), ('One training run', 1.5e21, 'compute', '1.5 × 10²¹ FLOPs\n= 500 billion tokens')]
+    for i, (name, v, ck, text) in enumerate(rows):
+        shown = i < k
+        ax.barh(1 - i, v, color=C[ck], height=0.58, alpha=1.0 if shown else 0.0)
+        ax.text(-0.015, 1 - i, name, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+        label(ax, v * 2.2, 1 - i, text, C[ck], shown, va='center', fontsize=13, linespacing=1.25)
+    ax.set_xscale('log')
+    ax.set_xlim(1e8, 1e22)
+    ax.set_ylim(-0.6, 1.5)
+    ax.set_xticks([1e9, 1e12, 1e15, 1e18, 1e21])
+    ax.minorticks_off()
+    ax.tick_params(axis='x', labelsize=13)
+    ax.set_yticks([])
+    ax.spines['left'].set_visible(False)
+    ax.set_xlabel('Arithmetic (FLOPs, log scale)')
+    sp.save(fig, out / f'train_vs_token_step{k}.svg')
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(5.8, 2.0))
     rows = [('Inference', [(2, 'forward  2P', 'memory')]), ('Training', [(2, 'forward  2P', 'memory'), (4, 'backward  4P', 'compute')])]
@@ -103,10 +118,8 @@ for k in (1, 2):
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Model FLOPs utilization (percent of peak)')
-    ax.grid(axis='x', color=C['grid'], lw=0.6)
-    ax.set_axisbelow(True)
     sp.save(fig, out / f'mfu_published_step{k}.svg')
-segs = [(1.9, 'weights', 'memory'), (1.9, 'gradients', 'network'), (3.8, 'Adam m, v', 'compute'), (3.4, 'activations', 'data')]
+segs = [(2.4, 'weights', 'memory'), (2.4, 'gradients', 'network'), (4.8, 'Adam m, v', 'compute'), (2.8, 'activations', 'data')]
 for k in range(1, 5):
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     x = 0
@@ -115,11 +128,12 @@ for k in range(1, 5):
         ax.barh(0, w, left=x, color=C[ck], height=0.62, edgecolor='white', alpha=1.0 if shown else 0.0)
         label(ax, x + w / 2, 0, text, 'white', shown, ha='center', va='center')
         x += w
-    label(ax, 0.95, -0.62, 'inference stops here', C['memory'], k == 1, ha='center', va='top', fontsize=11)
-    label(ax, 3.8, 0.55, '1 : 1 : 2', C['text'], 3 <= k, ha='center', va='bottom', fontsize=12)
-    label(ax, 9.3, -0.62, 'grows with batch and sequence length', C['data'], k == 4, ha='center', va='top', fontsize=11)
-    ax.set_xlim(0, 11.2)
-    ax.set_ylim(-1.15, 0.95)
+    label(ax, 1.2, -0.62, 'inference stops here', C['memory'], k == 1, ha='center', va='top', fontsize=11)
+    label(ax, 4.8, 0.62, '1 : 1 : 2', C['text'], 3 <= k, ha='center', va='bottom', fontsize=12)
+    ax.plot([0.05, 0.05, 9.55, 9.55], [0.42, 0.52, 0.52, 0.42], color=C['neutral'], lw=1.5, alpha=1.0 if 3 <= k else 0.0)
+    label(ax, 12.4, -0.62, 'grows with batch and sequence length', C['data'], k == 4, ha='right', va='top', fontsize=11)
+    ax.set_xlim(0, 12.5)
+    ax.set_ylim(-1.15, 1.05)
     ax.axis('off')
     sp.save(fig, out / f'train_state_step{k}.svg')
 W_B, MASTER_B, MOM_B, TOT_B = (round(_NUMS[k]) for k in ('mp_w_b', 'mp_master_b', 'mp_moments_b', 'mp_total_b'))
@@ -146,13 +160,13 @@ for k in (1, 2, 3):
     ax.set_yticks([])
     ax.set_xticks([0, 2, 4, 8, 16])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Bytes per parameter before activations (GPT-2 XL: 1.5B params)', fontsize=11)
+    ax.set_xlabel('Bytes per parameter before activations (W weights, G gradients)', fontsize=11)
     sp.save(fig, out / f'static_compare_step{k}.svg')
 STATIC = 24.0
 SCORES = 201.326592
 PERTOK = 85.5638016
 STEP = 310.8903936
-parts = [(STATIC, '', 'neutral'), (PERTOK, f'activations {PERTOK:.0f}', 'data'), (SCORES, f'attention scores {SCORES:.0f}', 'danger')]
+parts = [(STATIC, '', 'neutral'), (PERTOK, f'activations\n{PERTOK:.0f}', 'data'), (SCORES, f'attention scores\n{SCORES:.0f}', 'danger')]
 for k in range(1, 4):
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     x = 0
@@ -162,9 +176,9 @@ for k in range(1, 4):
         label(ax, x + w / 2, 0, text, 'white', shown, ha='center', va='center', fontsize=11)
         x += w
     label(ax, 0, -0.38, f'static {STATIC:.0f}', C['neutral'], True, va='top', fontsize=11)
-    label(ax, STEP + 1, 0, f' {STEP:.0f} GB', C['text'], k == 3, va='center', fontsize=13)
+    label(ax, STEP + 6, 0, f'{STEP:.0f} GB', C['text'], k == 3, va='center', fontsize=13)
     ax.axvline(CAP, color=C['memory'], lw=2, ls='--', zorder=0)
-    ax.text(CAP + 3, 0.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
+    ax.text(CAP + 6, 0.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
     ax.set_xlim(0, 360)
     ax.set_ylim(-0.75, 0.75)
     ax.set_yticks([])
@@ -176,8 +190,8 @@ L_REST = 112.0
 L_LORA = 0.109051904
 L_ACT = 36.5
 ft_rows = [
-    ('Full fine-tune', [(L_W, 'W', 'memory'), (L_REST, 'grads, master, Adam  112', 'compute'), (L_ACT, 'act.', 'data')], '165 GB (no fit)'),
-    ('LoRA adapters', [(L_W, 'W', 'memory'), (L_LORA, '', 'compute'), (L_ACT, 'act. 36.5', 'data')], '53 GB (fits)'),
+    ('Full fine-tune', [(L_W, 'W', 'memory'), (L_REST, 'grads, master, Adam  112', 'compute'), (L_ACT, 'act.\n36.5', 'data')], '165 GB (no fit)'),
+    ('LoRA adapters', [(L_W, 'W', 'memory'), (L_LORA, '', 'compute'), (L_ACT, 'act.\n36.5', 'data')], '53 GB\n(fits)'),
 ]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 2.25))
@@ -192,11 +206,9 @@ for k in (1, 2, 3):
                 label(ax, x + w / 2, y, text, 'white', shown, ha='center', va='center', fontsize=12.5)
             x += w
         ax.text(-2, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'] if shown else 'white')
-        label(ax, max(x, CAP) + 3, y, total, C['danger'] if x > CAP else C['data'], shown, va='center', fontsize=13)
+        label(ax, x + 3, y, total, C['danger'] if x > CAP else C['data'], shown, va='center', fontsize=13)
     ax.axvline(CAP, color=C['memory'], lw=2, ls='--', zorder=0)
-    ax.text(CAP + 2, 1.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=12.5, fontweight='bold', va='bottom')
-    if k == 1:
-        ax.text(42, 0.5, 'Compute full fine-tune\nvs. LoRA totals', ha='center', va='center', fontsize=12.5, fontweight='bold', color=C['neutral'])
+    ax.text(CAP + 4, 1.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=12.5, fontweight='bold', va='bottom')
     ax.set_xlim(0, 228)
     ax.set_ylim(-0.55, 1.78)
     ax.set_yticks([])
@@ -216,18 +228,18 @@ for k in (1, 2):
         ax.bar(i + 0.2, supply, 0.38, color=C['data'], alpha=a)
         label(ax, i - 0.2, demand[i] + 250, {'A100': '3,200', 'H100': _VALS['res_h100']}[g], C['compute'], shown, ha='center', fontsize=12)
         label(ax, i + 0.2, supply + 250, '5,250', C['data'], shown, ha='center', fontsize=12)
-    label(ax, 0.0, 6300, 'fed', C['data'], k >= 1, ha='center', fontsize=14)
-    label(ax, 1.0, 11300, 'busy 52%', C['danger'], k == 2, ha='center', fontsize=14)
-    ax.text(-0.5, 14300, 'accelerator demand', color=C['compute'], fontsize=12, fontweight='bold')
-    ax.text(-0.5, 13200, 'host supply (14 workers)', color=C['data'], fontsize=12, fontweight='bold')
-    ax.set_xticks([0, 1], gpus)
+    label(ax, 0, -2750, 'fully fed', C['text'], k >= 1, ha='center', fontsize=13)
+    label(ax, 1, -2750, 'busy 52%', C['danger'], k == 2, ha='center', fontsize=13)
+    ax.text(-0.5, 13100, 'accelerator demand', color=C['compute'], fontsize=13, fontweight='bold')
+    ax.text(-0.5, 11900, 'host supply (14 workers)', color=C['data'], fontsize=13, fontweight='bold')
+    ax.set_xticks([0, 1], gpus, fontsize=13)
     ax.set_xlim(-0.6, 1.6)
-    ax.set_ylim(0, 15200)
+    ax.set_ylim(0, 14000)
     ax.set_yticks([0, 4000, 8000, 12000], ['0', '4k', '8k', '12k'])
     ax.set_ylabel('Images per second')
     sp.save(fig, out / f'resnet_feed_step{k}.svg')
 F = round(4.0)
-opt_rows = [('SGD', [(F, 'W', 'memory'), (F, 'G', 'network')]), ('Momentum', [(F, 'W', 'memory'), (F, 'G', 'network'), (F, 'v', 'compute')]), ('Adam', [(F, 'W', 'memory'), (F, 'G', 'network'), (F, 'm', 'compute'), (F, 'v', 'compute')])]
+opt_rows = [('SGD', [(F, 'W', 'memory'), (F, 'G', 'network')]), ('Momentum', [(F, 'W', 'memory'), (F, 'G', 'network'), (F, 'velocity', 'compute')]), ('Adam', [(F, 'W', 'memory'), (F, 'G', 'network'), (F, 'm', 'compute'), (F, 'v', 'compute')])]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 2.1))
     for i, (name, parts) in enumerate(opt_rows):
@@ -245,7 +257,7 @@ for k in (1, 2, 3):
     ax.set_yticks([])
     ax.set_xticks([0, F, F + F, F + F + F, F + F + F + F])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Bytes per parameter in FP32 (W weights, G gradients, m and v optimizer state)', fontsize=10.5)
+    ax.set_xlabel('Bytes per parameter in FP32 (W weights, G gradients, m and v Adam moments)', fontsize=10.5)
     sp.save(fig, out / f'optimizer_bytes_step{k}.svg')
 seq = np.linspace(128, 2048, 200)
 lin = np.array([10.6954752, 11.5310592, 12.2830848, 13.1186688, 13.9542528, 14.7062784, 15.5418624, 16.3774464, 17.129472, 17.965056, 18.7170816, 19.5526656, 20.3882496, 21.1402752, 21.9758592, 22.8114432, 23.5634688, 24.3990528, 25.2346368, 25.9866624, 26.8222464, 27.6578304, 28.409856, 29.24544, 30.081024, 30.8330496, 31.6686336, 32.5042176, 33.2562432, 34.0918272, 34.8438528, 35.6794368, 36.5150208, 37.2670464, 38.1026304, 38.9382144, 39.69024, 40.525824, 41.361408, 42.1134336, 42.9490176, 43.7846016, 44.5366272, 45.3722112, 46.2077952, 46.9598208, 47.7954048, 48.5474304, 49.3830144, 50.2185984, 50.970624, 51.806208, 52.641792, 53.3938176, 54.2294016, 55.0649856, 55.8170112, 56.6525952, 57.4881792, 58.2402048, 59.0757888, 59.9113728, 60.6633984, 61.4989824, 62.251008, 63.086592, 63.922176, 64.6742016, 65.5097856, 66.3453696, 67.0973952, 67.9329792, 68.7685632, 69.5205888, 70.3561728, 71.1917568, 71.9437824, 72.7793664, 73.6149504, 74.366976, 75.20256, 76.038144, 76.7901696, 77.6257536, 78.3777792, 79.2133632, 80.0489472, 80.8009728, 81.6365568, 82.4721408, 83.2241664, 84.0597504, 84.8953344, 85.64736, 86.482944, 87.318528, 88.0705536, 88.9061376, 89.7417216, 90.4937472, 91.3293312, 92.0813568, 92.9169408, 93.7525248, 94.5045504, 95.3401344, 96.1757184, 96.927744, 97.763328, 98.598912, 99.3509376, 100.1865216, 101.0221056, 101.7741312, 102.6097152, 103.4452992, 104.1973248, 105.0329088, 105.7849344, 106.6205184, 107.4561024, 108.208128, 109.043712, 109.879296, 110.6313216, 111.4669056, 112.3024896, 113.0545152, 113.8900992, 114.7256832, 115.4777088, 116.3132928, 117.1488768, 117.9009024, 118.7364864, 119.5720704, 120.324096, 121.15968, 121.9117056, 122.7472896, 123.5828736, 124.3348992, 125.1704832, 126.0060672, 126.7580928, 127.5936768, 128.4292608, 129.1812864, 130.0168704, 130.8524544, 131.60448, 132.440064, 133.275648, 134.0276736, 134.8632576, 135.6152832, 136.4508672, 137.2864512, 138.0384768, 138.8740608, 139.7096448, 140.4616704, 141.2972544, 142.1328384, 142.884864, 143.720448, 144.556032, 145.3080576, 146.1436416, 146.9792256, 147.7312512, 148.5668352, 149.3188608, 150.1544448, 150.9900288, 151.7420544, 152.5776384, 153.4132224, 154.165248, 155.000832, 155.836416, 156.5884416, 157.4240256, 158.2596096, 159.0116352, 159.8472192, 160.6828032, 161.4348288, 162.2704128, 163.1059968, 163.8580224, 164.6936064, 165.445632, 166.281216, 167.1168, 167.8688256, 168.7044096, 169.5399936, 170.2920192, 171.1276032])
@@ -256,27 +268,28 @@ for k in (1, 2):
     ax.fill_between(seq, 0, lin, color=C['data'], lw=0)
     ax.fill_between(seq, lin, lin + score, color=C['danger'], lw=0, alpha=1.0 if k == 2 else 0.0)
     ax.axhline(CAP, color=C['memory'], lw=2, ls='--')
-    ax.text(140, CAP + 14, 'H100: 85.9 GB', color=C['memory'], fontsize=11, fontweight='bold')
-    ax.text(150, 960, 'green: per-token tensors (projections, FFN,\nlayer inputs), grow with S', color=C['data'], fontsize=11, fontweight='bold', ha='left', va='top')
-    label(ax, 1350, 620, 'attention scores:\ngrow with S²', C['danger'], k == 2, ha='right', fontsize=11.5)
+    ax.text(2080, CAP - 6, 'H100: 85.9 GB', color=C['memory'], fontsize=12, fontweight='bold', va='center')
+    ax.text(2080, 250, 'per-token tensors:\ngrow with S', color=C['data'], fontsize=12, fontweight='bold', ha='left', va='center')
+    label(ax, 2080, 600, 'attention scores:\ngrow with S²', C['danger'], k == 2, ha='left', va='center', fontsize=12)
     ax.plot([1024], [AT1024], 'o', ms=9, color=C['danger'], mec='white', mew=1.5, alpha=1.0 if k == 2 else 0.0)
-    label(ax, 990, 420, '1,024 tokens: 287 GB', C['danger'], k == 2, ha='right', fontsize=11.5)
+    label(ax, 990, 350, '1,024 tokens: 287 GB', C['danger'], k == 2, ha='right', fontsize=12)
     ax.set_xlim(128, 2048)
     ax.set_ylim(0, 1050)
     ax.set_xticks([256, 512, 1024, 1536, 2048], ['256', '512', '1,024', '1,536', '2,048'])
-    ax.set_xlabel('Sequence length S (batch 32; derived from Napkin Math 8.3)', fontsize=11)
+    ax.set_xlabel('Sequence length S, in tokens (batch 32)')
     ax.set_ylabel('Activations (GB)')
-    ax.grid(color=C['grid'], lw=0.5)
-    ax.set_axisbelow(True)
     sp.save(fig, out / f'act_vs_seq_step{k}.svg')
 fig, ax = plt.subplots(figsize=(5.8, 2.3))
-rows = [('Memory-stalled job', 92, 20), ('Data-starved job', 20, 12)]
+# Busy 95 and MFU 20 percent: the Section 8.5 self-check. ResNet-50 on an H100
+# (Section 8.4.2): 5,250 images/s x 24.6 GFLOP against the 989 TFLOP/s peak.
+RES_MFU = round(100 * _NUMS['res_supply'] * _NUMS['res_gflop'] * 1e9 / (_NUMS['h100_peak'] * 1e12))
+rows = [('Memory-stalled job', 95, 20), ('ResNet-50, data-starved', round(_NUMS['res_busy_pct']), RES_MFU)]
 for i, (name, busy, mfu) in enumerate(rows):
     y = 1 - i
     ax.barh(y + 0.17, busy, height=0.32, color=C['neutral'])
     ax.barh(y - 0.17, mfu, height=0.32, color=C['compute'])
     ax.text(busy + 1.5, y + 0.17, f'busy {busy}%', va='center', fontsize=12, fontweight='bold', color=C['neutral'])
-    ax.text(mfu + 1.5, y - 0.17, 'MFU (illustrative)', va='center', fontsize=12, fontweight='bold', color=C['compute'])
+    ax.text(mfu + 1.5, y - 0.17, f'MFU {mfu}%', va='center', fontsize=12, fontweight='bold', color=C['compute'])
     ax.text(-1.5, y, name, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
 ax.set_xlim(0, 120)
 ax.set_ylim(-0.55, 1.55)
@@ -312,7 +325,7 @@ def gil_trace():
     # Row labels
     s.append(_stxt(148, 102, 'GPU steps', 22, True, C['compute'], 'end'))
     s.append(_stxt(148, 184, 'Host Python', 22, True, C['memory'], 'end'))
-    s.append(_stxt(148, 210, '(GIL thread)', 21, False, C['neutral'], 'end'))
+    s.append(_stxt(148, 210, '(threads)', 21, False, C['neutral'], 'end'))
     # GPU idle gaps and 12 ms bursts
     for t0, t1 in [(0, 250), (262, 512)]:
         s.append(_srect(ox + t0 * scale, 72, (t1 - t0) * scale, 60, '#F6F6F6', '#B5B5B5', 1.8, 4, '6,4'))
@@ -338,27 +351,27 @@ def gil_trace():
 gil_trace()
 
 def prefetch_overlap():
-    """3-step Gantt timeline matching vol1:fig-fetching-optimized (§8.6.2).
-    Serial: Open1(0-7.5) Read1(7.5-20) Train1(20-35) Open2(35-42.5) Read2(42.5-55) Train2(55-70) Open3(70-77.5) Read3(77.5-90) Train3(90-105).
+    """2-step Gantt timeline matching vol1:fig-fetching-optimized (§8.6.2).
+    Serial (vol1:fig-fetching-naive): Open1(0-7.5) Read1(7.5-20) Read2(20-30) Train1(30-45) Train2(45-60) Open2(60-67.5) Read3(67.5-80) Train3(80-95).
     Prefetched: CPU Open1(0-7.5) Read1(7.5-20) Read2(20-30) Open2(30-37.5) Read3(37.5-50); GPU Train1(20-35) Train2(35-50) Train3(50-65)."""
-    W, H = 900, 375
-    ox, scale = 128.0, 740.0 / 108.0  # 0..108 min across 740 px
-    for step in (1, 2, 3):
+    W, H = 900, 290
+    ox, scale = 120.0, 770.0 / 98.0  # 0..98 min across 770 px
+    for step in (1, 2):
         s = []
         # Step 1: Unoptimized serial timeline (always present)
-        s.append(_stxt(ox, 20, 'Serial input (no prefetch): 105 min total, GPU busy 43%', 21, True, C['danger'], 'start'))
-        s.append(_stxt(116, 56, 'CPU I/O', 20, True, C['memory'], 'end'))
-        s.append(_stxt(116, 102, 'GPU', 20, True, C['compute'], 'end'))
-        serial_cpu = [(0, 7.5, 'O1', 'neutral'), (7.5, 20, 'R1', 'memory'),
-                      (35, 42.5, 'O2', 'neutral'), (42.5, 55, 'R2', 'memory'),
-                      (70, 77.5, 'O3', 'neutral'), (77.5, 90, 'R3', 'memory')]
-        serial_gpu = [(20, 35, 'T1'), (55, 70, 'T2'), (90, 105, 'T3')]
-        serial_idle = [(0, 20), (35, 55), (70, 90)]
+        s.append(_stxt(ox, 20, 'Serial input (no prefetch): 95 min total, GPU busy 47%', 21, True, C['text'], 'start'))
+        s.append(_stxt(110, 56, 'CPU I/O', 20, True, C['memory'], 'end'))
+        s.append(_stxt(110, 102, 'GPU', 20, True, C['compute'], 'end'))
+        serial_cpu = [(0, 7.5, 'open', 'neutral'), (7.5, 20, 'read 1', 'memory'),
+                      (20, 30, 'read 2', 'memory'),
+                      (60, 67.5, 'open', 'neutral'), (67.5, 80, 'read 3', 'memory')]
+        serial_gpu = [(30, 45, 'train 1'), (45, 60, 'train 2'), (80, 95, 'train 3')]
+        serial_idle = [(0, 30), (60, 80)]
         for t0, t1, lab, ck in serial_cpu:
             fc = C['memory_l'] if ck == 'memory' else '#ECEFF1'
             ec = C['memory'] if ck == 'memory' else '#666666'
             s.append(_srect(ox + t0 * scale, 38, (t1 - t0) * scale, 36, fc, ec, 1.8, 4))
-            s.append(_stxt(ox + (t0 + t1) / 2 * scale, 56, lab, 20, True, ec))
+            s.append(_stxt(ox + (t0 + t1) / 2 * scale, 56, lab, 19, True, ec))
         for t0, t1 in serial_idle:
             s.append(_srect(ox + t0 * scale, 84, (t1 - t0) * scale, 36, '#F7F7F7', '#BBBBBB', 1.6, 4, '5,3'))
             s.append(_stxt(ox + (t0 + t1) / 2 * scale, 102, 'idle', 20, False, '#888888'))
@@ -366,36 +379,31 @@ def prefetch_overlap():
             s.append(_srect(ox + t0 * scale, 84, (t1 - t0) * scale, 36, C['compute_l'], C['compute'], 2.0, 4))
             s.append(_stxt(ox + (t0 + t1) / 2 * scale, 102, lab, 20, True, C['compute']))
         # Time ticks (top & shared scale)
-        for m in (0, 20, 35, 50, 65, 90, 105):
+        for m in (0, 20, 30, 45, 60, 80, 95):
             x = ox + m * scale
             s.append(f'<line x1="{x:.1f}" y1="124" x2="{x:.1f}" y2="132" stroke="#999999" stroke-width="1.4"/>')
             s.append(_stxt(x, 144, str(m), 20, False, C['neutral']))
 
         # Step 2: Overlapped prefetch timeline
         if step >= 2:
-            s.append(_stxt(ox, 178, 'Prefetched (overlapped): 65 min total, GPU continuous 20 → 65 min', 21, True, C['data'], 'start'))
-            s.append(_stxt(116, 214, 'CPU I/O', 20, True, C['memory'], 'end'))
-            s.append(_stxt(116, 260, 'GPU', 20, True, C['data'], 'end'))
-            ov_cpu = [(0, 7.5, 'O1', 'neutral'), (7.5, 20, 'R1', 'memory'),
-                      (20, 30, 'R2', 'memory'), (30, 37.5, 'O2', 'neutral'), (37.5, 50, 'R3', 'memory')]
+            s.append(_stxt(ox, 178, 'Prefetched (overlapped): 65 min total, GPU busy from 20 to 65 min', 21, True, C['text'], 'start'))
+            s.append(_stxt(110, 214, 'CPU I/O', 20, True, C['memory'], 'end'))
+            s.append(_stxt(110, 260, 'GPU', 20, True, C['compute'], 'end'))
+            ov_cpu = [(0, 7.5, 'open', 'neutral'), (7.5, 20, 'read 1', 'memory'),
+                      (20, 30, 'read 2', 'memory'), (30, 37.5, 'open', 'neutral'), (37.5, 50, 'read 3', 'memory')]
             for t0, t1, lab, ck in ov_cpu:
                 fc = C['memory_l'] if ck == 'memory' else '#ECEFF1'
                 ec = C['memory'] if ck == 'memory' else '#666666'
                 s.append(_srect(ox + t0 * scale, 196, (t1 - t0) * scale, 36, fc, ec, 1.8, 4))
-                s.append(_stxt(ox + (t0 + t1) / 2 * scale, 214, lab, 20, True, ec))
+                s.append(_stxt(ox + (t0 + t1) / 2 * scale, 214, lab, 19, True, ec))
             s.append(_srect(ox, 242, 20 * scale, 36, '#F7F7F7', '#BBBBBB', 1.6, 4, '5,3'))
             s.append(_stxt(ox + 10 * scale, 260, 'warmup', 20, False, '#888888'))
-            for t0, t1, lab in [(20, 35, 'T1'), (35, 50, 'T2'), (50, 65, 'T3')]:
-                s.append(_srect(ox + t0 * scale, 242, (t1 - t0) * scale, 36, C['data_l'], C['data'], 2.2, 4))
-                s.append(_stxt(ox + (t0 + t1) / 2 * scale, 260, lab, 20, True, C['data']))
-            # Saved time bracket 65..105
-            s.append(_srect(ox + 65 * scale, 242, 40 * scale, 36, C['data_l'], C['data'], 1.8, 4, '6,4'))
-            s.append(_stxt(ox + 85 * scale, 260, '40 min saved (1.6×)', 20, True, C['data']))
-
-        # Step 3: Takeaway banner
-        if step >= 3:
-            s.append(_srect(24, 302, 852, 56, C['data_l'], C['data'], 2.2, 8))
-            s.append(_stxt(450, 330, 'Overlap hides CPU I/O only while host prefetch rate ≥ GPU batch rate.', 21, True, C['data']))
+            for t0, t1, lab in [(20, 35, 'train 1'), (35, 50, 'train 2'), (50, 65, 'train 3')]:
+                s.append(_srect(ox + t0 * scale, 242, (t1 - t0) * scale, 36, C['compute_l'], C['compute'], 2.0, 4))
+                s.append(_stxt(ox + (t0 + t1) / 2 * scale, 260, lab, 20, True, C['compute']))
+            # Saved time bracket 65..95
+            s.append(_srect(ox + 65 * scale, 242, 30 * scale, 36, 'white', C['data'], 1.8, 4, '6,4'))
+            s.append(_stxt(ox + 80 * scale, 260, '30 min saved (1.5×)', 20, True, C['data']))
 
         _svg_wrap(f'prefetch_overlap_step{step}.svg', '\n'.join(s), W, H)
 

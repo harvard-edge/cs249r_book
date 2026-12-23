@@ -14,10 +14,18 @@ from binder.cli.core.process import run_python
 from binder.topics.check import Check, Finding
 
 TESTS = (
-    "binder/tests/test_pdf_compression.py",
-    "binder/tests/test_pdf_layout_checks.py",
-    "binder/tests/test_save_latex_log.py",
-    "binder/tests/test_figure_list_export.py",
+    "binder/tests/book/test_pdf_compression.py",
+    "binder/tests/core/test_margin_geometry.py",
+    "binder/tests/core/test_pdf.py",
+    "binder/tests/cli/test_layout_margins.py",
+    "binder/tests/cli/test_layout_plan.py",
+    "binder/tests/cli/test_layout_release.py",
+    "binder/tests/cli/test_layout_tables.py",
+    "binder/tests/cli/test_build_output_contract.py",
+    "binder/tests/book/test_inline_code_wrap.py",
+    "binder/tests/book/test_unnumbered_chapters.py",
+    "binder/tests/book/test_save_latex_log.py",
+    "binder/tests/book/test_figure_list_export.py",
 )
 
 

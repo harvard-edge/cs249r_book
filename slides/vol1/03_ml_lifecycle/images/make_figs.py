@@ -32,7 +32,7 @@ def svg_open(w=900, h=500):
 
 def text(x, y, s, size=20, color=None, weight='normal', anchor='middle', opacity=1.0):
     color = color or C['text']
-    s = s.replace('&', '&amp;')
+    s = s.replace('&', '&amp;').replace('<', '&lt;')
     return f'<text x="{x}" y="{y}" font-family="{FONT}" font-size="{size}" font-weight="{weight}" fill="{color}" text-anchor="{anchor}" opacity="{opacity}">{s}</text>'
 
 def line(x1, y1, x2, y2, color='#555555', w=3, marker='n', dash=None, opacity=1.0):
@@ -42,18 +42,20 @@ def line(x1, y1, x2, y2, color='#555555', w=3, marker='n', dash=None, opacity=1.
 
 def save_svg(parts, name):
     (out / name).write_text('\n'.join(parts + ['</svg>']) + '\n')
-BW, BH = (250, 100)
+BW, BH = (290, 110)
 TOP, BOT = (140, 380)
-POS = {1: (150, TOP), 2: (450, TOP), 3: (750, TOP), 4: (750, BOT), 5: (450, BOT), 6: (150, BOT)}
+X1, X2, X3 = (165, 570, 975)
+GAP12, GAP23 = ((X1 + X2) / 2, (X2 + X3) / 2)
+POS = {1: (X1, TOP), 2: (X2, TOP), 3: (X3, TOP), 4: (X3, BOT), 5: (X2, BOT), 6: (X1, BOT)}
 NAMES = {1: ('Define the', 'problem'), 2: ('Collect and', 'prepare data'), 3: ('Develop and', 'train model'), 4: ('Evaluate and', 'validate'), 5: ('Deploy and', 'integrate'), 6: ('Monitor and', 'maintain')}
 DAM = {1: ('sets all three', C['text'], '#EEEEEE'), 2: ('Data', C['data'], C['data_l']), 3: ('Algorithm', C['compute'], C['compute_l']), 4: ('verifies', C['neutral'], '#F2F2F2'), 5: ('Machine', C['memory'], C['memory_l']), 6: ('verifies', C['neutral'], '#F2F2F2')}
-LOOP_H = 500
+LOOP_W, LOOP_H = (1140, 510)
 
 def stage_box(k, fill='#F4F4F4', stroke='#777777', tcol=None, opacity=1.0, sw=2.5):
     x, y = POS[k]
     a, b = NAMES[k]
     tcol = tcol or C['text']
-    return [f'<rect x="{x - BW / 2}" y="{y - BH / 2}" width="{BW}" height="{BH}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" opacity="{opacity}"/>', text(x - BW / 2 + 18, y - BH / 2 + 28, str(k), 24, stroke, 'bold', opacity=opacity), text(x + 10, y - 4, a, 26, tcol, 'bold', opacity=opacity), text(x + 10, y + 27, b, 26, tcol, 'bold', opacity=opacity)]
+    return [f'<rect x="{x - BW / 2}" y="{y - BH / 2}" width="{BW}" height="{BH}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="{sw}" opacity="{opacity}"/>', text(x - BW / 2 + 18, y - BH / 2 + 30, str(k), 26, stroke, 'bold', opacity=opacity), text(x + 10, y - 5, a, 30, tcol, 'bold', opacity=opacity), text(x + 10, y + 30, b, 30, tcol, 'bold', opacity=opacity)]
 
 def flow_arrows(color='#555555', opacity=1.0, marker='n'):
     p = []
@@ -62,27 +64,27 @@ def flow_arrows(color='#555555', opacity=1.0, marker='n'):
         p.append(line(POS[a][0] + g, TOP, POS[b][0] - g - 3, TOP, color, 3.5, marker, opacity=opacity))
     for a, b in ((4, 5), (5, 6)):
         p.append(line(POS[a][0] - g, BOT, POS[b][0] + g + 3, BOT, color, 3.5, marker, opacity=opacity))
-    p.append(line(750, TOP + BH / 2 + 6, 750, BOT - BH / 2 - 10, color, 3.5, marker, opacity=opacity))
+    p.append(line(X3, TOP + BH / 2 + 6, X3, BOT - BH / 2 - 10, color, 3.5, marker, opacity=opacity))
     return p
-ARTIFACTS = [(300, 40, 'targets', 'and limits', 'middle'), (600, 40, 'versioned', 'dataset', 'middle'), (768, 252, 'trained', 'weights', 'start'), (600, 463, 'release', 'manifest', 'middle'), (300, 463, 'running', 'service', 'middle')]
+ARTIFACTS = [(GAP12, 36, 'targets', 'and limits', 'middle'), (GAP23, 36, 'versioned', 'dataset', 'middle'), (X3 + 18, 252, 'trained', 'weights', 'start'), (GAP23, 468, 'release', 'manifest', 'middle'), (GAP12, 468, 'running', 'service', 'middle')]
 
 def artifacts(opacity=1.0, color=None):
     color = color or C['neutral']
     p = []
     for x, y, a, b, align in ARTIFACTS:
-        p.append(text(x, y, a, 23, color, 'normal', align, opacity))
-        p.append(text(x, y + 26, b, 23, color, 'normal', align, opacity))
+        p.append(text(x, y, a, 28, color, 'normal', align, opacity))
+        p.append(text(x, y + 31, b, 28, color, 'normal', align, opacity))
     return p
 
 def return_arrow(opacity=1.0, label=True):
-    p = [line(150, BOT - BH / 2 - 6, 150, TOP + BH / 2 + 10, C['data'], 4.5, 'd', dash='10,6', opacity=opacity)]
+    p = [line(X1, BOT - BH / 2 - 6, X1, TOP + BH / 2 + 10, C['data'], 4.5, 'd', dash='10,6', opacity=opacity)]
     if label:
-        p.append(text(168, 254, 'monitoring', 23, C['data'], 'bold', 'start', opacity))
-        p.append(text(168, 281, 'evidence', 23, C['data'], 'bold', 'start', opacity))
+        p.append(text(X1 + 18, 252, 'monitoring', 28, C['data'], 'bold', 'start', opacity))
+        p.append(text(X1 + 18, 283, 'evidence', 28, C['data'], 'bold', 'start', opacity))
     return p
 
 def loop(name, show_art=True, show_return=True, hl=None, dam=False):
-    p = svg_open()
+    p = svg_open(LOOP_W, LOOP_H)
     for k in range(1, 7):
         if dam:
             tag, col, fill = DAM[k]
@@ -130,12 +132,8 @@ def loop_compact(name, tint=None):
 loop_compact('loop_compact.svg')
 loop_compact('loop_compact_fix.svg', tint={1: (C['compute'], C['compute_l']), 2: (C['data'], C['data_l']), 5: (C['memory'], C['memory_l'])})
 
-def badge(x, y, s, col, fill):
-    w = 14 * len(s) + 30
-    return [f'<rect x="{x - w / 2}" y="{y - 21}" width="{w}" height="40" rx="20" fill="{fill}" stroke="{col}" stroke-width="2.5"/>', text(x, y + 8, s, 23, col, 'bold')]
-
 def prop(step):
-    p = svg_open()
+    p = svg_open(LOOP_W, LOOP_H)
     redo = {2, 3, 4, 5} if step >= 2 else set()
     for k in range(1, 7):
         if k in redo:
@@ -146,12 +144,12 @@ def prop(step):
             p += stage_box(k)
     p += flow_arrows()
     p += return_arrow(label=False)
-    p += badge(450, 474, '500 MB limit found here', C['danger'], 'white')
+    p.append(text(X2, 474, '500 MB limit found here', 30, C['danger'], 'bold'))
     if step >= 2:
-        p.append(line(450, BOT - BH / 2 - 8, 450, TOP + BH / 2 + 12, C['danger'], 4.5, 'r', dash='9,6'))
-        p.append(text(468, 268, 'redo', 24, C['danger'], 'bold', 'start'))
+        p.append(line(X2, BOT - BH / 2 - 8, X2, TOP + BH / 2 + 12, C['danger'], 4.5, 'r', dash='9,6'))
+        p.append(text(X2 + 18, 270, 'redo', 30, C['danger'], 'bold', 'start'))
     if step == 3:
-        p += badge(170, 26, 'state it here, day 1', C['data'], 'white')
+        p.append(text(X1, 66, 'state it here, day 1', 30, C['data'], 'bold'))
     save_svg(p, f'propagation_step{step}.svg')
 for s in (1, 2, 3):
     prop(s)
@@ -181,12 +179,12 @@ def directions(step):
     save_svg(p, f'directions_step{step}.svg')
 directions(1)
 directions(2)
-EVENTS = [('day_request', 'Request:', 'one sentence', 'good'), ('day_val_a', '92%', 'sensitivity', 'good'), ('day_val_b', '94%', 'after tuning', 'good'), ('day_handoff', 'Handed to', 'deployment', 'warn'), ('day_found', 'Model', 'needs 4 GB', 'bad'), ('day_check', 'Reserved:', '500 MB', 'bad'), ('day_discard', 'Five months', 'discarded', 'bad')]
+EVENTS = [('day_request', 'Request:', 'one sentence', 'good'), ('day_val_a', '92%', 'sensitivity', 'good'), ('day_val_b', '94%', 'after tuning', 'good'), ('day_handoff', 'Handed to', 'deployment', 'warn'), ('day_found', 'Needs 4 GB,', 'not 500 MB', 'bad'), ('day_discard', 'What must', 'be redone?', 'bad')]
 
 def timeline(step):
-    show = {1: 3, 2: 6, 3: 7}[step]
+    show = {1: 3, 2: 5, 3: 6}[step]
     p = svg_open(900, 215)
-    xs = [70, 196, 322, 448, 574, 700, 826]
+    xs = [75, 223, 371, 519, 667, 815]
     p.append(line(10, 85, 890, 85, '#999999', 5, None))
     for i, ((day, a, b, kind), x) in enumerate(zip(EVENTS, xs)):
         if i >= show:
@@ -202,7 +200,26 @@ def timeline(step):
 for s in (1, 2, 3):
     timeline(s)
 _mb = {'mobilenet_v2': 14.019488, 'resnet50': 102.228128, 'vgg16': 553.430176}
-sp.hbars(out / 'memory_fit.svg', [('Model on day 151', 4000.0, 'danger', '4 GB: 8× the reservation'), ('Reserved for the model', 500, 'neutral', 'about 500 MB'), ('VGG-16 weights', _mb['vgg16'], 'neutral', '553 MB'), ('ResNet-50 weights', _mb['resnet50'], 'compute', '102 MB'), ('MobileNetV2 weights', _mb['mobilenet_v2'], 'compute', '14 MB')], 'MB', size=(5.8, 2.15), xlabel='Memory (MB, log scale; weights in FP32)')
+
+def memory_fit():
+    rows = [('Model on day 151', 4000.0, 'danger', '4 GB: 8× the reservation'), ('VGG-16 weights', _mb['vgg16'], 'danger', '553 MB'), ('ResNet-50 weights', _mb['resnet50'], 'compute', '102 MB'), ('MobileNetV2 weights', _mb['mobilenet_v2'], 'compute', '14 MB')]
+    fig, ax = sp.plt.subplots(figsize=(5.3, 2.4))
+    for i, (name, v, ck, lab) in enumerate(rows):
+        y = len(rows) - 1 - i
+        ax.barh(y, v, color=C[ck], height=0.62)
+        ax.text(-0.01, y, name, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+        ax.text(v * 1.12, y, lab, va='center', fontsize=13, fontweight='bold', color=C[ck])
+    ax.axvline(500, color=C['text'], lw=1.5, ls='--')
+    ax.text(500, len(rows) - 0.35, 'reserved: about 500 MB', ha='center', va='bottom', fontsize=12, fontweight='bold', color=C['text'])
+    ax.set_xscale('log')
+    ax.set_xlim(5, 10000)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    ax.set_yticks([])
+    ax.set_xticks([10, 100, 1000, 10000], ['10', '100', '1,000', '10,000'])
+    ax.set_xlabel('Memory (MB, log scale; weights at 4 bytes each)')
+    ax.spines['left'].set_visible(False)
+    sp.save(fig, out / 'memory_fit.svg')
+memory_fit()
 
 def time_sinks(step):
     rows = []
@@ -229,9 +246,9 @@ def gantt():
         ax.text(-0.15, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
         ax.text(s + d / 2, y, f'{_VALS[key]} d', ha='center', va='center', fontsize=12, fontweight='bold', color='white')
     ax.annotate('', xy=(total, -0.75), xytext=(0, -0.75), arrowprops=dict(arrowstyle='<->', color=C['text'], lw=1.5))
-    ax.text(total / 2, -1.1, '6 days in sequence', ha='center', va='top', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(total / 2, -0.75, '6 days in sequence', ha='center', va='center', bbox=dict(facecolor='white', edgecolor='none', pad=4), fontsize=13, fontweight='bold', color=C['text'])
     ax.set_xlim(0, total + 0.2)
-    ax.set_ylim(-1.6, len(tasks) - 0.4)
+    ax.set_ylim(-1.3, len(tasks) - 0.4)
     ax.set_yticks([])
     ax.set_xticks(range(0, int(total) + 1))
     ax.set_xlabel('Days')
@@ -262,9 +279,9 @@ def patients(step):
         ax.text(x0, 6.4, 'Accuracy  90%', fontsize=17, fontweight='bold', color=C['data'])
         ax.text(x0, 4.2, 'Sensitivity  0%', fontsize=17, fontweight='bold', color=C['danger'])
         ax.text(x0, 2.3, '10 of 10 cases missed', fontsize=13, color=C['danger'])
-    ax.text(0, -0.9, 'Illustrative population', fontsize=9, color=C['neutral'])
+    ax.text(0, -1.25, 'Illustrative population', fontsize=11, color=C['neutral'])
     ax.set_xlim(-0.2, 23)
-    ax.set_ylim(-1.3, 11.2)
+    ax.set_ylim(-1.7, 11.2)
     ax.set_aspect('equal')
     ax.axis('off')
     sp.save(fig, out / f'patients_step{step}.svg')
@@ -317,39 +334,29 @@ def roc_real(step):
         cx, cy = roc_px(*CLINIC_POINT, k)
         r = 34
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=red, outline='white', width=8)
-    im.thumbnail((1400, 1400))
+    # Clear the leftover inset connector lines and tick stubs outside the axes,
+    # then name both axes, which the cropped inset leaves unlabeled.
+    from PIL import ImageFont
+    xl, yt = roc_px(100, 100, k)
+    xr, _ = roc_px(70, 100, k)
+    d.rectangle([xr + 8, 0, im.width, roc_px(100, 70.6, k)[1]], fill='white')
+    d.rectangle([xl - 6, 0, im.width, yt - 4], fill='white')
+    for lo, hi, gap in ((71.1, 74.2, 22), (74.2, 75.8, 42 * k), (75.8, 79.2, 22)):
+        _, ya = roc_px(100, hi, k)
+        _, yb = roc_px(100, lo, k)
+        d.rectangle([0, ya, xl - gap, yb], fill='white')
+    font = ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc', 86)
+    top, bot = 110, 120
+    full = Image.new('RGB', (im.width, im.height + top + bot), 'white')
+    full.paste(im, (0, top))
+    d2 = ImageDraw.Draw(full)
+    d2.text((0, 10), 'Sick patients flagged: sensitivity (%)', font=font, fill='#333333')
+    d2.text((xr, im.height + top + 14), 'Healthy patients flagged: 100 − specificity (%)', font=font, fill='#333333', anchor='ra')
+    im = full
+    im.thumbnail((1500, 1500))
     im.save(out / f'roc_real_step{step}.png')
 for s in (1, 2, 3):
     roc_real(s)
-CLOUD_K = 136.25
-EDGE_RUN_K = 34.125
-CAPEX_K = 250.0
-
-def cost(step):
-    import numpy as np
-    t = np.linspace(0, 5, 100)
-    cloud = CLOUD_K * t
-    edge = CAPEX_K + EDGE_RUN_K * t
-    fig, ax = sp.plt.subplots(figsize=(5.8, 2.6))
-    ax.plot(t, cloud, color=C['neutral'], lw=3.5)
-    ax.text(5.05, cloud[-1], 'Cloud\n\\$136k per year', va='center', fontsize=12, fontweight='bold', color=C['neutral'])
-    if step >= 2:
-        ax.plot(t, edge, color=C['memory'], lw=3.5)
-        ax.text(5.05, edge[-1] - 20, 'Edge\n\\$250k + \\$34k per year', va='center', fontsize=12, fontweight='bold', color=C['memory'])
-    if step >= 3:
-        tc = 2.447980416
-        ax.plot([tc], [CLOUD_K * tc], 'o', ms=11, color=C['text'], mec='white', mew=1.5, zorder=5)
-        ax.axvline(tc, color=C['text'], lw=1, ls=':')
-        ax.text(tc + 0.08, 30, 'pays back at 2.4 years', fontsize=12, fontweight='bold', color=C['text'])
-    ax.set_xlim(0, 5)
-    ax.set_ylim(0, 720)
-    ax.set_xlabel('Years after deployment')
-    ax.set_ylabel('Cumulative cost (\\$k)')
-    ax.grid(axis='y', color=C['grid'], linewidth=0.6)
-    ax.set_axisbelow(True)
-    sp.save(fig, out / f'cost_step{step}.svg')
-for s in (1, 2, 3):
-    cost(s)
 _cm = {'Minute': 1, 'Day': 1440, 'Week': 10080, 'Month': 43800.0, 'Quarter': 131400.0}
 _cad_rows = [
     ('Minute', _cm['Minute'], 'danger', 'camera misconfigured'),
@@ -360,7 +367,7 @@ _cad_rows = [
 ]
 with sp.plt.rc_context({'xtick.labelsize': 14}):
     for s, nshow in ((1, 1), (2, 2), (3, 5)):
-        sp.hbars(out / f'cadences_step{s}.svg', _cad_rows, 'min', step=nshow, size=(5.4, 2.6),
+        sp.hbars(out / f'cadences_step{s}.svg', _cad_rows, 'min', step=nshow, size=(4.5, 2.7),
                  xlabel='How long each signal takes to trust (minutes, log scale)')
 
 def shrink_demo():
@@ -379,41 +386,47 @@ def shrink_demo():
     low = small.crop(sbox).resize((440, 400), Image.NEAREST)
     full.save(out / 'retina_full_crop.png')
     low.save(out / 'retina_224_crop.png')
+    sq.save(out / 'retina_dr.png')
     ov = sq.copy()
     d = ImageDraw.Draw(ov)
     d.rectangle(box, outline=(255, 255, 255), width=5)
     ov.resize((500, 500), Image.LANCZOS).save(out / 'retina_whole.png')
 shrink_demo()
 
-def chip_box(x, y, a, b, col, fill, w=290):
-    return [f'<rect x="{x - w / 2}" y="{y - 34}" width="{w}" height="68" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>', text(x, y - 7, a, 22, col, 'bold'), text(x, y + 22, b, 23, C['text'])]
+def chip_box(x, y, a, b, col, fill, w=370):
+    return [f'<rect x="{x - w / 2}" y="{y - 38}" width="{w}" height="76" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>', text(x, y - 8, a, 26, col, 'bold'), text(x, y + 25, b, 28, C['text'])]
 
 def contracts(step):
-    p = svg_open(900, 560)
-    p.append('<g transform="translate(0,30)">')
+    """The loop with one contract chip per hand-off (x of a hand-off: GAP12, GAP23)."""
+    dy = 35
+    top, bot = TOP + dy, BOT + dy
+    p = svg_open(LOOP_W, 590)
+    p.append(f'<g transform="translate(0,{dy})">')
     for k in range(1, 7):
-        p += stage_box(k)
+        if step >= 4 and k == 4:
+            p += stage_box(k, fill=C['danger_l'], stroke=C['danger'])
+        else:
+            p += stage_box(k)
     p += flow_arrows()
     p += return_arrow(label=False)
     p.append('</g>')
     ok = (C['data'], C['data_l'])
-    p.append(line(300, 106, 300, 160, C['data'], 3, None))
-    p += chip_box(300, 70, '1 → 2', 'criteria are numbers', *ok)
+    p.append(line(GAP12, 90, GAP12, top - 8, C['data'], 3, None))
+    p += chip_box(GAP12, 52, '1 → 2', 'criteria are numbers', *ok)
     if step >= 2:
-        p.append(line(287, 155, 313, 185, C['danger'], 6, None))
-        p.append(line(287, 185, 313, 155, C['danger'], 6, None))
-        p.append(text(300, 248, 'blocked:', 24, C['danger'], 'bold'))
-        p.append(text(300, 276, 'target “TBD”', 24, C['danger'], 'bold'))
+        p.append(line(GAP12 - 14, top - 16, GAP12 + 14, top + 16, C['danger'], 6, None))
+        p.append(line(GAP12 - 14, top + 16, GAP12 + 14, top - 16, C['danger'], 6, None))
+        p.append(text(GAP12, 266, 'blocked:', 28, C['danger'], 'bold'))
+        p.append(text(GAP12, 298, 'target “TBD”', 28, C['danger'], 'bold'))
     if step >= 3:
-        p.append(line(600, 106, 600, 160, C['data'], 3, None))
-        p += chip_box(600, 70, '2 → 3', 'provenance per image', *ok)
-        bad = step >= 4
-        col, fill = (C['danger'], C['danger_l']) if bad else ok
-        p.append(line(600, 470, 600, 418, col, 3, None))
-        p += chip_box(600, 506, '4 → 5', 'no subgroup below floor', col, fill, w=320)
+        p.append(line(GAP23, 90, GAP23, top - 8, C['data'], 3, None))
+        p += chip_box(GAP23, 52, '2 → 3', 'provenance per image', *ok)
+        col, fill = (C['danger'], C['danger_l']) if step >= 4 else ok
+        p.append(line(GAP23, 502, GAP23, bot + 8, col, 3, None))
+        p += chip_box(GAP23, 540, '4 → 5', 'no subgroup below floor', col, fill)
     if step >= 4:
-        p.append(text(560, 320, 'no result for', 24, C['danger'], 'bold'))
-        p.append(text(560, 348, 'patients over 70', 24, C['danger'], 'bold'))
+        for y, s_ in ((268, 'no result for'), (300, 'patients over 70:'), (332, 'stage 4 owns it')):
+            p.append(text(GAP23, y, s_, 28, C['danger'], 'bold'))
     save_svg(p, f'contracts_step{step}.svg')
 for s in (1, 2, 3, 4):
     contracts(s)
@@ -422,24 +435,24 @@ def release_check(step):
     p = svg_open(980, 430)
     p.append('<rect x="8" y="8" width="694" height="414" rx="12" fill="#FAFAFA" stroke="#999999" stroke-width="2"/>')
     p.append(text(28, 50, 'Release manifest, one model version', 25, C['text'], 'bold', 'start'))
-    p.append(text(450, 92, 'Floor', 21, C['neutral'], 'bold', 'start'))
+    p.append(text(430, 92, 'Target', 21, C['neutral'], 'bold', 'start'))
     p.append(text(572, 92, 'Result', 21, C['neutral'], 'bold', 'start'))
     p.append('<line x1="22" y1="104" x2="688" y2="104" stroke="#BBBBBB" stroke-width="2"/>')
-    rows = [(1, 'Sensitivity, all clinic photos', '90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '90%', '76% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'measure', C['neutral']), (3, 'Latency on clinic device', 'in visit', 'measure', C['neutral']), (3, 'Confidence matches accuracy', 'per use', 'measure', C['neutral'])]
+    rows = [(1, 'Sensitivity, all clinic photos', '90%', '94% pass', C['data']), (2, 'Sensitivity, cataract patients', '90%', '<80% fail', C['danger']), (3, 'Peak memory on clinic device', '500 MB', 'pending', C['neutral']), (3, 'Latency on clinic device', 'seconds', 'pending', C['neutral']), (3, 'Confidence matches accuracy', 'set by use', 'pending', C['neutral'])]
     for i, (k, name, floor, res, col) in enumerate(rows):
         if step < k:
             continue
         y = 146 + i * 54
         p.append(text(28, y, name, 24, C['text'], 'normal', 'start'))
-        p.append(text(450, y, floor, 24, C['text'], 'normal', 'start'))
+        p.append(text(430, y, floor, 24, C['text'], 'normal', 'start'))
         p.append(text(572, y, res, 24, col, 'bold', 'start'))
     if step >= 3:
-        p.append(text(28, 405, 'Also recorded: checkpoint hash, preprocessing, slices', 20, C['neutral'], 'normal', 'start'))
+        p.append(text(28, 405, 'Also recorded: model version, preprocessing, camera results', 20, C['neutral'], 'normal', 'start'))
     if step >= 2:
         y = 200
         p.append(line(706, y - 8, 736, y - 8, C['danger'], 4, 'r'))
         p.append(f'''<rect x="742" y="{y - 92}" width="232" height="214" rx="12" fill="{C['danger_l']}" stroke="{C['danger']}" stroke-width="3"/>''')
-        for j, (s_, wgt) in enumerate((('Check halts.', 'bold'), ('Back to stage 2:', 'bold'), ('collect cataract', 'normal'), ('images, retrain', 'normal'), ('with lens-opacity', 'normal'), ('augmentation', 'normal'))):
+        for j, (s_, wgt) in enumerate((('Release held.', 'bold'), ('Back to stage 2:', 'bold'), ('collect cataract', 'normal'), ('images, retrain', 'normal'), ('with lens-opacity', 'normal'), ('augmentation', 'normal'))):
             p.append(text(858, y - 58 + j * 32, s_, 21, C['danger'] if wgt == 'bold' else C['text'], wgt))
     save_svg(p, f'gate_step{step}.svg')
 for s in (1, 2, 3):

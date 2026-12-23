@@ -82,7 +82,7 @@ def save_plot(fig, name):
     plt.close(fig)
 
 def chain():
-    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('PWM register\nwrite', GREEN, 'green', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
+    boxes = [('tensor\n(a proposal)', NAVY, 'navy', True), ('permission\npath admits', GREEN, 'green', False), ('position and\ncurrent loops', GREEN, 'green', False), ('register\nwrite', GREEN, 'green', False), ('current in\nthe winding', SLATE, 'slate', False), ('torque moves\nmass', SLATE, 'slate', False)]
     W, bw, y0, bh = (404, 60, 40, 40)
     gap = (W - 6 * bw) / 5
     for step in (1, 2, 3):
@@ -133,7 +133,7 @@ def delay_bar(name, scanner=False):
     fig.subplots_adjust(left=0.01, right=0.99, top=0.7, bottom=0.3)
     age, backbone, lease = (51.6, 22.0, 60.0)
     tick, bus, onset = (1.0, 1.0, 20.0)
-    segs = [(backbone, ORANGE, 'backbone\n22'), (29.6, LGRAY, 'rest of age 29.6'), (lease, SLATE, 'chunk lease 60'), (tick + bus, GREEN, ''), (onset, '#8C8C8C', 'brake\nonset 20')]
+    segs = [(backbone, ORANGE, 'perception\nmodel 22'), (29.6, LGRAY, 'camera and\nhandoff 29.6'), (lease, SLATE, 'chunk lease 60'), (tick + bus, GREEN, ''), (onset, '#8C8C8C', 'brake\nonset 20')]
     x = 0
     for i, (w, col, lab) in enumerate(segs):
         gone = scanner and i in (0, 2)
@@ -143,9 +143,9 @@ def delay_bar(name, scanner=False):
             ax.text(x + w / 2, 0, lab, ha='center', va='center', color=tc, fontsize=9, fontweight='bold', linespacing=0.95, bbox=dict(fc='white', ec='none', pad=1.0) if gone else None)
         x += w
     xt = age + lease + (tick + bus) / 2
-    ax.annotate('tick 1 + bus 1', xy=(xt, -0.32), xytext=(xt, -0.62), ha='center', va='top', fontsize=9, color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0), annotation_clip=False)
+    ax.annotate('check 1 + bus 1', xy=(xt, -0.32), xytext=(xt, -0.62), ha='center', va='top', fontsize=9, color=GREEN, arrowprops=dict(arrowstyle='-', color=GREEN, lw=1.0), annotation_clip=False)
     if scanner:
-        ax.text(0, 0.42, 'with a scanner stop, backbone and lease leave: 82 ms, 123 mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
+        ax.text(0, 0.42, 'a scanner stop skips the hatched stages: 82 ms, or 123 mm at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=RED, fontweight='bold')
     else:
         ax.text(0, 0.42, 'pre-brake delay 133.6 ms = 200.4 mm of travel at 1.5 m/s', ha='left', va='bottom', fontsize=9.5, color=INK, fontweight='bold')
     ax.set_xlim(0, 136)
@@ -184,13 +184,40 @@ def crossover():
         ax.set_ylabel('distance (mm)')
         save_plot(fig, f'crossover_step{step}')
 
+def stop_bar():
+    """The stopping equation as one bar against the clear distance (Napkin Math 1.1)."""
+    delay, brake, clear = 200.4, 562.5, 1100.0
+    for step in (1, 2):
+        used = delay + (brake if step == 2 else 0)
+        fig, ax = plt.subplots(figsize=(5.7, 1.45))
+        fig.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.31)
+        ax.barh(0, delay, color=AMBER, edgecolor='white', height=0.7)
+        ax.text(delay / 2, 0, 'delay\n200.4', ha='center', va='center', fontsize=10, fontweight='bold', color='white')
+        if step == 2:
+            ax.barh(0, brake, left=delay, color=SLATE, edgecolor='white', height=0.7)
+            ax.text(delay + brake / 2, 0, 'braking 562.5', ha='center', va='center', fontsize=10, fontweight='bold', color='white')
+            ax.annotate('', xy=(0, 0.55), xytext=(used, 0.55), arrowprops=dict(arrowstyle='<->', color=INK, lw=1.1, shrinkA=0, shrinkB=0))
+            ax.text(used / 2, 0.62, 'the stop needs 762.9 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=INK)
+        ax.barh(0, clear - used, left=used, color='white', edgecolor='#D1D5DB', lw=1.0, height=0.7)
+        ax.text((used + clear) / 2, 0, f'remaining {clear - used:.1f}', ha='center', va='center', fontsize=10, color=GRAY)
+        ax.plot([clear, clear], [-0.45, 0.6], color=RED, lw=1.8, ls='--')
+        ax.text(clear, 0.62, 'clear distance 1,100 mm', ha='center', va='bottom', fontsize=10, fontweight='bold', color=RED)
+        ax.set_xlim(0, 1300)
+        ax.set_ylim(-0.5, 1.0)
+        ax.set_yticks([])
+        ax.spines['left'].set_visible(False)
+        ax.set_xticks([0, 200, 400, 600, 800, 1000, 1200], ['0', '200', '400', '600', '800', '1,000', '1,200'])
+        ax.set_xlabel('distance from detection (mm)')
+        save_plot(fig, f'stop_bar_step{step}')
+
+
 def tempe_bars():
-    rows = [('traveled during the 1 s suppression', 'tempe_supp_m', RED), ("full stop at the road's 0.92 g", 'tempe_brake_road_m', SLATE), ('full stop at ADS cap, 7.0 m/s² (0.71 g)', 'tempe_brake_cap_m', GRAY)]
+    rows = [('traveled during the 1 s pause', 'tempe_supp_m', RED), ("full stop at the road's 0.92 g", 'tempe_brake_road_m', SLATE), ("full stop at the software's 0.71 g limit", 'tempe_brake_cap_m', GRAY)]
     fig, ax = plt.subplots(figsize=(5.6, 1.55))
     fig.subplots_adjust(left=0.47, right=0.90, top=0.97, bottom=0.27)
     for i, (lab, key, col) in enumerate(rows):
         y = len(rows) - 1 - i
-        val = {'traveled during the 1 s suppression': 18.7, "full stop at the road's 0.92 g": 20.7, 'full stop at ADS cap, 7.0 m/s² (0.71 g)': 26.6}[lab]
+        val = {'traveled during the 1 s pause': 18.7, "full stop at the road's 0.92 g": 20.7, "full stop at the software's 0.71 g limit": 26.6}[lab]
         ax.barh(y, val, color=col, height=0.62)
         ax.text(-0.6, y, lab, ha='right', va='center', fontsize=9.2, color=INK, fontweight='bold')
         ax.text(val + 0.4, y, f'{val:.1f} m', ha='left', va='center', fontsize=9.5, color=col, fontweight='bold')
@@ -235,9 +262,9 @@ def venn():
         s.text(186, 62, 'physical\nfeedback', size=9.5, color=SLATE, weight='bold')
         s.text(128, 176, 'delegated\nauthority', size=9.5, color=GREEN, weight='bold')
         if step >= 2:
-            s.text(128, 50, 'advisory', size=9.5, color=INK)
-            s.text(90, 120, 'digital\nautonomy', size=9.5, color=INK)
-            s.text(166, 120, 'classical\ncontrol', size=9.5, color=INK)
+            s.text(128, 66, 'advisory', size=9.5, color=INK)
+            s.text(94, 125, 'digital\nautonomy', size=9.5, color=INK)
+            s.text(162, 125, 'classical\ncontrol', size=9.5, color=INK)
         if step >= 3:
             s.rect(104, 82, 48, 24, fill='white', stroke=RED, sw=1.4)
             s.text(128, 92, 'physical', size=9, color=RED, weight='bold')
@@ -245,34 +272,37 @@ def venn():
         s.save(f'venn_step{step}')
 
 def tempe_track():
+    yc = 1.17  # height of the class band; the gap below it holds a label and its pointer
     cls = [(-5.6, -5.2, 'vehicle', PETROL), (-5.2, -4.2, 'other', LGRAY), (-4.2, -3.8, 'vehicle', PETROL), (-3.8, -2.6, 'vehicle, other\nalternating', None), (-2.6, -1.5, 'bicycle', AMBER), (-1.5, -1.2, 'other', LGRAY), (-1.2, 0.0, 'bicycle', AMBER)]
     above = {0: -5.4, 2: -4.0, 5: -1.35}
     changes = [-5.2, -4.2, -2.6, -1.5, -1.2]
     path = [(-5.6, -5.2, 'none', '#E5E7EB', INK), (-5.2, -3.9, 'static', '#E5E7EB', INK), (-3.9, -2.6, 'next lane\nor static', '#E5E7EB', INK), (-2.6, -1.5, 'static, then\nnext lane', '#E5E7EB', INK), (-1.5, -1.2, '', '#FDE68A', INK), (-1.2, 0.0, "in the\nSUV's lane", '#FECACA', RED)]
     for step in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.75, 2.7))
-        fig.subplots_adjust(left=0.13, right=0.985, top=0.89, bottom=0.23)
+        fig, ax = plt.subplots(figsize=(5.8, 2.0))
+        fig.subplots_adjust(left=0.115, right=0.985, top=0.905, bottom=0.235)
         for i, (a, b, lab, col) in enumerate(cls):
             if col is None:
-                ax.barh(1, b - a, left=a, height=0.62, color='white', edgecolor=PETROL, hatch='//', lw=1.0)
+                ax.barh(yc, b - a, left=a, height=0.62, color='white', edgecolor=PETROL, hatch='//', lw=1.0)
             else:
-                ax.barh(1, b - a, left=a, height=0.62, color=col, edgecolor='white')
+                ax.barh(yc, b - a, left=a, height=0.62, color=col, edgecolor='white')
             if i in above:
-                ax.text(above[i], 1.36, lab, ha='center', va='bottom', fontsize=9.5, color=INK)
+                ax.text(above[i], yc + 0.36, lab, ha='center', va='bottom', fontsize=9.5, color=INK)
             else:
-                ax.text((a + b) / 2, 1, lab, ha='center', va='center', fontsize=9.5, linespacing=0.95, color='white' if col in (PETROL, AMBER) else INK, fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6) if col is None else None)
+                ax.text((a + b) / 2, yc, lab, ha='center', va='center', fontsize=9.5, linespacing=0.95, color='white' if col in (PETROL, AMBER) else INK, fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6) if col is None else None)
         for d in changes:
-            ax.plot([d, d], [0.68, 1.32], color=RED, lw=1.8, solid_capstyle='butt')
+            ax.plot([d, d], [yc - 0.32, yc + 0.32], color=RED, lw=1.8, solid_capstyle='butt')
         if step >= 2:
             for a, b, lab, col, tc in path:
                 ax.barh(0, b - a, left=a, height=0.62, color=col, edgecolor='white')
                 if lab:
                     ax.text((a + b) / 2, 0, lab, ha='center', va='center', fontsize=9.5, color=tc, fontweight='bold', linespacing=0.95)
+            ax.text(-1.35, 0.5, "partly in the SUV's lane", ha='center', va='bottom', fontsize=9.5, color=INK)
+            ax.plot([-1.35, -1.35], [0.16, 0.46], color=INK, lw=1.0, solid_capstyle='butt')
             ax.annotate('', xy=(-1.2, -0.42), xytext=(-0.2, -0.42), arrowprops=dict(arrowstyle='<->', color=RED, lw=1.3), annotation_clip=False)
             ax.text(-1.25, -0.42, 'suppression, 1 s', ha='right', va='center', fontsize=9.5, color=RED, fontweight='bold')
-        ax.set_yticks([0, 1], ['predicted\npath', 'class'] if step >= 2 else ['', 'class'])
+        ax.set_yticks([0, yc], ['predicted\npath', 'class'] if step >= 2 else ['', 'class'])
         ax.tick_params(axis='y', length=0)
-        ax.set_ylim(-0.55, 1.62)
+        ax.set_ylim(-0.55, yc + 0.62)
         ax.set_xlim(-5.6, 0.0)
         ax.set_xticks([-5, -4, -3, -2, -1, 0])
         ax.set_xlabel('seconds before impact')
@@ -305,8 +335,10 @@ def convergence():
 def main():
     chain()
     recovery()
+    delay_bar('delay_bar')
     delay_bar('delay_bar_scanner', scanner=True)
     crossover()
+    stop_bar()
     tempe_bars()
     epoch()
     venn()

@@ -126,17 +126,12 @@ def numbers() -> dict:
                    dp_degree=16)
     near(q2.gather_traffic_ratio, q2.dp_degree / 2, 1e-12)
     n.update(qdp=f"{q2.dp_degree}", qgatherratio=f"{q2.gather_traffic_ratio:.0f}")
-    cipher_share = 0.5                                           # chapter: a cipher that sustains half the link rate
-    n.update(gpus=f"{r.accelerators:,}", nodes=f"{r.nodes}", dp=f"{dp}", gradgb=f"{mag(r.gradient_bytes, 'GB'):.0f}",
-             ringfactor=fx(ring, 2), gatherfactor=f"{gather}", gatherratio=f"{r.gather_traffic_ratio:.0f}",
-             cipherfactor=f"{1 / cipher_share:.0f}")
+    n.update(gpus=f"{r.accelerators:,}", dp=f"{dp}", gatherratio=f"{r.gather_traffic_ratio:.0f}")
 
     # ---- Q1(c): the chapter's DP-SGD run (PracticalDPBudget, Scenarios.Cifar10DpSgdRun) states its target epsilon
     run = SC.Cifar10DpSgdRun
     n.update(sgdeps=f"{run.target_epsilon:.0f}")
 
-    # ---- Mistake: federated learning (chapter: secure aggregation needs at least two noncolluding clients)
-    n.update(noncolluding="two")
     return n
 
 

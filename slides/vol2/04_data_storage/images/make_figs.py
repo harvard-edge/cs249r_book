@@ -12,7 +12,7 @@ README read stress test (MIT license), cropped and relabeled on the slide.
 
 Run from this folder: python3 make_figs.py
 """
-_VALS = {'params_b': '175', 'run_gpus': '2,048', 'run_nodes': '256', 'gpus_per_node_word': 'eight', 'run_days': '30', 'tokens_t': '1.5', 'token_bytes': '4', 'save_min': '10', 'save_s': '600', 'saves_per_hour_word': 'six', 'nvme_drives_word': 'four', 'nvme_drives': '4', 'corpus_tb': '6', 'ckpt_gb': '2,450', 'ckpt_tb': '2.45', 'saves': '4,320', 'written_pb': '10.6', 'written_tb': '10,584', 'write_read': '1,764', 'ckpt_bpp': '14', 'bpp_fp16': '2', 'bpp_fp32': '4', 'bpp_adam': '8', 'bpp_train': '16', 'bpp_grad': '2', 'weights_gb': '350', 'master_gb': '700', 'adam_gb': '1,400', 'avg_read_mbs': '2.3', 'shards': '2,000', 'shard_gb': '3', 'archive_tb': '116.8', 'source_tb': '3', 'archive_rate': '0.004', 'hbm_tbs': '3.35', 'hbm_gbs': '3,350', 'hbm_cap_gb': '80', 'dram_gbs': '200', 'gen4_gbs': '7', 'gen5_gbs': '14', 'nvme_lat_us': '100', 'hbm_lat_ns': '273', 'dram_lat_ns': '100', 'raid_gbs': '28', 'pfs_tbs': '1', 'obj_agg_gbs': '100', 'pfs_share_gbs': '3.9', 'r_hbm_dram': '16.8', 'r_dram_nvme': '7.1', 'r_nvme_pfs': '7.2', 'r_min': '7', 'r_max': '17', 'hot_hit_pct': '95', 'hot_miss_pct': '5', 'hot_hit': '0.95', 'hot_miss': '0.05', 'hot_penalty': '100', 'hot_mean': '5.95', 'hot_frac_pct': '17', 'hot_lost_pct': '83', 'hot_miss_over_hit_word': 'five', 'mm_corpus_tb': '35', 'mm_local_tb': '30.7', 'mm_hit_pct': '88', 'mm_penalty': '7', 'mm_cold_gbs': '4', 'mm_rate_gbs': '16', 'mm_frac_pct': '58', 'wall_plateau': '4', 'step_ms': '200', 'step_s': '0.2', 'seq_tokens': '4,096', 'img_per_gpu': '256', 'img_kb': '115', 'img_kb1': '115.7', 'text_mbs': '168', 'text_mbs1': '167.8', 'img_gbs': '303', 'img_text': '1,800', 'video_mb': '1', 'video_img': '8.6', 'mlperf_results': '130', 'mlp_unet3d_a100': '1.39', 'mlp_unet3d_h100': '2.76', 'mlp_cosmoflow_a100': '0.35', 'mlp_cosmoflow_h100': '0.55', 'mlp_resnet50_a100': '0.09', 'mlp_resnet50_h100': '0.18', 'mlp_gen_min': '1.6', 'mlp_gen_max': '2', 'ex_accels': '64', 'ex_hosts': '16', 'ex_gbs': '33.87', 'ex_busy': '70.23', 'io_ms': '250', 'seq_ms': '450', 'seq_stall_pct': '55.6', 'ovl_ms': '250', 'ovl_wait_ms': '50', 'ovl_stall_pct': '20', 'p99_obj_ms': '500', 'p99_nvme_ms': '50', 'span_obj': '2.5', 'depth_obj': '3', 'depth_safety': '5', 'depth_safety_word': 'five', 'depth_nvme_word': 'one', 'batch_mb': '40', 'prefetch_node_gb': '1.6', 'gds_rate': '64,000', 'gds_host_us': '120', 'gds_gds_us': '30', 'gds_host_cpu': '7.68', 'gds_gds_cpu': '1.92', 'gds_host_cores': '8', 'gds_gds_cores': '2', 'gds_freed': '6', 'files_m': '200', 'tar_shards': '50,000', 'files_per_shard': '4,000', 'fsr': '500', 'fs1': '5', 'oss': '100', 'oss_gbs': '10', 'tail_servers': '100', 'tail_slow_pct': '1', 'tail_fast': '0.99', 'tail_all_fast': '0.366', 'tail_some_slow_pct': '63', 'fs3_tibs': '6.6', 'fs3_nodes': '180', 'fs3_ssds': '16', 'fs3_ssds_word': 'sixteen', 'fs3_ssd_tib': '14', 'fs3_nics': '2', 'fs3_nics_word': 'two', 'fs3_nic_gbps': '200', 'fs3_clients': '500', 'fs3_per_node_gib': '37.5', 'tib_tb': '1.1', 'shard_node_gb': '9.6', 'pause_s': '0.34', 'drain_s': '2.45', 'both_s': '2.8', 'pause_pct': '0.06', 'storm_params_b': '70', 'storm_state_gb': '980', 'storm_replicas': '1,024', 'storm_ingest_gbs': '100', 'storm_tb': '1,004', 'storm_s': '10,035', 'storm_min': '167', 'once_s': '9.8', 'storm_ratio': '1,024', 'storm_train_s': '1,000', 'syn_tb': '1', 'syn_rest_tb': '1.4', 'syn_moved_tb': '4.4', 'syn_passes_word': 'three', 'ds_tb': '100', 'obj_rate': '0.02', 'egress_rate': '0.09', 'nvme_rate': '0.10', 'store_year': '24,000', 'egress_one': '9,000', 'egress_reads': '10', 'egress_all': '90,000', 'files_get_m': '100', 'get_fees': '40', 'restore': '11,000', 'idle_gpus': '1,024', 'gpu_hour': '2', 'fleet_day': '49,152', 'util_high': '90', 'util_low': '70', 'util_drop': '20', 'idle_day': '9,830', 'ss_tb': '50', 'ss_epochs': '20', 'ss_runs': '4', 'ss_runs_word': 'four', 'ss_source': '12,000', 'ss_per_run': '90,000', 'ss_stream_egress': '360,000', 'ss_stream': '372,000', 'ss_local': '60,000', 'ss_stage_egress': '18,000', 'ss_stage': '90,000', 'ss_saving': '282,000', 'ss_per_epoch': '18,000', 'ss_break_even': '4.3', 'load_obj_gbs': '1', 'load_pfs_gbs': '4', 'load_obj_s': '350', 'load_pfs_s': '87.5', 'load_gen5_s': '25', 'load_stripe_s': '6.2', 'load_dram_s': '1.8', 'load_drives_word': 'eight', 'rollout_replicas': '100', 'rollout_tb': '35', 'rollout_pfs_s': '35', 'codec_dense': '4', 'codec_light': '3', 'codec_dense_gbs': '0.5', 'codec_light_gbs': '1.5'}
+_VALS = {'params_b': '175', 'run_gpus': '2,048', 'run_nodes': '256', 'gpus_per_node_word': 'eight', 'run_days': '30', 'tokens_t': '1.5', 'token_bytes': '4', 'save_min': '10', 'save_s': '600', 'saves_per_hour_word': 'six', 'nvme_drives_word': 'four', 'nvme_drives': '4', 'corpus_tb': '6', 'ckpt_gb': '2,450', 'ckpt_tb': '2.45', 'saves': '4,320', 'written_pb': '10.6', 'written_tb': '10,584', 'write_read': '1,764', 'ckpt_bpp': '14', 'bpp_fp16': '2', 'bpp_fp32': '4', 'bpp_adam': '8', 'bpp_train': '16', 'bpp_grad': '2', 'weights_gb': '350', 'master_gb': '700', 'adam_gb': '1,400', 'avg_read_mbs': '2.6', 'shards': '2,000', 'shard_gb': '3', 'archive_tb': '116.8', 'source_tb': '3', 'archive_rate': '0.004', 'hbm_tbs': '3.35', 'hbm_gbs': '3,350', 'hbm_cap_gb': '80', 'dram_gbs': '200', 'gen4_gbs': '7', 'gen5_gbs': '14', 'nvme_lat_us': '100', 'hbm_lat_ns': '273', 'dram_lat_ns': '100', 'raid_gbs': '28', 'pfs_tbs': '1', 'obj_agg_gbs': '100', 'pfs_share_gbs': '3.9', 'r_hbm_dram': '16.8', 'r_dram_nvme': '7.1', 'r_nvme_pfs': '7.2', 'r_min': '7', 'r_max': '17', 'hot_hit_pct': '95', 'hot_miss_pct': '5', 'hot_hit': '0.95', 'hot_miss': '0.05', 'hot_penalty': '100', 'hot_mean': '5.95', 'hot_frac_pct': '17', 'hot_lost_pct': '83', 'hot_miss_over_hit_word': 'five', 'mm_corpus_tb': '35', 'mm_local_tb': '30.7', 'mm_hit_pct': '88', 'mm_penalty': '7', 'mm_cold_gbs': '4', 'mm_rate_gbs': '16', 'mm_frac_pct': '58', 'wall_plateau': '4', 'step_ms': '200', 'step_s': '0.2', 'seq_tokens': '4,096', 'img_per_gpu': '256', 'img_kb': '115', 'img_kb1': '115.7', 'text_mbs': '168', 'text_mbs1': '167.8', 'img_gbs': '303', 'img_text': '1,800', 'video_mb': '1', 'video_img': '8.6', 'mlperf_results': '130', 'mlp_unet3d_a100': '1.39', 'mlp_unet3d_h100': '2.76', 'mlp_cosmoflow_a100': '0.35', 'mlp_cosmoflow_h100': '0.55', 'mlp_resnet50_a100': '0.09', 'mlp_resnet50_h100': '0.18', 'mlp_gen_min': '1.6', 'mlp_gen_max': '2', 'ex_accels': '64', 'ex_hosts': '16', 'ex_gbs': '33.87', 'ex_busy': '70.23', 'io_ms': '250', 'seq_ms': '450', 'seq_stall_pct': '55.6', 'ovl_ms': '250', 'ovl_wait_ms': '50', 'ovl_stall_pct': '20', 'p99_obj_ms': '500', 'p99_nvme_ms': '50', 'span_obj': '2.5', 'depth_obj': '3', 'depth_safety': '5', 'depth_safety_word': 'five', 'depth_nvme_word': 'one', 'batch_mb': '40', 'prefetch_node_gb': '1.6', 'gds_rate': '64,000', 'gds_host_us': '120', 'gds_gds_us': '30', 'gds_host_cpu': '7.68', 'gds_gds_cpu': '1.92', 'gds_host_cores': '8', 'gds_gds_cores': '2', 'gds_freed': '6', 'files_m': '200', 'tar_shards': '50,000', 'files_per_shard': '4,000', 'fsr': '500', 'oss': '100', 'oss_gbs': '10', 'tail_servers': '100', 'tail_slow_pct': '1', 'tail_fast': '0.99', 'tail_all_fast': '0.366', 'tail_some_slow_pct': '63', 'fs3_tibs': '6.6', 'fs3_nodes': '180', 'fs3_ssds': '16', 'fs3_ssds_word': 'sixteen', 'fs3_ssd_tib': '14', 'fs3_nics': '2', 'fs3_nics_word': 'two', 'fs3_nic_gbps': '200', 'fs3_clients': '500', 'fs3_per_node_gib': '37.5', 'tib_tb': '1.1', 'shard_node_gb': '9.6', 'pause_s': '0.34', 'drain_s': '2.45', 'both_s': '2.8', 'pause_pct': '0.06', 'storm_params_b': '70', 'storm_state_gb': '980', 'storm_replicas': '1,024', 'storm_ingest_gbs': '100', 'storm_tb': '1,004', 'storm_s': '10,035', 'storm_min': '167', 'once_s': '9.8', 'storm_ratio': '1,024', 'storm_train_s': '1,000', 'syn_tb': '1', 'syn_rest_tb': '1.4', 'syn_moved_tb': '4.4', 'syn_passes_word': 'three', 'ds_tb': '100', 'obj_rate': '0.02', 'egress_rate': '0.09', 'nvme_rate': '0.10', 'store_year': '24,000', 'egress_one': '9,000', 'egress_reads': '10', 'egress_all': '90,000', 'files_get_m': '100', 'get_fees': '40', 'restore': '11,000', 'idle_gpus': '1,024', 'gpu_hour': '2', 'fleet_day': '49,152', 'util_high': '90', 'util_low': '70', 'util_drop': '20', 'idle_day': '9,830', 'ss_tb': '50', 'ss_epochs': '20', 'ss_runs': '4', 'ss_runs_word': 'four', 'ss_source': '12,000', 'ss_per_run': '90,000', 'ss_stream_egress': '360,000', 'ss_stream': '372,000', 'ss_local': '60,000', 'ss_stage_egress': '18,000', 'ss_stage': '90,000', 'ss_saving': '282,000', 'ss_per_epoch': '18,000', 'ss_break_even': '4.3', 'load_obj_gbs': '1', 'load_pfs_gbs': '4', 'load_obj_s': '350', 'load_pfs_s': '87.5', 'load_gen5_s': '25', 'load_stripe_s': '6.2', 'load_dram_s': '1.8', 'load_drives_word': 'eight', 'rollout_replicas': '100', 'rollout_tb': '35', 'rollout_pfs_s': '35', 'codec_dense': '4', 'codec_light': '3', 'codec_dense_gbs': '0.5', 'codec_light_gbs': '1.5'}
 import sys
 from pathlib import Path
 import numpy as np
@@ -111,15 +111,17 @@ rows = [dict(r, num_accelerators=float(r['num_accelerators']), io_GBps=float(r['
         if r['division'] == 'Closed' and r['au_check'] == 'pass']
 assert len(rows) == 130, len(rows)
 WL = [('unet3d', '3D U-Net', 'memory'), ('cosmoflow', 'CosmoFlow', 'compute'), ('resnet50', 'ResNet-50', 'data')]
-fig, ax = plt.subplots(figsize=(3.9, 1.95))
+fig, ax = plt.subplots(figsize=(3.9, 2.35))
 for w, name, ck in WL:
     for acc, mk in zip(('A100', 'H100'), ('o', '^')):
         pts = [(r['num_accelerators'], r['io_GBps']) for r in rows if r['workload'] == w and r['accelerator'] == acc]
         x, y = zip(*pts)
         ax.scatter(x, y, s=34, marker=mk, color=C[ck], alpha=0.85, edgecolor='white', linewidth=0.5)
-for (w, name, ck), (tx, ty) in zip(WL, [(200, 2.6), (200, 1.0), (200, 0.38)]):
+for (w, name, ck), (tx, ty) in zip(WL, [(150, 3.0), (150, 1.0), (150, 0.33)]):
     ax.text(tx, ty, name, color=C[ck], fontsize=12.5, fontweight='bold')
-ax.text(1.05, 580, 'circle: A100  |  triangle: H100', fontsize=10.5, color=C['text'], bbox=dict(fc='white', ec='none', alpha=0.85, pad=1.5))
+for yk, mk, lab in ((700, 'o', 'A100'), (250, '^', 'H100')):
+    ax.scatter([1.35], [yk], s=40, marker=mk, color=C['neutral'])
+    ax.text(1.9, yk, lab, fontsize=12, color=C['text'], va='center')
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.set_ylim(top=1500)
@@ -128,7 +130,7 @@ ax.set_ylabel('Read throughput (GB/s)')
 ax.grid(color=C['grid'], lw=0.6)
 ax.minorticks_off()
 sp.save(fig, out / 'mlperf_scatter.svg')
-tiers = [('GPU HBM', 'c1', '80 GB', '3.35 TB/s per GPU', '~273 ns'), ('Host DRAM', 'c1', '0.5 to 2 TB', '200 GB/s per node', '~100 ns'), ('Local NVMe', 'st', '4 to 30 TB', '7 to 25 GB/s', '~100 µs'), ('Parallel file system', 'st', '100+ PB', '1+ TB/s shared', '~1 ms'), ('Object storage', 'st', 'exabytes', '100 GB/s shared', '~50 ms'), ('Archive', 'fr', 'exabytes+', '1 GB/s', 'min to h')]
+tiers = [('GPU HBM', 'c1', '80 GB', '3.35 TB/s per GPU', '~273 ns'), ('Host DRAM', 'c1', '0.5 to 2 TB', '200 GB/s per node', '~100 ns'), ('Local NVMe', 'st', '4 to 30 TB', '7–25 GB/s per node', '~100 µs'), ('Parallel file system', 'st', '100+ PB', '1+ TB/s shared', '~1 ms'), ('Object storage', 'st', 'very large', '100 GB/s shared', '~50 ms'), ('Archive', 'fr', 'very large', '1 GB/s', 'min to h')]
 for k in (1, 2):
     s = Svg(900, 345)
     top, rh, gap = (36, 47, 4)
@@ -156,9 +158,10 @@ for i, (lab, v, ck, txt) in enumerate(lad):
     ax.text(-0.01, y, lab, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
     ax.text(v * 1.2, y, txt, va='center', fontsize=12.5, fontweight='bold', color=C[ck])
 for i, r in enumerate([f'÷ {_VALS[k]}' for k in ('r_hbm_dram', 'r_dram_nvme', 'r_nvme_pfs')]):
-    ax.text(2000000.0, n - 1.5 - i, r, va='center', ha='center', fontsize=12.5, fontweight='bold', color=C['danger'])
+    ax.text(10 ** 7.95, n - 1.5 - i, r, va='center', ha='center', fontsize=12.5, fontweight='bold', color=C['danger'])
 ax.set_xscale('log')
-ax.set_xlim(1, 10000000.0)
+ax.set_xlim(1, 10 ** 8.7)
+ax.set_xticks([1, 100, 10000, 1000000])
 ax.set_ylim(-0.6, n - 0.4)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
@@ -181,74 +184,45 @@ ax.set_xlabel('Hit rate in the hot tier (%)')
 ax.set_ylabel('% of all-hot rate')
 ax.grid(color=C['grid'], lw=0.6)
 sp.save(fig, out / 'cache_hit.svg')
-sp.hbars(out / 'demand.svg', [('Images, 256 per GPU', 302.6232927, 'danger', '303 GB/s'), ('Text, 4,096 tokens per GPU', 0.16777216, 'data', '168 MB/s'), ('175B job, 30-day average', 0.002314814815, 'neutral', '2.3 MB/s')], 'GB/s', log=True, size=(4.1, 1.05), xlabel='GB/s for 2,048 GPUs (log scale)')
-for k in (1, 2, 3, 4):
-    s = Svg(960, 392)
-    # Band 1: Sequential (250 ms Read + 200 ms Train = 450 ms/step, 55.6% stalled)
-    s.text(10, 22, '1. Sequential: read 250 ms, then compute 200 ms', 21, V['text'], 'bold', anchor='start')
-    s.text(98, 52, 'Read', 20, V['st_text'], 'bold', anchor='end')
-    s.text(98, 86, 'GPU', 20, V['c1_text'], 'bold', anchor='end')
-    u = 0.62  # px per ms; 900 ms = 558 px (x: 110..668)
-    x0 = 110
+sp.hbars(out / 'demand.svg', [('Images, 256 per GPU', 302.6232927, 'danger', '303 GB/s'), ('Text, 4,096 tokens per GPU', 0.16777216, 'data', '168 MB/s'), ('175B job, run average', 0.0025911, 'neutral', '2.6 MB/s')], 'GB/s', log=True, size=(4.1, 1.35), xlabel='GB/s for 2,048 GPUs (log scale)')
+for k in (1, 2):
+    # Napkin Math 4.5: load 250 ms, compute 200 ms, on one time scale
+    s = Svg(960, 290)
+    u, x0 = 0.66, 90  # px per ms; 900 ms = 594 px
+    s.text(4, 26, 'Load, then compute', 25, V['text'], 'bold', anchor='start')
+    s.text(78, 68, 'Load', 23, V['st_text'], 'bold', anchor='end')
+    s.text(78, 112, 'GPU', 23, V['c1_text'], 'bold', anchor='end')
     for b in range(2):
         bx = x0 + b * 450 * u
-        box(s, bx, 32, 250 * u - 3, 30, 'st', f'R{b+1} (250)', tsize=19)
-        s.rect(bx, 66, 250 * u - 3, 30, V['bad_fill'], V['bad'], sw=1.5, dash='5,4')
-        s.text(bx + 125 * u, 88, 'GPU idle', 19, V['bad_text'], 'bold')
-        box(s, bx + 250 * u, 66, 200 * u - 3, 30, 'c1', f'T{b+1}', tsize=19)
-    s.text(685, 56, '450 ms/step', 21, V['bad_text'], 'bold', anchor='start')
-    s.text(685, 84, '55.6% stalled', 21, V['bad_text'], 'bold', anchor='start')
-    # Band 2: Overlapped with I/O > compute (250 ms/step, 20% stalled)
-    op2 = 1.0 if k >= 2 else 0.0
-    s.text(10, 126, '2. Overlapped (I/O 250 ms &gt; compute 200 ms)', 21, V['text'], 'bold', anchor='start', op=op2)
-    s.text(98, 160, 'Read', 20, V['st_text'], 'bold', anchor='end', op=op2)
-    s.text(98, 194, 'GPU', 20, V['c1_text'], 'bold', anchor='end', op=op2)
-    for b in range(3):
-        rx = x0 + b * 250 * u
-        box(s, rx, 140, 250 * u - 3, 30, 'st', f'R{b+1}', tsize=19, op=op2)
-        if b < 2:
+        box(s, bx, 40, 250 * u - 3, 40, 'st', f'batch {b+1}', tsize=22)
+        s.rect(bx, 84, 250 * u - 3, 40, V['bad_fill'], V['bad'], sw=1.5, dash='5,4')
+        s.text(bx + 125 * u, 112, 'idle', 22, V['bad_text'], 'bold')
+        box(s, bx + 250 * u, 84, 200 * u - 3, 40, 'c1', f'batch {b+1}', tsize=22)
+    s.text(712, 72, '450 ms per step', 24, V['bad_text'], 'bold', anchor='start')
+    s.text(712, 104, '55.6% stalled', 24, V['bad_text'], 'bold', anchor='start')
+    if k >= 2:
+        s.text(4, 182, 'Load the next batch during compute', 25, V['text'], 'bold', anchor='start')
+        s.text(78, 224, 'Load', 23, V['st_text'], 'bold', anchor='end')
+        s.text(78, 268, 'GPU', 23, V['c1_text'], 'bold', anchor='end')
+        for b in range(3):
+            box(s, x0 + b * 250 * u, 196, 250 * u - 3, 40, 'st', f'batch {b+1}', tsize=22)
+        s.rect(x0, 240, 250 * u - 3, 40, V['bad_fill'], V['bad'], sw=1.5, dash='5,4')
+        s.text(x0 + 125 * u, 268, 'first load', 22, V['bad_text'], 'bold')
+        for b in range(2):
             tx = x0 + (b + 1) * 250 * u
-            box(s, tx, 174, 200 * u - 3, 30, 'c1', f'T{b+1}', tsize=19, op=op2)
-            s.rect(tx + 200 * u, 174, 50 * u - 3, 30, V['bad_fill'], V['bad'], sw=1.5, op=op2)
-    s.rect(x0, 174, 250 * u - 3, 30, V['bad_fill'], V['bad'], sw=1.5, dash='5,4', op=op2)
-    s.text(x0 + 125 * u, 196, 'fill', 19, V['bad_text'], 'bold', op=op2)
-    if k >= 4:
-        s.rect(x0 + 250 * u - 4, 136, 500 * u + 4, 72, 'none', V['c3'], sw=2.5, dash='7,4', rx=6)
-    s.text(685, 164, '250 ms/step', 21, V['bad_text'], 'bold', anchor='start', op=op2)
-    s.text(685, 192, '20% stalled (50 ms)', 20, V['bad_text'], 'bold', anchor='start', op=op2)
-    # Band 3: 3-stage pipeline when Read & Prep <= 200 ms (0% input stall in steady state)
-    op3 = 1.0 if k >= 3 else 0.0
-    s.text(10, 240, '3. 3-stage pipeline (Read, Prep ≤ 200 ms): 3 in flight', 21, V['text'], 'bold', anchor='start', op=op3)
-    s.text(98, 297, 'Read', 19, V['st_text'], 'bold', anchor='end', op=op3)
-    s.text(98, 326, 'Prep', 19, V['c2_text'], 'bold', anchor='end', op=op3)
-    s.text(98, 355, 'GPU', 19, V['c1_text'], 'bold', anchor='end', op=op3)
-    cw = 112
-    # Show initial pipeline fill explicitly in empty GPU slots before T1
-    s.rect(x0, 337, 2 * cw - 4, 24, V['bad_fill'], V['bad'], sw=1.4, dash='5,4', op=op3)
-    s.text(x0 + cw - 2, 355, 'pipeline fill', 17.5, V['bad_text'], 'bold', op=op3)
-    for b in range(5):
-        if b < 4:
-            box(s, x0 + b * cw, 279, cw - 4, 24, 'st', f'R{b+1}', tsize=19, op=op3)
-        if 1 <= b <= 4:
-            box(s, x0 + b * cw, 308, cw - 4, 24, 'c2', f'P{b}', tsize=19, op=op3)
-        if 2 <= b <= 4:
-            box(s, x0 + b * cw, 337, cw - 4, 24, 'c1', f'T{b-1}', tsize=19, op=op3)
-    s.text(685, 300, '200 ms/step', 21, V['st_text'], 'bold', anchor='start', op=op3)
-    s.text(685, 327, '0% input stall', 20.5, V['st_text'], 'bold', anchor='start', op=op3)
-    s.text(685, 354, '(steady state)' if k < 4 else '(steady state: 3 active)', 19, V['c3_text'] if k >= 4 else V['st_text'], 'bold', anchor='start', op=op3)
-    # Step 4: highlight steady-state interval with explicit header above box
-    if k >= 4:
-        s.text(x0 + 3 * cw - 2, 267, 'After pipeline fill', 19, V['c3_text'], 'bold')
-        s.rect(x0 + 2 * cw - 4, 274, 2 * cw + 4, 92, 'none', V['c3'], sw=3, dash='7,4', rx=6)
+            box(s, tx, 240, 200 * u - 3, 40, 'c1', f'batch {b+1}', tsize=22)
+            s.rect(tx + 200 * u, 240, 50 * u - 3, 40, V['bad_fill'], V['bad'], sw=1.5, dash='5,4')
+        s.text(712, 228, '250 ms per step', 24, V['bad_text'], 'bold', anchor='start')
+        s.text(712, 260, '20% stalled', 24, V['bad_text'], 'bold', anchor='start')
     s.save(out / f'stall_step{k}.svg')
 WIN, P99 = (200, 500)
-fig, ax = plt.subplots(figsize=(5.0, 0.85))
+fig, ax = plt.subplots(figsize=(5.6, 1.0))
 for i in range(3):
     ax.broken_barh([(i * WIN + 3, WIN - 6)], (0.55, 0.4), color=C['memory'])
     ax.text(i * WIN + WIN / 2, 0.75, f'batch {i + 1}', ha='center', va='center', color='white', fontsize=11.5, fontweight='bold')
 ax.broken_barh([(0, P99)], (0.0, 0.4), color=C['danger'])
 ax.text(P99 / 2, 0.2, 'one slow read: 500 ms (p99)', ha='center', va='center', color='white', fontsize=11.5, fontweight='bold')
-ax.text(610, 0.5, '500 / 200 = 2.5\nround up: 3', ha='left', va='center', fontsize=14, fontweight='bold', color=C['text'])
+ax.text(625, 0.475, '500 / 200 = 2.5\nround up: 3', ha='left', va='center', fontsize=13, fontweight='bold', color=C['text'], linespacing=1.4)
 for x in (WIN, 2 * WIN, 3 * WIN):
     ax.axvline(x, color=C['grid'], lw=1, zorder=0)
 ax.set_xlim(0, 860)
@@ -264,16 +238,17 @@ for k in (1, 2):
     box(s, 10, 42, 120, 60, 'fr', 'CPU')
     s.rect(165, 36, 270, 100, V['c1_fill'], V['c1'])
     s.text(300, 60, 'Host DRAM', 21, V['c1_text'], 'bold')
-    box(s, 178, 74, 115, 48, 'fr', 'kernel', tsize=20)
-    box(s, 308, 74, 115, 48, 'fr', 'pinned', tsize=20)
-    s.line(130, 72, 172, 98, V['mute'], 3)
-    s.text(110, 132, 'copy', 20, V['mute'], 'bold')
+    box(s, 176, 74, 96, 48, 'fr', 'kernel', tsize=20)
+    box(s, 328, 74, 96, 48, 'fr', 'pinned', tsize=20)
+    s.line(272, 98, 323, 98, V['mute'], 3.5, arrow=True)
+    s.text(70, 128, 'CPU copies', 20, V['mute'], 'bold')
+    s.line(130, 88, 176, 88, V['mute'], 3)
     box(s, 10, 222, 150, 60, 'st', 'NVMe SSD')
     box(s, 285, 222, 150, 60, 'c1', 'GPU HBM')
-    s.poly([(85, 222), (85, 180), (235, 180), (235, 128)], V['st'], 4, arrow=True)
+    s.poly([(85, 222), (85, 180), (224, 180), (224, 128)], V['st'], 4, arrow=True)
     s.text(150, 172, 'DMA 1', 20, V['st_text'], 'bold')
-    s.poly([(365, 122), (365, 216)], V['st'], 4, arrow=True)
-    s.text(382, 180, 'DMA 2', 20, V['st_text'], 'bold', anchor='start')
+    s.poly([(376, 122), (376, 216)], V['st'], 4, arrow=True)
+    s.text(364, 180, 'DMA 2', 20, V['st_text'], 'bold', anchor='end')
     if k >= 2:
         s.line(452, 36, 452, 285, V['fr'], 2, dash='6,6')
         s.text(470, 24, '(b) GPUDirect Storage', 22, V['text'], 'bold', anchor='start')
@@ -299,7 +274,7 @@ for k in (1, 2):
     s.text(665, 84, 'thousand ops/s', 21, V['c3_text'], 'bold')
     if k >= 2:
         for i, y in enumerate((120, 190, 262)):
-            box(s, 340, y, 195, 52, 'st', f"OSS {['1', '2', '100'][i]}: 10 GB/s", tsize=21)
+            box(s, 340, y, 195, 52, 'st', f"Data server {['1', '2', '100'][i]}", tsize=21)
             s.line(265, y + 26, 334, y + 26, V['st'], 3, arrow=True)
         s.line(265, 146, 265, 288, V['st'], 3)
         for y in (146, 216, 288):
@@ -313,19 +288,20 @@ for k in (1, 2):
     # Row 1: Symptom (1 file per sample -> MDS meltdown)
     s.text(10, 24, 'Symptom: one file per sample (200M JPEGs)', 22, V['bad_text'], 'bold', anchor='start')
     box(s, 10, 40, 205, 76, 'fr', '200M JPEGs', '1 open() per image', tsize=21, ssize=19)
-    s.line(215, 78, 285, 78, V['bad'], 4, arrow=True)
-    box(s, 292, 40, 265, 76, 'bad', '1 Metadata server', 'open() queue full', tsize=21, ssize=19)
+    s.line(215, 78, 285, 78, V['bad'] if k >= 2 else V['fr'], 4, arrow=True)
+    # Step 1 states the symptom only; step 2 marks the bottleneck.
+    box(s, 292, 40, 265, 76, 'bad' if k >= 2 else 'fr', 'Metadata server', 'open() queue full' if k >= 2 else 'finds each file', tsize=21, ssize=19)
     s.line(557, 78, 622, 78, V['fr'], 3, dash='6,5', arrow=True)
-    box(s, 628, 40, 262, 76, 'fr', '100 Data disks', 'idle: 1% (5 GB/s)', tsize=21, ssize=19)
+    box(s, 628, 40, 262, 76, 'fr', 'Data servers', 'mostly idle', tsize=21, ssize=19)
     # Row 2: Fix (WebDataset tar shards + manifest)
     if k >= 2:
         s.line(10, 140, 890, 140, V['fr'], 1.5, dash='6,6')
         s.text(10, 168, 'Fix: bundle into shards + precomputed manifest', 22, V['st_text'], 'bold', anchor='start')
         box(s, 10, 184, 225, 86, 'st', '50,000 tar shards', '4,000× fewer opens', tsize=21, ssize=19)
         s.line(235, 227, 298, 227, V['st'], 4, arrow=True)
-        box(s, 305, 184, 240, 86, 'c3', '1 Metadata server', 'manifest skips stat', tsize=21, ssize=19)
+        box(s, 305, 184, 240, 86, 'c3', 'Metadata server', 'few opens, no stat', tsize=21, ssize=19)
         s.line(545, 227, 610, 227, V['st'], 4, arrow=True)
-        box(s, 616, 184, 274, 86, 'st', '100 Data disks', 'full streaming rate', tsize=21, ssize=19)
+        box(s, 616, 184, 274, 86, 'st', 'Data servers', 'stream large files', tsize=21, ssize=19)
     s.save(out / f'metadata_step{k}.svg')
 fig, ax = plt.subplots(figsize=(5.8, 1.7))
 x = 0
@@ -336,10 +312,10 @@ for i, (key, txt, ck) in enumerate([('weights_gb', 'FP16\nweights', 'memory'), (
     if i == 0:
         ax.text(0, 0.42, 'FP16 weights', ha='left', va='bottom', color=C[ck], fontsize=12, fontweight='bold')
     else:
-        ax.text(x + w / 2, -0.45, txt, ha='center', va='top', color=C[ck], fontsize=12, fontweight='bold', linespacing=1.05)
+        ax.text(x + w / 2, -0.45, txt, ha='center', va='top', color=C[ck], fontsize=12, fontweight='bold', linespacing=1.3)
     x += w
 ax.text(2470, 0, ' = 2,450 GB', va='center', fontsize=14, fontweight='bold', color=C['text'])
-ax.text(2490, -0.45, ' 2 + 4 + 8 bytes\n per parameter', va='top', fontsize=12, color=C['text'], linespacing=1.05)
+ax.text(2490, -0.45, ' 2 + 4 + 8 bytes\n per parameter', va='top', fontsize=12, color=C['text'], linespacing=1.3)
 ax.set_xlim(0, 3200)
 ax.set_ylim(-1.35, 0.85)
 ax.axis('off')
@@ -376,7 +352,7 @@ for k in (1, 2, 3):
         s.text((t3 + tend) / 2 + 4, 322, 'restorable', 20, V['st_text'], 'bold')
     s.save(out / f'staging_step{k}.svg')
 s = Svg(900, 130)
-stages = [('raw corpus', '3 TB'), ('cleaned', 'dedup v4'), ('tokenized', 'tok v2'), ('shards', '6 TB')]
+stages = [('raw corpus', '3 TB'), ('cleaned', 'code v4'), ('tokenized', 'code v2'), ('shards', '6 TB')]
 for i, (t, sub) in enumerate(stages):
     x = 5 + i * 175
     box(s, x, 15, 145, 96, 'st', t, sub, tsize=22, ssize=20)
@@ -416,17 +392,18 @@ for k in (1, 2):
 sp.hbars(out / 'egress.svg', [('Store 100 TB for a year', 24000.0 / 1000, 'neutral', '$24,000'), ('Read it 10 times across regions', 90000.0 / 1000, 'danger', '$90,000')], '$', log=False, size=(3.55, 0.8), xlabel='Thousand US dollars')
 ep = np.linspace(0, 20, 200)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(3.9, 1.5))
+    fig, ax = plt.subplots(figsize=(3.9, 2.1))
     a = 1.0 if k == 2 else 0.0
     base = 12000.0
     per_epoch = 90000.0 / 20 * 4
     ax.plot(ep, (base + per_epoch * ep) / 1000, color=C['danger'], lw=3, alpha=a)
     ax.plot(ep, np.full_like(ep, 90000.0 / 1000), color=C['data'], lw=3, alpha=a)
     ax.text(5.5, 330, 'stream every epoch', color=C['danger'], ha='left', fontsize=12.5, fontweight='bold', alpha=a)
-    ax.text(19.5, 110, 'stage once per run', color=C['data'], ha='right', fontsize=12.5, fontweight='bold', alpha=a)
+    ax.text(19.5, 105, 'stage once per run', color=C['data'], ha='right', fontsize=12.5, fontweight='bold', alpha=a)
     ax.plot([4.333333333], [90000.0 / 1000], 'o', ms=10, color=C['text'], mec='white', mew=1.5, alpha=a)
-    ax.annotate('break-even: 4.3 epochs', (4.333333333, 90000.0 / 1000), xytext=(6, 8), fontsize=12, fontweight='bold', color=C['text'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['text'], lw=1.2, alpha=a))
+    ax.annotate('break-even: 4.3 epochs', (4.333333333, 90000.0 / 1000), xytext=(6, 28), fontsize=12, fontweight='bold', color=C['text'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['text'], lw=1.2, alpha=a))
     ax.plot([20] * 2, [90000.0 / 1000, 372000.0 / 1000], color=C['neutral'], lw=1, ls=':', alpha=a)
+    ax.text(19.6, 172, 'saves $282,000', color=C['text'], ha='right', va='center', fontsize=12, fontweight='bold', alpha=a, parse_math=False)
     ax.set_xlim(0, 21)
     ax.set_ylim(0, 400)
     ax.set_xlabel('Epochs per training run (4 runs a year)')
@@ -482,7 +459,7 @@ for k in (1, 2):
     s.save(out / f'hedge_timeline_step{k}.svg')
 
 # Recall F5: RDMA path mini-diagram (GPU -> NIC -> Switch -> NIC -> GPU, bypassing CPU)
-s = Svg(900, 200)
+s = Svg(900, 150)
 box(s, 125, 8, 245, 48, 'fr', 'Host CPU bypassed', tsize=24, dash='6,4')
 box(s, 530, 8, 245, 48, 'fr', 'Host CPU bypassed', tsize=24, dash='6,4')
 box(s, 10, 76, 146, 66, 'c1', 'GPU HBM', tsize=25)
@@ -494,6 +471,5 @@ s.line(528, 109, 578, 109, V['c2'], 3.5, arrow=True)
 box(s, 584, 76, 114, 66, 'st', 'NIC', tsize=26)
 s.line(698, 109, 738, 109, V['st'], 3.5, arrow=True)
 box(s, 744, 76, 146, 66, 'c1', 'GPU HBM', tsize=25)
-s.text(450, 178, 'shared switch queues: slowest flow sets collective finish', 25, V['c2_text'], 'bold')
 s.save(out / 'rdma_recall_strip.svg')
 print('figures written to', out)

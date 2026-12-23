@@ -55,11 +55,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 8 closed with the scheduler's utilization tiers, which count how many accelerators are allocated, active, and productive. This lecture opens the running job itself. It assigns every lost hour to exactly one of three boundaries (scheduling, runtime, or program goodput) and shows how to decide which loss to fix first.
+  Lecture 8 ended with a scheduler that knows which accelerators are allocated. It does not know how much useful work they do. Today we follow every hour of capacity a fleet offers until it either becomes progress or is lost, and we record where each lost hour went. The lecture answers two questions. Where does the capacity go, and which loss should we fix first?
 
-  \notecue{Teach}{Read the thesis aloud once to anchor the session. The complete lecture runs about 70 minutes. Skipping the Optional slides yields a self-contained 60-minute Core path, or 50 minutes with tighter group exercises.}
-
-  \notecue{Next}{Section 1 begins by testing what two headline efficiency numbers from one frontier training run mean side by side.}
+  \notecue{Teach}{Read the thesis aloud once. The full lecture runs about 70 minutes. Without the Optional slides it takes about 60 minutes, or 50 with shorter group exercises.}
 }
 \mlsystitle{Fleet Efficiency}{A fleet's useful output is the product of scheduling, runtime, and program goodput, and each lost hour is charged to exactly one factor.}{cover_performance_engineering_blueprint.png}
 
@@ -68,14 +66,12 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This opening section answers where a fleet's capacity goes by tracing offered accelerator-hours across three sequential boundaries, scheduling, runtime, and program goodput, and separating them from other efficiency measures in this course.
-
-  \notecue{Next}{Place Meta's Llama 3 405B effective training time beside its model FLOPs utilization to see why two efficiency numbers measure different things.}
+  We begin with the first question. To say where capacity goes, we need a way to count it, so this section builds one measure, called goodput, that follows capacity through every stage at which it can be lost. A real training run shows why the usual efficiency numbers are not enough.
 }
 \mlsysdivider{Where does a fleet's capacity go?}{Fleet Efficiency, \S9.1 and \S9.2}
 \section{Goodput}
 
-\begin{frame}{Llama 3 405B spent over 90\% of time training, at 41\% MFU}
+\begin{frame}{Llama 3 trained over 90\% of the time, at 41\% of peak speed}
   \begin{columns}[c]
     \begin{column}{0.50\textwidth}
       \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.1cm]
@@ -90,14 +86,14 @@
       {\small MFU (model FLOPs utilization)\\during those training steps}
     \end{column}
   \end{columns}
-  \mlsyscredit{Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons (a Meta site; not the Llama 3 cluster). Numbers: Dubey et al. 2024, via Fleet Efficiency, Lighthouse 9.1.}
+  \mlsyscredit{Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons (a Meta site; not the Llama 3 cluster). Numbers: Dubey et al. 2024, via Fleet Efficiency, \S9.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Earlier lectures examined Meta's Llama 3 405B run on 16,384 H100 GPUs one layer at a time (Dubey et al. 2024). Recall from Lecture 7 that across a 54-day snapshot the run kept more than 90\% effective training time despite 419 unexpected interruptions, and recall from Lectures 1 and 6 that its kept steps achieved about 41\% model FLOPs utilization (MFU), the share of peak floating-point throughput spent on useful model arithmetic. Placed side by side, both numbers are called efficiency yet measure different boundaries. The 90\% figure counts held time retained as training steps, whereas 41\% measures the arithmetic rate inside those kept steps.
+  Meta's Llama 3 405B is one of the best-documented large training runs, and earlier lectures looked at it one layer at a time. Here are its two best-known efficiency numbers, side by side (Dubey et al. 2024). The first comes from Lecture 7. Over a 54-day snapshot, more than 90\% of the elapsed time was effective training time, despite 419 unexpected interruptions. The second is model FLOPs utilization, or MFU. It is the share of the hardware's peak arithmetic rate that goes into calculations the model requires. During the steps the run kept, MFU was about 41\%.
 
-  \notecue{Watch for}{The photo shows Meta's Prineville data center from 2013, not the Llama 3 cluster itself. In addition, 90\% is a lower bound from the 54-day snapshot while 41\% comes from a separate scaling table, so combining them yields an estimate rather than a single-window measurement.}
+  One number sounds excellent and the other sounds poor, yet both describe the same well-run job. They differ because they answer different questions. The first asks how much of the time was spent training. The second asks how fast the training went while it was running.
 
-  \notecue{Next}{Because those two figures act on successive stages of the same run, test what share of held capacity actually became useful progress.}
+  \notecue{Watch for}{The two numbers were measured over different windows, so any result that combines them is an estimate.}
 }
 \end{frame}
 
@@ -109,15 +105,13 @@
   \mlsyscredit{Fleet Efficiency, Napkin Math 9.1 (runtime goodput 0.90, a lower bound; program goodput 0.41). Dubey et al. 2024.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Given more than 90\% effective training time and 41\% MFU on Llama 3 405B, choose the share of held capacity that became useful progress from 90\%, 41\%, 37\%, and 10\% before reading on.
+  To see what the two numbers say together, suppose the run holds its GPUs for 100 hours. About 90\% of that time is spent training, and the training runs at 41\% of peak speed. What share of the capacity it held became progress? Choose one of the four answers before reading on.
 
-  \notecue{Check}{The answer is C (37\%). The bar breakdown shows that kept time and in-step rate act in sequence, so the two fractions multiply rather than overlap. Interruptions and restarts cost roughly 10\% ($1 - 0.90$). Kept steps running below peak cost roughly 53\% ($0.90 \times 0.59$). Useful progress at the ideal rate takes roughly 37\% ($0.90 \times 0.41$). Tempting answers are A and B, because each quotes one boundary as if the other were 100\%, and D is the lost interruption share.}
+  \notecue{Check}{The answer is C, 37\%. Of the 100 hours, about 90 go to training steps. Those steps run at 41\% of peak, so they deliver the work of about 37 full-speed hours. The second loss applies only to what survived the first, which is why the two fractions multiply. The bottom bar shows the rest. Interruptions took about 10\%, and slow steps took about 53\%. Choosing 90\% or 41\% means reading one number as if the other loss did not exist.}
 
-  \notecue{Watch for}{Interruptions draw attention, so it is tempting to assume failures dominate. Eliminating every interruption recovers at most 10\% of held capacity, whereas inefficiencies inside kept steps left over half unused.}
+  \notecue{Watch for}{Failures are what people remember about large runs. Removing every interruption here would recover at most a tenth of the capacity. More than half was lost inside steps that completed normally.}
 
   \notecue{Teach}{Display the four choices and take a quick show of fingers before revealing the bar breakdown.}
-
-  \notecue{Next}{Before building a three-factor law for a shared fleet, recall Lecture 8's utilization tiers to see where scheduler visibility ends.}
 }
 \end{frame}
 
@@ -132,65 +126,62 @@
   \mlsyscredit{Fleet Orchestration example, as cited in Fleet Efficiency, \S9.2.3.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  The opening run used a dedicated cluster, whereas on a shared fleet capacity is also lost before a job starts. Before reading on, write from memory what each of Lecture 8's three utilization tiers counts to mark where cluster scheduling visibility ends.
+  Llama 3 had a cluster to itself, so we could start counting once the job held its GPUs. Most fleets are shared, and there the scheduler does the first count. Lecture 8 gave it three utilization tiers. From memory, write down what each tier counts.
 
-  \notecue{Check}{The bar diagram shows the three tiers. Allocated counts accelerators assigned to jobs, here 500 GPUs. Active counts devices with busy execution engines, here 350 GPUs. Productive counts devices generating retained work, here 280 GPUs, or 56\% of allocated. A tempting mistake is treating active GPUs as productive, or assuming productive GPUs run at peak speed. The cluster's scheduling software, or control plane, sees the drop from 500 to 280 GPUs, yet cannot locate where work disappeared inside a running job. Lecture 8's tiers count devices from the control plane, whereas today attributes lost time inside each boundary without re-deriving Lecture 8's scheduling levers.}
+  \notecue{Check}{Allocated counts the GPUs assigned to jobs, 500 in this example. Active counts the GPUs whose execution engines are busy, 350. Productive counts the GPUs doing work the job keeps, 280, which is 56\% of those allocated. The easy mistake is to treat active as productive, because a GPU can be busy while it waits for others or repeats lost work. Even a productive GPU may run far below its peak speed, and the tiers do not record that. The scheduler can therefore see the drop from 500 to 280, but it cannot say where inside the jobs the rest went.}
 
   \notecue{Teach}{Pause for 45 seconds so students recall the three tiers from memory before revealing the bar diagram.}
-
-  \notecue{Next}{Frame today's driving question and introduce the 128-GPU Llama 2 70B running case that anchors every calculation.}
 }
 \end{frame}
 
 \begin{frame}{Where does capacity go, and which loss do we fix first?}
   \begin{columns}[c]
-    \begin{column}{0.62\textwidth}
-      \normalsize
-      By the end of today, you will be able to:\\[0.15cm]
-      \begin{itemize}\setlength{\itemsep}{0.15cm}
+    \begin{column}{0.56\textwidth}
+      \small
+      By the end of today, you will be able to:
+      \begin{itemize}\setlength{\itemsep}{0cm}
         \item Split useful output into scheduling, runtime, and program goodput.
-        \item Localize a lost factor from scheduler records, job timelines, and traces.
-        \item Measure program goodput with MFU or MBU and name the term to shorten.
-        \item Judge a trade between factors by the product.
+        \item Find where time was lost, using scheduler records, job timelines, and traces.
+        \item Find what slows the steps that are kept.
+        \item Decide if a trade between two factors pays off.
       \end{itemize}
     \end{column}
-    \begin{column}{0.36\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.1cm]
+    \begin{column}{0.41\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=3.3cm,keepaspectratio,trim=60 170 340 230,clip]{nvidia-h100-pcie-four.jpg}\\[0.1cm]
       {\footnotesize\textbf{Running case:} Llama 2 70B on 128 H100s, 16 nodes of 8, in a shared pool.}
     \end{column}
   \end{columns}
+  \vspace{0.15cm}
   \fleetterm{all four}{all three}
   \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons (H100 PCIe cards; the running case uses SXM modules in eight-GPU nodes).}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Because the orchestrator's tiers cannot see inside a running job, this lecture asks where fleet capacity goes and which loss to fix first across four goals ending in cross-factor trades. Every calculation follows one constructed running case, pretraining Llama 2 70B, a dense Archetype A language model smaller than earlier lectures' reference model, on 128 H100 GPUs arranged as 16 nodes of 8 in a shared cluster. Each node uses 8-way tensor parallelism, which splits layer matrix work across its eight GPUs, while nodes coordinate through data parallelism on separate batches. Its inference twin is a single 8-GPU serving replica. Because losses span scheduling, recovery, and execution, today's mechanisms act across all four Fleet Law terms and all three $C^3$ axes.
+  This lecture opens up the running job that the scheduler cannot see into. We first split useful output into three factors. Then we learn which record reveals each one, measure how fast the steps run, and judge changes that help one factor and hurt another.
 
-  \notecue{Watch for}{The photo shows four plug-in H100 PCIe cards, whereas the running case uses H100 SXM server modules mounted eight to a baseboard. The GPU silicon is the same class in a different package and interconnect.}
-
-  \notecue{Next}{Trace offered fleet capacity across the three sequential boundaries that define scheduling, runtime, and program goodput.}
+  One example carries the numbers all the way through. A team is pretraining Llama 2 70B on 128 H100 GPUs, arranged as 16 nodes of eight, in a cluster shared with other teams. Within a node, the eight GPUs split each layer's matrix work, which is tensor parallelism. Across nodes, each node trains on its own batch, which is data parallelism. We will also follow a serving replica of the same model, which fills one eight-GPU node. The example is constructed, so its numbers come from stated assumptions rather than a measured run. It touches every term of the Fleet Law and all three C$^3$ axes, because capacity can be lost to computing, to communicating, and to coordinating.
 }
 \end{frame}
 
 \begin{frame}{Capacity crosses three boundaries before it becomes work}
   \centering
-  \mlsyssteps[width=0.98\textwidth,height=5.0cm,keepaspectratio]{goodput_chain_step}{3}\\[0.05cm]
+  \mlsyssteps[width=0.98\textwidth,height=5.1cm,keepaspectratio]{goodput_chain_step}{3}\\[-0.15cm]
   {\footnotesize\textcolor{midgray}{Gang: the full set of devices a synchronous job needs before any step can run.}}
   \mlsyscredit{Fleet Efficiency, \S9.2 and figure 1; Wongpanich et al. 2025. Widths schematic.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To charge every lost hour once without overlapping subsystem metrics, follow offered capacity-time across three sequential boundaries. First, scheduling goodput ($S$) is the share held by complete allocations, meaning every device a synchronous step requires; idle devices, fragments, and a partial gang holding 8 of its 16 nodes fall here. Next, runtime goodput ($R$) is the share of held time spent on steps preserved by a checkpoint, excluding startup, input waits, checkpoint pauses, recovery, and discarded rework. Finally, program goodput ($P$) compares ideal retained-step time against actual duration, losing exposed communication, stragglers, pipeline bubbles, memory stalls (waits on HBM data), and host kernel dispatch (CPU launch overhead per GPU kernel). Because each denominator equals the previous numerator, the three fractions multiply and charge every lost hour once at the first boundary it fails.
+  A job can lose capacity at three points in its life, and this picture takes them in the order the job meets them. The top bar is all the GPU time the pool offers. Some of it is never held by a job that can run. A synchronous job needs its whole gang before it can take one step, so a job holding 8 of its 16 nodes gets nothing done. Scheduling goodput, $S$, is the share held by complete gangs.
 
-  \notecue{Watch for}{The boundary that records a loss does not always name the team that fixes it. For example, a slow node lowers $P$ even though the reliability layer replaces it.}
+  Some of that held time leaves no lasting progress, because the job is starting up, waiting for input, writing a checkpoint, or repeating lost steps. Runtime goodput, $R$, is the share spent on steps a checkpoint keeps. The kept steps may still be slow, since they wait on communication, on slow peers, or on memory. Program goodput, $P$, compares their ideal time with the time they took. Each bar starts from what the bar above passed down, so an hour lost early is never counted again.
 
-  \notecue{Next}{Formalize this three-boundary chain as the ML Productivity Goodput equation.}
+  \notecue{Watch for}{A factor says where time was lost, not who repairs it. A slow node lowers $P$, although the reliability team replaces it.}
 }
 \end{frame}
 
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Multiplying those three boundary fractions gives the equation previewed in Lecture 1, ML productivity goodput, or MPG. Google introduced this decomposition to measure its production Tensor Processing Unit (TPU) fleet across training and serving, framing it as a fleet-level iron law of performance (Wongpanich et al. 2025). Because the three boundaries name no specific hardware, MPG applies to any accelerator fleet. Adjacent numerators and denominators cancel, so useful output equals peak offered capacity multiplied by MPG. That relationship sets economics directly, because the effective cost of one ideal-rate GPU-hour is the raw price divided by MPG.
+  Multiplying the three shares gives a single number, ML productivity goodput, or MPG. Google introduced it to measure its fleet of Tensor Processing Units (TPUs), the company's own accelerators (Wongpanich et al. 2025). Read the equation from left to right. Held time is divided by offered time, retained time by held time, and ideal time by retained time. The middle quantities cancel. What remains is ideal time divided by offered time, which is the share of the fleet's capacity that became useful work. Nothing in the definition mentions a particular chip, so it applies to any accelerator fleet.
 
-  \notecue{Next}{Distinguish MPG from four other efficiency measures used across this course so denominators never get mixed.}
+  MPG also sets the price of useful work. If only half of the capacity becomes useful, each useful hour costs twice the raw price.
 }
 \mlsysfocus{ML Productivity Goodput}{%
 $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
@@ -216,11 +207,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.2.4.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  With MPG defined, keep the five efficiency measures separate because both ``goodput'' and ``utilization'' carry distinct meanings across this course. Applying Lecture 1's rule, every claim must state its measure, denominator, and measurement window. Utilization tiers count devices (Lecture 8), and scaling efficiency compares one device against $N$ devices (Lecture 6). MPG counts capacity-time at the ideal rate (today), while service-level objective (SLO) goodput counts requests meeting latency contracts on top of MPG (Lecture 10). Statistical goodput weights throughput by training progress per example, so raising batch size past the critical batch size (where extra examples yield diminishing progress) can raise $P$ while lowering statistical goodput. When a dashboard reports ``goodput 0.9'', always ask which measure it uses and over what window.
+  MPG is not the only number that people call goodput or utilization, so a report that says ``goodput 0.9'' could mean several things. This table lists the measures used in this course. The utilization tiers of Lecture 8 count devices. The scaling efficiency of Lecture 6 compares many devices with one. MPG counts capacity-time. Lecture 10 will count requests that meet a service-level objective (SLO), such as a limit on response time. The last row, statistical goodput, asks how much the model learns from each example.
+
+  These measures can move in opposite directions. When the batch becomes too large, the hardware may run more efficiently while each example teaches the model less, so $P$ rises and statistical goodput falls. A claim should therefore say what it measures, what it divides by, and over what period.
 
   \notecue{Teach}{In a 50-minute class, skip this slide, state the bottom rule aloud, and move directly to Section 2 on measurement.}
-
-  \notecue{Next}{With the three goodput boundaries and their denominators fixed, Section 2 asks why two measurements of the same job can still disagree.}
 }
 \end{frame}
 
@@ -229,14 +220,12 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 fixed the accounting boundaries, yet repeated runs still produce conflicting numbers whenever hidden conditions drift or the wrong telemetry is inspected. This section establishes a reproducible measurement contract, a top-down profiling hierarchy, and fleet-scale sampling to localize which factor moved.
-
-  \notecue{Next}{Lock down the four fields every comparable goodput measurement must hold fixed.}
+  The three factors are defined, and now we have to measure them. That is harder than it sounds, because the same job can give two different numbers on two different days. This section shows how to make two measurements comparable, and then which records to read to find the factor that moved.
 }
 \mlsysdivider{Why can two measurements of one job disagree?}{Fleet Efficiency, \S9.3}
 \section{Measurement}
 
-\begin{frame}{A goodput claim holds only under a fixed contract}
+\begin{frame}{A measurement contract fixes everything but the change}
   \centering\small
   \renewcommand{\arraystretch}{1.2}
   \begin{tabular}{@{}lll@{}}
@@ -247,42 +236,35 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
     System state & devices, placement, software versions & crediting an upgrade \\
     Timing boundary & warmup, cold start, device sync & hiding startup in a rate \\
     Report & factor, denominator, window, spread & promoting one lucky run \\
+    Load (serving) & rate at which requests arrive & hiding a stalled server \\
     \bottomrule
-  \end{tabular}\\[0.28cm]
-  \uncover<2->{%
-  {\footnotesize Same DGX H100 hardware, two MLPerf rounds (\texttt{other\_software\_stack}):}\\[0.05cm]
-  {\footnotesize\ttfamily\begin{tabular}{@{}ll@{}}
-    v3.1 & TensorRT 9.0.0, CUDA 12.2, cuDNN 8.9.2, Driver 525.105.17 \\
-    v4.0 & TensorRT 9.3.0, CUDA 12.2, cuDNN 8.9.6, Driver 535.129.03 \\
-  \end{tabular}}}
-  \mlsyscredit{Fleet Efficiency, Definition 9.3 and table 2. System files: MLCommons inference\_results\_v3.1 and v4.0, closed/NVIDIA/systems/DGX-H100\_H100-SXM-80GBx8\_TRT.json (Apache 2.0).}
+  \end{tabular}
+  \mlsyscredit{Fleet Efficiency, Definition 9.3 and table 2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To isolate a single change, a measurement contract fixes four fields. Workload locks model revision, input mix, batch, and quality check. System state locks device count, placement, clocks, power cap, and software versions. Timing boundary separates warmup and cold start from steady state and enforces device sync (waiting for asynchronous GPU execution before stopping host timers). Reporting fixes factor, denominator, spread, and window. Below, NVIDIA's MLPerf Inference records (MLCommons's standardized serving benchmark) compare the identical eight-GPU DGX H100 across rounds v3.1 and v4.0 while NVIDIA's TensorRT inference compiler, the cuDNN deep-learning kernel library, and the driver upgraded.
+  Suppose a step runs faster today than it did yesterday. The new code may deserve the credit, but so might a different input, a newer driver, or a better placement. A measurement contract is a written list of what must stay fixed, so that only the change under test can explain the difference. Each row names something to fix and the mistake it prevents.
 
-  \notecue{Watch for}{Each factor stabilizes on a different minimum window, needing a few hundred warmed steps for $P$, full demand cycles for $S$, and weeks for $R$ (in Section 3's 128-GPU running case, faults arrive roughly once every 12.6 days, or 302 hours, so one day can report $R \approx 1$). Multiplying all three into one MPG aligns them on one shared calendar window at least as long as the slowest factor.}
+  Two rows need explaining. In the timing row, the host launches work and moves on before the GPU has finished, so a timer that does not wait for the device stops too early. In the last row, a load generator that waits for each answer slows down whenever the server stalls, and the stall never appears in the results.
 
-  \notecue{Next}{Predict how much throughput software updates alone unlocked on that exact DGX H100 hardware.}
+  \notecue{Watch for}{Each factor also needs its own window. $P$ repeats every step, so a few hundred warmed steps are enough. $S$ follows demand, so it needs full cycles of busy and quiet hours. $R$ needs weeks, because our 128-GPU job meets a hardware fault only about once every 12.6 days.}
 }
 \end{frame}
 
-\begin{frame}{How much faster did software alone make it?}
-  \mlsysactivity{Predict}{2.5 min}
+\begin{frame}{How much speed did new software alone add?}
+  \mlsysactivity{Predict}{2 min}
   \centering
   {\normalsize One DGX H100, eight GPUs, four MLPerf Inference rounds. Hardware unchanged.}\\[0.15cm]
   \mlsyssteps[width=0.90\textwidth,height=4.6cm,keepaspectratio]{mlperf_gains_step}{2}
   \mlsyscredit{MLCommons, MLPerf Inference Datacenter results v3.1 to v5.0, offline scenario, via MLSysIM; Fleet Efficiency, figure 3. TensorRT 9.0 to 10.8.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Those software upgrades confound tests on that eight-GPU DGX H100. In offline throughput (batch throughput without latency bounds), ResNet-50 and BERT (an older encoder language model) stay flat at 1.0 from September 2023 to March 2024. Predict what Llama 2 70B or GPT-J (a 6B language model) gained across the 19-month span of four rounds from software alone, and which goodput factor this measures.
+  The contract asks for software versions, and this chart shows why. MLPerf Inference is an industry benchmark of serving speed. NVIDIA entered the same eight-GPU server in four rounds over 19 months and changed only the software, including TensorRT, its inference compiler. Two older models, ResNet-50 and BERT, gained nothing between the first two rounds. Predict how much the language models GPT-J and Llama 2 70B gained, and decide which goodput factor the benchmark measures.
 
-  \notecue{Check}{As TensorRT advanced from 9.0 to 10.8, mature ResNet-50 and BERT kernels stayed flat while newer generative models gained. GPT-J reached 2.69$\times$ by August 2024, Llama 2 70B reached 1.44$\times$ from March 2024 to April 2025, and Stable Diffusion XL (SDXL), an image-generation model, reached 1.25$\times$ (2.7, 1.4, and 1.2 in the chapter). This pre-warmed benchmark measures $P$. Calling it MPG is tempting, yet dedicated hardware sets $S = 1$ and omits long-window interruptions.}
+  \notecue{Check}{GPT-J reached 2.69 times its first result, and Llama 2 70B reached 1.44 times. Stable Diffusion XL (SDXL), an image generator, reached 1.25 times. The older models stayed flat because their kernels, the programs that run on the GPU, were already well tuned. The benchmark measures $P$ alone. Its server is dedicated and already warm, so almost nothing in the test can lower $S$ or $R$.}
 
-  \notecue{Watch for}{Straddling a compiler, library, or driver upgrade credits the stack to the change under test.}
+  \notecue{Watch for}{A comparison that spans a software upgrade can credit the upgrade's gain to whatever change the team was testing.}
 
   \notecue{Teach}{Ask students to guess the Llama 2 70B and GPT-J gains before revealing the remaining curves, then ask which factor it measures.}
-
-  \notecue{Next}{Inspect the three-level telemetry hierarchy that localizes losses cheapest record first.}
 }
 \end{frame}
 
@@ -292,11 +274,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.3.2, table 3, and figure 4.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Once a fixed contract confirms a slowdown, localize which boundary lost capacity before opening a kernel profiler, reading cheapest record first. At the top, scheduler records come from the control plane for admission and billing at near-zero overhead. They log submission, assignments, gang completion, and release, settling $S$ and $R$'s held-time denominator, though a stalled full gang still looks healthy. Next, the job timeline logs a few fields per step, including first step, step times, checkpoint commits, restarts, and input waits, settling $R$ and flagging slow retained steps without explaining why. At the bottom, step traces record every kernel and multi-GPU communication collective on sampled ranks for seconds, settling $P$ and isolating the term to shorten. On the running job, scheduler records exposed partial holds, the timeline exposed slow steps from day one, and a targeted trace then inspected one data-parallel group.
+  When a fair measurement shows that a job is slow, the next task is to find the factor responsible. Three records can tell us, and we read the cheapest first. The scheduler already keeps the first one. It shows when each job held its complete gang, which settles $S$, but a stuck job looks the same to it as a working one. The job's own timeline comes next. It logs every step, restart, and input wait, which settles $R$. It also shows that steps are slow, but not why. For that we need a step trace, which records every kernel and every exchange between GPUs, for a few seconds on a few ranks, where a rank is one GPU's process. The trace settles $P$.
 
-  \notecue{Watch for}{Opening a detailed profiler first always reveals small gaps inside a step while potentially missing a week lost to queues or restarts.}
+  Our running job needed all three. The scheduler showed partial gangs, the timeline showed steps that were slow from the first day, and a trace of one group then showed what those steps were waiting for.
 
-  \notecue{Next}{See why fleets cannot run full step traces continuously across thousands of GPUs.}
+  \notecue{Watch for}{A team that opens the profiler first will always find some small gap inside a step, and may miss a week lost to partial gangs or restarts.}
 }
 \end{frame}
 
@@ -326,11 +308,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.3.3 (500 MB per GPU per 5 s Nsight Systems trace). MegaScale: Jiang et al. 2024. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Scheduler logs and job timelines scale per job, whereas step traces scale with every device. A 5-second trace from NVIDIA's Nsight Systems, a kernel-timeline profiler recording GPU launches and streams, produces about 500 MB per GPU, or 512 GB across 1,024 GPUs, while perturbing the step. Fleets therefore split telemetry into two tiers, pairing lightweight always-on per-rank counters to detect shifts with triggered traces on slow ranks and a healthy peer. ByteDance's MegaScale, a production LLM training system, exemplifies this split by building cluster-wide heat maps from per-rank timers and tracing only anomalous groups, finding roughly 0.5\% of machines running markedly slower. Recall Lecture 7's slow-node replacement rule for such gray failures, partial degradations that slow a node without crashing it. Stratified sampling must cover job sizes, pipeline stages, and hours rather than rank 0 alone.
+  Step traces come last because of their size. Tracing one GPU for 5 seconds with Nsight Systems, NVIDIA's timeline profiler, produces about 500 MB. Tracing 1,024 GPUs for the same 5 seconds produces 512 GB, and recording it all can slow the very step being measured. Fleets therefore watch every rank lightly and trace only a few. Each rank always reports simple numbers such as its step time. When one falls behind, the fleet takes a short trace of that rank and of a healthy one, and compares them.
 
-  \notecue{Watch for}{Periodic fixed-interval tracing misses intermittent stragglers between samples, whereas threshold-triggered capture catches the spike while it occurs.}
+  MegaScale, ByteDance's system for training large language models, works this way (Jiang et al. 2024). Its timers showed that about 0.5\% of machines were much slower than the rest. In a synchronous job, those few machines set the pace for all the others.
 
-  \notecue{Next}{Even with telemetry in place, test what happens when a functionally correct change rolls out globally without performance regression checks.}
+  \notecue{Watch for}{A trace taken on a fixed schedule can fall between two slow episodes and show a healthy job. A trace triggered by a slow step catches the episode while it is happening.}
 }
 \end{frame}
 
@@ -358,11 +340,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Cloudflare, ``Details of the Cloudflare outage on July 2, 2019,'' blog post (regular expression quoted from it); via Fleet Efficiency, War Story 9.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Cloudflare, which operates a global edge network for content delivery, proxying, and web application firewall filtering, provides a stark example. On July 2, 2019, it deployed one firewall rule globally whose regular expression returned correct results yet drove edge CPUs to roughly 100\%, causing a 27-minute outage that lost about 82\% of traffic. The highlighted tail \texttt{.*(?:.*=.*)} nests wildcards around an equals sign, triggering excessive retry work called catastrophic backtracking on non-matching inputs. Missing CPU guards, absent performance tests, and a global rollout turned a local cost into an outage. In an ML fleet, a compiler, kernel library, or input-shape change can likewise preserve accuracy while lowering $P$ or lengthening compilation startup ($R$), so staged canaries (small pilot rollouts measuring step time and MFU per version, Lecture 12) catch regressions before wide rollout.
+  Measurement also protects a fleet from its own updates, and this outage shows what can happen without it. Cloudflare runs a worldwide network that delivers and protects web traffic. On July 2, 2019, it released one new firewall rule to the whole network at once. The rule was correct, but it was far too expensive to run. The highlighted pattern can match the same text in many ways, and when no match exists the software tries them all, which is called catastrophic backtracking. CPUs across the network rose to nearly 100\%, and traffic fell by about 82\%. No performance test had caught the cost.
+
+  An ML fleet runs the same risk. A new compiler can leave every answer correct and make every step slower. The defense is a canary, a release to a small part of the fleet where step time and MFU are checked first. Lecture 12 returns to staged releases.
 
   \notecue{Teach}{In a 50-minute class, skip this slide and move straight to the Diagnose activity.}
-
-  \notecue{Next}{Practice choosing the first telemetry record to inspect for three concrete production symptoms.}
 }
 \end{frame}
 
@@ -382,13 +364,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.3.2 and table 4. Third row is a scenario input.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Test Section 2's top-down telemetry discipline on three production symptoms. Before reading on, choose the cheapest record that can settle each case.
+  Here are three complaints from teams on our fleet. For each one, name the record to read first. The rule is to start with the cheapest record that can answer the question.
 
-  \notecue{Check}{For the weekly shortfall, read scheduler records first to check queue waits and partial holds, then the job timeline for startup, restarts, and input waits. Reaching for a step trace first is a tempting error, because a clean five-second trace can declare a job healthy while it loses a third of its week to scheduling or restarts. For 245 ms steps against a 181 ms plan, the timeline confirms the steady slowdown and a trace attributes the extra 64 ms to exposed communication, a straggler, or memory traffic. When a compiler upgrade adds 10 minutes before the first step, steady speed is unchanged, so the timeline's gang-complete-to-first-step gap isolates the startup loss under $R$.}
+  \notecue{Check}{For the lost week, begin with the scheduler records, because the job may have spent part of that time without its full gang. Then read the timeline for restarts and input waits. A step trace would mislead us here, since five healthy seconds say nothing about a week. For the slow steps, the timeline confirms that each one takes 245 ms rather than 181 ms, and a trace then explains the extra 64 ms. The compiler case is a startup loss. The steps may be as fast as before, but the timeline shows ten more minutes between holding the gang and taking the first step, which lowers $R$.}
 
   \notecue{Teach}{Give pairs 90 seconds to name the first record for each symptom before revealing the right column.}
-
-  \notecue{Next}{With the measurement contract and telemetry ladder established, Section 3 turns from measurement to sizing the first two goodput factors, $S$ and $R$.}
 }
 \end{frame}
 
@@ -397,38 +377,34 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This section prices capacity lost before complete gangs assemble ($S$) and held time that fails to produce retained steps ($R$), attributing each loss to its owning earlier chapter without re-deriving those levers.
-
-  \notecue{Next}{Compute scheduling goodput $S$ from a snapshot of the running job's shared GPU pool.}
+  We know which records to read, so we can put numbers on the first two factors. $S$ falls when capacity is lost before a job holds its whole gang. $R$ falls when a job holds its gang and still makes no lasting progress. We work out both for the job we have been following and the pool it runs in.
 }
 \mlsysdivider{How much capacity is lost before and between steps?}{Fleet Efficiency, \S9.4 and \S9.5}
 \section{Held Time}
 
 \begin{frame}{What is this pool's scheduling goodput?}
-  \mlsysactivity{Your turn}{3 min}
+  \mlsysactivity{Your turn}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.27\textwidth}
       \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{leonardo-supercomputer-hall.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{A shared GPU machine hall (Leonardo, Bologna).}}
+      {\footnotesize\textcolor{midgray}{The Leonardo hall.}}
     \end{column}
     \begin{column}{0.71\textwidth}
       \centering
-      \mlsyssteps[width=\textwidth,height=3.3cm,keepaspectratio]{pool_snapshot_step}{2}\\[0.2cm]
-      {\small\uncover<2->{Group admission frees the 0.15; $S$ reaches 0.80 only if other gangs fill it.}}
+      \mlsyssteps[width=\textwidth,height=4.4cm,keepaspectratio]{pool_snapshot_step}{2}\\[-0.1cm]
+      {\small\uncover<2->{Filling the 0.15 with whole gangs raises $S$ to at most 0.80.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: National Institute of Geophysics and Volcanology, CC BY 4.0, Wikimedia Commons. Snapshot: Fleet Efficiency, Napkin Math 9.2 (constructed, illustrative).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  This constructed snapshot models the running job's shared pool. Of in-service capacity, 0.80 is assigned, 0.15 sits in partial gangs awaiting remaining nodes, and 0.05 waits for input inside complete allocations. Compute $S$ before reading on.
+  This bar is the pool that our running job belongs to, with all in-service capacity drawn as 1. Jobs have been assigned 0.80 of it. Within that share, 0.15 is held by gangs still waiting for their remaining nodes, and 0.05 belongs to complete gangs waiting for input. What is the scheduling goodput, $S$?
 
-  \notecue{Check}{The answer is $S = 0.80 - 0.15 = 0.65$. Partial gangs cannot run a synchronous step, so they are a scheduling loss despite appearing allocated, whereas the 0.05 input wait crosses to $R$. A tempting answer is 0.60, which subtracts input wait and double-counts a runtime loss. Keeping partial holds (0.80) confuses allocation with a runnable gang. Atomic group admission, holding admission until a full gang fits (Lecture 8), frees that 0.15 and raises $S$ to at most 0.80 if other gangs fill it.}
+  \notecue{Check}{The answer is $S = 0.80 - 0.15 = 0.65$. The partial gangs have been assigned GPUs but cannot run a step, so their capacity never crosses the scheduling boundary. The input wait is different. Those jobs hold complete gangs, so their time has crossed that boundary and will count against $R$. Subtracting it here as well gives 0.60 and charges the same hours twice. Lecture 8's atomic admission starts a gang only when all of its nodes are free, which would release the 0.15. $S$ could then reach 0.80, but only if other complete gangs filled every released node.}
 
-  \notecue{Watch for}{The photo shows Leonardo in Bologna, not this pool. Queue wait lowers $S$ only when devices sit outside complete allocations, and repair downtime is availability outside $S$'s denominator.}
+  \notecue{Watch for}{A job waiting in the queue does not by itself lower $S$. Only capacity that no complete gang holds lowers it.}
 
   \notecue{Teach}{Give pairs 90 seconds to compute $S$ before revealing the answer.}
-
-  \notecue{Next}{Contrast this illustrative 0.65 pool with measured scheduling goodput across job sizes on Google's TPU fleet.}
 }
 \end{frame}
 
@@ -448,49 +424,45 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons. Data: Wongpanich et al. 2025, via Fleet Efficiency, \S9.4.3.}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Google's measured TPU cohorts score far higher than that constructed snapshot, yet a fleet-wide average still hides cohort trade-offs. Production data from that fleet (Wongpanich et al. 2025) shows scheduling goodput exceeding 95\% in every job-size cohort while forming a U shape across sizes. The smallest single-node jobs pack into small fragments, while the scheduler shields the largest gangs spanning multiple pods because evicting them discards long initialization and post-checkpoint work. As a result, evictions, or preemptions, fall disproportionately on medium-sized gangs, showing how raising the scheduling guarantee for one size class lowers it for another, separate from the discarded post-checkpoint work charged to $R$ next.
+  Our pool's 0.65 was constructed to make the losses easy to see, and a measured fleet can do far better. Google reports scheduling goodput above 95\% on its TPU fleet, for jobs of every size (Wongpanich et al. 2025). The more useful result is which jobs score lowest. The smallest jobs fit into almost any gap. The largest jobs are protected, because evicting one throws away a long startup and a great deal of work. When the scheduler needs room, it therefore evicts mostly medium-sized jobs, and their scheduling goodput dips. Protecting one group moves the cost to another, and a single average for the whole fleet would hide that.
 
-  \notecue{Watch for}{The running example's $S = 0.65$ is a constructed snapshot designed to display every loss mechanism clearly, not a measured production average.}
-
-  \notecue{Teach}{In a 50-minute class, skip this slide and proceed directly to the five-term runtime loss equation.}
-
-  \notecue{Next}{Assemble the five runtime loss terms on one held-time denominator to compute $R$ for the running job.}
+  \notecue{Teach}{In a 50-minute class, skip this slide and proceed directly to the five runtime losses.}
 }
 \end{frame}
 
-\begin{frame}{Runtime loss is the sum of five owners' terms}
+\begin{frame}{Runtime loss is the sum of five separate losses}
   \centering
-  {\small$1 - R \approx \underbrace{\dfrac{T_{\text{startup}}}{T_{\text{held}}}}_{\text{launch}} +
-   \underbrace{f_{\text{stall}}}_{\text{Lecture 4}} +
-   \underbrace{f_{\text{ckpt}}(\tau)}_{\text{Lecture 7}} +
-   \underbrace{\dfrac{T_{\text{recover}}}{\text{MTBF}}}_{\text{Lecture 7}} +
-   \underbrace{r_{\text{preempt}}\,T_{\text{preempt}}}_{\text{Lecture 8}}$}\\[0.15cm]
+  {\small$1 - R \;\approx\; \underbrace{\text{startup}}_{\text{today}} +
+   \underbrace{\text{input waits}}_{\text{Lecture 4}} +
+   \underbrace{\text{checkpoints}}_{\text{Lecture 7}} +
+   \underbrace{\text{recovery}}_{\text{Lecture 7}} +
+   \underbrace{\text{preemption}}_{\text{Lecture 8}}$}\\[0.12cm]
   \uncover<2->{\safeimg[width=0.66\textwidth,height=3.6cm,keepaspectratio]{runtime_terms.pdf}\\[0.05cm]
   {\normalsize Running job, one week: loss $\approx$ 10\%, so $R \approx 0.90$.}}
   \mlsyscredit{Fleet Efficiency, equation 4 and Napkin Math 9.3 (MTBF 302 h; 77-min checkpoint interval; one preemption a day).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Once a job holds a complete gang, five owners' runtime losses add on held time. These are startup ($T_{\text{startup}}/T_{\text{held}}$), input stalls ($f_{\text{stall}}$, Lecture 4), checkpoint write pauses plus rework ($f_{\text{ckpt}}(\tau)$, Lecture 7's Young-Daly waste), failure recovery ($T_{\text{recover}}/\text{MTBF}$, Lecture 7), and preemptions ($r_{\text{preempt}} T_{\text{preempt}}$, Lecture 8). Over one week on 128 GPUs, input waits take 7.7\% (the pool's 0.05 slice divided by $S = 0.65$), and one daily 20.2 min eviction brings preemption to 1.4\%. Checkpoints take 0.4\% from a 9.8 s write every 77 min, the interval sized for the 302 h hardware-fault MTBF alone. Startup takes 0.05\% and recovery 0.03\%, totaling about 10\% ($R \approx 0.90$). Counting daily preemptions alongside hardware faults as interruptions shortens the optimal interval from 77 to about 21 minutes.
+  Once a job holds its gang, five things can use up its time without leaving progress. Earlier lectures studied most of them separately, each in its own unit. Here each one becomes a share of held time, so we can add them and compare them.
 
-  \notecue{Watch for}{Faster checkpoints and warm restarts (skipping full relaunch) recover at most 0.4\% and 0.03\% here, whereas input stalls reach 7.7\%. Because $f_{\text{ckpt}}(\tau)$ already includes rework, $T_{\text{recover}}$ excludes it.}
+  The chart does this for our job over one week. Input waits are by far the largest, at 7.7\%. That figure is the 0.05 from the pool snapshot divided by the 0.65 that complete gangs held. One preemption a day costs 1.4\%, and the other three together cost less than half a percent. The total is about 10\%, so $R$ is about 0.90. The order of the bars is what tells a team where to work. If checkpoints and recovery cost nothing at all, this job would gain less than half a percent. The input pipeline offers many times that.
 
-  \notecue{Next}{Recompute these five terms up to 16,384 GPUs to see how the dominant runtime owner shifts with job size.}
+  \notecue{Watch for}{The work repeated after a failure is already inside the checkpoint term, so the recovery term must not count it again.}
 }
 \end{frame}
 
-\begin{frame}{Failure terms pass input waits near 13,000 GPUs}
+\begin{frame}{Past 13,000 GPUs, failures cost more than input waits}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{runtime_scaling_step}{2}
+  \mlsyssteps[width=0.92\textwidth,height=5.7cm,keepaspectratio]{runtime_scaling_step}{2}
   \mlsyscredit{Derived from Fleet Efficiency, Napkin Math 9.3 and figure 5 (MTBF $\propto 1/N$; Young-Daly interval recomputed per size). Llama 3: Dubey et al. 2024.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Input stalls dominated at 128 GPUs, yet that ordering reverses as job size grows. Recomputing the five runtime terms while holding checkpoint duration, recovery budget, data stall ratio, and preemption rate fixed shows input stalls and preemption staying flat while checkpoint waste and recovery climb as MTBF drops proportionally to $1/N$. Total runtime loss rises from about 10\% at 128 GPUs to 18\% at 16,384 GPUs. Near 13,000 GPUs failure-driven terms overtake input waits, shown beside a hollow bar for Llama 3's measured bound at 16,384 GPUs (at most 10\% loss on a dedicated failure-hardened cluster). Two jobs with identical $R \approx 0.90$ therefore call different teams, input and preemption at 128 GPUs versus reliability at 16,384 GPUs.
+  Failures hardly mattered on 128 GPUs, but this chart shows that job size changes the answer. It recomputes the same losses for jobs of up to 16,384 GPUs. Input waits and preemption stay level, because we assume the same rates at every size. Failures do not stay level. A job with twice as many GPUs fails about twice as often, so it must save checkpoints more often and recover more often. Near 13,000 GPUs those two losses together pass input waits, and the total climbs from 10\% to 18\%.
 
-  \notecue{Watch for}{Always report individual terms alongside aggregate $R$. Job length also shifts weights, because 5.2 minutes of startup is 0.05\% of a week-long run yet roughly 9\% of a one-hour evaluation job.}
+  The dashed bar is Llama 3, which reported a loss of at most 10\% on 16,384 GPUs in its own dedicated cluster. Its $R$ is close to that of our small job, but the time went to failures rather than input. The same value of $R$ can point to different teams, so a report should list the separate losses as well.
+
+  \notecue{Watch for}{The length of a job matters too. A startup of 5.2 minutes is 0.05\% of a week, but about 9\% of a one-hour job.}
 
   \notecue{Teach}{In a 50-minute class, skip this scaling plot and go straight to the factor-attribution Vote exercise.}
-
-  \notecue{Next}{Test the single-charge boundary rule by classifying six concrete cluster losses into $S$, $R$, or $P$.}
 }
 \end{frame}
 
@@ -513,13 +485,11 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.2.3 and table 5.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  With pre-allocation and between-step losses priced, test the single-charge boundary rule on six cluster losses. Before reading on, assign $S$, $R$, or $P$ to each loss at the first boundary it fails.
+  We have met many kinds of loss, and each one belongs to exactly one factor. To find it, follow the capacity and stop at the first boundary it fails to cross. Assign $S$, $R$, or $P$ to each row, and set aside for now who would fix the problem.
 
-  \notecue{Check}{Holding 8 of 16 nodes is $S$ because no step can run. A zombie job, one that stopped while holding its complete gang, is $R$ because it crossed scheduling yet retains no steps. Input waits and a preemption discarding 15 min of work occur inside complete allocations, so both are $R$. One slow GPU and background checkpoint writes both lengthen kept steps, so both are $P$ (whereas a synchronous checkpoint pause is $R$). Tempting errors charge the zombie job to $S$ because leases clear it, or classify preemption and a slow GPU by the team that fixes them. Separating the boundary crossed from the engineering owner keeps every lost hour counted once.}
+  \notecue{Check}{The partial gang cannot run a step, so it lowers $S$. The next three rows all involve complete gangs whose time leaves no progress, so they lower $R$. One of them is the zombie job, which has stopped but still holds its GPUs. It is easy to charge that job to $S$ because the scheduler clears it away, but the scheduler has already counted its gang as held. In the last two rows the steps are kept and only take longer, so they lower $P$. Checkpoints can fall on either side. A checkpoint that pauses training lowers $R$, and one written in the background while steps slow down lowers $P$.}
 
   \notecue{Teach}{Have students assign $S$, $R$, or $P$ to each of the six rows and compare with a neighbor before revealing the answers.}
-
-  \notecue{Next}{With $S = 0.65$ and $R = 0.90$ established, Section 4 enters retained steps to explain program goodput $P$.}
 }
 \end{frame}
 
@@ -528,9 +498,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Inside retained steps sits the boundary that accounted for more than half of Llama 3's unused capacity. This section measures program goodput $P$ for training and inference and identifies which step term to shorten.
-
-  \notecue{Next}{Examine published MFU numbers across frontier language-model training runs.}
+  Two factors are settled. For our example, $S$ is 0.65 and $R$ is 0.90. What remains is the time inside the steps the job kept, which is where Llama 3 lost more than half of its capacity. This section measures $P$, finds what the steps are waiting for, and asks which fixes can shorten them.
 }
 \mlsysdivider{Why do retained steps run below the hardware's rate?}{Fleet Efficiency, \S9.2.2, \S9.6, and \S9.7}
 \section{The Step}
@@ -541,18 +509,18 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{mfu_published.pdf}
     \end{column}
     \begin{column}{0.28\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.05cm]
+      \centering\mlsysphoto[width=\textwidth,height=3.8cm,keepaspectratio,trim=330 130 170 130,clip]{google-tpu-v4-board.jpg}\\[0.05cm]
       {\footnotesize PaLM trained on 6,144 TPU v4 chips like these.}
     \end{column}
   \end{columns}
   \mlsyscredit{Chowdhery et al. 2022, Table 3 (GPT-3 to PaLM); Dubey et al. 2024, Table 4 (Llama 3, BF16); via MLSysIM and Fleet Efficiency, figure 2. Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Measuring program goodput inside retained steps requires an explicit hardware ideal. For compute-bound training, ideal time is required model arithmetic divided by peak hardware throughput, making $P$ over retained steps equal to MFU. Recall from Lecture 6 that hardware FLOPs utilization (HFU) also credits recomputed activations, so $\text{HFU} - \text{MFU}$ isolates activation-recomputation overhead. Across published runs, even frontier systems stay below half of peak. GPT-3 reached 21.3\%, Megatron-Turing NLG (labeled MT-NLG, a 2021 A100 language model) reached 30.2\%, Gopher reached 32.5\%, and PaLM, the 6,144-chip TPU v4 run from Lecture 0, reached 46.2\%. Because architectures and hardware differ, the cleanest comparison is Llama 3 405B at two scales (Lecture 6), which reached 43\% on 8,192 GPUs and 41\% on 16,384 GPUs, where doubling data parallelism drops MFU by two percentage points as communication and smaller per-group batches claim more of each step.
+  To measure $P$, we need an ideal to compare with. Training is mostly arithmetic, so the ideal is the time the hardware would need at its peak arithmetic rate. With that choice, $P$ is the MFU we met at the start of the lecture, taken over kept steps only.
 
-  \notecue{Watch for}{Multiplying a run-averaged MFU that includes restarts by an $R$ from the same logs double-counts interruptions. MFU for $P$ must cover retained steps only.}
+  The chart shows what published runs report, from GPT-3 through Megatron-Turing NLG (MT-NLG), Gopher, and PaLM to Llama 3. None of them reaches half of peak. The first four differ in model and hardware, so ranking them tells us little. The two Llama 3 bars are a fairer comparison, because the model and the GPUs are the same. With twice as many GPUs, MFU fell from 43\% to 41\%. Each group of GPUs had a smaller batch to work on, so communication took a larger part of every step.
 
-  \notecue{Next}{Estimate fleet MFU for the 128-GPU running job from its single-node baseline.}
+  \notecue{Watch for}{Some reports average MFU over a whole run, restarts included. Multiplying that figure by $R$ counts the restarts twice.}
 }
 \end{frame}
 
@@ -565,15 +533,13 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, Napkin Math 9.4 (989 TFLOP/s dense FP16 per H100; 14.9 PFLOP of useful work per step).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Testing the 128-GPU running job against its single-node baseline, one node runs a step in 181 ms at 65\% MFU, while 16 nodes (128 GPUs) take 245 ms with identical work per GPU. Estimate 128-GPU fleet MFU before reading on.
+  We can make the same measurement for our own job. On a single node, a step takes 181 ms and reaches 65\% MFU. On all 16 nodes, each GPU does the same work, but a step takes 245 ms. Estimate the MFU of the 128-GPU job.
 
-  \notecue{Check}{With fixed work per device, MFU scales inversely with step time. The ratio $181 / 245 = 0.739$ (74\% in the chapter) is scaling efficiency relative to one node (Lecture 6), so $0.65 \times 0.739 \approx 0.48 = P$. Directly, 14.9 petaFLOPs (PFLOP) divided by 31 PFLOP ($128 \times 989\text{ TFLOP/s} \times 0.245\text{ s}$ at dense, non-sparse FP16 peak) equals 48\%. Inverting ($245/181$) wrongly lifts MFU above the node baseline, and multiplying fleet MFU by 0.739 again double-counts scaling loss.}
+  \notecue{Check}{The work per GPU has not changed, so MFU falls in proportion as the step grows longer. The job keeps $181/245$, or 0.739, of the node's efficiency, and $0.65 \times 0.739$ is about 0.48. That is $P$ for our job. Turning the ratio upside down would give an MFU above the node's, which cannot be right for a slower step. The 0.739 is the scaling efficiency of Lecture 6, measured from one node. It is already inside the 0.48, so it must not be applied a second time.}
 
-  \notecue{Watch for}{The extra 64 ms bounds what communication and synchronization explain, yet host-memory offload of optimizer state on the single node or kernel-shape shifts can also contribute. Only a step trace attributes it.}
+  \notecue{Watch for}{We do not yet know what fills the extra 64 ms. Communication is the likely cause, but the two setups also differ in other ways, such as where they keep optimizer state. Only a trace can settle it.}
 
   \notecue{Teach}{Give pairs 60 seconds to compute fleet MFU and check the ratio before revealing the result.}
-
-  \notecue{Next}{Map every source of program loss onto one of the Fleet Law's three additive step-time terms.}
 }
 \end{frame}
 
@@ -581,48 +547,56 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \centering
   \vspace{0.1cm}
   {\large$T_{\text{step}} =
-   \underbrace{\dfrac{T_{\text{compute}}}{N}}_{\uncover<2->{\text{\footnotesize\textcolor{BlueLine}{memory stalls, dispatch, sub-peak math}}}}
-   + \underbrace{T_{\text{comm}}(N) - T_{\text{overlap}}}_{\uncover<3->{\text{\footnotesize\textcolor{OrangeLine}{exposed collectives}}}}
-   + \underbrace{T_{\text{sync}}(N)}_{\uncover<4->{\text{\footnotesize\textcolor{RedLine}{stragglers, bubbles}}}}$}\\[0.7cm]
-  {\normalsize\uncover<5->{Running job: no lagging rank; exposed per-microbatch sync and collective waits.}}\\[0.3cm]
-  \mlsysphoto[height=1.9cm,keepaspectratio]{nvidia-h100-pcie.jpg}\enspace
-  \raisebox{0.8cm}{\parbox{5.2cm}{\footnotesize\textcolor{midgray}{128 H100s, 16 nodes: the step the trace explains.}}}
+   \underbrace{\dfrac{T_{\text{compute}}}{N}}_{\mathclap{\uncover<2->{\substack{\text{\footnotesize\textcolor{BlueLine}{memory stalls, dispatch,}}\\ \text{\footnotesize\textcolor{BlueLine}{sub-peak math}}}}}}
+   \hspace{0.9cm}+\hspace{0.5cm} \underbrace{T_{\text{comm}}(N) - T_{\text{overlap}}}_{\uncover<3->{\text{\footnotesize\textcolor{OrangeLine}{exposed collectives}}}}
+   \hspace{0.3cm}+\hspace{0.5cm} \underbrace{T_{\text{sync}}(N)}_{\mathclap{\uncover<4->{\text{\footnotesize\textcolor{RedLine}{stragglers, bubbles}}}}}$}\\[0.45cm]
+  \begin{columns}[c]
+    \begin{column}{0.42\textwidth}
+      \centering\mlsysphoto[width=\textwidth,height=2.9cm,keepaspectratio,trim=200 60 200 140,clip]{nvidia-h100-pcie.jpg}
+    \end{column}
+    \begin{column}{0.50\textwidth}
+      \raggedright
+      {\normalsize\uncover<5->{In the running job, no GPU lags; the extra 64~ms is waiting between nodes.}}\\[0.25cm]
+      {\footnotesize\textcolor{midgray}{The running job uses 128 H100 GPUs in 16 nodes.}}
+    \end{column}
+  \end{columns}
   \mlsyscredit{Fleet Efficiency, \S9.6.1, table 6, and \S9.6.3. Fleet Law: Introduction, equation 1.3. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons (PCIe card shown).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To attribute that extra 64 ms to an actionable fix, map every program loss onto Lecture 1's Fleet Law brackets. First, local execution per device ($T_{\text{compute}}/N$) grows with memory stalls, sub-peak math, host dispatch, and activation recomputation, which adds operations to compute. Second, exposed collectives ($T_{\text{comm}}(N) - T_{\text{overlap}}$, Lecture 5) add communication not hidden behind compute. Third, synchronization ($T_{\text{sync}}(N)$, Lecture 6) captures barrier waits for stragglers or pipeline bubbles. On the running job, per-rank timers showed no persistently slow rank, ruling out a straggler. Kernel timelines instead showed exposed cross-node synchronization and collective waits on the communication stream (the GPU's separate transfer queue) on every microbatch step. The data-axis gradient reduction takes at least 656 ms and cannot fit inside a 245 ms microbatch step, so it runs once per optimizer step after accumulating 51 microbatches, leaving the 64 ms gap as per-microbatch synchronization and collective waits. Had 15 nodes waited on one degraded node, the same $P$ loss would sit in $T_{\text{sync}}$ and require node replacement.
+  What is the job waiting for in those 64 ms? The Fleet Law from Lecture 1 tells us where to look, because anything that slows a step must lengthen one of its terms. The first term is each GPU's own work, which grows when the GPU waits for memory or for the host to launch the next kernel. The second is communication that no computation hides. The third is synchronization, when devices wait for a slow peer or for an earlier pipeline stage.
 
-  \notecue{Next}{Turn to the serving twin to see why MFU breaks down for batch-one decode and gives way to MBU.}
+  In our example, no GPU is consistently slower than the others, which rules out a slow node. The trace shows waits between nodes on every step, with no computation beside them. The diagnosis decides the fix. Had 15 nodes been waiting for one slow node, the step would have been equally long, but the remedy would have been to replace that node.
+
+  \notecue{Watch for}{The full gradient exchange does not fill the 64 ms. It takes at least 656 ms, so the job accumulates gradients over 51 short steps and exchanges them once.}
 }
 \end{frame}
 
-\begin{frame}{Batch-one decode sits on the bandwidth slope at 0.34\% of peak}
+\begin{frame}{Memory bandwidth limits batch-one decode to 0.34\% of peak}
   \centering
-  \safeimg[width=0.95\textwidth,height=4.3cm,keepaspectratio]{roofline_decode.pdf}\\[0.05cm]
-  {\small Ideal for decode: stream each GPU's weight shard once per token, 5.2 ms.}\\[0.05cm]
-  {\small \textbf{MBU} (model bandwidth utilization) $=$ 5.2 ms $\div$ measured step time.}
+  \safeimg[width=0.95\textwidth,height=4.9cm,keepaspectratio]{roofline_decode.pdf}\\[-0.05cm]
+  {\small \textbf{MBU} (model bandwidth utilization) $=$ 5.2 ms ideal $\div$ measured step time.}
   \mlsyscredit{Fleet Efficiency, \S9.2.2 and \S9.6.3 (H100: 989 TFLOP/s FP16, 3.35 TB/s). Decode intensity of 1 FLOP per byte derived (FP16 weights).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  An arithmetic ideal fits training, yet fails on the 8-GPU 70B serving twin at batch 1. As Lecture 2's roofline showed, each GPU streams its weight shard per token at roughly 2 FLOPs per 2-byte FP16 weight, or 1 FLOP per byte (derived), far below the 295 FLOP/byte ridge. Even at peak 3.35 TB/s HBM bandwidth, batch-one decode reaches only 3.35 TFLOP/s, or 0.34\% of the 989 TFLOP/s dense FP16 peak (0.3\% in the chapter). Sharding 70B FP16 weights (140 GB) across 8 GPUs puts 17.5 GB per GPU, setting a 5.2 ms floor ($17.5\text{ GB} / 3.35\text{ TB/s} \approx 5.2\text{ ms}$), so $P$ is model bandwidth utilization (MBU), $5.2\text{ ms}$ over step time. KV cache reads (Lecture 10), tensor-parallel collectives, and small kernels add overhead; larger batches close the arithmetic gap until latency targets cap them. A measured layer-normalization kernel (LayerNorm) at 1.8 FLOP/byte reaches 2.8 TB/s (83.6\% of peak), so only fewer bytes speed it up.
+  Arithmetic is the right ideal for training, but it fails for our serving replica. When the replica generates text for one request at a time, each GPU must read all of its weights from memory to produce one token, and it does little arithmetic on each byte. On the roofline from Lecture 2, decode therefore sits far down the slope, where memory bandwidth sets the speed. Even with perfect use of memory it reaches only 0.34\% of peak arithmetic, so its MFU would tell us nothing about how well the code runs.
 
-  \notecue{Watch for}{Never average MFU and MBU into one fleet number because their denominators measure different hardware resources.}
+  We need a different ideal. Each GPU holds 17.5 GB of weights and can read 3.35 TB per second, so a token takes at least 5.2 ms. Dividing that floor by the measured step time gives model bandwidth utilization, or MBU, which is $P$ for decode. The blue square is a layer-normalization kernel under the same limit. Faster arithmetic would not help it. Only moving fewer bytes would.
 
-  \notecue{Next}{With both training MFU and decode MBU defined, test when overlapping communication with compute actually shortens the critical path.}
+  \notecue{Watch for}{MFU and MBU divide by different limits, so a fleet report should list them separately and never average them.}
 }
 \end{frame}
 
-\begin{frame}{Overlap helps only when hiding beats contention}
+\begin{frame}{Overlap helps only if it hides more than it slows compute}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.5cm,keepaspectratio]{overlap_step}{3}
   \mlsyscredit{Fleet Efficiency, \S9.7.2 and figure 9 (schematic durations); Pati et al. 2024.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  With program goodput defined for both training (MFU) and decode (MBU), turn to shortening the exposed collectives diagnosed on the running job. How much can overlap hide across three compute kernels and one collective? Lecture 5 modeled overlapping a collective with compute as contention-free, shifting from the serialized top timeline to the ideal middle one. On real hardware (Pati et al. 2024), NCCL launches GPU kernels that take streaming multiprocessors (GPU compute units), cache, and HBM bandwidth from concurrent compute, leaving the bottom timeline between serialized and ideal. Overlap raises $P$ only when critical-path savings beat contention. Bucketed gradient reductions can overlap backward when the transfer fits in the backward window (our 128-GPU job accumulates gradients across microbatches instead), whereas in-node tensor-parallel exchanges cannot because the next operator depends on them (up to roughly 45 ms of the 181 ms node step at NVLink bandwidth). On the serving replica, each per-layer exchange is 32.8 KB, so launch overhead (about 70$\times$ wire time) dominates, leaving faster links weak beside graph replay (replaying captured kernels in one call).
+  We return to training, where the problem was exposed communication. One remedy is overlap, which runs communication at the same time as computation. The top timeline has no overlap, so the exchange adds its full length to the step. In the middle one the exchange is hidden behind computation and costs nothing, which is what Lecture 5 assumed. The bottom one is closer to a real GPU. The communication library runs its own kernels there, and they take compute units and memory bandwidth from the work beside them (Pati et al. 2024). That work slows down, so the step ends between the other two.
+
+  Overlap is therefore worth having only when it hides more time than it adds, and only a measured step can tell. It also needs independent work to run alongside. Inside a node, the next operation usually needs the result of the exchange, so there is little to hide it behind.
 
   \notecue{Teach}{In a 50-minute class, skip this slide and move straight to the four local kernel levers.}
-
-  \notecue{Next}{Examine the four kernel-level levers that shorten local execution $T_{\text{compute}}/N$.}
 }
 \end{frame}
 
@@ -644,6 +618,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \end{column}
   \begin{column}{0.44\textwidth}
   \small\ttfamily\bfseries
+  \renewcommand{\arraystretch}{0.9}
   \begin{tabular}{@{}l@{}}
   \textcolor{midgray}{\# compilation, autotuned}\\
   model = torch.compile(model,\\
@@ -656,39 +631,33 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \end{tabular}
   \end{column}
   \end{columns}
-  \vspace{0.12cm}
-  \begin{columns}[c]
-    \begin{column}{0.23\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.5cm,keepaspectratio]{amd-fiji-hbm-package.jpg}
-    \end{column}
-    \begin{column}{0.74\textwidth}
-      {\normalsize All four act on $T_{\text{compute}}/N$, a shrinking share as $N$ grows.}\\[0.08cm]
-      {\normalsize Fixes do not add. Apply one, re-measure, re-trace.}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Fleet Efficiency, \S9.7.3 and \S9.7.4; Appendix A. Code: PyTorch APIs. Photo: GPU die and HBM stacks, C. Spille/pcgameshardware.de, CC BY-SA 4.0, Wikimedia Commons.}
+  \vspace{0.05cm}
+  \centering
+  {\normalsize All four act on $T_{\text{compute}}/N$, a shrinking share as $N$ grows.}\\[0cm]
+  {\normalsize Speedups do not add. Apply one, then measure again.}
+  \mlsyscredit{Fleet Efficiency, \S9.7.3 and \S9.7.4; Appendix A. Code: PyTorch APIs. }
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Once communication is addressed, or when losses are local as in decode, four levers shorten local execution ($T_{\text{compute}}/N$). Operator fusion keeps intermediate tensors on chip, while tiling (as in FlashAttention) holds working blocks in fast on-chip SRAM instead of streaming them to HBM. Graph replay submits a captured kernel sequence in one host launch for fixed tensor shapes, and compilation automates fusion, memory planning, and kernel selection, shown on the right with PyTorch's \texttt{torch.compile} and \texttt{CUDAGraph}. On the running training job, matrix multiplications already sit near peak, so these levers reach only non-matrix kernels and leave the 64 ms of exposed cross-node synchronization and collective waits untouched. Addressing cross-node communication must precede node-level tuning. On the serving replica, losses are local, so fusion, weight quantization (storing weights in fewer bits to cut memory reads, Lecture 10), and graph replay recover most of the gap. Because faster backward passes shrink the overlap window, fixes do not add. Apply one, re-measure, and re-trace.
+  The levers in this table work on the first term of the step, the computing each GPU does by itself. Fusion joins several small kernels into one, so temporary results stay on the chip. Tiling does a large calculation in pieces small enough to fit there. Graph replay records a sequence of kernel launches and repeats it with one call, so the GPU does not wait for the host. Compilation applies several of these automatically, and the code shows how to request it in PyTorch.
 
-  \notecue{Next}{Trace how operator fusion and FlashAttention's online softmax tiling keep intermediate tensors off HBM.}
+  Our training job would gain little from them. Its large matrix multiplications already run near peak, and its extra time is spent waiting between nodes. The serving replica is the opposite case. Its losses are mostly local, so these levers can close part of its gap. The gains do not add, however. Faster computation can expose communication that it used to hide, so apply one lever and then measure again.
 }
 \end{frame}
 
-\begin{frame}{Fusion and FlashAttention keep intermediates off HBM}
+\begin{frame}{Fusion and FlashAttention keep temporary data out of HBM}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.95cm,keepaspectratio]{kernel_fusion_flash_step}{4}\\[0.06cm]
-  {\small Both levers raise arithmetic intensity by keeping intermediates in fast on-chip SRAM.}
-  \mlsyscredit{Fleet Efficiency, \S9.7.3 and Appendix A (interactive Explore figures: Operator Fusion; FlashAttention Tiling). Dao et al., NeurIPS 2022.}
+  {\small $N$ here is sequence length. HBM is off-chip memory; SRAM is fast on-chip memory.}
+  \mlsyscredit{Fleet Efficiency, \S9.7.3, figures 10 and 11. Dao et al., NeurIPS 2022.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Unfused Linear, Activation, and Normalization kernels write and reread intermediates $I_1$ and $I_2$ across off-chip HBM, adding four transfers. Fusing them keeps $I_1$ and $I_2$ in on-chip registers and SRAM, leaving only input load and output store on HBM. Tiled attention in FlashAttention (Dao et al. 2022) avoids storing the quadratic $N \times N$ attention score matrix (here $N$ is sequence length, not device count) in HBM by holding one query tile in SRAM while streaming key-value tiles. Shifting scores $s$ by running max $m$ makes each new maximum contribute $\exp(0) = 1$ to denominator $l$ and value $v$ to numerator $a$. Block 1 ($s=1, v=2$) thus initializes $m=1$, $l=1$, and $a=2$. When Block 2 arrives ($s=3, v=6$), online softmax rescales prior $l$ and $a$ by $\alpha = \exp(1 - 3) \approx 0.135$, giving $m=3$, $l = \alpha(1) + 1 \approx 1.135$, and $a = \alpha(2) + 6 \approx 6.271$. Dividing $a/l$ once yields 5.523, the exact softmax output, with HBM savings growing quadratically with sequence length.
+  Two of those levers save time in the same way, by keeping temporary data out of HBM. The top pair shows fusion. Three separate kernels write each intermediate result to HBM and read it back, which makes four transfers. Fused into one kernel, they pass those results along on the chip. The bottom pair shows attention. It scores every token against every other token, so doubling the sequence length makes the table of scores four times as large. FlashAttention never stores that table (Dao et al. 2022). It computes one tile of scores, uses it, and discards it.
 
-  \notecue{Next}{Test four fleet goodput myths spanning measurement windows, step bottlenecks, and how $P$ sits inside full-pool MPG.}
+  The difficult part is softmax, which divides by a sum over a whole row, while a tile sees only part of the row. FlashAttention carries a running maximum and a running sum from tile to tile, and rescales them whenever a larger score appears. After the last tile it divides once, and the result is exact.
 }
 \end{frame}
 
-\begin{frame}{True or false: four fleet goodput myths?}
+\begin{frame}{True or false: four claims about fleet goodput}
   \mlsysactivity{Vote}{2.5 min}
   \small
   \renewcommand{\arraystretch}{1.3}
@@ -699,19 +668,17 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
     Twice the peak FLOP/s halves the running job's 245 ms step. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} The exposed 64 ms does not shrink.} \\
     A job at 48\% MFU uses the fleet well. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Its pool turns 28\% into progress.} \\
     One profiling run characterizes a job's goodput. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A fault arrives about every 12.6 days.} \\
-    The largest kernel holds the largest loss. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Matrix multiplies run near the ceiling.} \\
+    The largest kernel may hold little of the loss. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Matrix multiplies run near the ceiling.} \\
     \bottomrule
   \end{tabular}
   \mlsyscredit{Fleet Efficiency, \S9.10 (fallacies and pitfalls).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Check how Sections 2 through 4 fit together across four fleet goodput myths on hardware speed, MFU, profiling windows, and kernel size. Mark each claim true or false before reading on.
+  We have now looked at all three factors, so test the picture they give. Mark each of these claims true or false, and find the reason in what we have measured.
 
-  \notecue{Check}{All four are false. First, doubling peak FLOP/s shrinks only local compute, leaving the 64 ms of exposed synchronization and collective waits and the decode replica's 5.2 ms floor unchanged (halving decode MFU). Second, 48\% MFU measures $P$ alone. With $S = 0.65$ and $R = 0.90$, the pool converts 28\% into progress, whereas Llama 3 reaches 37\% at 41\% MFU on a dedicated cluster. Third, one short profile misses faults arriving roughly every 12.6 days, so each factor needs its own window. Fourth, dense matrix multiplications sit near peak, while normalization, softmax, optimizer steps, and exposed collectives hold the recoverable time. Marking the fourth ``true'' is tempting because matrix multiplications dominate runtime, yet optimization targets recoverable headroom, not raw time share.}
+  \notecue{Check}{Only the last is true. Doubling peak arithmetic shortens only the arithmetic, and the 64 ms of waiting between nodes remains. An MFU of 48\% describes only the kept steps. Once the pool's $S$ and the job's $R$ are multiplied in, 28\% of the capacity becomes progress. One short profile can estimate $P$, but a hardware fault arrives about every 12.6 days, so the profile says almost nothing about $R$. The last claim is true, although it seems wrong at first. Matrix multiplications take the most time, so they look like the place to start. They already run near peak, however, so little can be recovered there. The loss sits in the smaller kernels and in the waiting.}
 
-  \notecue{Teach}{Have students mark each claim true or false and compare with a neighbor before revealing the verdicts, then ask which myth tempted them most.}
-
-  \notecue{Next}{Those verdicts show why no single factor tells the whole story; Section 5 turns to full-fleet accounting and cross-factor trades.}
+  \notecue{Teach}{Have students mark each claim true or false and compare with a neighbor before revealing the verdicts, then ask which claim was hardest to judge.}
 }
 \end{frame}
 
@@ -720,9 +687,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This section places $S$, $R$, and $P$ on one waterfall, ranks competing engineering levers, prices useful GPU-hours, and tests changes that raise one factor while lowering another.
-
-  \notecue{Next}{Put all three loss slices for the running job's pool on one scale.}
+  Our example now has a value for every factor, 0.65 for $S$, 0.90 for $R$, and 0.48 for $P$. This section puts them together to answer the second question of the lecture, which loss to fix first. It then takes up a harder case, in which a change improves one factor and damages another.
 }
 \mlsysdivider{When one factor rises and another falls, did the fleet gain?}{Fleet Efficiency, \S9.8 and \S9.9}
 \section{Trades}
@@ -730,14 +695,14 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 \begin{frame}{The running job's pool turns 28\% of capacity into progress}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=5.1cm,keepaspectratio]{waterfall_step}{3}
-  \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 10 ($S$ from a constructed snapshot, illustrative).}
+  \mlsyscredit{Fleet Efficiency, Napkin Math 9.5 and figure 12 ($S$ from a constructed snapshot, illustrative).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  With all three factors of the running job sized, follow offered capacity across the three boundaries from left to right. First, scheduling keeps 0.65 of offered capacity, losing 35\% before jobs hold complete gangs. Next, runtime keeps 0.90 of that held share. Multiplying $0.65 \times 0.096$ (the unrounded runtime loss) removes 6.2\%, displayed as 6\% of fleet capacity. Finally, program keeps 0.48 of retained time, so $0.59 \times 0.52$ removes 31\%. That leaves 28\% as the pool's MPG, with all four slices summing to 100\% (35, 6, 31, and 28). Two products govern decisions. The job team controls $R \times P \approx 0.43$, while the fleet owner pays for the full pool product of 0.28.
+  This chart follows our pool's capacity through all three boundaries. Scheduling keeps 65\%, so 35\% is lost before any job can run. Runtime keeps 0.90 of what is left, which takes away another 6\%. The remaining steps run at 0.48 of the ideal rate, and that costs 31\% more. What is left is 28\%, the MPG of this pool. The smallest loss is the one in the middle, even though restarts and failures are what operators see in their alerts.
 
-  \notecue{Watch for}{This 0.28 assumes every job in the pool performs as well as the running job. Idle reservations and zombie jobs push actual pool MPG lower, making 0.28 an upper bound.}
+  Two people would read this chart differently. The team running the job can improve only $R \times P$, about 0.43, because it does not control the pool. The owner of the fleet pays for all of the capacity, so the owner's number is 0.28.
 
-  \notecue{Next}{Predict which of three competing engineering investments delivers the largest lift in useful fleet output.}
+  \notecue{Watch for}{The 28\% assumes that every job in the pool runs as well as this one. Idle reservations and zombie jobs would make the true figure lower.}
 }
 \end{frame}
 
@@ -750,15 +715,13 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, \S9.8.1 (ceilings: partial holds removed, input waits removed, node baseline reached).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Compare three reachable ceilings, removing partial holds to reach $S = 0.80$, removing input waits to lift $R$ to 0.98, and matching the single-node baseline $P = 0.65$. Predict whether A, B, or C lifts useful output most.
+  We know where the capacity went, so where should the team put its effort? Each option raises one factor to the best value it could reach. Scheduling could remove every partial gang. The input pipeline could remove every input wait. Program work could bring 128 GPUs back to the efficiency of a single node. Predict which option adds the most useful work.
 
-  \notecue{Check}{The answer is C. Each lever scales MPG by its after-to-before ratio. Scheduling gives $0.80/0.65$ (+23\%, MPG 0.35), and the input pipeline gives $0.98/0.90$ (+9\%, MPG 0.31). Program tuning gives $0.65/0.48$ (+35\%, MPG 0.38). One point in a factor is worth the other two multiplied, giving 0.43 for $S$ ($0.90 \times 0.48$), 0.31 for $R$ ($0.65 \times 0.48$), and 0.59 for $P$ ($0.65 \times 0.90$). A tempting answer is A because scheduling shows the largest 35\% loss bar, yet hours recovered there still pass through $R = 0.90$ and $P = 0.48$. Rank levers by reachable ratio, not past loss share.}
+  \notecue{Check}{The answer is C. Because MPG is a product, raising one factor multiplies MPG by that factor's new value over its old one. Scheduling gives $0.80/0.65$, a gain of 23\%. The input pipeline gives 9\%. Program work gives $0.65/0.48$, a gain of 35\%. Option A looks strong because scheduling had the largest loss on the previous chart. Capacity recovered there, however, must still pass through the two later boundaries, and more than half of it is lost again on the way.}
 
-  \notecue{Watch for}{This ranking is workload-specific. Lower $R$ or tighter $P$ headroom, as in a recommendation workload, can invert the priority order.}
+  \notecue{Watch for}{This ranking belongs to this job. A recommendation model loses its time in different places and can rank the levers differently.}
 
   \notecue{Teach}{Collect votes on A, B, or C before revealing the lever chart.}
-
-  \notecue{Next}{Convert MPG directly into the dollar cost of one useful GPU-hour.}
 }
 \end{frame}
 
@@ -779,79 +742,55 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \mlsyscredit{Fleet Efficiency, equation 6 and \S9.8.2 (internal fleet rate \$2 per GPU-hour, a scenario input). Photo: Theodore Christopher, CC0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  An organization pays for every offered accelerator-hour whether it stays idle, restarts, or stalls. Dividing the raw internal rate of \$2 per GPU-hour by the unrounded MPG of 0.282 yields \$7.09 per useful ideal-rate GPU-hour. That is 3.55$\times$ the raw price (rounded to 3.5$\times$ in the chapter), a multiplier carried by every trained and served token. Billing teams only for held hours divides by $R \times P$ alone (2.30$\times$), leaving the 35\% scheduling loss unbilled and forcing an explicit internal chargeback policy choice on who pays for unallocated capacity (Lecture 12). Raising $P$ from 0.48 to 0.65 cuts the cost per useful unit by 26\% without buying new GPUs.
+  The same product sets the price of useful work. The organization pays \$2 for every GPU-hour in the fleet, whether or not a job uses it. Only about 28\% of that capacity becomes useful work, so each useful hour must also carry the cost of the hours that were lost. Dividing \$2 by 0.282 gives \$7.09, and every token trained or served on this pool carries that multiplier.
 
-  \notecue{Next}{Use iso-goodput curves to derive the break-even rule when a change raises one factor at the expense of another.}
+  The number also raises a question about billing. If teams pay only for the hours their jobs hold, the 35\% lost in scheduling appears on nobody's bill. Lecture 12 returns to who should pay for it. Finally, the formula puts a value on engineering work. Raising $P$ to 0.65 lowers the cost of every useful hour by 26\% without buying a single GPU.
 }
 \end{frame}
 
-\begin{frame}{A trade pays only if the product of ratios exceeds one}
+\begin{frame}{A trade pays only if the goodput product rises}
   \centering
-  \mlsyssteps[width=0.96\textwidth,height=5.2cm,keepaspectratio]{isogoodput_step}{2}\\[0.05cm]
-  {\normalsize\uncover<2->{$P \times 1.10$ and $R \times \tfrac{11}{12}$: product $\times 1.008$, a gain.}}
-  \mlsyscredit{Fleet Efficiency, \S9.9.1 and figure 11 ($S$ held at 0.65).}
+  \mlsyssteps[width=0.96\textwidth,height=4.85cm,keepaspectratio]{isogoodput_step}{2}\\[0.02cm]
+  {\small\uncover<2->{Example: $P$ rises by a tenth and $R$ falls by a twelfth. $1.10 \times 11/12 \approx 1.008$, a small gain.}}
+  \mlsyscredit{Fleet Efficiency, \S9.9.1 and figure 13 ($S$ held at 0.65).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Many real levers raise one factor while lowering another, so iso-goodput curves hold $R \times P$ constant and keep MPG constant for fixed $S$. Because a change multiplies MPG by the product of each factor's after-to-before ratios, separate teams can measure their own factor and multiply the results. Starting from the running job ($P = 0.48, R = 0.90$), eliminating all runtime loss adds at most 11\%. By contrast, lifting $P$ to 0.65 adds 35\% and still pays off even if $R$ drops by up to 26\%. In the example beneath the plot, $P \times 1.10$ and $R \times 11/12$ yield $1.008$, a net gain that holds without knowing $S$. Spending $R$ to buy $P$ merits testing, whereas the reverse warrants skepticism.
+  So far each lever has moved one factor. Many real changes raise one and lower another, and this plot shows how to judge them. Every point on the bold curve has the same $R \times P$ as our job, and so the same useful output. A change that lands in the shaded region above the curve is a gain. One that lands below it is a loss.
 
-  \notecue{Watch for}{One lever often moves two factors; for example, faster compiled steps raise $P$ while lowering $R$ as fixed startup becomes a larger share. Check the product (or the pool product for preemption) before calling a dip a regression.}
+  Our job starts with $R$ at 0.90, so even a perfect runtime could add only 11\%. Raising $P$ to 0.65 adds 35\%, and $R$ could then fall by as much as 26\% before the gain was used up. For this job, giving up some $R$ to gain $P$ is worth testing, while the reverse has little room to pay off. The example under the plot is a trade that barely succeeds.
 
-  \notecue{Next}{Apply this $R$-versus-$P$ trade to model compilation and shared build caches.}
+  \notecue{Watch for}{A falling factor is not always a regression. Faster steps raise $P$ but lower $R$, because the same startup time becomes a larger share of a shorter job. Judge the product.}
 }
 \end{frame}
 
-\begin{frame}{A shared compiled artifact repays its build in seconds}
-  \vspace*{-0.10cm}
-  \begin{columns}[T]
-    \begin{column}{0.43\textwidth}
-      \begin{mlsyscard}[top=0.14em,bottom=0.14em]{mlsysaccent}
-        \footnotesize\textbf{Given}\\[0.03cm]
-        13B model, H100, 120 tok/s (8.33 ms).\\
-        Baseline: 50\% matmul, 35\% elementwise, 15\% launch.\\
-        Compile removes 70\% elementwise, 80\% launch; build 15 min.
-      \end{mlsyscard}\par\vspace{0.06cm}
-      \centering\uncover<4->{{\scriptsize\bfseries Elapsed payback (1 cached build; 128 concurrent)}\\[0.02cm]
-      \safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{compile_payback.pdf}}
-    \end{column}
-    \begin{column}{0.54\textwidth}
-      \small
-      \uncover<2->{Step: $0.50 + 0.35 \times 0.30 + 0.15 \times 0.20 = 0.635$\\
-      $8.33 \times 0.635 = 5.29$ ms; saves \textbf{3.04 ms}/tok.\\[0.07cm]}
-      \uncover<3->{One replica: $900\text{ s} \div 3.04\text{ ms} \approx 296{,}000$ tok (\textbf{26 min}).\\[0.07cm]}
-      \uncover<4->{128 concurrent replicas, 1 cached build: \textbf{12 s} elapsed.\\[0.06cm]
-      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{errorstroke}
-        \footnotesize\textbf{Unshared builds (aggregate work):}\\
-        $128 \times 15\text{ min} =$ \textbf{32 GPU-hours per rollout}.
-      \end{mlsyscard}\par\vspace{0.05cm}
-      {\scriptsize\ttfamily\bfseries jax.config.update("jax\_compilation\_cache\_dir",\\
-      \hspace*{1em}"/shared/cache")}}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Fleet Efficiency, Napkin Math 9.6 (a constructed decode budget) and footnote 9; code: JAX persistent compilation cache option.}
+\begin{frame}{One build shared by 128 replicas repays itself in seconds}
+  \centering
+  {\normalsize Compiling a 13B model takes 15 min and cuts decode from 8.33 to 5.29 ms per token.}\\[0.4cm]
+  \uncover<2->{\safeimg[width=0.86\textwidth,height=3.3cm,keepaspectratio]{compile_payback.pdf}}\\[0.35cm]
+  \uncover<3->{{\normalsize If every replica builds its own copy, one rollout spends $128 \times 15$ min $=$ \textbf{32 GPU-hours}.}}
+  \mlsyscredit{Fleet Efficiency, Napkin Math 9.6 (a constructed decode budget on H100 GPUs, one GPU per replica).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Compilation trades startup loss ($R$) against faster steady steps ($P$). The constructed 13B H100 decode step takes 8.33 ms, or 120 tokens per second (tok/s), split into 50\% matrix multiplication (matmul), 35\% elementwise operations (such as activations and residual additions), and 15\% launch overhead. Compilation keeps matmul intact while removing 70\% of elementwise work and 80\% of launch time, cutting the step to $8.33 \times 0.635 = 5.29\text{ ms}$ and saving 3.04 ms/tok. One replica repays a 15-minute build in about 296,000 tokens (rounded to 300,000 in the chapter), or 26 minutes of post-build generation at the compiled 5.29 ms/tok rate ($296{,}000 \times 5.29\text{ ms} \approx 26\text{ min}$). Sharing one cached build across 128 concurrent replicas through JAX's \texttt{jax\_compilation\_cache\_dir} divides 26 minutes by 128 to cut elapsed payback to 12 seconds, whereas unshared builds consume 32 GPU-hours per rollout.
+  Compilation is a trade of this kind. The GPU makes no progress while the model compiles, which lowers $R$, and every later step is faster, which raises $P$. In this constructed example, a 15-minute build saves about 3 ms on every token. One replica must generate about 296,000 tokens, which takes 26 minutes, before the build has repaid itself. If 128 replicas load the same compiled result, they generate those tokens together and repay it in 12 seconds. The saving per token is the same in both cases. What differs is how many replicas share the cost of the build. When each replica compiles its own copy, nothing is shared, and one rollout spends 32 GPU-hours on identical builds.
 
-  \notecue{Watch for}{Shape-driven recompiles inside the step loop lower $P$ rather than $R$, and compiler or hardware upgrades invalidate cached artifacts.}
+  \notecue{Watch for}{A saved build works only for the same model, input shapes, hardware, and compiler version. Upgrading the compiler or the hardware means building again.}
 
   \notecue{Teach}{In a 50-minute class, skip this slide and move directly to the cost-time frontier.}
-
-  \notecue{Next}{Pair the product rule with time to result on Llama 3's cost-speed frontier.}
 }
 \end{frame}
 
-\begin{frame}{Twice the GPUs cut Llama 3's time to 0.52 at 4.9\% more cost}
+\begin{frame}{Twice the GPUs nearly halve Llama 3's time for 4.9\% more cost}
   \centering
   \safeimg[width=0.90\textwidth,height=4.55cm,keepaspectratio]{frontier_llama3.pdf}\\[0.05cm]
   {\normalsize $T_{\text{result}} = T_{\text{queue}} + \dfrac{T_{\text{ideal}}}{N \times R \times P}$}
   \mlsyscredit{Derived from Dubey et al. 2024, Table 4 (BF16 MFU 43\% at 8,192 and 41\% at 16,384 GPUs), assuming equal $R$; Fleet Efficiency, equation 7.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  While MPG governs cost efficiency, teams also care when a job finishes. The time-to-result equation writes completion time as queue wait plus single-accelerator ideal work $T_{\text{ideal}}$ (in GPU-hours) over $N \times R \times P$, omitting $S$ because idle devices elsewhere do not slow a running gang. Returning to Llama 3 405B's two scales (Dubey et al. 2024, Lecture 6), doubling from 8,192 to 16,384 GPUs lowers BF16 MFU from 43\% to 41\%. Throughput rises $2 \times 0.41 / 0.43 = 1.91\times$, finishing in 0.52 of the time (derived, assuming equal $R$ and negligible queue wait on the dedicated cluster). Meanwhile, GPU-hours per unit work rise $0.43 / 0.41 = 1.049$, adding 4.9\% to cost. Neither point beats the other on both cost and time, so both sit on the efficiency frontier. A deadline chooses 16,384 GPUs for speed, whereas a busy fleet chooses 8,192 for cost efficiency.
+  Goodput tells the fleet's owner how efficiently capacity is used, but a team also wants to know when its job will finish. The equation divides the ideal work by the number of GPUs and by $R \times P$, then adds the time spent in the queue. $S$ is absent because idle GPUs elsewhere do not slow a job that already holds its own.
 
-  \notecue{Watch for}{Points belong on the efficiency frontier only when they meet the accuracy target and fit device memory.}
+  Llama 3 shows the choice this creates. Going from 8,192 to 16,384 GPUs lowered MFU from 43\% to 41\%, so the larger job runs 1.91 times as fast rather than twice as fast. It finishes in 0.52 of the time and costs 4.9\% more. Neither size is better on both counts, which is what it means for both to lie on the efficiency frontier. A team with a deadline would choose the larger job. A busy fleet would choose the smaller one, because it does more work per GPU-hour.
 
-  \notecue{Next}{With lever rankings, product trades, and the frontier in hand, Section 6 returns to the opening hook and answers the driving question.}
+  \notecue{Watch for}{This comparison assumes the same $R$ at both sizes and no time in the queue.}
 }
 \end{frame}
 
@@ -860,51 +799,59 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every boundary, measurement rule, and trade is now in place. This closing section compares Llama 3's dedicated cluster against our shared pool, distills the five operating rules, and bridges into live serving.
-
-  \notecue{Next}{Place Llama 3's dedicated-cluster waterfall beside our shared pool to answer where capacity went and which lever comes first.}
+  We can now return to the two questions that opened the lecture. Where did the capacity go, and what comes first? We answer them for Llama 3, whose two numbers seemed to disagree, and then for our own pool.
 }
 \mlsysdivider{Where did the capacity go, and what comes first?}{Fleet Efficiency, \S9.10 and \S9.11}
 \section{Wrap-Up}
 
-\begin{frame}{Llama 3's program boundary held most of its gap}
+\begin{frame}{Llama 3 lost the most capacity inside the steps it kept}
   \begin{columns}[c]
-    \begin{column}{0.66\textwidth}
-      \centering\safeimg[width=\textwidth,height=5.6cm,keepaspectratio]{waterfall_compare.pdf}
+    \begin{column}{0.61\textwidth}
+      \centering\safeimg[width=\textwidth,height=5.8cm,keepaspectratio]{waterfall_compare.pdf}
     \end{column}
-    \begin{column}{0.32\textwidth}
-      \centering\safeimg[width=0.8\textwidth,height=1.7cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.2cm]
+    \begin{column}{0.36\textwidth}
+      \safeimg[width=\textwidth,height=2.7cm,keepaspectratio]{meta-prineville-datacenter.jpg}\\[0.3cm]
       \raggedright\small
-      Llama 3 on this pool: $0.65 \times 0.37 \approx$ \textbf{0.24}.\\[0.3cm]
-      Running job: \textbf{0.28}, and the program lever ranks first.\\[0.3cm]
-      Each useful GPU-hour: \textbf{3.55$\times$} the price.
+      Llama 3 on this pool:\\$0.65 \times 0.37 \approx$ \textbf{0.24}.\\[0.25cm]
+      Running job: \textbf{0.28}, and the program lever ranks first.
     \end{column}
   \end{columns}
   \mlsyscredit{Fleet Efficiency, Napkin Math 9.1 and 9.5 (Llama 3 factors from different windows, an estimate). Photo: Intel Free Press, CC BY 2.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Returning to the opening hook, Llama 3's 90\% effective training time and 41\% MFU are $R$ and $P$ of one run, multiplying to 0.37 with the largest loss inside kept steps. Placing Llama 3's hollow bars beside the running job shows that even Llama 3 on our shared pool ($S = 0.65$) would yield only $0.65 \times 0.37 \approx 0.24$, because no in-job tuning recovers capacity lost before a gang holds its devices. On our running pool at MPG = 0.28 (3.55$\times$ the raw GPU price), scheduling loses the largest slice. Even so, the program lever ranks first because recovered scheduling hours still pass through later boundaries, and a lever's worth is its ratio at a reachable ceiling.
+  We began with two numbers for Llama 3, and we can now read them as $R$ and $P$ of the same run. The hollow bars show their effect. Scheduling cost nothing, because the cluster belonged to the run. Interruptions cost at most 10\%. The largest loss came inside the steps it kept, and about 37\% of the capacity became progress. Our pool, in the solid bars, loses its largest share earlier, before jobs begin. If Llama 3 ran on this pool, only about 24\% of the capacity would become progress, because no work inside a job can recover time the job never held.
 
-  \notecue{Next}{Distill each of today's five segments into one operating rule.}
+  That is where the capacity went. What comes first is a separate question, and the tallest loss does not settle it. For our pool the program lever still ranks first, because it raises the whole product the most.
 }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.18cm}
-    \item Useful output is offered capacity $\times S \times R \times P$; each lost hour is charged at the first boundary it fails.
-    \item Fix the contract and window first; read scheduler records, then the timeline, then traces.
-    \item Held time leaks through partial gangs and five runtime terms; their order depends on job size.
-    \item MFU or MBU measures $P$; a fix helps only through the exposed term it shortens.
-    \item Rank levers and trades by the product; time to result and cost place a job on the frontier.
-  \end{itemize}
+  \begin{takerows}{5}
+    \take{Goodput}{A fleet's useful output is its capacity multiplied by scheduling, runtime, and program goodput.}{\takepic{\draw[midgray,fill=midgray!25,line width=0.8pt] (0.32,0.79) rectangle (2.55,0.98);
+      \draw[VioletLine,densely dashed,line width=0.8pt] (2.15,0.53) rectangle (2.55,0.72);\draw[VioletLine,fill=VioletL,line width=0.8pt] (0.32,0.53) rectangle (2.15,0.72);
+      \draw[BrownLine,densely dashed,line width=0.8pt] (1.8,0.27) rectangle (2.15,0.46);\draw[BrownLine,fill=BrownL,line width=0.8pt] (0.32,0.27) rectangle (1.8,0.46);
+      \draw[OrangeLine,densely dashed,line width=0.8pt] (1.3,0.01) rectangle (1.8,0.2);\fill[GreenLine] (0.32,0) rectangle (1.3,0.21);
+      \foreach \y/\c/\l in {0.625/VioletLine/S,0.365/BrownLine/R,0.105/OrangeLine/P} \node[font=\tiny\bfseries,text=\c,inner sep=0pt] at (0.12,\y) {\l};}}
+    \take{Measurement}{Fix the measurement conditions first, then read the cheapest record that can show the loss.}{\takepic{\foreach \y/\c/\f/\l in {0.72/VioletLine/VioletL/free,0.37/BrownLine/BrownL/bytes,0.02/OrangeLine/OrangeL/gigabytes} {\draw[\c,fill=\f,line width=0.9pt,rounded corners=1.5pt] (0.45,\y) rectangle (2.3,\y+0.26);
+      \node[font=\tiny\bfseries,text=\c,inner sep=0pt] at (1.375,\y+0.13) {\l};}
+      \draw[->,midgray,line width=1.2pt] (0.15,0.96) -- (0.15,0.04);}}
+    \take{Held Time}{Time is lost before and between steps, and the largest loss depends on the job's size.}{\takepic{\foreach \x/\h in {0.12/0.53,0.6/0.58,1.08/0.69,1.56/0.79,2.12/0.95} {\fill[BrownLine] (\x,0.4) rectangle (\x+0.34,\h);\fill[BrownLine!35] (\x,0) rectangle (\x+0.34,0.41);}
+      \draw[RedLine,densely dashed,line width=1pt] (2.01,0) -- (2.01,1);
+      \draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2.58,0);}}
+    \take{The Step}{A fix makes steps faster only if it shortens something the step is waiting for.}{\takepic{\foreach \x in {0,0.58,1.16} {\draw[BlueLine,fill=BlueL,line width=0.8pt] (\x,0.76) rectangle ++(0.58,0.2);\draw[BlueLine,fill=BlueL,line width=0.8pt] (\x,0.25) rectangle ++(0.58,0.2);}
+      \draw[OrangeLine,fill=OrangeL,line width=0.8pt] (1.74,0.54) rectangle ++(0.58,0.2);\draw[OrangeLine,fill=OrangeL,line width=0.8pt] (0.58,0.03) rectangle ++(0.58,0.2);
+      \draw[mlsysaccent,line width=1.8pt] (2.37,0.52) -- (2.37,0.98) (1.79,0.01) -- (1.79,0.47);}}
+    \take{Trades}{When fixes compete, choose the one that raises the product of the three factors most.}{\takepic{\fill[GreenL] (0.62,1) .. controls (0.85,0.6) and (1.5,0.25) .. (2.5,0.12) -- (2.5,1) -- cycle;
+      \draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2.55,0);
+      \draw[mlsysaccent,line width=1.6pt] (0.62,1) .. controls (0.85,0.6) and (1.5,0.25) .. (2.5,0.12);
+      \draw[->,OrangeLine,line width=1.4pt] (0.87,0.7) -- (1.72,0.7);\draw[->,BrownLine,densely dashed,line width=1.1pt] (1.8,0.66) -- (1.8,0.32);
+      \fill[RedLine] (0.84,0.7) circle (0.09);}}
+  \end{takerows}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  The five takeaways capture one rule from each segment. First, useful output multiplies $S$, $R$, and $P$ with single-charge attribution, and measurements depend on fixed contracts and top-down profiling. Next, held-time losses shift their dominant owner with scale, while program goodput uses MFU or MBU and improves only through exposed Fleet Law terms. Finally, product ratios rank levers and trades alongside the cost-time frontier. Note the one rule you would have missed before this lecture.
+  These five rules follow the order of the lecture. The first says what to count. The three factors multiply because each lost hour is charged only once. To count reliably, we fix the conditions of the measurement and read the cheapest record first. Those records show how much time is lost before and between steps, and which loss leads depends on the size of the job. Inside the steps, a fix helps only if it shortens something the step is waiting for. When several fixes compete, or one fix helps and also hurts, the product decides.
 
   \notecue{Teach}{Invite students to star the one rule they would have missed before class.}
-
-  \notecue{Next}{Consider three open engineering and policy questions where these rules leave room for judgment.}
 }
 \end{frame}
 
@@ -913,15 +860,13 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \begin{itemize}\setlength{\itemsep}{0.35cm}
     \item A fleet runs training and decode. Should it report one program goodput against arithmetic, or two against different ideals?
     \item Who should pay for capacity no job holds: the pool's owner, every team in proportion, or the teams waiting in the queue?
-    \item As jobs grow past 13,000 GPUs, does the reliability layer become the first lever again?
+    \item As jobs grow past 13,000 GPUs, does the reliability layer become the first lever?
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Optional}%
-  None of these three questions has a single textbook answer. On mixed training and decode ideals, Google aggregates against a compute ideal while keeping MBU as a per-replica diagnostic. On unbilled idle capacity, internal chargeback design shapes team incentives. On reliability past 13,000 GPUs, compare the runtime-scaling chart against Llama 3's dedicated-cluster bound.
+  The rules leave these questions open. On the first, Google measures its whole fleet against one arithmetic ideal, while MBU remains the better way to check a single decode replica. One number is easier to report, and two are easier to act on. On the second, consider who would have a reason to reduce idle capacity under each choice. On the third, compare two things we saw today. Our chart has failures passing input waits near 13,000 GPUs, yet Llama 3 kept its total loss to at most 10\% on 16,384.
 
   \notecue{Teach}{Pick one question if two minutes remain. In a 50-minute class, skip this slide and show the reading list.}
-
-  \notecue{Next}{Connect today's concepts to the book chapter, interactive explorations, and six primary papers.}
 }
 \end{frame}
 
@@ -929,7 +874,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
     \item \textbf{Read:} Fleet Efficiency, \S9.2 to \S9.9; the \S9.8 self-check; redo Napkin Math 9.5 with $P = 0.41$.
-    \item \textbf{Explore:} \emph{Operator Fusion} (\S9.7.3) and \emph{FlashAttention Tiling} (Appendix A) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{Operator Fusion} and \emph{FlashAttention Tiling} (both \S9.7.3) on mlsysbook.ai/vol2/.
     \item Wongpanich et al., ``Machine Learning Fleet Efficiency with ML Productivity Goodput,'' 2025.
     \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024; Jiang et al., ``MegaScale,'' NSDI 2024.
     \item Dao et al., ``FlashAttention: Fast and Memory-Efficient Exact Attention,'' NeurIPS 2022.
@@ -937,9 +882,7 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Start with Chapter 9 (\S9.2 to \S9.9), the \S9.8 self-check, reworking Napkin Math 9.5 with $P = 0.41$, and the interactive Operator Fusion and FlashAttention figures on mlsysbook.ai/vol2/. Each cited paper grounds one pillar. Wongpanich et al. (2025) measure production MPG decomposition, Dubey et al. (2024) report Llama 3 efficiency and scaling trade-offs, and Jiang et al. (2024) detail per-rank straggler hunting at 10,000 GPUs. Dao et al. (2022) introduce SRAM attention tiling, Chowdhery et al. (2022) define MFU, and Ren et al. (2010) present Google-Wide Profiling, which pioneered fleet-wide statistical profiling by continuously sampling a small fraction of warehouse-scale machines.
-
-  \notecue{Next}{Bridge from batch-always-waiting training efficiency to live serving under latency contracts in Lecture 10.}
+  Start with the chapter, \S9.2 to \S9.9, and then redo the pool calculation with $P = 0.41$ to see what Llama 3's program goodput would mean for our pool. The two interactive figures show fusion and FlashAttention one stage at a time. Among the papers, Wongpanich et al. report the three goodput factors for Google's fleet, and Dubey et al. are the source of the Llama 3 numbers. The MegaScale paper explains how to find slow machines among more than 10,000 GPUs. The PaLM paper proposed MFU, and Google-Wide Profiling showed how sampling a small fraction of machines can describe a whole fleet.
 }
 \end{frame}
 
@@ -947,14 +890,14 @@ $\text{MPG} = \underbrace{S}_{\text{held}/\text{offered}} \times
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} SERVING AT SCALE}}\\[0.5cm]
   {\LARGE\bfseries How many requests can a fleet serve\\[0.1cm] within its latency targets?}\\[0.4cm]
-  {\normalsize\textcolor{midgray}{Today's metrics assumed a batch was always waiting, whereas serving requests arrive when users send them.}}\\[0.3cm]
-  \mlsysphoto[height=2.2cm,keepaspectratio]{datacenter-server-racks.jpg}
-  \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons.}
+  {\normalsize\textcolor{midgray}{Today's metrics assumed that work was always waiting. A spoken question must be answered while the speaker waits.}}\\[0.3cm]
+  \mlsysphoto[height=2.45cm,keepaspectratio]{amazon-echo-dot-with-mug.jpg}
+  \mlsyscredit{Photo: Pittigrilli, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Everything today averaged capacity across hours or weeks assuming work waited whenever devices became ready. Lecture 10 removes that assumption. User requests arrive unevenly and must satisfy strict latency contracts, adding service-level objective (SLO) goodput above MPG while carrying over today's 5.2 ms decode floor.
+  Everything today rested on one assumption, that work was waiting whenever a GPU became free. Training satisfies it, but users do not. They send requests when they need an answer, and they expect it soon. A fleet can use its hardware well and still answer too late. The next lecture measures a fleet by the requests it answers on time, and today's 5.2 ms floor for decode returns there.
 
-  \notecue{Next}{Lecture 10 opens by comparing a one-time training bill against a year of serving, then defines time to first token (TTFT), time per output token (TPOT), and SLO goodput on top of today's ML goodput and 5.2 ms decode floor.}
+  \notecue{Next}{Lecture 10 opens by asking how a one-time training bill compares with a year of serving.}
 }
 \end{frame}
 

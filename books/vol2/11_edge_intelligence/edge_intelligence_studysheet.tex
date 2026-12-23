@@ -10,58 +10,55 @@
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-At the edge the fleet is phones the operator cannot standardize. Learning must fit \hl{memory, battery,
-heat and the foreground deadline}, and the devices that pass decide \hl{whose data the shared model learns}.
-In C\textsuperscript{3} terms: compute fits each device, communication a thin uplink, coordination a represented population.
+The operator cannot standardize devices in an edge fleet. Learning must fit each device's \hl{memory, battery,
+heat and response time}, and the devices that qualify decide \hl{whose data the shared model learns}. Training
+must fit the device, updates must upload in time, and chosen devices must represent all users.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Learning multiplies the footprint.}{Gradients, optimizer state and saved activations make a full
-  update \val{floormult}--\val{ceilingmult}$\times$ the weights; the background allowance, not RAM, binds.}
-\idea{Bytes, not TOPS, set update time.}{A step moves many times an inference's bytes.}
-\idea{Background learning is admitted, not assumed.}{Energy, heat and foreground latency must all pass;
-  charging relaxes only energy.}
-\idea{Each technique shrinks one term.}{Choose the smallest update space that captures
-  the local change; fall back to the generic model when adaptation hurts.}
-\idea{Admission selects the population.}{Newer, charged, connected devices pass and
-  report first: the model learns the admitted fleet.}
-\idea{Federation moves updates, not data.}{Updates still leak; secure aggregation
-  and differential privacy protect them.}
+\idea{Learning multiplies the memory footprint.}{In a full update, gradients, Adam optimizer state and activations (saved layer outputs) can make it \val{floormult}--\val{ceilingmult}$\times$ the weights. It must fit the background allowance, not just RAM.}
+\idea{Update time depends on bytes moved.}{A training step moves far more bytes than an inference, so
+  peak TOPS (trillions of operations/s) is a poor guide to its speed.}
+\idea{An update must pass an admission check.}{Its energy, heat and foreground latency (delay in
+  the app in use) must be within limits. Charging helps only with energy.}
+\idea{Learn on the device only if the gain is worth the cost.}{First show that local features, lookup tables or central
+  fine-tuning fall short. A need for fast answers is not a reason, because a fixed model can also run locally.}
+\idea{Admission selects the population.}{Newer, charged, connected devices pass more often and
+  report first, so the shared model can favor their users.}
+\idea{Federated learning sends updates, not raw data.}{Updates can still leak private data. Secure aggregation shows
+  the server only their sum. Differential privacy limits one protected user's or record's effect on a result.}
 \end{ideas}
 
 \vspace{8pt}
-\sheetsec{Learn on device only if}
-Simpler alternatives (local features, lookup tables, central fine-tuning) cannot meet the privacy, connectivity or
-quality need, and a measured gain pays the cost. A short deadline fixes where the model runs, not where it learns.\par
-
-\vspace{8pt}
-\sheetsec{Which method shrinks which term}
-\begin{sheettable}{@{}l L L@{}}
-\thead{Method} & \thead{Shrinks} & \thead{Fits when}\\ \midrule
-Full & nothing & large shift\\
-Bias-only & smallest $\TrainableStateMemory$; activations stay & calibration, tiny budget\\
-Head-only & $\TrainableStateMemory$, most activations & new classes, wake word\\
-LoRA & $\TrainableStateMemory$ (rank) & one per user, merged\\
-Residual adapters & $\TrainableStateMemory$ & switching contexts\\
+\sheetsec{What each method keeps in memory}
+Use the smallest update that fits the data shift. LoRA and
+adapters train small parts added to frozen weights.\par\vspace{3pt}
+\begin{sheettable}{@{}l l l L@{}}
+\thead{Method trains} & \thead{$\TrainableStateMemory$} & \thead{Activations} & \thead{Fits when}\\ \midrule
+All weights & largest & kept & large shift\\
+Biases only & minimal & kept & small calibration shift\\
+Head (last layer) & minimal & mostly gone & new classes, wake word\\
+LoRA (low-rank) & low & kept & one adaptation per user\\
+Residual adapters & low & kept & switching contexts\\
 \end{sheettable}
 
-\vspace{10pt}
-\fcard{Round traffic}%
-  {\RoundCommunicationVolume = \RoundDownloadVolume + \RoundUploadVolume + \RoundProtocolVolume + \RoundRetryVolume}%
-  {Upload time = $\RoundUploadVolume/\Bandwidth$. Federation saves bytes only while rounds $\times$ update stays below the raw data.}%
-  {Mb/s counts bits: bytes $\times$ \val{bitsperbyte}.}{}
+\vspace{8pt}
+\sheetsec{Upload time and number of rounds}
+Upload time is $\RoundUploadVolume/\Bandwidth$: the update size in round $\CompletedRoundIndex$ divided by uplink bandwidth. Links use
+megabits (Mb/s), so multiply bytes by \val{bitsperbyte}. Downloads, security messages and retries add traffic.\par\vspace{3pt}
+More local training can cut the rounds needed. If clients' data differ (non-IID), their models drift apart and may need
+more rounds. Compare settings by time to target quality.\par
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Formulas you will use}
 \fcard{Adaptation memory budget}%
   {\begin{aligned}\AdaptationPeakMemory &= \ResidentWeightMemory + \TrainableStateMemory\\
    &\quad + \max_{\TimeInstant}\bigl[\ActivationMemory(\TimeInstant) + \OperatorWorkspaceMemory(\TimeInstant)\bigr]\\[2pt]
    \AdaptationPeakMemory &\le \DeviceMemoryCapacity - \ReservedDeviceMemory\end{aligned}}%
-  {$\TrainableStateMemory$: trainable weights, gradients, optimizer state. Full FP32 update: gradients equal the weights; Adam's \val{moments} moments double them, plain SGD keeps none;
-   activations assumed \val{actfactor}$\times$ the weights.}%
-  {}%
+  {$\ResidentWeightMemory$: frozen weights in RAM (none in a full update). $\TrainableStateMemory$: trainable weights, gradients, optimizer state. The last term is the peak over time $\TimeInstant$ of activations plus temporary workspace. $\DeviceMemoryCapacity - \ReservedDeviceMemory$: the allowance.}%
+  {Full FP32 update (\val{bytesparam}-byte numbers): gradients equal the weights; Adam adds \val{moments} running averages (moments) per weight; SGD (stochastic gradient descent) adds none.
+   Here activations are \val{actfactor}$\times$ the weights.}%
   {\begin{tikzpicture}[sheet]
      \draw[accbox] (4,26) rectangle (\val{barw}+4,38);
      \node[lab, anchor=west] at (\val{barw}+8,32) {inference: weights \val{weightsmb} MB};
@@ -83,91 +80,93 @@ Residual adapters & $\TrainableStateMemory$ & switching contexts\\
      \draw[dim] (\val{barallow}+4,15) -- (\val{barallow}+4,18) -- (\val{bartotal}+4,18) -- (\val{bartotal}+4,15);
      \node[small, anchor=south] at ({(\val{barallow}+\val{bartotal})/2+4},20) {\val{overmb} MB over};
    \end{tikzpicture}}
-\fcard{Background admission}%
+\fcard{Background admission: all three must hold}%
   {\begin{aligned}&\AdaptationWindowEnergy \le \AdaptationEnergyAllowance \;\land\;
    \DevicePower + \AdaptationPowerIncrement \le \ThermalPowerLimit\\[2pt]
    \land\;&\ForegroundLatency + \AdaptationLatencyIncrease \le \CompletionDeadline\end{aligned}}%
-  {Energy within the allowance, power under the thermal limit, foreground latency within its deadline.}%
-  {Fails? Shorten the window, lower the duty cycle, or train fewer parameters.}{}
+  {The update's energy must fit its allowance, total power must stay within the thermal limit, and foreground
+   latency plus its worst-case (wc) increase must meet the deadline.}%
+  {}{}
 \fcard{Who the model learns from}%
   {\ModelParameters \leftarrow \sum_{\ClientIndex} \frac{\ClientSampleCount_{\ClientIndex}}{\RoundSampleCount}\,\ModelParameters_{\ClientIndex}}%
-  {FedAvg weights each completing client by its examples $\ClientSampleCount_{\ClientIndex}$ ($\RoundSampleCount$: their total);
-   a late client adds nothing. Coverage ratio = a cohort's share of completed updates (completion logs) $\div$ its fleet
-   share (deployment inventory); below one, the cohort is underrepresented.}%
-  {Stratify among eligible devices; reweighting cannot add devices never admitted.
-   Over-select: target $\div$ completion share; secure aggregation needs a minimum count.}{}
+  {FedAvg (federated averaging) averages client models $\ModelParameters_{\ClientIndex}$ into the shared model $\ModelParameters$. Each model's weight
+   is its example count $\ClientSampleCount_{\ClientIndex}$ over the on-time clients' total $\RoundSampleCount$. Coverage ratio = a group's share of completed updates $\div$ its share of the fleet. Below one, the group is underrepresented.}%
+  {Reweighting cannot add unadmitted devices. Stratify: sample each group's eligible devices separately.
+   To allow for dropouts, select the target number $\div$ the fraction expected to finish. In secure aggregation, phone pairs add random masks that cancel in the sum. If too few
+   finish, dropouts' masks cannot be removed and the round fails.}{}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{weightsmb} + \val{gradsmb} + \val{actmb} = \val{sgdmb} MB, \val{sgdmult}$\times$ the weights: fits if
-  workspace and keyboard state fit the \val{sgdspare} MB left. Activations are \val{sgdactshare}\% of it: cut them next
-  (memory budget, method table).}
-\ans{Upload}{\val{payloadmb} MB $\times$ \val{bitsperbyte} = \val{payloadmbit} Mb. At \val{linkslow} Mb/s, \val{uploadslows} s (\val{uploadslowmin} min):
-  misses the deadline; at \val{linkfast} Mb/s, \val{uploadfasts} s. Slow-uplink cohorts drop out of $\RoundSampleCount$:
-  underrepresented. Select \val{targetclients} $\div$
-  \val{completefrac} = \val{selectraw} $\to$ \res{\val{selectclients}}; if fewer finish, the round is abandoned (who learns).}
+\ans{Finish}{\val{weightsmb} + \val{gradsmb} + \val{actmb} = \val{sgdmb} MB, \val{sgdmult}$\times$ the weights. That leaves \val{sgdspare} MB,
+  which must hold the temporary workspace. Cut activations first: \val{sgdactshare}\% of the total
+  (Adaptation memory budget).}
+\ans{1}{(a) \val{payloadmb} MB $\times$ \val{bitsperbyte} = \val{payloadmbit} Mb. At \val{linkslow} Mb/s: \val{uploadslows} s (\val{uploadslowmin} min), late.
+  At \val{linkfast} Mb/s: \val{uploadfasts} s, in time. (b) Phones on slow uplinks, because late updates are not counted. (c) \val{targetclients} $\div$
+  \val{completefrac} = \val{selectraw}, so \res{\val{selectclients}} (Who the model learns from).}
 \columnbreak
-\ans{Coverage}{Budget \val{budgetdone} $\div$ \val{budgetfleet} = \val{budgetcover}; flagship \val{flagshipdone} $\div$
-  \val{flagshipfleet} = \val{flagshipcover}. Completion logs over deployment inventory. No: weights cannot add
-  absent devices; stratify among eligible ones (who learns).}
-\ans{Methods}{(a) Head-only: cuts $\TrainableStateMemory$ and most activations. (b) Residual adapters: small $\TrainableStateMemory$,
-  swapped per context. (c) Bias-only: same classes, so no new head; smallest $\TrainableStateMemory$, if its activations fit (method table).}
-\ans{Admit}{Latency passes (\val{latms} + \val{dlatms} = \val{summs} $\le$ \val{deadlinems} ms), but \val{devicew} + \val{updatew} =
-  \val{sumw} W exceeds \val{thermalw} W: reject. Charging raises only the energy allowance (admission card).}
+\ans{2}{(a) Budget: \val{budgetdone} $\div$ \val{budgetfleet} = \val{budgetcover}. High-end: \val{flagshipdone} $\div$
+  \val{flagshipfleet} = \val{flagshipcover}. (b) No. The ratio counts completed updates, and
+  weighting adds none. Stratify instead (Who the model learns from).}
+\ans{3}{(a) Head only: $\TrainableStateMemory$ and most activations. (b) Residual adapters: $\TrainableStateMemory$, one adapter
+  per context. (c) Biases only: $\TrainableStateMemory$. No new head is needed, but activations must fit (What each method keeps in memory).}
+\ans{4}{(a) Latency passes: \val{latms} + \val{dlatms} = \val{summs} ms, under \val{deadlinems} ms. Power fails: \val{devicew} + \val{updatew} =
+  \val{sumw} W, over \val{thermalw} W. Reject it. (b) No. Charging raises only the energy allowance (Background admission).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{Can a keyboard phone run a full background update?}
-A \val{paramsmillion}M-parameter FP32 model, Adam, activations \val{actfactor}$\times$ the weights.
-RAM \val{phoneramgib} GiB (\val{phoneramgb} GB); background allowance \val{allowancemb} MB; memory bandwidth \val{phonebw} GB/s.
+\begin{practicebox}\boxtitle{Can a phone run this update in the background?}
+A keyboard model has \val{paramsmillion}M FP32 parameters, trains with Adam, and saves activations of \val{actfactor}$\times$ the weights.
+The phone has \val{phoneramgib} GiB of RAM, a \val{allowancemb} MB background allowance and \val{phonebw} GB/s memory bandwidth.
 \begin{steps}
-\item Weights \val{paramsmillion}M $\times$ \val{bytesparam} B = \val{weightsmb} MB; gradients \val{gradsmb};
-  Adam \val{moments} $\times$ \val{weightsmb} = \val{adammb}; activations \val{actmb}. Total \res{\val{totalmb} MB},
+\item Memory: weights \val{paramsmillion}M $\times$ \val{bytesparam} B = \val{weightsmb} MB; gradients \val{gradsmb} MB;
+  Adam moments \val{moments} $\times$ \val{weightsmb} = \val{adammb} MB; activations \val{actmb} MB. Total: \res{\val{totalmb} MB},
   \val{amplification}$\times$ the weights.
-\item \val{totalmb} $-$ \val{allowancemb} = \res{\val{overmb} MB over}: the OS may evict
-  it, though RAM is larger.
-\item Bytes per step, one pass per tensor use: forward reads weights, writes activations (\val{fwdmb});
-  backward reads both, writes gradients (\val{bwdmb}); Adam reads four arrays, writes three (\val{adamtrafficmb}). Total \res{\val{stepmb} MB}, \val{trafficratio}$\times$ an inference's weight reads.
-\item Floor: \val{stepmb} MB $\div$ \val{phonebw} GB/s = \res{\val{stepms} ms} per step before any arithmetic.
+\item Fit: \val{totalmb} $-$ \val{allowancemb} = \res{\val{overmb} MB over} the allowance. The operating
+  system may stop it, although RAM is larger.
+\item Bytes moved per step, with no cache reuse: the forward pass reads weights and writes activations (\val{fwdmb} MB).
+  The backward pass reads both and writes gradients (\val{bwdmb} MB). Adam reads weights, gradients and two moments, and writes weights and moments (\val{adamtrafficmb} MB). Total: \res{\val{stepmb} MB}, \val{trafficratio}$\times$ the weights an inference reads.
+\item Shortest step time: \val{stepmb} MB $\div$ \val{phonebw} GB/s = \res{\val{stepms} ms}, not counting compute time.
 \end{steps}
-\takeaway{The allowance and bytes moved decide, not RAM or TOPS.}
+\takeaway{Compare memory with the allowance, not RAM. Bytes moved set a minimum step time.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Same model, plain SGD instead of Adam}
+\begin{practicebox}\boxtitle{Same model, plain SGD}
 SGD keeps no moments; activations are unchanged.\par\vspace{4pt}
 \textbf{Given:} weights \val{weightsmb}, gradients \val{gradsmb}, activations \val{actmb} MB.\par
-\textbf{You:} find the total, the multiple, whether it fits, and what to cut next.
+\textbf{You:} find the total and its multiple of the weights. How much of the \val{allowancemb} MB allowance is left, and what else must
+fit there? Which term would you cut first?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A compressed update always uses less network than the data.''}%
-  {A week of photos is \val{rawmb} MB; one update \val{updatemb} MB, so break-even is \val{breakeven} rounds a week.
-   Hourly rounds (\val{hourlyrounds}) upload \val{hourlyupmb} MB, more than the photos.}{}
+  {A week of photos is \val{rawmb} MB and one update is \val{updatemb} MB, so \val{breakeven} rounds a week upload as much.
+   Hourly rounds (\val{hourlyrounds} a week) upload \val{hourlyupmb} MB, more than the photos.}{}
 \mistake{``Raw data stays on the phone, so federated learning is private.''}%
-  {Updates can be inverted to rebuild examples. Secure aggregation hides each update but blocks per-client
-   poisoning filters.}{}
-\mistake{``Inference must be local for latency, so training must be too.''}%
-  {A \val{cameradeadlinems} ms camera deadline under \val{rttlowms}--\val{rtthighms} ms round trips forces local inference, but a fixed
-   model runs offline too: learn locally only for a measured gain.}{}
+  {Attackers can rebuild training examples from an update. Secure aggregation hides each update, so the server
+   cannot check each one for harmful (poisoned) changes.}{}
+\mistake{``The update scores better on new data, so ship it.''}%
+  {It may have erased earlier skills (catastrophic forgetting), so test each class. Hold it for testing if it often disagrees with a frozen
+   copy of the old model, or if too few phones in a group report back. Test on each phone type. Version the adaptation policy
+   (what a phone may change) with its base model and adapters, so a rollback restores a matching set.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} uploads must finish in \val{deadlinemin} min. The \val{payloadmb} MB adapter update
-  goes over \val{linkslow} and \val{linkfast} Mb/s uplinks. Upload times? Who misses?
-  If \val{misspct}\% of selected devices miss, how many to select so \val{targetclients} complete a secure-aggregation round?
-\item \assumed{} budget phones are \val{budgetfleet}\% of the fleet but supply \val{budgetdone}\% of completed updates;
-  flagships, \val{flagshipfleet}\% and \val{flagshipdone}\%. Coverage ratios, from which logs? Does reweighting fix it?
-\item Pick a method and the term it cuts: (a) a custom wake word from a few recordings; (b) a flagship switching
-  home, car and office contexts; (c) a budget phone correcting a small calibration shift (same classes) with almost no allowance.
-\item \assumed{} a charging phone draws \val{devicew} W; the update adds \val{updatew} W; thermal limit
-  \val{thermalw} W. Typing latency \val{latms} ms rises \val{dlatms} ms, deadline \val{deadlinems} ms. Admit? Does charging change it?
+\item \assumed{} a \val{payloadmb} MB update must upload within \val{deadlinemin} min, over a \val{linkslow} or \val{linkfast} Mb/s uplink.
+  (a) How long does each take? Which is late? (b) Which phones will be underrepresented?
+  (c) If \val{misspct}\% of selected phones miss the deadline, how many must you select to expect \val{targetclients} to finish?
+\item \assumed{} budget phones are \val{budgetfleet}\% of the fleet but send \val{budgetdone}\% of completed updates;
+  high-end phones are \val{flagshipfleet}\% and send \val{flagshipdone}\%. (a) Find each coverage ratio. (b) Would giving budget phones' updates more weight raise theirs?
+\item Pick a method and name the memory it cuts: (a) a new wake word from a few recordings; (b) a high-end phone switching between
+  home, car and office; (c) a budget phone fixing a small calibration shift (same classes), with little room for gradients and optimizer state.
+\item \assumed{} a charging phone draws \val{devicew} W; the update adds \val{updatew} W. The thermal limit is
+  \val{thermalw} W. Typing latency, \val{latms} ms, rises by at most \val{dlatms} ms; its deadline is \val{deadlinems} ms. (a) Which of these two checks pass? Should the update run? (b) Does it help that the phone is charging?
 \end{qs}
 \end{rightcol}
 \end{document}

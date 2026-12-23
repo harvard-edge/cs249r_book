@@ -6,7 +6,6 @@ Inputs the sheet chooses for its own questions are marked ASSUMED.
 """
 from pathlib import Path
 
-from mlsysim import load_series
 from mlsysim.engine.scenarios import Scenarios as SC
 
 
@@ -33,7 +32,7 @@ def numbers() -> dict:
     n.update(needgb=g(lc.model_memory.to("GB").magnitude), budget=g(budget_mb), over=g(need_mb / budget_mb),
              wprep=g(prep), wtrain=g(train), wval=g(val), wpack=g(pack), wrepair=g(repair),
              dayfound=g(lc.discovery_day), dayhand=g(lc.handoff_day), builtdays=g(built_days),
-             sensday=pct(lc.validation_sensitivity[120]), wasteratio=f"{built_days / repair:.0f}")
+             sensday=pct(lc.validation_sensitivity[120]))
 
     # Release floors and the measured slices (RetinopathyScreenerRequirements)
     rq = SC.RetinopathyScreenerRequirements
@@ -43,34 +42,25 @@ def numbers() -> dict:
 
     # Your turn: ASSUMED durations for targeted collection and grading; train/validate/package from the chapter
     ycollect, ygrade = 10, 5                                           # ASSUMED days
-    n.update(ycollect=g(ycollect), ygrade=g(ygrade), yrepair=g(ycollect + ygrade + prep + train + val + pack),
-             ycatgap=g(round((rq.sensitivity_floor - rq.slice_sensitivity["cataract patients"]) * 100)))
+    n.update(ycollect=g(ycollect), ygrade=g(ygrade), yrepair=g(ycollect + ygrade + prep + train + val + pack))
 
-    # Formula card: the busy clinic's daily upload (bandwidth-vs-compute-calc)
+    # Formula card: one patient's upload on the clinic's uplink (link rate as in the chapter's running case)
     up = SC.RuralClinicRetinalUpload
     rate_mbs = up.uplink.to("MB/s").magnitude
     photo_mb = up.file_size.to("MB").magnitude
-    n.update(cpat=g(up.cases_per_day), cphoto=g(up.files_per_case), cmb=g(photo_mb),
-             cdaily=f"{up.daily_volume.to('MB').magnitude:,.0f}", cmbit=g(up.uplink.to("megabit/s").magnitude),
-             crate=g(rate_mbs), csec=f"{up.upload_time.to('s').magnitude:,.0f}",
-             chours=f"{up.upload_time.to('hour').magnitude:.1f}", cshift=g(up.window.to("hour").magnitude),
-             cshare=pct(up.window_share), cshiftsec=f"{up.window.to('s').magnitude:,.0f}", cone=g(photo_mb / rate_mbs), csumkb=g(up.summary_size.to("KB").magnitude),
-             cred=f"{up.reduction:,.0f}")
+    patient_mb = up.files_per_case * photo_mb
+    n.update(cphoto=g(up.files_per_case), cmb=g(photo_mb), cpatmb=g(patient_mb),
+             cmbit=g(up.uplink.to("megabit/s").magnitude), crate=g(rate_mbs), cpatsec=g(patient_mb / rate_mbs))
 
-    # Q1: ASSUMED clinic on a slower link, same photo size and summary size as the chapter
-    qpat, qmbit = 60, 1.0                                              # ASSUMED patients/day, Mb/s
-    qrate = qmbit / 8                                                  # MB/s
-    qdaily = qpat * up.files_per_case * photo_mb
-    qsec = qdaily / qrate
-    qshare = qsec / up.window.to("s").magnitude
-    qsum_kb = qpat * up.summary_size.to("KB").magnitude
-    n.update(qpat=g(qpat), qmbit=g(qmbit), qrate=g(qrate), qdaily=f"{qdaily:,.0f}", qsec=f"{qsec:,.0f}",
-             qhours=f"{qsec / 3600:.1f}", qshare=f"{qshare * 100:.0f}", qone=g(photo_mb / qrate),
-             qsumkb=f"{qsum_kb:,.0f}", qred=f"{qdaily * 1000 / qsum_kb:,.0f}")
+    # Q1: ASSUMED slower uplink, same photos per patient
+    qmbit = 1.0                                                        # ASSUMED Mb/s
+    bits_per_byte = 8
+    qrate = qmbit / bits_per_byte                                      # MB/s
+    n.update(bitsperbyte=g(bits_per_byte), qmbit=g(qmbit), qrate=g(qrate), qpatsec=g(patient_mb / qrate))
 
     # Q2: ASSUMED share of screened patients with referable disease
     prev = 0.08
-    n.update(prev=pct(prev), alwaysacc=pct(1 - prev), alwaysspec=pct(1.0))
+    n.update(prev=pct(prev), alwaysacc=pct(1 - prev), alwayssens=pct(0.0), alwaysspec=pct(1.0))
 
     # Mistake 1: Thai clinics (thai-ungradable-share cell; Beede et al. 2020 counts, as the chapter loads them)
     rejected, submitted = 393, 1838
@@ -79,13 +69,9 @@ def numbers() -> dict:
     # Mistake 2: the iteration tax (iteration-tax-calc)
     it = SC.SlowVersusFastIteration
     n.update(slowstart=g(it.slow_start), faststart=g(it.fast_start), slowruns=g(it.slow_runs),
-             fastruns=g(it.fast_effective_runs), slowfinal=g(it.slow_final), fastfinal=g(it.fast_final),
+             fastruns=g(it.fast_effective_runs), slowfinal=g(it.slow_final),
              ideas=f"{it.ideas_ratio:.1f}", startgap=g(it.slow_start - it.fast_start),
              slowgain=g(it.slow_gain), fastgain=g(it.fast_gain), ceiling=g(it.ceiling), weeks=g(it.window.to("week").magnitude))
-    # Where the hours go (data-scientist-time-allocation cell; CrowdFlower 2016 survey CSV)
-    survey = {r["activity"]: int(r["pct_respondents"])
-              for r in load_series("vol1/03_ml_lifecycle/data/crowdflower_2016_time_survey.csv").entries}
-    n["datawork"] = g(survey["Cleaning and organizing data"] + survey["Collecting datasets"])
     return n
 
 

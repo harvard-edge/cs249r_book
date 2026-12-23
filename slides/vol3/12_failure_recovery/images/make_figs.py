@@ -149,13 +149,13 @@ def decide(k):
     s.box(40, 64, 820, 60, '1 · Evidence class', 'what is known about the effect?', 'store')
     sh2, sh3 = (k >= 2, k >= 3)
     s.box(40, 142, 250, 44, 'Outcome unknown', None, 'fault', tsize=19, dash=True)
-    s.box(330, 142, 530, 44, 'Rejected before dispatch, or established', None, 'plain', tsize=19)
+    s.box(330, 142, 530, 44, 'Established absent, or established', None, 'plain', tsize=19)
     s.arrow([(165, 124), (165, 140)])
     s.arrow([(595, 124), (595, 140)])
     s.box(40, 204, 820, 58, '2 · Admission', 'authority · allowance and reserve · deadline', 'store', show=sh2)
     for x in (165, 420, 595, 770):
         s.arrow([(x, 186), (x, 202)], show=sh2)
-    s.box(40, 280, 680, 56, '3 · Expected cost, same endpoint', 'repair first when p > C_repair / C_fallback', 'store', show=sh3)
+    s.box(40, 280, 680, 56, '3 · Expected cost, same endpoint', 'cheapest expected way to the same ready state', 'store', show=sh3)
     for x in (110, 270, 430, 590):
         s.arrow([(x, 262), (x, 278)], show=sh3)
     labels = [('Retry', 'tool'), ('New proposal', 'think'), ('Repair', 'think'), ('Compensate', 'tool')]
@@ -177,10 +177,10 @@ def reorder(k):
     first = [('Publish artifact', 'fault'), ('Validate signature', 'plain'), ('Prepare notes', 'plain'), ('Notify recipients', 'fault')]
     for i, (t, r) in enumerate(first):
         s.box(40, 44 + i * 72, 350, 56, f'{i + 1}  {t}', None, r, tsize=20, bold=r == 'fault')
-    s.text(215, 350, 'a failed check finds a public defect', 19, P['fault'][2])
+    s.text(215, 350, 'a failed check finds a defect already public', 19, P['fault'][2])
     sh = k >= 2
     s.text(680, 28, 'Reordered plan', 21, bold=True, show=sh)
-    second = [('Validate locally', 'ok'), ('Stage notes privately', 'ok'), ('Confirm approval; record duty', 'ok'), ('Publish artifact', 'fault'), ('Deliver notification', 'tool')]
+    second = [('Validate locally', 'ok'), ('Stage notes privately', 'ok'), ('Confirm approval; record duty', 'ok'), ('Publish artifact', 'fault'), ('Notify recipients: next region', 'fault')]
     for i, (t, r) in enumerate(second):
         s.box(470, 44 + i * 62, 410, 50, f'{i + 1}  {t}', None, r, tsize=19, show=sh, bold=r == 'fault')
     s.raw('<line x1="460" y1="226" x2="890" y2="226" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8,6"/>', sh)
@@ -332,24 +332,24 @@ P = SimpleNamespace(attempt_cost=Q_(20.45, 'dollar'), loss_caught=Q_(38.4, 'doll
 L = dict(rollout_first=480.0, caught=38.4, missed=96.0, total=134.4)
 L90 = dict(caught=43.2, missed=48.0, total=91.2)
 for k in (1, 2, 3):
-    fig, ax = plt.subplots(figsize=(5.8, 2.3))
-    rows = [('Rollout first', 2), ('Canary first', 1), ('Catch 90%', 0)]
-    ax.barh(2, L['rollout_first'], color=C['danger'], height=0.6)
-    ax.text(L['rollout_first'] + 6, 2, '\\$480', va='center', fontsize=13, color=C['danger'], fontweight='bold')
+    fig, ax = plt.subplots(figsize=(5.8, 2.9))
+    rows = [('Rollout first', 2.4), ('Canary first', 1), ('Catch 90%', 0)]
+    ax.barh(2.4, L['rollout_first'], color=C['danger'], height=0.6)
+    ax.text(L['rollout_first'] + 6, 2.4, '\\$480', va='center', fontsize=13, color=C['danger'], fontweight='bold')
     a = 1.0 if k >= 2 else 0.0
     ax.barh(1, L['caught'], color=C['neutral'], height=0.6, alpha=a)
     ax.barh(1, L['missed'], left=L['caught'], color=C['danger'], height=0.6, alpha=a)
-    ax.text(L['total'] + 6, 1, '\\$134.40: 3.6× less; missed 71.4%', va='center', fontsize=12, color=C['text'], fontweight='bold', alpha=a)
-    ax.text(8, 1.44, 'caught', ha='left', va='bottom', fontsize=10.5, color=C['neutral'], fontweight='bold', alpha=a)
-    ax.text(94, 1.44, 'missed', ha='left', va='bottom', fontsize=10.5, color=C['danger'], fontweight='bold', alpha=a)
+    ax.text(L['total'] + 6, 1, '\\$134.40, 3.6× less', va='center', fontsize=13, color=C['text'], fontweight='bold', alpha=a)
+    ax.text(2, 1.36, 'caught', ha='left', va='bottom', fontsize=12, color=C['neutral'], fontweight='bold', alpha=a)
+    ax.text(76, 1.36, 'missed', ha='left', va='bottom', fontsize=12, color=C['danger'], fontweight='bold', alpha=a)
     b = 1.0 if k >= 3 else 0.0
     ax.barh(0, L90['caught'], color=C['neutral'], height=0.6, alpha=b)
     ax.barh(0, L90['missed'], left=L90['caught'], color=C['danger'], height=0.6, alpha=b)
-    ax.text(L90['total'] + 6, 0, '\\$91.20: \\$43.20 less per task', va='center', fontsize=12, color=C['data'], fontweight='bold', alpha=b)
-    ax.set_yticks([2, 1, 0])
+    ax.text(L90['total'] + 6, 0, '\\$91.20', va='center', fontsize=13, color=C['text'], fontweight='bold', alpha=b)
+    ax.set_yticks([2.4, 1, 0])
     ax.set_yticklabels([r[0] for r in rows], fontsize=12, fontweight='bold')
     ax.set_xlim(0, 560)
-    ax.set_ylim(-0.6, 2.65)
+    ax.set_ylim(-0.5, 2.85)
     ax.set_xlabel('Expected irreversible loss per task ($), illustrative')
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
@@ -374,7 +374,7 @@ for k in (1, 2):
     ax.grid(color=C['grid'], lw=0.6)
     sp.save(fig, out / f'loop_step{k}.svg')
 j = dict(burst_rate=64000.0, mean_rate=64.0)
-fig, ax = plt.subplots(figsize=(5.8, 1.9))
+fig, ax = plt.subplots(figsize=(6.2, 2.1))
 ax.barh(2, j['burst_rate'], color=C['danger'], height=0.55)
 ax.barh(1, j['mean_rate'], color=C['data'], height=0.55)
 ax.barh(0, j['burst_rate'], color='none', edgecolor=C['data'], ls='--', lw=2, height=0.55)
@@ -382,9 +382,9 @@ labels = ['Synchronized: 64,000/s', 'Jittered mean: 64/s', 'Jittered peak: up to
 cols = [C['danger'], C['data'], C['data']]
 xs = [j['burst_rate'] * 1.3, j['mean_rate'] * 1.3, j['burst_rate'] * 1.3]
 for y, lab, col, x in zip([2, 1, 0], labels, cols, xs):
-    ax.text(x, y, lab, va='center', fontsize=12, color=col, fontweight='bold')
+    ax.text(x, y, lab, va='center', fontsize=13, color=col, fontweight='bold')
 ax.set_xscale('log')
-ax.set_xlim(1, 30000000.0)
+ax.set_xlim(1, 20000000.0)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
 ax.set_xlabel('Retry arrivals per second, 128 retries (log)')
@@ -393,7 +393,7 @@ ax.set_xticks([1, 100.0, 10000.0, 1000000.0])
 ax.set_xticklabels(['1', '100', '10,000', '1,000,000'], fontsize=12)
 sp.save(fig, out / 'jitter_bars.svg')
 fig, ax = plt.subplots(figsize=(6.2, 2.75))
-rows = [('IBM1', 73.53), ('AWS1', 66.7), ('GGL2', 21.5), ('AWS4', 9.3), ('SPF2', 8.33), ('AZR4', 7.92), ('AWS3', 4.55), ('AWS2', 4.23), ('GGL3', 3.2), ('AZR2', 1.15), ('CAS2', 0.16)]
+rows = [('IBM, 2021', 73.53), ('AWS, 2011', 66.7), ('Google, 2019', 21.5), ('AWS, 2021', 9.3), ('Spotify, 2013', 8.33), ('Azure, Jul 2021', 7.92), ('AWS, 2015', 4.55), ('AWS, 2014', 4.23), ('Google, 2020', 3.2), ('Azure, Apr 2021', 1.15), ('Cassandra, 2020', 0.16)]
 for i, (n, v) in enumerate(rows):
     y = len(rows) - 1 - i
     ax.barh(y, v, color=C['danger'], height=0.62)
@@ -411,28 +411,27 @@ ax.set_axisbelow(True)
 sp.save(fig, out / 'metastable_bars.svg')
 o = {'timeout': 14, 'server_error': 6, 'validation': 12, 'denied': 3, 'success': 15}
 n_out, trip = (50.0, 0.5 * 50.0)
-fig, ax = plt.subplots(figsize=(4.8, 1.9))
-segs = [(o['timeout'], 'timeouts', C['danger']), (o['server_error'], '5xx', C['danger']), (o['validation'], 'validation', C['neutral_l']), (o['denied'], 'denied', C['neutral_l']), (o['success'], 'success', C['data_l'])]
+fig, ax = plt.subplots(figsize=(6.2, 1.1))
+segs = [(o['timeout'], 'timeouts'), (o['server_error'], '5xx'), (o['validation'], 'validation'), (o['denied'], 'denied'), (o['success'], 'success')]
 for row, counted in ((1, {'timeouts', '5xx'}), (0, {'timeouts', '5xx', 'validation', 'denied'})):
     left = 0
-    for n, lab, col in segs:
+    for n, lab in segs:
         c = C['danger'] if lab in counted else C['data_l'] if lab == 'success' else C['neutral_l']
-        ax.barh(row, n, left=left, color=c, height=0.60, edgecolor='white')
-        tx = left + n / 2 + (1.8 if lab == 'validation' else 0.0)
-        ax.text(tx, row, str(n), ha='center', va='center', fontsize=14, color='white' if lab in counted else C['text'], fontweight='bold', zorder=4)
+        ax.barh(row, n, left=left, color=c, height=0.66, edgecolor='white')
+        tx = left + n / 2 + (2.0 if lab == 'validation' else 0.0)
+        ax.text(tx, row, str(n), ha='center', va='center', fontsize=12, color='white' if lab in counted else C['text'], fontweight='bold', zorder=4)
         left += n
-ax.plot([trip, trip], [-0.42, 1.36], color=C['text'], lw=1.6, ls='--', zorder=3)
-ax.text(trip, 1.42, 'trip ≥ 25/50 (0.50)', ha='center', va='bottom', fontsize=15, color=C['text'], fontweight='bold')
-ax.text(n_out + 1.2, 1, '20/50 = 0.40: closed', va='center', fontsize=15.5, color=C['data'], fontweight='bold')
-ax.text(n_out + 1.2, 0, '35/50 = 0.70: opens', va='center', fontsize=15.5, color=C['danger'], fontweight='bold')
+ax.plot([trip, trip], [-0.45, 1.5], color=C['text'], lw=1.6, ls='--', zorder=3)
+ax.text(trip, 1.56, 'opens at 25 of 50', ha='center', va='bottom', fontsize=12, color=C['text'], fontweight='bold')
+ax.text(n_out + 1.2, 1, '20/50 = 40%: stays closed', va='center', fontsize=12, color=C['data'], fontweight='bold')
+ax.text(n_out + 1.2, 0, '35/50 = 70%: opens', va='center', fontsize=12, color=C['danger'], fontweight='bold')
 ax.set_yticks([1, 0])
-ax.set_yticklabels(['Classified', 'Count all'], fontsize=15.5, fontweight='bold')
+ax.set_yticklabels(['Service faults only', 'Every failed call'], fontsize=12, fontweight='bold')
 ax.set_xlim(0, 86)
-ax.set_ylim(-0.5, 1.90)
-ax.set_xticks([0, trip, n_out])
-ax.tick_params(labelsize=15)
-ax.set_xlabel('50 outcomes: red = fail, gray = non-fail, green = ok', fontsize=15.5)
-for sname in ('left',):
+ax.set_ylim(-0.5, 2.1)
+ax.set_xticks([])
+ax.tick_params(length=0)
+for sname in ('left', 'bottom'):
     ax.spines[sname].set_visible(False)
 sp.save(fig, out / 'breaker_window.svg')
 
@@ -454,7 +453,6 @@ for y1 in (20, 50, 80):
         for e in (-3, 0, 3):
             tree += f'<line x1="180" y1="{y1 + d}" x2="245" y2="{y1 + d + e}" stroke="#ddd6fe" stroke-width="1.2"/><circle cx="245" cy="{y1 + d + e}" r="2.2" fill="{V}"/>'
 thumb('thumb_contain.svg', tree)
-thumb('thumb_recall.svg', ''.join((f'<rect x="{8 + i * 41}" y="34" width="35" height="32" rx="3" fill="#f3e8ff" stroke="{V}" stroke-width="2.5"/>' for i in range(5))) + f'<rect x="213" y="34" width="38" height="32" rx="3" fill="white" stroke="{R}" stroke-width="3" stroke-dasharray="6,4"/>')
 grid = ''
 import random
 rng = random.Random(13)
@@ -467,7 +465,7 @@ P = PALETTE
 
 def knight_servers():
     """Knight, 1 Aug 2012: the rollback moved all servers onto Power Peg."""
-    s = Svg(620, 290)
+    s = Svg(620, 226)
     for gx, label, after in ((10, 'Before rollback', False), (350, 'After rollback', True)):
         s.text(gx, 30, label, 24, '#0f172a', bold=True, anchor='start')
         for i in range(int(8.0)):
@@ -478,9 +476,21 @@ def knight_servers():
     s.arrow([(280, 104), (340, 104)], P['fault'][1], width=4)
     s.text(10, 210, 'RLP: the new code', 22, P['think'][2], anchor='start', bold=True)
     s.text(350, 210, 'Peg: the retired path', 22, P['fault'][2], anchor='start', bold=True)
-    s.text(310, 270, 'Uninstalling RLP from 7 servers put all 8 on Peg', 23, P['fault'][2], bold=True)
     s.save('knight_servers.svg')
 knight_servers()
+
+def recall_log():
+    """Lecture 11's log after the crash: five settled entries, one intent in doubt."""
+    s = Svg(560, 190)
+    for i in range(5):
+        s.rect(12 + i * 78, 50, 66, 62, P['store'][0], P['store'][1], rx=5, sw=2.4)
+    s.rect(402, 50, 146, 62, '#ffffff', P['fault'][1], rx=5, sw=2.8, dash=True)
+    s.text(475, 88, 'test_r18', 25, P['fault'][2], bold=True)
+    s.text(12, 32, 'The log after the crash', 25, bold=True, anchor='start')
+    s.text(12, 150, 'five settled entries', 25, P['store'][2], anchor='start')
+    s.text(475, 150, 'no result', 25, P['fault'][2])
+    s.save('recall_log.svg')
+recall_log()
 
 def timeout_seq():
     """Client-token sequence: request acts, reply is lost, lookup settles."""
@@ -561,7 +571,7 @@ def stuck_pairs():
     for k, (col, y) in enumerate(((P['think'][1], 170), ('#64748b', 200))):
         xs = [12 + 64 + (k + 2 * j) * 148 for j in range(3)]
         s.raw(f'<path d="M {xs[0]} 150 L {xs[0]} {y} L {xs[2]} {y} L {xs[2]} 150 M {xs[1]} 150 L {xs[1]} {y}" fill="none" stroke="{col}" stroke-width="3"/>')
-    s.text(450, 240, 'steps 1 = 3 = 5 and 2 = 4 = 6: period 2, stop the run', 24, P['fault'][2], bold=True)
+    s.text(450, 240, 'steps 1, 3, 5 match and 2, 4, 6 match: stop the run', 24, P['fault'][2], bold=True)
     s.save('stuck_pairs.svg')
 stuck_pairs()
 print('figures written')

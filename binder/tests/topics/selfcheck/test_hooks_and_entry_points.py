@@ -46,8 +46,15 @@ def test_the_hooks_of_this_repository_are_fine(tmp_path):
 
 
 def test_entry_points_runs_its_tests(monkeypatch):
-    monkeypatch.setattr(entry_points, "run_python", lambda root, *arguments: (False, "1 failed"))
+    commands = []
+
+    def run_python(root, *arguments):
+        commands.append(arguments)
+        return False, "1 failed"
+
+    monkeypatch.setattr(entry_points, "run_python", run_python)
     ((path, finding),) = entry_points.find_in_repo(ROOT)
     assert path == entry_points.TESTS[0] and finding.code == "BINDER-INDEX-001"
     assert finding.context == "1 failed"
+    assert commands == [("-m", "pytest", *entry_points.TESTS, "-q")]
     assert all((ROOT / name).is_file() for name in entry_points.TESTS)

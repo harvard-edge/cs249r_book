@@ -17,19 +17,21 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'assets' / 'kit'))
 import slideplot as sp
-from matplotlib.ticker import FuncFormatter
+from matplotlib.ticker import FuncFormatter, MaxNLocator
 out = Path(__file__).parent
 _save = sp.save
 
 def _save_with_commas(fig, path):
     for ax in fig.axes:
         if ax.get_xscale() == 'linear':
+            if fig.get_figwidth() < 5:  # a column-size plot: fewer ticks
+                ax.xaxis.set_major_locator(MaxNLocator(4))
             ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:,.0f}'))
     _save(fig, path)
 sp.save = _save_with_commas
-sp.hbars_steps(out / 'energy_answer', [('One prompt (Google, measured)', 864.0, 'compute', '864 J'), ('Charging a phone', 40000.0, 'neutral', '40,000 J = 46 prompts')], 'J', log=False, xlabel='Energy (joules)')
+sp.hbars_steps(out / 'energy_answer', [('One prompt (Google, measured)', 864.0, 'compute', '864 J'), ('Charging a phone', 40000.0, 'neutral', '40,000 J')], 'J', log=False, xlabel='Energy (joules)')
 sp.hbars_steps(out / 'fleet_daily', [('Chat prompts, one day (estimate)', 600.0, 'compute', 'about 600 MWh'), ('Training GPT-3, once', 1287.0, 'neutral', '1,287 MWh')], 'MWh', log=False, xlabel='Energy (megawatt-hours)', size=sp.SHORT)
-sp.hbars_steps(out / 'datacenter_electricity', [('2024', 415.0, 'neutral'), ('2030 (projected)', 945.0, 'danger')], 'TWh', log=False, xlabel='Datacenter electricity per year (TWh)', size=sp.SHORT)
+sp.hbars_steps(out / 'datacenter_electricity', [('2024', 415.0, 'neutral'), ('2030\n(projected)', 945.0, 'danger')], 'TWh', log=False, xlabel='Datacenter electricity per year (TWh)', size=(3.0, 2.1))
 TIER_LABEL = {'Cloud': '3 MW', 'Edge': '140 W', 'Mobile': '5 W', 'TinyML': '1 mW'}
 with sp.plt.rc_context({'xtick.labelsize': 14}):
     sp.hbars_steps(out / 'power_tiers', [('Cloud', 3000000.0, 'neutral', '3 MW'), ('Edge', 140, 'neutral', '140 W'), ('Mobile', 5.0, 'neutral', '5 W'), ('TinyML', 0.001, 'neutral', '1 mW')], 'W', xlabel='Power (watts, log scale)', value_fmt='{:g}')

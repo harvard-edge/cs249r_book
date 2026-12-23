@@ -51,7 +51,7 @@ By default, Quarto can build the HTML version pretty easily. But **building the 
 | Tool | Why It's Needed | Version |
 |------|------------------|---------|
 | **Quarto** | Converts `.qmd` sources into HTML, PDF, and EPUB | Latest stable release |
-| **Python** | Required for Book Binder CLI and build/check scripts | 3.10+ |
+| **Python** | Required for Book Binder CLI and build/check scripts | 3.11+ |
 | **Python packages** | Dependencies (see `binder/tools/dependencies/requirements.txt`) | See below |
 | **R** | Some chapters include R code chunks and R-based plots | 4.0+ |
 | **R packages** | Supporting packages (defined in `binder/tools/dependencies/install_packages.R`) | Latest |
@@ -182,7 +182,7 @@ sudo apt-get install -y ghostscript
 
 ---
 
-### 8. 🐍 Install Python 3.10+ and Dependencies
+### 8. 🐍 Install Python 3.11+ and Dependencies
 
 ```sh
 sudo apt-get install -y python3 python3-pip python3-venv
@@ -191,7 +191,7 @@ sudo apt-get install -y python3 python3-pip python3-venv
 Test with:
 
 ```sh
-python3 --version    # Should be 3.10 or higher
+python3 --version    # Should be 3.11 or higher
 pip3 --version
 ```
 
@@ -360,7 +360,7 @@ quarto render --to epub
 ### 1. Install Quarto
 Download and install from [quarto.org](https://quarto.org/docs/download/)
 
-### 2. Install Python 3.10+
+### 2. Install Python 3.11+
 Download from [python.org](https://www.python.org/downloads/) or use Windows Store.
 
 **Important:** Check "Add Python to PATH" during installation.
@@ -439,7 +439,7 @@ echo $PATH | grep quarto
 
 **Python version issues?**
 ```sh
-# Check Python version (must be 3.10+)
+# Check Python version (must be 3.11+)
 python --version
 python3 --version
 ```
@@ -546,7 +546,8 @@ If you're still having issues:
 ├── requirements.txt                     # Points to binder/tools/dependencies/requirements.txt
 └── binder/
     ├── binder                           # CLI launcher (./binder/binder)
-    ├── cli/                             # Modular CLI package (main.py, core/, commands/, checks/, layout/, data/)
+    ├── cli/                             # The command: main.py, core/, commands/, layout/, data/
+    ├── topics/                          # The checks: one folder for each topic
     ├── docker/                          # Linux and Windows container builds
     └── tools/
         └── dependencies/
@@ -605,7 +606,7 @@ The `binder/tools/scripts/` directory contains supporting automation:
 - **`content/`** - Content and formatting helpers
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
 - **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
-- **`structure/`** - Volume bibliography and structure generators (`build_volume_bib.py`, `gen_structure.py`)
+- **`structure/`** - `gen_structure.py`, which writes `books/shared/STRUCTURE.md`
 
 CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).
 See [binder/tools/scripts/README.md](../tools/scripts/README.md) or run `./binder/binder --help` to see all available commands.

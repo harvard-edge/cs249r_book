@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rich.console import Console
 
+from binder.cli.core.qmd import is_generated
+
 console = Console()
 
 
@@ -20,6 +22,8 @@ def large_images(config_manager, min_size_mb: int):
     min_bytes = min_size_mb * 1024 * 1024
     for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
         for image in contents.rglob(ext):
+            if is_generated(image, contents):
+                continue
             if image.is_file() and image.stat().st_size >= min_bytes:
                 image_files.append(str(image))
     return image_files

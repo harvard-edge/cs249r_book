@@ -1,7 +1,8 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
@@ -58,6 +59,8 @@ export class SettingsManager {
       );
 
       checkboxes.forEach((checkbox) => {
+        // The personal AI form applies its own two boxes.
+        if (["custom-api-toggle", "save-locally"].includes(checkbox.id)) return;
         checkbox.addEventListener("change", (event) => {
           this.updateCheckbox(checkbox.id, event.target.checked);
         });
@@ -286,18 +289,28 @@ export class SettingsManager {
     };
   }
 
-  // Save settings to local storage
-  saveSettings() {
+  // Save settings to local storage. Only a personal AI change passes customAPI;
+  // any other save keeps the stored record, which another tab may have cleared.
+  saveSettings(customAPI) {
     // Initialization must not overwrite a damaged backup or partial legacy settings.
     if (this.isInitializing) return;
     try {
-      const snapshot = {...this.settings, customAPI: {...this.settings.customAPI}};
       const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
+      // Read the stored record last, just before the write. saveByokConfig stores a remembered key.
+      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, apiKey: '', modelChecked: true} : this.storedCustomAPI()};
       if (snapshot.customAPI.saveLocally !== true || isGithubIo) snapshot.customAPI.apiKey = '';
       localStorage.setItem("userSettings", JSON.stringify(snapshot));
     } catch (error) {
       console.warn("Unable to persist settings:", error);
     }
+  }
+
+  storedCustomAPI() {
+    try {
+      const { customAPI } = JSON.parse(localStorage.getItem("userSettings"));
+      if (customAPI && typeof customAPI === "object" && !Array.isArray(customAPI)) return customAPI;
+    } catch { /* Nothing readable is stored yet. */ }
+    return {...this.settings.customAPI, apiKey: "", modelChecked: true};
   }
 
   // Load settings from local storage
@@ -335,6 +348,7 @@ export class SettingsManager {
               this.settings.customAPI[key] = value;
             }
           }
+          if (!saved.customAPI.modelChecked) this.settings.customAPI = migrateSavedModel(this.settings.customAPI);
         }
       }
     } catch (error) {
@@ -345,7 +359,7 @@ export class SettingsManager {
     if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
     if (typeof readActiveByokConfig === "function") {
       const byok = readActiveByokConfig();
-      if (byok?.enabled && (byok.apiKey || byok.provider === "ollama")) {
+      if (byok?.enabled) {
         this.settings.customAPI = {
           provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
           endpoint: byok.endpoint,
@@ -602,46 +616,113 @@ export class SettingsManager {
       return;
     }
 
-    const updatePortalAndFooter = (providerVal, enabledVal, modelVal) => {
-      const normalized = providerVal === "open-router" ? "openrouter" : (providerVal || "google-gemini");
-      const spec = typeof BYOK_PROVIDERS === "object" ? (BYOK_PROVIDERS[normalized] || BYOK_PROVIDERS["google-gemini"]) : null;
-      if (portalLink && spec) {
-        if (spec.portalUrl) {
-          portalLink.href = spec.portalUrl;
-          portalLink.textContent = spec.portalLabel || "Get API key ↗";
-          portalLink.style.display = "";
-        } else {
-          portalLink.style.display = "none";
+    // The form can hold an unfinished change. this.settings.customAPI is what requests use.
+    const readForm = () => ({
+      provider: providerSelect.value,
+      endpoint: endpointInput.value.trim(),
+      model: modelInput.value,
+      apiKey: apiKeyInput.value.trim(),
+      saveLocally: saveLocallyCheckbox.checked,
+      enabled: customApiToggle.checked,
+    });
+    const serviceOf = ({ provider, endpoint }) => {
+      try {
+        const { protocol, host } = new URL(endpoint);
+        return { provider, origin: `${protocol}//${host}` };
+      } catch { return { provider, origin: "" }; }
+    };
+    const sameService = (a, b) => a.provider === b.provider && a.origin === b.origin;
+    let keyService = { provider: "", origin: "" };
+
+    const refreshLabels = () => {
+      const specOf = provider => BYOK_PROVIDERS[normalizeProviderId(provider)] || BYOK_PROVIDERS["google-gemini"];
+      if (portalLink) {
+        const { portalUrl, portalLabel } = specOf(providerSelect.value);
+        if (portalUrl) {
+          portalLink.href = portalUrl;
+          portalLink.textContent = portalLabel || "Get API key ↗";
         }
+        portalLink.style.display = portalUrl ? "" : "none";
       }
+      const { enabled, provider, model } = this.settings.customAPI;
       const statusNode = this.allShadow?.querySelector?.("#study-model-status");
       const connectBtn = this.allShadow?.querySelector?.("#open-byok-settings");
       if (statusNode) {
-        statusNode.textContent = enabledVal && providerVal
-          ? `Connected: ${spec?.shortLabel || providerVal}${modelVal ? ` (${modelVal})` : ""}`
-          : "Free shared model";
+        const { shortLabel } = specOf(provider);
+        if (!enabled || !provider) statusNode.textContent = "Free shared model";
+        else if (byokNeedsKey(this.settings.customAPI)) statusNode.textContent = `${shortLabel} needs its API key`;
+        else statusNode.textContent = `Connected: ${shortLabel}${model ? ` (${model})` : ""}`;
       }
       if (connectBtn) {
-        connectBtn.textContent = enabledVal && providerVal
-          ? "Manage model"
-          : "Connect your own Gemini / Claude";
+        connectBtn.textContent = enabled && provider ? "Manage model" : "Connect your own Gemini / Claude";
       }
     };
-    
-    // Load existing values
-    if (this.settings.customAPI) {
-      customApiToggle.checked = this.settings.customAPI.enabled || false;
-      providerSelect.value = this.settings.customAPI.provider || "";
-      modelInput.value = this.settings.customAPI.model || "";
-      endpointInput.value = this.settings.customAPI.endpoint || "";
-      apiKeyInput.value = this.settings.customAPI.apiKey || "";
-      saveLocallyCheckbox.checked = this.settings.customAPI.saveLocally || false;
-      updatePortalAndFooter(providerSelect.value, customApiToggle.checked, modelInput.value);
-    }
-    
-    // Update UI based on toggle state
-    this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
-    
+
+    const showActive = () => {
+      const active = this.settings.customAPI;
+      customApiToggle.checked = Boolean(active.enabled);
+      providerSelect.value = active.provider || "";
+      modelInput.value = active.model || "";
+      endpointInput.value = active.endpoint || "";
+      apiKeyInput.value = active.apiKey || "";
+      saveLocallyCheckbox.checked = Boolean(active.saveLocally);
+      keyService = serviceOf(readForm());
+      this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
+      refreshLabels();
+    };
+    showActive();
+
+    // A key belongs to one provider at one address, so it never follows a change of
+    // either. A key entered before both were chosen goes to the first one chosen.
+    const matchKeyToService = () => {
+      const service = serviceOf(readForm());
+      if (sameService(service, keyService)) return;
+      const providerMoved = service.provider !== keyService.provider && (keyService.provider || keyService.origin);
+      if (providerMoved || (keyService.origin && service.origin !== keyService.origin)) {
+        apiKeyInput.value = "";
+        saveLocallyCheckbox.checked = false;
+      }
+      keyService = service;
+      const active = this.settings.customAPI;
+      if (active.enabled && !apiKeyInput.value && sameService(service, serviceOf(active))) {
+        apiKeyInput.value = active.apiKey;
+        saveLocallyCheckbox.checked = active.saveLocally;
+      }
+    };
+
+    const missingFrom = form => {
+      if (!form.provider) return "Choose an AI provider to finish this change.";
+      try { CustomAPIAdapter._getEndpointForProvider(form); } catch (error) { return error.message; }
+      return byokNeedsKey(form) ? "Enter an API key to finish this change." : "";
+    };
+
+    // Apply the form in one step once the service has what it needs. Until then
+    // requests, storage and the reader panel keep the current settings.
+    const applyForm = ({ closing } = {}) => {
+      matchKeyToService();
+      const form = readForm();
+      const active = this.settings.customAPI;
+      if (Object.keys(form).every(key => form[key] === active[key])) return;
+      // An empty field for the service in use means the reader erased its key.
+      const erased = form.enabled && !form.apiKey && active.enabled && active.apiKey && sameService(serviceOf(form), serviceOf(active));
+      if (erased) {
+        form.saveLocally = false;
+      } else if (form.enabled) {
+        const missing = missingFrom(form);
+        if (missing) {
+          if (!closing) showPopover(this.shadowEle, `${missing} Your current settings stay active until then.`, "info");
+          return;
+        }
+      } else {
+        // Turning the personal model off removes its key.
+        form.apiKey = apiKeyInput.value = "";
+        form.saveLocally = false;
+      }
+      if (!this.updateCustomAPI(form.provider, form.endpoint, form.model, form.apiKey, form.saveLocally, form.enabled)) return;
+      saveLocallyCheckbox.checked = this.settings.customAPI.saveLocally;
+      refreshLabels();
+    };
+
     // Add change listeners
     customApiToggle.addEventListener("change", (e) => {
       this.updateCustomAPIUI(e.target.checked, customApiConfig, defaultApiInfo);
@@ -649,36 +730,36 @@ export class SettingsManager {
         providerSelect.value = "google-gemini";
         this.handleProviderChange("google-gemini", modelInput, endpointInput);
       }
-      updatePortalAndFooter(providerSelect.value, e.target.checked, modelInput.value);
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, e.target.checked);
+      refreshLabels();
+      applyForm();
     });
     
     providerSelect.addEventListener("change", (e) => {
+      const active = this.settings.customAPI;
+      if (active.enabled && e.target.value === active.provider) {
+        showActive();
+        return;
+      }
       this.handleProviderChange(e.target.value, modelInput, endpointInput);
-      updatePortalAndFooter(e.target.value, customApiToggle.checked, modelInput.value);
-      this.updateCustomAPI(e.target.value, endpointInput.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
+      refreshLabels();
+      applyForm();
     });
     
-    modelInput.addEventListener("input", (e) => {
-      updatePortalAndFooter(providerSelect.value, customApiToggle.checked, e.target.value);
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, e.target.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
+    modelInput.addEventListener("input", applyForm);
+    // Wait for the whole address or key: a half-typed one is not the reader's choice.
+    endpointInput.addEventListener("change", applyForm);
+    apiKeyInput.addEventListener("change", applyForm);
+    saveLocallyCheckbox.addEventListener("change", applyForm);
+
+    // Closing keeps a finished change and drops an unfinished one.
+    this.shadowEle.addEventListener("socratiq:settings-closed", () => {
+      applyForm({ closing: true });
+      showActive();
     });
     
-    endpointInput.addEventListener("input", (e) => {
-      this.updateCustomAPI(providerSelect.value, e.target.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
-    });
-    
-    apiKeyInput.addEventListener("input", (e) => {
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, e.target.value, saveLocallyCheckbox.checked, customApiToggle.checked);
-    });
-    
-    saveLocallyCheckbox.addEventListener("change", (e) => {
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, apiKeyInput.value, e.target.checked, customApiToggle.checked);
-    });
-    
-    resetButton.addEventListener("click", (e) => {
-      this.resetCustomAPISettings(providerSelect, modelInput, endpointInput, apiKeyInput, saveLocallyCheckbox, customApiToggle);
-      updatePortalAndFooter("", false, "");
+    resetButton.addEventListener("click", () => {
+      this.resetCustomAPISettings();
+      showActive();
     });
 
     openRouterSsoButton?.addEventListener("click", () => {
@@ -690,59 +771,41 @@ export class SettingsManager {
     });
 
     if (typeof window !== "undefined") {
-      window.addEventListener("socratiq:byok-changed", () => {
-        if (this.isSyncingByok || typeof readActiveByokConfig !== "function") return;
+      const loadActive = () => {
         const cfg = readActiveByokConfig();
-        const mappedProvider = cfg.provider === "openrouter" ? "open-router" : cfg.provider;
-        customApiToggle.checked = Boolean(cfg.enabled);
-        providerSelect.value = cfg.enabled ? mappedProvider : "";
-        modelInput.value = cfg.enabled ? cfg.model : "";
-        endpointInput.value = cfg.enabled ? cfg.endpoint : "";
-        apiKeyInput.value = cfg.enabled ? cfg.apiKey : "";
-        saveLocallyCheckbox.checked = Boolean(cfg.saveLocally);
-        this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
-        updatePortalAndFooter(providerSelect.value, customApiToggle.checked, modelInput.value);
+        const next = {
+          provider: cfg.enabled ? (cfg.provider === "openrouter" ? "open-router" : cfg.provider) : "",
+          endpoint: cfg.enabled ? cfg.endpoint : "",
+          model: cfg.enabled ? cfg.model : "",
+          apiKey: cfg.enabled ? cfg.apiKey : "",
+          saveLocally: Boolean(cfg.enabled && cfg.saveLocally),
+          enabled: Boolean(cfg.enabled),
+        };
+        const active = this.settings.customAPI;
+        // Nothing changed for this tab, so an unfinished form stays.
+        if (!next.enabled && !active.enabled && !active.apiKey) return;
+        if (Object.keys(next).every(key => next[key] === active[key])) return;
+        this.settings.customAPI = next;
+        showActive();
+        this.dispatchAndUpdate_settings("init", true);
+      };
+      window.addEventListener("socratiq:byok-changed", () => {
+        if (!this.isSyncingByok) loadActive();
+      });
+      // Another tab connected, changed or removed the personal model. A tab with its own session key keeps it.
+      window.addEventListener("storage", ({ key }) => {
+        if ([null, BYOK_PERSISTED_KEY, "userSettings"].includes(key)) loadActive();
       });
     }
   }
 
   // Handle provider change and auto-fill endpoint and model
   handleProviderChange(provider, modelInput, endpointInput) {
-    const providerDefaults = {
-      'google-gemini': {
-        endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-        model: 'gemini-2.5-flash'
-      },
-      'ollama': {
-        endpoint: 'http://localhost:11434/api/generate',
-        model: 'gemma3:270m'
-      },
-      'openai': {
-        endpoint: 'https://api.openai.com/v1/chat/completions',
-        model: 'gpt-4.1-mini'
-      },
-      'open-router': {
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        model: 'google/gemini-2.5-flash'
-      },
-      'groq': {
-        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-        model: 'openai/gpt-oss-120b'
-      },
-      'anthropic': {
-        endpoint: 'https://api.anthropic.com/v1/messages',
-        model: 'claude-sonnet-4-20250514'
-      }
-    };
-
-    if (provider && providerDefaults[provider]) {
-      const defaults = providerDefaults[provider];
-      
-      // Always auto-fill when provider changes
-      endpointInput.value = defaults.endpoint;
-      modelInput.value = defaults.model;
-      
-      console.log(`[AUTO_FILL] Provider changed to ${provider}:`, defaults);
+    const defaults = BYOK_PROVIDERS[normalizeProviderId(provider)];
+    if (defaults) {
+      // Always auto-fill when provider changes. Study Tools speaks Ollama's native API.
+      endpointInput.value = provider === 'ollama' ? 'http://localhost:11434/api/generate' : defaults.endpoint;
+      modelInput.value = defaults.defaultModel;
     } else if (provider === '') {
       // Clear fields when no provider is selected
       endpointInput.value = '';
@@ -762,16 +825,7 @@ export class SettingsManager {
   }
 
   // Reset custom API settings to defaults
-  resetCustomAPISettings(providerSelect, modelInput, endpointInput, apiKeyInput, saveLocallyCheckbox, customApiToggle) {
-    // Reset all fields to empty/default values
-    providerSelect.value = "";
-    modelInput.value = "";
-    endpointInput.value = "";
-    apiKeyInput.value = "";
-    saveLocallyCheckbox.checked = false;
-    customApiToggle.checked = false;
-    
-    // Update settings
+  resetCustomAPISettings() {
     this.settings.customAPI = {
       provider: "",
       endpoint: "",
@@ -781,15 +835,12 @@ export class SettingsManager {
       enabled: false
     };
     
-    this.saveSettings();
+    this.saveSettings(this.settings.customAPI);
     if (typeof clearByokConfig === "function") {
       this.isSyncingByok = true;
       try { clearByokConfig(); } finally { this.isSyncingByok = false; }
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
-    
-    // Update UI
-    this.updateCustomAPIUI(false, this.shadowEle.querySelector("#custom-api-config"), this.shadowEle.querySelector("#default-api-info"));
     
     showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
   }
@@ -800,9 +851,10 @@ export class SettingsManager {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
       if (!check.valid) {
         showPopover(this.shadowEle, check.reason, "error");
-        return;
+        return false;
       }
     }
+    const previous = this.settings.customAPI;
     this.settings.customAPI = {
       provider: provider || "",
       endpoint: endpoint || "",
@@ -812,7 +864,10 @@ export class SettingsManager {
       enabled: enabled || false
     };
     
-    this.saveSettings();
+    // A key that another tab stored since stays, and this tab keeps its own for the session.
+    const keepStored = typeof keepsStoredKey === "function" && keepsStoredKey(previous, this.settings.customAPI);
+    if (keepStored) this.settings.customAPI.saveLocally = false;
+    this.saveSettings(keepStored ? undefined : this.settings.customAPI);
     if (typeof saveByokConfig === "function") {
       this.isSyncingByok = true;
       try {
@@ -822,20 +877,25 @@ export class SettingsManager {
           endpoint: endpoint || "",
           model: model || "",
           apiKey: apiKey || "",
-          saveLocally: Boolean(saveLocally),
-        });
+          saveLocally: this.settings.customAPI.saveLocally,
+        }, { keepStored });
       } finally {
         this.isSyncingByok = false;
       }
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
+    // With this tab's key erased, use the service that another tab remembered.
+    if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
     // Show success message
-    if (enabled && provider && endpoint) {
-      showPopover(this.shadowEle, `Custom API configured: ${provider}`, "success");
+    if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+      showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
+    } else if (enabled && provider && endpoint) {
+      showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");
     } else if (!enabled) {
       showPopover(this.shadowEle, "Using SocratiQ default AI providers", "success");
     }
+    return true;
   }
 }
 
@@ -883,21 +943,20 @@ export function setupModal(shadowEle) {
   shadowEle.appendChild(overlay);
 
   const toggleModal = () => {
-    const isDisplayed = modal.style.display === "block";
-    modal.style.display = isDisplayed ? "none" : "block";
-    overlay.style.display = isDisplayed ? "none" : "block";
-    
-    if (!isDisplayed) {
-      document.body.style.overflow = "hidden";
-      // Ensure the overlay is above all shadow DOM content
-      overlay.style.position = "fixed";
-      overlay.style.zIndex = "99999";
-    } else {
-      document.body.style.overflow = "";
+    if (modal.style.display === "block") {
+      closeModal();
+      return;
     }
+    modal.style.display = "block";
+    overlay.style.display = "block";
+    document.body.style.overflow = "hidden";
+    // Ensure the overlay is above all shadow DOM content
+    overlay.style.position = "fixed";
+    overlay.style.zIndex = "99999";
   };
 
   const closeModal = () => {
+    modal.dispatchEvent(new Event("socratiq:settings-closed"));
     modal.style.display = "none";
     overlay.style.display = "none";
     document.body.style.overflow = ""; // Restore body scrolling

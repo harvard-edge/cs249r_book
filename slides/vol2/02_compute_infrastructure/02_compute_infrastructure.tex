@@ -51,11 +51,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 1 built the Fleet Law across every layer of the stack. This lecture enters the physical hardware at the bottom, climbing one scale at a time from an accelerator to an eight-GPU node, a rack, and a multi-thousand-GPU pod. Memory, communication, power, and reliability walls bound performance at successive physical scales, so a fleet delivers only a fraction of its datasheet peak FLOP/s. Throughout, the running case follows Lecture 1's 175B-parameter model on NVIDIA H100 hardware.
+  The Fleet Law from Lecture 1 shows where the time in a training step goes. It says nothing about the hardware that sets those times, and that hardware is our subject today. How much of the compute a fleet buys turns into useful work?
 
-  \notecue{Teach}{Read the subtitle thesis aloud. Full notes total 71 minutes; cutting the Optional slides (12 minutes) leaves a 59-minute Core lecture that fits a 50-minute session with brisk activity timing.}
+  We climb through four physical scales. We start with one accelerator, move to a server node that holds eight of them, then to a rack of nodes, and finally to a pod, which is many racks wired together for one job. A different physical limit appears at each scale, and each one takes away part of the speed printed on the datasheet.
 
-  \notecue{Next}{Section 1 opens with a single H100 datasheet and tests how much of its peak a real workload receives.}
+  \notecue{Teach}{Read the subtitle aloud. The full notes total 71 minutes. Cutting the Optional slides (12 minutes) leaves a 59-minute Core lecture, which fits a 50-minute session if the activities move briskly.}
 }
 \mlsystitle{Compute Infrastructure}{Memory, communication, power, and reliability walls limit performance at successive physical scales, and a fleet delivers only part of the capacity bought at peak FLOP/s.}{cover_compute_infrastructure_blueprint.png}
 
@@ -64,9 +64,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This opening section asks what limits the useful compute a fleet can deliver. Testing one H100's advertised rate against a real workload, it anchors hardware limits in Lecture 1's Fleet Law and maps the four physical walls that erode peak performance across successive scales.
-
-  \notecue{Next}{Predict whether arithmetic or weight movement takes longer during single-user LLM decoding.}
+  Before we climb, we need to see the problem once in its simplest form. This section takes one GPU, gives it one real task, and compares the time it spends on arithmetic with the time it spends waiting for data. It then names the four limits that organize the rest of the lecture.
 }
 \mlsysdivider{What limits the useful compute that a fleet can deliver?}{Compute Infrastructure, \S2.1}
 \section{The Walls}
@@ -89,15 +87,13 @@
   \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons (H100 PCIe card). Numbers: Compute Infrastructure, Napkin Math 2.1 (weights assumed to fit one H100-equivalent path).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Recall from Lecture 0 that NVIDIA's H100 advertises 989 TFLOP/s of dense, non-sparse FP16 compute and 3.35 TB/s high-bandwidth memory (HBM) bandwidth. Decoding one Llama-3 70B token (Meta's 2024 Llama 3 family) at batch 1 does $1.41 \times 10^{11}$ FLOPs ($2 \times 70.6 \times 10^9$) while reading 141.2 GB of FP16 weights. Choose A, B, or C before reading on.
+    A datasheet for NVIDIA's H100 leads with its arithmetic rate, 989 TFLOP/s at 16-bit precision. The memory rate, 3.35 TB/s, gets less attention. Here a language model, Meta's Llama-3 70B, answers a single user. To produce one token, the chip must read every weight from memory and do a little arithmetic with each. Before reading on, decide which part takes longer.
 
-    \notecue{Check}{The answer is B, weight transfer. Arithmetic needs $1.41 \times 10^{11} / (989 \times 10^{12}) = 0.14$ ms. Streaming weights needs $141.2\text{ GB} / 3.35\text{ TB/s} = 42.1$ ms, roughly $295\times$ longer and 99.7\% of the sum. Each 2-byte weight feeds 2 FLOPs (1 FLOP/byte), whereas the H100 computes 295 FLOPs per byte of HBM bandwidth. A tempting answer is A, focusing on the $10^{11}$ FLOPs without dividing by the $10^{15}$-scale peak rate.}
+    \notecue{Check}{The answer is B, weight transfer. The arithmetic takes 0.14 ms, while reading 141.2 GB at 3.35 TB/s takes 42.1 ms, about 295 times longer. A hundred billion operations sounds like the harder job, which is why many readers choose A. The chip, however, does about $10^{15}$ operations every second. Each weight is fetched, used for two operations, and then not needed again until the next token, so the arithmetic units spend nearly all their time waiting.}
 
-    \notecue{Watch for}{Those specifications are H100 SXM server-module ratings, while the photo shows a PCIe card. One 80 GB H100 cannot fit 141.2 GB; Napkin Math 2.1 models one H100-equivalent path to isolate the lower bound.}
+    \notecue{Watch for}{The model does not fit in one H100's 80 GB. The calculation pretends that it does, so that we can compare the two rates alone. The ratings are for the SXM module, the version built into training servers, while the photo shows the PCIe card.}
 
     \notecue{Teach}{Poll A, B, or C before showing the bar chart.}
-
-    \notecue{Next}{Recall how this physical hardware maps into the Fleet Law from Lecture 1.}
   }
 \end{frame}
 
@@ -112,13 +108,11 @@
   \mlsyscredit{Fleet Law: Introduction, \S1.5.4. Hardware mapping: Compute Infrastructure, \S2.11.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    That single-chip bottleneck sits inside one term of Lecture 1's Fleet Law. Before reading on, write the Fleet Law, circle the two terms hardware sets directly, and decide which term a faster accelerator shrinks.
+    The H100 had plenty of arithmetic to spare, and it did not help. The Fleet Law from Lecture 1 lets us say the same thing about a whole fleet. Before reading on, write the law down, circle the terms that hardware sets, and decide which of them a faster chip would shorten.
 
-    \notecue{Check}{Accelerator throughput sets $T_{\text{compute}}/N$, and interconnect bandwidth sets $T_{\text{comm}}(N)$, while rack and pod reliability govern how often restarts interrupt every term across a run. A faster chip shortens only $T_{\text{compute}}/N$, leaving $T_{\text{comm}}(N)$ and $T_{\text{sync}}(N)$ unchanged. A tempting mistake is circling $T_{\text{comm}}$ as improved by a faster GPU core, which confuses compute speed with network interface card (NIC) bandwidth.}
+    \notecue{Check}{Hardware sets two terms directly. The speed of each device sets $T_{\text{compute}}$, and the bandwidth of the links between devices sets $T_{\text{comm}}(N)$. A faster chip shortens only the first. It is natural to expect a better GPU to speed up everything, but gradients leave through a network card, and that card is no faster than before. Hardware also acts in a less direct way, because when a part fails the whole step stops, whatever term it was in.}
 
-    \notecue{Teach}{Give 60 seconds to write the Fleet Law and circle the hardware terms, then ask which term a faster accelerator shrinks. If the class skipped Lecture 1, write and briefly define all four terms.}
-
-    \notecue{Next}{The next slide states today's driving question, four goals, and the 175B running case.}
+    \notecue{Teach}{Give 60 seconds to write and circle, then ask which term a faster accelerator shrinks. If the class skipped Lecture 1, write all four terms on the board and define each briefly.}
   }
 \end{frame}
 
@@ -128,10 +122,10 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Test capacity and bandwidth separately with the roofline.
-        \item Apply the bandwidth hierarchy to tensor, pipeline, and data placement.
-        \item Size rack power and cooling; name nested failure domains.
-        \item Turn a training budget into hours via sustained throughput.
+        \item Check whether a model fits in memory and runs fast.
+        \item Decide which traffic must stay inside a node.
+        \item Work out a rack's power, its cooling, and what fails together.
+        \item Turn a training budget into the hours a run will take.
       \end{itemize}
       \vspace{0.02cm}
       {\scriptsize\textcolor{midgray}{Running case: 175B model, mixed-precision Adam (2.8 TB state), on 1,024 H100s.}}
@@ -143,11 +137,11 @@
   \fleetterm{$T_{\text{compute}}/N$ and $T_{\text{comm}}(N)$}{Compute ($C_1$) and Communication ($C_2$)}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    With hardware anchored to $T_{\text{compute}}/N$ and $T_{\text{comm}}(N)$ along Lecture 1's C$^3$ axes of Compute ($C_1$) and Communication ($C_2$), today's driving question asks what limits useful compute at each physical scale in the Facility and Accelerators layer. The four goals match the four scales, covering the accelerator roofline, the node bandwidth hierarchy, rack power and failure domains, and pod-scale sustained throughput. The Accelerator section continues the opening decode workload, while the Node, Rack, and Pod sections follow Lecture 1's 175B-parameter model, holding 2.8 TB of persistent mixed-precision Adam training state at 16 B/param, starting on 1,024 H100s and stepping up to 8,192 GPUs at pod scale.
+    We can now state the question for the day. At each physical scale, what limits the useful compute? The four goals on the slide follow the four scales in order. For the accelerator, we learn to test memory size and memory speed separately. For the node, we decide which traffic may use which link. For the rack, we work out power, cooling, and what fails together. For the pod, we turn a training budget into hours.
 
-    \notecue{Watch for}{This lecture covers physical hardware constraints. How multi-GPU communication collectives are scheduled belongs to Lecture 5, and parallelism plans belong to Lecture 6.}
+    Two workloads carry us through. The accelerator section stays with the 70B model we just saw answering one user. From the node onward we follow the 175-billion-parameter model from Lecture 1, training on 1,024 H100s. While it trains, its weights, gradients, and optimizer values occupy 2.8 TB, and that number will cause trouble as soon as we reach the node.
 
-    \notecue{Next}{Map all four physical walls across the four scales of the lecture.}
+    \notecue{Watch for}{This lecture covers the hardware. How groups of GPUs exchange data is the subject of Lecture 5, and how to divide a model among them is the subject of Lecture 6.}
   }
 \end{frame}
 
@@ -157,11 +151,13 @@
   \mlsyscredit{Compute Infrastructure, \S2.1 (figure 1), \S2.3, \S2.5.1, \S2.6, \S2.7.1. Pod failure interval: 10,000 GPUs, per-GPU MTTF 50,000 h, independent failures.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    These four scales give physical hardware form to Lecture 1's memory, network, energy, and reliability limits. First, at the accelerator scale, 3.35 TB/s of HBM feeds arithmetic cores that can consume far more, setting the memory wall. Second, at the node scale, recalling Lecture 1's $9\times$ cliff, intra-node NVLink delivers 450 GB/s per direction per GPU while inter-node InfiniBand drops to 50 GB/s, setting the communication wall. Third, at the rack scale, four eight-GPU servers draw 33.5 kW versus 12 kW for a standard enterprise rack, setting the power wall. Fourth, at the pod scale, 10,000 GPUs at a 50,000-hour per-GPU MTTF lose a GPU roughly every 5 hours, setting the reliability wall. Relieving one wall by adding GPUs adds links, watts, and failing parts, so every scale exposes the next ceiling.
+    The opening example met one limit, slow memory, inside one chip. This picture shows that each larger scale brings a limit of its own. Read it from left to right.
 
-    \notecue{Watch for}{Which wall limits a run depends on the workload. Hardware sets the ceilings, and workload intensity selects the active limit.}
+    Inside the accelerator, memory cannot feed the arithmetic units, and we call this the memory wall. In the node, GPUs talk over fast links, but the moment traffic leaves the node it drops to one ninth of that speed. This is the communication wall. In the rack, four GPU servers draw almost three times the power of an ordinary server rack, so electricity and heat set the limit. In the pod, there are so many GPUs that one of them fails about every five hours.
 
-    \notecue{Next}{With the four-wall cascade in view, Section 2 begins at Scale 1, the single accelerator.}
+    The walls are connected. We add GPUs to get past the memory wall, but more GPUs need more links, draw more power, and give us more parts that can fail.
+
+    \notecue{Watch for}{The largest scale does not always set the limit. The workload decides which wall a run meets first, and the same hardware can be limited by different walls for different jobs.}
   }
 \end{frame}
 
@@ -170,14 +166,12 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  At Scale 1, the single accelerator, this section answers two questions that procurement teams often conflate, asking whether the model fits in memory and how fast bytes reach the arithmetic units, before weighing specialized silicon and chip power trends.
-
-  \notecue{Next}{Examine how stacked HBM physically delivers $17\times$ the bandwidth of host DDR5 memory.}
+  We begin with a single accelerator. Two questions about its memory are easy to confuse. One asks whether the model fits, and the other asks how quickly its bytes reach the arithmetic units. This section separates them, and then looks at what specialized chips and rising power ratings change.
 }
 \mlsysdivider{Does the model fit, and how fast do its bytes arrive?}{Compute Infrastructure, \S2.2 to \S2.4}
 \section{Accelerator}
 
-\begin{frame}{HBM sits beside the die and gives about 17$\times$ DDR5's bandwidth}
+\begin{frame}{HBM sits beside the die and gives about 11$\times$ DDR5's bandwidth}
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
       \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{amd-fiji-hbm-package.jpg}\\[0.1cm]
@@ -189,8 +183,8 @@
         \toprule
         & DDR5 (host) & HBM3 (H100) \\
         \midrule
-        Bandwidth & $\sim$200 GB/s & \textbf{3.35 TB/s} \\
-        Interface & 64-bit & 1,024-bit per stack \\
+        Bandwidth & $\sim$307 GB/s & \textbf{3.35 TB/s} \\
+        Interface & 64-bit channel & 1,024-bit stack \\
         Energy & $\sim$20 pJ/bit & $\sim$4 pJ/bit \\
         Price & $\sim$\$3/GB & \$10 to \$15/GB \\
         \bottomrule
@@ -201,27 +195,29 @@
   \mlsyscredit{Photo: C. Spille/pcgameshardware.de, CC BY-SA 4.0, Wikimedia Commons. Table: Compute Infrastructure, \S2.3.1 (table 5); energy per bit: Horowitz 2014; O'Connor et al. 2017 (HBM2).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    HBM achieves roughly $17\times$ host DDR5's bandwidth by widening and shortening the wire path. Jointly developed by AMD and SK Hynix for graphics cards and standardized by JEDEC in 2013, HBM appears here on a 2015 AMD Fiji package with four stacks beside the GPU die on a silicon interposer, a thin on-package wiring layer replacing motherboard traces. Each HBM3 stack exposes a 1,024-bit bus, $16\times$ wider than a 64-bit DDR5 channel, giving an H100 3.35 TB/s versus DDR5's about 200 GB/s. Energy drops to about one-fifth per bit (about 4 picojoules per bit, pJ/bit, versus about 20 pJ/bit), while cost rises roughly $4\times$ (\$10 to \$15/GB versus about \$3/GB). Yet reading one FP16 operand from HBM still costs about 64 pJ against about 1.5 pJ for a 16-bit multiply-add, a $43\times$ ratio, making on-chip data reuse essential.
+    The opening example showed the H100 waiting for its memory, so it may be surprising that this memory is already very fast. High-bandwidth memory, or HBM, delivers about 11 times the bandwidth of the ordinary DDR5 memory attached to a server's processor.
 
-    \notecue{Watch for}{HBM pushes back the memory wall without eliminating it, because peak arithmetic grew faster than HBM bandwidth from V100 to H100.}
+    The photo explains how. It shows an older AMD graphics chip from 2015, with four stacks of memory placed right beside the processor. All of them sit on a silicon interposer, a thin layer of silicon that carries the wires between them. Because the wires are so short, a designer can afford a great many of them. Each stack has a 1,024-bit interface, where a DDR5 channel has 64 bits. Short wires also take less energy per bit.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move directly to the capacity-versus-bandwidth test.}
+    The cost is price and space. HBM costs several times more per gigabyte, and only a few stacks fit beside the chip, so an H100 has just 80 GB.
 
-    \notecue{Next}{With HBM's speed and cost in view, test memory capacity and memory bandwidth independently.}
+    \notecue{Watch for}{HBM moves the memory wall without removing it. Between the V100 and the H100, arithmetic speed grew faster than HBM bandwidth did.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that HBM is fast because it is wide and close, and small because it is expensive.}
   }
 \end{frame}
 
-\begin{frame}{Capacity decides whether it fits; bandwidth decides how fast}
+\begin{frame}{Capacity decides whether a model fits; bandwidth decides speed}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{two_tests_step}{2}
+  \mlsyssteps[width=0.92\textwidth,height=5.9cm,keepaspectratio]{two_tests_step}{2}
   \mlsyscredit{Compute Infrastructure, \S2.3.1: Llama-3 70B, FP16 weights, batch-1 decode; floor = weight bytes / HBM bandwidth on one accelerator-equivalent path.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Because HBM is scarce and costly, hardware selection runs two separate checks on Llama-3 70B. Capacity comes first. Its 141.2 GB of FP16 weights exceeds one H100's 80 GB, requiring at least two GPUs before counting the key-value (KV) cache (stored attention state from earlier tokens, developed in Lecture 10) or temporary scratch workspace. Bandwidth comes next, testing batch-1 decode on one accelerator-equivalent path. Streaming 141.2 GB sets a latency floor of 69.2 ms on an A100 at 2.04 TB/s, 42.1 ms on an H100 at 3.35 TB/s, and 17.7 ms on NVIDIA's 2024 Blackwell B200 at 8 TB/s. Doubling peak FP16 FLOP/s without raising HBM bandwidth leaves this decode floor unchanged.
+    An accelerator's memory has a size and a speed, and a model can fail on either one. The left chart tests size. The weights of the 70B model take 141.2 GB, and one H100 holds 80 GB, so the model needs at least two GPUs before we store anything else.
 
-    \notecue{Watch for}{A model that fits in HBM yet misses its latency target fails deployment just as surely as an out-of-memory crash.}
+    The right chart tests speed. For one user, every token requires a pass over all the weights, so the time per token can never be less than the weight bytes divided by the memory bandwidth. That floor is 69.2 ms on an A100. It falls to 42.1 ms on an H100 and to 17.6 ms on the newer B200, and the only property that produced the improvement is bandwidth. If we doubled the arithmetic rate and left the memory alone, none of these bars would move.
 
-    \notecue{Next}{Predict how much faster an H200 runs batch-1 decode than an H100.}
+    \notecue{Watch for}{Fitting in memory is not enough. A model that fits but answers too slowly for its users is as unusable as one that does not fit.}
   }
 \end{frame}
 
@@ -239,33 +235,34 @@
       \centering\uncover<2->{\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{h200_ratio.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Compute Infrastructure, Napkin Math 2.2 (70.6B parameters, FP16, sequence 2,048, batch 1; latency model adds KV-cache reads and launch overhead).}
+  \mlsyscredit{Compute Infrastructure, Napkin Math 2.2 (70.6B parameters, FP16, sequence 2,048, batch 1; latency model adds KV-cache reads, no kernel-launch overhead).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To test that separation directly, NVIDIA's H200 keeps the exact same compute cores and FP16 peak as the H100 while upgrading only HBM, raising bandwidth by $1.4\times$ (4.8 versus 3.35 TB/s) and capacity by $1.8\times$. Before reading on, choose A, B, C, or D for the batch-1 decode speedup.
+    NVIDIA has given us a clean way to test this claim. The H200 has the same compute cores as the H100 and the same peak arithmetic rate. Only the memory changed, and it became both larger and faster. Before reading on, choose how much faster the H200 should produce tokens for one user.
 
-    \notecue{Check}{The answer is B, $1.4\times$. Napkin Math 2.2 models 70.6B FP16 parameters at sequence length 2,048 and batch 1, including KV-cache reads and kernel launch overhead (host submission and startup time per GPU kernel). Because batch-1 decode is memory-bandwidth bound, speed scales with the $4.8 / 3.35 = 1.4\times$ HBM ratio. A tempting answer is C ($1.8\times$), mistaking extra capacity for speed, while A ($1.0\times$) checks only the unchanged FLOP/s ceiling.}
+    \notecue{Check}{The answer is B, $1.4\times$. When one user is served, the time goes to reading weights, so the speed follows the bandwidth. Someone who compares only the arithmetic rates would expect no gain and choose A. Someone who looks at the largest improvement on the datasheet would choose C. Extra capacity decides which models fit, but it does not make any byte arrive sooner.}
 
-    \notecue{Watch for}{At larger serving batches, arithmetic intensity climbs and speedup shifts away from pure bandwidth scaling (Lecture 10 covers batching).}
+    \notecue{Watch for}{This result comes from a model that assumes no delay in launching work on the GPU, and it holds for one user at a time. When many users are served together, arithmetic matters more and the gain changes.}
 
-    \notecue{Teach}{Take a vote on A through D before showing the chart. For a 50-minute class, skip this slide; the roofline on the next slide shows the same bandwidth bound visually.}
-
-    \notecue{Next}{See how batching moves workloads from this bandwidth bound onto the compute roof.}
+    \notecue{Teach}{Vote on A through D before showing the chart. For a 50-minute class, skip this slide, since the roofline on the next slide shows the same bandwidth limit.}
   }
 \end{frame}
 
 \begin{frame}{Decode sits at 1 FLOP/byte, far left of the H100 ridge at 295}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=5.0cm,keepaspectratio]{roofline_step}{3}\\[0.05cm]
+  \vspace*{-0.25cm}
+  \mlsyssteps[width=0.92\textwidth,height=5.1cm,keepaspectratio]{roofline_step}{3}\\[0.02cm]
   {\small Attainable FLOP/s $=\min(R_{\text{peak}},\ \text{BW}\times I)$;\quad $I$ = FLOP per byte read from HBM}
   \mlsyscredit{H100: 989 TFLOP/s dense FP16, 3.35 TB/s. Intensities: Compute Infrastructure, \S2.3.2 (table 7, Example 2.2), idealized weight-traffic model. Roofline: Williams et al. 2009; Appendix A.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To generalize that bandwidth test across batch sizes and training, Williams, Waterman, and Patterson's 2009 roofline model (recapped in textbook Appendix A) plots attainable throughput as $\min(R_{\text{peak}},\ \text{BW} \times I)$. On an H100, the 989 TFLOP/s dense FP16 ceiling meets the 3.35 TB/s HBM slope at a ridge point of 295 FLOP/byte ($989 / 3.35$). Under this idealized weight-only model, reusing each fetched weight across $B$ tokens multiplies arithmetic intensity $I$ by $B$. Batch-1 decode sits at $I = 1$ FLOP/byte, reaching 3.35 TFLOP/s, or 0.34\% of peak. Batching to 64 requests reaches 64 FLOP/byte and roughly 22\% of peak while staying left of the ridge. Training with 2,048 tokens per GPU lands past 295 on the flat arithmetic roof. Bandwidth upgrades help left of 295; compute upgrades help to its right.
+    So far we have looked only at one user at a time. We need a picture that covers every kind of workload, and the roofline model, published by Williams, Waterman, and Patterson in 2009, provides it.
 
-    \notecue{Watch for}{The roofline sets an idealized upper bound for comparing hardware upgrades rather than a forecast of achieved MFU, covered in Lecture 9.}
+    The horizontal axis asks how many operations the chip performs for each byte it reads from memory. The vertical axis shows the best speed it could reach. On the sloped part, memory cannot deliver bytes quickly enough. On the flat part, the arithmetic units are the limit. The two meet at 295 operations per byte, which we call the ridge.
 
-    \notecue{Next}{Examine how specialized silicon trades generality for a higher arithmetic share of the die.}
+    Serving one user sits at 1 operation per byte, so the chip can reach at most 0.34\% of its peak. If 64 users share each weight as it is read, the same read does 64 times the work, and the point climbs to about 22\%. Training goes further, since 2,048 tokens share each read, and it lands on the flat roof. To the left of the ridge, buy bandwidth. To the right of it, buy arithmetic.
+
+    \notecue{Watch for}{The roofline gives an upper limit, and real programs run below it. This version also counts only the traffic from reading weights.}
   }
 \end{frame}
 
@@ -276,7 +273,7 @@
       {\footnotesize\textcolor{midgray}{Approximate shares; they show a trend across products.}}
     \end{column}
     \begin{column}{0.41\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=3.0cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.05cm]
+      \centering\mlsysphoto[width=\textwidth,height=4.0cm,keepaspectratio,trim=180 72 95 72,clip]{google-tpu-v4-board.jpg}\\[0.05cm]
       {\footnotesize\textcolor{midgray}{A TPU v4 board (2021).}}\\[0.15cm]
       {\small TPU v1 (2015): 92 TOPS INT8 in 75 W,\\15 months from design to deployment.}
     \end{column}
@@ -284,28 +281,31 @@
   \mlsyscredit{Shares: Compute Infrastructure, \S2.2 (figure 2). TPU v1: Example 2.1; Jouppi et al. 2017. Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Cutting the generality tax (silicon area and energy spent on control and caches rather than math) raises arithmetic die share. Approximate shares climb from 5 to 10\% on CPUs, 50 to 60\% on GPUs, 70 to 80\% on Tensor Processing Units (TPUs), and over 90\% on custom application-specific integrated circuits (ASICs). Facing Android voice-search inference demand, Google built TPU v1 (2015; Jouppi et al., 2017) in 15 months around a $256 \times 256$ systolic array, a grid of multiply-accumulate units passing data cell to cell. It delivered 92 TOPS INT8 (trillion 8-bit integer operations per second) in 75 W, reaching 30 to $80\times$ contemporary CPU and GPU inference performance per watt; the photo shows Google's 2021 TPU v4 training board. Within five years of 2015, Transformers displaced convolutional neural networks (CNNs), showing the risk of betting on operator stability.
+    On the flat part of the roofline, arithmetic is the limit, so a designer might ask how much of the chip actually does arithmetic. A CPU spends 5 to 10\% of its area on it, because the rest handles control and caching for programs of every kind. A GPU gives up some of that flexibility, and Google's Tensor Processing Unit, the TPU, gives up more.
 
-    \notecue{Watch for}{Custom silicon locks in multi-year architectural bets inside buildings designed to last 15 to 20 years.}
+    Google built the first TPU because voice search threatened to double the computing its data centers needed. Its chip did one job, multiplying matrices of 8-bit integers. It delivered 30 to 80 times the work per watt of the CPUs and GPUs of its time.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to hardware efficiency trends per watt.}
+    The risk is that the workload may change. In 2015 few people expected the Transformer to become the dominant model within five years. A specialized chip is a prediction about which operations will still matter when it is old.
 
-    \notecue{Next}{How fast has peak FLOP/s per watt climbed across 64 ML accelerators since 2017?}
+    \notecue{Watch for}{The photo shows a TPU v4 board from 2021. The figures below it describe the first TPU.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and go straight to the trend in performance per watt.}
   }
 \end{frame}
 
 \begin{frame}{Peak FLOP/s per watt rises about 1.2$\times$ per year}
   \centering
-  \safeimg[width=0.92\textwidth,height=5.0cm,keepaspectratio]{perwatt.pdf}\\[0.05cm]
-  {\small V100 to B200: FP16 peak 18$\times$, TDP 3.3$\times$, peak per watt 5.4$\times$.}
-  \mlsyscredit{Epoch AI, Machine Learning Hardware (2026), via MLSysIM; Compute Infrastructure, \S2.2.3 (tables 1 and 2, figure 5). Dense FP16 peak over TDP, a ceiling, not measured energy.}
+  \vspace*{-0.2cm}
+  \safeimg[width=0.92\textwidth,height=5.1cm,keepaspectratio]{perwatt.pdf}\\[0.02cm]
+  {\small V100 to B200: FP16 peak 18$\times$, rated power (TDP) 3.3$\times$, peak per watt 5.4$\times$.}
+  \mlsyscredit{Epoch AI, Machine Learning Hardware (2026), 64 devices, via MLSysIM; Compute Infrastructure, \S2.2.3 (tables 1 and 2, figure 5). Dense FP16 peak over TDP, a ceiling, not measured energy.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Peak throughput per watt shows what process and architectural gains buy across generations. In Epoch AI's dataset of 64 accelerators since 2017, dense FP16 peak per watt grew about $1.2\times$ per year, doubling roughly every four years. In the circled NVIDIA progression, the V100 (from Lecture 0's GPT-3 run) delivers 0.42 TFLOP/s/W at 300 W thermal design power (TDP, the chip's sustained thermal rating), while the B200 reaches 2.25 TFLOP/s/W at 1,000 W TDP. Peak efficiency rose $5.4\times$, yet raw FP16 peak rose $18\times$ because TDP climbed $3.3\times$. When compute outpaces efficiency per watt more than threefold, rack power must rise, foreshadowing Scale 3.
+    Whichever chip we choose, it must be fed with power, so we ask how much arithmetic each watt buys. Each point on this chart is an accelerator, placed by its release date and by its peak speed divided by its rated power. The dashed line rises by about $1.2\times$ a year, which means that efficiency doubles roughly every four years.
 
-    \notecue{Watch for}{Dense FP16 peak divided by TDP is a datasheet ceiling rather than measured energy, and per-watt comparisons require matched numerical precision.}
+    That is steady progress, but speed has grown faster still. From the V100 to the B200, peak speed rose $18\times$ while speed per watt rose only $5.4\times$. The rest of the gain came from drawing more power, and the rating of one chip went from 300 W to 1,000 W. Every new generation therefore asks more of the building that houses it. We will meet the result when we reach the rack.
 
-    \notecue{Next}{With single-chip capacity, bandwidth, and power limits established, Section 3 scales to eight accelerators inside one server node.}
+    \notecue{Watch for}{These values divide a peak rate by a power rating, so they are ceilings taken from datasheets. They do not measure the energy that a real workload uses.}
   }
 \end{frame}
 
@@ -314,9 +314,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Because a 175B model far exceeds one chip's 80 GB of HBM, Scale 2 joins eight GPUs inside one server node. This section tests what fits in a node and asks where each kind of training traffic must run, inside and between nodes.
-
-  \notecue{Next}{The next slide opens an NVIDIA DGX H100, our eight-GPU reference server node, to inspect its memory, NVLink, and InfiniBand limits.}
+  One accelerator holds 80 GB, and the 175B model needs far more than that. We have to join several GPUs, and once we do, they have to exchange data. This section looks inside a server with eight GPUs, asks what fits there, and decides which traffic should stay inside the server and which can leave it.
 }
 \mlsysdivider{Where must each kind of traffic run, inside and between nodes?}{Compute Infrastructure, \S2.5}
 \section{Node}
@@ -324,109 +322,106 @@
 \begin{frame}{A node joins eight GPUs, but each keeps its memory private}
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.5cm,keepaspectratio]{hgx-b200-baseboard.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{An eight-GPU HGX B200 baseboard, under heatsinks.}}
+      \centering\safeimg[width=\textwidth,height=5.3cm,keepaspectratio]{hgx-b200-baseboard.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{HGX B200: eight GPUs under heatsinks.}}
     \end{column}
     \begin{column}{0.49\textwidth}
-      \begin{mlsyscard}{mlsysaccent}
-        \textbf{DGX H100 node (the running case)}\\[0.1cm]
-        8 GPUs $\times$ 80 GB $=$ \textbf{640 GB} of HBM\\
-        NVLink (GPU to GPU): \textbf{450 GB/s} per direction\\
-        InfiniBand: \textbf{50 GB/s} per GPU to other nodes\\
-        Host DDR5: 2 TB
-      \end{mlsyscard}
-      \vspace{0.2cm}
+      {\normalsize\textbf{DGX H100 node (the running case)}}\\[0.2cm]
+      {\small\renewcommand{\arraystretch}{1.25}%
+      \begin{tabular}{@{}ll@{}}
+        \toprule
+        HBM & 8 $\times$ 80 GB $=$ \textbf{640 GB} \\
+        NVLink, GPU to GPU & \textbf{450 GB/s} per direction \\
+        InfiniBand, to nodes & \textbf{50 GB/s} per GPU \\
+        Host DDR5 & 2 TB \\
+        \bottomrule
+      \end{tabular}}\\[0.3cm]
       {\small Software must split tensors explicitly; no GPU reads another's HBM as its own.}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons (B200 generation, not the H100 node). DGX H100: Compute Infrastructure, \S2.5 (Definition 2.4, \S2.5.2).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Inside one NVIDIA DGX H100 server chassis (illustrated by the matching eight-GPU HGX B200 baseboard photo from Lecture 1), eight H100s provide 640 GB of aggregate HBM linked through NVIDIA's NVSwitch, an on-board crossbar fabric connecting any GPU pair in one switch hop with a 450 GB/s per-direction port budget per GPU. Each GPU also pairs with one 50 GB/s InfiniBand NIC alongside 2 TB of host DDR5 memory. Yet the node does not behave as one flat 640 GB pool. Each GPU's HBM stays private, so software must explicitly shard tensors and exchange data through coordinated multi-GPU collectives (Lecture 5).
+    This is what eight GPUs in one server look like. The photo shows a recent board from NVIDIA with each GPU under a tall heatsink. Our running example uses the previous generation, the DGX H100, and the table gives its numbers.
 
-    \notecue{Watch for}{Only the eight-GPU baseboard layout carries over from the B200 photograph; all bandwidth and memory figures on the card are DGX H100 values.}
+    Two rows deserve attention. NVLink, the connection between GPUs in the same server, gives each GPU 450 GB/s in each direction. InfiniBand, the network that leads to other servers, gives each GPU 50 GB/s. This is the nine-times gap from Lecture 1, and the rest of this section depends on it.
 
-    \notecue{Next}{Trace how host CPUs, PCIe switches, and memory sockets route data inside the node when traffic leaves NVSwitch.}
+    The first row can mislead. The eight memories add up to 640 GB, but no GPU can use another's memory as if it were its own. They work like eight people with separate desks and a fast way to pass papers. Someone must decide which paper goes on which desk, and here that work falls to the training software.
+
+    \notecue{Watch for}{The photo and the table show different generations. Only the layout of eight GPUs carries over from one to the other.}
   }
 \end{frame}
 
-\begin{frame}{Inside a node, NUMA affinity decides whether bytes cross sockets}
+\begin{frame}{Each GPU reaches the memory of its own CPU socket fastest}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.9cm,keepaspectratio]{node_numa_step}{4}\\[0.04cm]
-  \uncover<4->{\footnotesize Pin each data loader, DRAM bank, NIC, and GPU to the same CPU socket.}
+  \uncover<4->{\footnotesize Keep each GPU's data loader, memory, and network card (NIC) on the same CPU socket.}
   \mlsyscredit{Compute Infrastructure, \S2.5.1 (interactive Explore figure: Node PCIe and NUMA Topology).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Beyond NVSwitch, paths to host memory and the network cross PCIe trees rooted at two CPU sockets, splitting the eight-GPU server into two non-uniform memory access (NUMA) domains where each socket reaches local dynamic random-access memory (DRAM) fastest. First, intra-node GPU collectives cross NVSwitch at 450 GB/s without touching PCIe. Second, local data ingest streams from DRAM 0 through CPU 0 and PCIe switch 0 into GPU G0. Third, GPUDirect remote direct memory access (RDMA) moves gradients directly between NIC N0 and GPU G0 across PCIe switch 0, bypassing host CPU and DRAM (Lecture 3). Fourth, reading DRAM 1 or binding remote NIC N4 for G0 forces traffic across the inter-socket link (labeled UPI) between the two CPUs, adding latency and contention. Pinning each data-loading worker (data loader), DRAM bank, NIC, and GPU to one CPU socket avoids that penalty.
+    GPUs in one server reach each other over NVLink, but data from disk and from the network arrives by another route. This diagram shows it. The server has two CPUs, and each one has its own memory, its own network cards, and four of the eight GPUs. Engineers call this arrangement non-uniform memory access, or NUMA, because the time to reach memory depends on which CPU owns it.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and note that data loaders, NICs, and GPUs should be pinned to matching CPU sockets.}
+    Follow GPU G0. Training data comes from the memory beside CPU 0, and the path is short. Gradients can pass directly between G0 and a network card on the same side without touching the CPU. The red path shows what happens when the data sits in the other CPU's memory. It must first cross the link between the two CPUs, which adds delay and competes with other traffic on that link.
 
-    \notecue{Next}{Test whether the 175B model's training state fits inside a single 640 GB node.}
+    The remedy costs nothing in hardware. Place each GPU's data loader, memory, and network card on its own side.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that data loaders, network cards, and GPUs should be assigned to the same CPU socket.}
   }
 \end{frame}
 
 \begin{frame}{Does the 175B training state fit in one node?}
-  \mlsysactivity{Estimate}{3 min}
-  {\footnotesize\textbf{Given:} 175B params (B/param: weights 2, grads 2 FP16; master 4, Adam $m$ 4, $v$ 4 FP32); node 640 GB.\\
-  \textbf{Then} split 8 ways (\textbf{TP-8, no ZeRO}; allow \textbf{25 GB/GPU} for activations and workspace): how much per GPU?}\\[0.06cm]
-  \centering\only<1|handout:0>{\phantom{\includegraphics[width=0.95\textwidth,height=3.40cm,keepaspectratio]{node_state_step2}}}%
-  \only<2|handout:0>{\includegraphics[width=0.95\textwidth,height=3.40cm,keepaspectratio]{node_state_step1}}%
-  \only<3-|handout:1>{\includegraphics[width=0.95\textwidth,height=3.40cm,keepaspectratio]{node_state_step2}}\\[0.04cm]
-  {\footnotesize\uncover<3->{Per GPU: $2{,}800/8 = 350$ GB (175 Adam, 87.5 master, 87.5 w+g) $+ 25$ act./work.\ $= \mathbf{375\text{ GB}}$ vs.\ 80 GB.}}
-  \mlsyscredit{Compute Infrastructure, \S2.5.3 (table 11) and Example 2.4. Activations and workspace (25 GB per GPU) are a scenario assumption, as in Example 2.4.}
+  \mlsysactivity{Estimate}{3 min}%
+  {\small Training keeps 16 bytes per parameter: 2 weights, 2 gradients, 4 master copy, 8 Adam.\\
+  Split a 175B model over 8 GPUs and add 25 GB each for activations. How much per GPU?}\\[0.1cm]
+  \centering\only<1|handout:0>{\phantom{\includegraphics[width=0.95\textwidth,height=3.55cm,keepaspectratio]{node_state_step2}}}%
+  \only<2|handout:0>{\includegraphics[width=0.95\textwidth,height=3.55cm,keepaspectratio]{node_state_step1}}%
+  \only<3-|handout:1>{\includegraphics[width=0.95\textwidth,height=3.55cm,keepaspectratio]{node_state_step2}}\\[0.04cm]
+  {\footnotesize\uncover<3->{Each GPU: $2{,}800/8 + 25 = \mathbf{375\text{ GB}}$, against 80 GB of HBM.}}
+  \mlsyscredit{Compute Infrastructure, \S2.5.3 (table 11) and Example 2.4. The 25 GB per GPU (20 activations, 5 workspace) is Example 2.4's assumption.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Now test the 175B model on one 640 GB DGX H100 node at 16 B/param (2 B weights, 2 B gradients, 4 B FP32 master, 8 B Adam moments). Before reading on, compute total state, then split 8 ways via tensor parallelism (TP-8), without Zero Redundancy Optimizer (ZeRO) sharding across replicas, and add 25 GB per GPU for activations and workspace.
+    We know what a node offers, so we can test whether the 175B model can train in one. Training needs much more memory than the weights. For each parameter it keeps the weight and its gradient at 16 bits, a more precise master copy of the weight, and two running averages for the Adam optimizer. Together these take 16 bytes. Work out how much each of the eight GPUs must hold.
 
-    \notecue{Check}{Persistent state totals $175\text{B} \times 16\text{ B} = 2.8\text{ TB}$ (350 GB weights, 350 GB gradients, 700 GB master, 1,400 GB Adam). With 100 to 400 GB of activations, it exceeds 640 GB by over $4\times$. Under TP-8, $2{,}800/8 = 350\text{ GB}$ plus 25 GB gives 375 GB per GPU against 80 GB HBM, with 262.5 GB of that 350 GB in FP32 optimizer state. A tempting answer divides only 350 GB of weights by 8 to get 43.75 GB, falsely implying the job fits.}
+    \notecue{Check}{The whole model needs $175\text{B} \times 16$ bytes, or 2.8 TB. One eighth of that is 350 GB, and activations and workspace bring it to 375 GB. Each GPU has 80 GB, so the job does not come close to fitting. A common slip is to divide only the 350 GB of weights by eight. That gives about 44 GB, which seems to fit, but it leaves out most of the total.}
 
-    \notecue{Watch for}{The 25 GB activation and workspace term is Example 2.4's stated scenario input.}
+    \notecue{Watch for}{The 25 GB for activations and workspace is an assumption of this example. The real value depends on batch size and sequence length.}
 
-    \notecue{Teach}{Give pairs two minutes for total and TP-8 per-GPU memory before showing the bars.}
-
-    \notecue{Next}{See how sharding optimizer state across 128 replicas shrinks weights plus optimizer to about 46 GB per GPU.}
+    \notecue{Teach}{Give pairs two minutes to find the total and the share per GPU before showing the bars.}
   }
 \end{frame}
 
-\begin{frame}{TP-8 and ZeRO cut weights and optimizer to 45.8 GB per GPU}
+\begin{frame}{One copy of the 175B model needs eight nodes, or 64 GPUs}
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
-      \begin{mlsyscard}{mlsysaccent}
-        \small\textbf{Given:} 1,024 GPUs as TP-8 inside each node $\times$ 128 data-parallel replicas; optimizer state sharded across replicas (ZeRO).
-      \end{mlsyscard}
+      \raggedright
+      {\normalsize\textbf{Inside a node:} split every layer across 8 GPUs (tensor parallel).\\[0.3cm]
+      \textbf{Across nodes:} give each of 8 nodes 12 of the 96 layers (pipeline parallel).}\\[0.4cm]
+      \uncover<2->{{\normalsize $2{,}800 / 64 =$ \textbf{43.8 GB} per GPU}}
     \end{column}
     \begin{column}{0.57\textwidth}
-      \small
-      \uncover<2->{Weights per GPU: $350 / 8 = 43.75$ GB\\[0.12cm]}
-      \uncover<3->{Optimizer (master + Adam $m,v$): $2{,}100 / 1{,}024 = 2.05$ GB\\[0.12cm]}
-      \uncover<4->{\textbf{Subtotal $=$ 45.8 GB}; unsharded gradients alone add 43.75 GB.}\\[0.12cm]
-      \centering
-      \only<1|handout:0>{\phantom{\safeimg[width=\textwidth,height=2.45cm,keepaspectratio]{zero_mem_step1.pdf}}}%
-      \only<2|handout:0>{\safeimg[width=\textwidth,height=2.45cm,keepaspectratio]{zero_mem_step1.pdf}}%
-      \only<3|handout:0>{\safeimg[width=\textwidth,height=2.45cm,keepaspectratio]{zero_mem_step2.pdf}}%
-      \only<4-|handout:1>{\safeimg[width=\textwidth,height=2.45cm,keepaspectratio]{zero_mem_step3.pdf}}
+      \centering\mlsyssteps[width=\textwidth,height=5.4cm,keepaspectratio]{replica_mem_step}{2}
     \end{column}
   \end{columns}
-  \vspace{0.15cm}
-  \centering{\normalsize\uncover<4->{Fitting in 80 GB also needs sharded gradients or pipeline stages.}}
-  \mlsyscredit{Compute Infrastructure, \S2.5.3. ZeRO and sharded data parallelism: Lecture 6.}
+  \mlsyscredit{Compute Infrastructure, \S2.5.3: 2.8 TB of persistent state, before activations and buffers. Parallelism plans: Lecture 6.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Why could one node not add 8-way ZeRO on top of TP-8? Because parallel degrees multiply to total GPUs, the same eight devices cannot serve as both TP-8 and an independent data-parallel sharding axis. Expanding to 1,024 GPUs as TP-8 inside each node times 128 data-parallel replicas creates that axis (Lecture 6). Splitting 350 GB of FP16 weights 8 ways inside each node leaves 43.75 GB per GPU, and sharding all 2,100 GB of FP32 optimizer state (700 GB master plus 1,400 GB Adam) across 1,024 GPUs leaves 2.05 GB per GPU, or 16.4 GB per node. Together, weights and optimizer state total 45.8 GB.
+    One node leaves 350 GB of training state on every GPU, so a single copy of the model must be spread over several nodes. The reference job divides it in two ways. Inside a node, each layer is split across the eight GPUs, which we call tensor parallelism. Across nodes, each node takes its own block of layers, which we call pipeline parallelism.
 
-    \notecue{Watch for}{Unsharded TP-8 gradients would add another 43.75 GB and overflow 80 GB HBM before activations and communication buffers, so fitting the 175B model also requires sharding gradients across the 128 replicas (or adding pipeline stages).}
+    The chart shows how many nodes this takes. Each doubling halves the memory each GPU needs. Four nodes still leave slightly too much, and eight nodes bring it down to 43.8 GB. About half of each GPU is then free for activations and for the buffers used in communication.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide; Lecture 6 works the complete ZeRO memory and traffic budget.}
+    One copy of the model therefore occupies 64 GPUs. Our cluster of 1,024 GPUs holds 16 copies, and each copy trains on different data.
 
-    \notecue{Next}{Quantify the bandwidth staircase across HBM, NVLink, and InfiniBand.}
+    \notecue{Watch for}{If activations outgrow the free space, the next step is to divide the optimizer state among the 16 copies, as Lecture 6 explains.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that one copy of the model needs eight nodes. Lecture 6 works through the full memory and traffic budget.}
   }
 \end{frame}
 
-\begin{frame}{One 10 GB buffer: 3 ms in HBM, 22 ms on NVLink, 200 on InfiniBand}
+\begin{frame}{Moving 10 GB takes 3 ms in HBM but 200 ms over InfiniBand}
   \begin{columns}[c]
     \begin{column}{0.66\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.5cm,keepaspectratio]{staircase_step}{3}\\[0.12cm]
-      {\normalsize Each physical boundary costs about 10$\times$.}
+      {\normalsize Each step outward costs 7 to 9$\times$ in bandwidth.}
     \end{column}
     \begin{column}{0.31\textwidth}
       \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{infiniband-switch-cables.jpg}\\[0.05cm]
@@ -436,11 +431,14 @@
   \mlsyscredit{Compute Infrastructure, Napkin Math 2.3, table 9 (per GPU, one direction; InfiniBand NDR). Bandwidth-only bounds. Photo: ChrisDag, CC BY 2.0, Wikimedia Commons (older InfiniBand switch).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Once training state must span multiple GPUs and nodes, moving a single 10 GB buffer one hop quantifies the physical bandwidth staircase (Napkin Math 2.3). First, staying inside one GPU's HBM at 3,350 GB/s takes 3.0 ms. Second, crossing to a peer GPU over NVLink at 450 GB/s per direction takes 22.2 ms. Third, exiting the node over one 400 Gb/s InfiniBand NDR port at 50 GB/s takes 200 ms, a $9\times$ jump from NVLink, while the host PCIe Gen5 bus sits nearby at 64 GB/s. Every physical boundary costs roughly an order of magnitude in bandwidth, so frequent unhidden transfers cost far more than rare overlapped ones.
+    A model spread over many GPUs has to move data between them, and the time depends on how far the data travels. Suppose we move the same 10 GB three times. Reading it from a GPU's own memory takes 3 ms. Sending it to another GPU in the same server takes about 22 ms. Sending it to a GPU in a different server, through one InfiniBand port, takes 200 ms.
 
-    \notecue{Watch for}{These times are bandwidth-only lower bounds. Lecture 3 introduces the $\alpha$-$\beta$ cost model to add per-message startup latency.}
+    Distance is the reason. Inside the package the wires are very short, so there can be many of them. Across a server the signals travel over a circuit board, and between servers they travel through meters of cable and through switches. Each step outward costs a factor of 7 to 9 in bandwidth.
+    The axis is logarithmic, so the bars make the difference look smaller than it is.
 
-    \notecue{Next}{Map tensor, pipeline, and data parallelism onto the intra-node NVLink and inter-node InfiniBand tiers of this staircase.}
+    \notecue{Watch for}{These times count only bandwidth. Every message also pays a startup delay, and Lecture 3 adds it.}
+
+    \notecue{Next}{If leaving the node is so expensive, which traffic can afford to do it?}
   }
 \end{frame}
 
@@ -448,34 +446,34 @@
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.2cm,keepaspectratio]{placement_step}{3}\\[0.1cm]
   {\footnotesize Bandwidth sets placement: tensor splits a layer, pipeline splits layers, data replicates the model.}
-  \mlsyscredit{Compute Infrastructure, \S2.5.1 (table 10) and \S2.5.2: 175B, hidden 12,288, micro-batch 4 $\times$ 2,048 tokens, FP16. Parallelism plans: Lecture 6.}
+  \mlsyscredit{Compute Infrastructure, \S2.5.1 (table 10) and \S2.5.2: 175B, hidden 12,288, microbatch of one 2,048-token sequence, FP16. Parallelism plans: Lecture 6.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    That bandwidth staircase dictates where each parallelism axis runs for the 175B model (hidden size 12,288, micro-batch $4 \times 2{,}048$ tokens, FP16; Lecture 6 designs full plans). First, tensor parallelism stays on intra-node NVLink because it exchanges 201 MB tensors 192 times per step directly on the critical path, while compute waits. Second, pipeline parallelism runs across neighboring InfiniBand nodes, splitting each step into smaller micro-batches and passing 201 MB activation boundaries per micro-batch where transfer partly overlaps compute. Third, data parallelism spans the whole cluster. Although it moves 350 GB of gradients, it occurs once per step and overlaps backward computation. Frequency and overlap with compute decide the tier rather than raw total bytes.
+    The three ways of dividing the work produce three kinds of traffic. This slide matches each one to a link.
 
-    \notecue{Watch for}{Multi-chassis NVLink switch domains widen the fast tier beyond eight GPUs, shifting how far tensor parallelism can span.}
+    Tensor parallelism splits every layer, so the GPUs must combine partial results inside every layer, 384 times for each microbatch, the small slice of a batch that is processed at once. Compute waits each time, so this traffic stays on NVLink. Pipeline parallelism sends the same 50 MB, but only where one node's layers end and the next node's begin. Some of that transfer can happen while other work continues, so it can cross InfiniBand.
 
-    \notecue{Next}{Predict what happens if tensor parallelism moves from NVLink onto host PCIe Gen5.}
+    Data parallelism is the surprising case. Each GPU has 5.47 GB of gradients to combine, and a ring sends that nearly twice, about 10 GB. This is far more in one exchange than the others, and yet it uses the slow network. It can do so because the exchange happens once per step and runs while the backward pass is still computing. Frequency, and whether compute must wait, matter more than size.
+
+    \notecue{Watch for}{The boundary here is one server because NVLink ends there on this machine. Newer systems extend NVLink across several servers, and tensor parallelism can then spread further.}
   }
 \end{frame}
 
-\begin{frame}{What does PCIe do to tensor parallelism?}
-  \mlsysactivity{Predict}{2 min}
-  {\normalsize Same 192 AllReduces per step, same 200 ms of compute.\\Move tensor parallelism from NVLink (450 GB/s) to PCIe Gen5, the host bus (64 GB/s).\\What share of the step is communication?}\\[0.2cm]
+\begin{frame}{What if tensor parallelism ran over PCIe?}
+  \mlsysactivity{Predict}{2 min}%
+  {\normalsize Each microbatch needs 604 ms of compute and 384 AllReduces.\\Move them from NVLink (450 GB/s) to PCIe Gen5, the host bus (64 GB/s).\\What share of the time is communication?}\\[0.2cm]
   \centering
   \uncover<2->{\safeimg[width=0.9\textwidth,height=3.8cm,keepaspectratio]{tp_links.pdf}}
-  \mlsyscredit{Compute Infrastructure, \S2.5.2 and Example 2.3: ring AllReduce moves 1.75 $\times$ 201 MB per GPU; 200 ms compute is a stated scenario input; no overlap.}
+  \mlsyscredit{Compute Infrastructure, \S2.5.2 and Example 2.3: ring AllReduce moves 1.75 $\times$ 50 MB per GPU; 604 ms at 45\% of FP16 peak is modeled; no overlap.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To see the cost of violating that placement rule, Example 2.3 moves 192 tensor-parallel AllReduces (Lecture 1's sum-and-share collective across 8 GPUs) per step with 200 ms of compute and no overlap. An 8-GPU ring transfers $1.75 \times 201\text{ MB} = 352\text{ MB}$ per GPU (Lecture 5 derives $2(N-1)/N = 1.75$). Before reading on, estimate communication's share on 64 GB/s PCIe Gen5.
+    We can check the placement rule by breaking it. Suppose the 384 exchanges of tensor parallelism had to use PCIe, the ordinary bus inside a server, in place of NVLink. PCIe is about seven times slower. The compute for each microbatch stays at 604 ms. Estimate what share of the time would go to communication.
 
-    \notecue{Check}{The answer is 84.1\%. On 450 GB/s NVLink, each AllReduce takes 0.783 ms (150.3 ms total), leaving compute at 57\% of the 350 ms step. Dropping to 64 GB/s stretches wire time $7\times$ to 5.5 ms each, or 1,057 ms total, giving $1{,}057 / (200 + 1{,}057) = 0.841$. A tempting guess near 50\% misses how 192 sequential AllReduces compound under a sevenfold bandwidth drop.}
+    \notecue{Check}{Communication takes about 47\% of the time. On NVLink the exchanges add up to 75 ms, a small part of the total. At one seventh of the speed they add up to 528 ms, almost as long as the compute itself. An estimate near 10\% usually comes from the NVLink case, where communication seems harmless. Each exchange over PCIe still takes only 1.4 ms, which also sounds small, but it is repeated 384 times and compute waits for every one.}
 
-    \notecue{Watch for}{These numbers are bandwidth-only bounds using the stated 200 ms compute input and zero overlap.}
+    \notecue{Watch for}{The compute time is modeled, and the transfer times count only bandwidth. The example also assumes that no exchange overlaps with compute.}
 
-    \notecue{Teach}{Ask for an estimate of the PCIe communication share before showing the bars.}
-
-    \notecue{Next}{With node memory and bandwidth placement established, Section 4 stacks nodes into racks, where watts, voltage droop, and heat take over.}
+    \notecue{Teach}{Ask for a number from several people before showing the bars, and write the guesses on the board.}
   }
 \end{frame}
 
@@ -484,9 +482,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Stacking eight-GPU servers into cabinets brings Scale 3, the rack, asking whether the building can power and cool what the fleet bought. Here power density, transient current spikes, cooling physics, and shared failure domains bound how tightly compute can be packed.
-
-  \notecue{Next}{How far does a dense training cabinet climb above a standard 12 kW enterprise server rack?}
+  The node taught us to keep GPUs close together, because short links are fast. Packing them closely also concentrates power and heat in one place. This section moves up to the rack and asks whether the building can deliver the electricity, carry away the heat, and limit the damage when something fails.
 }
 \mlsysdivider{Can the building power and cool what the fleet bought?}{Compute Infrastructure, \S2.6}
 \section{Rack}
@@ -504,11 +500,11 @@
   \mlsyscredit{Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons. Values: Compute Infrastructure, \S2.6 (33.5 kW includes host, network, conversion, and allocated cooling) and \S2.6.2 (GB200 NVL72, modeled 120 kW).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Packing ML servers tightly enough to protect link bandwidth drives rack power far above a standard 12 kW air-cooled enterprise rack. Four DGX H100 nodes draw 33.5 kW per rack, so the 1,024-GPU cluster needs about 1.1 MW across 32 racks, while denser designs reach a 100 kW liquid-cooled class. Shown on the left, NVIDIA's liquid-cooled GB200 NVL72 rack packs 72 GPUs and 36 CPUs into a modeled 120 kW envelope. Spreading GPUs across $3\times$ more racks eases cooling, yet it stretches cable distances and degrades bandwidth, showing how bandwidth pulls silicon together while heat pushes it apart.
+    An ordinary rack of servers draws about 12 kW, and air blown through the floor is enough to cool it. The second bar shows what happens when we fill a rack with four of our eight-GPU nodes. It draws 33.5 kW, almost three times as much. The rack in the photo, NVIDIA's GB200 NVL72, connects 72 GPUs with NVLink and draws about 120 kW. At that level liquid cooling is part of the design.
 
-    \notecue{Watch for}{The 33.5 kW rack budget exceeds 32 GPUs times 700 W (22.4 kW). Host CPUs, networking, power conversion losses, and allocated cooling add the remaining 11.1 kW.}
+    We could avoid the problem by spreading the GPUs over more racks, and the heat would be easier to manage. Fewer of them could then share the short, fast links we saw in the node section, and the cables between racks would grow longer. Bandwidth pulls the GPUs together, and heat pushes them apart. A rack is a compromise between the two.
 
-    \notecue{Next}{The next slide compares single-chip power growth against whole-system facility power growth.}
+    \notecue{Watch for}{Multiplying 32 GPUs by 700 W gives only 22.4 kW. The rest of the 33.5 kW goes to host processors, networking, losses in power conversion, and the rack's share of cooling.}
   }
 \end{frame}
 
@@ -518,43 +514,43 @@
   \mlsyscredit{Left: vendor ratings, 14 packages (TDP, board power, or max TGP). Right: Epoch AI (2026); Pilz et al. 2025; red: largest to date. Compute Infrastructure, \S2.6.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    How much of today's surging facility power comes from hotter chips versus simply connecting more of them? Across 14 accelerator packages, vendor ratings climbed roughly $2\times$ from the H100 at 700 W to NVIDIA's 2025 Blackwell Ultra B300 at 1,400 W. Yet the largest AI system's facility power (from Epoch AI and Pilz et al., 2025) hovered near 20 to 30 MW until 2021, crossed 40 MW in 2022 with Frontier, the national supercomputer at Oak Ridge National Laboratory, and jumped $9\times$ in three years to 352 MW by 2025. Because chip power roughly doubled, the remaining $4.5\times$ growth came from wiring far more accelerators into single multi-building complexes.
+    If one rack asks this much of a building, what does the largest system ask? These two charts compare the growth of a single chip with the growth of a whole system. On the left, the rating of one accelerator went from 700 W for the H100 to 1,400 W for the B300, so it doubled in about three years.
 
-    \notecue{Watch for}{Vendor package specifications mix TDP, board power, and maximum total graphics power (max TGP) conventions. Each bounds a thermal envelope rather than reporting average runtime draw.}
+    On the right, the red line follows the largest AI system in operation at each date. It stayed between 20 and 30 MW for years. In 2022 Frontier, a supercomputer at Oak Ridge National Laboratory, raised it to 40 MW. By 2025 the largest system drew about 350 MW, which is nine times Frontier.
 
-    \notecue{Next}{Examine why synchronized training creates sharp nanosecond- to microsecond-scale power transients when GPUs resume compute together.}
+    Chips doubled and systems grew ninefold, so hotter chips cannot explain the change by themselves. The charts do not tell us how much of the rest came from adding chips, but they do show that power must now be planned for a whole site.
+
+    \notecue{Watch for}{The right axis is logarithmic. The ratings on the left follow each vendor's own convention, and they describe design limits, so the two charts allow only a rough comparison.}
   }
 \end{frame}
 
 \begin{frame}{A barrier swings every GPU from 400 W to 700 W at once}
   \begin{columns}[c]
-    \begin{column}{0.42\textwidth}
-      \begin{mlsyscard}{mlsysaccent}
-        \small\textbf{One H100}, 0.8 V core rail:\\
-        400 W $\rightarrow$ 700 W: \textbf{+375 A}\\[0.1cm]
-        $\Delta V = L\,\dfrac{dI}{dt}$,\enspace $L = 50$ pH\\[0.1cm]
-        over 1 \textmu s: 19 mV (2.3\%)\\
-        \uncover<2->{over 100 ns: \textbf{\textcolor{RedLine}{188 mV (23\%)}}}
-      \end{mlsyscard}
+    \begin{column}{0.37\textwidth}
+      \raggedright\normalsize
+      On one H100's 0.8 V rail, the step adds \textbf{375 A}.\\[0.35cm]
+      {\large $\Delta V = L\,\dfrac{dI}{dt}$},\enspace $L = 50$ pH\\[0.35cm]
+      \uncover<2->{A faster edge means a deeper voltage dip.}
     \end{column}
-    \begin{column}{0.55\textwidth}
+    \begin{column}{0.60\textwidth}
       \centering
-      \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{droop_step}{2}
+      \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{droop_step}{2}
     \end{column}
   \end{columns}
   \vspace{0.1cm}
-  \centering{\small 1,024 GPUs stepping together in 100 \textmu s: \textbf{\textcolor{mlsysaccent}{3.07 GW/s}}, a 307 kW step upstream.}\\[0.05cm]
-  {\small Average power and transient voltage need separate checks.}
+  \centering{\small 1,024 GPUs stepping together in 100 \textmu s: \textbf{\textcolor{mlsysaccent}{3.07 GW/s}}, a 307 kW step upstream.}
   \mlsyscredit{Compute Infrastructure, \S2.6.1 (equation 2, table 13). Inductance, rise times, and the 1,024-GPU ramp are the chapter's scenario inputs.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Beyond steady-state power, a collective barrier releases every GPU at once from communication into dense matrix math, stepping each H100 from about 400 W toward 700 W TDP and adding $+375$ A on its 0.8 V core power rail. From $\Delta V = L\,dI/dt$, where inductance $L = 50$ picohenries (pH) measures the wiring's opposition to sudden current swings, a 1 \textmu s rise causes a 19 millivolt (mV) dip, or 2.3\%. A 100 ns rise causes a 188 mV voltage droop, or 23\%, outside a 5\% tolerance band. Across 1,024 GPUs ramping in 100 \textmu s, upstream supplies absorb a 307 kW step at 3.07 gigawatts per second (GW/s). Staggering release by milliseconds widens $dt$ and lowers $dI/dt$; grid effects return in Lecture 15.
+    Total power is only part of the problem, because the power also changes suddenly. In synchronous training, all GPUs wait at a barrier for communication to finish, and then all of them start computing at once. Each H100 jumps from about 400 W to 700 W.
 
-    \notecue{Watch for}{Inductance, rise times, and the 1,024-GPU ramp are scenario inputs from \S2.6.1 showing why average power and transient voltage need separate checks.}
+    The chip runs at only 0.8 V, so 300 extra watts means 375 extra amperes. The wiring resists a sudden change in current, a property called inductance, and the voltage dips while the current rises. The equation says that the dip depends on how fast the change is. Spread over one microsecond, it is 2.3\% of the supply voltage, which is safe. If the same change arrives ten times faster, the dip is 23\%, far outside a typical 5\% tolerance, and the chip can make errors.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and note on the rack slide that synchronized steps stress both peak and transient power.}
+    The supplies upstream see all the GPUs jump together, so raising the power gradually helps where the hardware and firmware support it.
 
-    \notecue{Next}{Calculate the airflow versus water flow needed to cool a 100 kW rack.}
+    \notecue{Watch for}{The inductance and the rise times are assumed values. The tenfold sensitivity to speed follows from the equation, whatever the values are.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and say on the rack slide that average power and sudden changes in power need separate checks.}
   }
 \end{frame}
 
@@ -567,44 +563,43 @@
       \uncover<2->{\safeimg[width=\textwidth,height=3.1cm,keepaspectratio]{cooling_flow.pdf}}
     \end{column}
     \begin{column}{0.33\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{datacenter-cooling-tower.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{Cooling towers on a data center roof, Mesa, Arizona.}}
+      \centering\uncover<2->{\mlsysphoto[width=\textwidth,height=4.0cm,keepaspectratio]{google-tpu-v3-board.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{TPU v3 board: water runs through a cold plate on each chip.}}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Compute Infrastructure, \S2.6.2 (equation 3): air 6.6 kg/s, 5.5 m$^3$/s. Water flow derived from the same equation. Photo: Rsparks3, CC0, Wikimedia Commons.}
+  \mlsyscredit{Compute Infrastructure, \S2.6.2 (equation 3): air 6.6 kg/s, 5.5 m$^3$/s. Water flow derived from the same equation. Photo: Zinskauf, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Every watt drawn leaves as heat, obeying $Q = \dot{m}\,c_p\,\Delta T$. For a 100 kW rack at $\Delta T = 15\text{ K}$, air has $c_p = 1{,}005$ J/(kg K) and density $1.2\text{ kg/m}^3$, while water has $c_p = 4{,}180$ J/(kg K). Solve for the required airflow and compare it with water before reading on.
+    All the power that enters a rack leaves it as heat, and something has to carry that heat away. The equation on the slide says how much a stream of air or water can carry. It depends on the mass that flows, on how much heat each kilogram absorbs per degree, and on how many degrees it warms. Find how much air a 100 kW rack needs if the air warms by 15 K.
 
-    \notecue{Check}{Dividing $100{,}000\text{ W}$ by $15{,}075$ gives $100{,}000 / (1{,}005 \times 15) = 6.6\text{ kg/s}$ of air, or $5.5\text{ m}^3/\text{s}$ (11,713 cubic feet per minute, CFM). Water needs only $1.6\text{ L/s}$, roughly $3{,}500\times$ less volume, explaining why 100 kW racks adopt cold plates (coolant blocks mounted on chips) and coolant distribution units (CDUs, which circulate coolant and transfer heat to the facility loop). A tempting slip forgets to convert kW to W, causing a $1{,}000\times$ error.}
+    \notecue{Check}{Divide 100,000 W by $1{,}005 \times 15$ to get 6.6 kg of air every second. At 1.2 kg per cubic meter, that is 5.5 cubic meters, or 5,500 liters, every second through one rack. Water does the same work with 1.6 liters per second. Water absorbs about four times as much heat per kilogram, but most of the advantage comes from its density. If your answer is a thousand times too small, check whether you converted kilowatts to watts.}
 
-    \notecue{Watch for}{Liquid cooling shrinks flow volume while adding leak and service complexity. Power usage effectiveness (PUE), total facility power divided by IT power, belongs to Lecture 15.}
+    \notecue{Watch for}{Liquid cooling reduces the flow, but it brings pumps, pipes, and the risk of leaks. Lecture 15 returns to the energy that cooling uses.}
 
-    \notecue{Teach}{Give pairs 90 seconds to solve for airflow before showing the comparison bars.}
-
-    \notecue{Next}{When one shared power feed or coolant loop fails, how many GPUs go down with it?}
+    \notecue{Teach}{Give pairs 90 seconds to solve for airflow before showing the bars.}
   }
 \end{frame}
 
 \begin{frame}{One building fire took 3.6 million websites offline in 2021}
   \begin{columns}[c]
-    \begin{column}{0.55\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.7cm,keepaspectratio]{failure_domains_step}{3}
+    \begin{column}{0.44\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.4cm,keepaspectratio]{failure_domains_step}{3}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \centering\uncover<3->{\safeimg[width=\textwidth,height=2.3cm,keepaspectratio]{ovh-fire-pompidou-notice.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{Pompidou museum website, March 2021, offline after the OVHcloud fire.}}}\\[0.15cm]
-      \uncover<2->{{\small A CDU down 4 h idles 256 GPUs: \$2,048. A synchronous job idles 10,000: \textbf{\$80,000}.}}
+    \begin{column}{0.53\textwidth}
+      \centering\uncover<3->{\safeimg[width=\textwidth,height=4.4cm,keepaspectratio,trim=240 0 140 70,clip]{ovh-fire-pompidou-notice.jpg}\\[0.05cm]
+      {\footnotesize\textcolor{midgray}{Pompidou museum website, March 2021,\\ offline after the OVHcloud fire.}}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Compute Infrastructure, \S2.5.5, \S2.6.4, War Story 2.1 (OVHcloud 2021). CDU example: \$2 per GPU-hour, illustrative. Screenshot: Fraguando, CC BY-SA 4.0, Wikimedia Commons.}
+  \mlsyscredit{Compute Infrastructure, \S2.5.4, \S2.6.4, War Story 2.1 (OVHcloud 2021). Screenshot: Fraguando, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    The blast radius depends on how shared power, cooling loops, and buildings nest components into widening failure domains. At the inner ring, one HBM fault takes out an 8-GPU tensor-parallel group. At the rack and row ring, a coolant distribution unit down for 4 hours idles 256 GPUs (\$2,048 at \$2/GPU-hour), or idles all 10,000 GPUs of a tightly coupled synchronous job (\$80,000). At the building ring, on March 10, 2021, a fire in building SBG2 at OVHcloud's Strasbourg data-center site combined uncontained fire spread with shared power pathways to damage or shut down adjacent buildings, taking over 3.6 million websites offline, including the Pompidou museum notice shown. Weighing facility redundancy against faster checkpoints (Lecture 7) compares expected outage cost against each investment.
+    Racks share power feeds and cooling loops, and whatever they share can fail for all of them at once. The nested boxes show how far one failure can reach. A memory error stops one GPU. A failed cooling unit can stop a whole row, and a fire can stop a building.
 
-    \notecue{Watch for}{The \$2/GPU-hour rate in the CDU example is an illustrative pricing baseline.}
+    Synchronous training makes the damage larger. Suppose one cooling unit serves 256 GPUs and is down for four hours. At \$2 per GPU-hour, those GPUs cost about \$2,000 in lost time. If they belong to one job on 10,000 GPUs, every other GPU waits too, and the loss is \$80,000.
 
-    \notecue{Next}{With rack power, cooling, and failure domains bounded, Section 5 climbs to Scale 4, combining hundreds of racks into a 10,000-GPU pod.}
+    The picture on the right comes from the largest box. In March 2021 a fire destroyed one building at OVHcloud's site in Strasbourg, damaged a second, and forced two more to shut down. About 3.6 million websites went offline, including that of the Pompidou museum. Customers without a backup elsewhere lost their data. A backup protects us only if it sits outside the box that fails.
+
+    \notecue{Watch for}{The price of \$2 per GPU-hour is an illustrative rate, and the \$80,000 does not include work that must be repeated.}
   }
 \end{frame}
 
@@ -613,9 +608,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Joining hundreds of racks into one hall-scale pod brings Scale 4. This section sizes pod-level failure rates and sustained utilization to ask how much of the purchased peak FLOP/s becomes training progress.
-
-  \notecue{Next}{The next slide sizes a 10,000-H100 pod's compute, fabric, power, and failure cadence.}
+  We have reached the last scale. A pod joins hundreds of racks so that they can work on one job. Every limit we have met is now present at once, and the number of parts adds one more. This section asks how much of the speed we paid for becomes training progress.
 }
 \mlsysdivider{How much of the purchased peak becomes training progress?}{Compute Infrastructure, \S2.4.1, \S2.7, and \S2.8}
 \section{Pod}
@@ -638,42 +631,48 @@
   \mlsyscredit{Compute Infrastructure, \S2.6.1, \S2.7.1 (independent failures, per-GPU MTTF 50,000 h). Photo: OLCF at ORNL, CC BY 2.0, Wikimedia Commons (an AMD-based system, not H100).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    At hall scale, a pod behaves as one warehouse-scale computer. Frontier at Oak Ridge, the 2022 40 MW AMD-based supercomputer from the power chart, illustrates that hall-scale footprint. Beside it, a 10,000-H100 pod represents 9.89 exaFLOP/s (EFLOP/s) of dense FP16 peak, injects 500 TB/s into the network fabric, and draws 7 MW for its GPUs alone before support hardware. Applying Lecture 1's MTTF/$N$ rule at a planning MTTF of 50,000 hours per GPU with independent failures gives $50{,}000 / 10{,}000 = 5$ hours between GPU failures. A two-week run of 336 hours therefore expects roughly 67 GPU faults alongside correlated power and cooling incidents; Lecture 7 sizes checkpoint intervals.
+    The photo shows Frontier, the supercomputer from the power chart, and it gives a sense of the size of the machine we are discussing. Imagine a hall like this filled with 10,000 H100s that all work on one job.
 
-    \notecue{Watch for}{Frontier is an AMD supercomputer shown only for hall scale rather than an H100 pod. Counting GPUs alone gives 5 hours; host, NIC, and software faults arrive even faster.}
+    A single GPU is quite reliable. As in Lecture 1, we assume that it runs for 50,000 hours on average before it fails, which is several years. With 10,000 of them, however, we divide by 10,000, and some GPU fails about every five hours. A run of two weeks should expect about 67 of these failures. In a synchronous job, each one can stop everything.
 
-    \notecue{Next}{Translate sustained share of peak $\eta$ into the GPU-hours required for capacity planning.}
+    At this scale, failure is part of normal operation. The design question is how quickly the job recovers and how much work it loses, and Lecture 7 answers it with checkpoints.
+
+    \notecue{Watch for}{Five hours is an average, and the calculation assumes that GPUs fail independently. It also counts only GPUs. Network cards, host processors, and software fail too, so real interruptions come more often.}
   }
 \end{frame}
 
-\begin{frame}{A run planned at peak needs $1/\eta$ times the GPU-hours}
+\begin{frame}{At 40\% of peak, a run needs 2.5 times the GPU-hours}
   \centering
-  \mlsyssteps[width=0.90\textwidth,height=3.2cm,keepaspectratio]{eta_hours_step}{2}\\[0.35cm]
-  \uncover<2->{{\normalsize Memory stalls \textbullet{} dependencies \textbullet{} communication \textbullet{} launch overhead \textbullet{} slow devices}\\[0.15cm]
-  {\small $\eta$: the measured share of peak; compare only at matched precision, FLOP convention, and scale.}}
+  \mlsyssteps[width=0.90\textwidth,height=3.5cm,keepaspectratio]{eta_hours_step}{2}\\[0.3cm]
+  \uncover<2->{{\small The lost time is memory stalls, dependencies, communication, launch overhead, and slow devices.}\\[0.15cm]
+  {\small GPU-hours needed $=$ GPU-hours at peak $/\ \eta_{\text{hw}}$, where $\eta_{\text{hw}}$ is the measured share of peak.}}
   \mlsyscredit{Compute Infrastructure, \S2.4.1. MFU as a fleet measure: Lecture 9.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    A pod's datasheet peak never equals delivered rate, so planning scales peak-based budgets by $1/\eta$, where here $\eta$ denotes overall sustained share of peak across single-chip and multi-GPU losses rather than Lecture 1's scaling efficiency alone. A naive plan of 1,000 GPU-hours at peak expands to $1 / 0.4 = 2.5\times$ as much time, or 2,500 GPU-hours, at 40\% of peak. Five losses consume the missing 60\%, namely memory stalls, data dependencies, collective communication, kernel launch overhead (host submission and startup time per GPU kernel), and Lecture 1's stragglers, where one GPU running 2.5\% slow paces the synchronous step. Even doubling peak with 8-bit floating-point (FP8) does not halve runtime, because only eligible matrix operations accelerate and numerical accuracy requires validation.
+    Failures are only one of the ways a pod loses time. Suppose a team calculates from the datasheet that a run needs 1,000 GPU-hours. If the hardware sustains only 40\% of its peak, the run needs 2,500. The team divides by 0.4, and the bill grows by a factor of 2.5.
 
-    \notecue{Watch for}{Compare sustained utilization or MFU only at matched precision, FLOP-counting rules (which operations count as model work), and cluster scale (Lecture 9).}
+    We have already met most of the reasons. Arithmetic units wait for memory, as in the opening example. They wait for earlier operations to finish, and they wait for data from other GPUs. Starting each piece of work on the GPU takes time as well. Finally, chips of the same model do not all run at the same speed. If one GPU is 2.5\% slower than the others, a synchronous step can slow by up to that much, because everyone waits for it.
 
-    \notecue{Next}{Chain every efficiency factor together for the 175B model on 8,192 H100s.}
+    The symbol $\eta_{\text{hw}}$ stands for the share of peak that the hardware sustains. A plan needs a measured value, or at least a cautious estimate.
+
+    \notecue{Watch for}{This share includes losses inside each chip. The plain $\eta$ of Lecture 1 is scaling efficiency, which covers only the losses from adding devices. The next slide keeps the two apart.}
   }
 \end{frame}
 
-\begin{frame}{The 175B run: 12.0 hours of compute becomes 25.5 hours}
+\begin{frame}{The 175B run: 24.0 hours of compute becomes 56.0 hours}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{pod_chain_step}{3}\\[0.05cm]
-  {\small $3.15\times10^{23}$ FLOPs ($C \approx 6ND$, 300B tokens) on 8,192 H100s at 1,979 TFLOP/s FP8.}
-  \mlsyscredit{Compute Infrastructure, Napkin Math 2.4. Efficiency 0.45, scaling 0.56, and the 3, 10, and 5 percent allowances are scenario assumptions; the 5.4 h at full peak is derived.}
+  {\small $3.15\times10^{23}$ FLOPs ($C \approx 6ND$, 300B tokens) on 8,192 H100s at 989 TFLOP/s FP16.}
+  \mlsyscredit{Compute Infrastructure, Napkin Math 2.4. Efficiency 0.45, scaling 0.51, and the 3, 10, and 5 percent allowances are scenario assumptions; the 10.8 h at full peak is derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Chaining every loss factor applies Napkin Math 2.4 to Lecture 1's $3.15 \times 10^{23}$ FLOPs ($C \approx 6ND$ on 300B tokens) across 8,192 H100s at 1,979 TFLOP/s FP8 peak. Full FP8 peak sets a derived 5.4-hour floor, and dividing by 0.45 local efficiency creates the largest multiplicative slowdown, reaching 12.0 hours of compute ($T_{\text{compute}}/N$). Next, dividing by 0.56 modeled scaling efficiency imposes the largest multi-GPU loss, stretching runtime from that 12.0-hour base to 21.4 hours (addressed in Lectures 5 and 6). Finally, operational allowances for checkpoints ($\times 1.03$), failures ($\times 1.10$), and maintenance ($\times 1.05$) bring the total to 25.5 hours. Only 21\% ($5.4 / 25.5$) of purchased FP8 peak becomes training progress.
+    We can now follow the 175B run through all of its losses, one bar at a time. The run needs $3.15 \times 10^{23}$ operations, the total we worked out for GPT-3 in Lecture 1, and it uses 8,192 H100s. If every chip ran at its peak, it would finish in 10.8 hours.
 
-    \notecue{Watch for}{The 0.45, 0.56, and 3/10/5\% figures are stated scenario inputs. Real calendar time stretches further once waiting in the job queue and failed experiments are included.}
+    No chip does. We assume that each one sustains 45\% of its peak on its own work, and the time becomes 24.0 hours. Then the GPUs must work together. At this size we assume a scaling efficiency of 0.51, the share of the step that computed in Lecture 1, so communication and waiting nearly double the time, to 47.1 hours. Saving checkpoints, recovering from failures, and maintenance add the last three bars and bring the total to 56.0 hours.
 
-    \notecue{Next}{Diagnose which physical limit governs four contrasting ML workloads.}
+    Compare the first bar with the last. Only 19\% of the speed we bought became training progress. The two largest losses arise inside each chip and in making the chips work together.
+
+    \notecue{Watch for}{The efficiencies and the allowances for overhead are assumptions of this scenario. Real schedules also include time in the job queue and failed experiments, so they run longer.}
   }
 \end{frame}
 
@@ -688,22 +687,20 @@
     175B training, large batch & \only<1|handout:0>{?}\only<2-|handout:1>{compute, then interconnect} & \only<2-|handout:1>{sustained throughput} \\
     70B decode, batch 1 & \only<1|handout:0>{?}\only<2-|handout:1>{memory bandwidth} & \only<2-|handout:1>{GB/s per dollar} \\
     Recommender, 10 TB tables & \only<1|handout:0>{?}\only<2-|handout:1>{memory capacity} & \only<2-|handout:1>{GB per dollar, host DRAM} \\
-    Mixture of experts & \only<1|handout:0>{?}\only<2-|handout:1>{fabric bisection} & \only<2-|handout:1>{AllToAll bandwidth} \\
+    Mixture of experts & \only<1|handout:0>{?}\only<2-|handout:1>{network bandwidth} & \only<2-|handout:1>{all-to-all bandwidth} \\
     \bottomrule
   \end{tabular}\\[0.3cm]
   {\small\uncover<2->{Hardware selection diagnoses the limiting constraint, then compares useful work per dollar.}}
   \mlsyscredit{Compute Infrastructure, \S2.8 (table 17), Lighthouse 2.1 (Archetype B), \S2.8 (Mixtral-8x7B: 12.9B of 46.7B parameters active).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Dense training is only one workload shape. Hardware selection diagnoses the limiting resource first, then compares useful work per dollar. In row four, a sparse Mixture-of-Experts (MoE) model such as Mixtral-8x7B routes each token to a few expert subnetworks across GPUs (activating 12.9B of 46.7B parameters). Before reading on, name the limiting constraint for all four rows.
+    The run we just followed is dense training, and other workloads meet other walls first. The table lists four. The last one, a mixture of experts, is a model that sends each token to only a few of its many subnetworks, which may sit on different GPUs. For each one, name the resource that runs out first.
 
-    \notecue{Check}{Large-batch 175B training hits FLOP/s per chip, then NVLink within nodes and InfiniBand across nodes (sustained throughput). Batch-1 70B decode hits HBM bandwidth (GB/s per dollar). A 10 TB recommender's embedding tables (Archetype B, Lecture 1) overflow HBM into host DRAM capacity (GB per dollar). MoE routing sends distinct token batches between GPU pairs via AllToAll across fabric bisection (Lecture 3). A tempting mistake marks all four compute-limited because all four run on GPUs.}
+    \notecue{Check}{Large-batch training sits on the flat part of the roofline, so it needs arithmetic, and then links as it spreads over more nodes. Decode for one user is our opening example, and memory bandwidth limits it. The recommender's 10 TB of tables will not fit in GPU memory, so capacity comes first. In the mixture of experts, tokens travel between every pair of GPUs, so the network sets the limit. All four run on GPUs, so it is easy to assume that arithmetic limits them all, but it comes first in only one row.}
 
-    \notecue{Watch for}{One workload can switch walls with scale, compute-bound on one chip yet communication-bound across a pod.}
+    \notecue{Watch for}{The limit can change with scale. A job limited by arithmetic on one chip may be limited by communication on a pod.}
 
     \notecue{Teach}{Give pairs two minutes to fill in the middle column before revealing the answers.}
-
-    \notecue{Next}{With pod sizing and workload diagnosis complete, step back across all four scales to test how much H100 peak survives.}
   }
 \end{frame}
 
@@ -712,32 +709,31 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This closing section gathers our four scales into one answer to the driving question, tests four common procurement misconceptions, and distills the lecture's takeaways.
-
-  \notecue{Next}{Compare the H100's advertised ceiling against the share that becomes real progress across four regimes.}
+  We have climbed from one chip to a pod, and we can return to the question we started with. This section compares what the datasheet promises with what a fleet receives. It then tests four common beliefs about buying hardware and collects the main points.
 }
 \mlsysdivider{How much of the datasheet does the fleet receive?}{Compute Infrastructure, \S2.10 and \S2.11}
 \section{Wrap-Up}
 
-\begin{frame}{Of the H100's datasheet peak, a fraction becomes progress}
+\begin{frame}{Only a fraction of the H100's datasheet peak becomes progress}
   \begin{columns}[c]
     \begin{column}{0.66\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.3cm,keepaspectratio]{delivered.pdf}\\[0.04cm]
-      {\footnotesize Decode: FP16 bound. Local: FP8 assumed. Llama 3: BF16 measured. 8,192 GPUs: FP8 derived.}
+      \centering\safeimg[width=\textwidth,height=5.4cm,keepaspectratio]{delivered.pdf}
     \end{column}
     \begin{column}{0.31\textwidth}
-      \centering\mlsysphoto[width=0.88\textwidth,height=2.2cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.1cm]
-      {\small Around each chip: 33.5 kW per rack, and a failure every 5 h at 10,000 GPUs.}
+      \centering\mlsysphoto[width=\textwidth,height=3.2cm,keepaspectratio,trim=240 90 200 130,clip]{nvidia-h100-pcie.jpg}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{PCIe card shown; the numbers are for the SXM module.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Compute Infrastructure, Ex.\ 2.2 (0.34\%), Napkin 2.4 (45\%, 21\% derived). Llama 3 405B: Dubey et al.\ 2024, Table 4 (41\% BF16 MFU). Photo: Geekerwan, CC BY 3.0, Commons.}
+  \mlsyscredit{Compute Infrastructure, Ex.\ 2.2 (0.34\%), Napkin 2.4 (45\%, 19\% derived). Llama 3 405B: Dubey et al.\ 2024, Table 4 (41\% BF16 MFU). Photo: Geekerwan, CC BY 3.0, Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Returning to the opening H100 datasheet (989 TFLOP/s dense FP16 and 1,979 TFLOP/s FP8) answers today's driving question across four regimes. Our opening batch-1 decode hook is bounded at 0.34\% of FP16 peak, while local training assumes 45\% of FP8 peak. Recalling Lecture 1, Meta's Llama 3 405B reached 41\% measured BF16 MFU across 16,384 H100s (Dubey et al., 2024, Table 4). The 8,192-GPU scenario converts 21\% of FP8 peak into end-to-end progress ($5.4 / 25.5$ h). Around every chip sit 33.5 kW racks and 5-hour GPU failure intervals at 10,000-GPU scale, so procurement belongs on measured sustained throughput rather than peak specifications.
+    This is the same H100 we began with, and its datasheet still says 989 TFLOP/s. The bars show how much of that peak different jobs can use.
 
-    \notecue{Watch for}{Every bar states its own numerical precision and basis (bound, assumed, measured, or derived). Never compare bars without matching precision and denominator.}
+    When the chip serves one user, memory bandwidth holds it below 1\%. When it trains on its own part of a model, we assumed 45\%. Meta measured 41\% while training Llama 3 405B on 16,384 of these chips. In our scenario with 8,192 GPUs, 19\% remains once we count communication, checkpoints, failures, and maintenance.
 
-    \notecue{Next}{Decide whether four common hardware infrastructure claims are true or false.}
+    The chip is the same in every row. What changes is the workload and the system around it, including the memory, the links, the power, and the parts that fail. That answers the question of the day. Peak speed is where a plan starts, and the four walls decide how much of it we keep. A buyer should therefore compare sustained speed on the intended workload.
+
+    \notecue{Watch for}{The bars rest on different kinds of evidence, as their labels say. Two of them also cover different losses, since Meta's figure does not count time lost to checkpoints and restarts. They should not be read as a ranking.}
   }
 \end{frame}
 
@@ -749,39 +745,52 @@
     \toprule
     \textbf{Claim} & \textbf{Verdict} \\
     \midrule
-    More GPUs scale training speed linearly. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{RedLine}{False.}} 1,024 to 8,192 GPUs: 8$\times$ hardware, 5.4$\times$ speed.} \\
+    More GPUs scale training speed linearly. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{RedLine}{False.}} 1,024 to 8,192 GPUs: 8$\times$ hardware, 5.0$\times$ speed.} \\
     Size cooling for the average power draw. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{RedLine}{False.}} Synchronized phases push many GPUs to 700 W together.} \\
-    Enough HBM capacity settles the choice. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{RedLine}{False.}} 192 GB at 2.04 TB/s: 69.2 ms; 80 GB HBM3, INT8: 21 ms.} \\
+    A GPU with less memory can serve a 70B model faster. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{GreenLine}{True.}} 192 GB at 2.04 TB/s: 69.2 ms; 80 GB HBM3, INT8: 21 ms.} \\
     All GPU-hours are equivalent. & \only<1|handout:0>{?}\only<2-|handout:1>{\textbf{\textcolor{RedLine}{False.}} H100: 7.9$\times$ a V100's FP16 peak.} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Compute Infrastructure, \S2.10. Scaling efficiencies 0.83 and 0.56 are modeled.}
+  \mlsyscredit{Compute Infrastructure, \S2.10. Scaling efficiencies 0.81 and 0.51 are modeled.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Single-number procurement rules fail across these regimes. Before reading on, mark all four \S2.10 claims true or false and name the physical limit refuting each.
+    If the datasheet peak is a poor guide, we should be suspicious of any rule that uses a single number. Here are four claims to test. Before reading on, mark each one true or false, and name the wall that decides it.
 
-    \notecue{Check}{All four are false, collapsing multi-dimensional limits onto one scalar. (1) Comparing 1,024 GPUs (0.83 modeled scaling efficiency) to 8,192 (0.56) yields only $8 \times 0.56 / 0.83 = 5.4\times$ speed for $8\times$ hardware, and when added communication overhead exceeds compute savings, more GPUs can even slow training. (2) Synchronized barriers push GPUs to 700 W together, causing thermal throttling (clock slowdown) if cooling matches average draw. (3) 192 GB of older, slower 2.04 TB/s HBM2e gives a 69.2 ms floor, whereas 80 GB HBM3 using 8-bit integer (INT8) weights halves FP16 bytes so the weights fit before live state and halves the H100 decode floor to 21 ms. (4) One H100 delivers $7.9\times$ a V100's FP16 peak, so GPU-hours differ across generations.}
+    \notecue{Check}{Only the third is true. In the job that opened Lecture 1, from 1,024 to 8,192 GPUs, modeled scaling efficiency falls from 0.81 to 0.51, so eight times the hardware gives only five times the speed. Cooling sized for average power fails when synchronized GPUs reach 700 W together, and the chips then slow down to protect themselves. The third is true because large memory settles only whether a model fits. The 192 GB option holds the 70B model but reads it slowly, while the 80 GB option holds an 8-bit version and reads it three times faster. Finally, an hour on an H100 offers 7.9 times the peak arithmetic of an hour on a V100, so GPU-hours from different generations cannot simply be added.}
 
-    \notecue{Teach}{Poll T or F on all four before revealing verdicts. If many mark (3) true, revisit the two-tests slide.}
-
-    \notecue{Next}{Summarize Lecture 2's five takeaways.}
+    \notecue{Teach}{Poll true or false on all four before revealing the verdicts. If many mark the third one false, return to the slide on capacity and bandwidth.}
   }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.22cm}
-    \item Four walls limit performance at four scales; relieving one exposes the next.
-    \item Capacity decides fit; the roofline shows whether bandwidth or compute limits throughput.
-    \item Each boundary costs about 10$\times$ in bandwidth, so frequent traffic stays on fast links.
-    \item Watts per rack, cooling class, and failure domains bound installable compute.
-    \item Planning on sustained throughput turned 12.0 compute hours into 25.5.
-  \end{itemize}
+  \begin{takerows}{5}
+    \take{The Walls}{The four walls are memory, communication, power, and reliability, and easing one exposes the next.}{\takepic{%
+    \draw[->,midgray,line width=0.9pt] (0.05,0.93) -- (2.55,0.93);
+    \foreach \x/\c/\f in {0.03/BlueLine/BlueL,0.69/OrangeLine/OrangeL,1.35/midgray/{midgray!12},2.01/RedLine/RedL} \draw[\c,fill=\f,line width=1.2pt,rounded corners=1.5pt] (\x,0.03) rectangle ++(0.56,0.72);}}
+    \take{Accelerator}{Memory size decides whether a model fits, and memory bandwidth often decides how fast it runs.}{\takepic{%
+    \draw[midgray,line width=0.8pt] (0,0) -- (1,0) (1.3,0) -- (2.6,0);
+    \fill[BlueLine] (0.32,0) rectangle (0.68,0.96); \draw[RedLine,line width=1.4pt,dashed] (0,0.544) -- (1,0.544);
+    \foreach \x/\h in {1.38/0.96,1.8/0.584,2.22/0.244} \fill[BlueLine] (\x,0) rectangle ++(0.3,\h);}}
+    \take{Node}{Bandwidth drops about ninefold at the edge of a node, so frequent traffic should stay inside it.}{\takepic{%
+    \draw[midgray,line width=0.8pt] (0,0) -- (0,1);
+    \fill[BlueLine] (0,0.72) rectangle (0.48,0.95); \fill[OrangeLine] (0,0.39) rectangle (1.36,0.62); \fill[VioletLine] (0,0.06) rectangle (2.32,0.29);
+    \draw[<->,RedLine,line width=0.9pt] (1.38,0.5) -- (2.32,0.5);
+    \node[font=\scriptsize\bfseries,text=RedLine,inner sep=0pt] at (1.85,0.74) {9$\times$};}}
+    \take{Rack}{A building's power, cooling, and shared points of failure limit how much hardware it can hold.}{\takepic{%
+    \draw[RedLine,fill=RedL,line width=1.3pt,rounded corners=1.5pt] (0.03,0.03) rectangle (2.57,0.97);
+    \draw[midgray,fill=midgray!12,line width=1pt,rounded corners=1.5pt] (0.22,0.09) rectangle (2.38,0.8);
+    \draw[midgray,fill=midgray!22,line width=1pt,rounded corners=1.5pt] (0.44,0.15) rectangle (2.16,0.63);
+    \draw[mlsysaccent,fill=BlueL,line width=1.1pt,rounded corners=1.5pt] (0.7,0.2) rectangle (1.9,0.47);}}
+    \take{Pod}{Plan with sustained speed, which was only 19\% of datasheet peak in our 175B run.}{\takepic{%
+    \draw[midgray,line width=0.8pt] (0,0) -- (2.6,0);
+    \foreach \x/\b/\t/\c in {0.1/0/0.185/midgray,0.62/0/0.411/OrangeLine,1.01/0.411/0.807/VioletLine,1.4/0.807/0.831/BlueLine,1.79/0.831/0.914/RedLine,2.18/0.914/0.96/midgray} {\fill[midgray!25] (\x,0) rectangle ++(0.33,\b); \fill[\c] (\x,\b) rectangle (\x+0.33,\t);}
+    \node[font=\scriptsize\bfseries,text=midgray,inner sep=0pt] at (0.265,0.35) {19\%};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Together, these five takeaways answer today's driving question from chip to pod. Four physical walls cascade across four scales. Capacity and bandwidth require separate tests, checking first whether the model fits in memory and then applying the roofline to see whether bandwidth or compute limits speed. Each physical boundary cuts bandwidth roughly $10\times$, rack power and failure domains bound installable compute, and planning on sustained throughput turns 12.0 compute hours into 25.5 pod hours.
+    These five points retrace the climb. The first one is the map, with four walls at four scales. The next three belong to the accelerator, the node, and the rack. A model must fit and its bytes must arrive quickly, traffic that occurs often must stay on fast links, and the building limits how much hardware can be installed. The last point belongs to the pod, where a plan has to use the speed that the system sustains.
 
-    \notecue{Next}{Consider three open infrastructure questions that outlast any single hardware generation.}
+    The next time someone asks which chip is fastest, begin with a different question. Which wall will the workload meet first?
   }
 \end{frame}
 
@@ -803,18 +812,16 @@
   \mlsyscredit{Photo: Visitor7, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
-    Today's calculations guide near-term sizing, yet three long-horizon infrastructure trade-offs remain open. Facilities built for 15 to 20 years must plan for roughly 19\% annual chip-TDP growth and the roughly 100 kW air-to-liquid transition. Chip teams weigh specialized silicon against evolving model architectures, and operators balance redundant CDUs against faster checkpointing.
+    Some questions remain open even when all the calculations are right. The first is about time. A building lasts 15 to 20 years, while the power rating of accelerators has grown by about 21\% a year, so its designers must plan for chips that do not exist yet. The other two are about where to place a bet. A specialized chip bets on today's models, and a facility must divide its money between preventing failures and recovering from them.
 
     \notecue{Teach}{For a 50-minute class, skip this slide or assign one question as a short reflection.}
-
-    \notecue{Next}{The next slide provides Chapter 2 reading and primary references.}
   }
 \end{frame}
 
 \begin{frame}{Read and explore}
   \small
   \begin{itemize}\setlength{\itemsep}{0.05cm}
-    \item \textbf{Read:} Compute Infrastructure, \S2.3, \S2.5, \S2.6, \S2.7; the chapter's self-check questions; redo Napkin Math 2.4 with a scaling efficiency of 0.83.
+    \item \textbf{Read:} Compute Infrastructure, \S2.3, \S2.5, \S2.6, \S2.7; the chapter's self-check questions; redo Napkin Math 2.4 with a scaling efficiency of 0.81.
     \item \textbf{Explore:} \emph{Node PCIe and NUMA Topology} (\S2.5.1) on mlsysbook.ai/vol2/.
     \item Jouppi et al., ``In-Datacenter Performance Analysis of a Tensor Processing Unit,'' ISCA 2017.
     \item Williams, Waterman, and Patterson, ``Roofline,'' CACM 2009.
@@ -824,9 +831,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 2 (\S2.3, \S2.5, \S2.6, \S2.7), work the self-checks, and explore the online interactive figure \emph{Node PCIe and NUMA Topology}. Redo Napkin Math 2.4 with 0.83 scaling efficiency to see how directly scaling shifts wall-clock hours. The five papers supply the primary data behind today's charts, covering Jouppi et al. on the TPU, Williams et al. on the Roofline, Barroso et al. on the warehouse-scale computer (WSC), Pilz et al. and Epoch AI on power trends, and Dubey et al. on Llama 3 interruptions.
-
-    \notecue{Next}{The closing slide transitions from the node boundary into Lecture 3's network fabrics.}
+    The best way to review this lecture is to redo the calculation for the 175B run with a scaling efficiency of 0.81 in place of 0.51, and see how many hours it saves. The interactive figure lets you trace the paths inside a server for yourself. Among the references, Williams et al. is short and introduces the roofline, Jouppi et al. tells the story of the first TPU, and Barroso et al. treats the whole building as one computer. Pilz et al. and Epoch AI supply the data behind the power charts.
   }
 \end{frame}
 
@@ -834,14 +839,14 @@
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} NETWORK FABRICS}}\\[0.5cm]
   {\LARGE\bfseries What decides how long a collective takes\\on a real fabric?}\\[0.4cm]
-  {\normalsize\textcolor{midgray}{Today the staircase fell 9$\times$ at the node boundary. The next lecture follows the wires beyond it.}}\\[0.3cm]
+  {\normalsize\textcolor{midgray}{Today bandwidth fell 9$\times$ at the edge of the node. Next we follow the wires beyond it.}}\\[0.3cm]
   \safeimg[width=0.4\textwidth,height=2.2cm,keepaspectratio]{infiniband-switch-cables.jpg}
   \mlsyscredit{Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Today's bandwidth staircase dropped $9\times$ the instant traffic crossed out of the eight-GPU node. Lecture 3 follows those InfiniBand and Ethernet wires across rack switches and multi-tier cluster links to ask what governs collective completion time on a real fabric.
+    Today we saw bandwidth fall by a factor of nine at the edge of the node, and we treated everything beyond that edge as a single link. A real network has many links and many switches, and thousands of GPUs use them at the same moment. The next lecture follows the traffic out of the node and asks what decides how long a collective, an exchange that involves many GPUs, takes to finish.
 
-    \notecue{Next}{Lecture 3 opens with a 2016 Microsoft freeze on lossless Ethernet (which pauses senders rather than dropping packets), triggered by a single dead server.}
+    \notecue{Next}{Lecture 3 opens with a network in which one dead server stopped traffic that had nothing to do with it. How could that happen?}
   }
 \end{frame}
 
