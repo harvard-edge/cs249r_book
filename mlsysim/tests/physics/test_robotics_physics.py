@@ -242,24 +242,24 @@ def test_canfd_frame_bits_8_bytes():
     assert f["data_field_bytes"] == 8
     assert f["crc_bits"] == 17 and f["fixed_stuff_bits"] == 6
     # Stuffed run SOF..data = 17 + 5 + 64 = 86 bits -> floor(85/4) = 21 stuff bits;
-    # 4 of them fall in the 17 nominal-rate arbitration bits.
-    assert f["stuff_bits_nominal"] == 4 and f["stuff_bits_data"] == 17
-    # Nominal: 17 + 13 (CRC delim, ACK, ACK delim, EOF 7, IFS 3) + 4 = 34
-    assert f["bits_nominal"] == 34
-    # Data: ESI 1 + DLC 4 + 64 + stuff count 4 + CRC 17 + fixed stuff 6 + 17 = 113
-    assert f["bits_data"] == 113
+    # 3 of them (after bits 5, 9, 13) are sent before BRS; the one after BRS is at the data rate.
+    assert f["stuff_bits_nominal"] == 3 and f["stuff_bits_data"] == 18
+    # Nominal: 17 + 12 (ACK, ACK delim, EOF 7, IFS 3) + 3 = 32
+    assert f["bits_nominal"] == 32
+    # Data: ESI 1 + DLC 4 + 64 + stuff count 4 + CRC 17 + fixed stuff 6 + CRC delim 1 + 18 = 115
+    assert f["bits_data"] == 115
 
 
 def test_canfd_frame_bits_crc21_padding_and_extended():
     f = calc_canfd_frame_bits(64)
     assert f["crc_bits"] == 21 and f["fixed_stuff_bits"] == 7
-    assert f["bits_data"] == 5 + 512 + 4 + 21 + 7 + ((17 + 5 + 512 - 1) // 4 - 4)
+    assert f["bits_data"] == 5 + 512 + 4 + 21 + 7 + 1 + ((17 + 5 + 512 - 1) // 4 - 3)
     # 9 bytes pad up to the 12-byte data field; 17 < 20 keeps CRC-17.
     assert calc_canfd_frame_bits(9)["data_field_bytes"] == 12
     assert calc_canfd_frame_bits(17)["crc_bits"] == 21
     # Extended identifier: 36 nominal arbitration bits.
     ext = calc_canfd_frame_bits(8, extended_id=True, worst_case_stuffing=False)
-    assert ext["bits_nominal"] == 36 + 13
+    assert ext["bits_nominal"] == 36 + 12
     with pytest.raises(ValueError):
         calc_canfd_frame_bits(65)
 
@@ -273,16 +273,16 @@ def test_canfd_bus_utilization():
         baud_data=Q_("5.0 Mbps"),
         cycle_time=Q_("1.0 ms"),
     )
-    # t_frame = 34 bits / 1 Mbps + 113 bits / 5 Mbps = 34 + 22.6 = 56.6 us
-    assert res["t_tx"].to("us").magnitude == pytest.approx(56.6, rel=1e-9)
+    # t_frame = 32 bits / 1 Mbps + 115 bits / 5 Mbps = 32 + 23 = 55 us
+    assert res["t_tx"].to("us").magnitude == pytest.approx(55.0, rel=1e-9)
     assert res["n_frames"] == 18
-    # 18 * 56.6 = 1018.8 us > 1 ms
-    assert res["t_total_tx"].to("us").magnitude == pytest.approx(1018.8, rel=1e-9)
-    assert res["utilization"] == pytest.approx(1.0188, rel=1e-9)
-    assert res["is_schedulable"] is False
+    # 18 * 55 = 990 us: inside 1 ms, with less than one frame time to spare
+    assert res["t_total_tx"].to("us").magnitude == pytest.approx(990.0, rel=1e-9)
+    assert res["utilization"] == pytest.approx(0.99, rel=1e-9)
+    assert res["is_schedulable"] is True
     # One bus per limb: the 7-joint arm bus fits the serialization check.
     arm = calc_canfd_bus_utilization(num_axes=7)
-    assert arm["t_total_tx"].to("us").magnitude == pytest.approx(792.4, rel=1e-9)
+    assert arm["t_total_tx"].to("us").magnitude == pytest.approx(770.0, rel=1e-9)
     assert arm["is_schedulable"] is True
     # Without stuffing the frame is shorter (lower bound, not a WCRT input).
     lo = calc_canfd_bus_utilization(num_axes=9, worst_case_stuffing=False)

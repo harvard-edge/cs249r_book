@@ -234,10 +234,10 @@ def test_vol4_ch04_fieldbus_schedulability():
         cycle_time=cycle_time,
     )
 
-    check(abs(one_bus["t_tx"].to(microsecond).magnitude - 56.6) < 1e-6, f"Unexpected CAN FD frame time: {one_bus['t_tx']}")
-    check(abs(one_bus["t_total_tx"].to(microsecond).magnitude - 1018.8) < 1e-6, f"Unexpected single-bus total: {one_bus['t_total_tx']}")
-    check(one_bus["utilization"] > 1.0, "One CAN FD bus for 9 axes must overrun the 1.0 ms cycle")
-    check(abs(arm_bus["t_total_tx"].to(microsecond).magnitude - 792.4) < 1e-6, f"Unexpected arm-bus total: {arm_bus['t_total_tx']}")
+    check(abs(one_bus["t_tx"].to(microsecond).magnitude - 55.0) < 1e-6, f"Unexpected CAN FD frame time: {one_bus['t_tx']}")
+    check(abs(one_bus["t_total_tx"].to(microsecond).magnitude - 990.0) < 1e-6, f"Unexpected single-bus total: {one_bus['t_total_tx']}")
+    check(0 < cycle_time - one_bus["t_total_tx"] < one_bus["t_tx"], "One CAN FD bus for 9 axes leaves less than one frame time")
+    check(abs(arm_bus["t_total_tx"].to(microsecond).magnitude - 770.0) < 1e-6, f"Unexpected arm-bus total: {arm_bus['t_total_tx']}")
     check(arm_bus["utilization"] < 1.0 and base_bus["utilization"] < 1.0, "Per-limb buses pass serialization")
     check(abs(ethercat["t_cycle_total"].to(microsecond).magnitude - 22.04) < 1e-6, f"Unexpected EtherCAT total: {ethercat['t_cycle_total']}")
     check(ethercat["utilization"] < 0.05, "EtherCAT utilization must be under 5%")
