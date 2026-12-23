@@ -1,6 +1,6 @@
 import { SOCRATIQ_API_BASE, SHARED_PROVIDER, MAX_OUTPUT_TOKENS } from '../src_shared/provider-config.js';
 import { ATTEMPT_VERDICTS, buildTutorSystemPrompt, normalizeCheckKey, normalizeConfidence, normalizeMode, TUTOR_MODES } from '../src_shared/tutor-policy.mjs';
-import { readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
+import { DECLINED_MESSAGE, readActiveByokConfig, buildByokRequest, parseByokEvent, redactSecrets } from '../src_shared/byok-provider.js';
 import { learnerCalibration } from '../src_shared/calibration.mjs';
 
 const DEFAULT_ENDPOINT = `${SOCRATIQ_API_BASE}/ai/stream`;
@@ -538,7 +538,8 @@ export function createExplanationRequest({
       if (gapAfterText) throw gapError();
 
       if (controller.signal.aborted) throw abortError(controller.signal, timedOut, cancelledByCaller);
-      if (!sawContent) {
+      // A personal model can be cut off while thinking, or decline, before any text arrives.
+      if (!sawContent && !(usingByok && finishReason && finishReason !== 'stop')) {
         throw new Error(malformedEvents
           ? (usingByok ? 'The custom AI provider returned an unreadable stream.' : 'The explanation service returned an unreadable stream.')
           : 'The explanation service returned no answer. Please try again.');
@@ -546,7 +547,9 @@ export function createExplanationRequest({
       if (finishReason === 'length') throw new Error('The explanation was cut off before it finished. Please try again.');
       if (finishReason && finishReason !== 'stop') {
         // A provider stop such as a content filter is not a cut-off: its partial text is not kept.
-        const stopped = new Error('The explanation service could not finish this answer. Please try again.');
+        const stopped = new Error(usingByok
+          ? DECLINED_MESSAGE
+          : 'The explanation service could not finish this answer. Please try again.');
         stopped.discardPartial = true;
         throw stopped;
       }

@@ -132,7 +132,7 @@ import {
 import { MessageObserver } from "./libs/utils/observers/message_observer.js";
 import { initKnowledgeGraph } from "./components/visualizations/KnowledgeGraph.js";
 import { fillPromptTemplate } from "./libs/utils/prompt_templater.js";
-import { tryMultipleProvidersStream, tryMultipleProvidersSingle, callCloudflareAgent } from "./libs/agents/cloudflareAgent.js";
+import { tryMultipleProvidersStream, tryMultipleProvidersSingle, callCloudflareAgent, currentService } from "./libs/agents/cloudflareAgent.js";
 import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
 import {
   initializeSocratiqDB,
@@ -825,7 +825,22 @@ async function loadContentAndRetrieveDetails(shadowEle) {
   return lastSavedID;
 }
 
-//  TODO: add user input
+// The text to copy of an answer that stopped early, with a lasting note. The
+// follow-up questions come after %%%, so the note goes before it.
+function withIncompleteNote(answer, message) {
+  const end = answer.includes("%%%") ? answer.indexOf("%%%") : answer.length;
+  return `${answer.slice(0, end)}\n\n> ${message}\n\n---\n---\n---\n${answer.slice(end)}`;
+}
+
+// On screen the note is added after rendering, because Markdown that stops
+// halfway, such as an open link or image, can swallow text that follows it.
+async function showIncompleteAnswer(answer, message, clone, userInput) {
+  await updateMarkdownPreview(answer, clone, 0, '', userInput);
+  const note = document.createElement("blockquote");
+  note.textContent = message;
+  clone.querySelector(".streamdown-wrapper")?.append(note);
+}
+
 // One answer at a time writes to a message. The lock is a property, so it is
 // never saved with the chat, and an older answer cannot release a newer one.
 function lockMessage(message) {
@@ -904,13 +919,20 @@ async function handleGeneralAction(
 
     // Once all chunks have been processed, use the complete response
     // updateMarkdownPreview(accumulatedResponse);
+    accumulatedResponse += "\n\n---\n---\n---\n\n";
   } catch (error) {
     console.error("Error processing streamed response:", error);
-    alert(shadowRoot, error + ". Please try again.", "error");
+    if (error.incomplete) {
+      await showIncompleteAnswer(accumulatedResponse, error.message, clone, userInput);
+      accumulatedResponse = withIncompleteNote(accumulatedResponse, error.message);
+      alert(shadowRoot, error.message, "error");
+    } else {
+      accumulatedResponse += "\n\n---\n---\n---\n\n";
+      alert(shadowRoot, error + ". Please try again.", "error");
+    }
   }
   try {
     // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
-    accumulatedResponse = accumulatedResponse + "\n\n---\n---\n---\n\n";
 
     progressCount += 1;
     showProgressItem(progress, progressCount);
@@ -1332,6 +1354,18 @@ async function handleQueryActionStream(
     await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
   } catch (error) {
     console.error("Error processing streamed response:", error);
+    if (error.incomplete) {
+      // The connection worked, so keep what arrived instead of going offline.
+      const partial = withIncompleteNote(new_ans, error.message);
+      alert(shadowRoot, error.message, "error");
+      await showIncompleteAnswer(new_ans, error.message, clone, text);
+      add_copy_paste_share_buttons(shadowRoot, clone, get_reference_buttons(shadowRoot, clone, []), partial);
+      await removeElementById(clone, "progress");
+      assignAndTrackUniqueIds(clone, ["markdown-preview"]);
+      unlock();
+      await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
+      return;
+    }
     alert(shadowRoot, error + ". Network error.", "error");
 
     await handleOfflineResponse(text, clone, unlock);
@@ -1742,14 +1776,20 @@ function quizPassage(text, sources) {
 async function generateQuiz(params, passage) {
   // Retry only generation. Re-rendering a failed submission or retrying an
   // entire chat action could duplicate a quiz or leave stale loading cards.
+  // Only the service that was asked first may be asked again. The reader decides
+  // whether to send the passage to, or pay for, a different one.
+  const service = currentService();
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
+    if (currentService() !== service) break;
     try {
       const response = await query_agent_groq_serverless(params, token);
       const questions = Array.isArray(response) ? response : Object.values(response ?? {})[0];
       if (validQuiz(questions)) return {questions, offline: false};
-    } catch {
+    } catch (error) {
       // An unavailable provider leaves the captured passage usable offline.
+      // A refused or cut-off answer was already paid for, so do not ask again.
+      if (error.incomplete) break;
     }
   }
   const questions = passage ? createQuiz(passage) : [];

@@ -18,6 +18,9 @@ import {createReaderTour} from './onboarding.js';
 import {
   BYOK_PROVIDERS,
   BYOK_PERSISTED_KEY,
+  byokNeedsKey,
+  isOfficialHost,
+  keepsStoredKey,
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
@@ -168,9 +171,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           <fieldset class="reader-byok-box">
             <legend>Connect your own AI (optional) <button type="button" class="reader-byok-back-inline">← Learning preferences</button></legend>
             <button type="button" class="reader-byok-sso">Sign in with OpenRouter (Gemini / Claude / GPT)</button>
-            <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (gemini-2.5-flash)</option><option value="anthropic">Anthropic Claude (claude-sonnet-4-20250514)</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (gpt-4.1-mini)</option><option value="groq">Groq (openai/gpt-oss-120b)</option><option value="ollama">Local Ollama (gemma3:270m)</option></select></label>
-            <label>Model<input type="text" class="reader-byok-model" value="gemini-2.5-flash" maxlength="160"></label>
-            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
+            <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (${BYOK_PROVIDERS['google-gemini'].defaultModel})</option><option value="anthropic">Anthropic Claude (${BYOK_PROVIDERS.anthropic.defaultModel})</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (${BYOK_PROVIDERS.openai.defaultModel})</option><option value="groq">Groq (${BYOK_PROVIDERS.groq.defaultModel})</option><option value="ollama">Local Ollama (${BYOK_PROVIDERS.ollama.defaultModel})</option></select></label>
+            <label>Model<input type="text" class="reader-byok-model" value="${BYOK_PROVIDERS['google-gemini'].defaultModel}" maxlength="160"></label>
+            <p class="reader-byok-address" id="reader-byok-address" hidden></p>
+            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" aria-describedby="reader-byok-address" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
             <label class="selection-clip-option"><input type="checkbox" class="reader-byok-remember"><span>Remember key in this browser</span></label>
             <div class="reader-preference-actions"><button type="button" class="reader-byok-connect">Connect model</button><button type="button" class="reader-byok-disconnect">Use free shared model</button></div>
             <p class="reader-byok-status" role="status" aria-live="polite"></p>
@@ -302,6 +306,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const byokModelInput = shell.querySelector('.reader-byok-model');
   const byokPortalLink = shell.querySelector('.reader-byok-portal');
   const byokKeyInput = shell.querySelector('.reader-byok-key');
+  const byokAddressNode = shell.querySelector('.reader-byok-address');
   const byokRememberInput = shell.querySelector('.reader-byok-remember');
   const byokConnectBtn = shell.querySelector('.reader-byok-connect');
   const byokDisconnectBtn = shell.querySelector('.reader-byok-disconnect');
@@ -337,16 +342,43 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
+  // The key this form was filled with, as opposed to one the reader entered.
+  let loadedKey = '';
+  // The provider and address it was filled with. Every other provider uses its own address.
+  let loaded = {};
+  const addressFor = (config, provider) => (config.enabled && config.provider === provider ? config.endpoint : BYOK_PROVIDERS[provider].endpoint);
+
+  // Say where a key would go before the reader pastes one. Only the host is
+  // shown, because an address can also carry credentials.
+  function refreshByokAddress(provider) {
+    const endpoint = addressFor(loaded, provider);
+    byokAddressNode.hidden = isOfficialHost({ provider, endpoint });
+    let host = 'an address that cannot be read';
+    try { host = new URL(endpoint).host || host; } catch { /* Keep the general text. */ }
+    // A server on this computer needs no key, and the reader sends it none.
+    const sent = byokNeedsKey({ provider, endpoint }) ? 'questions and key' : 'questions';
+    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your ${sent} go to ${host}, the address set in Study tools.`;
+  }
+
   function refreshByokUI() {
     const cfg = readActiveByokConfig();
     const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
+    loadedKey = cfg.apiKey;
+    loaded = cfg;
     if (byokProviderSelect) byokProviderSelect.value = cfg.provider;
     if (byokModelInput) byokModelInput.value = cfg.model || spec.defaultModel;
     if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
     if (byokRememberInput) byokRememberInput.checked = Boolean(cfg.saveLocally);
     updateByokPortal(cfg.provider);
+    refreshByokAddress(cfg.provider);
+    refreshByokStatus();
+  }
+
+  function refreshByokStatus() {
+    const cfg = readActiveByokConfig();
+    const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
     if (cfg.enabled) {
-      if (modelStatusNode) modelStatusNode.textContent = `Connected: ${spec.shortLabel} (${cfg.model})`;
+      if (modelStatusNode) modelStatusNode.textContent = byokNeedsKey(cfg) ? `${spec.shortLabel} needs its API key` : `Connected: ${spec.shortLabel} (${cfg.model})`;
       if (footnoteLink) footnoteLink.textContent = 'Manage model';
     } else {
       if (modelStatusNode) modelStatusNode.textContent = 'Free shared model';
@@ -374,6 +406,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     byokStatusNode.textContent = '';
     byokModelInput.value = spec.defaultModel;
     updateByokPortal(spec.id);
+    refreshByokAddress(spec.id);
   });
 
   byokSsoBtn?.addEventListener('click', () => {
@@ -386,26 +419,44 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const provider = byokProviderSelect.value;
     const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
     const apiKey = byokKeyInput.value.trim();
-    if (!apiKey && provider !== 'ollama') {
+    // Keep the address saved for this provider, which Study Tools can set.
+    const active = readActiveByokConfig();
+    const sameProvider = active.enabled && active.provider === provider;
+    const endpoint = addressFor(active, provider);
+    if (endpoint !== addressFor(loaded, provider)) {
+      refreshByokUI();
+      byokStatusNode.textContent = `Nothing was sent or saved, because another tab changed the address for ${spec.shortLabel}. Check the service in Study tools, then enter your key again.`;
+      return;
+    }
+    if (byokNeedsKey({ provider, endpoint, apiKey })) {
       byokStatusNode.textContent = 'Paste an API key or use Sign in with OpenRouter.';
       return;
     }
     const validation = validateByokKeyFormat(provider, apiKey);
-    if (!validation.valid) {
+    if (apiKey && !validation.valid) {
       byokStatusNode.textContent = validation.reason;
       return;
     }
-    const saved = saveByokConfig({
+    if (apiKey && apiKey === loadedKey && !(sameProvider && active.apiKey === apiKey)) {
+      loadedKey = byokKeyInput.value = '';
+      loaded = { ...loaded, apiKey: '', saveLocally: false };
+      refreshByokStatus();
+      byokStatusNode.textContent = 'This key is no longer saved here. Paste your key again. If it needs a custom address, set that in Study tools first.';
+      return;
+    }
+    const next = {
       enabled: true,
       provider,
       model: byokModelInput.value.trim() || spec.defaultModel,
-      endpoint: spec.endpoint,
+      endpoint,
       apiKey,
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',
-    });
+    };
+    const keepStored = keepsStoredKey(loaded, next);
+    const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
     refreshByokUI();
-    const label = `Selected ${spec.shortLabel} (${saved.model}).`;
+    const label = `Selected ${spec.shortLabel} (${saved.model})${isOfficialHost(saved) ? '' : ' at your saved custom address'}.`;
     byokStatusNode.textContent = label;
     if (saved.saveLocally && apiKey) {
       let confirmed = false;
@@ -425,6 +476,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   const handleByokChanged = () => refreshByokUI();
   window.addEventListener('socratiq:byok-changed', handleByokChanged);
+  // Another tab can connect or clear the model that the next question would use.
+  window.addEventListener('storage', refreshByokStatus);
 
   if (typeof window !== 'undefined' && window.location?.search?.includes('code=')) {
     void completeOpenRouterPKCE().then((res) => {
@@ -1114,10 +1167,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryPlainMessage = '';
   }
 
-  // The shared model reports how long to wait. Count it down, then try once more.
+  // Identifies the service that the next question would use.
+  function activeService() {
+    const { enabled, provider, endpoint, model, apiKey } = readActiveByokConfig();
+    return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
+  }
+
+  // The service reports how long to wait. Count it down, then try once more, but
+  // only with that service: the reader decides whether to ask a different one.
   // The alert text is set once; the ticking number is hidden from screen readers
   // so the alert is not re-announced every second.
-  function startRetryCountdown(seconds, message) {
+  function startRetryCountdown(seconds, message, service) {
     cancelRetryCountdown();
     const failedKey = passageKey(activeSource);
     const reason = message.replace(/\s*Wait a moment, then try again\.$/, '');
@@ -1128,7 +1188,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryTimer = setInterval(() => {
       remaining -= 1;
       if (remaining > 0) { retryCountdown.textContent = `${remaining} s`; return; }
-      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey;
+      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey && activeService() === service;
       cancelRetryCountdown();
       if (!stillWaiting) return;
       autoRetryUsed = true;
@@ -1214,6 +1274,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     activeUserTurn = userTurn;
     let historyTrimmed = false;
     let succeeded = false;
+    const service = activeService();
     activeController = controller;
     activeAnswerNode = answerNode;
     activeMode = mode;
@@ -1380,7 +1441,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       status.textContent = '';
       const wait = Number(error?.retryAfterSeconds);
       if (Number.isFinite(wait) && wait > 0 && wait <= MAX_AUTO_RETRY_SECONDS && !autoRetryUsed) {
-        startRetryCountdown(Math.ceil(wait), getReadableError(error));
+        startRetryCountdown(Math.ceil(wait), getReadableError(error), service);
       }
     } finally {
       if (activeController === controller) {
@@ -1580,6 +1641,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       window.removeEventListener('socratiq:study-open', suspendForStudy);
       window.removeEventListener('socratiq:close', resumeFromStudy);
       window.removeEventListener('socratiq:byok-changed', handleByokChanged);
+      window.removeEventListener('storage', refreshByokStatus);
       document.getElementById('socratiq-host-layout')?.remove();
       picker?.destroy();
       stopRequest('Response stopped.');
