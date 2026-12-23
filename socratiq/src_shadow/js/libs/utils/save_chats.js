@@ -198,13 +198,16 @@ function saveBeforeLeaving(shadowEle) {
   return saveNow(shadowEle, openChat).catch(error => console.error("Could not save the chat:", error));
 }
 
-// Drop waiting saves of a deleted chat. If the reader continues it, the messages
-// still on screen are saved as a new chat.
-async function forgetOpenChat(isDeleted) {
+/**
+ * Close the open chat without saving it, if it is one the reader is deleting.
+ * It also leaves the screen, or an answer or diagram that finishes late would
+ * save it again. Both happen before any wait, so no other save can start.
+ */
+export async function forgetOpenChat(shadowEle, isDeleted = () => true) {
   const chat = openChat;
   if (!isDeleted(chat)) return;
-  // Before any wait, so that nothing else can queue a save of it.
   openChat = { id: null, waiting: 0, saved: null };
+  shadowEle?.querySelector("#message-container")?.replaceChildren();
   await chat.saved?.catch(() => {});
 }
 
@@ -285,9 +288,9 @@ export async function loadChat(shadowEle, id) {
   }
 }
 
-export async function deleteChat(key) {
+export async function deleteChat(key, shadowEle) {
   try {
-    await forgetOpenChat(chat => chat.id === key);
+    await forgetOpenChat(shadowEle, chat => chat.id === key);
     const dbManager = await getDBInstance();
     if (!dbManager) {
       throw new Error('Database not initialized');
@@ -300,9 +303,9 @@ export async function deleteChat(key) {
   }
 }
 
-export async function clearAllRows() {
+export async function clearAllRows(shadowEle) {
   try {
-    await forgetOpenChat(() => true);
+    await forgetOpenChat(shadowEle);
     const dbManager = await getDBInstance();
     if (!dbManager) {
       throw new Error('Database not initialized');

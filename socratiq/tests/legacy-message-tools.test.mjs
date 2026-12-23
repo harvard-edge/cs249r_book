@@ -88,10 +88,11 @@ const savedRows = page => page.evaluate(() => new Promise(resolve => {
 }));
 const savedChats = async (page, text) => JSON.stringify(await savedRows(page)).includes(text);
 // Which of the given questions each saved chat holds with their answers, oldest chat first.
-const savedQuestions = async (page, questions) => (await savedRows(page)).map(row => {
-  const messages = row.html_content.split('user-input-resubmit').slice(1).filter(message => message.includes(passage));
-  return questions.filter(question => messages.some(message => message.includes(question)));
-});
+const savedQuestions = async (page, questions) => page.evaluate(({rows, questions, passage}) => rows.map(html => {
+  const asked = [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.user-input-resubmit')];
+  const answered = asked.filter(question => question.parentElement.querySelector('.streamdown-wrapper')?.textContent.includes(passage));
+  return questions.filter(text => answered.some(question => question.textContent.includes(text)));
+}), {rows: (await savedRows(page)).map(row => row.html_content), questions, passage});
 // Playwright cannot stream a response, so hand the page one it feeds in two parts:
 // the passage now, and the rest when the test calls window.finishAnswer().
 const holdNextAnswer = page => page.evaluate(passage => {
@@ -376,9 +377,23 @@ test('built chat saves an edit in the reopened chat and leaves the others alone'
     await study.locator('#new-chat-btn').click();
     await study.locator('#delete-chat-3').click();
     await expect(study.locator('#load-chat-3')).toHaveCount(0);
+    // It also leaves the screen, so work that finishes late cannot save it again.
+    await expect(study.locator('#message-container > *')).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('quizSubmitted')));
     await study.locator('#new-chat').click();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('quizSubmitted')));
     await page.waitForTimeout(3000);
     assert.deepEqual(await saved(), [[edited, third], [first, second]]);
+
+    // A reset right after an answer does not bring the chat back. The page stays
+    // open here, to give a waiting save its chance.
+    await ask(study, first);
+    await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (work, wait, ...rest) => real(work, wait === 1500 ? 60000 : wait, ...rest); });
+    page.once('dialog', dialog => dialog.accept());
+    await study.locator('#new-chat-btn').click();
+    await study.locator('#reset-btn').click();
+    await expect.poll(saved, {timeout: 15000}).toEqual([]);
+    await page.waitForTimeout(3000);
+    assert.deepEqual(await savedRows(page), []);
   });
 });
