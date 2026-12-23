@@ -1255,7 +1255,7 @@ Verify your understanding of where specific optimizations sit within the serving
 
 :::
 
-The serving decisions that follow climb this hierarchy from a single request's wait time up to fleet-wide placement. At the request level, batching sets how long each arrival waits to share execution. Once a batch reaches a replica, KV-cache layout, decode-time policies, and adapter state decide how many concurrent sequences that replica can hold, while the split between prefill and decode decides whether incoming prompts and active streams share a worker or run on separate pools. Weight quantization and model sharding set the memory and compute budget behind those replica limits. In every capacity calculation that follows, precision enters through two distinct budgets: reducing weight precision frees resident memory, whereas reducing KV precision lowers the memory required per active sequence, a trade-off that @sec-inference-scale-weight-quantization-serving-097b compares before sharding divides a replica across devices. At the service and platform levels, routing, isolation, autoscaling, and global placement turn individual replicas into a shared fleet.
+The serving decisions that follow climb this hierarchy from a single request's wait time up to fleet-wide placement. At the request level, batching sets how long each arrival waits to share execution. Once a batch reaches a replica, KV-cache layout, decode-time policies, and adapter state decide how many concurrent sequences that replica can hold, while the split between prefill and decode decides whether incoming prompts and active streams share a worker or run on separate pools. Weight quantization and model sharding set the memory and compute budget behind those replica limits. In every capacity calculation that follows, precision enters through two distinct budgets: reducing weight precision frees resident memory, whereas reducing KV precision lowers the memory required per active sequence, a trade-off that napkin math \ref{nbk-inference-precision-dividend} compares before sharding divides a replica across devices. At the service and platform levels, routing, isolation, autoscaling, and global placement turn individual replicas into a shared fleet.
 
 ## Batching Strategies at Scale {#sec-inference-scale-batching-strategies-scale-6733}
 
@@ -3575,7 +3575,7 @@ Waste is one minus mean over maximum length: `{python} SelfCheckBatchingStrategi
 :::
 :::
 
-## Memory and Decode-Time Management {#sec-inference-scale-kv-cache-management-04ed}
+## KV Cache Management {#sec-inference-scale-kv-cache-management-04ed}
 
 As a full-attention LLM generates a 2,000-word essay, each new token attends to representations of earlier tokens. The KV cache\index{KV cache!memory footprint} retains the keys and values needed for that attention, with a per-request footprint that grows as generation proceeds. Large contiguous reservations can leave HBM reserved but unused or create gaps too small for another reservation. Admission can then fail even though the stored attention state occupies less than the available capacity.
 
@@ -4882,7 +4882,7 @@ The published design keeps adapters in host memory and uses the waiting queue to
 
 Across a tensor-parallel group, S-LoRA aligns each adapter with the base layer's column- or row-parallel split (@sec-distributed-training-systems-systems-tensor-parallelism-d76e) and communicates only the $\AdapterRank_k$-dimensional intermediates rather than full $\LayerOutputWidth$-dimensional activations. The layout avoids replicating adapter weights across GPUs at the price of one extra collective on the small rank-$\AdapterRank_k$ intermediate.
 
-Which collective that is depends on the base layer's split. When the base layer is column-parallel, the input $\LayerInputVector$ is already replicated across GPUs, so S-LoRA partitions $\AdapterDownProjectionMatrix_k$ across the rank dimension, uses an AllGather to assemble the full $\AdapterRank_k$-dimensional intermediate on every GPU, and partitions $\AdapterUpProjectionMatrix_k$ across the output columns to match the base weights. When the base layer is row-parallel across $\TensorParallelDegree$ tensor-parallel GPUs, the input $\LayerInputVector$ arrives partitioned across the input dimension, so S-LoRA splits $\AdapterDownProjectionMatrix_k$ along that same input dimension and partitions $\AdapterUpProjectionMatrix_k$ along the rank dimension ($\AdapterRank_k / \TensorParallelDegree$ per GPU). After summing the partial $\AdapterRank_k$-dimensional vectors and delivering each GPU's $\AdapterRank_k / \TensorParallelDegree$ slice (via ReduceScatter, or slicing after AllReduce) [@lin2023slora], each GPU multiplies only its slice by its local shard of $\AdapterUpProjectionMatrix_k$, so the resulting partial outputs share the base layer's final AllReduce without replicating $\AdapterUpProjectionMatrix_k$ or summing the adapter update $\TensorParallelDegree$ times.
+Which collective that is depends on the base layer's split. When the base layer is column-parallel, the input $\LayerInputVector$ is already replicated across GPUs, so S-LoRA partitions $\AdapterDownProjectionMatrix_k$ across the rank dimension, uses an AllGather to assemble the full $\AdapterRank_k$-dimensional intermediate on every GPU, and partitions $\AdapterUpProjectionMatrix_k$ along its output dimension to match the base weights. When the base layer is row-parallel across $\TensorParallelDegree$ tensor-parallel GPUs, the input $\LayerInputVector$ arrives partitioned across the input dimension, so S-LoRA splits $\AdapterDownProjectionMatrix_k$ along that same input dimension and partitions $\AdapterUpProjectionMatrix_k$ along the rank dimension ($\AdapterRank_k / \TensorParallelDegree$ per GPU). After summing the partial $\AdapterRank_k$-dimensional vectors and delivering each GPU's $\AdapterRank_k / \TensorParallelDegree$ slice (via ReduceScatter, or slicing after AllReduce) [@lin2023slora], each GPU multiplies only its slice by its local shard of $\AdapterUpProjectionMatrix_k$, so the resulting partial outputs share the base layer's final AllReduce without replicating $\AdapterUpProjectionMatrix_k$ or summing the adapter update $\TensorParallelDegree$ times.
 
 KV pages and adapter deltas share HBM with the base weights, so every byte freed in one allocation can admit work in another. When a request claims that memory, and how fast it then uses it, depends on the phase it is in: prefill builds a request's cache in one pass, while decode extends it one token at a time.
 
@@ -4891,7 +4891,7 @@ KV pages and adapter deltas share HBM with the base weights, so every byte freed
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: MEMORY AND DECODE-TIME MANAGEMENT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Memory and Decode-Time Management".
+# │ Context: Self-check questions that close "KV Cache Management".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -5081,7 +5081,7 @@ where $\DecodeBatchSize$ is the number of active decode tokens and $\PrefillAllo
     \For{each request $\PrefillRequestIndex \in \ActivePrefillRequestSet$}
         \State advance its prompt offset by $\PrefillAllocatedTokenCount_{\PrefillRequestIndex}$
         \If{all $\PromptLength$ prompt tokens of request $\PrefillRequestIndex$ have been processed}
-            \State promote request $\PrefillRequestIndex$ from the prefill queue to $\DecodeRequestSet$
+            \State sample the first output token from the final chunk's logits; promote request $\PrefillRequestIndex$ from the prefill queue to $\DecodeRequestSet$
         \EndIf
     \EndFor
 \EndWhile
@@ -5448,7 +5448,7 @@ The disaggregation decision therefore depends on a quantitative contract, not on
 
 $$\KvCacheHandoffTime= \MessageStartupLatency+ \frac{\KvCacheMemory}{\LinkBandwidth},$$ {#eq-prefill-decode-handoff}
 
-where $\MessageStartupLatency$ includes transfer setup and queueing for the operating point being evaluated; it is not a fixed network latency once load changes. The payload term sets the scale. A 128K-token request on the GQA model of napkin math \ref{nbk-inference-kv-cache-capacity-estimator} carries tens of gigabytes of KV state, so moving it over a single `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` NVLink direction takes on the order of a hundred milliseconds, and an inter-node link takes longer still. Spreading the transfer across a tensor-parallel group divides that time only when each device has its own path to its counterpart in the decode pool. Because $\KvCacheMemory$ grows linearly with prompt length, the long prompts that make disaggregation attractive are also the prompts whose handoff costs most, and that cost lands on TTFT.
+where $\MessageStartupLatency$ includes transfer setup and queueing for the operating point being evaluated; it is not a fixed network latency once load changes. The payload term sets the scale. A 128K-token request on the GQA model of napkin math \ref{nbk-inference-kv-cache-capacity-estimator} carries tens of gigabytes of KV state, so moving it over a single `{python} InferenceSetup.nvlink_h100_per_dir_gb_per_s_str` NVLink direction takes on the order of a hundred milliseconds, and an inter-node link takes longer still. Spreading the transfer across a tensor-parallel group divides that time only when each device has its own path to its counterpart in the decode pool. Because $\KvCacheMemory$ grows linearly with prompt length, the long prompts that make disaggregation attractive are also the prompts whose handoff costs most, and that cost lands on TTFT whenever first-token delivery waits for the handoff, or on the next token gap otherwise.
 
 @Eq-prefill-decode-handoff therefore makes placement part of the service contract. The prefill pool must sustain the admitted prompt-token rate, the decode pool must sustain the admitted output-token rate, and both pools need headroom for the request-length distribution. Disaggregation justifies its KV-cache transfer cost only when eliminating phase interference and balancing the two pools raises SLO goodput. Otherwise, colocated chunked prefill avoids the additional handoff and pool coordination.
 

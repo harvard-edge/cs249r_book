@@ -63,7 +63,7 @@ Splitting a training job across machines creates more compute capacity, but it a
 
 :::
 
-## Why Distribution Is Necessary {#sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96}
+## The Limits of Single-Accelerator Training {#sec-distributed-training-systems-systems-multimachine-scaling-fundamentals-ff96}
 
 ```{python}
 #| echo: false
@@ -589,7 +589,7 @@ Workload examples such as ResNet, LLMs, and DLRM mark typical operating points r
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: WHY DISTRIBUTION IS NECESSARY
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Why Distribution Is Necessary".
+# │ Context: Self-check questions that close "The Limits of Single-Accelerator Training".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -1072,7 +1072,7 @@ $$
 
 For unequal local batch sizes, the combined-batch gradient is the weighted average $\GlobalBatchGradient= (1/|\CombinedBatch|)\sum_k |\MiniBatchSet_k|\MinibatchGradient_k$. Data parallelism therefore maintains the statistical properties of SGD training, because sampling the intended global batch across devices, computing local gradient sums independently, and normalizing by the aggregate denominator reproduces its estimator. The reduction step uses an AllReduce\index{AllReduce!data-parallel gradient averaging} over local gradient sums and valid-item counts, the numbers of examples or tokens that contribute to the loss.
 
-Tracking those example and token counts across partitions requires keeping three recurring batch quantities apart. A worker's local batch, the set $\MiniBatchSet_k$ in the averaging rule, holds the examples it processes for one update, and $\LocalBatchSize$\index{Local batch!definition} is its size. The global batch is the set the update averages over, of size $\GlobalBatchSize= \DeviceCount\times \LocalBatchSize$\index{Global batch!definition}. Pipeline parallelism later splits a batch into $\MicrobatchCount$ microbatches of size $\MicrobatchSize$ that flow through stages one after another; the word microbatch is reserved for those pipeline slices.
+Tracking those example and token counts across partitions requires keeping three recurring batch quantities apart. A worker's local batch, the set $\MiniBatchSet_k$ in the averaging rule, holds the examples it processes for one update, and $\LocalBatchSize$\index{Local batch!definition} is its size. The global batch is the set the update averages over, of size $\GlobalBatchSize= \DeviceCount\times \LocalBatchSize$\index{Global batch!definition}. A microbatch is a slice of a batch processed separately before a single optimizer update, as in gradient accumulation. Pipeline parallelism later splits a batch into $\MicrobatchCount$ microbatches of size $\MicrobatchSize$ that flow through stages one after another.
 
 ::: {.column-margin .margin-pointer}
 ↪ The ring and tree AllReduce cost models that set the price of this synchronization are developed in @sec-appdx-comm-foundations-allreduce.
@@ -1476,7 +1476,7 @@ The panels separate an aggregation algorithm, a centralized architecture, and a 
 
 #### Parameter updating {#sec-distributed-training-systems-systems-parameter-updating-bb64}
 
-Parameter updating closes the replicated synchronous contract. After the gradient AllReduce [@patarasuk2009], every worker holds the same global gradient and applies it to its own replica with SGD, momentum, or Adam\index{Adam!distributed update}, so the update stays decentralized without losing equivalence to single-device training. Identical gradients alone are insufficient, because optimizer moments, learning rates, and step counts must also match across replicas. Frameworks automate the cycle of splitting data, computing gradients, synchronizing, and updating, but they cannot remove the ordering constraint that keeps the replicas coherent. Every worker must finish aggregating the current step's gradient before any replica computes from the updated weights.
+Parameter updating closes the replicated synchronous contract. After the gradient AllReduce [@patarasuk2009], every worker holds the same global gradient and applies it to its own replica with SGD, momentum, or Adam\index{Adam!distributed update}, so the update stays decentralized without losing equivalence to single-device training. Identical gradients alone are insufficient, because optimizer moments, learning rates, and step counts must also match across replicas. Frameworks automate the cycle of splitting data, computing gradients, synchronizing, and updating, but they cannot remove the ordering constraint that keeps the replicas coherent. Every replica must receive the completed aggregate and apply its optimizer update before computing from the new parameter version.
 
 #### Synchronization models {#sec-distributed-training-systems-systems-synchronization-models-396f}
 
@@ -6599,7 +6599,7 @@ Exposed data-parallel transfer. Doubling pipeline depth halves each gradient sha
 
 ## Multi-Model Training for Alignment and RLHF {#sec-distributed-training-rlhf}
 
-A cluster partitioned to train a single model cannot run post-training alignment in place, because reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}} coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
+A cluster partitioned to train a single model cannot run reinforcement learning from human feedback (RLHF)\index{Reinforcement learning from human feedback!multi-model coordination}\index{RLHF|see{Reinforcement learning from human feedback}} in place, because RLHF coordinates up to four distinct models inside a single training step. In proximal policy optimization (PPO), an active policy generates responses token by token, a preference-trained reward model scores them, a frozen reference copy constrains policy drift, and a learned value model estimates expected returns to guide the gradient update. Those roles carry sharply different memory footprints and alternate between memory-bandwidth-bound autoregressive generation and compute-bound backward passes. Direct preference optimization (DPO) sidesteps online generation and drops the separate reward and value models, trading live exploration for a simpler two-model loop. Designing an alignment cluster therefore starts by tallying which models, states, and execution phases must coexist on the fleet.
 
 ```{python}
 #| echo: false
