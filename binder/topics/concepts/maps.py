@@ -97,7 +97,7 @@ def _maps_near(page: Page, folders: set[Path]) -> list[ConceptMap]:
     volume = page.root / Path(page.path).parts[0]
     if volume.name.startswith("vol"):
         return read_concept_maps(volume)
-    return [read_concept_map(p) for f in sorted(folders) for p in sorted(f.glob("*_concepts.y*ml"))]
+    return [read_concept_map(p) for f in sorted(folders) for p in sorted(f.glob("*_concepts.yml"))]
 
 
 def _page_of(found: ConceptMap, page: Page) -> Page:
@@ -111,8 +111,8 @@ def _bad_reference(page: Page, reference: Any) -> Iterator[str]:
         yield "front matter: concepts must be a file name"
     elif not (page.file.parent / reference).exists():
         yield f"front matter: concepts file does not exist: {reference}"
-    elif not reference.endswith((".yml", ".yaml")):
-        yield f"front matter: concepts file is not YAML: {reference}"
+    elif not reference.endswith("_concepts.yml"):
+        yield f"front matter: name the concepts file <chapter>_concepts.yml, not {reference}"
 
 
 def _shape(found: ConceptMap) -> _Problems:

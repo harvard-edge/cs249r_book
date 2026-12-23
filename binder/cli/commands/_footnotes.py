@@ -4,12 +4,99 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections import defaultdict
 from pathlib import Path
 
 from rich.console import Console
 
+from binder.cli.core.qmd import fenced_line_mask, iter_qmd_files
+
 console = Console()
+
+_REFERENCE = re.compile(r"\[\^([^\]]+)\]")
+_DEFINITION = re.compile(r"\[\^([^\]]+)\]:")
+_STARTS_A_BLOCK = re.compile(r"\[\^[^\]]+\]:|:::|```|~~~|#")
+
+# Indented text, a list item, or a caption, which belongs with what is above it.
+_CONTINUES = re.compile(r"\s|(?:[-*+:]|Table:|\(?(?:\w{1,4}|@\w*|#)[.)])\s")
+
+
+def _is_code_or_comment(lines: list[str]) -> list[bool]:
+    """Mark the lines of fenced code and of HTML comments, where nothing is a footnote."""
+    mask = fenced_line_mask(lines)
+    inside = False
+    for i, line in enumerate(lines):
+        if mask[i]:
+            continue
+        opened = inside or "<!--" in line
+        inside = opened and "-->" not in line.rpartition("<!--")[2]
+        mask[i] = opened
+    return mask
+
+
+def _definitions(lines: list[str], skipped: list[bool]) -> dict[str, range]:
+    """Return the lines of each footnote definition, up to the end of its last paragraph."""
+    found: dict[str, range] = {}
+    for start, line in enumerate(lines):
+        match = _DEFINITION.match(line)
+        if skipped[start] or not match or match[1] in found:
+            continue
+        end = start + 1
+        while end < len(lines) and lines[end].strip() and not _STARTS_A_BLOCK.match(lines[end]):
+            end += 1
+        for i in range(end, len(lines)):  # further paragraphs are indented
+            if lines[i].startswith(("    ", "\t")) and lines[i].strip():
+                end = i + 1
+            elif lines[i].strip():
+                break
+        found[match[1]] = range(start, end)
+    return found
+
+
+def _reorganize(text: str) -> str:
+    """Put each definition after the paragraph, list, or table that first cites it.
+
+    A definition that nothing cites stays where it is.
+    """
+    lines = text.split("\n")
+    skipped = _is_code_or_comment(lines)
+    definitions = _definitions(lines, skipped)
+    inside = {i for span in definitions.values() for i in span}
+    cites = {
+        i: [note for note in _REFERENCE.findall(line) if note in definitions]
+        for i, line in enumerate(lines)
+        if i not in inside and not skipped[i]
+    }
+    moved: set[int] = set()
+    for note in {note for notes in cites.values() for note in notes}:
+        span = definitions[note]
+        moved.update(span)
+        if span.stop < len(lines) - 1 and not lines[span.stop].strip():
+            moved.add(span.stop)  # the blank line that set it apart
+
+    kept = [i for i in range(len(lines)) if i not in moved]
+    result: list[str] = []
+    pending: list[str] = []
+    placed: set[str] = set()
+    for position, i in enumerate(kept):
+        result.append(lines[i])
+        for note in cites.get(i, []):
+            if note not in placed:
+                pending.append(note)
+                placed.add(note)
+        rest = kept[position + 1 :]
+        if not pending or skipped[i] or (rest and lines[rest[0]].strip()):
+            continue
+        # Here a definition would swallow indented text, split a list, or part a table from
+        # its caption, so wait for the next gap.
+        following = next((lines[j] for j in rest if lines[j].strip()), "")
+        if not _CONTINUES.match(following):
+            for note in pending:
+                result += ["", *(lines[j] for j in definitions[note])]
+            pending = []
+    for note in pending:
+        result += ["", *(lines[j] for j in definitions[note])]
+    text = "\n".join(result)
+    return text.rstrip("\n") + "\n" if moved and text.endswith("\n") else text
 
 
 def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
@@ -17,9 +104,7 @@ def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
     ref_pat = re.compile(r"\[\^([^]]+)\]")
     def_pat = re.compile(r"^\[\^([^]]+)\]:\s*(.+)$", re.MULTILINE)
 
-    files = (
-        sorted(root.rglob("*.qmd")) if root.is_dir() else ([root] if root.suffix == ".qmd" else [])
-    )
+    files = iter_qmd_files(root)
     if not files:
         console.print("[yellow]No .qmd files found.[/yellow]")
         return False
@@ -102,69 +187,7 @@ def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
             content = "\n".join(new_lines)
 
         elif action == "reorganize":
-            # Move definitions to after their first reference paragraph
-            fn_defs_map = {}
-            for m in def_pat.finditer(content):
-                fn_defs_map[m.group(1)] = m.group(2)
-            fn_refs_map: dict[str, list[int]] = defaultdict(list)
-            lines = content.split("\n")
-            for line_num, line in enumerate(lines):
-                for m in ref_pat.finditer(line):
-                    fn_id = m.group(1)
-                    dm = def_pat.match(line)
-                    if dm and dm.group(1) == fn_id:
-                        continue
-                    fn_refs_map[fn_id].append(line_num)
-
-            if not fn_defs_map:
-                continue
-
-            # Remove existing defs
-            skip_lines: set[int] = set()
-            for i, line in enumerate(lines):
-                if def_pat.match(line):
-                    skip_lines.add(i)
-
-            new_lines = []
-            processed: set[str] = set()
-            for i, line in enumerate(lines):
-                if i in skip_lines:
-                    continue
-                new_lines.append(line)
-
-                # Check for refs in this line
-                line_refs = []
-                for m in ref_pat.finditer(line):
-                    fn_id = m.group(1)
-                    if fn_id in fn_defs_map and fn_id not in processed:
-                        line_refs.append(fn_id)
-
-                if line_refs:
-                    # Find paragraph end
-                    para_end = i
-                    for j in range(i + 1, len(lines)):
-                        if j in skip_lines:
-                            continue
-                        next_line = lines[j].strip()
-                        if (
-                            not next_line
-                            or next_line.startswith("#")
-                            or next_line.startswith(":::")
-                            or next_line.startswith("```")
-                            or next_line.startswith("|")
-                            or def_pat.match(lines[j])
-                        ):
-                            break
-                        para_end = j
-
-                    if i == para_end:
-                        new_lines.append("")
-                        for fn_id in line_refs:
-                            if fn_id in fn_defs_map:
-                                new_lines.append(f"[^{fn_id}]: {fn_defs_map[fn_id]}")
-                                processed.add(fn_id)
-
-            content = "\n".join(new_lines)
+            content = _reorganize(content)
 
         if content != original:
             total_modified += 1

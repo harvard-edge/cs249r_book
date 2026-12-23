@@ -61,11 +61,7 @@ class CorpusCache:
     repo_root: Path
     book_dir: Path
     chapter_qmds_all: list[Path] | None = None
-    chapter_qmds_by_vol: dict[str, list[Path]] = field(default_factory=dict)
     text_by_path: dict[Path, str] = field(default_factory=dict)
-    lines_by_path: dict[Path, list[str]] = field(default_factory=dict)
-    bib_keys_by_path: dict[Path, set[str]] = field(default_factory=dict)
-    captions_baseline: dict[str, dict[str, int]] | None = None
 
     def read_text(self, path: Path) -> str:
         """Read UTF-8 text from *path* once and cache by resolved path."""
@@ -80,19 +76,6 @@ class CorpusCache:
         self.text_by_path[key] = text
         return text
 
-    def read_lines(self, path: Path) -> list[str]:
-        """Return cached splitlines for *path*."""
-        try:
-            key = path.resolve()
-        except OSError:
-            key = path
-        cached = self.lines_by_path.get(key)
-        if cached is not None:
-            return cached
-        lines = self.read_text(path).splitlines()
-        self.lines_by_path[key] = lines
-        return lines
-
     def get_chapter_qmds_all(self) -> list[Path]:
         """Return all chapter QMD files under ``book_dir`` (computed lazily once)."""
         if self.chapter_qmds_all is None:
@@ -100,19 +83,6 @@ class CorpusCache:
                 p for p in iter_qmd_files(self.book_dir) if is_chapter_qmd(p)
             ]
         return list(self.chapter_qmds_all)
-
-    def get_chapter_qmds_for_volume(self, vol: str) -> list[Path]:
-        """Return chapter QMD files for a single volume ``vol1``..``vol4``."""
-        cached = self.chapter_qmds_by_vol.get(vol)
-        if cached is None:
-            vol_dir = self.book_dir / vol
-            cached = (
-                [p for p in iter_qmd_files(vol_dir) if is_chapter_qmd(p)]
-                if vol_dir.is_dir()
-                else []
-            )
-            self.chapter_qmds_by_vol[vol] = cached
-        return list(cached)
 
 
 def _volume_of(path: Path, book_dir: Path, repo_root: Path | None = None) -> str | None:
@@ -305,7 +275,7 @@ class StagedPartition:
                     touched_vols.add(vol)
                 if rel_book.endswith("frontmatter/notation.qmd"):
                     notation_qmds.append(path)
-            elif path.name.endswith("_concepts.yml") or path.name.endswith("_concepts.yaml"):
+            elif path.name.endswith("_concepts.yml"):
                 concept_ymls.append(path)
                 if vol in _VOLUME_SET:
                     touched_vols.add(vol)
@@ -494,7 +464,7 @@ SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
                 "binder/cli/core/explore_figures.py",
                 "binder/tools/scripts/compile_figure_explore.py",
                 "binder/topics/figures/explore_bindings.py",
-                "binder/tests/test_figure_explore_compiler.py",
+                "binder/tests/book/figures/test_figure_explore_compiler.py",
             ),
             opt_in_precommit=True,
         ),

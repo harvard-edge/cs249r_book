@@ -29,6 +29,7 @@ if HAS_BOOK_REPO and str(REPO_ROOT) not in sys.path:
 # collecting them so ``pytest tests`` runs the full standalone vocabulary,
 # framework, ledger, editorial, recovery, and review suite cleanly.
 _MONOREPO_ONLY_TESTS = frozenset({
+    "test_check_command.py",
     "test_concept_coverage.py",
     "test_curriculum.py",
     "test_curriculum_resources.py",

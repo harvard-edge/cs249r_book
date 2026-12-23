@@ -128,6 +128,9 @@ def test_epubcheck_that_does_not_work_fails(epub, tmp_path, monkeypatch):
     run_with(monkeypatch, "")
     (issue,) = check_built(epubcheck.CHECK, [epub], tmp_path).issues
     assert (issue.code, issue.context) == ("epubcheck-invocation-error", "java failed")
+    run_with(monkeypatch, '{"messages": []}')
+    (issue,) = check_built(epubcheck.CHECK, [epub], tmp_path).issues
+    assert "reported no fault" in issue.message
     monkeypatch.setattr(epubcheck, "command", lambda: None)
     (issue,) = check_built(epubcheck.CHECK, [epub], tmp_path).issues
     assert issue.code == "epubcheck-missing"

@@ -37,7 +37,7 @@ cd binder/tools/notation && npm ci
 
 - When upgrading `katex` in `package.json` / `package-lock.json`, refresh
   `binder/topics/notation/katex_builtins.json` if KaTeX adds or removes built-in LaTeX commands, then
-  run `env -u PYTHONPATH python3 -m pytest binder/tests/test_notation_command.py`.
+  run `env -u PYTHONPATH python3 -m pytest binder/tests/cli/test_notation_command.py`.
 
 ## Related Documentation
 

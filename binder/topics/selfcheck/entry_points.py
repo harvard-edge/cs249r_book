@@ -13,7 +13,7 @@ from typing import Iterator
 from binder.cli.core.process import run_python
 from binder.topics.check import Check, Finding
 
-TESTS = ("binder/tests/test_volume_index.py", "binder/tests/test_selective_volume_build.py")
+TESTS = ("binder/tests/core/test_volume_index.py", "binder/tests/cli/test_selective_volume_build.py")
 
 
 def find_in_repo(root: Path) -> Iterator[tuple[str, Finding]]:

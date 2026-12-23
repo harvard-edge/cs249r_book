@@ -5,7 +5,6 @@ Handles setup, switch, hello, about, and other maintenance operations.
 """
 
 import argparse
-import importlib.util
 import json
 import subprocess
 from collections import defaultdict
@@ -421,8 +420,7 @@ class MaintenanceCommand:
             if ns.action not in valid_actions:
                 console.print("[red]❌ Supported actions: sync, check[/red]")
                 return False
-            check_only = ns.action == "check" or getattr(ns, "check", False) or ns.dry_run
-            return self._maintain_volume_bib(volume=selected_volume, check_only=check_only)
+            return self._maintain_volume_bib(selected_volume)
 
         return False
 
@@ -437,7 +435,7 @@ class MaintenanceCommand:
         table.add_row("repo-health", "check", "Report oversized/generated repository files")
         table.add_row("headers", "add, repair, list, remove", "Manage section IDs")
         table.add_row("footnotes", "cleanup, reorganize, remove", "Repair footnote layout")
-        table.add_row("bib", "sync, check", "Sync/check dedicated volume bib (when configured)")
+        table.add_row("bib", "sync, check", "Say how to maintain the shared bibliography")
         console.print(Panel(table, title="binder fix <topic> <action>", border_style="cyan"))
         console.print("[dim]Examples:[/dim]")
         console.print("  [cyan]./binder/binder fix headers add --vol1 --dry-run[/cyan]")
@@ -445,86 +443,18 @@ class MaintenanceCommand:
         console.print("  [cyan]./binder/binder fix images compress --all --smart-compression --apply[/cyan]")
         console.print("  [cyan]./binder/binder fix repo-health --json[/cyan]")
         console.print("  [cyan]./binder/binder fix footnotes cleanup --vol1 --dry-run[/cyan]")
-        console.print("  [cyan]./binder/binder bib normalize[/cyan]  [dim]# maintain shared books/references.bib (all volumes)[/dim]")
+        console.print("  [cyan]./binder/binder bib normalize[/cyan]  [dim]# maintain the shared bibliography (all volumes)[/dim]")
         console.print()
 
-    @staticmethod
-    def _dedicated_bib_volumes(script: Path) -> tuple[str, ...]:
-        """Return the tuple of volumes declaring a dedicated bibliography in ``build_volume_bib.py``."""
-        if not script.is_file():
-            return ()
-        spec = importlib.util.spec_from_file_location("_binder_build_volume_bib", script)
-        if spec is None or spec.loader is None:
-            return ()
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return tuple(getattr(mod, "DEDICATED", ()))
-
-    def _maintain_volume_bib(self, volume: Optional[str], check_only: bool = False) -> bool:
-        """Build or check a dedicated volume bibliography via ``build_volume_bib.py``.
-
-        Reads ``DEDICATED`` dynamically from ``build_volume_bib.py`` so volume
-        support never drifts from the script. Volumes sharing the unified
-        ``books/references.bib`` (symlinked to ``bibs/references.bib``) receive
-        an informative message pointing to ``binder bib`` commands.
-
-        Args:
-            volume: Target volume identifier ('vol1'..'vol4'), or None for all dedicated volumes.
-            check_only: If True, check freshness without rewriting the bibliography file.
-
-        Returns:
-            True if the check or synchronization succeeded (exit code 0), False otherwise.
-        """
-        import sys as _sys
-        repo_root = Path(__file__).resolve().parents[3]
-        script = repo_root / "binder" / "tools" / "scripts" / "structure" / "build_volume_bib.py"
-        if not script.exists():
-            console.print(f"[red]❌ Script not found: {script}[/red]")
-            return False
-
-        supported_vols = self._dedicated_bib_volumes(script)
-        if not supported_vols:
-            if volume:
-                disp_name = format_volume_display_name(volume)
-                lead = f"{disp_name} ({volume}) uses the shared bibliography"
-            else:
-                lead = "All volumes (vol1–vol4) share the unified bibliography"
-            console.print(
-                f"[yellow]ℹ️  {lead} (books/references.bib -> bibs/references.bib).\n"
-                "No volume currently maintains a dedicated references-<vol>.bib file.\n"
-                "Use `./binder/binder bib normalize` or `./binder/binder check bib` to maintain and validate it.[/yellow]"
-            )
-            return False
-
-        if volume is not None and volume not in supported_vols:
-            disp_name = format_volume_display_name(volume)
-            console.print(
-                f"[yellow]ℹ️  {disp_name} ({volume}) uses the shared bibliography (books/references.bib -> bibs/references.bib).\n"
-                f"Dedicated bibliography maintenance applies only to volumes with isolated bibliographies ({', '.join(supported_vols)}).[/yellow]"
-            )
-            return False
-
-        cmd = [_sys.executable, str(script)]
-        if volume is not None:
-            cmd.append(volume)
-        if check_only:
-            cmd.append("--check")
-        action_name = "Checking" if check_only else "Synchronizing"
-        disp_name = format_volume_display_name(volume) if volume else f"dedicated ({', '.join(supported_vols)})"
-        scope_label = f" ({volume})" if volume else ""
-        console.print(f"[blue]📚 {action_name} {disp_name} bibliography{scope_label}...[/blue]")
-        res = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
-        if res.stdout:
-            console.print(res.stdout.strip())
-        if res.stderr:
-            console.print(f"[yellow]{res.stderr.strip()}[/yellow]")
-        if res.returncode == 0:
-            status_text = "is current" if check_only else "updated successfully"
-            console.print(f"[green]✓ {disp_name} bibliography {status_text}[/green]")
-            return True
-        else:
-            console.print(f"[red]✗ {disp_name} bibliography verification failed (exit code {res.returncode})[/red]")
-            return False
+    def _maintain_volume_bib(self, volume: Optional[str]) -> bool:
+        """Say how to maintain the bibliography, which all volumes share, and return False."""
+        who = f"{format_volume_display_name(volume)} ({volume}) uses" if volume else "All volumes use"
+        console.print(
+            f"[yellow]{who} the shared bibliography, bibs/references.bib.\n"
+            "To maintain it, use `./binder/binder bib normalize` or "
+            "`./binder/binder check bib`.[/yellow]"
+        )
+        return False
 
     def _resolve_content_path(self, path_arg, volume: Optional[str] = None, **kwargs) -> Path:
         """Resolve content path from argument, volume name, or book directory.

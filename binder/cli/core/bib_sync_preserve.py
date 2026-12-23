@@ -41,15 +41,15 @@ if __package__ in (None, "") and str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from binder.cli.core.bib_mechanical import apply_mechanical_fixes_to_file  # noqa: E402
-from binder.cli.core.bib_parser import format_entry, parse_bib  # noqa: E402
+from binder.cli.core.bib_parser import format_entry, parse_bib, replace_entries  # noqa: E402
 
 
 TEXT_EXTS = {".qmd", ".tex", ".md", ".markdown", ".mkd"}
-CITE_KEY_CHARS = r"A-Za-z0-9_.:\-"
+# A key as Pandoc reads it: punctuation belongs to it only between letters or digits.
+_CITED_KEY = re.compile(r"(?<=(?<!\w)@)\w(?:\w|[:.#$%&+?<>~/-](?=\w))*")
 VOLUME_CHUNK_SIZE = 40
-CHUNKED_BIBS = {
-    "books/references.bib",
-}
+# `books/references.bib` is a symlink to this file, which the chapters in `books/` cite.
+SHARED_BIB = REPO / "bibs" / "references.bib"
 
 
 @dataclass(frozen=True)
@@ -134,7 +134,7 @@ def _entry_signatures(entry) -> set[str]:
     authors = _normalize_authors(_field(entry, "author"))
     venue = _norm_token(_field(entry, "journal", "booktitle", "publisher"))
     doi = _normalize_doi(_field(entry, "doi"))
-    arxiv = _norm_token(_field(entry, "eprint", "arxiv", "archiveprefix"))
+    arxiv = _norm_token(_field(entry, "eprint", "arxiv"))
 
     sigs: set[str] = {f"type:{entry.entry_type}"}
     if doi:
@@ -154,97 +154,6 @@ def _entry_signatures(entry) -> set[str]:
     if title and year and venue:
         sigs.add(f"title-year-venue:{title}|{year}|{venue}")
     return sigs
-
-
-def _similarity_score(orig, new, index_hint: bool) -> int:
-    """Score how likely ``new`` is the synced form of ``orig``; 0 means no pairing.
-
-    An unchanged citekey scores 200 or more. Otherwise the score starts from
-    the strongest shared identity signature (DOI ranks highest) and adds
-    bonuses for title similarity and word overlap, matching year, authors,
-    venue, and entry type. ``index_hint`` (same position in both lists) adds
-    one point as a tie-breaker.
-    """
-    if orig.key == new.key:
-        score = 200
-        if orig.entry_type == new.entry_type:
-            score += 5
-        if index_hint:
-            score += 1
-        return score
-    shared = _entry_signatures(orig) & _entry_signatures(new)
-    if not shared:
-        return 0
-    rank = {
-        "title": 10,
-        "title-year": 30,
-        "title-authors": 45,
-        "title-venue": 50,
-        "title-year-venue": 60,
-        "title-year-authors": 80,
-        "arxiv": 100,
-        "doi": 120,
-    }
-    best = 0
-    for sig in shared:
-        prefix = sig.split(":", 1)[0]
-        best = max(best, rank.get(prefix, 0))
-    title_sim = _title_similarity(orig, new)
-    overlap = len(_title_tokens(orig) & _title_tokens(new))
-    if title_sim >= 0.25:
-        best = max(best, int(title_sim * 50))
-    if overlap >= 1:
-        best += overlap * 4
-    if overlap >= 2:
-        best += 6
-    if overlap >= 3:
-        best += 6
-    if _norm_token(_field(orig, "year")) and _norm_token(_field(orig, "year")) == _norm_token(_field(new, "year")):
-        best += 14
-    if _normalize_authors(_field(orig, "author")) and _normalize_authors(_field(orig, "author")) == _normalize_authors(_field(new, "author")):
-        best += 16
-    if _norm_token(_field(orig, "journal", "booktitle", "publisher")) and _norm_token(_field(orig, "journal", "booktitle", "publisher")) == _norm_token(_field(new, "journal", "booktitle", "publisher")):
-        best += 8
-    if orig.entry_type == new.entry_type:
-        best += 5
-    if index_hint:
-        best += 1
-    return best
-
-
-def _match_entries(original: Sequence, synced: Sequence) -> list[tuple[int, int, int]]:
-    """Greedily pair original and synced entries by stable identity."""
-    if len(original) != len(synced):
-        raise ValueError(
-            f"entry count changed from {len(original)} to {len(synced)}"
-        )
-
-    scored: list[tuple[int, int, int]] = []
-    for i, orig in enumerate(original):
-        for j, new in enumerate(synced):
-            score = _similarity_score(orig, new, i == j)
-            if score:
-                scored.append((score, i, j))
-    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-
-    used_orig: set[int] = set()
-    used_new: set[int] = set()
-    pairs: list[tuple[int, int, int]] = []
-    for score, i, j in scored:
-        if i in used_orig or j in used_new:
-            continue
-        used_orig.add(i)
-        used_new.add(j)
-        pairs.append((score, i, j))
-
-    if len(pairs) != len(original):
-        missing_orig = [i for i in range(len(original)) if i not in used_orig]
-        missing_new = [j for j in range(len(synced)) if j not in used_new]
-        raise ValueError(
-            "could not pair all entries after sync; "
-            f"unmatched original indexes={missing_orig}, synced indexes={missing_new}"
-        )
-    return sorted(pairs, key=lambda item: item[1])
 
 
 def _entry_field_map(entry) -> dict[str, str]:
@@ -406,8 +315,7 @@ def _review_entry_pairs(
     when that still fails lint. A changed citekey is accepted as a ``Rename``
     unless the new key is in ``reserved_keys`` or collides with another key in
     ``global_original_keys``, in which case the original entry is kept. Every
-    chosen key is added to ``reserved_keys`` (a fresh set when the argument is
-    empty or omitted).
+    chosen key is added to ``reserved_keys``.
 
     Returns:
         ``(merged_entries, renames, diagnostics)``; each diagnostic line starts
@@ -429,7 +337,7 @@ def _review_entry_pairs(
         raise RuntimeError("original file contains duplicate citekeys")
 
     merged_key_set: set[str] = set()
-    reserved_keys = reserved_keys or set()
+    reserved_keys = set() if reserved_keys is None else reserved_keys
     global_original_keys = global_original_keys or set()
     for i, (old, new) in enumerate(zip(original_entries, synced_entries)):
         if _same_work(old, new):
@@ -446,7 +354,7 @@ def _review_entry_pairs(
                     start_line=new.start_line,
                 )
                 fallback_errors = _entry_error_messages(fallback, entry_validator=entry_validator)
-            if new_errors and fallback_errors:
+            if new_errors and (fallback is None or fallback_errors):
                 if old.key != new.key:
                     if new.key in reserved_keys or (
                         new.key in global_original_keys and new.key != old.key
@@ -471,7 +379,7 @@ def _review_entry_pairs(
                         f"(changed fields: {', '.join(_entry_diff_summary(old, new)) or 'none'}, "
                         f"lint={'; '.join(new_errors)})"
                     )
-            elif new_errors and fallback is not None:
+            elif new_errors:
                 merged_new = fallback
                 new_errors = fallback_errors
                 if old.key != new.key:
@@ -546,7 +454,10 @@ def _same_work(orig, new) -> bool:
     """
     if _normalize_doi(_field(orig, "doi")) and _normalize_doi(_field(orig, "doi")) == _normalize_doi(_field(new, "doi")):
         return True
-    if _norm_token(_field(orig, "eprint", "arxiv", "archiveprefix")) and _norm_token(_field(orig, "eprint", "arxiv", "archiveprefix")) == _norm_token(_field(new, "eprint", "arxiv", "archiveprefix")):
+    dois = {_normalize_doi(_field(entry, "doi")) for entry in (orig, new)} - {""}
+    if len(dois) == 2 and not any(doi.startswith("10.48550/") for doi in dois):
+        return False  # only a preprint, whose DOI is arXiv's, gets another when it is published
+    if _norm_token(_field(orig, "eprint", "arxiv")) and _norm_token(_field(orig, "eprint", "arxiv")) == _norm_token(_field(new, "eprint", "arxiv")):
         return True
     shared = _entry_signatures(orig) & _entry_signatures(new)
     if any(
@@ -571,15 +482,6 @@ def _same_work(orig, new) -> bool:
     if overlap >= 4:
         return True
     return False
-
-
-def _is_chunked_bib(bib_path: Path) -> bool:
-    """Return True if ``bib_path`` is listed in ``CHUNKED_BIBS`` and must be synced in batches."""
-    try:
-        rel = bib_path.resolve().relative_to(REPO).as_posix()
-    except ValueError:
-        return False
-    return rel in CHUNKED_BIBS
 
 
 def _find_bib_files(args: Sequence[str]) -> list[Path]:
@@ -622,13 +524,8 @@ def _tracked_text_files(root: Path) -> list[Path]:
 
 
 def _bib_companion_root(bib_path: Path) -> Path:
-    """Return the tree whose prose cites ``bib_path``: the volume root for a ``vol1``/``vol2`` backmatter bib, else the bib's directory."""
-    if bib_path.parent.name == "backmatter" and bib_path.parent.parent.name in {
-        "vol1",
-        "vol2",
-    }:
-        return bib_path.parent.parent
-    return bib_path.parent
+    """Return the tree whose prose cites ``bib_path``: its own folder, or ``books/``."""
+    return REPO / "books" if bib_path == SHARED_BIB.resolve() else bib_path.parent
 
 
 def _run_betterbib_sync(temp_bib: Path) -> subprocess.CompletedProcess[str]:
@@ -643,13 +540,8 @@ def _run_betterbib_sync(temp_bib: Path) -> subprocess.CompletedProcess[str]:
 
 def _replace_qmd_md(text: str, renames: Sequence[Rename]) -> str:
     """Rewrite exact ``@oldkey`` citation tokens to ``@newkey`` for each rename."""
-    out = text
-    for rename in renames:
-        pattern = re.compile(
-            rf"(?<![{CITE_KEY_CHARS}])@{re.escape(rename.old)}(?![{CITE_KEY_CHARS}])"
-        )
-        out = pattern.sub(f"@{rename.new}", out)
-    return out
+    new = {rename.old: rename.new for rename in renames}
+    return _CITED_KEY.sub(lambda match: new.get(match[0], match[0]), text)
 
 
 _TEX_CITE_RE = re.compile(
@@ -781,10 +673,11 @@ def sync_one(
         return False
 
     original = bib_path.read_text(encoding="utf-8")
-    original_entries, original_preamble = parse_bib(original)
+    original_entries, _ = parse_bib(original)
     global_original_keys = {e.key for e in original_entries}
-    chunked = _is_chunked_bib(bib_path)
-    batches = _entry_batches(original_entries, VOLUME_CHUNK_SIZE) if chunked else [list(original_entries)]
+    batches = [list(original_entries)]
+    if bib_path == SHARED_BIB.resolve():
+        batches = _entry_batches(original_entries, VOLUME_CHUNK_SIZE)
 
     merged_entries: list = []
     renames: list[Rename] = []
@@ -831,10 +724,7 @@ def sync_one(
         return True
 
     try:
-        merged = ""
-        if original_preamble and original_preamble[0].strip():
-            merged = original_preamble[0].rstrip() + "\n\n"
-        merged += _render_entries(merged_entries).rstrip() + "\n"
+        merged = replace_entries(original, [format_entry(entry) for entry in merged_entries])
         if merged != original:
             bib_path.write_text(merged, encoding="utf-8")
         _run_bib_mechanical_fix(bib_path)

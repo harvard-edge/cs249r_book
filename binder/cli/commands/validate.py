@@ -265,7 +265,7 @@ class ValidateCommand:
         if check.suffix == ".qmd":
             if root.suffix == ".bib" and root.resolve() == self._shared_bibliography().resolve():
                 root = self.config_manager.book_dir  # a bibliography stands for what cites it
-            elif root.name.endswith(("_concepts.yml", "_concepts.yaml")):
+            elif root.name.endswith("_concepts.yml"):
                 root = root.parent  # a concept map stands for its chapter
             files, read_text = self._qmd_files(root), self._read_text
         elif check.suffix == ".bib":
@@ -389,14 +389,27 @@ class ValidateCommand:
             if ns.subcommand == "all":
                 raise ValueError("Select a check group when using --scope")
             if ns.subcommand == "pre-commit":
+                from binder.cli.commands._precommit_runner import ordered_consolidated_specs
+
                 selected_groups = getattr(ns, "group", None) or list(self.GROUPS.keys())
                 valid_set = {
                     entry.name for g in selected_groups for entry in self.GROUPS.get(g, [])
+                }
+                can_run = {
+                    spec.scope
+                    for spec in ordered_consolidated_specs(
+                        self.GROUPS, selected_groups=set(selected_groups)
+                    )
                 }
                 requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)
                 for scope_name in requested:
                     if scope_name not in valid_set:
                         raise ValueError(f"Unknown scope '{scope_name}' for 'pre-commit'")
+                    if scope_name not in can_run:
+                        raise ValueError(
+                            f"'pre-commit' does not run scope '{scope_name}'. "
+                            f"Use `./binder/binder check <group> --scope {scope_name}`."
+                        )
             else:
                 valid = [entry.name for entry in self.GROUPS[ns.subcommand]]
                 requested = [ns.scope] if isinstance(ns.scope, str) else list(ns.scope)

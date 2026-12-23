@@ -1,6 +1,6 @@
 """Pure MIT Press §10.3.1 heading-case and callout title-case rules.
 
-Lives in ``cli/core/`` with zero imports from ``cli/checks/`` or
+Lives in ``cli/core/`` with zero imports from ``topics/`` or
 ``cli/commands/`` so both ``cli/commands/headings.py`` and
 ``topics/markup/callout_title_case.py`` share the same sentence-case rules and
 exemption predicates without layering inversions.

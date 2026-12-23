@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rich.console import Console
 
+from binder.cli.core.qmd import iter_qmd_files
+
 console = Console()
 
 # Changing this list changes the labels that new headings get.
@@ -56,9 +58,7 @@ def fix_section_ids(root: Path, action: str, force: bool, dry_run: bool, backup:
     code_pat = re.compile(r"^```[^`]*$")
     sec_id_pat = re.compile(r"\{#(sec-[^}]+)\}")
 
-    files = (
-        sorted(root.rglob("*.qmd")) if root.is_dir() else ([root] if root.suffix == ".qmd" else [])
-    )
+    files = iter_qmd_files(root)
     if not files:
         console.print("[yellow]No .qmd files found.[/yellow]")
         return False

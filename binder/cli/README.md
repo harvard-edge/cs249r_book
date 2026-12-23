@@ -15,7 +15,7 @@ This file covers who owns which script, layout repair, and default and opt-in ch
 3. Standalone files under `binder/tools/` are allowed only when they are:
    - dependency manifests (`binder/tools/dependencies/`), figure style re-exports (`binder/tools/figures/`), or external-runtime helpers (`binder/tools/notation/`);
    - explicitly documented audit, generation, or release scripts (`binder/tools/audit/`, `binder/tools/scripts/`);
-   - temporary migration shims with a documented removal path (ratcheted by `binder/tests/test_monorepo_boundaries.py`).
+   - temporary migration shims with a documented removal path (ratcheted by `binder/tests/repo/test_monorepo_boundaries.py`).
    Quarto pre/post-render hooks live under `books/shared/`, and cross-repository or shared-site tools live under `shared/scripts/` or `scripts/`.
 
 ## Layout Implementation Contract

@@ -89,7 +89,7 @@ def read_concept_map(path: Path) -> ConceptMap:
 
 def read_concept_maps(volume: Path) -> list[ConceptMap]:
     """Read the concept maps of a volume's chapters, in folder order."""
-    paths = sorted(volume.glob("*/*_concepts.y*ml"))
+    paths = sorted(volume.glob("*/*_concepts.yml"))
     return [read_concept_map(path) for path in paths if not is_generated(path, volume)]
 
 
