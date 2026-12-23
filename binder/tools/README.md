@@ -24,12 +24,15 @@ release scripts, documentation, and generated-asset workflows.
 
 ## Current Areas
 
+`binder/tools/` is organized into five focused subdirectories (bibliography sync helpers live in `binder/cli/core/bib_sync_preserve.py`):
+
 | Area | Purpose |
 |---|---|
-| `scripts/` | Python and shell entrypoints for generation, maintenance, release, and Quarto-adjacent workflows. |
-| `audit/` | Durable audit records and audit helpers used to track book quality work. |
-| `dependencies/` | Dependency and environment documentation. |
-| `git-hooks/` | Repository hook documentation and related setup. |
+| [`scripts/`](scripts/README.md) | Scripts run by hand, by CI, or by a Binder command: interactive figures, manuscript formatting, baselines, publishing, and the bibliography. |
+| [`audit/`](audit/README.md) | Reports on the manuscript and on built HTML and PDF pages, and the scripts behind four checks in [`mlsysim/`](../topics/mlsysim/README.md) and [`math/`](../topics/math/README.md). |
+| [`dependencies/`](dependencies/README.md) | Dependency manifests (`requirements.txt`, `requirements.lock.txt`, R and TeX Live package lists). |
+| [`figures/`](figures/README.md) | Pure re-export shim of `mlsysim.viz.style` (`style.py`) imported by chapter cells. |
+| [`notation/`](notation/README.md) | KaTeX Node mini-package (`render_math.js`) used by `./binder/binder notation verify`. |
 
 ## Figure Tool Ownership
 

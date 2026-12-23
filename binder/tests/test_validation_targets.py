@@ -54,7 +54,7 @@ def test_empty_source_folder_is_not_a_success(tmp_path, capsys):
     assert "No .qmd files" in summary["message"]
 
 
-@pytest.mark.parametrize("target", ["--vol2", "-2", "vol2", "--tinytorch"])
+@pytest.mark.parametrize("target", ["--vol2", "-2", "vol2", "--vol4"])
 def test_explicit_volume_excludes_all(target):
     with pytest.raises(ValueError, match="--all"):
         MLSysBookCLI._parse_build_args(None, ["html", target, "--all"])

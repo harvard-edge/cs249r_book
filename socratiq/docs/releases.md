@@ -128,8 +128,7 @@ The deployment tests read the workflow files and need PyYAML
 Run the version command once per intended release, with `patch` instead of
 `minor` for a release that only has compatible fixes. Omit it when checking an
 already versioned candidate. Review and commit the source, tests, package files
-and generated artifacts in `books/shared/assets/scripts/socratiq/` and
-`binder/tools/scripts/socratiQ/bundle.js` together. Keep `dist/` untracked.
+and generated artifacts in `books/shared/assets/scripts/socratiq/` together. Keep `dist/` untracked.
 Do not change released bytes under an existing version. A repeat publish of
 the same bytes is safe.
 

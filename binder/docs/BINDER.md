@@ -18,7 +18,7 @@ Most chapter work needs only **build** (and optionally **preview**). You do not 
 ./binder/binder build pdf --vol1                       # whole Volume I PDF
 
 # Optional: live reload while editing
-./binder/binder preview system_paradigms
+./binder/binder preview vol1/02_system_paradigms
 
 # When a commit is blocked, pre-commit prints the failing binder command.
 # Re-run that command locally to see details, or:
@@ -37,12 +37,11 @@ Binder is the **single source of truth** for book automation in this repository.
 - **Checks:** `./binder/binder check <group> [--scope …]` — every `book-check-*` pre-commit hook dispatches here.
 - **Fixes:** `./binder/binder fix <topic> <action>` — maintenance and content repair (alias: `maintain`).
 - **Formats:** `./binder/binder format <target>` — auto-formatters (some pre-commit hooks use `format … --check`).
-- Use `./binder/binder …` from the **repository root**. If your shell is already in `book/`, `./binder/binder …` is equivalent.
+- Always run `./binder/binder …` from the **repository root**.
 | Implementation | Where check logic lives |
 |----------------|-------------------------|
-| **Preferred** | `binder/cli/checks/*.py` — imported by `validate.py` |
+| **Checks** | `binder/topics/<subject>/` — one file per check ([how to add one](../topics/README.md)) |
 | **Shared CLI primitives** | `binder/cli/core/*.py` — reusable command logic such as bibliography fixes and artifact cleanup |
-| **Inline** | `binder/cli/commands/validate.py` — small regex/graph checks |
 | **Transitional** | importlib/subprocess into `binder/tools/` (being migrated) |
 
 Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Binder subcommands, not scripts directly.
@@ -51,31 +50,48 @@ Scripts under `binder/tools/` are not the public API. Pre-commit and CI call Bin
 
 | Verb | Ownership rule |
 |------|----------------|
-| `build`, `preview` | Render book outputs or run the live authoring server. |
-| `check` | Read-only validation. This is the pre-commit/CI surface. |
+| `build`, `preview` | Render book outputs across Volumes I–IV (`--vol1`–`--vol4`, `--all`) or run the live authoring server. |
+| `check` | Read-only validation across check groups and scopes (run `./binder/binder check` for the live catalog). This is the pre-commit and CI gate surface. |
 | `format` | Deterministic source formatting; supports `--check` where useful for hooks. |
-| `fix` | Targeted source repair or maintenance actions that may write files. |
+| `fix` | Targeted source repair or maintenance actions that may write files (`glossary`, `images`, `repo-health`, `headers`, `footnotes`, `bib`). |
 | `bib` | Bibliography lifecycle: mechanical fixes, normalize, clean, update, sync. |
-| `clean` | Remove generated artifacts and local build state only. |
+| `notation` | Symbol and notation registry queries, reports, and strict notation audits. |
+| `headings` | Headline-case verification, dry-run diffs, and in-place normalization (`check`, `dry-run`, `apply`). |
+| `release` | End-to-end release readiness checks (`--dry-run`, `--json`, `--source-only`). |
+| `clean` | Remove generated artifacts, Quarto caches, and stale worktrees. |
 | `reset` | Restore build YAML manifests after scoped builds. |
-| `info` | Read-only reports and inventories. |
-| `render` | Generate derived assets such as plot galleries. |
-| `audit` | Heavier or ledgered audits that are not normal commit checks. |
-| `layout` | PDF visual/layout diagnostics: whitespace, margin overflow, header/footer collisions, and table-only PDF audits. |
-| `doctor`, `status`, `list`, `setup`, `switch`, `debug`, `headings` | Environment, state, diagnostics, or specialized maintenance. |
+| `info` | Read-only reports and inventories (`stats`, `figures`, `concepts`, `headers`, `acronyms`). |
+| `render` | Generate derived assets such as plot galleries (`--vol1`–`--vol4`). |
+| `audit` | Heavier or ledgered audits outside normal commit checks. |
+| `layout` | PDF visual/layout diagnostics: whitespace, margin overflow, header/footer collisions, mapped chapter proofs, opener-fit checks, and table-only PDF audits. |
+| `doctor`, `status`, `list`, `setup`, `switch`, `debug` | Environment setup, state diagnostics, chapter discovery, and build bisection. |
 
 Compatibility aliases are intentionally thin: `validate` routes to `check`, and `maintain` routes to `fix`. Prefer the canonical verbs in docs, hooks, and new automation.
+
+**Which verb should I use?**
+
+| Need | Verb | Writes files? | Typical example |
+|------|------|---------------|-----------------|
+| Mechanical source style normalization | `format` | Yes (dry-run with `--check`) | `./binder/binder format pre-commit books/vol1/01_introduction/01_introduction.qmd` |
+| Targeted repairs or housekeeping | `fix` | Yes (many actions support `--dry-run`) | `./binder/binder fix headers add --vol1 --dry-run` |
+| Fast source/artifact validation gates | `check` | No (read-only; `--fix` only on opt-in scopes like `epub hygiene`) | `./binder/binder check all --vol1 --timing` |
+| Heavy verification or PDF visual/geometry planning | `audit` / `layout` | Reports/plans only (`layout tables` writes under `binder/.layout/`) | `./binder/binder layout --vol1 --no-build` |
+| Chapter `*_concepts.yml` map validation | `check structure --scope concept-maps` | No (read-only) | `./binder/binder check structure --scope concept-maps` |
+| Taxonomy schema, concept graphs, coverage, and agreement | Standalone `./taxonomy/taxonomy` CLI | `check` read-only; `build` regenerates concept maps | `./taxonomy/taxonomy check` |
 
 **Documentation map**
 
 | Audience | Document |
 |----------|----------|
 | Authors & daily use | This file (`binder/docs/BINDER.md`) — command reference |
-| Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — architecture, adding scopes, EPUB layers |
-| Scope registry (code) | `binder/cli/commands/validate.py` → `GROUPS` dict |
-| Pre-commit wiring | `.pre-commit-config.yaml` — one hook per check group (or explicit `--scope`) |
+| Architecture & internals | [`binder/docs/ARCHITECTURE.md`](ARCHITECTURE.md) — module layout, check groups & pre-commit runner, caching, `repo2docker` rules |
+| Check/fix implementation | [`binder/cli/README.md`](../cli/README.md) — check conventions, adding scopes |
+| Book-owned rules & baselines | [`books/config/binder/README.md`](../../books/config/binder/README.md) — `binder.yaml`, `rules/`, and `baselines/` |
+| Local & container setup | [`binder/docs/BUILD.md`](BUILD.md) and [`binder/docs/CONTAINER_BUILDS.md`](CONTAINER_BUILDS.md) |
+| Scope registry (code) | `binder/cli/commands/_check_groups.py` → `GROUPS` (run `./binder/binder check` for the live catalog) |
+| Pre-commit wiring | [`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) — batched `book-format-all` / `book-check-all` plus specialized hooks |
 
-Run `./binder/binder check` with no arguments to print the live group/scope catalogue (authoritative; docs may lag).
+Run `./binder/binder check` with no arguments to print the live group/scope catalog (authoritative; docs may lag).
 
 ## Quick start (full reference)
 
@@ -85,12 +101,14 @@ Run `./binder/binder check` with no arguments to print the live group/scope cata
 ./binder/binder doctor
 
 # Build & preview — primary author commands (see BUILD.md)
-./binder/binder build html --vol1 vol1/training
-./binder/binder preview vol1/introduction
+./binder/binder build html 08_training --vol1
+./binder/binder preview vol1/01_introduction
 
 # Checks — usually pre-commit only; run locally when debugging a failed hook
 ./binder/binder check cli
 ./binder/binder check all --vol1
+./binder/binder check all --vol1 --timing
+BINDER_NO_CACHE=1 ./binder/binder check code --vol1
 ./binder/binder check refs --path books/vol1/01_introduction/01_introduction.qmd
 
 # Fixes — maintenance / repair (rare in daily chapter work)
@@ -98,19 +116,19 @@ Run `./binder/binder check` with no arguments to print the live group/scope cata
 ./binder/binder fix headers add --vol1 --dry-run
 
 # Live command reference
-./binder/binder help
+./binder/binder --help             # also -h or help
 ./binder/binder check refs help    # per-group scopes and error codes
 ```
 
 ## Installation
 
-The binder lives at `binder` (Python entry point → `binder/cli/`). Ensure it is executable:
+The executable entry point lives at `binder/binder` (Python launcher → `binder/cli/main.py`). Ensure it is executable:
 
 ```bash
-chmod +x binder
+chmod +x binder/binder
 ```
 
-Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binder doctor` to verify Quarto, Java/epubcheck, and other tooling.
+Requires Python 3.10+ and project dependencies (`binder/tools/dependencies/requirements.txt`). Run `./binder/binder doctor` to verify Quarto, Java/epubcheck, and other tooling.
 
 ---
 
@@ -121,13 +139,17 @@ Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binde
 ### Command shape
 
 ```bash
-./binder/binder check <group> [--scope <name>] [--vol1|--vol2] [--path PATH] [--json]
-./binder/binder check all [--vol1|--vol2]          # every group's curated scopes
-./binder/binder check <group> --all-scopes         # include opt-in / heavy scopes
-./binder/binder check <group> help                 # scopes + error codes for one group
+./binder/binder check <group> [--scope <name>] [--vol1|--vol2|--vol3|--vol4] [--path PATH] [--json] [--timing]
+./binder/binder check all [--vol1|--vol2|--vol3|--vol4]  # every group's curated default=True scopes
+./binder/binder check <group> --all-scopes               # include opt-in / heavy default=False scopes
+./binder/binder check <group> help                       # scopes + error codes for one group
+BINDER_NO_CACHE=1 ./binder/binder check <group>          # bypass per-file cache in code:exec and figures:print-scale
 ```
 
 `validate` is a backward-compatible alias for `check` (same parser). Prefer **`check`**.
+
+- **`--timing`**: prints per-scope wall-clock runtime (sorted slowest-first) even when every check passes, and includes timing breakdowns in `--json` output.
+- **`BINDER_NO_CACHE=1`**: currently disables per-file content-addressed caching in `code:exec` and `figures:print-scale` to force a fresh run (useful for cold-run profiling or debugging).
 
 **Important:** the first argument after `check` must be a **group name** (e.g. `refs`, `labels`), not a legacy flat name. Scopes such as `inline-python` or `duplicates` require `--scope`.
 
@@ -135,12 +157,12 @@ Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binde
 
 | Group | What it validates | Common scopes |
 |-------|-------------------|---------------|
-| `cli` | Public Binder command/help contract | `contract` |
+| `cli` | Public Binder command/help contract, pre-commit front-door rule, and compiler/book boundary | `contract`, `volume-entrypoints`, `binder-canonical`, `boundary` |
 | `refs` | Cross-refs, citations, inline `{python}` refs | `cross-refs`, `citations`, `scaffold-citations`, `inline`; opt-in: `inline-python`, `self-ref` |
 | `labels` | Duplicate and orphan `@fig-` / `@tbl-` / … labels | `duplicates`, `orphans` |
-| `headers` | Section IDs (`{#sec-…}`) and headline case | `ids`, `case` |
+| `headers` | Section IDs (`{#sec-…}`), headline case, blank lines, unnumbered targets | `case`, `blank-before`, `unnumbered-target`; opt-in (`default=False`): `ids` |
 | `bib` | Bibliography hygiene, metadata style, citation integrity | `hygiene`, `style`, `integrity`; opt-in: `orphans`, `key-content` |
-| `footnotes` | Definition shape, placement, integrity | `definition-shape`, `placement`, `integrity` |
+| `footnotes` | Footnote placement, integrity, capitalization, taxonomy, definition shape | `placement`, `integrity`, `capitalization`, `slug-taxonomy`, `silence-rule`, `physical-units`, `lead-in-capitalization`; opt-in (`default=False`): `definition-shape`, `cross-chapter`, `length` |
 | `figures` | Captions, div syntax, alt text, label-required | default set in `check figures help` |
 | `markup` | Low-level markup (patterns, div fences, callouts) | `patterns`, `div-fences`, `callouts` |
 | `prose` | Contractions, duplicate words, above/below, … | see `check prose help` |
@@ -155,7 +177,7 @@ Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binde
 | `images` | Formats, external URLs, SVG XML | |
 | `json` | JSON syntax in book tree | |
 | `units` | mlsysim physics unit tests | |
-| `notation` | Iron-law symbol consistency | |
+| `notation` | Registered macros, notation pages, and forms in math | |
 | `spelling` | aspell on prose / TikZ | opt-in (needs aspell) |
 | `epub` | Source hygiene; opt-in: smoke, epubcheck | `hygiene --fix` auto-repairs source |
 | `pdf` | Built-PDF cross-ref scans, plus LaTeX-log gates (overfull boxes, missing glyphs) | post-build, requires artifact; see [Log-based PDF gates](#log-based-pdf-gates) |
@@ -167,23 +189,26 @@ Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binde
 ### Examples
 
 ```bash
-# Pre-commit-equivalent: all curated checks on Volume I
+# Pre-commit-equivalent: all curated checks on Volume I (or --vol2, --vol3, --vol4)
 ./binder/binder check all --vol1
 
-# Binder command surface contract (also always runs in pre-commit)
+# Show per-scope timings sorted slowest-first
+./binder/binder check all --vol1 --timing
+
+# Binder command surface & pre-commit front-door contract
 ./binder/binder check cli
 
 # Single file, inline Python execution
-./binder/binder check refs --scope inline-python --path books/vol1/training/training.qmd
+./binder/binder check refs --scope inline-python --path books/vol1/08_training/08_training.qmd
 
 # Inline `{python}` variable references
 ./binder/binder check refs --scope inline --path books/vol1/01_introduction/01_introduction.qmd
 
 # LEGO fmt / suffix discipline (also runs as part of `check math` on commit)
-./binder/binder check math --scope canonical --path books/vol1/training/training.qmd
+./binder/binder check math --scope canonical --path books/vol1/08_training/08_training.qmd
 
 # Body-prose multiplier style (opt-in while existing chapters are cleaned up)
-./binder/binder check math --scope multiplier-style --path books/vol1/training/training.qmd
+./binder/binder check math --scope multiplier-style --path books/vol1/08_training/08_training.qmd
 
 # Label hygiene
 ./binder/binder check labels --scope duplicates --vol1
@@ -194,6 +219,9 @@ Requires Python 3.10+ and project dependencies (Rich, etc.). Run `./binder/binde
 
 # Machine-readable output (CI / automation integration)
 ./binder/binder check refs --json --quiet
+
+# Force an uncached run (bypass per-file cache in code:exec and figures:print-scale)
+BINDER_NO_CACHE=1 ./binder/binder check code --vol1
 ```
 
 ### Example-rich check docs
@@ -244,7 +272,7 @@ actionable row.
 
 **Finding the log.** The PDF configs set `latex-clean: false`, so the log
 survives beside the generated `.tex` as
-`books/Machine-Learning-Systems-Vol{1,2}.log` (both suffixes are
+`books/Machine-Learning-Systems-Vol{1..4}.log` (both suffixes are
 gitignored; this also preserves the `.aux` that mapped chapter layout builds
 need). The check discovers it automatically:
 
@@ -275,50 +303,41 @@ Binder check output is designed to be actionable from the terminal and from `--j
 For automated repair or structured review, prefer:
 
 ```bash
-./binder/binder check math --scope multiplier-style --path books/vol1/training/training.qmd --json --quiet
+./binder/binder check math --scope multiplier-style --path books/vol1/08_training/08_training.qmd --json --quiet
 ```
 
 Exit codes: `0` = passed, `1` = failures or command error.
 
 ### Pre-commit ↔ binder mapping
 
-Every `book-check-*` hook in `.pre-commit-config.yaml` calls `./binder/binder check …`. The hook ID mirrors the group; scopes are embedded in the `entry` when needed.
+All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder` (enforced by `./binder/binder check cli --scope binder-canonical`). Chapter formatters and validators are consolidated into two batched single-process hooks (`book-format-all` and `book-check-all`), paired with specialized hooks for non-QMD triggers, bibliography, and manual-stage audits:
 
 | Pre-commit hook | Binder command |
 |-----------------|----------------|
+| `book-format-all` | `format pre-commit` (layout only: `python`, `blanks`, `lists`, `prettify`) |
+| `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, `units`, and `registry` sources) |
 | `book-check-cli-contract` | `check cli` |
-| `book-check-headers` | `check headers` |
-| `book-check-structure` | `check structure` |
-| `book-check-labels-orphans` | `check labels --scope orphans` |
-| `book-check-labels-duplicates` | `check labels --scope duplicates` |
-| `book-check-refs` | `check refs` |
-| `book-check-footnotes` | `check footnotes` |
-| `book-check-figures` | `check figures` |
-| `book-check-images` | `check images` |
-| `book-check-tables` | `check tables` |
-| `book-check-listings` | `check listings` |
-| `book-check-tables-format` | `format tables --check` |
-| `book-check-markup` | `check markup` |
-| `book-check-code` | `check code` |
-| `book-check-prose` | `check prose` |
-| `book-check-punctuation` | `check punctuation` |
-| `book-check-numbers` | `check numbers` |
-| `book-check-math` | `check math` (includes `canonical` scope for LEGO fmt discipline) |
-| `book-check-notation` | `check notation` |
-| `book-check-index` | `check index` |
-| `book-check-sources` | `check sources` |
-| `book-check-units` | `check units` |
+| `book-check-images` | `check images --scope formats --scope svg-xml` (specialized hook for raster and SVG image files) |
+| `book-check-figure-print-scale-all` | `check figures --scope print-scale --quiet` (style or plotter changed) |
+| `book-check-case-studies` | `check sources --scope case-studies` (bib edits) |
+| `book-check-units-physics` | `check units --scope physics` |
 | `book-check-epub` | `check epub` (scope `hygiene`) |
 | `book-check-bib` | `check bib` |
-| `book-check-registry-sources` | `check registry --scope sources` |
+| `book-check-bib-verify` | `check bib --scope verify --offline` |
 | `mlsysim-check-registry-gates` | `check registry --scope tests` |
 | `book-check-math-render-audit` | `check math --scope render-audit` (manual stage) |
+| `book-check-rendered-currency` | `check numbers --scope rendered-currency` (manual stage) |
+| `book-cleanup-artifacts` | `clean artifacts` (manual stage) |
+
+> **Standalone taxonomy hook:** `taxonomy-check` invokes `./taxonomy/taxonomy check --files` (owned by `taxonomy/`). Binder validates chapter `*_concepts.yml` files via `book-check-all` (`./binder/binder check structure --scope concept-maps`).
 
 To reproduce a hook locally:
 
 ```bash
-pre-commit run book-check-refs --files books/vol1/01_introduction/01_introduction.qmd
-# equivalent:
+pre-commit run book-check-all --files books/vol1/01_introduction/01_introduction.qmd
+# run one check group through the same pre-commit runner:
+./binder/binder check pre-commit --group refs books/vol1/01_introduction/01_introduction.qmd
+# or invoke the group CLI directly:
 ./binder/binder check refs --path books/vol1/01_introduction/01_introduction.qmd
 ```
 
@@ -326,15 +345,15 @@ pre-commit run book-check-refs --files books/vol1/01_introduction/01_introductio
 
 Committed `.bib` files go through pre-commit in this order:
 
-1. **`bib-apply-mechanical`** — `./binder/binder bib mechanical --pre-commit` on staged `.bib` only
-2. **`bibtex-tidy`** — layout
-3. **`./binder/binder check bib`** — curated bibliography gate:
-   `hygiene` for new hard BibTeX errors, `style` for new warning/info
-   metadata debt, and `integrity` for volume-scoped citation resolution.
-   Baselines: `binder/tools/bib_lint_baseline.json` and
-   `binder/tools/bib_lint_style_baseline.json`.
+1. **`bibtex-tidy`** — layout and order
+2. **`./binder/binder check bib`** — curated bibliography gate:
+   `hygiene` for missing fields, `style` for how fields are written,
+   `key-year` and `duplicate-keys` for keys, and `integrity` for citations
+   without an entry.
+   Baselines: `books/config/binder/baselines/bib_lint_baseline.json` and
+   `books/config/binder/baselines/bib_lint_style_baseline.json`.
 
-Normalize the whole tree by hand:
+The hooks report mistakes and leave the correction to you. To make the safe ones for a whole file:
 
 ```bash
 ./binder/binder bib mechanical refs.bib    # safe field-level fixes for selected files
@@ -354,28 +373,36 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 
 | Topic | Actions | Example |
 |-------|---------|---------|
-| `glossary` | `paths` | `./binder/binder fix glossary paths [--vol1\|--vol2]` |
+| `glossary` | `paths` | `./binder/binder fix glossary paths [--vol1\|--vol2\|--vol3\|--vol4]` |
 | `images` | `compress` | `./binder/binder fix images compress --all --smart-compression [--apply]` |
 | `repo-health` | `check` (optional) | `./binder/binder fix repo-health [--json] [--min-size-mb N]` |
 | `headers` | `add`, `repair`, `list`, `remove` | `./binder/binder fix headers add --vol1 --dry-run` |
 | `footnotes` | `cleanup`, `reorganize`, `remove` | `./binder/binder fix footnotes cleanup --vol1 --dry-run` |
+| `bib` | `sync`, `check` | Dedicated-volume bib helper; all four volumes currently share `books/references.bib` (`bibs/references.bib`), so use `./binder/binder bib normalize` and `./binder/binder check bib` |
 
 **Related commands (not under `fix`):**
 
 - `./binder/binder headings check|dry-run|apply` — headline-case enforcement (also runs as `check headers --scope case`)
+- `./taxonomy/taxonomy check|build|coverage|agreement` — standalone taxonomy CLI for LinkML validation, coverage, agreement, and concept graph builds (`--vol1`–`--vol4`); Binder validates chapter `*_concepts.yml` files via `./binder/binder check structure --scope concept-maps`
+- `./binder/binder notation report|find|verify|concordance|assign|apply` — notation registry queries, rendering verification, concordance, and macro application (for strict notation checks, run `./binder/binder check notation --scope strict`)
+- `./binder/binder release [--dry-run] [--json]` — release readiness verification
 - `./binder/binder check epub --scope hygiene --fix` — auto-repair SVG/BibTeX EPUB source issues
 - `./binder/binder bib mechanical|normalize|sync|clean|update` — bibliography tooling
-- `./binder/binder layout tables --vol1|--vol2` — render a table-only PDF audit plus contact sheets under `binder/.layout/tables/`
+- `./binder/binder layout tables --vol1|--vol2|--vol3|--vol4` — render a table-only PDF audit plus contact sheets under `binder/.layout/tables/<volume>/`
 
 ### Layout diagnostics
 
 | Command | Purpose |
 |---------|---------|
-| `layout --vol1\|--vol2` | High-level auto-layout planner: build/reuse the volume PDF, scan main-flow whitespace and margin geometry, and emit one strategy-routed plan. |
+| `layout --vol1\|--vol2\|--vol3\|--vol4` | High-level auto-layout planner: build/reuse the volume PDF, scan main-flow whitespace and margin geometry, and emit one strategy-routed plan (or pass `--volume volN`). |
+| `layout chapter <name> --volN --aux <file>` | Render one configured PDF QMD with full-volume numbering context from an authoritative `.aux` file (see [LAYOUT_CHAPTER_BUILDS.md](LAYOUT_CHAPTER_BUILDS.md)). |
 | `layout check <pdf>` | Flag pages with excessive bottom whitespace and likely next-page culprits. |
-| `layout margins <pdf>` | Gate margin figures/notes that overflow into the footer or off the page. |
+| `layout margins <pdf>` | Gate margin figures/notes that overflow into the footer/header or off the page. |
+| `layout overlaps <pdf>` | True-geometry PyMuPDF margin scan for element-on-element overlaps and footer/header overflow. |
 | `layout collisions <pdf>` | Find body content that invades running header/footer bands. |
-| `layout tables --vol1\|--vol2` | Render only source tables using production PDF geometry, emit JSON/CSV metrics, and create contact sheets for fast visual review. |
+| `layout release <pdf>` | Gate a release PDF on unsafe rendered layout geometry. |
+| `layout purpose <pdf> --volN [--chapter X]` | Check that each chapter's opener/Purpose fits on its title page with no overflow. |
+| `layout tables --vol1\|--vol2\|--vol3\|--vol4` | Render only source tables using production PDF geometry, emit JSON/CSV metrics, and create contact sheets under `binder/.layout/tables/<volume>/`. |
 
 Recommended release-polish entrypoint:
 
@@ -460,13 +487,13 @@ Low-level commands still expose `layout_strategy`:
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `build [html\|pdf\|epub] [chapter[,…]] --volN` | Build a volume, or selected chapters of one volume | `./binder/binder build pdf intro --vol1` |
+| `build [html\|pdf\|epub] [chapter[,…]] --volN` | Build a volume (`--vol1`–`--vol4`), or selected chapters of one volume | `./binder/binder build pdf 01_introduction --vol1` |
 | `build <fmt[,fmt…]> [chapters] --volN\|--all --parallel [N]` | Run several builds at once, each in its own git worktree | `./binder/binder build html,pdf --all --parallel 4` |
 | `debug <fmt> --volN [--chapter X] [--parallel N]` | Find the chapter, then the section, that breaks a build | `./binder/binder debug pdf --vol1 --parallel 4` |
-| `preview [chapter]` | Live dev server | `./binder/binder preview vol1/intro` |
-| `reset [html\|pdf\|epub\|all] [--vol1\|--vol2]` | Recover configs that older binder versions left partly commented out | `./binder/binder reset pdf --vol1` |
+| `preview [chapter]` | Live dev server | `./binder/binder preview vol1/01_introduction` |
+| `reset [html\|pdf\|epub\|all] [--vol1\|--vol2\|--vol3\|--vol4\|--all]` | Recover configs that older binder versions left partly commented out | `./binder/binder reset pdf --vol1` |
 
-See [BUILD.md](BUILD.md) and [DEVELOPMENT.md](DEVELOPMENT.md) for full build workflows, and
+See [BUILD.md](BUILD.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for full build workflows and internals, and
 [Chapter, parallel, and debug builds](#chapter-parallel-and-debug-builds) below.
 
 ### Management commands
@@ -474,120 +501,44 @@ See [BUILD.md](BUILD.md) and [DEVELOPMENT.md](DEVELOPMENT.md) for full build wor
 | Command | Description |
 |---------|-------------|
 | `setup` | Configure environment and pre-commit |
-| `clean` | Remove build artifacts |
-| `switch <format>` | Copy a format's config to the active `_quarto.yml` |
-| `list` / `status` | Chapters and config status |
+| `clean` | Remove build artifacts, caches, and stale worktrees |
+| `switch <format>` | Copy a format's config to the active `books/_quarto.yml` |
+| `list` / `status` | Chapters (`--vol1`–`--vol4`) and config status |
 | `doctor` | Tooling health check |
-| `help` | Command reference |
+| `help` / `--help` / `-h` | Command reference |
 
-**Note:** `publish` is not a Binder subcommand. Release publishing uses GitHub Actions and scripts under `binder/tools/scripts/publish/`.
+**Note:** `publish` is not a Binder subcommand. Release publishing uses GitHub Actions (`.github/workflows/book-publish-live.yml`), scripts under `binder/tools/scripts/publish/`, and MIT Press submission helpers under `books/shared/scripts/mit_press/`.
 
 ---
 
 ## Chapter names
 
-Chapters can be referenced by their short names. Common examples:
+Chapters can be referenced by numbered directory name, title, or unique short stem across all four volumes (`vol1`–`vol4`, 71 chapters). Common Volume I examples:
 
-- `intro` → Introduction chapter
-- `ml_systems` → Machine Learning Systems chapter
-- `nn_computation` → Neural Computation chapter
-- `training` → Training chapter
-- `ops` → MLOps chapter
+- `01_introduction` (or `intro`) → Introduction chapter (`books/vol1/01_introduction/01_introduction.qmd`)
+- `02_system_paradigms` → System Paradigms (`books/vol1/02_system_paradigms/02_system_paradigms.qmd`)
+- `05_nn_computation` → Neural Computation (`books/vol1/05_nn_computation/05_nn_computation.qmd`)
+- `08_training` (or `training`) → Training (`books/vol1/08_training/08_training.qmd`)
+- `14_ml_ops` → MLOps (`books/vol1/14_ml_ops/14_ml_ops.qmd`)
 
-Use `./binder/binder list` to see all available chapters.
+Use `./binder/binder list --vol1` (through `--vol4`) to see all available chapters.
 
 ## Build Outputs
 
-All output lands under `books/_build/`, which is gitignored:
+Book build outputs land under `books/_build/`, which is gitignored (layout table audits write scratch reports and contact sheets under `binder/.layout/tables/<volume>/`, also gitignored and blocked from git tracking by `binder check cli --scope boundary`):
 
 | Build | Output location |
 |-------|-----------------|
-| One volume, one format | `books/_build/<format>-<volume>/` (for example `pdf-vol1/Machine-Learning-Systems-Vol1.pdf`) |
+| One volume, one format | `books/_build/<format>-<volume>/` (for example `books/_build/pdf-vol1/Machine-Learning-Systems-Vol1.pdf`) |
 | Selected chapters | `books/_build/<format>-<volume>/chapters/<chapter>/` |
 | `--parallel` run | `books/_build/parallel/<run-id>/<job>/` holding `build.log` and `output/`, plus `summary.json` for the run |
 | `debug` run | `books/_build/debug/<volume>/<format>/<run-id>/` with `phase1/` (chapter scan) and `phase2/<chapter>/` (bisection) |
 | Last renderer output | `books/_build/last-build.log` |
+| Table layout audit (`layout tables`) | `binder/.layout/tables/<volume>/` (gitignored scratch PDF, JSON/CSV metrics, and contact sheets) |
 
 ## Publishing
 
-Release publishing is **not** a Binder subcommand. Use GitHub Actions and scripts under `binder/tools/scripts/publish/`. The sections below describe historical `publish` behavior and may be outdated — see your team's release runbook.
-
-<details>
-<summary>Legacy publish documentation (historical)</summary>
-
-The former `publish` CLI command has been removed from Binder.
-
-### 1. Interactive Mode (Default)
-
-When called without arguments, `publish` runs the interactive wizard:
-
-```bash
-# Interactive publishing wizard
-./binder/binder publish
-```
-
-**What interactive mode does:**
-
-1. **🔍 Pre-flight checks** - Verifies git status and branch
-2. **🧹 Cleans** - Removes previous builds
-3. **📚 Builds HTML** - Creates web version
-4. **📄 Builds PDF** - Creates downloadable version
-5. **📦 Copies PDF** - Moves PDF to assets directory
-6. **💾 Commits** - Adds PDF to git
-7. **🚀 Pushes** - Triggers GitHub Actions deployment
-
-### 2. Command-Line Trigger Mode
-
-When called with arguments, `publish` triggers the GitHub Actions workflow directly:
-
-```bash
-# Trigger GitHub Actions workflow
-./binder/binder publish "Description" [COMMIT_HASH]
-
-# With options
-./binder/binder publish "Add new chapter" abc123def --type patch --no-ai
-```
-
-**What command-line mode does:**
-
-1. **🔍 Validates environment** - Checks GitHub CLI, authentication, branch
-2. **✅ Validates commit** - Ensures the dev commit exists (if provided)
-3. **🚀 Triggers workflow** - Uses GitHub CLI to trigger the publish-live workflow
-4. **📊 Provides feedback** - Shows monitoring links and next steps
-
-**Options:**
-- `--type patch|minor|major` - Release type (default: minor)
-- `--no-ai` - Disable enhanced release notes
-- `--yes` - Skip confirmation prompts
-
-**Requirements:**
-- GitHub CLI installed and authenticated (`gh auth login`)
-- Must be on main or dev branch
-- Dev commit must exist (if provided)
-
-### Publishing Workflow:
-
-```bash
-# Development workflow
-./binder/binder preview intro          # Preview a chapter
-./binder/binder build                  # Build complete HTML
-./binder/binder build pdf              # Build complete PDF
-./binder/binder publish                # Publish to the world
-```
-
-### After Publishing:
-
-- **🌐 Web version**: Available at https://harvard-edge.github.io/cs249r_book
-- **📄 PDF download**: Available at https://harvard-edge.github.io/cs249r_book/assets/downloads/Machine-Learning-Systems.pdf
-- **📈 GitHub Actions**: Monitors build progress at https://github.com/harvard-edge/cs249r_book/actions
-
-### Requirements:
-
-- Must be on `main` branch
-- No uncommitted changes
-- Git repository properly configured
-
-</details>
+Release publishing is **not** a Binder subcommand. Production releases run through GitHub Actions (`.github/workflows/book-publish-live.yml`), helper scripts under `binder/tools/scripts/publish/`, and MIT Press submission helpers under `books/shared/scripts/mit_press/`. For pre-release verification, use `./binder/binder release --dry-run`.
 
 ## Advanced Features
 
@@ -663,19 +614,19 @@ truncated chapters never touch your files. Logs land under
 
 ```bash
 ./binder/binder debug pdf --vol1 --parallel 4
-./binder/binder debug html --vol2 --chapter training
+./binder/binder debug html --vol2 --chapter 06_distributed_training
 ```
 
 ### Configuration Management
 
 The binder automatically manages Quarto configurations:
 
-- **`config/_quarto-html-volN.yml`**: Website build configuration
-- **`config/_quarto-pdf-volN.yml`**: Academic PDF build configuration
-- **`config/_quarto-epub-volN.yml`**: EPUB build configuration
-- **`_quarto.yml`**: Generated copy of the active configuration; its first line names the source file
+- **`books/config/_quarto-html-volN.yml`**: Website build configuration (`vol1`–`vol4`)
+- **`books/config/_quarto-pdf-volN.yml`**: Academic PDF build configuration (`vol1`–`vol4`)
+- **`books/config/_quarto-epub-volN.yml`**: EPUB build configuration (`vol1`–`vol4`)
+- **`books/_quarto.yml`**: Generated copy of the active configuration; its first line names the source file
 
-**Important**: Binder copies the chosen configuration to `_quarto.yml` and generates `index.qmd` before each volume build. Volume IV sources live inside `vol4/`: `vol4/index.qmd` supplies the HTML homepage, and `vol4/frontmatter/about.qmd` supplies the PDF/EPUB preface. Volumes I–III retain `index-volN.qmd`. Both root copies are regenerated on every build and gitignored; edit the canonical sources, never the copies.
+**Important**: Binder copies the chosen configuration to `books/_quarto.yml` and generates `books/index.qmd` before each volume build. Volume IV sources live inside `books/vol4/`: `books/vol4/index.qmd` supplies the HTML homepage, and `books/vol4/frontmatter/about.qmd` supplies the PDF/EPUB preface. Volumes I–III retain `books/index-volN.qmd`. Both root copies are regenerated on every build and gitignored; edit the canonical sources, never the copies.
 
 Use `./binder/binder switch <format>` to change the active configuration.
 
@@ -685,12 +636,12 @@ Use `./binder/binder switch <format>` to change the active configuration.
 
 ```bash
 # 1. Start development on a chapter
-./binder/binder preview intro
+./binder/binder preview vol1/01_introduction
 
 # 2. Make edits, save files (auto-rebuild in preview mode)
 
 # 3. Build the chapters you touched
-./binder/binder build pdf intro,ml_systems --vol1 --skip-validate
+./binder/binder build pdf 01_introduction,02_system_paradigms --vol1 --skip-validate
 
 # 4. Build the whole volume before committing
 ./binder/binder build pdf --vol1
@@ -746,6 +697,8 @@ Use `./binder/binder switch <format>` to change the active configuration.
 
 ## Further reading
 
-- [BUILD.md](BUILD.md) — build instructions
-- [DEVELOPMENT.md](DEVELOPMENT.md) — development setup
-- [`binder/cli/README.md`](../cli/README.md) — check/fix architecture, adding scopes, EPUB layers
+- [ARCHITECTURE.md](ARCHITECTURE.md) — module layout, check groups & batched pre-commit runner, caching, and `repo2docker` constraints
+- [BUILD.md](BUILD.md) — local build setup and environment instructions
+- [CONTAINER_BUILDS.md](CONTAINER_BUILDS.md) — Linux and Windows build containers
+- [`binder/cli/README.md`](../cli/README.md) — check/fix conventions, adding scopes
+- [`books/config/binder/README.md`](../../books/config/binder/README.md) — book-owned `binder.yaml`, editorial rules, and ratchet baselines

@@ -20,7 +20,7 @@ def volume_index_source(book_dir: Path, volume: str, format_type: str) -> Path:
 
     Args:
         book_dir: Path to the books root directory.
-        volume: Volume identifier (e.g., "vol1", "vol4", "tinytorch").
+        volume: Volume identifier (e.g., "vol1", "vol4").
         format_type: Build format ("html", "pdf", or "epub").
 
     Returns:
@@ -38,7 +38,7 @@ def volume_index_source(book_dir: Path, volume: str, format_type: str) -> Path:
     if root_index.is_file():
         return root_index
 
-    # Otherwise resolve from volume directory (e.g. vol4, volN, tinytorch)
+    # Otherwise resolve from volume directory (e.g. vol4, volN)
     if format_type == "html":
         html_idx = book_dir / volume / "index.qmd"
         if html_idx.is_file():
@@ -93,7 +93,7 @@ def write_volume_index(book_dir: Path, volume: str, format_type: str) -> Path:
 
     Args:
         book_dir: Path to the books root directory.
-        volume: Volume identifier (e.g., "vol1", "vol4", "tinytorch").
+        volume: Volume identifier (e.g., "vol1", "vol4").
         format_type: Build format ("html", "pdf", or "epub").
 
     Returns:

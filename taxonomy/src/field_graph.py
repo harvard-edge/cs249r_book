@@ -36,8 +36,51 @@ from .visualization.diagrams import svg_map
 _BARE_SCI_SCALAR_RE = re.compile(r"^[+-]?[0-9]+(?:_[0-9]+)*(?:\.[0-9]*)?[eE][+-]?[0-9]+$")
 
 
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """YAML SafeLoader that rejects duplicate keys and non-finite floats (including bare 1e999/-1e999 scalars)."""
+_BASE_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeySafeLoader(_BASE_SAFE_LOADER):
+    """YAML CSafeLoader/SafeLoader rejecting aliases, duplicate keys, and non-finite floats."""
+
+    def __init__(self, stream) -> None:
+        super().__init__(stream)
+        self._merge_seen: set[yaml.Node] = set()
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                if (
+                    value_node in self.constructed_objects
+                    or value_node in self.recursive_objects
+                    or value_node in self._merge_seen
+                ):
+                    raise ConceptGraphError(
+                        "YAML anchors/aliases are not allowed; write each value out in full"
+                    )
+                self._merge_seen.add(value_node)
+                if isinstance(value_node, yaml.SequenceNode):
+                    for sub in value_node.value:
+                        if (
+                            sub in self.constructed_objects
+                            or sub in self.recursive_objects
+                            or sub in self._merge_seen
+                        ):
+                            raise ConceptGraphError(
+                                "YAML anchors/aliases are not allowed; write each value out in full"
+                            )
+                        self._merge_seen.add(sub)
+        super().flatten_mapping(node)
+
+    def construct_object(self, node: yaml.Node, deep: bool = False):
+        if (
+            node in self.constructed_objects
+            or node in self.recursive_objects
+            or node in self._merge_seen
+        ):
+            raise ConceptGraphError(
+                "YAML anchors/aliases are not allowed; write each value out in full"
+            )
+        return super().construct_object(node, deep=deep)
 
 
 def _construct_unique_mapping(loader: _UniqueKeySafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -52,14 +95,14 @@ def _construct_unique_mapping(loader: _UniqueKeySafeLoader, node: yaml.MappingNo
 
 
 def _construct_finite_float(loader: _UniqueKeySafeLoader, node: yaml.ScalarNode) -> float:
-    val = yaml.SafeLoader.construct_yaml_float(loader, node)
+    val = loader.construct_yaml_float(node)
     if not isinstance(val, (int, float)) or not math.isfinite(float(val)):
         raise ConceptGraphError(f"non-finite YAML float {node.value!r} is forbidden")
     return float(val)
 
 
 def _construct_checked_str(loader: _UniqueKeySafeLoader, node: yaml.ScalarNode) -> str:
-    val = yaml.SafeLoader.construct_yaml_str(loader, node)
+    val = loader.construct_yaml_str(node)
     # Plain (unquoted) YAML 1.1 scalars without a decimal dot such as `1e999` or `-1e999`
     # fall through to `tag:yaml.org,2002:str`; reject unquoted exponent-overflow literals while
     # preserving explicitly quoted string literals (`"1e999"`, `'1e999'`).
@@ -95,12 +138,16 @@ def load_taxonomy_yaml(path: Path) -> object:
     duplicate mapping key here fails the build instead of breaking a downstream reader.
     """
     text = path.read_text(encoding="utf-8")
-    if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader)):
-        raise ConceptGraphError(f"{path.name}: YAML anchors/aliases are not allowed; write each value out in full")
     try:
         return yaml.load(text, Loader=_UniqueKeySafeLoader)
     except ConceptGraphError as exc:
         raise ConceptGraphError(f"{path.name}: {exc}") from exc
+    except yaml.composer.ComposerError as exc:
+        if "alias" in str(exc).lower():
+            raise ConceptGraphError(
+                f"{path.name}: YAML anchors/aliases are not allowed; write each value out in full"
+            ) from exc
+        raise
 
 
 TAXONOMY_FILE = "taxonomy/taxonomy.yml"
@@ -108,9 +155,14 @@ TAXONOMY_FILE = "taxonomy/taxonomy.yml"
 
 @functools.lru_cache(maxsize=4)
 def _cached_unified_taxonomy(
-    path_str: str, mtime_ns: int, schema_mtime_ns: int, root_str: str
-) -> dict[str, dict | None] | None:
+    path_str: str,
+    mtime_ns: int,
+    schema_mtime_ns: int,
+    prov_mtime_ns: int,
+    root_str: str,
+) -> tuple[dict[str, dict | None], dict, list[dict]] | None:
     """Parse, validate, and project the single-source taxonomy/taxonomy.yml."""
+    del mtime_ns, prov_mtime_ns
     path = Path(path_str)
     root = Path(root_str)
     raw = load_taxonomy_yaml(path)
@@ -206,15 +258,46 @@ def _cached_unified_taxonomy(
     skos_raw = raw.get("skos_hierarchy")
     skos_dict = {"schema_version": raw["schema_version"], **deepcopy(skos_raw)} if isinstance(skos_raw, dict) else None
     bundle = {"field": field_dict, "framework": framework_dict, "guides": guides_dict, "skos": skos_dict}
-    enriched_concepts, _, _ = _validate_field_model(root, deepcopy(field_dict))
+    validated_field = deepcopy(field_dict)
+    enriched_concepts, _, _ = _validate_field_model(root, validated_field)
     from .framework import load_framework
     # Validate pointer syntax here. The book adapter resolves chapter folders
     # when it loads the field with an explicit chapter graph.
-    load_framework(root, {**field_dict, "concepts": enriched_concepts, "book_links": []},
+    load_framework(root, {**validated_field, "concepts": enriched_concepts, "book_links": []},
                    _bundle=bundle, resolve_chapters=False)
     from .vocabulary import load_taxonomy
-    load_taxonomy(root, {**field_dict, "concepts": enriched_concepts}, _bundle=bundle)
-    return bundle
+    load_taxonomy(root, {**validated_field, "concepts": enriched_concepts}, _bundle=bundle)
+    return bundle, validated_field, enriched_concepts
+
+
+def _load_unified_taxonomy_validated(
+    root: Path,
+) -> tuple[dict[str, dict | None], dict, list[dict], dict, dict] | None:
+    """Load and validate ``taxonomy/taxonomy.yml`` once, reusing cached validated objects."""
+    path = root / TAXONOMY_FILE
+    if not path.exists():
+        return None
+    from .vocabulary.schema import resolve_schema_path
+    schema_path = resolve_schema_path(root)
+    schema_mtime = schema_path.stat().st_mtime_ns if schema_path.exists() else 0
+    prov_path = root / "taxonomy/provenance.yml"
+    prov_mtime = prov_path.stat().st_mtime_ns if prov_path.exists() else 0
+    cached = _cached_unified_taxonomy(
+        str(path.resolve()),
+        path.stat().st_mtime_ns,
+        schema_mtime,
+        prov_mtime,
+        str(root.resolve()),
+    )
+    if cached is None:
+        return None
+    bundle, validated_field, enriched_concepts = cached
+    bundle_copy = deepcopy(bundle)
+    model_copy = deepcopy(validated_field)
+    enriched_copy = deepcopy(enriched_concepts)
+    concepts_copy = {c["id"]: c for c in model_copy["concepts"]}
+    edges_copy = {e["id"]: e for e in model_copy["relationships"]}
+    return bundle_copy, model_copy, enriched_copy, concepts_copy, edges_copy
 
 
 def load_unified_taxonomy(root: Path) -> dict[str, dict | None] | None:
@@ -225,8 +308,69 @@ def load_unified_taxonomy(root: Path) -> dict[str, dict | None] | None:
     from .vocabulary.schema import resolve_schema_path
     schema_path = resolve_schema_path(root)
     schema_mtime = schema_path.stat().st_mtime_ns if schema_path.exists() else 0
-    bundle = _cached_unified_taxonomy(str(path.resolve()), path.stat().st_mtime_ns, schema_mtime, str(root.resolve()))
-    return deepcopy(bundle) if bundle is not None else None
+    prov_path = root / "taxonomy/provenance.yml"
+    prov_mtime = prov_path.stat().st_mtime_ns if prov_path.exists() else 0
+    cached = _cached_unified_taxonomy(
+        str(path.resolve()),
+        path.stat().st_mtime_ns,
+        schema_mtime,
+        prov_mtime,
+        str(root.resolve()),
+    )
+    return deepcopy(cached[0]) if cached is not None else None
+
+
+@functools.lru_cache(maxsize=4)
+def _cached_unified_taxonomy_raw(path_str: str, mtime_ns: int) -> dict[str, dict] | None:
+    """Fast CSafeLoader projection of taxonomy/taxonomy.yml without LinkML or provenance replay."""
+    del mtime_ns
+    path = Path(path_str)
+    raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_BASE_SAFE_LOADER)
+    if not isinstance(raw, dict) or not ("areas" in raw and "concepts" in raw):
+        return None
+    by_home: dict[str, list[str]] = {}
+    field_concepts: list[dict] = []
+    for c in raw.get("concepts", []):
+        if isinstance(c, dict):
+            cid = c.get("id")
+            home = c.get("home")
+            if isinstance(cid, str) and isinstance(home, str):
+                by_home.setdefault(home, []).append(cid)
+            field_concepts.append({k: v for k, v in c.items() if k != "home"})
+        else:
+            field_concepts.append(c)
+
+    areas: list[dict] = []
+    for area in raw.get("areas", []):
+        if isinstance(area, dict):
+            rows: list[dict] = []
+            for row in area.get("rows", []):
+                if isinstance(row, dict):
+                    row_copy = dict(row)
+                    row_copy["concepts"] = list(by_home.get(row.get("id", ""), []))
+                    rows.append(row_copy)
+            area_copy = dict(area)
+            area_copy["rows"] = rows
+            areas.append(area_copy)
+
+    return {
+        "field": {
+            "concepts": field_concepts,
+            "relationships": raw.get("relationships", []),
+        },
+        "framework": {
+            "areas": areas,
+        },
+    }
+
+
+def load_unified_taxonomy_raw(root: Path) -> dict[str, dict] | None:
+    """Fast raw load of taxonomy/taxonomy.yml for chapter lookups when full validation runs elsewhere."""
+    path = root / TAXONOMY_FILE
+    if not path.exists():
+        return None
+    cached = _cached_unified_taxonomy_raw(str(path.resolve()), path.stat().st_mtime_ns)
+    return deepcopy(cached) if cached is not None else None
 
 
 def load_vocabulary(root: Path, context: str) -> tuple[set[str], dict[str, tuple[dict, dict]], dict[str, str]]:
@@ -415,18 +559,20 @@ def load_field(
     passage_available: Callable[[str], bool] | None = None,
 ) -> dict | None:
     """Resolve textbook references only when the caller supplies a book graph."""
-    unified = load_unified_taxonomy(root)
-    if unified is not None:
-        model = unified["field"]
+    from .vocabulary.schema import get_class_slots, validate_linkml
+
+    validated = _load_unified_taxonomy_validated(root)
+    if validated is not None:
+        unified, model, enriched_concepts, concepts, edges = validated
     else:
+        unified = None
         path = root / TAXONOMY_FILE
         if not path.exists():
             return None
         model = load_taxonomy_yaml(path)
         if not isinstance(model, dict) or ("areas" in model or "topics" in model or "roles" in model):
             return None
-    from .vocabulary.schema import get_class_slots, validate_linkml
-    enriched_concepts, concepts, edges = _validate_field_model(root, model)
+        enriched_concepts, concepts, edges = _validate_field_model(root, model)
 
     alignment_path = root / "taxonomy/mlsysbook-alignment.yml"
     use_alignment = book_graph is not None and alignment_path.is_file()

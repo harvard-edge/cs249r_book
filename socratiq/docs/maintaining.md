@@ -37,7 +37,7 @@ socratiq/
 ```
 
 Edit the source here, then run `npm run build:component` and `npm run verify:component`.
-The [build guide](../README.md#build-and-test) lists the generated book and Binder copies.
+The [build guide](../README.md#build-and-test) lists the generated book copies.
 The repository's `.github/workflows/socratiq-*.yml` files control CI and deployment.
 Chapter edits alone run the small catalog check to catch changes to titles and section anchors.
 
