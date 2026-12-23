@@ -66,7 +66,6 @@ These are not in a subfolder because the review records in
 | `maintenance/` | Baselines of older violations: `bib_lint.py` rebuilds the two for `check bib` and can tidy a `.bib` file; `regen_captions_baseline.py` rebuilds `captions_baseline.json`. |
 | `structure/` | `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
 | `publish/` | `fetch_audio_overviews.py`. For the figure list of a volume, use `./binder/binder info figures`. |
-| `audit/` | `build_citation_reference_packets.py`, for reading each citation beside its source ([workflow](audit/citation_reference_workflow.md)) |
 
 ## Relocated Scripts
 

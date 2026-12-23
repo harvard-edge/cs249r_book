@@ -42,7 +42,7 @@ reinstalling TeX Live and CRAN packages on every run.
 
 - **Base**: Ubuntu 24.04 (`ubuntu:24.04`), `en_US.UTF-8` locale, `WORKDIR /workspace`
 - **Python**: Ubuntu system Python 3.12 with `/opt/venv` virtual environment installed from pinned `binder/tools/dependencies/requirements.lock.txt`
-- **R**: R 4.5 from CRAN (`noble-cran40`); CRAN packages installed via `binder/tools/dependencies/install_packages.R` into `/usr/local/lib/R/library` and verified by `binder/docker/linux/verify_r_packages.R`
+- **R**: R 4.5 from CRAN (`noble-cran40`); CRAN packages installed via `binder/tools/dependencies/install_packages.R` into `/usr/local/lib/R/library` and verified by `binder/tools/dependencies/verify_r_packages.R`
 - **TeX Live**: Installed via `binder/docker/linux/install-texlive-base.sh` (`ARG TEXLIVE_INSTALLER_REVISION=7`), `binder/docker/linux/install-tl-collections.sh`, and `binder/tools/dependencies/tl_packages`
 - **Quarto**: Latest stable release resolved from `quarto.org/docs/download/_download.json` (SHA-256 checksum verified; optional `ARG QUARTO_VERSION=`)
 - **Graphics & PDF tools**: Inkscape (`ppa:inkscape.dev/stable`), Ghostscript, Poppler (`poppler-utils`), Graphviz, `librsvg2-bin` (`rsvg-convert`), DejaVu/FreeFont/Liberation fonts
@@ -63,7 +63,7 @@ LC_ALL=en_US.UTF-8
 - **Base**: Windows Server 2022 LTSC (`mcr.microsoft.com/windows/server:ltsc2022`), `WORKDIR C:/workspace`
 - **Shell & package managers**: PowerShell 7.4.1 (ZIP install), Chocolatey (for `vcredist-all` and fallback), Scoop (`main`, `extras`, `r-bucket`)
 - **Python**: Unpinned Scoop Python (`scoop install main/python`, with `python3.exe` alias) installing `binder/tools/dependencies/requirements.txt` (not `requirements.lock.txt`, because the lockfile is compiled for Linux x86_64 / Python 3.12)
-- **R**: R 4.5.2 (`scoop install main/r@4.5.2`) with packages installed into `C:/r-lib` via `binder/tools/dependencies/install_packages.R` and verified by `binder/docker/windows/verify_r_packages.R`
+- **R**: R 4.5.2 (`scoop install main/r@4.5.2`) with packages installed into `C:/r-lib` via `binder/tools/dependencies/install_packages.R` and verified by `binder/tools/dependencies/verify_r_packages.R`
 - **TeX Live**: Installed via `binder/docker/windows/install_texlive.ps1` (`ARG TEXLIVE_VERSION=latest`, `scheme-basic` + `binder/tools/dependencies/tl_packages`)
 - **Quarto**: Latest stable release via Scoop (`r-bucket/quarto`; honors optional `ARG QUARTO_VERSION=`)
 - **Graphics & PDF tools**: Ghostscript, Poppler (`pdftotext`), Inkscape, Graphviz (`dot`), and `rsvg-convert` (Scoop, with Chocolatey fallback for `rsvg-convert`)

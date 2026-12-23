@@ -31,6 +31,8 @@ from binder.cli.layout.source_map import parse_chapter_filter
 
 console = Console()
 
+PURPOSE_FITS = "Opener text fits its chapter title page"  # `binder release` looks for it
+
 
 class LayoutCommand:
     """Run the layout scans on a PDF and print what they find."""
@@ -173,7 +175,7 @@ class LayoutCommand:
                 console.print(f"[red]{issue.code}:[/red] {issue.message}")
             return False
         console.print(
-            f"[green]✓ Opener text fits its chapter title page ({chapter or volume}).[/green]"
+            f"[green]✓ {PURPOSE_FITS} ({chapter or volume}).[/green]"
         )
         return True
 

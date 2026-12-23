@@ -10,9 +10,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from binder.cli.commands import headings
 from binder.cli.commands._precommit_runner import SCOPE_SPECS, StagedPartition
 from binder.cli.commands.validate import ValidateCommand
+from binder.cli.core import heading_case
 from binder.cli.core.project_config import (
     DEFAULT_RULES_DIR,
     DEFAULT_RULE_FILES,
@@ -91,18 +91,18 @@ def test_headings_loads_external_yaml_and_falls_back_empty_without_inline_book_d
     tmp_path: Path,
 ) -> None:
     # Live checkout rules loaded
-    assert "PyTorch" in headings.ACRONYMS
-    assert ("MLPerf", "Inference") in headings.COMPOUND_NAMES
-    assert "Data" in headings.DAM_AXES
-    assert "iron law" in headings.CONCEPT_TERMS_LOWER
-    assert "1-bit Adam: Compression-aware optimization" in headings.SKIP_HEADINGS
+    assert "PyTorch" in heading_case.ACRONYMS
+    assert ("MLPerf", "Inference") in heading_case.COMPOUND_NAMES
+    assert "Data" in heading_case.DAM_AXES
+    assert "iron law" in heading_case.CONCEPT_TERMS_LOWER
+    assert "1-bit Adam: Compression-aware optimization" in heading_case.SKIP_HEADINGS
 
     # Isolated tmp_path without repo fallback yields clean empty defaults
-    empty_rules = headings._load_rules(tmp_path, allow_repo_fallback=False)
+    empty_rules = heading_case._load_rules(tmp_path, allow_repo_fallback=False)
     assert empty_rules == (set(), set(), set(), set(), set(), set(), set())
 
     # Isolated tmp_path WITH repo fallback inherits checkout heading_rules.yaml
-    inherited = headings._load_rules(tmp_path, allow_repo_fallback=True)
+    inherited = heading_case._load_rules(tmp_path, allow_repo_fallback=True)
     assert "PyTorch" in inherited[0]
 
 
