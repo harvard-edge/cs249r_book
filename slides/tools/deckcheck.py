@@ -105,6 +105,7 @@ whether a number is right, and whether a slide teaches its idea.
 """
 
 import argparse
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -551,7 +552,13 @@ class Volume:
         # Lectures named in the volume's course plan (built or not), so a callback
         # to a lecture still being built is not reported as an unknown lecture.
         self.planned = set()
-        plan = Path.home() / "GitHub/AIConfigs/projects/MLSysBook/.claude/docs/slides" / self.name / "COURSE_PLAN.md"
+        plan_dir = os.environ.get("SLIDES_COURSE_PLAN_DIR")
+        plan = self.dir / "COURSE_PLAN.md"
+        if plan_dir:
+            for candidate in (Path(plan_dir) / self.name / "COURSE_PLAN.md", Path(plan_dir) / "COURSE_PLAN.md"):
+                if candidate.exists():
+                    plan = candidate
+                    break
         if plan.exists():
             self.planned = {re.sub(r"^0+(?=\d)", "", m) for m in
                             re.findall(r"^#{2,4} Lecture (\d+b?)\b", plan.read_text(), re.M)}

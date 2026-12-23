@@ -14,7 +14,7 @@ Approach:
   3. Report drift.
 
 This is a one-time audit (a recurring lint can be added separately to
-audit_math_canonical if drift is significant).
+`check math --scope canonical` if drift is significant).
 """
 
 from __future__ import annotations

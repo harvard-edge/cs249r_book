@@ -13,7 +13,7 @@ What this blocks
 ----------------
 - AppleDouble resource forks (``._name``) and other OS junk files.
 - Scripts placed directly in a volume root, such as ``books/vol4/build.py``.
-  Generators belong under ``binder/tools/scripts/``.
+  Generators belong under ``books/shared/scripts/``.
 - Machine-local paths in file contents: working directories inside a personal
   home folder (``/Users/<name>/GitHub``, ``Documents``, ``Desktop``, and so on)
   and AI tool session state.
@@ -50,7 +50,7 @@ def problems(rel: str) -> list[str]:
     if name.startswith("._") or name in JUNK_NAMES:
         found.append(f"{rel}: OS junk file; delete it")
     if VOLUME_ROOT_SCRIPT.match(rel):
-        found.append(f"{rel}: script in a volume root; move it under binder/tools/scripts/")
+        found.append(f"{rel}: script in a volume root; move it under books/shared/scripts/")
     path = Path(rel)
     if path.is_file() and not path.is_symlink():
         try:

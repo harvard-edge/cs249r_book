@@ -41,6 +41,8 @@ import re
 import sys
 from pathlib import Path
 
+BOOKS = Path(__file__).resolve().parents[2]
+
 # Matches the literal that survives when the post-render fix script can't
 # resolve a reference. Quarto emits both `<strong>?@xxx-yyy</strong>` (the
 # common shape in our website-mode builds) and bare `?@xxx-yyy` in some
@@ -165,6 +167,15 @@ class _XrefAnchorCollector(HTMLParser):
             self._a_text.append(data)
 
 
+def _left_out(target: Path, build_root: Path) -> bool:
+    """True if a build of selected chapters links to a page of the book that it did not build.
+
+    ``binder build html <chapter>`` writes to ``_build/html-volN/chapters/<chapter>``.
+    """
+    source = BOOKS / target.relative_to(build_root).with_suffix(".qmd")
+    return build_root.parent.name == "chapters" and source.is_file()
+
+
 def scan_broken_xref_links(
     build_dir: Path,
 ) -> tuple[list[tuple[Path, int, str, str]], list[tuple[Path, int, str, str]]]:
@@ -202,7 +213,7 @@ def scan_broken_xref_links(
                     in_build = False
                 if not in_build:
                     broken_targets.append((rel, line_no, href, "points outside build dir (cross-volume hijack)"))
-                elif not target.is_file():
+                elif not target.is_file() and not _left_out(target, build_root):
                     broken_targets.append((rel, line_no, href, "target HTML file does not exist"))
 
             if visible_text and RAW_TEX_IN_ANCHOR_RE.search(visible_text):

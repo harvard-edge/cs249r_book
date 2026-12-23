@@ -3,7 +3,7 @@ groups:
     group: epub
     title: EPUB Validation
     description: EPUB source hygiene, smoke reader validation, and epubcheck
-    deep_dive: binder/cli/README.md → "EPUB Checks — Two Layers, One CLI Surface"
+    deep_dive: binder/topics/epub/README.md
     scopes:
     - name: hygiene
       when: Every commit (pre-commit)
@@ -75,13 +75,15 @@ groups:
       message_template: Required OPF manifest item property missing
     common_invocations:
     - - ./binder/binder check epub
+      - '# hygiene only (default pre-commit scope)'
+    - - ./binder/binder check epub --all-scopes
       - '# hygiene + smoke + epubcheck'
     - - ./binder/binder check epub --scope hygiene
       - '# source-only, fast'
     - - ./binder/binder check epub --scope hygiene --fix
       - '# auto-repair source issues'
-    - - ./binder/binder check epub --scope epubcheck --max-fatal 0 --max-errors 0
-      - '# CI-style strict gating'
+    - - ./binder/binder check epub --scope epubcheck --vol1
+      - '# the built Volume I, as in CI'
     - - ./binder/binder check epub --json
       - '# structured output'
     - - ./binder/binder build epub --vol1 --skip-hygiene
@@ -95,30 +97,42 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: YAML structure & frontmatter wiring
+    - name: concept-order
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Report schema-v2 concepts used before their owning chapter teaches them
     - name: heading-levels
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: H1 → H2 → H3 hierarchy (no skipped levels)
+      invariant: Headings go one level deeper at a time
     - name: h2-landings
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Orientation prose under H2 before H3
+      invariant: A section has prose before its first subsection
+    - name: number-offset
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: A chapter's number-offset matches its NN_ folder
+    - name: pdf-entry-numbering
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: A volume's first page keeps numbering on in the PDF
     - name: parts
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Valid part keys in book structure
+      invariant: Every \part key is in summaries.yml
     - name: purpose-unnumbered
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Purpose sections unnumbered
+      invariant: Purpose sections have no number
     - name: purpose-stack
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Purpose stack SVG & hook question
+      invariant: Chapters open with Purpose, the stack diagram, and a question
     - name: appendix-opening
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Unheaded orientation paragraph in appendices
+      invariant: Appendices open with one paragraph and no heading
     error_codes:
     - code: purpose_heading_missing
       trigger: Chapter lacks opening Purpose section
@@ -279,6 +293,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: Caption presence & syntax
+    - name: explore-bindings
+      when: Opt-in (--scope / --all-scopes)
+      cost: ~1s
+      invariant: Verify Explore enrollments and player digests before rendering
     - name: caption-heads
       when: Every commit (pre-commit)
       cost: <1s
@@ -295,6 +313,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: Margin figures require caption (stack exempted)
+    - name: flow
+      when: Opt-in (layout pass)
+      cost: <1s
+      invariant: Figures and tables placed near their first prose reference
     - name: files
       when: Every commit (pre-commit)
       cost: <1s
@@ -302,7 +324,11 @@ groups:
     - name: alt-text-style
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Alt-text follows body prose rules (§10.12)
+      invariant: Alt text writes concept terms in lowercase, as the body does
+    - name: print-scale
+      when: Pre-commit on changed chapters / opt-in
+      cost: ~5s, executes figure cells
+      invariant: Matplotlib body figures print at 0.80–1.05x with text >= 9 pt and book style
     - name: data-provenance
       when: Every commit (pre-commit)
       cost: <1s
@@ -336,10 +362,6 @@ groups:
       trigger: Lowercase word follows caption colon
       fix: Capitalize first word after colon
       message_template: First word after caption colon must begin with a capital letter
-    - code: missing_image
-      trigger: Referenced image file does not exist
-      fix: Verify path or generate/commit image asset
-      message_template: Referenced image file not found on disk
     - code: image_case_mismatch
       trigger: Image path case differs from disk
       fix: Match exact filesystem casing
@@ -430,19 +452,19 @@ groups:
       message_template: "CSV cell value is incompatible with its declared '# Columns:' type"
     - code: series_manifest_missing
       trigger: "books/datapackage.json is missing or invalid JSON"
-      fix: "Run 'python3 binder/cli/checks/figure_data_provenance.py --seal-data --reason \"...\"' after verifying sources"
+      fix: "Restore the file from git, or run 'python3 binder/tools/scripts/seal_datasets.py --seal-data --reason \"...\"'"
       message_template: "Frictionless manifest books/datapackage.json is missing or malformed"
     - code: series_manifest_unsealed
       trigger: "A book data/*.csv file has no resource entry in books/datapackage.json"
-      fix: "Authenticate @bibkeys in bibs/manifest.json, then run 'figure_data_provenance.py --seal-data --reason \"...\"'"
+      fix: "Authenticate @bibkeys in bibs/manifest.json, then run 'seal_datasets.py --seal-data --reason \"...\"'"
       message_template: "Book CSV file is not sealed in books/datapackage.json"
     - code: series_manifest_drift
       trigger: "A book data/*.csv SHA-256 hash, row count, schema, or provenance drifted from books/datapackage.json"
-      fix: "Run 'figure_data_provenance.py --seal' (metadata-only) or '--seal-data --reason \"...\"' (row changes)"
+      fix: "Run 'seal_datasets.py --seal' (metadata-only) or '--seal-data --reason \"...\"' (row changes)"
       message_template: "Book CSV file has drifted from its sealed entry in books/datapackage.json"
     - code: series_manifest_orphan
       trigger: "books/datapackage.json lists a CSV path that no longer exists under books/"
-      fix: "Restore the missing CSV or run 'figure_data_provenance.py --seal-data --reason \"...\"'"
+      fix: "Restore the missing CSV or run 'seal_datasets.py --seal-data --reason \"...\"'"
       message_template: "books/datapackage.json contains a stale resource path"
     - code: series_receipt_mismatch
       trigger: "A scripted CSV SHA-256 disagrees with its upstream extraction receipt manifest"
@@ -560,10 +582,26 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No repeated consecutive words
+    - name: coined-nouns
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Avoid coined nouns like 'ledger'; name the record plainly
+    - name: unblended-prose
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Space required after period in prose
     - name: above-below
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No spatial above/below references
+    - name: self-referential-xref
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No self-referential @sec- cross-references within their own section
+    - name: ascii
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Flag non-ASCII Unicode characters in QMD files
     - name: acknowledgements
       when: Every commit (pre-commit)
       cost: <1s
@@ -576,6 +614,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: Lowercase concept terms (§10.3)
+    - name: abbreviation-first-use
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Expand abbreviations on first use (§10.5)
     - name: latin-abbrevs
       when: Every commit (pre-commit)
       cost: <1s
@@ -617,15 +659,15 @@ groups:
       trigger: '''Acknowledgements'' with extra ''e'''
       fix: Use American spelling `Acknowledgments`
       message_template: British spelling 'Acknowledgements'; use American 'Acknowledgments'
-    - code: mitpress_compound_prefix
+    - code: compound-prefix-closeup
       trigger: Hyphenated pre-/non- prefix
       fix: 'Close up: `pretraining`, `nonzero` (§10.8)'
       message_template: Hyphenated compound prefix; close up per §10.8
-    - code: mitpress_concept_term_capitalization
+    - code: concept-term-capitalization
       trigger: Capitalized concept term
       fix: 'Lowercase: `memory wall`, `iron law` (§10.3)'
       message_template: Capitalized concept term in prose; use lowercase per §10.3
-    - code: mitpress_latin_running_text
+    - code: latin-running-text
       trigger: e.g./i.e./etc. in running text
       fix: Use 'for example', 'that is' (§10.6)
       message_template: Latin abbreviation in running text; use English equivalent per §10.6
@@ -645,14 +687,22 @@ groups:
     title: Cross-References, Citations & Link Integrity
     description: Chapter, figure, equation cross-references, bibliography keys, callout links
     scopes:
+    - name: python-syntax
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Valid Python syntax in executable {python} cells
+    - name: inline-python
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Flag inline {python} syntax and placement hazards
     - name: cross-refs
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Resolve @sec-, @fig-, @tbl-, @eq-, @lst-
+      invariant: No unprocessed citations in .tikz/.latex/.tex or raw blocks
     - name: citations
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Resolve [@key] in volume .bib
+      invariant: Every [@key] is in books/references.bib
     - name: scaffold-citations
       when: Every commit (pre-commit)
       cost: <1s
@@ -669,6 +719,18 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No manual attribution near [@k]
+    - name: principles
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Principles use #pri-* IDs and Principle \ref{pri-*}
+    - name: inline
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Inline {python} references match defined cell variables
+    - name: self-ref
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Detect sections that reference themselves or their parent
     - name: capitalized
       when: Every commit (pre-commit)
       cost: <1s
@@ -681,6 +743,10 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: \ref{} needs preceding noun
+    - name: margin-pointers
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Pointer direction arrows & targets
     - name: callout-ref-case
       when: Every commit (pre-commit)
       cost: <1s
@@ -693,32 +759,90 @@ groups:
       when: Every commit (pre-commit)
       cost: <1s
       invariant: No 'section @sec-X' or 'figure @fig-Y'
-    - name: margin-pointers
+    - name: unlinked-prose-refs
       when: Every commit (pre-commit)
       cost: <1s
-      invariant: Pointer direction arrows & targets
+      invariant: Hardcoded Chapter/Section/Appendix refs in prose use @sec- cross-references
+    - name: cross-volume-epub-refs
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Cross-volume targets resolve cleanly for EPUB builds
     error_codes:
-    - code: broken_reference
-      trigger: Cross-reference target not found
-      fix: Verify target label exists in volume
-      message_template: Unresolved cross-reference '{label}'
-    - code: broken_citation
-      trigger: Citekey [@key] not in volume .bib
-      fix: Add entry to volume .bib or fix citekey
-      message_template: Citation key '{key}' not found in volume bibliography
-    - code: scaffold_citation
-      trigger: Citation in Purpose or takeaways
+    - code: python_syntax
+      trigger: "A Python cell does not compile"
+      fix: "Fix the syntax error on the reported line"
+    - code: undefined_inline_ref
+      trigger: "An inline reference names something no cell defines"
+      fix: "Correct the name, or define it in a cell above"
+    - code: inline_fstring
+      trigger: "An inline reference holds an f-string"
+      fix: "Build the string in the cell and display its name"
+    - code: inline_function_call
+      trigger: "An inline reference calls a function"
+      fix: "Call it in the cell and display the result"
+    - code: yaml_option_inline_python
+      trigger: "A cell option holds inline Python, which Quarto does not fill in"
+      fix: "Put the caption in the Markdown, where Quarto fills it in"
+    - code: grid_table_inline_python
+      trigger: "A grid table holds inline Python"
+      fix: "Convert it to a pipe table"
+    - code: grid_table_python
+      trigger: "A grid table holds inline Python"
+      fix: "Convert it to a pipe table"
+    - code: missing_backtick
+      trigger: "`{python}` has no opening backtick"
+      fix: "Add the backtick before {python}"
+    - code: unwrapped_python
+      trigger: "`{python}` is not in backticks, so it prints as literal text"
+      fix: "Put the reference in backticks"
+    - code: dollar_as_backtick
+      trigger: "A dollar sign stands where the opening backtick belongs"
+      fix: "Replace the dollar sign with a backtick"
+    - code: display_math
+      trigger: "Display math holds inline Python"
+      fix: "Build the equation in the cell with fmt_math()"
+    - code: python_in_math
+      trigger: "Inline math holds inline Python"
+      fix: "Move the value out of the math, or build the math in the cell with fmt_math()"
+    - code: latex_adjacent_raw
+      trigger: "A raw number sits beside a LaTeX operator"
+      fix: "Display a formatted `_str` or `_math` value"
+    - code: python_in_heading
+      trigger: "A heading holds inline Python"
+      fix: "Move the value into the text under the heading"
+    - code: citation_in_code
+      trigger: Bracket citation inside .tikz/.latex/.tex fenced block
+      fix: Move citation out of the code block into surrounding prose or caption
+      message_template: Citation in code block will not be processed by Pandoc
+    - code: citation_in_raw
+      trigger: Bracket citation inside raw HTML/LaTeX/TeX block
+      fix: Move citation into Markdown prose so citeproc resolves it
+      message_template: Citation in raw block will not be processed by Pandoc
+    - code: missing_citation
+      trigger: Citekey [@key] not in books/references.bib
+      fix: Add the entry with `binder bib add`, or fix the citekey
+      message_template: Citation key '{key}' is not in references.bib
+    - code: bibliography_missing
+      trigger: books/references.bib is missing or a broken symlink
+      fix: Restore books/references.bib -> ../bibs/references.bib
+      message_template: Bibliography file does not exist or symlink is broken
+    - code: citation_in_scaffold
+      trigger: Citation in Purpose, learning objectives, or takeaways
       fix: Move citation to narrative section
       message_template: Bibliography citations are not permitted in Purpose or Takeaways sections
     - code: duplicate_citation_year
       trigger: 'Redundant year: `[@k] (2024)`'
       fix: Remove redundant `(2024)` or use `@k`
       message_template: Redundant year following citation '[@{key}] ({year})'
-    - code: duplicate_citation_key
-      trigger: 'Repeated citekey: `[@k; @k]`'
+    - code: duplicate_citation_key_in_bracket
+      trigger: 'Repeated citekey in one bracket: `[@k; @k]`'
       fix: Remove duplicate citekey from bracket
       message_template: Duplicate citation key '{key}' in single citation block
-    - code: capitalized_ref
+    - code: duplicate_citation_key_stacked
+      trigger: 'Repeated citekey in adjacent brackets: `[@k] [@k]`'
+      fix: Drop redundant bracket or separate distinct claims with prose
+      message_template: Duplicate citation key '{key}' in adjacent citation brackets
+    - code: mitpress_capitalized_refs
       trigger: Capitalized 'Chapter X' in prose
       fix: 'Lowercase: `chapter X`, `section Y` (§10.3.2)'
       message_template: Noun preceding cross-reference number must be lowercase in running text
@@ -726,22 +850,42 @@ groups:
       trigger: Mismatched @fig- / @Fig- casing
       fix: Use `@Fig-` at start, `@fig-` mid-sentence
       message_template: Cross-reference prefix case must match sentence position
-    - code: callout_ref_missing_noun
+    - code: callout-ref-noun
       trigger: Bare \ref{nbk-...} without noun
-      fix: 'Prepend noun: `Notebook \ref{nbk-...}`'
+      fix: 'Prepend noun: `napkin math \ref{nbk-...}`'
       message_template: Bare \ref{} to custom callout must be preceded by an identifying noun
-    - code: callout_ref_form
+    - code: callout_ref_retired_noun
+      trigger: '`notebook \ref{nbk-...}`'
+      fix: 'Write `napkin math \ref{nbk-...}`'
+      message_template: Notebook is the retired noun for napkin math callouts
+    - code: callout_ref_title_case
+      trigger: '`War Story \ref{ws-...}`'
+      fix: 'Write `war story` mid-sentence, `War story` at a start'
+      message_template: Callout nouns are never Title Case
+    - code: callout_ref_mid_sentence_capital
+      trigger: '`(Example \ref{exmp-...})`'
+      fix: 'Lowercase the noun'
+      message_template: Callout noun is capitalized mid-sentence
+    - code: callout_ref_sentence_start_lowercase
+      trigger: 'Sentence opening with `napkin math \ref{...}`'
+      fix: 'Capitalize the first letter only'
+      message_template: Callout noun starts a sentence in lowercase
+    - code: callout_at_ref
       trigger: '@dfn- or @nbk- used as crossref'
       fix: Use `\ref{dfn-...}` for custom callouts
       message_template: Custom numbered callouts must be referenced with \ref{}, not @id
+    - code: duplicate_callout_noun
+      trigger: 'Duplicate callout noun: `principle (principle \ref{pri-...})`'
+      fix: Remove repeated noun inside parentheses (`principle (\ref{pri-...})`)
+      message_template: Duplicate callout noun before \ref{} reference
     - code: redundant_xref_prefix
       trigger: '''section @sec-X'' or ''figure @fig-Y'''
       fix: Use `@sec-X` or `@fig-Y` alone
       message_template: Redundant noun preceding @-reference; cross-reference resolves noun automatically
-    - code: margin_pointer_direction
-      trigger: Arrow does not match target position
-      fix: Use `↩` for earlier, `↪` for later chapters
-      message_template: Margin pointer arrow direction does not match chapter target position
+    - code: margin-pointer
+      trigger: Malformed margin pointer, wrong direction arrow, or invalid target
+      fix: Use `↩` for earlier, `↪` for later chapters/appendices, `⇄ **Contrast:**` for contrast
+      message_template: Margin pointer violates house form or direction rules
     common_invocations:
     - - ./binder/binder check refs
       - '# all curated refs scopes'
@@ -753,3 +897,887 @@ groups:
       - '# structured output for LLMs'
     - - ./binder/binder check refs --plain
       - '# single-line compiler diagnostics'
+  cli:
+    group: cli
+    title: Binder CLI Contract & Boundaries
+    description: Public Binder CLI surface, volume entry points, pre-commit wiring, and repo boundaries
+    scopes:
+    - name: contract
+      when: Every commit (pre-commit)
+      cost: ~2s
+      invariant: Public Binder command surface help and error contracts hold
+    - name: volume-entrypoints
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Canonical volume entry-point copies preserve includes, provenance, and selective-build state
+    - name: binder-canonical
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Book-content pre-commit hooks dispatch through ./binder/binder
+    - name: boundary
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: binder/ contains no book data, legacy paths, or repo2docker collisions
+    common_invocations:
+    - - ./binder/binder check cli
+      - '# all curated CLI contract scopes'
+    - - ./binder/binder check cli --scope boundary
+      - '# verify binder/ boundary invariants'
+    - - ./binder/binder check cli --json
+      - '# structured output for LLMs'
+  labels:
+    group: labels
+    title: Cross-Reference Labels & Anchors
+    description: Duplicate labels, unreferenced/unresolved anchors, figure label format, and figure div comments
+    scopes:
+    - name: duplicates
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No duplicate figure, table, listing, or equation labels
+    - name: orphans
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No unreferenced labels or unresolved cross-references
+    - name: fig-labels
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: No underscores in figure labels or references
+    - name: fig-div-comment
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No HTML comment between a {#fig-} div opener and its image
+    common_invocations:
+    - - ./binder/binder check labels
+      - '# all curated label scopes'
+    - - ./binder/binder check labels --scope duplicates
+      - '# check duplicate labels'
+    - - ./binder/binder check labels --scope orphans
+      - '# check unreferenced labels'
+  headers:
+    group: headers
+    title: Headings
+    description: The case, spacing, and labels of headings
+    scopes:
+    - name: ids
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Numbered headings have {#sec-...} labels
+    - name: case
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Headings below the section level are in sentence case (MIT Press 10.3.1)
+    - name: blank-before
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: A blank line comes before every heading and box
+    - name: unnumbered-target
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No @sec- reference points into an unnumbered page
+    common_invocations:
+    - - ./binder/binder check headers
+      - '# all curated heading scopes'
+    - - ./binder/binder check headers --scope case
+      - '# check MIT Press heading capitalization'
+    - - ./binder/binder check headers --scope blank-before
+      - '# verify blank lines before headings'
+  bib:
+    group: bib
+    title: Bibliography
+    description: Entries have the right fields and keys, match the work they describe, and are cited
+    scopes:
+    - name: hygiene
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Entries have their required fields and full author lists; older ones are in a baseline
+    - name: style
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Titles, names, venues, and publishers follow one style; older entries are in a baseline
+    - name: integrity
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every citation has an entry in books/references.bib
+    - name: orphans
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Every entry is cited in some volume
+    - name: key-content
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: The name and year in a key match the entry
+    - name: key-year
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: The year in a key is the year of the entry, give or take one
+    - name: duplicate-keys
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No two entries share a key
+    - name: links
+      when: Opt-in (network check)
+      cost: ~30s, network
+      invariant: Every DOI and URL opens
+      needs: Network
+    - name: verify
+      when: Opt-in (gateway audit)
+      cost: ~5s, network optional
+      invariant: Every entry matches the record made when its source was checked
+      needs: Network (unless --offline)
+    common_invocations:
+    - - ./binder/binder check bib
+      - '# all curated bibliography scopes'
+    - - ./binder/binder check bib --scope integrity
+      - '# find citations without an entry'
+    - - ./binder/binder check bib --scope verify --offline
+      - '# compare entries with bibs/manifest.json, offline'
+  footnotes:
+    group: footnotes
+    title: Footnote Structure, Placement & Style
+    description: Footnote placement, reference integrity, capitalization, slug taxonomy, units, and length rules
+    scopes:
+    - name: definition-shape
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Footnote definitions match canonical bold-head opener shapes (S1–S5)
+    - name: placement
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Footnote markers sit in allowed prose positions and follow punctuation
+    - name: integrity
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every footnote reference matches a definition with no orphans
+    - name: cross-chapter
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: No duplicate footnote IDs across chapters
+    - name: capitalization
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Footnote definitions start with a capital letter
+    - name: slug-taxonomy
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Footnote IDs follow canonical 3-token / 2-hyphen fn-topic-slug format
+    - name: silence-rule
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No elementary SI unit definitions or generic CS 101 glosses
+    - name: physical-units
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Physical unit capitalization in footnotes matches SI conventions (e.g. pJ/bit)
+    - name: length
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Footnotes stay short enough for the margin (lists notes over 100 words)
+    - name: lead-in-capitalization
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Bold lead-in colon capitalization follows CMOS §6.63 / §14.19
+    common_invocations:
+    - - ./binder/binder check footnotes
+      - '# all curated footnote scopes'
+    - - ./binder/binder check footnotes --scope integrity
+      - '# check footnote refs vs definitions'
+    - - ./binder/binder check footnotes --scope slug-taxonomy
+      - '# validate fn-topic-slug IDs'
+  markup:
+    group: markup
+    title: Markdown, Div & Callout Markup
+    description: Low-level Markdown patterns, div fences, callout structure and titles, comments, and dropcaps
+    scopes:
+    - name: patterns
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No broken Markdown backticks, dollar signs, or asterisk patterns
+    - name: prose-leaks
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No raw LaTeX ties (~) or unspaced math-to-digit joins in Markdown prose
+    - name: list-spacing
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Blank line separates bold lead-in paragraphs from following lists
+    - name: div-fences
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: 'Balanced ::: / :::: fenced divs with valid attribute or closing syntax'
+    - name: callouts
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Supported callout types, titles, and attributes per book-prose §4
+    - name: callout-title-hygiene
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Non-generic callout titles without trailing periods or @-ref leaks
+    - name: callout-title-case
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Callout title attributes follow sentence-case convention
+    - name: unclosed-html-comments
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every <!-- HTML comment is closed so prose is not swallowed
+    - name: cross-chapter-callout-ref
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No \ref{} to numbered callouts defined in a different chapter file
+    - name: raw-tex-inline-value
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No raw LaTeX box (\mbox/\hbox/\makebox) wrapping an inline {python} value
+    - name: callout-schema
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Per-type bold-label structure inside narrative callouts
+    - name: dropcaps
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Drop-cap paragraphs begin with plain text, not markup or math
+    common_invocations:
+    - - ./binder/binder check markup
+      - '# all curated markup scopes'
+    - - ./binder/binder check markup --scope div-fences
+      - '# check fenced div balance'
+    - - ./binder/binder check markup --scope callouts
+      - '# check callout structure'
+  punctuation:
+    group: punctuation
+    title: Punctuation & Typography Conventions
+    description: Em dashes, slashes, vs. periods, e.g./i.e. commas, en-dash number ranges, and quote punctuation
+    scopes:
+    - name: emdash
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Closed em dashes (word—word, no spaces)
+    - name: slash
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Closed slashes (training/inference, no spaces)
+    - name: vs-period
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Use 'vs.' with period, not bare 'vs' (§10.5)
+    - name: eg-ie-comma
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Comma follows e.g. and i.e. (§10.10)
+    - name: hyphen-range
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Use en dash (–) for numeric ranges (§6.78)
+    - name: quotes
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Periods and commas placed inside closing quotation marks (CMOS §6.9)
+    common_invocations:
+    - - ./binder/binder check punctuation
+      - '# all curated punctuation scopes'
+    - - ./binder/binder check punctuation --scope hyphen-range
+      - '# check en-dash numeric ranges'
+    - - ./binder/binder check punctuation --scope quotes
+      - '# check American quote punctuation'
+  math:
+    group: math
+    title: Math Typography, LEGO Formatting & LaTeX Balance
+    description: Multiplication spacing, attribute LaTeX leaks, LEGO formatter discipline, and LaTeX balance
+    scopes:
+    - name: times-spacing
+      when: Pre-commit
+      cost: <1s
+      invariant: Space after $\times$ before words or parentheses
+    - name: times-product-spacing
+      when: Pre-commit
+      cost: <1s
+      invariant: Space before $\times$ after inline code in products
+    - name: attr-leaks
+      when: Pre-commit
+      cost: <1s
+      invariant: No raw LaTeX inside title/fig-cap/tbl-cap/alt attributes
+    - name: canonical
+      when: Pre-commit
+      cost: <1s
+      invariant: LEGO fmt-family and _str/_math/_eq/_frac suffix discipline
+    - name: prose-contract
+      when: Pre-commit
+      cost: <1s
+      invariant: Formatter-owned glyphs/units are not duplicated in prose
+    - name: suffix-consistency
+      when: Pre-commit
+      cost: <1s
+      invariant: No banned suffix= values (TFLOPS, Gbps, etc.) in fmt() calls
+    - name: multiplier-style
+      when: Opt-in
+      cost: <1s
+      invariant: Enforce body-prose multiplier suffixes, Unicode ×, spacing
+    - name: suffix-semantics
+      when: Opt-in
+      cost: <1s
+      invariant: Value-kind suffixes use typed formatters instead of suffix=
+    - name: latex-balance
+      when: Pre-commit
+      cost: <1s
+      invariant: Balanced $, \left/\right, escaped braces, and {python} math
+    - name: render-audit
+      when: Opt-in
+      cost: ~35 min
+      invariant: No unrendered LaTeX leaks in built chapter HTML
+      needs: Quarto
+    error_codes:
+    - code: render_audit_leaks
+      trigger: "A LaTeX command is visible as text on a built page"
+      fix: "Find the command in the chapter and move it inside $...$, or print the value with a fmt_* helper"
+      message_template: "readers see '\\times' as text"
+    - code: render_audit_failed
+      trigger: "A volume did not build, or a chapter is not among its pages"
+      fix: "Build the volume with './binder/binder build html --volN' and fix the error it reports"
+      message_template: "not checked: <reason>"
+    common_invocations:
+    - - ./binder/binder check math
+      - '# all curated math scopes'
+    - - ./binder/binder check math --scope latex-balance
+      - '# check LaTeX delimiter balance'
+    - - ./binder/binder check math --scope canonical
+      - '# check LEGO fmt-family suffix discipline'
+  code:
+    group: code
+    title: Executable Python & LEGO Cell Discipline
+    description: Cell execution, inline ordering, echo flags, LEGO dead code/units/guards, and render leaks
+    scopes:
+    - name: exec
+      when: Every commit (pre-commit)
+      cost: ~5s, executes Python cells
+      invariant: All executable {python} cells run with zero runtime errors
+    - name: inline-order
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Inline {python} references appear after their defining cell
+    - name: python-echo
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: 'Every ```{python} block includes #| echo: false'
+    - name: str-latex-leak
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: '*_str exports contain plain text with no raw LaTeX'
+    - name: lego-dead-code
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Defined LEGO variables are referenced in prose or figures
+    - name: lego-prose-literals
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Callout walkthroughs sharing {python} refs do not hardcode computed operands
+    - name: quiz-choices
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Self-check choices are lettered in order, and none types a number beside a computed one
+    - name: lego-prose-units
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: No duplicated unit or currency tokens after {python} *_str refs
+    - name: rendered-doubled-words
+      when: Opt-in (--scope / --all-scopes)
+      cost: ~5s, executes cells
+      invariant: No doubled words revealed after {python} inline substitution
+    - name: lego-load-pint
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Physical *_value assignments use ureg or registry quantities
+    - name: lego-equations
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Numeric A/B=C prose walkthrough lines agree with computed values
+    - name: lego-units
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Units stay attached to numbers from input to displayed string
+    - name: lego-guard-strength
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Stage-3 check() guards bound the prose claim rather than mere positivity
+    - name: lego-cell-architecture
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Single-class and class-first placement invariants in LEGO cells
+    - name: lego-stage4-purity
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Stage 4 (OUTPUT) only formats values that earlier stages computed
+    - name: python-dollar-collision
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No \${python} escaped-dollar collision before inline Python
+    - name: rendered-python-leak
+      when: Post-render audit (opt-in)
+      cost: ~2s, scans HTML
+      invariant: No literal {python} expressions leaked into rendered HTML
+      needs: Built HTML
+    error_codes:
+    - code: python_exec_error
+      trigger: "A Python cell raises an error"
+      fix: "Fix the cell; if a check() failed, update the prose or the inputs it protects"
+    - code: inline_ref_before_definition
+      trigger: "An inline reference comes before its cell"
+      fix: "Move the cell above the paragraph that displays its value"
+    - code: python_missing_echo_false
+      trigger: "A Python cell would print its source"
+      fix: "Add `#| echo: false` as the first line of the cell"
+    - code: str_export_dollar_math
+      trigger: "A `_str` value contains `$...$`"
+      fix: "Rename it `_math` and build it with fmt_math()"
+    - code: str_export_latex_cmd
+      trigger: "A `_str` value contains a LaTeX command"
+      fix: "Rename it `_math` and build it with fmt_math()"
+    - code: str_export_caret_brace
+      trigger: "A `_str` value contains `^{...}`"
+      fix: "Rename it `_math` and build it with fmt_math()"
+    - code: lego_output_missing
+      trigger: "A LEGO cell has no OUTPUT stage"
+      fix: "Add `# ┌── 4. OUTPUT` above the strings that the prose displays"
+    - code: lego_dead_code
+      trigger: "An exported string is never displayed"
+      fix: "Delete it, or display it in the prose"
+    - code: lego_prose_literal
+      trigger: "A worked example has a typed number"
+      fix: "Compute the number in the cell and display it with an inline reference"
+    - code: lego_prose_unit
+      trigger: "The prose repeats a unit that the value shows"
+      fix: "Delete the unit after the reference"
+    - code: rendered_doubled_word
+      trigger: "A value ends with the word that follows it"
+      fix: "Delete the word after the reference"
+    - code: lego_load_pint
+      trigger: "A physical input is a bare number"
+      fix: "Read it from the MLSysIM registry, or multiply it by its unit"
+    - code: lego_equation
+      trigger: "A division shown in prose does not work out, or cannot be read"
+      fix: "Correct the values or units in the cell"
+    - code: lego_guard_strength
+      trigger: "A guard tests only for existence or a positive value"
+      fix: "Check the range that the prose claims, such as `check(9 < x < 11)`"
+    - code: lego_banner_no_class
+      trigger: "A cell has a LEGO banner but no class"
+      fix: "Put the calculation in a class, or remove the banner"
+    - code: lego_multi_class
+      trigger: "A cell defines several classes"
+      fix: "Split it into one cell per class"
+    - code: lego_inverted_cell
+      trigger: "A stage comes before the class"
+      fix: "Open the class right after the comment header"
+    - code: lego_stage4_intermediate_var
+      trigger: "OUTPUT defines a helper variable"
+      fix: "Move it to stage 2 (EXECUTE)"
+    - code: lego_stage4_raw_arithmetic
+      trigger: "OUTPUT computes a number"
+      fix: "Compute it in stage 2 (EXECUTE) and format it in OUTPUT"
+    - code: lego_stage4_double_wrapping
+      trigger: "MarkdownStr() wraps a formatter"
+      fix: "Delete MarkdownStr(); the formatter already returns one"
+    - code: python_dollar_collision
+      trigger: "`\\${python}` prints as literal text"
+      fix: "Write `\\$`, then a backtick, then `{python}`"
+    - code: rendered_python_leak
+      trigger: "The built page shows a literal {python}"
+      fix: "Fix the inline reference in the chapter and build again"
+    common_invocations:
+    - - ./binder/binder check code
+      - '# all curated code scopes'
+    - - ./binder/binder check code --scope exec
+      - '# execute all {python} cells'
+    - - ./binder/binder check code --scope lego-units
+      - '# check that cells keep units attached'
+  tables:
+    group: tables
+    title: Table Syntax, Captions & Column Widths
+    description: Pipe table enforcement, table content hygiene, caption placement/attachment, and colwidth sums
+    scopes:
+    - name: grid-tables
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Use canonical pipe tables rather than ASCII grid tables
+    - name: content
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No escaped pipes, multi-row fracs, or raw HTML entities inside grid-table cells
+    - name: caption-required
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: 'Pipe tables in body prose and callouts carry `: caption {#tbl-X}`'
+    - name: caption-position
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Pipe-table captions appear below the table body
+    - name: caption-orphan
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No table caption sandwiched between two `:::` close fences
+    - name: caption-detached
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: 'No prose separating a pipe table from its `: caption {#tbl-X}`'
+    - name: colwidths-sum
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: tbl-colwidths vectors sum to 100
+    common_invocations:
+    - - ./binder/binder check tables
+      - '# all curated table scopes'
+    - - ./binder/binder check tables --scope colwidths-sum
+      - '# verify tbl-colwidths sum to 100'
+    - - ./binder/binder check tables --scope caption-required
+      - '# check required table captions'
+  listings:
+    group: listings
+    title: Code Listing Captions
+    description: Caption enforcement on labeled code listing blocks
+    scopes:
+    - name: caption-required
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every {#lst-...} listing div carries an explicit lst-cap attribute
+    common_invocations:
+    - - ./binder/binder check listings
+      - '# check all labeled code listings'
+    - - ./binder/binder check listings --json
+      - '# structured output for LLMs'
+  index:
+    group: index
+    title: Back-of-Book Index Integrity
+    description: MakeIndex placement, §9 anti-patterns, tag nesting, see/seealso targets, and encapsulation
+    scopes:
+    - name: placement
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: \index{} tags are not placed inline with headings or callout fences
+    - name: anti-patterns
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Index entries follow corpus-level §9 headword and formatting rules
+    - name: tag-placement
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: \index{} never sits inside **bold**, *italic*, `code`, or headings
+    - name: xref-resolves
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every |see and |seealso target resolves to an existing volume headword
+    - name: forbidden-contexts
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: \index{} never appears inside code blocks, math spans, or attributes
+    - name: encap-conflicts
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No term combines a direct \index{X} entry with \index{X|see{Y}}
+    - name: bold-definitions
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Body-prose bold terms co-locate with unique \index{!definition} entries
+    common_invocations:
+    - - ./binder/binder check index
+      - '# all curated index scopes'
+    - - ./binder/binder check index --scope xref-resolves
+      - '# verify |see and |seealso targets'
+    - - ./binder/binder check index --scope anti-patterns
+      - '# check §9 index anti-patterns'
+  images:
+    group: images
+    title: Image Assets & SVG Well-Formedness
+    description: Image file formats, external image URL checks, SVG XML parsing, and missing local images
+    scopes:
+    - name: formats
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Local raster images decode cleanly in supported formats
+      needs: Pillow
+    - name: external
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: QMD files do not embed remote external image URLs
+    - name: svg-xml
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: All SVG files are well-formed XML
+    - name: missing
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every local image referenced in QMD exists on disk
+    common_invocations:
+    - - ./binder/binder check images
+      - '# all curated image scopes'
+    - - ./binder/binder check images --scope svg-xml
+      - '# verify SVG XML well-formedness'
+    - - ./binder/binder check images --scope missing
+      - '# check local image paths exist'
+  json:
+    group: json
+    title: JSON Syntax Validation
+    description: Strict JSON syntax validation for project data and configuration files
+    scopes:
+    - name: syntax
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every checked .json file parses as valid JSON
+    common_invocations:
+    - - ./binder/binder check json
+      - '# validate all JSON files under books/'
+    - - ./binder/binder check json --path books/datapackage.json
+      - '# validate a single JSON file'
+  units:
+    group: units
+    title: Physics Engine & Unit Output Discipline
+    description: Physics-engine unit tests, binary-unit output guards, and accelerator naming form
+    scopes:
+    - name: physics
+      when: Every commit (pre-commit)
+      cost: ~3s
+      invariant: MLSysIM physics-engine unit conversion tests pass
+      needs: mlsysim + pytest
+    - name: binary-in-output
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Only fmt_memory_capacity emits binary units (GiB/TiB); other formatters use SI
+    - name: hardware-version-form
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Accelerator version names follow canonical spaced form (e.g. 'TPU v4')
+    error_codes:
+    - code: unit_test
+      trigger: "A unit conversion gives the wrong magnitude"
+      fix: "Rerun the test and fix the conversion in MLSysIM"
+    common_invocations:
+    - - ./binder/binder check units
+      - '# all curated unit scopes'
+    - - ./binder/binder check units --scope binary-in-output
+      - '# check formatter binary-unit leaks'
+    - - ./binder/binder check units --scope physics
+      - '# run physics-engine unit tests'
+  notation:
+    group: notation
+    title: Mathematical Notation Registry & Consistency
+    description: Iron-law symbols, notation registry integrity, volume coverage, banned forms, registered macros, and collisions
+    scopes:
+    - name: consistency
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Core iron-law symbols (BW, R_peak, L_lat, D_vol) match the Notation chapter
+    - name: registry
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No extension redefines a core symbol and no notation file duplicates a definition
+    - name: coverage
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Bidirectional coverage between macros used in each volume and its notation.qmd
+    - name: forms
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No banned math forms (\mathrm subscripts, bare P(.)/O(.), wrong transpose, raw commas)
+    - name: strict
+      when: Every commit (pre-commit)
+      cost: ~2s
+      invariant: Every symbol in math is a registered macro the chapter may use
+    - name: collisions
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: No top-level chapter section uses two different symbols that render alike
+    - name: conventions
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every notation registry entry is well formed, used in the book, and compiled
+    common_invocations:
+    - - ./binder/binder check notation
+      - '# all curated notation scopes'
+    - - ./binder/binder check notation --scope coverage
+      - '# verify bidirectional notation coverage'
+    - - ./binder/binder check notation --scope strict
+      - '# check that every symbol is a registered macro'
+  spelling:
+    group: spelling
+    title: Spell Checking (Prose & TikZ)
+    description: Aspell-backed spelling checks for QMD prose and TikZ diagram labels
+    scopes:
+    - name: prose
+      when: Opt-in (--scope / --all-scopes)
+      cost: ~5s
+      invariant: Prose words match English dictionary plus spelling_prose_allowlist.txt
+      needs: aspell
+    - name: tikz
+      when: Opt-in (--scope / --all-scopes)
+      cost: ~2s
+      invariant: TikZ diagram labels match English dictionary plus spelling_tikz_allowlist.txt
+      needs: aspell
+    common_invocations:
+    - - ./binder/binder check spelling --all-scopes
+      - '# run both prose and TikZ spell checks'
+    - - ./binder/binder check spelling --scope prose --vol1
+      - '# spell check Volume I prose'
+  pdf:
+    group: pdf
+    title: Built PDF Artifact Verification
+    description: Post-build PDF verification, numbering, table spacing, Purpose fit, warnings, font floor, and compression
+    scopes:
+    - name: compression-contract
+      when: Opt-in (--scope / --all-scopes)
+      cost: ~10s
+      invariant: Lossless PDF compression preserves rendered pages and document navigation
+      needs: PyMuPDF + pytest
+    - name: verify
+      when: After PDF build
+      cost: ~65s per volume
+      invariant: Built volume PDF passes cross-ref, glyph, overfull-hbox, and layout checks
+      needs: Built PDF + pdftotext
+    - name: numbering
+      when: After PDF build
+      cost: ~2s per volume
+      invariant: No chapter, figure, table, or equation counter regressions in built PDF
+      needs: Built PDF + pdftotext
+    - name: table-spacing
+      when: After PDF build
+      cost: ~60s per volume
+      invariant: Table rules are not jammed against following body prose in built PDF
+      needs: Built PDF + pdfplumber
+    - name: purpose-overflow
+      when: Opt-in (after PDF build)
+      cost: ~3s per volume
+      invariant: Every chapter Purpose section fits cleanly on its opener page
+      needs: Built PDF
+    - name: pdf-warnings
+      when: Opt-in (after PDF build)
+      cost: ~2s per volume
+      invariant: No Python UserWarning text leaked into rendered PDF pages
+      needs: Built PDF + pdftotext
+    - name: figure-font-floor
+      when: Opt-in (after PDF build)
+      cost: ~5s per volume
+      invariant: Non-math text on figure pages prints at >= 6 pt in rendered PDF
+      needs: Built PDF + PyMuPDF
+    common_invocations:
+    - - ./binder/binder check pdf --vol1
+      - '# verify built Volume I PDF (verify + numbering + table-spacing)'
+    - - ./binder/binder check pdf --scope purpose-overflow --vol1
+      - '# check chapter Purpose opener fit'
+    - - ./binder/binder check pdf --all-scopes --vol1
+      - '# run all built-PDF audit scopes'
+  registry:
+    group: registry
+    title: MLSysIM Registry & Anchor Gates
+    description: Legacy constant bans, MLSysIM registry pytest gates, appendix LEGO execution, and paper anchors
+    scopes:
+    - name: sources
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: QMD LEGO cells contain no banned legacy constant or registry imports
+    - name: tests
+      when: Every commit (pre-commit)
+      cost: ~5s
+      invariant: MLSysIM registry pytest gate suite passes
+      needs: mlsysim + pytest
+    - name: appendix
+      when: Every commit (pre-commit)
+      cost: ~5s
+      invariant: Appendix LEGO cells execute cleanly against the live MLSysIM registry
+      needs: mlsysim
+    - name: anchors
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Paper anchor references stay consistent with the registry
+    - name: drift-table
+      when: Every commit (pre-commit)
+      cost: <5s
+      invariant: Drift-tool canonical rows match the live registry
+      needs: mlsysim
+    - name: pins
+      when: Every commit (pre-commit)
+      cost: ~5s
+      invariant: Hand-typed numbers in figures, plot data, and app code match their source
+      needs: mlsysim
+    error_codes:
+    - code: legacy_constant_import
+      trigger: "A cell imports from mlsysim.core.constants, which no longer exists"
+      fix: "Import the registry and use its path, such as Hardware.Cloud.H100.tdp"
+    - code: registry_source
+      trigger: "A cell repeats a value or name that belongs in the registry"
+      fix: "Read the value from its registry path"
+    - code: unresolved_registry_path
+      trigger: "A chapter names a registry path that does not exist"
+      fix: "Correct the path, or add the entry to MLSysIM"
+    - code: registry_pytest
+      trigger: "A test of the registry fails"
+      fix: "Rerun the test and fix what it reports"
+    - code: appendix_lego
+      trigger: "A cell in an appendix table of assumptions fails"
+      fix: "Update the cell to the current registry path"
+    - code: appendix_interconnect
+      trigger: "A field of the interconnect table does not resolve"
+      fix: "Update its path in the list that generates the table"
+    - code: paper_anchors
+      trigger: "MLSysIM no longer reproduces a published result"
+      fix: "Rerun the script, then correct the model or the input"
+    - code: drift_table
+      trigger: "A row of the drift table differs from the registry"
+      fix: "Update the row in audit_mlsysim_drift.py"
+    - code: registry_pin
+      trigger: "A pinned number or its quoted text no longer matches"
+      fix: "Correct the text, then update its entry in the *_pins.yml file"
+    common_invocations:
+    - - ./binder/binder check registry
+      - '# all curated registry gates'
+    - - ./binder/binder check registry --scope sources
+      - '# scan QMD cells for legacy imports'
+    - - ./binder/binder check registry --scope anchors
+      - '# validate paper anchors'
+  sources:
+    group: sources
+    title: Source Notes & War Stories
+    description: Source notes in captions, and the sources of war stories
+    scopes:
+    - name: citations
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: "Source notes in captions read 'Source: [@key].'"
+    - name: case-studies
+      when: Every commit (pre-commit)
+      cost: <1s
+      invariant: Every war story cites a source in the bibliography
+    - name: case-study-provenance
+      when: Opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Every war story has a Provenance line
+    common_invocations:
+    - - ./binder/binder check sources
+      - '# all curated source scopes'
+    - - ./binder/binder check sources --scope case-studies
+      - '# find war stories without a source'
+  references:
+    group: references
+    title: External Academic Reference Verification
+    description: Live bibliography verification against external academic databases via hallucinator
+    scopes:
+    - name: hallucinator
+      when: Manual / CI-only (opt-in)
+      cost: Minutes, network
+      invariant: Bibliography entries verify against Crossref, arXiv, and academic databases
+      needs: hallucinator + Network
+    common_invocations:
+    - - ./binder/binder check references --scope hallucinator
+      - '# verify bibliography against external academic DBs'
+    - - ./binder/binder check references --scope hallucinator -o report.md
+      - '# write verification report to disk'
+  content:
+    group: content
+    title: Volume Files
+    description: Files that every volume needs before a release
+    scopes:
+    - name: tree
+      when: Release / opt-in (--scope / --all-scopes)
+      cost: <1s
+      invariant: Every volume has frontmatter/notation.qmd
+    common_invocations:
+    - - ./binder/binder check content --scope tree
+      - '# find volumes without a notation page'
+    - - ./binder/binder check content --scope tree --vol1
+      - '# verify Volume I structure'
