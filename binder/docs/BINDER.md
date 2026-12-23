@@ -128,7 +128,7 @@ The executable entry point lives at `binder/binder` (Python launcher → `binder
 chmod +x binder/binder
 ```
 
-Requires Python 3.10+ and project dependencies (`binder/tools/dependencies/requirements.txt`). Run `./binder/binder doctor` to verify Quarto, Java/epubcheck, and other tooling.
+Requires Python 3.11+ and project dependencies (`binder/tools/dependencies/requirements.txt`). Run `./binder/binder doctor` to verify Quarto, Java/epubcheck, and other tooling.
 
 ---
 
@@ -315,16 +315,21 @@ All Binder hooks in `.pre-commit-config.yaml` dispatch through `./binder/binder`
 | Pre-commit hook | Binder command |
 |-----------------|----------------|
 | `book-format-all` | `format pre-commit` (layout only: `python`, `blanks`, `lists`, `prettify`) |
-| `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, `units`, and `registry` sources) |
+| `book-check-all` | `check pre-commit` (consolidated runner across `headers`, `structure`, `labels`, `refs`, `footnotes`, `figures`, `images` refs, `tables`, `listings`, `markup`, `code`, `prose`, `punctuation`, `numbers`, `math`, `notation`, `index`, `sources`, and `registry` sources) |
 | `book-check-cli-contract` | `check cli` |
 | `book-check-images` | `check images --scope formats --scope svg-xml` (specialized hook for raster and SVG image files) |
+| `book-check-svg-currency` | `check pre-commit --scope currency` (SVG figures) |
+| `book-check-deletions` | `check pre-commit` on the whole book, when a commit deletes or renames a file in `books/` |
 | `book-check-figure-print-scale-all` | `check figures --scope print-scale --quiet` (style or plotter changed) |
 | `book-check-case-studies` | `check sources --scope case-studies` (bib edits) |
 | `book-check-units-physics` | `check units --scope physics` |
 | `book-check-epub` | `check epub` (scope `hygiene`) |
 | `book-check-bib` | `check bib` |
 | `book-check-bib-verify` | `check bib --scope verify --offline` |
-| `mlsysim-check-registry-gates` | `check registry --scope tests` |
+| `book-check-code-exec-on-mlsysim` | `check code --scope exec` (MLSysIM edits) |
+| `mlsysim-check-registry-gates` | `check registry --scope tests --scope appendix --scope anchors` |
+| `book-check-registry-pins` | `check registry --scope pins` |
+| `book-check-registry-drift-table` | `check registry --scope drift-table` |
 | `book-check-math-render-audit` | `check math --scope render-audit` (manual stage) |
 | `book-check-rendered-currency` | `check numbers --scope rendered-currency` (manual stage) |
 | `book-cleanup-artifacts` | `clean artifacts` (manual stage) |
@@ -399,7 +404,7 @@ Canonical namespace for repairs and housekeeping. `maintain` is an alias for `fi
 | `layout check <pdf>` | Flag pages with excessive bottom whitespace and likely next-page culprits. |
 | `layout margins <pdf>` | Gate margin figures/notes that overflow into the footer/header or off the page. |
 | `layout overlaps <pdf>` | True-geometry PyMuPDF margin scan for element-on-element overlaps and footer/header overflow. |
-| `layout collisions <pdf>` | Find body content that invades running header/footer bands. |
+| `layout collisions <pdf>` | Find body content that invades running header/footer bands; fails if there is any. |
 | `layout release <pdf>` | Gate a release PDF on unsafe rendered layout geometry. |
 | `layout purpose <pdf> --volN [--chapter X]` | Check that each chapter's opener/Purpose fits on its title page with no overflow. |
 | `layout tables --vol1\|--vol2\|--vol3\|--vol4` | Render only source tables using production PDF geometry, emit JSON/CSV metrics, and create contact sheets under `binder/.layout/tables/<volume>/`. |

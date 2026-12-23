@@ -64,7 +64,7 @@ These are not in a subfolder because the review records in
 | --- | --- |
 | `content/` | Manuscript formatting and editing: `format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`. Run through `./binder/binder format` and `./binder/binder debug`. |
 | `maintenance/` | Baselines of older violations: `bib_lint.py` rebuilds the two for `check bib` and can tidy a `.bib` file; `regen_captions_baseline.py` rebuilds `captions_baseline.json`. |
-| `structure/` | `build_volume_bib.py` writes the bibliography of one volume; `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
+| `structure/` | `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
 | `publish/` | `extract_figures.py`, `fetch_audio_overviews.py` |
 | `audit/` | `build_citation_reference_packets.py`, for reading each citation beside its source ([workflow](audit/citation_reference_workflow.md)) |
 

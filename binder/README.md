@@ -186,10 +186,11 @@ content, and learning-objectives page; it does not inspect figure geometry.
     ├── binder                     # CLI entry point (./binder/binder)
     ├── postBuild                  # mybinder.org (repo2docker) TinyTorch hook
     ├── requirements.txt           # mybinder.org (repo2docker) TinyTorch dependencies
-    ├── cli/                       # Modular CLI (main.py, core/, commands/, checks/, layout/, data/check_catalog.yaml)
+    ├── cli/                       # The command: main.py, core/, commands/, layout/, data/check_catalog.yaml
+    ├── topics/                    # The checks: one folder for each topic, one file for each check
     ├── docker/                    # Linux (Ubuntu 24.04) and Windows build containers
     ├── docs/                      # Binder documentation (ARCHITECTURE, BINDER, BUILD, ...)
-    ├── tests/                     # Pytest test suite
+    ├── tests/                     # Tests, in folders that match the code
     ├── tools/                     # Dependency manifests, figure helpers, audit & release scripts
     └── vscode-ext/                # VS Code / Cursor extension
 ```

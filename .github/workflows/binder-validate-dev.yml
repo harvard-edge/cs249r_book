@@ -30,18 +30,28 @@ on:
     branches: [dev, main]
     paths:
       - 'binder/**'
-      - 'books/config/binder/**'
+      # What the tests in binder/tests/book and binder/tests/repo read.
+      - 'books/config/**'
+      - 'books/shared/**'
+      - 'books/_extensions/**'
+      - 'shared/scripts/**'
+      - '.github/scripts/**'
+      - '.github/workflows/**'
       - 'pyproject.toml'
       - '.pre-commit-config.yaml'
-      - '.github/workflows/binder-validate-dev.yml'
   push:
     branches: [dev, main]
     paths:
       - 'binder/**'
-      - 'books/config/binder/**'
+      # What the tests in binder/tests/book and binder/tests/repo read.
+      - 'books/config/**'
+      - 'books/shared/**'
+      - 'books/_extensions/**'
+      - 'shared/scripts/**'
+      - '.github/scripts/**'
+      - '.github/workflows/**'
       - 'pyproject.toml'
       - '.pre-commit-config.yaml'
-      - '.github/workflows/binder-validate-dev.yml'
 
 permissions:
   contents: read
@@ -56,7 +66,7 @@ jobs:
   binder-pytest:
     name: '🧪 Binder Pytest'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: 📥 Checkout
@@ -78,17 +88,43 @@ jobs:
           # test_precommit_config_ts_parser_via_node.
           node-version: '24'
 
+      - name: 📖 Setup Quarto
+        uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release
+
       - name: 📦 Install dependencies
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends graphviz
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends \
+            graphviz aspell aspell-en pandoc poppler-utils \
+            texlive-luatex texlive-latex-extra texlive-pictures \
+            texlive-fonts-recommended fonts-texgyre
+          npm ci --prefix binder/tools/notation
           python -m pip install --upgrade pip
           pip install -r binder/tools/dependencies/requirements.txt
           pip install -r taxonomy/requirements.txt
-          pip install pymupdf beautifulsoup4 pytest
+          pip install pymupdf beautifulsoup4 pytest playwright
           pip install -e ./mlsysim
+          playwright install --with-deps chromium
 
       - name: 🧪 Run Binder test suite
-        run: MPLBACKEND=Agg pytest binder/tests/ -q --tb=short
+        run: |
+          MPLBACKEND=Agg pytest binder/tests/ -q --tb=short -rs --junitxml="$RUNNER_TEMP/binder.xml"
+
+      # A test skips itself when a program is missing, which would hide a broken setup here.
+      - name: 🔎 Fail if a test was skipped
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(os.path.join(os.environ["RUNNER_TEMP"], "binder.xml")).iter("testcase")
+          skipped = [case for case in cases if case.find("skipped") is not None]
+          for case in skipped:
+              print(case.get("classname"), case.get("name"), case.find("skipped").get("message"))
+          sys.exit(1 if skipped else 0)
+          PY
 
   vscode-ext:
     name: '🧩 VS Code Extension'
