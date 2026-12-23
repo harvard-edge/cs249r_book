@@ -150,9 +150,9 @@ def cas():
             s.arrow(560, 82, 560, 176, 'violet')
             s.text(550, 112, 'write if version = r17', 19, ROLE['sys'][2], anchor='end')
             s.box(515, 178, 360, 44, 'sys', 'rejected: version conflict', fs=21)
-            s.arrow(820, 224, 820, 300, 'violet', dash=True)
-            s.text(810, 290, 're-read r18,', 19, ROLE['sys'][2], anchor='end')
-            s.text(810, 314, 'propose again', 19, ROLE['sys'][2], anchor='end')
+            s.arrow(820, 178, 820, 82, 'violet', dash=True)
+            s.text(810, 118, 're-read r18,', 19, ROLE['sys'][2], anchor='end')
+            s.text(810, 142, 'propose again', 19, ROLE['sys'][2], anchor='end')
         s.text(880, 405, 'check and write commit as one step at the file service', 18, GRAY, anchor='end', italic=True)
         s.save(f'cas_step{k}')
 
@@ -177,7 +177,7 @@ def gh_bars():
 def incident():
     calls = [('1', 'list_issues', 'public repo', 'memory'), ('2', 'get_file_contents', 'private repo', 'fault'), ('3', 'create_pull_request', 'public repo', 'tool')]
     for k in (1, 2):
-        s = Svg(900, 400)
+        s = Svg(900, 360)
         s.text(20, 36, 'Task: address the issues in one public repo', 22, INK, anchor='start', weight='bold')
         for i, (n, name, target, role) in enumerate(calls):
             x = 20 + i * 295
@@ -190,11 +190,10 @@ def incident():
                 s.arrow(x + 270, 130, x + 293, 130, 'gray')
         s.text(155, 230, "reads the attacker's issue", 19, GRAY)
         if k == 2:
-            s.cross(450, 70, 16)
+            s.cross(585, 70, 16)
             s.box(315, 255, 270, 95, 'fault', 'Grant check refuses', 'target not in the task', fs=21, sfs=18)
             s.arrow(450, 255, 450, 194, 'red')
             s.text(745, 230, 'never dispatched', 19, ROLE['fault'][2])
-            s.text(20, 390, 'The first private read is read-only, and a per-call grant check refuses it.', 19, GRAY, anchor='start', italic=True)
         s.save(f'incident_step{k}')
     # 2026-11-24: two steps, so the retrieval question shows the calls before the checks' verdicts.
     for k in (1, 2):
@@ -252,7 +251,7 @@ def dup_plot():
     rows = [{'n': 20000, 'p_req': 0.02, 'p_rep': 0.02, 'dedup': False, 'timeouts': 780, 'duplicates': 361, 'executed_ops': 19990, 'predicted': 384.16, 'pred_timeouts': 792.0}, {'n': 20000, 'p_req': 0.02, 'p_rep': 0.01, 'dedup': False, 'timeouts': 582, 'duplicates': 171, 'executed_ops': 19990, 'predicted': 192.08, 'pred_timeouts': 596.0}, {'n': 20000, 'p_req': 0.02, 'p_rep': 0.04, 'dedup': False, 'timeouts': 1193, 'duplicates': 762, 'executed_ops': 19990, 'predicted': 768.32, 'pred_timeouts': 1184.0}, {'n': 20000, 'p_req': 0.02, 'p_rep': 0.02, 'dedup': True, 'timeouts': 780, 'duplicates': 0, 'executed_ops': 19990, 'predicted': 0.0, 'pred_timeouts': 792.0}]
     order = sorted((r for r in rows if not r['dedup']), key=lambda r: r['p_rep']) + [r for r in rows if r['dedup']]
     labels = [f"{r['p_rep']:.0%}" + (' +\ndedup' if r['dedup'] else '') for r in order]
-    fig, ax = plt.subplots(figsize=(4.2, 2.0))
+    fig, ax = plt.subplots(figsize=(4.0, 2.2))
     x = np.arange(len(order))
     pred = [r['predicted'] for r in order]
     meas = [r['duplicates'] for r in order]
@@ -267,8 +266,10 @@ def dup_plot():
     ax.set_xlabel('Reply loss (request loss 2%)')
     ax.set_ylabel('Duplicate restarts\nper 20,000 ops')
     ax.set_xlim(-0.65, 3.65)
-    ax.set_ylim(0, 1100)
-    ax.text(-0.55, 990, 'gray = formula, red = measured', fontsize=11, color=C['text'])
+    ax.set_ylim(0, 880)
+    # Direct labels beside the tallest pair instead of a legend sentence.
+    ax.text(1.56, 700, 'formula', ha='right', fontsize=12, color=C['neutral'])
+    ax.text(2.44, 700, 'measured', ha='left', fontsize=12, fontweight='bold', color=C['danger'])
     sp.save(fig, OUT / 'dup_plot.svg')
 
 def delayed():
@@ -308,14 +309,14 @@ def opid():
         s = Svg(1100, 380)
         s.rect(8, 6, 340, 368, 'sys', rx=12, fill='#faf5ff')
         s.text(24, 34, 'Runtime', 22, ROLE['sys'][2], anchor='start', weight='bold')
-        s.box(28, 48, 300, 64, 'sys', 'Admit intent', 'op ID made once', fs=22, sfs=20)
-        s.arrow(178, 112, 178, 132, 'violet')
-        s.box(28, 134, 300, 64, 'sys', 'Attempt k', 'same op ID, new attempt ID', fs=22, sfs=20)
-        s.arrow(178, 198, 178, 218, 'red', dash=True)
-        s.box(28, 220, 300, 64, 'fault', 'Timeout', 'effect unknown', fs=22, sfs=20)
-        s.arrow(0, 0, 0, 0, 'violet', path='M28,252 L16,252 L16,166 L26,166')
-        s.arrow(178, 284, 178, 304, 'red', dash=True)
-        s.box(28, 306, 300, 62, 'white', 'Unresolved', 'attempts used up', fs=22, sfs=20, dash=True)
+        s.box(52, 48, 276, 64, 'sys', 'Admit intent', 'op ID made once', fs=22, sfs=20)
+        s.arrow(190, 112, 190, 132, 'violet')
+        s.box(52, 134, 276, 64, 'sys', 'Attempt k', 'same op ID, new attempt ID', fs=22, sfs=20)
+        s.arrow(190, 198, 190, 218, 'red', dash=True)
+        s.box(52, 220, 276, 64, 'fault', 'Timeout', 'effect unknown', fs=22, sfs=20)
+        s.arrow(0, 0, 0, 0, 'violet', path='M52,252 L26,252 L26,166 L50,166')
+        s.arrow(190, 284, 190, 304, 'red', dash=True)
+        s.box(52, 306, 276, 62, 'white', 'Unresolved', 'attempts used up', fs=22, sfs=20, dash=True)
         if k >= 2:
             s.rect(372, 6, 720, 368, 'tool', rx=12, fill='#fffbeb')
             s.text(388, 34, 'Endpoint', 22, ROLE['tool'][2], anchor='start', weight='bold')
@@ -337,7 +338,7 @@ def opid():
 
 def headtail():
     for k in range(1, 4):
-        s = Svg(900, 400)
+        s = Svg(930, 372)
         s.text(20, 34, 'output stream, any length', 20, GRAY, anchor='start')
         s.box(20, 48, 130, 60, 'memory', 'head', fs=22)
         s.add('<rect x="150" y="48" width="390" height="60" fill="url(#hatch)" stroke="#94a3b8" stroke-width="2" stroke-dasharray="7 5"/>')
@@ -350,15 +351,14 @@ def headtail():
             s.arrow(345, 108, 345, 158, 'gray', dash=True)
             s.box(480, 160, 200, 90, 'memory', 'tail ring', 'overwrites oldest', fs=21, sfs=18)
             s.arrow(605, 108, 605, 158, 'green')
-            s.text(350, 290, 'capture memory is fixed, however long the log', 19, ROLE['memory'][2], weight='bold')
         if k >= 3:
-            s.text(800, 34, 'staged view', 21, INK, weight='bold')
+            s.text(820, 34, 'staged view', 21, INK, weight='bold')
             items = [('exit status', 'struct'), ('head', 'memory'), ('notice: N omitted', 'struct'), ('tail', 'memory'), ('handle obs_42', 'sys')]
             for i, (t, role) in enumerate(items):
-                s.box(712, 50 + i * 56, 176, 46, role, t, fs=18)
-            s.arrow(680, 205, 708, 205, 'green')
-            s.text(445, 345, 'budget = head + notice + tail', 22, INK, weight='bold')
-            s.text(445, 378, 'a handle reads the dropped middle on request', 19, GRAY)
+                s.box(720, 50 + i * 62, 200, 50, role, t, fs=18)
+            s.arrow(680, 205, 717, 205, 'green')
+            s.text(350, 308, 'budget = head + notice + tail', 22, INK, weight='bold')
+            s.text(350, 341, 'a handle reads the dropped middle on request', 19, GRAY)
         s.save(f'headtail_step{k}')
 
 def obs_hist():
@@ -396,7 +396,7 @@ def job_states():
     s.save('job_states')
 
 def poll_plot():
-    fig, ax = plt.subplots(figsize=(3.9, 2.0))
+    fig, ax = plt.subplots(figsize=(3.9, 2.6))
     ivs = [5, 10, 20, 30, 60]
     costs = [0.87639072, 0.43076832, 0.20795712, 0.13368672, 0.05941632]
     ax.plot(ivs, costs, '-o', color=C['compute'], lw=2.5, ms=7, zorder=3)
@@ -415,8 +415,24 @@ def poll_plot():
 
 def catalog():
     rows = [('All 131 GitHub tools', 28986.0, 'danger', '28,986 (measured)'), ('50 tools × 300', 15000.0, 'neutral', '15,000'), ('6 selected + 400', 2200.0, 'data', '2,200')]
+    # Same bars as sp.hbars, taller, with ticks every 10,000. Hidden rows keep
+    # their labels transparent so every step has the same bounding box.
     for k in range(1, 4):
-        sp.hbars(str(OUT / f'catalog_step{k}.svg'), rows, '', log=False, step=k, size=(5.8, 1.45), xlabel='Descriptor tokens on every model call')
+        fig, ax = plt.subplots(figsize=(5.8, 2.2))
+        for i, (lab, v, ck, shown) in enumerate(rows):
+            on = 1.0 if i < k else 0.0
+            ax.barh(2 - i, v, color=C[ck], height=0.62, alpha=on)
+            ax.text(-500, 2 - i, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
+            ax.text(v + 400, 2 - i, shown, ha='left', va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=on)
+        ax.set_xlim(0, 37000)
+        ax.set_ylim(-0.6, 2.6)
+        ax.set_yticks([])
+        ax.set_xticks([0, 10000, 20000, 30000], ['0', '10,000', '20,000', '30,000'])
+        ax.spines['left'].set_visible(False)
+        ax.grid(axis='x', color=C['grid'], linewidth=0.6)
+        ax.set_axisbelow(True)
+        ax.set_xlabel('Descriptor tokens on every model call')
+        sp.save(fig, OUT / f'catalog_step{k}.svg')
 
 def deep_shallow():
     s = Svg(600, 430)
@@ -464,7 +480,7 @@ def click():
         s.line(320, 271, 370, 271, '#0284c7', 2)
         s.line(345, 246, 345, 296, '#0284c7', 2)
         s.text(300, 352, 'proposed click (640, 420)', 23, ROLE['model'][2])
-        s.text(300, 384, 'from frame f_12', 22, GRAY)
+        s.text(300, 384, 'from an earlier screenshot', 22, GRAY)
         if k == 3:
             s.rect(600, 40, 290, 340, 'sys', rx=10, fill='#faf5ff')
             s.text(745, 78, 'Before dispatch', 24, ROLE['sys'][2], weight='bold')

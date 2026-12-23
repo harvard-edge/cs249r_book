@@ -8,17 +8,17 @@ Quarto source actually support the local claim where they appear.
 Generate one packet per chapter-sized audit unit:
 
 ```bash
-python3 binder/tools/scripts/build_citation_reference_packets.py \
+python3 binder/tools/scripts/audit/build_citation_reference_packets.py \
   --out-dir review/citation-reference-validation
 ```
 
 The packet builder scans the bibliography-scoped source trees used by
-`check_bib_qmd_integrity.py`, skips code fences, YAML, raw HTML, inline code,
+`./binder/binder check bib --scope integrity`, skips code fences, YAML, raw HTML, inline code,
 Quarto cross-references, CSS at-rules, and other non-citation `@` syntax, and
 embeds the scoped BibTeX entry for every cited key.
 
 By default, normal book packets are grouped by chapter directory, such as
-`books/vol2/inference/`, so one subagent can audit the chapter as
+`books/vol2/10_inference/`, so one subagent can audit the chapter as
 a coherent unit. Frontmatter pages, part openers, appendices, and glossary pages
 are separate chapter-like packets. `_shelved*.qmd` files are skipped unless a
 future audit intentionally opts into dormant material. For narrow rechecks, use
@@ -71,7 +71,7 @@ Recommended finding shape:
 ```json
 {
   "key": "citekey",
-  "source_file": "books/vol2/inference/inference.qmd",
+  "source_file": "books/vol2/10_inference/10_inference.qmd",
   "line": 123,
   "status": "unsupported",
   "claim": "short paraphrase of the local claim",

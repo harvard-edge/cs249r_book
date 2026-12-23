@@ -7,7 +7,8 @@ chapter reads) or from a cited Literature series:
   - Hook and batch sweep: slides/vol2/06_distributed_training/images/data/goyal_resnet50_large_minibatch.csv
     (Goyal et al. 2017, Table 1 and Figure 3).
   - 175B data-parallel step and the hybrid scoreboard: Scenarios.Gpt3DataParallel1K,
-    Gpt3TensorDataParallel1K, Gpt3ThreeDParallel1K.
+    Gpt3TensorDataParallel1K, Gpt3ThreeDParallel1K; hybrid efficiencies are the
+    chapter's section 6.6 modeled step times.
   - GPT-2 inside and across nodes: Scenarios.Gpt2DataParallelOneNode and
     Gpt2DataParallelFourNodes10GbE.
   - MLPerf Training: slides/vol2/06_distributed_training/images/data/mlperf_training_llm_scaling.csv.
@@ -162,7 +163,7 @@ for k in (1, 2):
         ax.barh(y, comp, color=V['c1'], height=0.6, alpha=a)
         ax.barh(y, comm, left=comp, color=V['c2'], height=0.6, alpha=a)
         ax.text(-60, y, name, ha='right', va='center', fontsize=12, fontweight='bold')
-        label(ax, comp + comm + 80, y, f'{total} ms   {eff}', C['data'] if i == 0 else C['danger'], shown, va='center', fontsize=12.5)
+        label(ax, comp + comm + 80, y, f'{eff} efficient', C['data'] if i == 0 else C['danger'], shown, va='center', fontsize=12.5)
     label(ax, 900, 1, 'compute', 'white', True, ha='center', va='center', fontsize=11)
     label(ax, 900, 0, 'compute', 'white', k >= 2, ha='center', va='center', fontsize=11)
     label(ax, 1800.0 + 3611.7 / 2, 0, 'communication 3,612 ms', 'white', k >= 2, ha='center', va='center', fontsize=11)
@@ -172,7 +173,7 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('milliseconds per step')
     sp.save(fig, out / f'gpt2_step{k}.svg')
-names_ml = [('GPT-3, H100 (NVIDIA Eos)', C['memory']), ('GPT-3, TPU v5p', C['data']), ('GPT-3, TPU Trillium', C['compute']), ('Llama 3.1 405B, H100', C['network']), ('Llama 3.1 405B, GB200', C['danger'])]
+names_ml = [('GPT-3, H100 (Eos)', C['memory']), ('GPT-3, TPU v5p', C['data']), ('GPT-3, TPU Trillium', C['compute']), ('Llama 3.1 405B, H100', C['network']), ('Llama 3.1 405B, GB200', C['danger'])]
 ml = SimpleNamespace(efficiencies=[0.7078628494, 0.838517763, 0.7835967169, 0.7336626043, 0.7991552784], labels=['GPT-3, NVIDIA H100 (v3.1)', 'GPT-3, Google TPU v5p (v4.1)', 'GPT-3, Google Trillium (v4.1)', 'Llama 3.1 405B, NVIDIA H100 (v5.0)', 'Llama 3.1 405B, GB200 (v5.0)'], series=[[{'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos_n64_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 58.247, 'mean_minutes': 58.301, 'score_minutes': 58.301, 'global_batch_size': 2048.0, 'trained_samples_median': 1207959552.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos_n96_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 768.0, 'runs': 3.0, 'min_minutes': 40.596, 'mean_minutes': 40.616, 'score_minutes': 40.616, 'global_batch_size': 3072.0, 'trained_samples_median': 1258291200.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n512_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 4096.0, 'runs': 3.0, 'min_minutes': 8.566, 'mean_minutes': 8.576, 'score_minutes': 8.576, 'global_batch_size': 2048.0, 'trained_samples_median': 1207959552.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n768_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 6144.0, 'runs': 3.0, 'min_minutes': 6.017, 'mean_minutes': 6.025, 'score_minutes': 6.025, 'global_batch_size': 3072.0, 'trained_samples_median': 1258291200.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1024_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 8192.0, 'runs': 3.0, 'min_minutes': 4.864, 'mean_minutes': 4.927, 'score_minutes': 4.927, 'global_batch_size': 4096.0, 'trained_samples_median': 1308622848.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1280_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 10240.0, 'runs': 3.0, 'min_minutes': 4.07, 'mean_minutes': 4.071, 'score_minutes': 4.071, 'global_batch_size': 2560.0, 'trained_samples_median': 1205862400.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1344_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 10752.0, 'runs': 3.0, 'min_minutes': 3.916, 'mean_minutes': 3.922, 'score_minutes': 3.922, 'global_batch_size': 2688.0, 'trained_samples_median': 1211105280.0}], [{'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-4096-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 29.503, 'mean_minutes': 29.598, 'score_minutes': 29.598, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-8192-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 4096.0, 'runs': 3.0, 'min_minutes': 16.243, 'mean_minutes': 16.26, 'score_minutes': 16.26, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-12288-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 6144.0, 'runs': 3.0, 'min_minutes': 11.753, 'mean_minutes': 11.766, 'score_minutes': 11.766, 'global_batch_size': 6144.0, 'trained_samples_median': None}], [{'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-512-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 101.945, 'mean_minutes': 102.344, 'score_minutes': 102.344, 'global_batch_size': 1536.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-1024-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 1024.0, 'runs': 3.0, 'min_minutes': 49.745, 'mean_minutes': 49.853, 'score_minutes': 49.853, 'global_batch_size': 2048.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-2048-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 27.281, 'mean_minutes': 27.317, 'score_minutes': 27.317, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-3072-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 3072.0, 'runs': 3.0, 'min_minutes': 20.612, 'mean_minutes': 21.768, 'score_minutes': 21.768, 'global_batch_size': 6144.0, 'trained_samples_median': None}], [{'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n64_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 230.617, 'mean_minutes': 230.687, 'score_minutes': 230.687, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n256_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 59.906, 'mean_minutes': 63.345, 'score_minutes': 63.345, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n304_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2432.0, 'runs': 3.0, 'min_minutes': 59.523, 'mean_minutes': 60.472, 'score_minutes': 60.472, 'global_batch_size': 1216.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n320_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2560.0, 'runs': 3.0, 'min_minutes': 49.697, 'mean_minutes': 50.343, 'score_minutes': 50.343, 'global_batch_size': 1120.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1024_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 8192.0, 'runs': 3.0, 'min_minutes': 19.636, 'mean_minutes': 19.652, 'score_minutes': 19.652, 'global_batch_size': 1536.0, 'trained_samples_median': None}], [{'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu512_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 104.739, 'mean_minutes': 105.107, 'score_minutes': 105.107, 'global_batch_size': 896.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu1024_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 1024.0, 'runs': 3.0, 'min_minutes': 53.181, 'mean_minutes': 53.194, 'score_minutes': 53.194, 'global_batch_size': 768.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu1536_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 1536.0, 'runs': 3.0, 'min_minutes': 35.801, 'mean_minutes': 37.987, 'score_minutes': 37.987, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu2048_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 31.962, 'mean_minutes': 32.013, 'score_minutes': 32.013, 'global_batch_size': 1280.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu2496_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 2496.0, 'runs': 3.0, 'min_minutes': 26.926, 'mean_minutes': 26.979, 'score_minutes': 26.979, 'global_batch_size': 1248.0, 'trained_samples_median': None}]])
 fig, ax = plt.subplots(figsize=(5.8, 2.4))
 for (name, col), pts, eff, (_, (_, _, _, acc)) in zip(names_ml, [[{'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos_n64_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 58.247, 'mean_minutes': 58.301, 'score_minutes': 58.301, 'global_batch_size': 2048.0, 'trained_samples_median': 1207959552.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos_n96_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 768.0, 'runs': 3.0, 'min_minutes': 40.596, 'mean_minutes': 40.616, 'score_minutes': 40.616, 'global_batch_size': 3072.0, 'trained_samples_median': 1258291200.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n512_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 4096.0, 'runs': 3.0, 'min_minutes': 8.566, 'mean_minutes': 8.576, 'score_minutes': 8.576, 'global_batch_size': 2048.0, 'trained_samples_median': 1207959552.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n768_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 6144.0, 'runs': 3.0, 'min_minutes': 6.017, 'mean_minutes': 6.025, 'score_minutes': 6.025, 'global_batch_size': 3072.0, 'trained_samples_median': 1258291200.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1024_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 8192.0, 'runs': 3.0, 'min_minutes': 4.864, 'mean_minutes': 4.927, 'score_minutes': 4.927, 'global_batch_size': 4096.0, 'trained_samples_median': 1308622848.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1280_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 10240.0, 'runs': 3.0, 'min_minutes': 4.07, 'mean_minutes': 4.071, 'score_minutes': 4.071, 'global_batch_size': 2560.0, 'trained_samples_median': 1205862400.0}, {'round': 'v3.1', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1344_ngc23.09_nemo', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 10752.0, 'runs': 3.0, 'min_minutes': 3.916, 'mean_minutes': 3.922, 'score_minutes': 3.922, 'global_batch_size': 2688.0, 'trained_samples_median': 1211105280.0}], [{'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-4096-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 29.503, 'mean_minutes': 29.598, 'score_minutes': 29.598, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-8192-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 4096.0, 'runs': 3.0, 'min_minutes': 16.243, 'mean_minutes': 16.26, 'score_minutes': 16.26, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-v5p-12288-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-v5p', 'accelerators': 6144.0, 'runs': 3.0, 'min_minutes': 11.753, 'mean_minutes': 11.766, 'score_minutes': 11.766, 'global_batch_size': 6144.0, 'trained_samples_median': None}], [{'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-512-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 101.945, 'mean_minutes': 102.344, 'score_minutes': 102.344, 'global_batch_size': 1536.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-1024-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 1024.0, 'runs': 3.0, 'min_minutes': 49.745, 'mean_minutes': 49.853, 'score_minutes': 49.853, 'global_batch_size': 2048.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-2048-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 27.281, 'mean_minutes': 27.317, 'score_minutes': 27.317, 'global_batch_size': 4096.0, 'trained_samples_median': None}, {'round': 'v4.1', 'submitter': 'Google', 'system': 'cloud-tpu-trillium-3072-maxtext', 'division': 'closed', 'benchmark': 'gpt3', 'accelerator': 'TPU-trillium', 'accelerators': 3072.0, 'runs': 3.0, 'min_minutes': 20.612, 'mean_minutes': 21.768, 'score_minutes': 21.768, 'global_batch_size': 6144.0, 'trained_samples_median': None}], [{'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n64_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 230.617, 'mean_minutes': 230.687, 'score_minutes': 230.687, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n256_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 59.906, 'mean_minutes': 63.345, 'score_minutes': 63.345, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n304_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2432.0, 'runs': 3.0, 'min_minutes': 59.523, 'mean_minutes': 60.472, 'score_minutes': 60.472, 'global_batch_size': 1216.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n320_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 2560.0, 'runs': 3.0, 'min_minutes': 49.697, 'mean_minutes': 50.343, 'score_minutes': 50.343, 'global_batch_size': 1120.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'NVIDIA', 'system': 'eos-dfw_n1024_ngc25.01_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA H100-SXM5-80GB', 'accelerators': 8192.0, 'runs': 3.0, 'min_minutes': 19.636, 'mean_minutes': 19.652, 'score_minutes': 19.652, 'global_batch_size': 1536.0, 'trained_samples_median': None}], [{'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu512_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 512.0, 'runs': 3.0, 'min_minutes': 104.739, 'mean_minutes': 105.107, 'score_minutes': 105.107, 'global_batch_size': 896.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu1024_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 1024.0, 'runs': 3.0, 'min_minutes': 53.181, 'mean_minutes': 53.194, 'score_minutes': 53.194, 'global_batch_size': 768.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu1536_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 1536.0, 'runs': 3.0, 'min_minutes': 35.801, 'mean_minutes': 37.987, 'score_minutes': 37.987, 'global_batch_size': 1152.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu2048_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 2048.0, 'runs': 3.0, 'min_minutes': 31.962, 'mean_minutes': 32.013, 'score_minutes': 32.013, 'global_batch_size': 1280.0, 'trained_samples_median': None}, {'round': 'v5.0', 'submitter': 'IBM+CoreWeave+NVIDIA', 'system': 'carina_ngpu2496_ngc25.04_nemo', 'division': 'closed', 'benchmark': 'llama31_405b', 'accelerator': 'NVIDIA Blackwell GPU (GB200)', 'accelerators': 2496.0, 'runs': 3.0, 'min_minutes': 26.926, 'mean_minutes': 26.979, 'score_minutes': 26.979, 'global_batch_size': 1248.0, 'trained_samples_median': None}]], [0.7078628494, 0.838517763, 0.7835967169, 0.7336626043, 0.7991552784], [('GPT-3, NVIDIA H100 (v3.1)', ('v3.1', 'NVIDIA', 'gpt3', 'H100-SXM5')), ('GPT-3, Google TPU v5p (v4.1)', ('v4.1', 'Google', 'gpt3', 'TPU-v5p')), ('GPT-3, Google Trillium (v4.1)', ('v4.1', 'Google', 'gpt3', 'TPU-trillium')), ('Llama 3.1 405B, NVIDIA H100 (v5.0)', ('v5.0', 'NVIDIA', 'llama31_405b', 'H100-SXM5')), ('Llama 3.1 405B, GB200 (v5.0)', ('v5.0', 'IBM+CoreWeave', 'llama31_405b', 'Blackwell'))]):
@@ -180,17 +181,11 @@ for (name, col), pts, eff, (_, (_, _, _, acc)) in zip(names_ml, [[{'round': 'v3.
     t = [r['score_minutes'] for r in pts]
     ax.plot(n, t, '-o', ms=5, lw=2.2, color=col, zorder=3)
     ax.plot([n[0], n[-1]], [t[0], t[0] * n[0] / n[-1]], '--', lw=1.2, color=col, alpha=0.7)
-    if acc == 'TPU-trillium':
-        ax.annotate(f'{eff:.0%}', (n[-1], t[-1]), xytext=(5200, 18.5), textcoords='data', fontsize=10.5, fontweight='bold', color=col, va='center', ha='left', arrowprops=dict(arrowstyle='-', color=col, lw=0.9))
-    elif acc == 'Blackwell':
-        ax.annotate(f'{eff:.0%}', (n[-1], t[-1]), xytext=(3350, 28.5), textcoords='data', fontsize=10.5, fontweight='bold', color=col, va='center', ha='left', arrowprops=dict(arrowstyle='-', color=col, lw=0.9))
-    else:
-        ax.annotate(f'{eff:.0%}', (n[-1], t[-1]), xytext=(6, 0), textcoords='offset points', fontsize=11, fontweight='bold', color=col, va='center')
-    ax.plot([], [], '-o', color=col, lw=2.2, ms=5, label=name)
+    ax.plot([], [], '-o', color=col, lw=2.2, ms=5, label=f'{name}: {eff:.0%}')
 ax.set_xscale('log')
 ax.set_yscale('log')
 ax.legend(loc='lower left', fontsize=9.5, frameon=False, handlelength=1.6)
-ax.set_xlim(150, 16000)
+ax.set_xlim(70, 16000)
 ax.set_ylim(1.2, 300)
 ax.set_xticks([512, 2048, 8192])
 ax.set_xticklabels(['512', '2,048', '8,192'])
@@ -218,7 +213,7 @@ sp.save(fig, out / 'straggler.svg')
 
 def sync_panel(s, x0, title, kind, op):
     unit = 24
-    s.text(x0 + 135, 22, title, 24, V['text'], op=op)
+    s.text(x0 + 135, 22, title, 21, V['text'], op=op)
     for w in range(4):
         y = 50 + w * 52
         s.text(x0 - 2, y + 18, f'W{w}', 20, V['gray'], anchor='end', op=op)
@@ -242,10 +237,10 @@ def sync_panel(s, x0, title, kind, op):
     if kind == 'bsp':
         for b in (2.6, 5.2, 7.8):
             s.line(x0 + 8 + b * unit, 44, x0 + 8 + b * unit, 252, V['c3'], 2.5, dash='6,4', op=op)
-    s.text(x0 + 135, 278, {'bsp': 'barrier every step', 'ssp': 'lead of at most s steps', 'asp': 'no barrier; stale updates'}[kind], 20, V['gray'], weight='normal', op=op)
+    s.text(x0 + 135, 278, {'bsp': 'barrier every step', 'ssp': 'lead of at most 1 step', 'asp': 'no barrier; stale updates'}[kind], 20, V['gray'], weight='normal', op=op)
 for k in (1, 2, 3):
     s = SVG(900, 295)
-    for i, (x0, title, kind) in enumerate([(40, 'BSP', 'bsp'), (340, 'SSP (s = 1)', 'ssp'), (640, 'ASP', 'asp')]):
+    for i, (x0, title, kind) in enumerate([(40, 'Bulk synchronous (BSP)', 'bsp'), (340, 'Stale synchronous (SSP)', 'ssp'), (640, 'Asynchronous (ASP)', 'asp')]):
         sync_panel(s, x0, title, kind, 1.0 if i < k else 0.0)
     s.save(out / f'sync_step{k}.svg')
 fig, ax = plt.subplots(figsize=(5.4, 3.4))
@@ -274,11 +269,9 @@ sweep = sorted(((r['global_batch'], r['top1_error_pct']) for r in ({'source': 't
 bs = [b for b, _ in sweep]
 err = [e for _, e in sweep]
 fig, ax = plt.subplots(figsize=(5.4, 3.4))
-ax.axvspan(11000, 90000, color=C['danger_l'], zorder=0)
 ax.plot(bs, err, '-o', color=C['memory'], lw=3, ms=8, zorder=3)
 ax.annotate(f'{k8}: 23.74%', (8192.0, 23.74), xytext=(-110, 22), textcoords='offset points', fontsize=15, fontweight='bold', color=C['memory'])
-ax.annotate('64k: 33.96%', (bs[-1], err[-1]), xytext=(-125, -6), textcoords='offset points', fontsize=15, fontweight='bold', color=C['danger'])
-ax.text(14000, 31, f'past\n{k8}', fontsize=15, fontweight='bold', color=C['danger'])
+ax.annotate('64k: 33.96%', (bs[-1], err[-1]), xytext=(-100, -6), textcoords='offset points', fontsize=15, fontweight='bold', color=C['danger'])
 ax.set_xscale('log', base=2)
 ax.set_xticks([128, 512, 2048, 8192, 32768])
 ax.set_xticklabels(['128', '512', '2k', '8k', '32k'])
@@ -311,15 +304,18 @@ fig, ax = plt.subplots(figsize=(5.8, 2.35))
 ax.plot(gx, gy, '--s', color=C['memory'], lw=2.5, ms=7)
 ax.plot(mx, my, '-o', color=C['danger'], lw=2.5, ms=7)
 for x, y, lab in zip(gx, gy, gl):
-    ax.annotate(lab, (x, y), xytext=(0, 9) if lab == 'B300' else (0, -16), textcoords='offset points', ha='center', fontsize=10.5, fontweight='bold', color=C['memory'])
-offs = {'AlexNet': (4, 8), '': (0, 0), 'GPT-2': (8, -12), 'GPT-3': (-10, 8), 'PaLM': (0, 9), 'Llama 3 405B': (0, 9)}
+    above = lab in ('A100', 'H100', 'B300')
+    ax.annotate(lab, (x, y), xytext=(-3 if lab == 'A100' else 0, 9 if above else -16), textcoords='offset points', ha='left' if lab == 'A100' else 'center', fontsize=10.5, fontweight='bold', color=C['memory'])
+offs = {'AlexNet': (4, -16), '': (0, 0), 'GPT-2': (8, -12), 'PaLM': (0, 9), 'Llama 3 405B': (0, 9)}
 for x, y, lab in zip(mx, my, ml):
-    ax.annotate(lab, (x, y), xytext=offs[lab], textcoords='offset points', ha='right' if lab == 'GPT-3' else 'left' if lab == 'GPT-2' else 'center', fontsize=10.5, fontweight='bold', color=C['danger'])
+    if lab == 'GPT-3':
+        continue  # named by the callout
+    ax.annotate(lab, (x, y), xytext=offs[lab], textcoords='offset points', ha='left' if lab == 'GPT-2' else 'center', fontsize=10.5, fontweight='bold', color=C['danger'])
 ax.annotate('GPT-3: 2.8 TB of state,\n35× one 80 GB GPU', (2020.4, gpt3['Memory_GB']), xytext=(2013.6, 1500), fontsize=11, fontweight='bold', color=C['text'], arrowprops=dict(arrowstyle='->', color=C['text'], lw=1.2))
 ax.text(2012.3, 70, "one accelerator's memory", fontsize=11, fontweight='bold', color=C['memory'])
 ax.text(2015.6, 0.35, 'training state, 16 B per parameter', fontsize=11, fontweight='bold', color=C['danger'])
 ax.set_yscale('log')
-ax.set_ylim(0.2, 30000)
+ax.set_ylim(0.1, 30000)
 ax.set_xlim(2011.8, 2025.8)
 ax.set_ylabel('GB (log)')
 ax.set_yticks([1, 10, 100, 1000, 10000])
@@ -397,14 +393,14 @@ for k in (1, 2, 3):
 # Explore figure vol2:fig-fsdp-parameter-lifetime (4-step)
 for k in (1, 2, 3, 4):
     s = SVG(940, 340)
-    cols = ['Init', 'Fwd AG', 'Fwd', 'Release', 'Bwd AG+G', 'RS+Step']
+    cols = ['At rest', 'Gather', 'Forward', 'Release', 'Backward', 'Update']
     rows_f = [
-        ('Param shard (1/N)', V['c1_l'], V['c1']),
-        ('Opt shard (1/N)', '#f1f5f9', V['gray']),
-        ('Gathered params', V['c2_l'], V['c2']),
+        ('Weight shard', V['c1_l'], V['c1']),
+        ('Optimizer shard', '#f1f5f9', V['gray']),
+        ('Full weights', V['c2_l'], V['c2']),
         ('Saved activations', V['ok_l'], V['ok']),
-        ('Full layer grad', V['bad_l'], V['bad']),
-        ('Grad shard (1/N)', V['c3_l'], V['c3']),
+        ('Full gradients', V['bad_l'], V['bad']),
+        ('Gradient shard', V['c3_l'], V['c3']),
     ]
     x0, y0, cw, rh = 200, 44, 118, 38
     for ci, cl in enumerate(cols):
@@ -424,7 +420,7 @@ for k in (1, 2, 3, 4):
         s.text(x + (cw - 8) / 2, y0 + 44 + rh / 2, '1/N', 20, V['gray'])
     # Step 2: Forward AllGather + Compute activations
     if k >= 2:
-        for ci, txt in ((1, 'AllGather'), (2, 'Full W')):
+        for ci, txt in ((1, 'gathered'), (2, 'in use')):
             x = x0 + ci * cw + 4
             s.rect(x, y0 + 88, cw - 8, rh, V['c2_l'], V['c2'], sw=2.2, rx=4)
             s.text(x + (cw - 8) / 2, y0 + 88 + rh / 2, txt, 19, '#b45309')
@@ -442,19 +438,19 @@ for k in (1, 2, 3, 4):
     if k >= 4:
         x4 = x0 + 4 * cw + 4
         s.rect(x4, y0 + 88, cw - 8, rh, V['c2_l'], V['c2'], sw=2.4, rx=4)
-        s.text(x4 + (cw - 8) / 2, y0 + 88 + rh / 2, '2nd AG', 19, '#b45309')
+        s.text(x4 + (cw - 8) / 2, y0 + 88 + rh / 2, 'gathered', 19, '#b45309')
         s.rect(x4, y0 + 132, cw - 8, rh, 'white', V['ok'], sw=2, dash='6,4', rx=4)
         s.text(x4 + (cw - 8) / 2, y0 + 132 + rh / 2, 'freed', 19, V['ok'])
         s.rect(x4, y0 + 176, cw - 8, rh, V['bad_l'], V['bad'], sw=2.2, rx=4)
-        s.text(x4 + (cw - 8) / 2, y0 + 176 + rh / 2, 'full G', 19, V['bad'])
+        s.text(x4 + (cw - 8) / 2, y0 + 176 + rh / 2, 'computed', 19, V['bad'])
         x5 = x0 + 5 * cw + 4
         s.rect(x5, y0 + 220, cw - 8, rh, V['c3_l'], V['c3'], sw=2.2, rx=4)
-        s.text(x5 + (cw - 8) / 2, y0 + 220 + rh / 2, 'RS 1/N', 19, V['c3'])
+        s.text(x5 + (cw - 8) / 2, y0 + 220 + rh / 2, '1/N', 19, V['c3'])
     cap = {
-        1: 'Persistent per GPU: only 1/N of parameters and optimizer state.',
-        2: 'Forward: AllGather assembles full layer weights; compute saves activations.',
-        3: 'Release: gathered weights are freed immediately; activations stay live.',
-        4: 'Backward: 2nd AllGather + ReduceScatter -> 3L collectives/step, ~3x param bytes.',
+        1: 'At rest, each GPU keeps 1/N of the weights and optimizer state.',
+        2: 'Forward: an AllGather assembles the layer; its activations are saved.',
+        3: 'Release: the full weights are freed at once; the activations stay.',
+        4: 'Backward: a second AllGather, then a ReduceScatter of the gradients.',
     }[k]
     s.text(470, 322, cap, 20, V['text'])
     s.save(out / f'fsdp_life_step{k}.svg')
@@ -485,11 +481,11 @@ _sched_1f1b = build_1f1b()
 for k in (1, 2, 3):
     s = SVG(985, 372)
     cw, rh, x0, y0 = 34, 44, 86, 74
-    s.text(460, 22, '1F1B schedule (p = 4 stages, m = 8 microbatches)', 22, V['text'])
+    s.text(460, 22, 'One forward, one backward (1F1B): 4 stages, 8 microbatches', 22, V['text'])
     # Phase labels at top
     s.text(x0 + 2 * cw, 54, 'Warm-up', 19, V['c1'])
     if k >= 2:
-        s.text(x0 + 10.5 * cw, 54, 'Steady 1F1B (free each act. on B)', 19, V['ok'])
+        s.text(x0 + 10.5 * cw, 54, 'Steady state (each B frees memory)', 19, V['ok'])
     if k >= 3:
         s.text(x0 + 19.2 * cw, 54, 'Cooldown', 19, '#b45309')
     peaks = [4, 3, 2, 1]
@@ -523,11 +519,11 @@ for k in (1, 2, 3):
     s.text(431, ky + 11, 'B', 15, '#b45309')
     s.text(452, ky + 11, '= backward', 18, V['text'], weight='normal', anchor='start')
     s.rect(598, ky, 26, 22, V['bad_l'], 'none', 0, 3)
-    s.text(632, ky + 11, '= pipeline bubble', 18, V['text'], weight='normal', anchor='start')
+    s.text(632, ky + 11, '= idle (the pipeline bubble)', 18, V['text'], weight='normal', anchor='start')
     cap = {
-        1: 'Step 1 (Warm-up): stage s runs p - s forwards (4, 3, 2, 1) to fill the pipe.',
-        2: 'Step 2 (Steady 1F1B): each B frees one activation -> peak live = [4, 3, 2, 1] vs. GPipe 8.',
-        3: 'Step 3 (Cooldown): same 3/11 (27.3%) bubble as GPipe, half the activation memory.',
+        1: 'Warm-up: the stages run 4, 3, 2, and 1 forward passes to fill the pipeline.',
+        2: 'Each backward pass frees one activation, so GPU 0 holds 4 where GPipe holds 8.',
+        3: 'Same idle share as GPipe (6 of 22 slots), half the activation memory on GPU 0.',
     }[k]
     s.text(492, 352, cap, 20, V['text'])
     s.save(out / f'pipe_1f1b_step{k}.svg')
@@ -537,58 +533,53 @@ for k in (1, 2, 3):
     s = SVG(940, 335)
     # Panel 1: Context (DeepSpeed Ulysses + Ring Attention)
     s.rect(12, 14, 296, 308, '#f8fafc', V['c1'], sw=2.2, rx=8)
-    s.text(160, 40, '1. Context (Ulysses)', 22, V['c1'])
+    s.text(160, 40, '1. Long contexts', 22, V['c1'])
     s.rect(30, 62, 260, 48, V['c1_l'], V['c1'], sw=1.8, rx=5)
-    s.text(160, 86, 'Token-sharded [S/c, h]', 19, V['c1'])
+    s.text(160, 86, 'some tokens, all heads', 19, V['c1'])
     s.line(160, 110, 160, 144, V['c2'], 3.5, arrow=True)
     s.text(230, 128, 'AllToAll', 19, '#b45309')
     s.rect(30, 148, 260, 56, V['c2_l'], V['c2'], sw=1.8, rx=5)
-    s.text(160, 168, 'Head-sharded [S, h/c]', 19, '#b45309')
-    s.text(160, 191, 'local attn (0 msgs)', 19, V['gray'], weight='normal')
+    s.text(160, 168, 'all tokens, some heads', 19, '#b45309')
+    s.text(160, 191, 'attention runs locally', 19, V['gray'], weight='normal')
     s.line(160, 204, 160, 236, V['c2'], 3.5, arrow=True)
-    s.text(160, 254, 'Inverse AllToAll back', 19, V['c1'])
-    s.text(160, 286, 'Ring Attn: >=1,100 tok NVL', 18, V['gray'], weight='normal')
-    s.text(160, 308, '>=9,900 tok on NDR', 18, V['gray'], weight='normal')
+    s.text(160, 254, 'then AllToAll back', 19, V['c1'])
+    s.text(160, 286, 'Each head must read', 18, V['bad'])
+    s.text(160, 308, 'the whole sequence', 18, V['bad'])
     # Panel 2: MoE Expert Routing
     op2 = 1.0 if k >= 2 else 0.0
     s.rect(322, 14, 296, 308, '#f8fafc', V['c2'], sw=2.2, rx=8, op=op2)
-    s.text(470, 40, '2. Experts (MoE)', 22, '#b45309', op=op2)
+    s.text(470, 40, '2. Mixture of experts', 22, '#b45309', op=op2)
     for ri in range(4):
         rx = 340 + ri * 66
         s.rect(rx, 64, 58, 38, V['c1_l'], V['c1'], sw=1.6, rx=4, op=op2)
         s.text(rx + 29, 83, f'R{ri}', 19, V['c1'], op=op2)
-    s.line(369, 102, 498, 144, V['c2'], 3, arrow=True, op=op2)
-    s.line(435, 102, 369, 144, V['c2'], 2.2, arrow=True, op=op2)
-    s.line(501, 102, 567, 144, V['c2'], 2.2, arrow=True, op=op2)
-    s.rect(380, 113, 180, 26, '#f8fafc', 'none', sw=0, rx=4, op=op2)
-    s.text(470, 126, 'Dispatch AllToAll', 19, '#b45309', op=op2)
+    for r_from, e_to in ((0, 2), (1, 0), (2, 3), (3, 2)):
+        s.line(369 + r_from * 66, 103, 369 + e_to * 66 + (-10 if (r_from, e_to) == (0, 2) else 10 if (r_from, e_to) == (3, 2) else 0), 149, V['c2'], 2.6, arrow=True, op=op2)
     for ei in range(4):
         ex = 340 + ei * 66
         fc = V['bad_l'] if ei == 2 else V['c2_l']
         ec = V['bad'] if ei == 2 else V['c2']
-        s.rect(ex, 148, 58, 44, fc, ec, sw=2, rx=4, op=op2)
-        s.text(ex + 29, 170, f'E{ei}', 19, V['bad'] if ei == 2 else '#b45309', op=op2)
-    s.line(498, 192, 369, 232, V['c2'], 3, arrow=True, op=op2)
-    s.rect(380, 205, 180, 26, '#f8fafc', 'none', sw=0, rx=4, op=op2)
-    s.text(470, 218, 'Combine AllToAll', 19, '#b45309', op=op2)
-    s.text(470, 254, '2 AllToAlls per MoE layer', 19, V['text'], op=op2)
-    s.text(470, 286, 'Hot expert (E2) overflows', 18, V['bad'], op=op2)
-    s.text(470, 308, 'its capacity buffer', 18, V['bad'], op=op2)
+        s.rect(ex, 152, 58, 44, fc, ec, sw=2, rx=4, op=op2)
+        s.text(ex + 29, 174, f'E{ei}', 19, V['bad'] if ei == 2 else '#b45309', op=op2)
+    s.text(470, 222, 'One AllToAll dispatches,', 19, V['text'], op=op2)
+    s.text(470, 246, 'a second one combines', 19, V['text'], op=op2)
+    s.text(470, 286, 'A popular expert (E2)', 18, V['bad'], op=op2)
+    s.text(470, 308, 'overflows its buffer', 18, V['bad'], op=op2)
     # Panel 3: DLRM Embeddings
     op3 = 1.0 if k >= 3 else 0.0
     s.rect(632, 14, 296, 308, '#f8fafc', V['ok'], sw=2.2, rx=8, op=op3)
-    s.text(780, 40, '3. Embeddings (DLRM)', 22, V['ok'], op=op3)
+    s.text(780, 40, '3. Embedding tables', 22, V['ok'], op=op3)
     s.rect(650, 64, 260, 52, V['ok_l'], V['ok'], sw=1.8, rx=5, op=op3)
     s.text(780, 81, '10 TB+ table sharded', 19, V['ok'], op=op3)
-    s.text(780, 104, 'by row: hash(id) mod N', 18, V['gray'], weight='normal', op=op3)
+    s.text(780, 104, 'by row across GPUs', 18, V['gray'], weight='normal', op=op3)
     s.line(780, 116, 780, 152, V['ok'], 3.5, arrow=True, op=op3)
     s.text(846, 134, 'AllToAll', 19, V['ok'], op=op3)
     s.rect(650, 156, 260, 56, V['c1_l'], V['c1'], sw=1.8, rx=5, op=op3)
     s.text(780, 175, 'Exchange only touched', 19, V['c1'], op=op3)
     s.text(780, 198, 'rows per batch', 19, V['c1'], op=op3)
     s.text(780, 254, 'Sparse lookup traffic', 19, V['text'], op=op3)
-    s.text(780, 286, 'Hot IDs skew receive port', 18, V['bad'], op=op3)
-    s.text(780, 308, '(all ranks query same ID)', 18, V['gray'], weight='normal', op=op3)
+    s.text(780, 286, 'Popular rows overload', 18, V['bad'], op=op3)
+    s.text(780, 308, 'the GPU that owns them', 18, V['bad'], op=op3)
     s.save(out / f'axes_extra_step{k}.svg')
 m = np.arange(1, 257)
 for k in (1, 2):
@@ -598,15 +589,15 @@ for k in (1, 2):
         f = np.array([calc_pipeline_bubble(p, int(mm)) for mm in m])
         ax.plot(m, 100 * f, color=col, lw=2.6, alpha=1 if show else 0)
         label(ax, 240, ly, f'p = {p} stages', col, show, fontsize=15, ha='right')
-    pts = [(SimpleNamespace(bubble=0.4285714286, fill_slots=3, idle_slots=6, microbatches=4, name='GPipe, four stages and four microbatches', phase_slots=7, slots=14, stages=4), C['memory'], 'p=4, m=4: 43%', None, True), (SimpleNamespace(bubble=0.1794871795, fill_slots=7, idle_slots=14, microbatches=32, name='Eight pipeline stages at 32 microbatches', phase_slots=39, slots=78, stages=8), C['compute'], 'p=8, m=32: 18%', None, True), (SimpleNamespace(bubble=0.3191489362, fill_slots=15, idle_slots=30, microbatches=32, name='Sixteen pipeline stages at 32 microbatches', phase_slots=47, slots=94, stages=16), C['network'], 'm=32: 32%', (10, 14), k >= 2)]
+    pts = [(SimpleNamespace(bubble=0.4285714286, fill_slots=3, idle_slots=6, microbatches=4, name='GPipe, four stages and four microbatches', phase_slots=7, slots=14, stages=4), C['memory'], 'm=4: 43%', None, True), (SimpleNamespace(bubble=0.1794871795, fill_slots=7, idle_slots=14, microbatches=32, name='Eight pipeline stages at 32 microbatches', phase_slots=39, slots=78, stages=8), C['compute'], 'm=32: 18%', None, True), (SimpleNamespace(bubble=0.3191489362, fill_slots=15, idle_slots=30, microbatches=32, name='Sixteen pipeline stages at 32 microbatches', phase_slots=47, slots=94, stages=16), C['network'], 'm=32: 32%', (10, 14), k >= 2)]
     for sc, col, lab, off, show in pts:
         p, mm, v = (sc.stages, sc.microbatches, 100 * sc.bubble)
         ax.plot([mm], [v], 'o', ms=9, color=col, mec='white', mew=1.5, alpha=1 if show else 0)
         if p == 4:
-            ax.annotate(lab, (mm, v), xytext=(1.15, 19), fontsize=14, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
+            ax.annotate(lab, (mm, v), xytext=(-8, -16), textcoords='offset points', ha='right', fontsize=14, fontweight='bold', color=col)
             continue
         if p == 8:
-            ax.annotate(lab, (mm, v), xytext=(46, 26), fontsize=13.5, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
+            ax.annotate(lab, (mm, v), xytext=(68, 27), fontsize=13.5, fontweight='bold', color=col, arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
             continue
         ax.annotate(lab, (mm, v), xytext=off, textcoords='offset points', fontsize=14, fontweight='bold', color=col, alpha=1 if show else 0)
     ax.axhline(10.0, color=C['neutral'], lw=1.4, ls='--')
@@ -688,33 +679,39 @@ ax.set_yticks([0, 50, 100])
 ax.set_xlabel('GPUs (V100, DGX-2H)')
 ax.set_ylabel('weak-scaling\nefficiency (%)')
 sp.save(fig, out / 'megatron_scaling.svg')
-cfg = [('A: DP-1024', 'eff_a_pct', 'state_gb', None), ('B: TP8 × DP128', 'eff_b_pct', 'state_b_gb', None), ('C: TP8 × PP4 × DP32', 'eff_c_pct', 'state_c_gb', 'zero1_c_gb')]
+# Section 6.6 reference step: 7.25 s of compute per GPU; modeled steps of 9.52, 9.02, and 8.93 s.
+# The chapter quotes no efficiency for A, which is a counterfactual.
+cfg = [('A: DP 1,024', None, 2800.0, '2,800', None), ('B: TP 8 × DP 128', 7.25 / 9.52, 350.0, '350', None),
+       ('C: TP 8 × PP 4 × DP 32', 7.25 / 9.02, 87.5, '87.5', 24.0), ('D: TP 8 × PP 8 × DP 16', 7.25 / 8.93, 43.75, '43.8', None)]
 cap = 80.0
-for k in (1, 2, 3):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.9, 2.15), gridspec_kw={'width_ratios': [1, 1]})
-    for i, (name, eff_key, mem_key, z1_key) in enumerate(cfg):
-        y = 2 - i
+for k in (1, 2, 3, 4):
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.9, 2.4), gridspec_kw={'width_ratios': [1, 1]})
+    for i, (name, eff, mem, mem_s, z1) in enumerate(cfg):
+        y = 3 - i
         sh = i < k
-        eff, mem = ({'A: DP-1024': 15.0, 'B: TP8 × DP128': 83.0, 'C: TP8 × PP4 × DP32': 87.0}[name], {'A: DP-1024': 2800.0, 'B: TP8 × DP128': 350.0, 'C: TP8 × PP4 × DP32': 87.5}[name])
-        z1 = _NUMS[z1_key] if z1_key else None
-        a1.barh(y, eff, color=C['data'] if eff > 50 else C['danger'], height=0.6, alpha=1 if sh else 0)
-        a1.text(-3, y, name, ha='right', va='center', fontsize=11.5, fontweight='bold')
-        label(a1, eff + 2, y, f"{ {'A: DP-1024': '15', 'B: TP8 × DP128': '83', 'C: TP8 × PP4 × DP32': '87'}[name]}%", C['data'] if eff > 50 else C['danger'], sh, va='center', fontsize=12.5)
-        a2.barh(y, mem, color=C['danger'] if mem > cap else C['data'], height=0.6, alpha=1 if sh else 0)
-        label(a2, mem * 1.15, y, f"{ {'A: DP-1024': '2,800', 'B: TP8 × DP128': '350', 'C: TP8 × PP4 × DP32': '87.5'}[name]} GB", C['danger'], sh, va='center', fontsize=12.5)
+        a1.text(-3, y, name, ha='right', va='center', fontsize=11, fontweight='bold')
+        if eff is None:
+            label(a1, 2, y, 'does not fit', C['danger'], sh, va='center', fontsize=12)
+        else:
+            a1.barh(y, 100 * eff, color=C['memory'], height=0.56, alpha=1 if sh else 0)
+            label(a1, 100 * eff + 2, y, f'{100 * eff:.0f}%', C['memory'], sh, va='center', fontsize=12.5)
+        col = C['danger'] if mem > cap else C['data']
+        ym, hm = (y + 0.17, 0.3) if z1 else (y, 0.56)
+        a2.barh(ym, mem, color=col, height=hm, alpha=1 if sh else 0)
+        label(a2, max(mem, cap) * (1.25 if z1 else 1.15), ym + (0.05 if z1 else 0), f'{mem_s} GB', col, sh, va='center', fontsize=12.5)
         if z1:
-            a2.barh(y - 0.36, z1, color=C['data'], height=0.28, alpha=1 if sh else 0)
-            label(a2, 160, y - 0.36, f'with ZeRO-1: {_VALS[z1_key]} GB', C['data'], sh, va='center', fontsize=11)
+            a2.barh(y - 0.17, z1, color=C['data'], height=0.3, alpha=1 if sh else 0)
+            label(a2, 87.5 * 1.25, y - 0.24, f'{z1:.0f} GB with ZeRO-1', C['data'], sh, va='center', fontsize=11)
     a1.set_xlim(0, 110)
-    a1.set_ylim(-0.7, 2.6)
+    a1.set_ylim(-0.6, 3.6)
     a1.set_yticks([])
     a1.spines['left'].set_visible(False)
     a1.set_xlabel('scaling efficiency (%)')
     a2.set_xscale('log')
     a2.set_xlim(10, 20000)
-    a2.set_ylim(-0.7, 2.6)
+    a2.set_ylim(-0.6, 3.6)
     a2.axvline(cap, color=C['danger'], lw=1.6, ls='--')
-    a2.text(cap, 2.55, ' 80 GB', color=C['danger'], fontsize=10.5, fontweight='bold', va='bottom')
+    a2.text(cap, 3.65, '80 GB', color=C['danger'], fontsize=10.5, fontweight='bold', va='bottom', ha='center')
     a2.set_yticks([])
     a2.spines['left'].set_visible(False)
     a2.set_xticks([10, 100, 1000, 10000])
@@ -740,43 +737,19 @@ for n_ in range(4):
     x = 120 + n_ * 190 + 80
     s.line(x, 112, x, 128, V['c2'], 3.5, arrow=True)
 s.rect(20, 250, 280, 66, V['c1_l'], V['c1'], 2, 6)
-s.text(160, 270, 'TP = 8 inside a node', 23, V['c1'])
-s.text(160, 296, 'NVLink, 450 GB/s', 21, V['c1'], weight='normal')
+s.text(160, 270, 'Tensor (TP) = 8', 23, V['c1'])
+s.text(160, 296, 'one node, over NVLink', 21, V['c1'], weight='normal')
 s.rect(310, 250, 280, 66, V['c3_l'], V['c3'], 2, 6)
-s.text(450, 270, 'PP = 4 across nodes', 23, '#6d28d9')
-s.text(450, 296, 'activations, point to point', 21, '#6d28d9', weight='normal')
+s.text(450, 270, 'Pipeline (PP) = 4', 23, '#6d28d9')
+s.text(450, 296, 'nodes, passing activations', 21, '#6d28d9', weight='normal')
 s.rect(600, 250, 280, 66, V['c2_l'], V['c2'], 2, 6)
-s.text(740, 270, 'DP = 32 across replicas', 23, '#b45309')
-s.text(740, 296, '10.9 GB gradient shard', 21, '#b45309', weight='normal')
+s.text(740, 270, 'Data (DP) = 32', 23, '#b45309')
+s.text(740, 296, 'replicas, 10.9 GB gradients', 21, '#b45309', weight='normal')
 s.save(out / 'grid3d.svg')
 print('figures written to', out)
-_pol, _ref = (1120.0, 140.0)
-_rew, _valg = (26.0, 208.0)
-for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 1.15))
-    rows_rl = (
-        (1, [(_pol, C['memory'], 'policy'), (_ref, C['neutral'], 'ref.'), (_rew, C['data'], ''), (_valg, C['compute'], 'value')], 'PPO 1,494 GB', True),
-        (0, [(_pol, C['memory'], 'policy'), (_ref, C['neutral'], 'ref.')], 'DPO 1,260 GB (-15.7%)', k >= 2),
-    )
-    for y, parts, tot, show in rows_rl:
-        a = 1.0 if show else 0.0
-        left = 0
-        for w, col, lab in parts:
-            ax.barh(y, w, 0.62, left=left, color=col, edgecolor='white', lw=1, alpha=a)
-            if lab:
-                ax.text(left + w / 2, y, lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white', alpha=a)
-            left += w
-        ax.text(left + 15, y, tot, va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=a)
-    _x = _pol + _ref + _rew / 2
-    ax.annotate('reward', (_x, 1.31), xytext=(_x - 25, 1.62), ha='right', va='center', fontsize=11, fontweight='bold', color=C['data'], arrowprops=dict(arrowstyle='-', color=C['data'], lw=1.2))
-    ax.set_xlim(0, (_pol + _ref + _rew + _valg) * 1.46)
-    ax.set_ylim(-0.4, 1.8)
-    ax.axis('off')
-    sp.save(fig, out / f'rlhf_state_step{k}.svg')
-
 # F25: ZeRO-3 175B on 64 GPUs: fits memory, stalls on wire (2-step)
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(4.6, 2.35), gridspec_kw={'height_ratios': [1, 1], 'hspace': 0.78})
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(4.6, 2.75), gridspec_kw={'height_ratios': [1, 1], 'hspace': 0.95})
     al = 1.0 if k >= 2 else 0.0
     # Top: Memory bar (fits 80 GB)
     a1.barh(0, 43.75, color=C['memory'], height=0.58, alpha=al)
@@ -793,62 +766,61 @@ for k in (1, 2):
     a1.tick_params(axis='x', labelsize=12.5)
     a1.spines['left'].set_visible(False)
     a1.set_title(
-        'Memory per GPU (64 GPUs): FITS' if k >= 2 else 'Memory per GPU (64 GPUs): ?',
+        'Memory per GPU: fits in 80 GB' if k >= 2 else 'Memory per GPU',
         loc='left', fontsize=14, fontweight='bold',
         color=C['data'] if k >= 2 else C['text'], pad=3,
     )
-    # Bottom: Step time bar (wire 10x compute)
-    a2.barh(0, 2.1, color=C['memory'], height=0.58, alpha=al)
-    a2.barh(0, 22.0, left=2.1, color=C['danger'], height=0.58, alpha=al)
-    a2.text(13.1, 0, 'regather ~1.1 TB (~22 s)', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
-    a2.text(24.7, 0, '~10×', ha='left', va='center', fontsize=14.5, fontweight='bold', color=C['danger'], alpha=al)
-    a2.set_xlim(0, 30)
+    # Bottom: Step time bar (wire about 3x the 7.25 s compute of the reference step; 1.03 TB at 50 GB/s)
+    a2.barh(0, 7.25, color=C['memory'], height=0.58, alpha=al)
+    a2.barh(0, 20.7, left=7.25, color=C['danger'], height=0.58, alpha=al)
+    a2.text(3.6, 0, '7.25 s', ha='center', va='center', fontsize=12.5, fontweight='bold', color='white', alpha=al)
+    a2.text(17.6, 0, '1.03 TB, 20.7 s', ha='center', va='center', fontsize=13.5, fontweight='bold', color='white', alpha=al)
+    a2.set_xlim(0, 33)
     a2.set_ylim(-0.45, 0.55)
     a2.set_yticks([])
     a2.spines['left'].set_visible(False)
-    a2.set_xlabel('seconds per step (compute 2.1 s vs. wire)', fontsize=13.5, alpha=al)
+    a2.set_xlabel('seconds per step: compute, then network', fontsize=13.5, alpha=al)
     a2.tick_params(axis='x', labelsize=12.5, colors=C['text'] if k >= 2 else 'white')
     a2.spines['bottom'].set_alpha(al)
-    a2.set_title('Wire time per step (1 NDR port): STALLS', loc='left', fontsize=14, fontweight='bold', color=C['danger'], pad=3, alpha=al)
+    a2.set_title('Network time: about 3× the compute', loc='left', fontsize=14, fontweight='bold', color=C['danger'], pad=3, alpha=al)
     sp.save(fig, out / f'zero3_175b_step{k}.svg')
 
 # F26: DDP vs FSDP compact schematic
 s = SVG(420, 310)
 s.rect(10, 14, 400, 128, V['c1_l'], V['c1'], sw=2, rx=8)
-s.text(210, 38, 'DDP: Full Copy on Every GPU', 20, V['c1'])
+s.text(210, 38, 'DDP: a full copy on every GPU', 20, V['c1'])
 for gi in range(3):
     gx = 28 + gi * 128
     s.rect(gx, 56, 110, 44, 'white', V['c1'], sw=1.8, rx=5)
-    s.text(gx + 55, 78, f'GPU {gi}: 16B/p', 17, V['c1'])
-s.text(210, 122, '1 AllReduce/step (2Ψ bytes)', 18, V['gray'], weight='normal')
+    s.text(gx + 55, 78, f'GPU {gi}: all', 17, V['c1'])
+s.text(210, 122, 'one AllReduce: traffic 1×', 18, V['gray'], weight='normal')
 s.rect(10, 164, 400, 134, V['c2_l'], V['c2'], sw=2, rx=8)
-s.text(210, 188, 'FSDP (FULL_SHARD): 1/N State', 20, '#b45309')
+s.text(210, 188, 'FSDP: 1/N of the state on each', 20, '#b45309')
 for gi in range(3):
     gx = 28 + gi * 128
     s.rect(gx, 206, 110, 44, 'white', V['c2'], sw=1.8, rx=5)
-    s.text(gx + 55, 228, f'GPU {gi}: 16/N', 17, '#b45309')
-s.text(210, 274, 'AllGather + ReduceScatter (3Ψ bytes)', 18, '#b45309', weight='normal')
+    s.text(gx + 55, 228, f'GPU {gi}: 1/N', 17, '#b45309')
+s.text(210, 274, 'two gathers, one reduce: 1.5×', 18, '#b45309', weight='normal')
 s.save(out / 'ddp_vs_fsdp.svg')
 
 # F41: Activation recomputation cost bar (3 fwd -> 4 fwd, +33%)
-fig, ax = plt.subplots(figsize=(4.4, 1.35))
-ax.barh(1, 1.0, color=C['memory'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(1, 2.0, left=1.0, color=C['compute'], height=0.56, edgecolor='white', lw=1.2)
-ax.text(0.5, 1, 'Fwd', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(2.0, 1, 'Bwd (2)', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(3.12, 1, '3× fwd (1.1 TB)', ha='left', va='center', fontsize=13, fontweight='bold', color=C['text'])
-ax.barh(0, 1.0, color=C['memory'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(0, 1.0, left=1.0, color=C['danger'], height=0.56, edgecolor='white', lw=1.2)
-ax.barh(0, 2.0, left=2.0, color=C['compute'], height=0.56, edgecolor='white', lw=1.2)
-ax.text(0.5, 0, 'Fwd', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(1.5, 0, 'Rec', ha='center', va='center', fontsize=12.5, fontweight='bold', color='white')
-ax.text(3.0, 0, 'Bwd (2)', ha='center', va='center', fontsize=13, fontweight='bold', color='white')
-ax.text(4.12, 0, '4× (+33%, 19 GB)', ha='left', va='center', fontsize=13, fontweight='bold', color=C['danger'])
+fig, ax = plt.subplots(figsize=(5.8, 2.1))
+for y, parts, total, tc in (
+    (1, [(1.0, 'memory', 'forward'), (2.0, 'compute', 'backward')], 'holds 1.1 TB', C['text']),
+    (0, [(1.0, 'memory', 'forward'), (1.0, 'danger', 'forward\nagain'), (2.0, 'compute', 'backward')], '+33%, holds 19 GB', C['danger']),
+):
+    left = 0.0
+    for w, ck, lab in parts:
+        ax.barh(y, w, left=left, color=C[ck], height=0.6, edgecolor='white', lw=1.2)
+        ax.text(left + w / 2, y, lab, ha='center', va='center', fontsize=11.5, fontweight='bold', color='white')
+        left += w
+    ax.text(left + 0.1, y, total, ha='left', va='center', fontsize=12.5, fontweight='bold', color=tc)
 ax.set_yticks([0, 1])
-ax.set_yticklabels(['Full ckpt', 'Baseline'], fontsize=13.5, fontweight='bold')
-ax.set_xlim(0, 6.7)
-ax.set_ylim(-0.5, 1.55)
+ax.set_yticklabels(['Recompute\nactivations', 'Store every\nactivation'], fontsize=12.5, fontweight='bold')
+ax.tick_params(axis='y', length=0)
+ax.set_xlim(0, 6.2)
+ax.set_ylim(-0.5, 1.5)
+ax.spines['left'].set_visible(False)
 ax.set_xticks([0, 1, 2, 3, 4])
-ax.set_xticklabels(['0', '1', '2', '3', '4'], fontsize=12.5)
-ax.set_xlabel('Forward-pass equivalents per step', fontsize=13)
+ax.set_xlabel('work per step, in forward passes', fontsize=12)
 sp.save(fig, out / 'recomp_bars.svg')

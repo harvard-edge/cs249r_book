@@ -2,7 +2,6 @@
 % Built with lualatex, like the book, with the book's notation macros and fonts.
 % A sheet is plain LaTeX content; its numbers come from \val{key}, set by the chapter's
 % numbers file (\setnum{key}{value}), which a small Python script computes from mlsysim.
-% Guidance: AIConfigs/projects/MLSysBook/.claude/rules/studysheet.md
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesClass{studysheet}[2026/11/19 MLSysBook chapter study sheet]
 \LoadClass[10pt]{article}
@@ -53,6 +52,13 @@
 \newcommand{\sheetsources}[1]{\def\cs@sources{#1}}
 \def\cs@sources{}
 
+% ---- draft mark: build.py passes \SheetDraft for a volume that is not released (LIVE_VOLUMES)
+\ifdefined\SheetDraft
+  \RequirePackage{draftwatermark}
+  \SetWatermarkText{DRAFT}\SetWatermarkScale{0.75}\SetWatermarkAngle{45}\SetWatermarkColor[gray]{0.94}
+  \newcommand{\cs@draft}{ \textperiodcentered{} DRAFT}
+\else\newcommand{\cs@draft}{}\fi
+
 % ---- type
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0pt}
@@ -75,7 +81,7 @@
 % ---- headers: \frontside, \backside
 \newcommand{\cs@header}{%
   \noindent\begin{minipage}[b]{0.62\linewidth}\raggedright
-    {\sheetsans\fontsize{7.6}{9}\selectfont\color{accent}\bfseries CHAPTER \cs@ch{} \textperiodcentered{} STUDY SHEET}\\[2pt]
+    {\sheetsans\fontsize{7.6}{9}\selectfont\color{accent}\bfseries CHAPTER \cs@ch{} \textperiodcentered{} STUDY SHEET\cs@draft}\\[2pt]
     {\sheetsans\fontsize{20}{22}\selectfont\bfseries \cs@title}
   \end{minipage}\hfill
   \begin{minipage}[b]{0.36\linewidth}\raggedleft
@@ -105,7 +111,7 @@
 % ---- key ideas
 \newlist{ideas}{enumerate}{1}
 \setlist[ideas]{label=\textcolor{accent}{\sheetsans\bfseries\arabic*.}, leftmargin=13pt, labelsep=4pt, itemsep=3.5pt, topsep=0pt, parsep=0pt}
-% Each key idea is typeset once in a measuring box; the build fails an idea longer than 3 lines.
+% Each key idea is typeset once in a measuring box; the build fails an idea longer than MAX_IDEA_LINES.
 \newsavebox{\cs@ideabox}
 \newcommand{\idea}[2]{\item\sbox{\cs@ideabox}{\parbox[t]{\linewidth}{\strut{\sheetsans\bfseries #1} #2\strut}}%
   \typeout{STUDYSHEET-IDEA lines=\the\numexpr(\ht\cs@ideabox+\dp\cs@ideabox)/\baselineskip\relax}%

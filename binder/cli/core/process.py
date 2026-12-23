@@ -13,6 +13,7 @@ import errno
 import os
 import signal
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Iterator, Mapping, Optional, Sequence
@@ -60,6 +61,20 @@ def local_render_env(root_dir: Path, base: Optional[Mapping[str, str]] = None) -
         env["PATH"] = f"{venv_py.parent.absolute()}:{env.get('PATH', '')}" if env.get("PATH") else str(venv_py.parent.absolute())
 
     return env
+
+
+def run_python(root: Path, *arguments: str, folder: str = ".") -> tuple[bool, str]:
+    """Run ``python3 <arguments>`` in a folder of the repository; return (passed, output)."""
+    path = os.pathsep.join(filter(None, [str(root / "mlsysim"), os.environ.get("PYTHONPATH")]))
+    done = subprocess.run(
+        [sys.executable, *arguments],
+        cwd=root / folder,
+        env=os.environ | {"PYTHONPATH": path, "COLUMNS": "200"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode == 0, f"{done.stdout}\n{done.stderr}".strip()
 
 
 def start_process_group(cmd: Sequence[str], **popen_kwargs) -> subprocess.Popen:

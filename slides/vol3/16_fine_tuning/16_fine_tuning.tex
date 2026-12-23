@@ -51,7 +51,7 @@
 % A goal or takeaway line with its thumbnail
 \newcommand{\thumbline}[2]{%
   \begin{minipage}[c]{2.6cm}\centering\includegraphics[width=2.5cm,height=0.9cm,keepaspectratio]{#1}\end{minipage}%
-  \hspace{0.3cm}\begin{minipage}[c]{0.74\textwidth}\small #2\end{minipage}}
+  \hspace{0.3cm}\begin{minipage}[c][0.98cm][c]{0.74\textwidth}\raggedright\small\linespread{1.0}\selectfont #2\end{minipage}}
 % A takeaway line with a larger thumbnail
 \newcommand{\thumblineL}[2]{%
   \begin{minipage}[c]{3.3cm}\centering\includegraphics[width=3.2cm,height=0.95cm,keepaspectratio]{#1}\end{minipage}%
@@ -61,8 +61,16 @@
 % An exact excerpt of real tool output, a config, or source code
 \newenvironment{logblock}[1][7.2]{\par\ttfamily\fontsize{#1}{\dimexpr #1pt*6/5\relax}\selectfont\raggedright\setlength{\parskip}{0pt}}{\par}
 \newcommand{\ind}[1]{\hspace*{#1\fontcharwd\font`0}}
-% Golden-thread tag: one line on the goals slide naming the H·S·A term this lecture acts on
-\newcommand{\hsathread}[1]{{\scriptsize\textbf{\textcolor{mlsysaccent}{H·S·A thread:}} #1\par}}
+% One plain sentence on the goals slide: what this lecture does about horizon, state, or authority
+\newcommand{\hsathread}[1]{{\footnotesize\textcolor{mlsysaccent}{#1}\par}}
+
+% One turn of the recovery record: name, x position, label, style, role shown after the reveal
+\tikzset{onslide/.code args={<#1>#2}{\only<#1>{\pgfkeysalso{#2}}},
+  turnctx/.style={rounded corners=3pt, line width=1pt, align=center, minimum width=2.55cm, minimum height=1.05cm, draw=midgray, fill=midgray!8},
+  turntgt/.style={turnctx, onslide={<2->{draw=BlueLine, fill=BlueLine!14}}}}
+\newcommand{\turnbox}[5]{%
+  \node[#4] at (#2,0) {\strut\textbf{#1}\\\strut#3};
+  \uncover<2->{\node[font=\small, anchor=north] at (#2,-0.70) {#5};}}
 
 \begin{document}
 
@@ -71,11 +79,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 15 decided which trajectory records and response spans may enter training. This lecture turns one admitted record into a weight update and tracks what the training loss actually teaches. Observations stay as context, targets are chosen spans, and a lower loss is never by itself a release decision.
+  Lecture 15 decided which recorded runs may be used for training, and which responses inside them are worth imitating. Today we take one of those records and turn it into a weight update.
 
-  \notecue{Teach}{Read the thesis aloud once. The full deck runs 71 minutes. Skipping the eight Optional slides (per-call storage, label shifts, gradient accumulation, packing, schema augmentation, adapter config, release scorecard, open questions) gives a 55-minute Core path for a 50-minute class.}
+  The danger is that training teaches whatever the loss touches. A record of a good recovery also contains the mistake that came before it, along with a great deal of text that the model never wrote. Most of this lecture is about putting the loss in the right place. The last part asks what evidence a fine-tuned model needs before it is released.
 
-  \notecue{Next}{Slide 2 opens with 2,100 real SWE-bench repair trajectories to ask how much of a run the model actually writes.}
+  \notecue{Teach}{The full deck runs 71 minutes. Skipping the eight Optional slides (per-call storage, label shifts, gradient accumulation, packing, schema augmentation, adapter config, release scorecard, open questions) leaves 55 minutes of Core slides.}
 }
 \mlsystitle{Trajectory Fine-Tuning}{Training on trajectories teaches whatever the loss touches, so observations stay context, targets are chosen spans, and a lower loss is never by itself a release decision.}{cover_sft_blueprint.png}
 
@@ -88,60 +96,70 @@
   \mlsyscredit{2,100 SWE-bench Verified trajectories (github.com/SWE-bench/experiments) via MLSysIM; Trajectory Fine-Tuning, figure 2. Characters, each message once.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    If training teaches whatever the loss touches, the first question is how much of a real agent run the model wrote at all. These bars pool 2,100 GitHub repair transcripts from SWE-bench Verified (Lecture 0) via MLSysIM, the curriculum data registry, with four configurations at 500 runs each and one at 100. Character shares keep different tokenizers comparable across prompt (gray), observations (green), and model output (the dark right-hand segment). Before reading on, estimate that dark share.
+    To place the loss well, we first need to know who wrote the text in an agent's run. These are real runs. Each bar pools the attempts of one agent configuration to fix GitHub issues from SWE-bench Verified, the benchmark we met in Lecture 0.
 
-    \notecue{Check}{The model wrote only 12 to 31 percent of each configuration's pooled transcripts, while observations filled 56 to 72 percent. A tempting guess is half or more, because conversational chat balances turns rather than running observation-heavy agent loops. Because only model-written tokens can hold training targets, how the loss treats that green region dictates what the weights learn.}
+    A run is a transcript with three kinds of text. The prompt, in gray, was supplied to the agent. The observations, in green, are what its tools returned, such as file contents and test output. The dark segment at the right is what the model itself wrote. Before reading on, estimate the model's share.
 
-    \notecue{Watch for}{Do not equate the dark 12 to 31 percent band with the training target. Curated targets are a smaller subset still, as Segment 1 shows.}
+    \notecue{Check}{The model wrote between 12 and 31 percent. A guess near half comes from thinking of a chat, where the two sides write similar amounts. An agent writes a short command, and the tool answers with a whole file or a long test log. Observations therefore fill more than half of every bar. Lengths are counted in characters because these agents use different tokenizers.}
 
     \notecue{Teach}{Give one minute to guess the dark share before revealing the percentages.}
-
-    \notecue{Next}{Slide 3 recalls the curated recovery record handed over from Lecture 15.}
   }
 \end{frame}
 
 \begin{frame}{Recall: what did curation hand to training?}
   \mlsysactivity{Retrieval}{1.5 min}
+  \centering
+  \begin{tikzpicture}[font=\small]
+    \turnbox{e2}{0}{refused edit}{turnctx}{context}
+    \turnbox{e3}{2.85}{schema query}{turntgt}{\textcolor{BlueLine}{\textbf{target}}}
+    \turnbox{e4}{5.7}{corrected edit}{turntgt}{\textcolor{BlueLine}{\textbf{target}}}
+    \turnbox{e5}{8.55}{check summary}{turnctx}{context}
+    \turnbox{e6}{11.4}{report}{turntgt}{\textcolor{BlueLine}{\textbf{target}}}
+  \end{tikzpicture}\par\vspace{0.45cm}
   \begin{columns}[c]
     \begin{column}{0.58\textwidth}
-      {\Large\bfseries Question of the day}\\[0.2cm]
-      {\normalsize The repair agent's recovery record: e2 refused, e3 schema query, e4 corrected edit, e6 report. Which responses did curation select?}\\[0.25cm]
-      \uncover<2->{\small \textbf{\textcolor{mlsysaccent}{e3, e4, e6}} are targets. The refused e2 and every tool reply stay as context.}
+      {\normalsize This is the repair agent's recovery record. Which responses did curation select?}\\[0.25cm]
+      \uncover<2->{\small \textbf{e3, e4, e6} are targets. The refused e2 and every tool reply stay as context.}
     \end{column}
     \begin{column}{0.38\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.2cm,keepaspectratio]{thumb_recall.pdf}\\[0.3cm]
-      \safeimg[width=0.42\textwidth,height=1.7cm,keepaspectratio]{hsa_locator_origin.pdf}\\[0.02cm]
+      \centering
+      \safeimg[width=0.6\textwidth,height=2.1cm,keepaspectratio]{hsa_locator_origin.pdf}\\[0.02cm]
       {\footnotesize Origin: training moves no exposure}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, \S16.1 (record \op{trace\_r19\_01\_redacted\_v1}, policy \op{recovery\_targets\_v1}). Locator: \S16.1.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Even within the model's share, curation selects only specific turns. Recall from Lecture 15 the recovery record trace\_r19\_01\_redacted\_v1, where the agent proposed malformed edit e2 (refused by the validator), queried the schema in e3, issued corrected edit e4, received check summary e5, and wrote scoped report e6. Before reading on, identify which turns curation selected and why e2 stays in the record. On the H·S·A (horizon, state, and authority) locator, only the origin dot is lit because fine-tuning reshapes proposals without changing runtime exposures.
+    Even within the model's own share, not every response deserves to be imitated. This is the recovery record from Lecture 15, in which our repair agent makes a mistake and then corrects it. In e2 the agent proposes a malformed edit, and the runtime refuses it. In e3 it asks for the tool's schema, the description of the arguments the tool accepts. In e4 it sends a corrected edit. Then e5 returns the check summary, and e6 is the final report.
 
-    \notecue{Check}{The selection policy recovery\_targets\_v1 marks e3, e4, and e6 as targets while keeping e2 and every tool reply as context. A tempting mistake is dropping e2 because it never receives loss. Turn e2 must stay in context because corrected edit e4 makes sense only as a response to the refusal of e2.}
+    The small locator marks horizon, state, and authority (H·S·A). Only its origin is lit, because fine-tuning changes what the model proposes and gives the agent no new exposure.
+
+    From memory, name the responses that curation selected as training targets, and say why the refused edit was kept at all.
+
+    \notecue{Check}{The targets are e3, e4, and e6. It may seem cleaner to delete e2, since we never want the model to write it. Without it, however, e4 would correct nothing. The refused edit stays as context because it shows what the agent was recovering from.}
 
     \notecue{Teach}{Give 45 seconds of retrieval from Lecture 15 before revealing the selected turns, then ask why e2 stays in the record.}
-
-    \notecue{Next}{Slide 4 states the driving question, previews the six goals, and defines SFT and policy.}
   }
 \end{frame}
 
 \begin{frame}{Why can a useful recovery record teach the wrong lesson?}
-  \thumbline{thumb_homes.pdf}{Decide whether a behavior belongs in weights, context, or runtime.}\\[0.1cm]
-  \thumbline{thumb_mask.pdf}{Rebuild each input as the model saw it, and place the loss on chosen spans only.}\\[0.1cm]
-  \thumbline{thumb_pack.pdf}{Weight and pack variable-length examples without changing the lesson.}\\[0.1cm]
-  \thumbline{thumb_bound.pdf}{Bound the cost of training only on recorded states, and say when labeling learner states pays.}\\[0.1cm]
-  \thumbline{thumb_pref.pdf}{Choose the objective, behavior source, and parameter artifact, and price each.}\\[0.1cm]
-  \thumbline{thumb_gate.pdf}{Release a fine-tuned policy on its closed-loop acceptance.}\\[0.05cm]
-  \hsathread{moves no exposure; training changes the model}
+  \begingroup\normalsize\setstretch{1.0}\begin{enumerate}\setlength{\itemsep}{0.08cm}
+    \item Decide whether a behavior belongs in the weights, the context, or the runtime.
+    \item Show the model exactly what it saw, and train only on responses worth repeating.
+    \item Combine long and short examples without changing what the model learns.
+    \item Explain why recorded runs are not enough once the agent makes its own mistakes.
+    \item Choose the objective, the source of the behavior, and the weights that change.
+    \item Judge a fine-tuned agent by running it on tasks, not by its training loss.
+  \end{enumerate}\endgroup
+  \vspace{0.12cm}
+  \hsathread{This lecture changes what the model proposes, not what the runtime permits.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Keeping refused turn e2 inside the training record raises the lecture's driving question of how a useful recovery trace can still teach the wrong lesson. Six goals across five segments answer it, from turning records into masked token targets through batching, state coverage, update choices, and release evidence. Two terms anchor every segment. Supervised fine-tuning (SFT) adjusts model weights to raise the probability of selected target tokens given the preceding tokens. A policy is the model viewed as selecting the agent's next action. The running case follows trace\_r19\_01\_redacted\_v1 as it becomes trained\_policy\_v1.
+    Keeping the mistake in the record creates a risk, and that risk is the question for today. A useful recovery record can teach the wrong lesson if training treats the mistake as something to copy. The six goals follow the record from its text, through batching and coverage, to the update and the release decision.
+
+    Two terms will be with us throughout. Supervised fine-tuning, or SFT, adjusts the weights so that chosen tokens become more likely, given the tokens that came before them. We also call the model a policy, because in an agent its output chooses the next action. By the end, our record will have become a candidate policy named trained\_policy\_v1, and we will ask whether it has earned a release.
 
     \notecue{Teach}{Read the driving question aloud before previewing the six goals.}
-
-    \notecue{Next}{Slide 5 opens Segment 1 on serializing delivered prefixes and masking loss to selected spans.}
   }
 \end{frame}
 
@@ -150,14 +168,12 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Before any gradient update can run, the pipeline must turn a curated record into exact tokens and decide what belongs in weights. Segment 1 builds the exact token stream fed to the trainer, separates what belongs in weights from dynamic context and runtime enforcement, and specifies which tokens may move the weights.
-
-  \notecue{Next}{Slide 6 inspects a real model family's chat template to show how structured messages become exact tokens.}
+  A trainer consumes tokens, but a curated record is a list of messages. This first segment builds the token sequence, decides which behaviors belong in the weights at all, and then marks the tokens that are allowed to move them.
 }
 \mlsysdivider{Which tokens of a recovery record should move the weights?}{Trajectory Fine-Tuning, \S16.2 to \S16.4}
 \section{Records}
 
-\begin{frame}{A chat template fixes the delivered prefix, token for token}
+\begin{frame}{The chat template turns each message into exact tokens}
   \begin{columns}[T]
     \begin{column}{0.58\textwidth}
       {\footnotesize\textbf{Real output: Qwen2.5's own template, one tool turn}}\par\vspace{0.05cm}
@@ -177,22 +193,22 @@
       \end{logblock}
     \end{column}
     \begin{column}{0.39\textwidth}
-      \footnotesize
-      \textcolor{BlueLine}{\textbf{Model output}} (blue): 51 of 304 tokens, from \colorbox{BlueLine!12}{assistant} to \colorbox{BlueLine!12}{its stop token}.\\[0.12cm]
-      \textcolor{OrangeLine}{\textbf{Tool replies}} arrive in the \colorbox{OrangeLine!15}{\emph{user} role}.\\[0.12cm]
-      \uncover<2->{Serialization records the template, tokenizer, and reply order with the example, or trains on a prompt the model never saw.}\\[0.18cm]
-      \centering\mlsysphoto[width=0.76\textwidth,height=1.45cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.03cm]
-      {\scriptsize\textcolor{midgray}{Template drift wastes every GPU step}}
+      \small
+      \textcolor{BlueLine}{\textbf{Model output}} (blue): 51 of 304 tokens, from \colorbox{BlueLine!12}{assistant} to \colorbox{BlueLine!12}{its stop token}.\\[0.3cm]
+      \textcolor{OrangeLine}{\textbf{Tool replies}} arrive in the \colorbox{OrangeLine!15}{\emph{user} role}.\\[0.3cm]
+      \uncover<2->{\textbf{Serialization} must save the template, the tokenizer, and the reply order with the data. Otherwise training uses a prompt the model never saw.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Our run: transformers 5.7.0 Qwen2.5-0.5B-Instruct chat template (tool\_runs.py); \S16.3.2. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
+  \mlsyscredit{Our run: transformers 5.7.0 Qwen2.5-0.5B-Instruct chat template (images/tool\_runs.py). Trajectory Fine-Tuning, \S16.3.2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Turning a curated record into tokens starts with the model's chat template, the role-and-delimiter formatting wrapper recalled from Lecture 2. This real output renders the chapter's two-call repair turn through Qwen2.5-0.5B-Instruct, a small open model from Lecture 2's Qwen2.5 family, in Hugging Face's transformers 5.7.0, omitting the system prompt and tool schemas. Of 304 rendered tokens, blue marks the 51 model-generated tokens, or 16.8 percent, ending at stop token im\_end. Orange marks tool replies wrapped in a user turn, whereas other model families use a separate tool role. Because the serialized string is the training example, datasets must pin tokenizer version, template, tool formatting, and response boundaries, serializing the exact context stream delivered after any Lecture 4 compaction.
+    The first step from messages to tokens is the chat template, the formatting from Lecture 2 that wraps each message in role markers. Here is one tool turn rendered by the real template of Qwen2.5, a family of open models.
 
-    \notecue{Watch for}{Re-sorting out-of-order tool replies invents a prompt the model never saw. Role tags also confer no authority, so model text mimicking tool\_response remains model output.}
+    Read the colors as authorship. Blue is the model's turn, which opens with the assistant marker and closes with the stop token that hands control back. Orange is the tool's reply. This template places the reply inside a user turn, while other model families use a separate tool role.
 
-    \notecue{Next}{Slide 7 establishes the three homes for agent behavior in weights, context, and runtime.}
+    These details matter because the rendered string is the training example. If training uses a different template from the one used in deployment, the model learns to answer a prompt it will never receive. The dataset must therefore record the tokenizer, the template, and the order of the replies along with the text.
+
+    \notecue{Watch for}{Two tool calls can finish out of order. Sorting their replies back into call order looks tidy, but it creates a prompt the model never saw.}
   }
 \end{frame}
 
@@ -202,15 +218,17 @@
   \mlsyscredit{Trajectory Fine-Tuning, \S16.2.1 and table 1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Seeing prompts, schemas, and replies packed into one serialized string raises a boundary before any token receives loss. Every response combines static weights with dynamic context, whereas fine-tuning updates only weights. Weights therefore hold stable procedure that persists across tasks, such as inspecting diagnostics before editing or checking schemas after refusals. Context holds changing contracts, including tool schemas, permissions, observations, and a weekly refund policy that changes faster than a train-evaluate-release cycle. Enforcement stays in the runtime through validation, authorization, sandboxes, and timeouts. That split matches Lecture 2's proposal boundary and Lecture 15's intervention ladder, because token probabilities cannot enforce invariants.
+    One serialized string now holds the task, the tool schemas, the permissions, and the model's own replies. We do not want the model to memorize all of it.
 
-    \notecue{Watch for}{The slogan ``Fine-tuning moves the prompt into the weights'' holds only for stable procedural instructions, never for volatile contracts or safety rules.}
+    Changing weights is slow, because every change means training, evaluating, and releasing again. Weights therefore suit procedure that stays the same from task to task, such as reading the diagnostics before editing. Schemas and permissions vary between deployments, so they belong in the context, where they can be updated at once. A refund policy that changes every week also belongs there, because it changes faster than a team can retrain.
 
-    \notecue{Next}{Because dynamic context changes across turns, Slide 8 measures the storage expansion required when runtime compaction forces per-call serialization.}
+    Rules that must always hold belong in the runtime. A model makes an action more or less likely, and a likelihood cannot guarantee anything. This is the proposal boundary from Lecture 2. Fine-tuning changes what the model proposes, and the runtime still decides what is allowed to happen.
+
+    \notecue{Watch for}{It is often said that fine-tuning moves the prompt into the weights. That is true only of the stable procedure in the prompt.}
   }
 \end{frame}
 
-\begin{frame}{Each call's delivered prefix is its own training example}
+\begin{frame}{If the runtime edits history, each call is its own example}
   \begin{columns}[c]
     \begin{column}{0.49\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{triangle.pdf}
@@ -222,13 +240,13 @@
   \mlsyscredit{Left: Trajectory Fine-Tuning, \S16.3.3 (30 turns stipulated; derived). Right: 500 SWE-agent runs, Claude 3.5 Sonnet, SWE-bench experiments via MLSysIM; ratio derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Keeping dynamic context faithful to each call carries a storage price whenever a runtime compacts or prunes history between turns, as in Lecture 4, because one concatenated transcript no longer matches what each call received. The loader must therefore store each call with its exact delivered prefix. On the left, uniform turn sizes across $H$ calls store $H(H+1)/2$ turns instead of $H$ for a single transcript. At 30 turns, that produces a 15.5-fold storage expansion, repeating Lecture 2's quadratic resend triangle in training storage unless the runtime is verified append-only. On the right, 500 real SWE-agent runs with Claude 3.5 Sonnet show the same imbalance. Median summed input reaches 387,196 tokens against 3,852 output tokens, a 102:1 median ratio and about 1 percent output pooled, with curated targets smaller still.
+    The context is assembled again for every call, so the loader has to know what each call received. If the runtime only appends to the history, one long transcript is enough, because every earlier prompt is the beginning of it. If the runtime compacts or prunes the history, as in Lecture 4, no single transcript matches what every call saw. Each call must then be stored as its own example.
 
-    \notecue{Watch for}{Agent-logged token counts do not expose internal prompt caching or silent truncation.}
+    The drawing on the left shows the price. Each row repeats the rows before it and adds one turn, so storage grows with the square of the number of turns. At 30 turns it can reach 15.5 times the size of one transcript.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and mention the 15.5-fold per-call storage expansion aloud on Slide 9.}
+    The chart on the right shows the same repetition in 500 real runs. Added over all the calls in a run, the median input is about a hundred times the median output. The text we could train on is a very small part of what the model reads.
 
-    \notecue{Next}{Slide 9 shows how the loss mask trains chosen policy spans while conditioning on every observation.}
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that storing each call separately can take 15.5 times the space over 30 turns.}
   }
 \end{frame}
 
@@ -238,15 +256,17 @@
   \mlsyscredit{Trajectory Fine-Tuning, figure 1 and Definition 16.1, redrawn at slide size (simplified: the schema query e3 and its reply are omitted).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Once each trajectory prefix is serialized, the loss mask decides which tokens drive weight updates. Loss masking (Definition 16.1, equation 1) averages $-\log \pi_\theta(x_t \mid x_{<t})$, where $\pi_\theta(x_t \mid x_{<t})$ is the policy's probability of token $x_t$ given prior tokens $x_{<t}$, strictly over positions with binary mask $m_t = 1$, keeping every other token in the input. The diagram splits the serialized record into three author lanes for supplied prompts, policy turns e2, e4, and e6 (omitting the schema query and its reply for clarity), and tool replies. It sets $m_t = 1$ only on e4 and e6, leaving $m_t = 0$ elsewhere, including model-written e2, because curation selects targets, not authorship alone. Attention still reads masked tokens, so gradients from e4 and e6 update weights encoding the refusal without teaching or dropping e2.
+    Each training example holds text from several authors, and we want to train on only some of it. The loss mask makes that choice by giving every token a one or a zero. A one trains the model to make that token more likely. A zero means the token adds nothing to the loss.
 
-    \notecue{Watch for}{Training without a mask causes role confusion. The model learns that tool outputs continue its own stream, fabricates tool replies past its call, and wastes output budget.}
+    Follow the lanes in the drawing, which leaves out e3 and its reply to save space. The prompt, the task, and the tool results get zero because the model did not write them. The model did write e2, and it also gets zero, because curation did not select it. Only e4 and e6 get a one.
 
-    \notecue{Next}{Slide 10 examines an off-by-one alignment bug in causal language-model loss code.}
+    The green line shows the other half of the idea. A masked token is still in the input, and the model still reads it. The model therefore learns e4 as a response to the refusal, and it is never trained to write the refused edit itself.
+
+    \notecue{Watch for}{Without the mask, the model also learns to write tool results. In deployment it may then invent the reply instead of stopping after its call.}
   }
 \end{frame}
 
-\begin{frame}{Why does every target sit one token late?}
+\begin{frame}{What breaks if the data loader shifts the labels too?}
   \mlsysactivity{Diagnose}{2 min}
   \begin{columns}[T]
     \begin{column}{0.58\textwidth}
@@ -257,33 +277,32 @@
         \ind{8}value=\textcolor{BlueLine}{\textbf{ignore\_index}})\\
         \ind{4}\textcolor{RedLine}{\textbf{shift\_labels = labels[..., 1:]}}
       \end{logblock}
-      \vspace{0.3cm}
-      {\small\renewcommand{\arraystretch}{1.3}%
+      \vspace{0.2cm}
+      {\small\renewcommand{\arraystretch}{1.2}%
       \begin{tabular}{@{}l*{4}{c}@{}}
         position & 1 & 2 & 3 & 4\\
         labels & \texttt{a} & \texttt{b} & \texttt{c} & \texttt{d}\\
-        \textcolor{RedLine}{\textbf{shift\_labels}} & \textcolor{RedLine}{\texttt{b}} & \textcolor{RedLine}{\texttt{c}} & \textcolor{RedLine}{\texttt{d}} & \textcolor{BlueLine}{$-100$}
+        \textcolor{RedLine}{\textbf{shift\_labels}} & \textcolor{RedLine}{\texttt{b}} & \textcolor{RedLine}{\texttt{c}} & \textcolor{RedLine}{\texttt{d}} & \textcolor{BlueLine}{$-100$}\\
+        \uncover<2->{shifted twice} & \uncover<2->{\texttt{c}} & \uncover<2->{\texttt{d}} & \uncover<2->{$-100$} & \uncover<2->{$-100$}
       \end{tabular}}
     \end{column}
     \begin{column}{0.39\textwidth}
       \small
       Position $t$ is scored on token $t+1$; $-100$ means no loss.\\[0.3cm]
-      \uncover<2->{A loader that also shifts trains every target one token late.\\[0.3cm]
-      \textbf{Double shift:} the library already shifts. Shift once, and check on a short example.}
+      The library shifts the labels once. Suppose our loader already did. What does position 1 learn?\\[0.3cm]
+      \uncover<2->{\textbf{To skip a token.} The loss still falls, so shift once and check a short example.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Source: github.com/huggingface/transformers, src/transformers/loss/loss\_utils.py, release 5.7.0 (Apache-2.0), ForCausalLMLoss, three lines excerpted; nn.functional shortened. Trajectory Fine-Tuning, \S16.4.2 and table 4.}
+  \mlsyscredit{Source: github.com/huggingface/transformers, loss/loss\_utils.py, release 5.7.0 (Apache-2.0), ForCausalLMLoss, condensed. \S16.4.2.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Turning Slide 9's loss mask into code requires exact alignment between inputs and labels, shown in ForCausalLMLoss from transformers 5.7.0 (loss\_utils.py). First, ignore\_index $-100$ disables loss at masked positions. Second, shift\_labels = labels[..., 1:] shifts labels by one because logits at $t-1$ (Lecture 2's raw next-token scores) predict token $t$. Before reading on, trace the code to explain why every target lands one token late and which boundary loses supervision.
+    The mask is simple to draw and easy to misalign in code. A language model predicts the next token, so its output at position 1 must be compared with the token at position 2. The Hugging Face transformers library makes that shift for us. The red line drops the first label, so each position lines up with the token after it. The value $-100$ marks a position that carries no loss.
 
-    \notecue{Check}{Because ForCausalLMLoss already shifts, a pre-shifting loader creates a double-shift bug. Every target and mask lands one token late, moving supervision off the stop token onto the first observation token. Trusting the training curve is misleading because loss still falls smoothly. Shift in one place and decode a short synthetic batch first.}
+    Now suppose that our data loader had already shifted the labels. Work out what position 1 is trained to predict.
 
-    \notecue{Watch for}{Keep each selected turn's authentic stop token at $m_t = 1$, or the model generates past its call until the output limit.}
+    \notecue{Check}{The labels have moved twice, so position 1 is scored on the third token, and every position learns to skip one. Nothing crashes, and the loss still falls, because the model can learn the wrong task too. The end of a call also suffers, because its last content token is no longer trained to predict the stop token. The protection is to shift in one place only and to decode a short example before a long run.}
 
-    \notecue{Teach}{Give pairs one minute to explain why every target lands one token late before revealing the double shift. For a 50-minute class, skip this slide and go to Slide 11.}
-
-    \notecue{Next}{Slide 11 quantifies how heavily an unmasked loss dilutes gradient weight on true targets.}
+    \notecue{Teach}{Give pairs one minute to work out the twice-shifted row before revealing it. For a 50-minute class, skip this slide.}
   }
 \end{frame}
 
@@ -295,23 +314,25 @@
   \mlsyscredit{Trajectory Fine-Tuning, Napkin Math 16.1 (hypothetical inventory: illustrative); dilution derived.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Even with labels aligned, leaving observations unmasked dilutes every real target. Napkin Math 16.1 inventories an illustrative 16,384-token serialized example. Observations fill 12,640 tokens, or 77.1 percent, while 160 refused response tokens remain as context. Only 800 tokens, or 4.9 percent, are targets. Also selecting the example's 1,400 rationale tokens, the model's intermediate reasoning text, brings targets to 2,200, or 13.4 percent. An unmasked average divides across all 16,383 predicted positions, shrinking each target's weight by 20.5 times, or 7.4 times with rationale, while spending capacity on stack traces, paths, and structured JSON payloads. Doubling observations pushes dilution to 36.3 times. In the opening SWE-bench runs, observations already fill 56 to 72 percent and grow higher under per-call storage.
+    The mask may look like a refinement, so it is worth seeing what happens without it. The chapter works through an illustrative example of 16,384 tokens, and the lower bar shows how they divide. Observations fill 77.1 percent. The tokens we want to teach number only 800.
 
-    \notecue{Watch for}{Masking saves almost no compute. Masked prefix tokens still pass through every transformer layer for attention, skipping only the final vocabulary-prediction head and loss.}
+    Without a mask, the loss is an average over every predicted token, so those 800 must share it with everything else. Each one counts for 20.5 times less than it would with the mask. Most of the training signal then goes to predicting file paths and stack traces, which the deployed model never needs to write.
 
-    \notecue{Next}{Slide 12 checks which exact spans of the recovery record receive $m_t = 1$.}
+    The upper bar also selects the model's rationale, its intermediate reasoning, as a target. More of the example is then trained, and the dilution falls to 7.4 times.
+
+    \notecue{Watch for}{Masking does not cut the computation by the same factor. The model still reads every masked token, so almost all of the work remains.}
   }
 \end{frame}
 
-\begin{frame}{Vote: which spans of the record get $m_t = 1$?}
+\begin{frame}{Vote: which parts of the record should receive loss?}
   \mlsysactivity{Vote}{2.5 min}
   \centering
   \begin{tikzpicture}[font=\footnotesize]
-    \node[draw=RedLine,dashed,fill=RedLine!8,rounded corners=3pt,minimum width=2.25cm,minimum height=0.72cm,align=center] (e2) {\textbf{e2} refused\\\alt<2->{\textcolor{RedLine}{$m_t = 0$}}{$m_t = ?$}};
-    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of e2] (e3) {\textbf{e3} schema\\\alt<2->{\textcolor{BlueLine}{\textbf{$m_t = 1$}}}{$m_t = ?$}};
-    \node[draw=OrangeLine,fill=OrangeLine!10,rounded corners=3pt,minimum width=2.15cm,minimum height=0.72cm,align=center,right=0.2cm of e3] (obs) {\textbf{obs} replies\\\alt<2->{\textcolor{OrangeLine}{$m_t = 0$}}{$m_t = ?$}};
-    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of obs] (e4) {\textbf{e4} fixed edit\\\alt<2->{\textcolor{BlueLine}{\textbf{$m_t = 1$}}}{$m_t = ?$}};
-    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of e4] (e6) {\textbf{e6} report\\\alt<2->{\textcolor{BlueLine}{\textbf{$m_t = 1$}}}{$m_t = ?$}};
+    \node[draw=RedLine,dashed,fill=RedLine!8,rounded corners=3pt,minimum width=2.25cm,minimum height=0.72cm,align=center] (e2) {\textbf{e2} refused\\\alt<2->{\textcolor{RedLine}{mask 0}}{mask ?}};
+    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of e2] (e3) {\textbf{e3} schema\\\alt<2->{\textcolor{BlueLine}{\textbf{mask 1}}}{mask ?}};
+    \node[draw=OrangeLine,fill=OrangeLine!10,rounded corners=3pt,minimum width=2.15cm,minimum height=0.72cm,align=center,right=0.2cm of e3] (obs) {tool replies\\\alt<2->{\textcolor{OrangeLine}{mask 0}}{mask ?}};
+    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of obs] (e4) {\textbf{e4} fixed edit\\\alt<2->{\textcolor{BlueLine}{\textbf{mask 1}}}{mask ?}};
+    \node[draw=BlueLine,fill=BlueLine!12,rounded corners=3pt,minimum width=2.35cm,minimum height=0.72cm,align=center,right=0.2cm of e4] (e6) {\textbf{e6} report\\\alt<2->{\textcolor{BlueLine}{\textbf{mask 1}}}{mask ?}};
   \end{tikzpicture}\par\vspace{0.24cm}
   \begin{columns}[T]
     \begin{column}{0.49\textwidth}
@@ -323,23 +344,21 @@
     \end{column}
     \begin{column}{0.47\textwidth}
       \footnotesize
-      \uncover<2->{\textbf{A}: trains refused call (160/960 response tokens).\\[0.08cm]
-      \textbf{B}: trains tool outputs.\quad \textbf{D}: drops admitted turns.\\[0.14cm]}
-      \uncover<3->{\textbf{Truncated turn:} supervise valid prefix or mask; never append a synthetic stop token.}
+      \uncover<2->{\textbf{A} trains the refused call.\\[0.08cm]
+      \textbf{B} trains tool output. \textbf{D} drops good turns.\\[0.14cm]}
+      \uncover<3->{\textbf{If a turn was cut off:} train only its valid part, or mask it. Never add a stop token.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Trajectory Fine-Tuning, Checkpoint 16.1, \S16.4.5, and Napkin Math 16.1 (illustrative); 16.7\% derived.}
+  \mlsyscredit{Trajectory Fine-Tuning, Checkpoint 16.1, \S16.4.5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Checkpoint 16.1 applies Segment 1's serialization and masking rules to the recovery record. Before reading on, choose which option from A through D places $m_t = 1$ on the tokens that should update weights.
+    We can now apply the mask to the full recovery record, including the schema query e3 that the earlier drawing left out. Each choice on the slide is a different mask. Which one teaches the recovery and nothing else?
 
-    \notecue{Check}{The answer is C, selecting e3, e4, and e6 with authentic stop tokens so the policy learns when to end a turn instead of running to the output limit. A tempting choice is A, since the model wrote every assistant turn, yet it trains refused e2, spending 160 of 960 total response positions (the prior slide's targets plus refused tokens, or 16.7 percent) on the error. Option B trains tool outputs, and D drops admitted turns. For a truncated turn, supervise the valid prefix or mask it; a synthetic stop token teaches incomplete calls as valid. Single-record masking is settled; next, variable-length records share batches.}
+    \notecue{Check}{The answer is C. Choice A has a sound reason behind it, since the model wrote all four turns, but it also trains the refused edit, the very mistake we want to avoid. Choice B trains the model to write the schema reply, which is the tool's job. Choice D throws away two good turns. The stop tokens are included because they teach the model to end its turn. If a turn was cut off in the recording, we train only the part that exists. An added stop token would teach that half a command is a complete one.}
 
-    \notecue{Watch for}{Convenience flags such as assistant\_only\_loss in Hugging Face's TRL fine-tuning library select every assistant turn, reproducing A.}
+    \notecue{Watch for}{TRL, the Hugging Face fine-tuning library, has a setting named assistant\_only\_loss that trains every assistant turn. It reproduces choice A.}
 
-    \notecue{Teach}{Run peer instruction. Vote, discuss one minute with a neighbor, and revote before revealing C and the truncation rule.}
-
-    \notecue{Next}{Slide 13 opens Segment 2 on weighting and packing variable-length trajectories inside shared batches.}
+    \notecue{Teach}{Vote, discuss for one minute with a neighbor, and vote again before revealing C and the rule for cut-off turns.}
   }
 \end{frame}
 
@@ -348,9 +367,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  A clean per-example mask is not enough once trajectories of widely different lengths share micro-batches, the smaller slices processed sequentially before one parameter step, and packed buffers. Segment 2 shows how loss normalization and sequence packing preserve the intended weighting and example isolation.
-
-  \notecue{Next}{Slide 14 reviews the October 2024 gradient-accumulation bug in which averaging micro-batch means skewed updates.}
+  One record is now ready, but training combines many records in a batch, and a repair trace is far longer than a simple file lookup. This segment asks how much each example should count, and how examples can share memory without reading one another.
 }
 \mlsysdivider{How do long and short trajectories share a batch?}{Trajectory Fine-Tuning, \S16.5}
 \section{Batches}
@@ -381,11 +398,13 @@
   \mlsyscredit{Quote: huggingface.co/blog/gradient\_accumulation. Run: transformers 5.7.0 ForCausalLMLoss, synthetic logits (images/tool\_runs.py). Trajectory Fine-Tuning, \S16.5.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    When micro-batches hold unequal target counts, gradient accumulation, which combines gradients across several micro-batches before one parameter update, can distort the loss. In October 2024, Hugging Face reported that its Trainer disagreed with full-batch training because it averaged each micro-batch's mean loss instead of summing total loss across micro-batches and dividing once by all non-padding targets. The table on the right runs ForCausalLMLoss on two micro-batches. One has 2,048 well-fit targets at 0.541 loss, and the other has 64 poorly fit targets at 7.309 loss. Averaging the two means yields 3.925 instead of the true global token average of 0.746, a 5.3-fold distortion that gives 64 tokens half the update. The two averages agree only when every micro-batch holds identical target counts. Across micro-batches and data-parallel ranks, which are workers holding separate model copies, sum numerators and denominators first and divide once.
+    The first question in any batch is how to average the loss, and a widely used library once got it wrong. A large batch often does not fit in memory, so it is processed in slices called micro-batches, and their gradients are added up before the weights move. This is gradient accumulation, and it should give the same result as one large batch.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide. Slide 15 covers loss normalization directly.}
+    In October 2024 Hugging Face reported that its trainer did not. It averaged the loss inside each slice and then averaged those averages. Our run shows the effect. One slice has 2,048 targets with a low loss, and the other has 64 targets with a high loss. Averaging the two averages gives those 64 tokens half of the total weight, and the loss comes out as 3.925. Counting every token once gives 0.746.
 
-    \notecue{Next}{Slide 15 contrasts token averaging against example averaging across unequal trajectory lengths.}
+    The repair is to add up the losses, add up the target counts, and divide once at the end.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide. The next one covers the choice of average directly.}
   }
 \end{frame}
 
@@ -404,17 +423,19 @@
   \mlsyscredit{Trajectory Fine-Tuning, equations 2 and 3, table 8, and Napkin Math 16.2 (illustrative); weights derived.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Even when micro-batch reductions are exact, batching still demands a deliberate choice over how a 30-turn repair trace with 8,192 targets and a one-turn file lookup with 256 targets share one batch (equations 2 and 3, Napkin Math 16.2). Token averaging (blue) weights every target token equally, giving the long trace 96.97 percent against 3.03 percent, a 32-fold share that preserves Lecture 15's target-token corpus mixture. Example averaging (orange) gives each example 50 percent so long traces do not dominate. Serialization interacts directly with that choice. Across $B$ examples, splitting one trace into $H$ per-call records raises its example-averaged share from $1/B$ to $H/(B-1+H)$, whereas token averaging stays unchanged when each response is selected once.
+    Even when the arithmetic is exact, we still have to decide what an average should count. Take a batch with two examples, a long repair trace with 8,192 targets and a file lookup with 256. If every token counts once, as in the blue bars, the repair trace takes 97 percent of the loss. If every example counts once, as in the orange bars, each takes half.
 
-    \notecue{Watch for}{Neither rule is wrong, yet leaving normalization undeclared lets segmentation or micro-batching shift the training mixture silently.}
+    Neither rule is wrong. Token averaging preserves a corpus mixture that was planned in target tokens, as in Lecture 15. Example averaging keeps a few long traces from dominating the short tasks.
 
-    \notecue{Next}{Slide 16 tests how splitting a repair trace alters its batch weight under both normalizations.}
+    Example averaging does have a trap. When each call is stored as its own example, one trace becomes many examples, and each of them counts once. The trace gains weight even though nothing was added to the data.
+
+    \notecue{Watch for}{Write the choice down. Otherwise, a change in how records are stored can change what the model learns without anyone noticing.}
   }
 \end{frame}
 
 \begin{frame}{How much of the update is the repair trace?}
   \mlsysactivity{Estimate}{2.5 min}
-  \begin{columns}[T]
+  \begin{columns}[c]
     \begin{column}{0.40\textwidth}
       \begin{mlsyscard}{mlsysaccent}
         \small One repair trace: \textbf{6,000} targets.\\
@@ -424,7 +445,7 @@
     \end{column}
     \begin{column}{0.56\textwidth}
       \small
-      \renewcommand{\arraystretch}{1.2}
+      \renewcommand{\arraystretch}{1.35}
       \begin{tabular}{@{}lrr@{}}
         \toprule
         Trace's share & Token avg. & Example avg. \\
@@ -432,73 +453,46 @@
         one record & \uncover<2->{$6\text{k}/9\text{k} = 66.7\%$} & \uncover<2->{$1/16 = 6.25\%$} \\
         20 records & \uncover<3->{$6\text{k}/9\text{k} = 66.7\%$} & \uncover<3->{$20/35 = \mathbf{57.1\%}$} \\
         \bottomrule
-      \end{tabular}\par\vspace{0.18cm}
-      \uncover<2->{%
-      \begin{tikzpicture}[font=\footnotesize]
-        \node[anchor=east,midgray] at (0,0.92) {Token avg};
-        \fill[BlueLine!75] (0.1,0.74) rectangle (2.90,1.10);
-        \node[anchor=west,BlueLine,font=\footnotesize\bfseries] at (2.98,0.92) {66.7\% (unchanged)};
-        \node[anchor=east,midgray] at (0,0.44) {Ex.\ (1 rec)};
-        \fill[OrangeLine!65] (0.1,0.26) rectangle (0.36,0.62);
-        \node[anchor=west,midgray] at (0.44,0.44) {6.25\%};
-        \uncover<3->{%
-        \node[anchor=east,RedLine,font=\footnotesize\bfseries] at (0,-0.04) {Ex.\ (20 rec)};
-        \fill[RedLine!75] (0.1,-0.22) rectangle (2.50,0.14);
-        \node[anchor=west,RedLine,font=\footnotesize\bfseries] at (2.58,-0.04) {57.1\% (9$\times$ jump)};}
-      \end{tikzpicture}}
+      \end{tabular}\par\vspace{0.35cm}
+      \uncover<3->{Splitting raises the example-average share about 9$\times$. The data did not change.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, Exercise 3 (hypothetical inputs); shares derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To test how splitting shifts batch weights, Exercise 3 pairs one 6,000-target repair trace with 15 file lookups of 200 targets each, giving 9,000 targets in total. Serialization then splits that repair trace into 20 per-call records of 300 targets each. Before reading on, fill all four table cells for the trace's batch share under token averaging and example averaging, first unsplit and then split.
+    A small batch shows how large that trap can be. It holds one repair trace with 6,000 targets and 15 file lookups with 200 each, which makes 9,000 in all. The same trace is then stored as 20 separate calls of 300 targets. Find the trace's share of the loss under each rule, before and after the split.
 
-    \notecue{Check}{When the trace stays one record, token averaging gives $6\text{k}/9\text{k} = 66.7\%$ and example averaging gives $1/16 = 6.25\%$. After splitting into 20 records, token averaging remains 66.7 percent, while example averaging jumps roughly ninefold to $20/35 = 57.1\%$ on the exact same data and loss formula. A tempting expectation is that splitting dilutes the long trace, yet example averaging counts every per-call record equally and amplifies it instead. Declare normalization explicitly and test retention on the lookups.}
+    \notecue{Check}{Under token averaging, the trace holds 6,000 of the 9,000 targets, about two thirds, and splitting it changes nothing. Under example averaging, it begins as one example among 16, or 6.25 percent. After the split it is 20 examples among 35, or 57.1 percent. One might expect that cutting the trace into pieces would weaken it. The opposite happens, because each piece now counts as a full example. The lookups lose most of their influence, although their data did not change.}
 
-    \notecue{Teach}{Give pairs 90 seconds to fill all four cells before revealing the unsplit and split rows.}
-
-    \notecue{Next}{Slide 17 shows how sequence packing recovers wasted padding slots across variable-length trajectories.}
+    \notecue{Teach}{Give pairs 90 seconds to fill in all four cells before revealing the two rows.}
   }
 \end{frame}
 
-\begin{frame}{Packing raises occupancy from 19.1\% to 76.6\%}
-  \begin{columns}[T]
-    \begin{column}{0.50\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.2cm,keepaspectratio]{occupancy.pdf}\\[0.1cm]
-      {\footnotesize Eight examples, 512 to 32,768 tokens. Padding gives every row the longest length.}\\[0.06cm]
-      {\footnotesize\textcolor{midgray}{Krell et al. (2021): about 2$\times$ faster BERT pretraining without cross-contamination.}}
-    \end{column}
-    \begin{column}{0.47\textwidth}
-      {\footnotesize\textbf{TRL 1.16.0, SFTConfig (excerpt)}}\par\vspace{0.05cm}
-      \begin{logblock}[6.9]
-        packing: bool = field(default=False, ...\\
-        \ind{2}"Whether to group multiple sequences into fixed-length blocks to improve computational efficiency and reduce padding."\\[0.1cm]
-        padding\_free: bool = field(default=False, ...\\
-        \ind{2}"... flattening all sequences in the batch into a single continuous sequence ... only supported with the FlashAttention 2 or 3 ..."
-      \end{logblock}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Left: Trajectory Fine-Tuning, Napkin Math 16.2 (derived); Krell et al. 2021. Right: TRL 1.16.0 sft\_config.py (Apache-2.0).}
+\begin{frame}{Packing fills 76.6\% of the buffer; padding fills only 19.1\%}
+  \centering
+  \safeimg[width=0.94\textwidth,height=4.6cm,keepaspectratio]{packrows.pdf}\\[0.1cm]
+  {\small Padding gives every row the longest length. Packing puts the seven short examples in one buffer.}
+  \mlsyscredit{Trajectory Fine-Tuning, Napkin Math 16.2 (eight hypothetical examples, 512 to 32,768 tokens); shares derived.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Variable-length trajectories also waste buffer space when padded to the longest sequence, so sequence packing groups examples into fixed-length buffers. In Napkin Math 16.2, eight examples from 512 to 32,768 tokens total 50,176 tokens. Padding all eight rows allocates 262,144 positions, or 19.1 percent occupancy. Packing the longest example into one 32,768-token buffer and seven into a second reaches 76.6 percent occupancy with 4 times fewer positions. Krell et al. (2021) measured about 2$\times$ faster BERT language-model pretraining without cross-contamination, meaning attention or label leakage across examples. TRL 1.16.0 SFTConfig exposes packing and padding\_free, which uses FlashAttention 2 or 3 variable-length attention kernels to enforce boundaries without a dense mask matrix, both off by default.
+    Weight is one part of sharing a batch, and memory is the other. A batch is stored as a rectangle, so every row is as long as the longest example. On the left, eight examples are padded with blanks to that length, and less than a fifth of the space holds real tokens. One long trace has set the size of every row.
 
-    \notecue{Watch for}{Occupancy counts context and targets alike. Real wall-clock speedup depends on the attention kernel on your accelerator and must be measured.}
+    Packing, on the right, places the seven short examples end to end in one buffer. The same tokens now need two rows instead of eight, and about three quarters of the space is used. In 2021 Krell and colleagues found that packing made training of the BERT language model about twice as fast.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to packed-example isolation on Slide 18.}
+    \notecue{Watch for}{A fuller buffer does not promise an equal gain in speed. The gain depends on the attention code and the hardware, and it has to be measured.}
 
-    \notecue{Next}{Slide 18 verifies that packed examples cannot attend across example boundaries.}
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that packing places several short examples in one buffer to avoid wasted padding.}
   }
 \end{frame}
 
 \begin{frame}{Packed examples must not read each other, and a test checks it}
   \begin{columns}[c]
     \begin{column}{0.60\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.8cm,keepaspectratio]{blockmask_step}{3}
+      \centering\mlsyssteps[width=\textwidth,height=4.8cm,keepaspectratio]{blockmask_step}{2}
     \end{column}
     \begin{column}{0.37\textwidth}
-      {\footnotesize\textbf{Our run: example 2's logits, packed vs.\ alone}}\\[0.05cm]
-      \footnotesize
+      \small\raggedright
+      \textbf{Our run:} example 2's logits, packed against alone\\[0.15cm]
       \begin{tabular}{@{}lr@{}}
         \toprule
         mask & max $|\Delta|$ \\
@@ -506,19 +500,18 @@
         ordinary causal & \textcolor{RedLine}{\textbf{1.20}} \\
         block-diagonal & \textcolor{GreenLine}{\textbf{0}} \\
         \bottomrule
-      \end{tabular}\\[0.18cm]
-      \small\uncover<2->{Perturb one example; every other example's logits must not move.}\\[0.12cm]
-      \footnotesize\uncover<3->{\textcolor{GreenLine}{\textbf{Softmax isolation:}} row weights normalize strictly within example 2.}
+      \end{tabular}\\[0.3cm]
+      \uncover<2->{Perturb one example; every other example's logits must not move.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, fig. 3, eq. 4 (Explore: Block-Diagonal Mask on mlsysbook.ai). Run: 4-layer Llama, transformers 5.7.0.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Packing variable-length trajectories into shared buffers is safe only when each example stays isolated. Under an ordinary causal mask, example 2's queries attend to example 1's keys across the red leak block. A block-diagonal mask instead sets cross-example scores to $-\infty$ before softmax, isolating every attention row within its own example, while per-example target masks block cross-boundary label shifts. On a 4-layer Llama model in transformers 5.7.0, ordinary causal masking shifts example 2's packed logits by up to 1.20 versus running alone, whereas block-diagonal masking with per-example position resets gives 0. Unreset Rotary Position Embedding (RoPE), which encodes relative position by rotation, left $4\times 10^{-7}$ floating-point noise, and resetting positions also protects non-shift-invariant schemes. Segment 2 established declared weighting and perturbation-tested isolation, ensuring faithful training on recorded prefixes before deployment visits unrecorded states.
+    Packing places unrelated examples side by side in one buffer, and nothing in an ordinary causal mask tells the model where one ends and the next begins. In each grid, a row is a token, and the blue cells are the earlier tokens it may read. On the left, tokens in the second example can also read the first one, which is the red block. The second example would then learn to rely on text it will not have in deployment. The block-diagonal mask on the right closes that region.
 
-    \notecue{Watch for}{No loss curve reveals cross-example attention leakage. The equivalence test is the only proof.}
+    We tested both on a small Llama model. We compared the second example's logits, the raw scores for the next token, when it was packed and when it ran alone. With the ordinary mask, they moved by as much as 1.20. With the block-diagonal mask, and positions counted from the start of each example, they did not move at all.
 
-    \notecue{Next}{Slide 19 opens Segment 3 on exposure bias when the deployed policy visits unrecorded states.}
+    \notecue{Watch for}{A falling loss will not reveal this leak. The test is to change one example and confirm that the logits of the others stay the same.}
   }
 \end{frame}
 
@@ -527,31 +520,32 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Even a verified, isolated loader trains strictly on recorded prefixes, whereas a deployed policy acts on prefixes created by its own past choices. Segment 3 bounds that coverage gap and shows how to close it.
-
-  \notecue{Next}{Slide 20 illustrates exposure bias from teacher forcing in both the repair agent and the ALVINN neural driver on Carnegie Mellon University's Navlab test van.}
+  The loader is now faithful, since the right tokens carry the loss and no example reads another. Every prompt it trains on, however, comes from a recorded run. A deployed agent makes its own history, so this segment asks what happens when that history leaves the records.
 }
 \mlsysdivider{What happens at a state no record shows?}{Trajectory Fine-Tuning, \S16.6 and \S16.7}
 \section{Coverage}
 
-\begin{frame}{Exposure bias arises because teacher forcing hides mistakes}
+\begin{frame}{The policy never trains on the states its own mistakes create}
   \begin{columns}[c]
-    \begin{column}{0.55\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{offcorpus.pdf}
+    \begin{column}{0.53\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{offcorpus.pdf}\\[0.1cm]
+      {\small \textbf{Exposure bias:} trained on records, run on its own.}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.9cm,keepaspectratio]{navlab.jpg}\\[0.05cm]
-      {\footnotesize Carnegie Mellon's Navlab 1 to 5. ALVINN (1988) learned to steer the first from recorded driving and met the same problem.}
+    \begin{column}{0.45\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.8cm,keepaspectratio]{navlab.jpg}\\[0.1cm]
+      {\footnotesize\linespread{1.0}\selectfont Carnegie Mellon's Navlab 1 to 5. ALVINN (1988) learned to steer the first from example road images and met the same problem.\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Diagram: Trajectory Fine-Tuning, figure 4(a) and Definition 16.3, redrawn. Photo: Firefly4342, CC BY-SA 4.0, Wikimedia Commons. ALVINN: Pomerleau 1988, via \S16.15.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Training on recorded prefixes leaves a policy exposed once its own mistake enters an unrecorded state. Exposure bias (Definition 16.3) arises because teacher forcing feeds recorded prefixes during training rather than the policy's own prior outputs. When trained\_policy\_v1 meets an unseen version conflict instead of its corpus's malformed-argument refusal, it repeats its edit, trips the version guard, and exhausts its budget. That failure predates language models. In 1988, Pomerleau's ALVINN neural driver on Carnegie Mellon's Navlab 1 autonomous test van learned road following from camera images to steering, the template for behavioral cloning, yet expert human driving recordings rarely showed how to recover after drifting toward the road shoulder. Static records cover only previously recorded failures.
+    A deployed agent works from situations that its own actions created. In the drawing, the top row is the recorded path, and the model trains only there. At the second state the agent does something different, and no record covers what follows.
 
-    \notecue{Watch for}{In text generation an unexpected token only shifts phrasing. In an agent, an off-path tool call alters external state.}
+    For our repair agent, one such state is a version conflict, where the file has changed since the agent read it and the runtime blocks the outdated edit. The training record showed a malformed edit and never this. The agent may repeat the same edit until its turns run out. This gap between training on recorded histories and running on its own is called exposure bias.
 
-    \notecue{Next}{On Slide 21, compare quadratic reference-state bounds against linear learner-state bounds over 30 steps.}
+    The problem is older than language models. In 1988 a neural network named ALVINN learned to steer a Carnegie Mellon test van from images of the road. Its first error could also carry it to views that its training had not shown.
+
+    \notecue{Watch for}{When a text generator picks an odd word, only the text changes. When an agent takes a wrong action, the outside world changes too.}
   }
 \end{frame}
 
@@ -563,56 +557,59 @@
     \end{column}
     \begin{column}{0.47\textwidth}
       \small
+      $\epsilon = 2\%$: chance that one action differs from the reference (the expert).\\[0.2cm]
       Error measured on \textbf{reference} states:\\ \hspace*{0.3cm}$\le \min\{H,\ H^2\epsilon\}$\\[0.15cm]
       Error measured on \textbf{learner} states, each slip costing at most $u$:\\ \hspace*{0.3cm}$\le \min\{H,\ uH\epsilon\}$\\[0.25cm]
-      \uncover<2->{\textbf{18} against \textbf{0.6}: a gap of $H/u = 30\times$.}
+      \uncover<2->{At most \textbf{18} wasted turns against \textbf{0.6}.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, Theorem 16.1 (Ross and Bagnell 2010; Ross et al. 2011) and Napkin Math 16.3 (illustrative); values derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To price that drift, Ross and Bagnell (2010) proved a quadratic bound on offline imitation, and Ross et al. (2011) added a linear learner-state bound (Theorem 16.1, Napkin Math 16.3). Over horizon $H = 30$ with error $\epsilon = 0.02$, step cost in $[0,1]$, and recovery cost $u = 1$, compute both bounds on wasted turns before reading on.
+    The cost of exposure bias depends on the length of the task. Suppose the agent disagrees with the expert on 2 percent of its decisions, over a task of $H = 30$ steps. The slide gives two upper limits on the wasted turns. They differ in where that 2 percent was measured.
 
-    \notecue{Check}{On reference states, the bound is $\min\{H, H^{2}\epsilon\} = 900 \times 0.02 = 18$ wasted turns, saturating at $H = 1/\epsilon = 50$. A tempting mistake is missing the quadratic $H^{2}$ penalty, a second $H$ factor over Lecture 1's compounding because an early slip spoils later turns. On learner states, the bound is $\min\{H, uH\epsilon\} = 0.6$ turns, an $H/u = 30\times$ gap. Matching 0.6 offline requires $\epsilon = 0.067\%$.}
+    The first uses states the expert visits, the only ones in an expert's recordings. The second uses states the agent visits, and assumes that a slip costs at most $u$ extra turns. Compute both limits for $u = 1$.
 
-    \notecue{Watch for}{The linear bound needs small $u$. An irreversible action such as remediation lets $u$ grow with $H$ and restores $H^{2}$, so runtime checks must carry reliability.}
+    \notecue{Check}{The first limit is $30 \times 30 \times 0.02 = 18$ turns, and the second is $30 \times 0.02 = 0.6$. Both contain a factor of 30, for 30 chances to slip. The first contains another, because the recordings do not show how to recover, so an early slip can spoil every turn that follows. That second factor is easy to overlook.}
 
-    \notecue{Teach}{Have the class predict both bounds before revealing 18 and 0.6.}
+    \notecue{Watch for}{If one action can ruin the whole task, $u$ grows to $H$, and the second limit rises to 18 as well. Runtime checks must prevent such actions.}
 
-    \notecue{Next}{Slide 22 explains how DAgger and fault injection supply labels on states the learner reaches.}
+    \notecue{Teach}{Have the class predict both limits before revealing 18 and 0.6.}
   }
 \end{frame}
 
-\begin{frame}{DAgger labels the states the learner visits}
+\begin{frame}{Dataset Aggregation (DAgger) labels states the learner visits}
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.9cm,keepaspectratio]{dagger_step}{3}
   \mlsyscredit{Trajectory Fine-Tuning, figure 4(b) and \S16.6.2, redrawn; DAgger: Ross et al. 2011.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Closing that coverage gap requires labels on states the learner actually visits, and the diagram shows two methods. First, Dataset Aggregation (DAgger, Ross et al. 2011) rolls out the current policy, mixed with the reference early, collects visited states, queries an online labeler such as a stronger model or search, keeps only labels passing sandbox verification, aggregates them into the corpus, and retrains. Next, deliberate fault injection adds synthesized errors at mask 0 while placing loss at mask 1 on diagnoses and fixes. Those records must respect cause and effect and never teach a blind retry after a lost acknowledgment, violating Lecture 7's settlement-before-retry rule. Together they earn the linear $uH\epsilon$ bound. Fault injection covers designer-anticipated faults, whereas DAgger exposes errors the policy itself produces. Lecture 17 later replaces step labels with verifier-scored rollouts.
+    The smaller limit requires good decisions in the states the agent reaches, so we have to collect correct answers there. Dataset Aggregation, or DAgger, does this in a loop. We run the current policy, letting the expert act some of the time in early rounds, and save the states it visits. A labeler, such as a stronger model, then says what should have been done in each state. The labeler can be wrong too, so its answer is tried in a sandbox and kept only if the verifier passes it. The surviving labels join the corpus, the policy is retrained, and the loop begins again.
 
-    \notecue{Next}{Slide 23 shows empirical Super Tux Kart results where DAgger eliminates falls while cloning stalls.}
+    The lower row shows a more direct method for failures we already expect. We insert the error ourselves, mask it, and place the loss on the diagnosis and the fix. This is fault injection. It covers the failures we thought of, while DAgger finds the ones we did not.
+
+    Neither method guarantees the smaller limit, which is why every round is checked on fresh runs.
   }
 \end{frame}
 
 \begin{frame}{In Super Tux Kart, DAgger stopped falling; cloning did not}
   \begin{columns}[c]
-    \begin{column}{0.55\textwidth}
+    \begin{column}{0.51\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{stk.pdf}
     \end{column}
-    \begin{column}{0.42\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.1cm,keepaspectratio]{supertuxkart_dagger.png}\\[0.08cm]
+    \begin{column}{0.46\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.1cm,keepaspectratio]{supertuxkart_dagger.png}\\[0.08cm]
       {\footnotesize Star Track: a human steers; a linear policy imitates from the pixels.}
     \end{column}
   \end{columns}
   \mlsyscredit{Ross, Gordon, and Bagnell, AISTATS 2011, arXiv 1011.0686: Figure 1 (image) and Figure 2 (values read from the figure, redrawn) and \S5.1.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    To test whether that linear-versus-quadratic gap holds in practice, Ross, Gordon, and Bagnell (AISTATS 2011, Figures 1 and 2) ran these methods on the racing track Star Track in Super Tux Kart. A linear controller imitated human steering from pixels, collecting about 1,000 states per iteration and counting falls off the track per lap. Supervised cloning on expert laps failed to improve with more data, recording about 3 falls per lap at iteration 1 and 4 at iteration 20. Extra expert laps repeat already-covered states without showing recovery from drift. SMILe, an earlier iterative imitation method, still fell roughly twice per lap at iteration 20. DAgger ran the expert only in iteration 1, nearly stopped falling by iteration 5, and reached zero falls by iteration 15.
+    The authors of DAgger tested the idea on something we can picture. Ross, Gordon, and Bagnell used the racing game Super Tux Kart, where a simple linear model learned to steer from the screen by imitating a human. The chart counts how often the kart falls off the track in each lap.
 
-    \notecue{Watch for}{Values are redrawn visually from a plot with 95 percent error bars, so focus on the clear separation between curves rather than exact decimals.}
+    The gray line, labeled supervised, learns only from the human's own laps, a method called behavioral cloning, and more data does not help it. Each new lap shows good driving again and never shows how to come back from the edge. The blue line is DAgger, which adds the human's corrections at the places the learner itself reached. It almost stops falling by round 5, and by round 15 it does not fall at all. The orange line is SMILe, an earlier method that also trains in rounds, and it improves only partway.
 
-    \notecue{Next}{Slide 24 shows how schema augmentation prevents weights from memorizing static argument names.}
+    \notecue{Watch for}{We read these values from a published plot, so compare the shapes of the curves and not the exact decimals.}
   }
 \end{frame}
 
@@ -620,7 +617,7 @@
   \begin{columns}[T]
     \begin{column}{0.50\textwidth}
       {\footnotesize\textbf{Proposed call against the delivered schema}}\par\vspace{0.05cm}
-      \begin{logblock}[7.2]
+      \begin{logblock}[8.4]
         "arguments": \{\textcolor{RedLine}{\textbf{"file\_path"}}: "src/pool.py"\}\\[0.1cm]
         "current\_argument\_schema": \{\\
         \ind{2}"properties": \{\textcolor{GreenLine}{\textbf{"target\_uri"}}: \{"type": "string"\}\},\\
@@ -634,20 +631,22 @@
       \small
       \textbf{Schema augmentation:} rename, reorder, add, or remove interface fields in \emph{every} part of the record together.\\[0.25cm]
       \uncover<2->{\textbf{Measure on renamed schemas:}\\
-      SFA: calls that satisfy the delivered schema.\\
-      PRE: calls that use a training-set key the schema lacks.}
+      Schema-following accuracy (SFA): calls that fit the delivered schema.\\[0.1cm]
+      Parametric recall error (PRE): calls that use an old name from training.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, \S16.7, table 9, and \S16.11.2 (SFA, PRE); Gorilla (Patil et al. 2023).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    State coverage also extends to changing tool contracts, because training on one static schema lets weights memorize argument names instead of reading context. Here the runtime requires target\_uri with additionalProperties set to false, yet a memorized policy emits file\_path and is refused before dispatch. Schema augmentation perturbs training interfaces by renaming or reordering fields, adding unused tools, and removing optional fields, updating schema, calls, observations, and errors together to stay consistent. On renamed schemas, schema-following accuracy (SFA) measures conformance while parametric recall error (PRE) tracks training keys absent from the delivered schema, exposing memorization. Segment 3 established that coverage requires labeling both learner states and changing interfaces, setting up Segment 4's choices on how to update the weights.
+    Unfamiliar states are not the only surprise in deployment, because the tools change too. Here the file-reading tool calls its argument target\_uri, and the schema in the prompt says so. The model writes file\_path anyway, because that was the name in every training example. It has memorized one interface instead of learning to read the one it is given.
 
-    \notecue{Watch for}{Confirm the serving template did not leave an old key in the prompt before blaming the weights.}
+    Schema augmentation breaks that habit by varying the names during training, so that reading the schema is the only reliable way to get them right. A new name must appear everywhere in the record, including the replies and error messages, or the example contradicts itself.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide, note aloud that coverage includes changing tool schemas, and proceed to Segment 4.}
+    To see whether this worked, we test on renamed schemas. Schema-following accuracy counts the calls that fit the schema as delivered. Parametric recall error counts the calls that use a name remembered from training.
 
-    \notecue{Next}{Slide 25 opens Segment 4 to separate training objective, behavior source, and parameter artifact.}
+    \notecue{Watch for}{Before blaming the weights, confirm that an old name was not left in the serving prompt.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that coverage also includes tool schemas that change.}
   }
 \end{frame}
 
@@ -656,92 +655,68 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Once the dataset covers the states and interfaces the policy will face, fine-tuning splits into three independent choices. Those choices are the training objective, the source of behavior, and which parameters change. Segment 4 analyzes and prices each one.
-
-  \notecue{Next}{Slide 26 introduces Direct Preference Optimization (DPO) to rank two passing trajectories from the same state.}
+  We have settled which tokens carry the loss and which states the data must cover. The update itself still leaves three choices, namely the objective, the source of the behavior, and the weights that change. They are independent, so we take them one at a time.
 }
 \mlsysdivider{Which objective, which source, which weights?}{Trajectory Fine-Tuning, \S16.2.2 and \S16.8 to \S16.10}
 \section{Updates}
 
 \begin{frame}{When both repairs pass, a preference pair ranks them}
   \centering
-  \safeimg[width=0.86\textwidth,height=2.85cm,keepaspectratio]{prefpair.pdf}\par\vspace{0.02cm}
-  {\small $\mathcal{L}_{\text{DPO}} = -\log \sigma\big(\beta\,[\,z_w - z_l\,]\big),\qquad z = \sum_{t\,\in\,\text{selected}} \log\dfrac{\pi_\theta(x_t \mid h_t)}{\pi_{\text{ref}}(x_t \mid h_t)}$}\par\vspace{0.04cm}
-  \begin{columns}[c]
-    \begin{column}{0.47\textwidth}
-      \small Preference training by DPO. $\pi_{\text{ref}}$: frozen starting checkpoint. $\beta$: how strongly to resist drift from it.
-    \end{column}
-    \begin{column}{0.49\textwidth}
-      \begin{logblock}[7.6]
-        \# TRL 1.16.0, DPOConfig\\
-        beta: float = field(default=0.1, ...\\
-        precompute\_ref\_log\_probs: bool = ...\\
-        \ind{2}"... the reference model does not need to be kept in memory."
-      \end{logblock}
-    \end{column}
-  \end{columns}
-  \mlsyscredit{Trajectory Fine-Tuning, \S16.8 and equation 7; Rafailov et al. 2023. Code: github.com/huggingface/trl, trl/trainer/dpo\_config.py, release 1.16.0 (Apache-2.0), condensed.}
+  \safeimg[width=0.92\textwidth,height=2.9cm,keepaspectratio]{prefpair.pdf}\par\vspace{0.08cm}
+  {\normalsize $\mathcal{L}_{\text{DPO}} = -\log \sigma\big(\beta\,[\,z_w - z_l\,]\big)$}\par\vspace{0.12cm}
+  \begin{minipage}{0.88\textwidth}\small\linespread{1.05}\selectfont\raggedright
+    \textbf{Preference training} with Direct Preference Optimization (DPO) raises $z_w$ above $z_l$.\\
+    $z$: how far the policy has moved toward a path since its frozen checkpoint $\pi_{\text{ref}}$.\\
+    $\beta$: how strongly to resist that drift.
+  \end{minipage}
+  \mlsyscredit{Trajectory Fine-Tuning, \S16.8 and equation 7; Rafailov et al. 2023.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Starting with the training objective, suppose two continuations from the same diagnosis both fix the connection-pool leak, one running targeted tests once and the other running the full suite after every edit. Imitation alone cannot rank two passing paths. Earlier pipelines fit a separate learned reward model to comparisons and ran reinforcement learning; Direct Preference Optimization (DPO, Rafailov et al., NeurIPS 2023, equation 7) folds that into one logistic loss using sigmoid $\sigma$. Each path's score $z$ sums selected-token log-probability ratios against frozen starting checkpoint $\pi_{\text{ref}}$, while observations condition later turns without loss and identical shared prefixes cancel. Scale $\beta$ resists drift from $\pi_{\text{ref}}$ (TRL DPOConfig defaults to $\beta = 0.1$, and precomputing reference log-probabilities frees reference memory). A positive preferred-minus-dispreferred gap $z_w - z_l > 0$ indicates only a relative shift toward the preferred path against $\pi_{\text{ref}}$.
+    The first choice is the objective, and there is something imitation cannot express. Here the agent has diagnosed a connection-pool leak, and two continuations both fix it. One runs targeted tests as it works and the full suite once. The other runs the full suite after every edit. Imitating both would teach the wasteful habit too, so we need a way to say that one is better.
 
-    \notecue{Watch for}{Refused e2 and fixed e4 cannot form a preference pair because e4 saw a refusal that e2 never observed. Valid pairs require identical available information.}
+    Direct Preference Optimization, or DPO, published by Rafailov and colleagues in 2023, does this with one loss. It keeps a frozen copy of the starting model and asks how much more likely each path has become since then. That quantity is $z = \sum_t \log\big(\pi_\theta(x_t \mid h_t)/\pi_{\text{ref}}(x_t \mid h_t)\big)$, summed over the selected tokens $x_t$, each with its history $h_t$. The loss falls as the preferred path gains on the other. The constant $\beta$ sets how strongly the model is held near its starting point.
 
-    \notecue{Next}{Slide 27 tests whether a DPO logistic score of 0.646 represents a 64.6 percent repair success probability.}
+    \notecue{Watch for}{The refused edit e2 and its correction e4 cannot form a pair. The agent wrote e4 with information it did not have at e2.}
   }
 \end{frame}
 
 \begin{frame}{Is a 0.646 score the chance a repair succeeds?}
   \mlsysactivity{Vote}{2.5 min}
-  \begin{columns}[T]
-    \begin{column}{0.44\textwidth}
-      \begin{mlsyscard}[top=0.2em,bottom=0.2em]{mlsysaccent}
-        \footnotesize Log-probability sums, policy / ref:\\
-        preferred $-8$ / $-10$; dispreferred $-11$ / $-10$\\[0.04cm]
-        $z_w = 2$, $z_l = -1$, $\beta = 0.2$
-      \end{mlsyscard}\par\vspace{0.12cm}
-      \small\choice{A}{Yes, 64.6\%}\quad \answerat{2}{B}{No}\par\vspace{0.16cm}
-      \uncover<2->{%
-      \begin{tikzpicture}[font=\footnotesize]
-        \node[anchor=west,midgray] at (0,0.92) {Same log-probs, different $\beta$:};
-        \fill[BlueLine!70] (0,0.44) rectangle (2.58,0.72);
-        \node[anchor=west,BlueLine,font=\footnotesize\bfseries] at (2.66,0.58) {$\beta{=}0.2$: 0.646};
-        \fill[RedLine!75] (0,0.06) rectangle (3.08,0.34);
-        \node[anchor=west,RedLine,font=\footnotesize\bfseries] at (3.16,0.20) {$\beta{=}0.4$: 0.769};
-      \end{tikzpicture}}
+  \begin{columns}[c]
+    \begin{column}{0.47\textwidth}
+      \begin{mlsyscard}{mlsysaccent}
+        \small Log-probability, policy minus checkpoint:\\[0.05cm]
+        preferred: $z_w = -8 - (-10) = 2$\\
+        dispreferred: $z_l = -11 - (-10) = -1$
+      \end{mlsyscard}\par\vspace{0.4cm}
+      \normalsize\choice{A}{Yes, 64.6\%}\qquad \answerat{2}{B}{No}
     \end{column}
-    \begin{column}{0.52\textwidth}
-      \footnotesize
-      \renewcommand{\arraystretch}{1.18}
+    \begin{column}{0.49\textwidth}
+      \small
+      \renewcommand{\arraystretch}{1.3}
       \begin{tabular}{@{}lrr@{}}
         \toprule
-        & $\beta = 0.2$ & $\beta = 0.4$ \\
+        & $\beta = 0.2$ & \uncover<2->{$\beta = 0.4$} \\
         \midrule
         margin $\beta(z_w - z_l)$ & 0.6 & \uncover<2->{1.2} \\
-        logistic score $\sigma$ & 0.646 & \uncover<2->{\textbf{0.769}} \\
-        pair loss (from 0.693) & 0.437 & \uncover<2->{0.263} \\
-        grad coeff $\beta\sigma(-\text{margin})$ & 0.0709 & \uncover<2->{0.0926} \\
+        score $\sigma(\text{margin})$ & \textbf{0.646} & \uncover<2->{\textbf{0.769}} \\
         \bottomrule
-      \end{tabular}\par\vspace{0.15cm}
-      \uncover<2->{\small\textbf{B.} A score moved by $\beta$ is not a success rate.}
+      \end{tabular}\par\vspace{0.35cm}
+      \uncover<2->{The model is the same. A score that moves with $\beta$ is not a success rate.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, Napkin Math 16.4 (hypothetical log-probabilities: illustrative) and \S16.13; values derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Napkin Math 16.4 evaluates one DPO pair to test what a positive score gap measures. Preferred log-probability sums are $-8$ versus $-10$, giving $z_w = 2$, and dispreferred sums are $-11$ versus $-10$, giving $z_l = -1$. At $\beta = 0.2$, margin is 0.6, logistic score $\sigma$ is 0.646, pair loss falls from $\ln 2 = 0.693$ to 0.437, and gradient coefficient $\beta\sigma(-\text{margin}) = 0.0709$. Before reading on, choose A or B on whether 0.646 is the repair success rate.
+    DPO gives each pair a score between zero and one, and such a number looks like a chance of success. We can work one out by hand. Since training began, the preferred path has become more likely, by 2 on the log scale, and the other has become less likely, by 1. Their gap, multiplied by $\beta = 0.2$, gives a margin of 0.6. The sigmoid function $\sigma$ turns that margin into 0.646. Does that mean the repair succeeds 64.6 percent of the time?
 
-    \notecue{Check}{The answer is B. A tempting choice is A, treating a logistic score as a success probability. Doubling $\beta$ to 0.4 on identical log-probabilities moves $\sigma$ to 0.769, cuts loss to 0.263, and raises the gradient coefficient to 0.0926. A score moved by $\beta$, or by suppressing $z_l$ alone, shows only relative fit; closed-loop trials measure acceptance.}
-
-    \notecue{Watch for}{Bradley and Terry's (1952) paired-comparison model behind DPO identifies only score differences, leaving standalone scores meaningless outside their pair.}
+    \notecue{Check}{The answer is B. The value of $\beta$ is a training setting that we chose. If we set it to 0.4, the same model and the same two paths give 0.769. The agent has not become better at repairs, so the score cannot be a success rate. It says how strongly the model has come to favor one path of this pair over the other. It can even rise only because the worse path became less likely. A success rate has to be measured by running the agent on tasks.}
 
     \notecue{Teach}{Take a vote on A or B with one reason before revealing the second column.}
-
-    \notecue{Next}{Slide 28 prices context distillation against prefix caching when checklists change monthly.}
   }
 \end{frame}
 
-\begin{frame}{Distilling a checklist pays only if it changes slower than the bill}
+\begin{frame}{Distilling a checklist pays only if savings exceed retraining}
   \begin{columns}[c]
     \begin{column}{0.50\textwidth}
       \centering\safeimg[width=\textwidth,height=4.9cm,keepaspectratio]{distill.pdf}
@@ -756,11 +731,13 @@
   \mlsyscredit{Trajectory Fine-Tuning, \S16.9 and Exercise 8 (support agent; hypothetical prices and volumes: illustrative); savings derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Segment 4's second choice is behavior source. Trajectory distillation trains a cheaper student on verified trajectories from a stronger or more heavily prompted teacher. Context distillation strips a long procedural prompt and trains the student to act from a short one, while teacher distillation filters verified samples from an API teacher because APIs omit full logits. Exercise 8 prices a support agent's 3,000-token checklist over 4 turns and 2 million monthly sessions, totaling 24 billion tokens at \$2/M, or \$48,000 per month. Monthly redistillation costs \$15,000, netting \$33,000 per month until savings vanish at 3.2 revisions per month. Under 10 percent prefix caching, billing repeated prefixes at the 10 percent rate, checklist cost falls to \$4,800 per month, so distillation loses \$10,200 per month. Lecture 19 generalizes this payback check, weighing fixed training cost against per-task savings.
+    The second choice is where the behavior comes from. Distillation copies it from an expensive configuration to a cheaper one. The teacher may be a stronger model whose verified runs the student imitates. It may also be the same model with a long prompt, in which case training lets us remove the prompt.
 
-    \notecue{Watch for}{Measure latency gains in closed-loop trials. A single extra recovery turn erases prefill savings.}
+    The chart asks whether removing the prompt pays. In this illustrative case, a support agent reads a 3,000-token checklist on every turn, and dropping it saves \$48,000 a month in input tokens. The checklist is revised monthly, and each revision means distilling again for \$15,000. The saving still far exceeds the cost.
 
-    \notecue{Next}{Slide 29 introduces low-rank adaptation (LoRA) and checks its parameter formula against the PEFT library on Llama 3 8B.}
+    The blue bar changes the answer. With prefix caching, repeated text is billed at a tenth of the usual price, so dropping the checklist saves only \$4,800. The training bill has not changed, so the project now loses money every month.
+
+    \notecue{Watch for}{A shorter prompt does not prove a faster agent. If the agent needs an extra recovery turn without its checklist, the time saved can disappear.}
   }
 \end{frame}
 
@@ -768,10 +745,20 @@
   \begin{columns}[T]
     \begin{column}{0.46\textwidth}
       \centering
-      {\normalsize $W = W_0 + \dfrac{\alpha}{r}\,B A$}\\[0.15cm]
-      {\small $B$: $d_{\text{out}}\times r$,\quad $A$: $r\times d_{\text{in}}$,\quad $r \ll d$}\\[0.1cm]
-      {\small Parameters per matrix: $r\,(d_{\text{in}} + d_{\text{out}})$}\\[0.3cm]
-      {\small $32 \times 2 \times 16 \times (4{,}096 + 4{,}096)$\\$= \mathbf{8{,}388{,}608}$}
+      \begin{tikzpicture}[font=\footnotesize,scale=0.9]
+        \draw[draw=midgray,fill=midgray!25,line width=1pt] (0,0) rectangle (2.1,2.1);
+        \node[align=center] at (1.05,1.05) {$W_0$\\frozen};
+        \node[font=\normalsize] at (2.5,1.05) {$+$};
+        \draw[draw=OrangeLine,fill=OrangeLine!45,line width=1pt] (3.0,0) rectangle (3.2,2.1);
+        \node[OrangeLine] at (3.1,2.38) {$B$};
+        \draw[draw=OrangeLine,fill=OrangeLine!45,line width=1pt] (3.6,0.95) rectangle (5.7,1.15);
+        \node[OrangeLine] at (4.65,1.43) {$A$};
+        \node[OrangeLine] at (4.65,0.62) {trained, $r = 16$};
+        \node[midgray] at (1.05,-0.3) {$4{,}096 \times 4{,}096$};
+      \end{tikzpicture}\\[0.08cm]
+      {\small $W = W_0 + \dfrac{\alpha}{r}\,B A$}\\[0.3cm]
+      {\small Each pair adds $r\,(d_{\text{in}} + d_{\text{out}})$ parameters.\\[0.05cm]
+      32 layers $\times$ 2 matrices: $\mathbf{8{,}388{,}608}$}
     \end{column}
     \begin{column}{0.51\textwidth}
       {\footnotesize\textbf{Our run: PEFT on the Llama 3 8B architecture}}\par\vspace{0.05cm}
@@ -791,11 +778,13 @@
   \mlsyscredit{Trajectory Fine-Tuning, \S16.10, Napkin Math 16.5; Hu et al. 2021. Run: peft 0.21.2 on the Meta-Llama-3-8B config.json, no weights (images/tool\_runs.py).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Segment 4's third choice is the parameter artifact. Rather than duplicating every weight per agent role or adding serial inference layers, Hu et al. (2021) introduced low-rank adaptation (LoRA, Napkin Math 16.5), freezing base weights $W_0$ and training two thin matrices scaled by $\alpha/r$. Matrix $B$ ($d_{\text{out}} \times r$) starts at zero while $A$ ($r \times d_{\text{in}}$) is initialized randomly, so training begins at the base model and the pair adds $r(d_{\text{in}} + d_{\text{out}})$ parameters per adapted matrix. Adapting two $4{,}096 \times 4{,}096$ matrices at $r = 16$ across 32 layers adds 8,388,608 parameters, or 0.10 percent of 8 billion. Running Hugging Face's Parameter-Efficient Fine-Tuning (PEFT) 0.21.2 library on Meta-Llama-3-8B's config.json from tensor shapes alone without loading weights, targeting attention query and output projections q\_proj and o\_proj, confirms 8,388,608 trainable parameters, or 0.1044 percent of 8.04 billion.
+    The third choice is which weights to change. If every specialized agent needed its own full copy of the model, training memory and storage would multiply with each one. Low-rank adaptation, or LoRA, introduced by Hu and colleagues in 2021, avoids the copies. It leaves the large matrix $W_0$ frozen and trains two thin matrices beside it.
 
-    \notecue{Watch for}{Not all projections are square. Under Lecture 5's grouped-query attention, Llama 3's key and value projections, k\_proj and v\_proj, are $4{,}096 \times 1{,}024$, so sum $r(d_{\text{in}} + d_{\text{out}})$ over actual target shapes.}
+    Multiplied together, $B$ and $A$ have the same shape as $W_0$, so their product can be added to it as a correction. Matrix $B$ starts at zero, which means that training begins from exactly the original model.
 
-    \notecue{Next}{On Slide 30, predict what share of training memory LoRA still requires when updating 0.10 percent of parameters.}
+    The thin pair has few entries. Adapting two matrices in each of 32 layers adds 8,388,608 parameters. We checked that count with PEFT, the Hugging Face library for this kind of training, on the architecture of Llama 3 8B. It reports the same number, which is about 0.10 percent of the model.
+
+    \notecue{Watch for}{Not every matrix is square. In Llama 3 the key and value projections are 4,096 by 1,024, so add up the actual shapes.}
   }
 \end{frame}
 
@@ -809,23 +798,19 @@
       \small
       \choice{A}{about 0.1\%}\\[0.08cm]
       \choice{B}{about 1\%}\\[0.08cm]
-      \answerat{2}{C}{about 13\%}\\[0.24cm]
-      \footnotesize
-      \uncover<2->{128 GB $\rightarrow$ 16.13 GB: \textbf{7.9$\times$} (capped at 16 B / 2 B $=$ 8$\times$, since the frozen base stays).\\[0.16cm]}
-      \uncover<3->{\textbf{Measured, GPT-3 175B:} memory 1.2 TB $\rightarrow$ 350 GB (3.4$\times$); 100 adapters take 354 GB against 35 TB.\\[0.10cm]
-      \textcolor{midgray}{\textbf{QLoRA (Dettmers et al., 2023):} 65B $>$780 GB to $<$48 GB on one GPU.}}
+      \answerat{2}{C}{about 13\%}\\[0.35cm]
+      \uncover<2->{\textbf{7.9$\times$ less}, never more than 8$\times$: a trained parameter takes 16 bytes, and a frozen one still takes 2.\\[0.3cm]}
+      \uncover<3->{\textbf{Measured, GPT-3 175B:}\\ 1.2 TB $\rightarrow$ 350 GB.}
     \end{column}
   \end{columns}
-  \mlsyscredit{NM 16.5 (illustrative); Hu et al. 2021 (LoRA \S4.2); Dettmers et al. 2023 (QLoRA).}
+  \mlsyscredit{Trajectory Fine-Tuning, Napkin Math 16.5 (illustrative). Measured: Hu et al. 2021, \S4.2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Napkin Math 16.5 checks whether updating 0.10 percent of parameters cuts memory in proportion, pricing mixed-precision Adam state at 16 bytes per trained parameter (2 weight, 2 gradient, 4 master, 8 for two moments) and 2 bytes per frozen weight. Full 8B fine-tuning takes 128 GB. Before reading on, choose A, B, or C for LoRA's memory share.
+    If we train only a tenth of a percent of the parameters, it seems that the memory should almost disappear. We can check by counting bytes. A trained parameter needs 16 bytes, for its weight, its gradient, a higher-precision copy, and two running averages kept by the optimizer. A frozen parameter needs only the 2 bytes of its weight. Training all 8 billion parameters takes 128 GB. What share of that does LoRA need?
 
-    \notecue{Check}{The answer is C, about 13 percent. Choice A is tempting, equating parameter share with memory while ignoring frozen weights and layer activations. LoRA needs 16 GB for the base and 134.22 MB for adapters, totaling 16.13 GB (12.6 percent), a 7.9-fold cut capped at $16/2 = 8\times$ since the base takes 99.2 percent. Quantizing that base with Quantized LoRA (QLoRA, Dettmers et al., 2023) cuts 65B from $>780$ GB to $<48$ GB. On GPT-3 175B, Hu et al. measured training memory falling from 1.2 TB to 350 GB (3.4$\times$), while checkpoint storage for 100 task models fell from 35 TB to 354 GB on a shared base.}
+    \notecue{Check}{The answer is C, about 13 percent. Choice A assumes that memory follows the number of trained parameters. The adapters are indeed tiny, at 0.13 GB, but every example still passes through the frozen model. It must stay in memory, and it takes 16 GB. The reduction can never exceed 8 times, the ratio of 16 bytes to 2. A smaller rank would therefore save almost nothing, whereas storing the frozen weights in fewer bits would help. On GPT-3, the LoRA authors measured a drop from 1.2 TB to 350 GB.}
 
     \notecue{Teach}{Vote on A, B, and C before revealing the chart and measurements.}
-
-    \notecue{Next}{Slide 31 checks the operational hazards of serving LoRA adapters over a shared base.}
   }
 \end{frame}
 
@@ -847,10 +832,10 @@
       \centering
       \begin{tikzpicture}[font=\small, every node/.style={draw, rounded corners=3pt, line width=1pt, align=center, minimum height=0.95cm}]
         \node[fill=BlueLine!10, draw=BlueLine, minimum width=2.4cm] (ad) at (0,0) {\textbf{Adapter} $BA$};
-        \node[fill=RedLine!8, draw=RedLine, minimum width=2.4cm] (base) at (3.85,0) {\textbf{Base} $W_0$\\exact revision};
-        \node[fill=mlsysaccent!8, draw=mlsysaccent, minimum width=6.1cm] (rt) at (1.93,-2.0) {\textbf{Runtime}: grants, limits, caches};
+        \node[fill=RedLine!8, draw=RedLine, minimum width=2.4cm] (base) at (4.85,0) {\textbf{Base} $W_0$\\exact revision};
+        \node[fill=mlsysaccent!8, draw=mlsysaccent, minimum width=7.25cm] (rt) at (2.425,-2.1) {\textbf{Runtime}: grants, limits, caches};
         \draw[-{Stealth[length=6pt]}, line width=1.2pt, RedLine] (ad) -- node[draw=none, above=1pt, font=\footnotesize, minimum height=0pt, inner sep=1pt] {pinned to} (base);
-        \draw[-{Stealth[length=6pt]}, line width=1.2pt, mlsysaccent] (ad) -- node[draw=none, left, font=\footnotesize, minimum height=0pt] {granted nothing} (ad |- rt.north);
+        \draw[-{Stealth[length=6pt]}, line width=1.2pt, mlsysaccent] (ad) -- node[draw=none, right, font=\footnotesize, minimum height=0pt] {granted nothing} (ad |- rt.north);
       \end{tikzpicture}\\[0.35cm]
       {\small \textbf{Pin the base}; share \textbf{no prefix cache} across adapters; grant capabilities \textbf{per role}.}
     \end{column}
@@ -858,11 +843,11 @@
   \mlsyscredit{Our run: peft 0.21.2 LoraConfig.save\_pretrained (images/tool\_runs.py, data/adapter\_config.json), 5 of 41 keys shown. Trajectory Fine-Tuning, \S16.10.2.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Sharing one frozen base across adapters saves terabytes, yet this PEFT adapter\_config.json excerpt exposes a silent operational hazard. Because revision defaults to null, the file fails to pin which base revision $W_0$ the delta $BA$ belongs to. Mounting it on an updated base silently degrades outputs, so release manifests must pin base revisions and training inputs. Two serving rules follow. First, never share prefix caches across adapters modifying those layers, following Lecture 5's compatibility rule. Second, adapters carry no permissions, and multi-role adapters share one process and failure domain, so Lecture 8's capability grants stay per role under Lecture 1's least privilege. When serving a single role, folding $(\alpha/r)BA$ into $W_0$ removes adapter dispatch overhead altogether. Segment 4 priced objective, source, and artifact, leaving Segment 5 to decide release.
+    An adapter is small enough to ship by itself, and that makes it easy to forget what it depends on. It is a correction to one particular set of base weights. This is the configuration file that PEFT wrote for our adapter. It names the base model, but its revision field is null, so nothing records which version was used. If the base is later updated, the adapter still loads, because the shapes match, and the outputs are wrong without any error message. The release must therefore pin the exact base revision.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide, note base-revision pinning and per-role grants aloud, and move to Segment 5.}
+    Two more rules apply when several agent roles share one base. Cached prefixes cannot be shared across adapters, because each adapter changes the layers that computed them. An adapter also carries no permissions. Training a model for a role does not entitle that role to anything, so the runtime still grants capabilities to each role separately.
 
-    \notecue{Next}{Slide 32 opens Segment 5 on deciding when a trained checkpoint earns release.}
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that an adapter must be pinned to its base revision and carries no permissions.}
   }
 \end{frame}
 
@@ -871,9 +856,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Training produces a versioned checkpoint or adapter, not a release verdict. Segment 5 defines the closed-loop evidence required to promote a fine-tuned policy into production.
-
-  \notecue{Next}{Slide 33 tests whether a lower training loss justifies shipping a checkpoint.}
+  Training has now produced a candidate, either a full checkpoint or an adapter. Nothing so far shows that it repairs more code than the model it would replace. The last segment asks what evidence would justify a release.
 }
 \mlsysdivider{When does a fine-tuned policy earn a release?}{Trajectory Fine-Tuning, \S16.11 to \S16.13}
 \section{Release}
@@ -891,81 +874,65 @@
     \begin{column}{0.52\textwidth}
       \uncover<2->{%
       \centering
+      % Widths follow Napkin Math 16.1: 77.1% observations, 4.9% targets; both bars share one scale.
       \begin{tikzpicture}[font=\footnotesize]
-        \node[anchor=west,font=\footnotesize\bfseries,darktext] at (0,2.25) {Run 1: 16,383 terms (different unit)};
-        \fill[OrangeLine!70] (0,1.72) rectangle (4.0,2.06);
-        \fill[midgray!40] (4.0,1.72) rectangle (4.94,2.06);
-        \fill[BlueLine!80] (4.94,1.72) rectangle (5.2,2.06);
-        \node[white,font=\footnotesize\bfseries] at (2.0,1.89) {77.1\% obs};
-        \node[anchor=west,font=\footnotesize\bfseries,BlueLine] at (0,1.18) {Run 2: 800 target terms};
-        \fill[BlueLine!80] (0,0.65) rectangle (1.6,0.99);
-        \node[anchor=west,BlueLine,font=\footnotesize\bfseries] at (1.72,0.82) {100\% targets};
-      \end{tikzpicture}\par\vspace{0.12cm}
-      \raggedright\footnotesize
+        \node[anchor=west,inner xsep=0pt] at (0,2.65) {\textbf{Run 1} averages 16,383 terms};
+        \fill[GreenLine] (0,1.95) rectangle (5.86,2.4);
+        \fill[midgray!30] (5.86,1.95) rectangle (7.23,2.4);
+        \fill[darktext!85] (7.23,1.95) rectangle (7.6,2.4);
+        \node[white,font=\footnotesize\bfseries] at (2.93,2.175) {observations 77.1\%};
+        \draw[midgray,dashed] (7.23,1.9) -- (7.23,0.95) (7.6,1.9) -- (7.6,0.95);
+        \node[anchor=west,inner xsep=0pt] at (0,1.25) {\textbf{Run 2} averages only the 800 targets};
+        \fill[darktext!85] (7.23,0.5) rectangle (7.6,0.95);
+      \end{tikzpicture}\par\vspace{0.3cm}
+      \raggedright\small
       Recompute held-out loss under one mask and template to rank; \textbf{promote on closed-loop acceptance}.}
     \end{column}
   \end{columns}
   \mlsyscredit{Trajectory Fine-Tuning, Example 16.1 and \S16.11.1; counts from Napkin Math 16.1 (illustrative).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Example 16.1 compares two training runs on the same curated trajectories to test whether a lower training loss settles release. Run 1 averages loss across all 16,383 positions and achieves the lower dashboard loss, while Run 2 averages only over 800 selected targets. Before reading on, choose A, B, or C for which checkpoint should ship.
+    The first evidence a team sees is the training loss, so we begin there. Two models were trained on the same records. Run 1 placed the loss on every token. Run 2 used the mask from the first segment. The dashboard shows a lower loss for Run 1. Which one should ship?
 
-    \notecue{Check}{The answer is C, neither yet. A tempting choice is A, trusting the lower loss, yet Run 1 averages easy boilerplate over 77.1 percent repetitive observations, so the two numbers measure different token sets. Option B is also premature. Even held-out loss recomputed under one identical mask, split, tokenizer, template, and normalization ranks only teacher-forced prefixes offline. Shipping requires paired closed-loop acceptance under Lecture 13's task contract.}
-
-    \notecue{Watch for}{Checkpoints with different tokenizers do not even share a comparable per-token loss unit.}
+    \notecue{Check}{The answer is C. Run 1 looks better because its average covers different text. Observations fill 77.1 percent of the example, and much of that is repeated paths and boilerplate, which is easy to predict and pulls the average down. Run 2 is scored only on the agent's own responses. That does not make Run 2 the winner either. We can rank the two by recomputing the loss on the same held-out examples with the same mask and template. Even then, the loss is measured on recorded histories, and a deployed agent makes its own. The release rests on closed-loop trials, where the model's actions decide what it sees next, judged by the task contract from Lecture 13.}
 
     \notecue{Teach}{Give one minute to vote A, B, or C before revealing C and the token-count bars.}
-
-    \notecue{Next}{On Slide 34, inspect a candidate whose closed-loop acceptance rose 6 points and decide whether it should ship.}
   }
 \end{frame}
 
 \begin{frame}{Higher acceptance: should this candidate ship?}
   \mlsysactivity{Diagnose}{2.5 min}
-  \begin{columns}[T]
-    \begin{column}{0.52\textwidth}
+  \begin{columns}[c]
+    \begin{column}{0.62\textwidth}
       \footnotesize
-      \renewcommand{\arraystretch}{1.18}
+      \renewcommand{\arraystretch}{1.25}
       \begin{tabular}{@{}lrr@{}}
         \toprule
         500 trials each & Baseline & Candidate \\
         \midrule
         accepted & 60\% & 66\% \\
-        mean attempt cost & \$1.20 & \$1.50 \\
-        $C_{\text{eff}}$ & \uncover<2->{\$2.00} & \uncover<2->{\textbf{\$2.27}} \\
-        SFA, familiar schemas & 0.92 & 0.95 \\
-        SFA, renamed schemas & 0.90 & \textcolor{RedLine}{\textbf{0.81}} \\
-        PRE, renamed schemas & 0.02 & \textcolor{RedLine}{\textbf{0.12}} \\
+        mean cost per attempt & \$1.20 & \$1.50 \\
+        \uncover<2->{cost per accepted task, $C_{\text{eff}}$} & \uncover<2->{\$2.00} & \uncover<2->{\textbf{\$2.27}} \\
+        fits familiar schemas (SFA) & 0.92 & 0.95 \\
+        fits renamed schemas (SFA) & 0.90 & \textcolor{RedLine}{\textbf{0.81}} \\
+        uses an old argument name (PRE) & 0.02 & \textcolor{RedLine}{\textbf{0.12}} \\
         \bottomrule
       \end{tabular}
     \end{column}
-    \begin{column}{0.45\textwidth}
-      \uncover<2->{%
-      \begin{tikzpicture}[font=\footnotesize]
-        \node[anchor=west,font=\footnotesize\bfseries,midgray] at (0,1.55) {Renamed-schema shift};
-        \fill[midgray!50] (0,1.12) rectangle (3.15,1.38);
-        \node[anchor=west,midgray] at (3.22,1.25) {SFA 0.90};
-        \fill[RedLine!70] (0,0.78) rectangle (2.84,1.04);
-        \node[anchor=west,RedLine,font=\footnotesize\bfseries] at (2.92,0.91) {0.81};
-        \fill[midgray!50] (0,0.34) rectangle (0.35,0.60);
-        \node[anchor=west,midgray] at (0.43,0.47) {PRE 0.02};
-        \fill[RedLine!80] (0,0.00) rectangle (2.10,0.26);
-        \node[anchor=west,RedLine,font=\footnotesize\bfseries] at (2.18,0.13) {0.12 (6$\times$)};
-      \end{tikzpicture}\par\vspace{0.1cm}
-      \footnotesize $C_{\text{eff}}$ rises 14\% (break-even \$1.32); +6 pt is 1.97 SE.\\[0.08cm]}
-      \uncover<3->{\footnotesize\textbf{Hold it.} Weights recall old keys; test schema augmentation and rerun paired.}
+    \begin{column}{0.35\textwidth}
+      \small
+      \uncover<2->{Each accepted repair costs 14\% more.\\[0.25cm]}
+      \uncover<3->{\textbf{Hold it.} The weights recall old argument names. Train on renamed schemas, then rerun both on the same tasks.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Trajectory Fine-Tuning, Exercise 9 (hypothetical: illustrative); $C_{\text{eff}}$, break-even, and standard error derived.}
+  \mlsyscredit{Trajectory Fine-Tuning, Exercise 9 (hypothetical: illustrative); $C_{\text{eff}}$ derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    To test whether higher acceptance alone settles release, Exercise 9 runs 500 closed-loop trials per arm, where acceptance rises from 60 to 66 percent while mean attempt cost climbs from \$1.20 to \$1.50. The table also lists schema-following accuracy (SFA, schema conformance) and parametric recall error (PRE, stale training keys). Before reading on, name one reason to ship this candidate and two to hold it.
+    Suppose we have run those closed-loop trials, 500 for each policy, and the candidate is accepted more often. The table also lists what the attempts cost and two schema scores. Schema-following accuracy (SFA) counts calls that fit the delivered schema. Parametric recall error (PRE) counts calls that use an old argument name from training. Look for one reason to ship this candidate and two to hold it.
 
-    \notecue{Check}{The tempting reason to ship is the +6 percentage point (pp) acceptance gain, a borderline 1.97 standard errors (SE) unpaired needing Lecture 13's paired comparison. Two reasons require holding release. First, Lecture 1's effective cost per accepted task $C_{\text{eff}}$ rises +14 percent, from \$2.00 to \$2.27, because the candidate's \$1.50 mean attempt cost exceeds the \$1.32 break-even attempt cost. Second, on renamed schemas, SFA drops from 0.90 to 0.81 while PRE jumps 6$\times$ from 0.02 to 0.12, exposing key memorization. Hold for schema augmentation and paired reruns; falling all-token loss supplies zero counter-evidence.}
+    \notecue{Check}{The reason to ship is the rise in acceptance, although a gap of this size over 500 trials is borderline evidence. The first reason to hold is cost. Each attempt costs more, and dividing by the acceptance rate gives \$2.27 per accepted repair, up from \$2.00. The second reason is more serious. On renamed schemas the candidate's accuracy falls from 0.90 to 0.81, and it uses old names six times as often. It has memorized the interface. The remedy is to train on renamed schemas and then run both policies on the same tasks, so that they can be compared task by task.}
 
-    \notecue{Teach}{Give pairs 90 seconds to list one reason to ship and two to hold before revealing the verdict. For a 50-minute class, skip to Slide 35.}
-
-    \notecue{Next}{Slide 35 tests four common claims about fine-tuning in a rapid true-or-false check.}
+    \notecue{Teach}{Give pairs 90 seconds to list one reason to ship and two to hold before revealing the verdict. For a 50-minute class, skip this slide.}
   }
 \end{frame}
 
@@ -978,7 +945,7 @@
     \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
     \midrule
     Every response in an accepted trajectory is a good target. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} The refused call is context: 160 of 960 positions.} \\
-    Packing changes only speed. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Masks and normalization change the lesson.} \\
+    Packing can change what the model learns. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Masks and normalization decide the lesson.} \\
     Recovery examples make the agent robust to the states it will meet. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 18 against 0.6: label the learner's states.} \\
     Promote the checkpoint with the lowest loss. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Promote on closed-loop acceptance and $C_{\text{eff}}$.} \\
     \bottomrule
@@ -986,13 +953,11 @@
   \mlsyscredit{Trajectory Fine-Tuning, \S16.13 (fallacies and pitfalls) with Napkin Math 16.1 and 16.3 (illustrative).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Before returning to the opening repair runs, these four common claims (\S16.13) test key assumptions about fine-tuning, complementing Slide 27 on preference scores as probabilities and Slide 30 on parameter fraction as memory fraction. Before reading on, decide whether each claim is true or false and give one reason.
+    Before we return to the runs that opened the lecture, here are four claims that sound reasonable. Each one touches a different segment. Mark each one true or false, and give one reason.
 
-    \notecue{Check}{All four claims are recurring fallacies and therefore false. First, refused e2 consumes 160 of 960 response tokens and must remain context, not a target. Second, causal packing leaks across examples, and loss normalization shifts weights by 32$\times$. Third, static recovery records still face $H^{2}$ exposure bias, bounding wasted turns at 18 versus 0.6 at 2 percent error over 30 steps. Fourth, a lower loss can reflect predicting boilerplate, so promotion rests on closed-loop acceptance and Lecture 1's effective cost per accepted task, $C_{\text{eff}}$.}
+    \notecue{Check}{Only the second is true. An accepted run still contains the refused edit, and training on every response would spend 160 of its 960 response tokens on that mistake. Packing changes what is learned if examples can read one another, and the choice of average changes it too. Recovery examples cover the failures we happened to record, but the agent makes its own. That is the difference between a limit of 18 wasted turns and one of 0.6. Finally, the lowest loss may only mean that the model predicts tool output well. We release on closed-loop acceptance, together with $C_{\text{eff}}$, the cost per accepted task from Lecture 1.}
 
-    \notecue{Teach}{Have the class mark true or false for all four claims and compare with a neighbor before revealing the verdicts.}
-
-    \notecue{Next}{Slide 36 returns to the opening 2,100 SWE-bench runs to synthesize the entire fine-tuning pipeline.}
+    \notecue{Teach}{Have the class mark all four claims and compare with a neighbor before revealing the verdicts.}
   }
 \end{frame}
 
@@ -1002,37 +967,67 @@
       \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{roles_col_step2.pdf}
     \end{column}
     \begin{column}{0.41\textwidth}
-      \small
-      \textcolor{GreenLine}{\textbf{Green}}: context, mask 0, still read.\\[0.1cm]
-      \textbf{Dark}: only admitted spans, with their stop tokens.\\[0.1cm]
-      Batches: declared weighting, isolated examples.\\[0.1cm]
-      Coverage: label the states the policy reaches.\\[0.1cm]
+      \small\linespread{1.05}\selectfont\raggedright
+      \textcolor{GreenLine}{\textbf{Observations}}: context, mask 0, still read.\\[0.18cm]
+      \textbf{Model output}: only admitted spans, with their stop tokens.\\[0.18cm]
+      Batches: declared weighting, isolated examples.\\[0.18cm]
+      Coverage: label the states the policy reaches.\\[0.18cm]
       Release: closed-loop acceptance, runtime unchanged.
     \end{column}
   \end{columns}
   \mlsyscredit{SWE-bench experiments trajectories via MLSysIM (as in the opening); Trajectory Fine-Tuning, \S16.12 and \S16.14.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Returning to Slide 2's real SWE-bench transcripts, where model output is 12 to 31 percent, answers the driving question. A recovery record teaches the wrong lesson whenever the loss touches the wrong tokens. Green observations stay at mask 0, because training on echoed files teaches the model to fabricate files. Inside the dark model region, only curated spans and authentic stop tokens receive loss. Batches declare their weighting and isolate packed examples, and coverage labels the states the learner actually visits. In the chapter case study, trained\_policy\_v1 uses full-parameter SFT at 128 GB against the 16.13 GB LoRA baseline as the reference any adapter must match; promotion waits on closed-loop acceptance while runtime validation, least privilege, and budgets remain untouched.
+    We can now answer the question we began with, using the same real runs. A recovery record teaches the wrong lesson when the loss lands on the wrong tokens. The green region is text that tools wrote, so the model reads it and is never trained to write it. The dark region is text that the model wrote, and only the responses that curation admitted carry the loss. The true target is therefore smaller than the 12 to 31 percent shown.
 
-    \notecue{Next}{Slide 37 recaps all six lecture takeaways.}
+    The later segments protected that lesson. Batching must not change the weight of an example by accident or let one example read another. The data must include states that the agent reaches on its own. The release decision waits for closed-loop trials.
+
+    The chapter's case study takes our recovery record through these steps to produce trained\_policy\_v1. The runtime that refused the first malformed edit stays in place throughout, because a better policy can still propose a bad action.
   }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \thumblineL{thumb_homes.pdf}{Weights hold procedure; context holds contracts; the runtime enforces.}\\[0.06cm]
-  \thumblineL{thumb_mask.pdf}{Train only selected policy spans; unmasked, targets dilute 20.5$\times$.}\\[0.06cm]
-  \thumblineL{thumb_pack.pdf}{Declare and test normalization and packing (32$\times$ weighting).}\\[0.06cm]
-  \thumblineL{thumb_bound.pdf}{Measure error where the learner goes: 18 against 0.6.}\\[0.06cm]
-  \thumblineL{thumb_pref.pdf}{A preference is one comparison; LoRA cuts state only 7.9$\times$.}\\[0.06cm]
-  \thumblineL{thumb_gate.pdf}{Base release on closed-loop acceptance and $C_{\text{eff}}$.}
+  \begin{takerows}{5}
+    \take{Records}{Train only on the responses you want repeated, and keep changing facts in the context.}{\takepic{%
+\draw[BlueLine,fill=BlueL,densely dashed,line width=1pt,rounded corners=1.5pt] (0.02,0.76) rectangle ++(0.44,0.24);
+\foreach \x in {1.08,2.14} \draw[BlueLine,fill=BlueL,line width=1pt,rounded corners=1.5pt] (\x,0.76) rectangle ++(0.44,0.24);
+\foreach \x in {0.55,1.61} \draw[OrangeLine,fill=OrangeL,line width=1pt,rounded corners=1.5pt] (\x,0.42) rectangle ++(0.44,0.24);
+\foreach \x in {0.02,0.55,1.61} {\draw[midgray,line width=0.8pt] (\x,0) rectangle ++(0.44,0.3); \node[font=\scriptsize,text=midgray,inner sep=0pt] at (\x+0.22,0.15) {0};}
+\foreach \x in {1.08,2.14} {\fill[BlueLine] (\x,0) rectangle ++(0.44,0.3); \node[font=\scriptsize\bfseries,text=white,inner sep=0pt] at (\x+0.22,0.15) {1};}}}
+    \take{Batches}{Decide how a batch weighs its examples, because splitting one run can change what the model learns.}{\takepic{%
+\fill[BlueLine] (0.3,0) rectangle (0.7,0.025) (1.5,0) rectangle (1.9,0.8);
+\fill[OrangeLine] (0.72,0) rectangle (1.12,0.412) (1.92,0) rectangle (2.32,0.412);
+\draw[midgray,line width=0.8pt] (0,1.03) -- (0,0) -- (2.6,0);
+\node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (0.5,0.14) {3\%};
+\node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (1.7,0.92) {97\%};}}
+    \take{Coverage}{Recorded runs do not cover the situations that the agent's own mistakes create.}{\takepic{%
+\draw[mlsysaccent,fill=VioletL!50,densely dashed,line width=1pt,rounded corners=2pt] (0.02,0.56) rectangle (2.58,1);
+\foreach \x in {0.3,0.95,1.6,2.25} \draw[midgray,fill=white,line width=1pt] (\x,0.78) circle (0.14);
+\foreach \x in {0.3,0.95,1.6} \draw[->,midgray,line width=1pt] (\x+0.17,0.78) -- (\x+0.48,0.78);
+\draw[->,RedLine,line width=1.2pt] (0.95,0.62) -- (0.95,0.36) -- (1.24,0.36);
+\draw[->,RedLine,line width=1.2pt] (1.55,0.31) -- (1.8,0.21);
+\foreach \x/\y in {1.4/0.36,1.95/0.15} \draw[RedLine,fill=RedL,densely dashed,line width=1pt] (\x,\y) circle (0.14);}}
+    \take{Updates}{LoRA trains small added matrices but still needs about 13\% of full training memory.}{\takepic{%
+\draw[midgray,fill=midgray!30,line width=1pt] (0.1,0) rectangle (1.1,1);
+\node[font=\tiny,text=darktext,inner sep=0pt] at (0.6,0.5) {frozen};
+\draw[midgray,line width=1.2pt] (1.23,0.5) -- (1.43,0.5) (1.33,0.4) -- (1.33,0.6);
+\draw[OrangeLine,fill=OrangeL,line width=1pt] (1.55,0) rectangle (1.67,1);
+\draw[OrangeLine,fill=OrangeL,line width=1pt] (1.78,0.88) rectangle (2.58,1);
+\node[font=\tiny,text=OrangeLine,inner sep=0pt] at (2.18,0.7) {trained};}}
+    \take{Release}{A lower loss does not prove a better agent, so release on accepted tasks and cost.}{\takepic{%
+\fill[GreenLine] (0,0.62) rectangle (2.005,0.95); \fill[midgray!35] (2.005,0.62) rectangle (2.473,0.95);
+\fill[darktext] (2.473,0.62) rectangle (2.6,0.95) (2.473,0.05) rectangle (2.6,0.35);
+\draw[->,midgray,line width=0.8pt] (2.536,0.6) -- (2.536,0.38);
+\node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.0,0.785) {lower loss};
+\node[font=\tiny,text=darktext,inner sep=0pt,anchor=east] at (2.38,0.2) {targets only};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These takeaways pair one by one with Slide 4's goals. Weights hold procedure, context holds contracts, and the runtime enforces. Mask loss strictly to selected spans, because an unmasked average dilutes targets 20.5 times. Declare and test normalization and packing, where weighting can shift 32-fold. Measure error on learner states, separating an 18-turn bound from 0.6. Keep preference scores scoped to their pair and budget for LoRA's 7.9-fold state cut, capped by the frozen base weights. Promote checkpoints strictly on closed-loop acceptance and $C_{\text{eff}}$.
+    These five lines follow the five sections of the lecture, in the same order. If you keep only two, keep the first and the last. The first says that training teaches whatever the loss touches, so the loss belongs only on responses we would want repeated. Facts that change, such as tool schemas, stay in the context. The last says that a low loss does not show a better agent, so the release waits for closed-loop acceptance at a reasonable cost.
 
-    \notecue{Teach}{Ask which slide taught each line, emphasizing the second and last takeaways if short on time.}
+    The other lines describe how a sound record can still lead to a poor decision. A batch can change its weight, the agent can reach states that nobody recorded, and a small number of trained parameters can be mistaken for a small amount of memory. Remember too that a preference score is not a success rate.
 
-    \notecue{Next}{Slide 38 poses three open questions on rationale tokens, DAgger labeling budgets, and weekly schema churn.}
+    \notecue{Teach}{Ask which slide taught each line. If time is short, cover the first and the last.}
   }
 \end{frame}
 
@@ -1045,11 +1040,13 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Three open design questions remain for any deployment. First, decide whether to select rationale tokens as targets, condition on them as context, or drop them (\S16.4.4), since each option alters serving latency and behavior. Second, price DAgger's online labeler against prevented failures inside $C_{\text{eff}}$, as in Exercise 5. Third, evaluate whether weekly schema churn limits tool-use fine-tuning strictly to schema-reading procedure.
+    Some of the choices in this lecture have no settled answer. The first concerns the model's reasoning. If we train the model to write its rationale, it spends output tokens and time on every turn. If we keep the rationale as context, something else must supply it.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and proceed directly to the reading list on Slide 39.}
+    The second is about cost. DAgger needs a verified answer for each state the agent visits, and those answers may cost more than the failures they prevent.
 
-    \notecue{Next}{Slide 39 points to chapter sections, exercises, and key fine-tuning papers.}
+    The third asks how far fine-tuning should go when tools change every week. One possible answer is to train the habit of reading a schema and never the schema itself. For each question, say what you would measure before you argue for a side.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and go to the reading list.}
   }
 \end{frame}
 
@@ -1066,28 +1063,23 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    For further study, read Trajectory Fine-Tuning \S16.2 to \S16.12, work Checkpoints 16.1 and 16.2 along with Exercises 2, 3, and 7 to practice dilution, normalization, and adapter memory by hand, and explore the interactive Block-Diagonal Mask figure on mlsysbook.ai. Five primary references anchor the lecture. Ross et al. (2011) establish DAgger bounds and the Super Tux Kart results, Rafailov et al. (2023) introduce DPO, Hu et al. (2021) measure LoRA memory, Krell et al. (2021) prove packing isolation, and Hugging Face (2024) documents the gradient-accumulation fix.
+    The chapter covers each step in more detail, and Exercises 2, 3, and 7 let you work through dilution, normalization, and adapter memory by hand. The interactive figure shows which tokens a packed example can read under each mask.
 
-    \notecue{Next}{Slide 40 bridges to Lecture 17 on replacing recorded demonstrations with verifier-scored rollouts.}
+    If you read only one paper, choose the one by Ross, Gordon, and Bagnell. It states both limits on wasted turns and includes the racing-game experiment. The remaining sources cover preference pairs, LoRA, packing, and the gradient-accumulation error.
   }
 \end{frame}
 
 \begin{frame}[c]
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} REINFORCEMENT LEARNING FROM VERIFIABLE REWARDS}}\\[0.4cm]
-  \begin{columns}[c]
-    \begin{column}{0.30\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.6cm,keepaspectratio]{thumb_next.pdf}
-    \end{column}
-    \begin{column}{0.66\textwidth}
-      {\LARGE\bfseries What does an agent learn when the check becomes the reward?}
-    \end{column}
-  \end{columns}
+  \begin{minipage}{0.85\textwidth}\centering
+    {\LARGE\bfseries What does an agent learn when the check becomes the reward?}
+  \end{minipage}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Every update in this lecture relied on recorded or compared responses, leaving unseen states such as the version conflict uncovered unless someone supplies new demonstrations.
+    Everything we did today needed someone to supply a good answer, whether recorded, corrected, or preferred. When the agent meets a version conflict that nobody has demonstrated, imitation has nothing to teach it. An automated check, however, can judge an attempt that no one has ever recorded.
 
-    \notecue{Next}{Lecture 17 (Reinforcement Learning from Verifiable Rewards) starts from trained\_policy\_v1 and lets automated checks score fresh rollouts directly, asking what the optimizer exploits when a check becomes the objective.}
+    \notecue{Next}{Lecture 17 uses such checks as the reward for training, and asks what an agent learns when passing the check becomes its goal.}
   }
 \end{frame}
 

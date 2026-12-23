@@ -91,11 +91,6 @@ def gpt2_tokens():
     uniq, opt, done = (10000000000.0 / 10 ** 9, 30000000000.0 / 10 ** 9, 166666666700.0 / 10 ** 9)
     sp.hbars(out / 'gpt2_tokens.svg', [('Unique in WebText', uniq, 'data', '10 B'), ('Compute-optimal', opt, 'neutral', '30 B'), ('Processed in training', done, 'compute', '167 B: 17 passes')], 'B', log=False, xlabel='Tokens (billions)', size=(4.2, 1.7))
 
-def icr_bars():
-    full = float(getattr(1.586460099e-16, 'magnitude', 1.586460099e-16))
-    half = float(getattr(2.855628178e-16, 'magnitude', 2.855628178e-16))
-    sp.hbars(out / 'icr_bars.svg', [('All data', full / full, 'neutral', 'baseline'), ('Half, EL2N', half / full, 'data', '1.8×')], '', log=False, size=(3.9, 1.0), fontsize=15)
-
 def warmup():
     """2-step linear pacing (chapter Sec. 9.4.1): epoch j of a W-epoch warmup serves
     the easiest j/W of the D samples, so the warmup serves D(W+1)/2 in place
@@ -109,18 +104,18 @@ def warmup():
         fig, ax = plt.subplots(figsize=(5.8, 2.55))
         ax.bar(j, np.ones(W), color='white', edgecolor=C['neutral'], lw=1.2, ls='--', width=0.75)
         ax.bar(j, frac, color=C['data'], width=0.75)
-        ax.text(0.65, 1.32, 'Step 1: 5.5 D served vs. 10 D (45% less warmup)', fontsize=11.5, fontweight='bold', color=C['data'])
-        ax.text(0.65, 1.14, 'dashed: full-data epochs', fontsize=10.5, color=C['neutral'])
+        ax.text(0.65, 1.32, '5.5 D served instead of 10 D: 45% less', fontsize=11.5, fontweight='bold', color=C['data'])
+        ax.text(0.65, 1.14, 'dashed: every epoch on the full dataset, D', fontsize=10.5, color=C['neutral'])
         a2 = 1.0 if k >= 2 else 0.0
         ax.bar(post, np.ones(3), color=C['compute_l'], edgecolor=C['compute'], lw=1.5, width=0.75, alpha=a2)
-        ax.text(W + 2, 1.06, 'full D\n(measure)', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=C['compute'], alpha=a2)
+        ax.text(W + 2, 1.06, 'full\ndata', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=C['compute'], alpha=a2)
         ax.set_xticks(list(j) + list(post))
         ax.set_xticklabels([str(v) for v in j] + ['11', '12', '13'])
         ax.set_xlim(0.4, W + 3.7)
         ax.set_ylim(0, 1.48)
         ax.set_yticks([0, 0.5, 1.0])
         ax.set_yticklabels(['0', 'D/2', 'D'])
-        ax.set_xlabel(f'Epoch (warmup W = {W}, illustrative; post-warmup epochs train on full D)')
+        ax.set_xlabel(f'Epoch (the first {W} are the warmup; illustrative)')
         ax.set_ylabel('Samples served')
         ax.grid(axis='y', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
@@ -157,7 +152,7 @@ def tokens_per_param():
 def scoreboard():
     base, sub = (210.5051946, 21.05051946)
     sa, sb = (0.7016839821, 0.3080563824)
-    rows = [('Full data', 0.0, base, '211 min'), ('Coreset, target scores once', sa, sub, 'saves 89.7%'), ('Coreset, proxy scores once', sb, sub, 'saves 89.9%'), ('Coreset, rescore every epoch', 70.16839821, sub, '70 + 21 min: saves 57%')]
+    rows = [('Full data', 0.0, base, '211 min'), ('ResNet-50 scores once', sa, sub, 'saves 89.7%'), ('ResNet-18 scores once', sb, sub, 'saves 89.9%'), ('ResNet-50 scores every epoch', 70.16839821, sub, '70 + 21 min: saves 57%')]
     show_upto = {1: 1, 2: 3, 3: 4}
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.4))
@@ -179,7 +174,7 @@ def scoreboard():
         ax.spines['left'].set_visible(False)
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
-        ax.set_xlabel('Minutes on one H100 (100 epochs)')
+        ax.set_xlabel('Minutes on one H100 for 100 epochs (green: train on 10% of images)')
         sp.save(fig, out / f'scoreboard_step{k}.svg')
 
 def dedup_hours():
@@ -203,7 +198,7 @@ def dedup_hours():
 
 def coverage():
     fl = 150.0
-    rows = [('Rare examples in the 1M pool', 1000.0, 'neutral', '1,000'), ('Kept by an unstratified 10% coreset', 100.0, 'danger', 'about 100'), ('Kept with the floor reserved first', fl, 'data', '150')]
+    rows = [('Rare examples in the 1M pool', 1000.0, 'neutral', '1,000'), ('Kept when the coreset ignores class', 100.0, 'danger', 'about 100'), ('Kept with the floor reserved first', fl, 'data', '150')]
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.1))
         for i, (lab, amount, ck, txt) in enumerate(rows):
@@ -213,7 +208,7 @@ def coverage():
             ax.text(-0.01, y, lab, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
             ax.text(max(amount, fl) + 25, y, txt, va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
         ax.axvline(fl, color=C['data'], lw=1.5, ls='--')
-        ax.text(fl, 2.45, ' floor: 150 (illustrative)', color=C['data'], fontsize=11, fontweight='bold', va='bottom')
+        ax.text(fl + 20, 2.45, 'floor: 150 (illustrative)', color=C['data'], fontsize=11, fontweight='bold', va='bottom')
         ax.set_yticks([])
         ax.set_xlim(0, 1300)
         ax.set_ylim(-0.5, 2.9)
@@ -227,28 +222,29 @@ def svp():
     sp.hbars(out / 'svp_coreset.svg', [('Target trains on all of CIFAR10', 1.0, 'neutral', '1.0'), ('Proxy removes 50%, target trains', 1 / 1.6, 'data', '1.6× faster, same final accuracy')], '', log=False, xlabel='End-to-end training time (relative)', size=(5.8, 1.6))
 
 def fixmatch():
+    """Drawn for a half-width column: each label sits above its own bar."""
+    top = _NUMS['fm_acc_4k']
     rows = [
-        ('4,000 labels (8%)', _NUMS['fm_acc_4k'], 'neutral', f"{_VALS['fm_acc_4k']}%", 1),
-        ('250 labels (0.5%)', _NUMS['fm_acc_250'], 'data', f"{_VALS['fm_acc_250']}%  (16× fewer labels)", 1),
-        ('40 labels (4 / class)', _NUMS['fm_acc_40'], 'compute', f"{_VALS['fm_acc_40']}%  (1,250× fewer)", 2),
+        ('4,000 labels (8% of 50,000)', top, 'neutral', f"{_VALS['fm_acc_4k']}%", 1),
+        (f"250 labels, {_NUMS['fm_labels_4k'] / _NUMS['fm_labels_250']:.0f}× fewer", _NUMS['fm_acc_250'], 'data', f"{_VALS['fm_acc_250']}%", 1),
+        (f"40 labels, {_NUMS['fm_labels_4k'] / _NUMS['fm_labels_40']:.0f}× fewer (4 per class)", _NUMS['fm_acc_40'], 'compute', f"{_VALS['fm_acc_40']}%", 2),
     ]
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.2))
+        fig, ax = plt.subplots(figsize=(4.0, 2.35))
         for i, (lab, v, ck, txt, req) in enumerate(rows):
             y = 2 - i
             a = 1.0 if k >= req else 0.0
-            ax.barh(y, v, color=C[ck], height=0.58, alpha=a)
-            ax.text(-1.5, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=a)
-            ax.text(v + 1.5, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=a, bbox=dict(facecolor='white', edgecolor='none', pad=1.2, alpha=0.88 if a > 0 else 0.0))
-        ax.axvline(_NUMS['fm_acc_4k'], color=C['neutral'], lw=1.2, ls=':')
-        ax.set_xlim(0, 142)
-        ax.set_ylim(-0.55, 2.55)
+            ax.barh(y, v, color=C[ck], height=0.42, alpha=a)
+            ax.text(0, y + 0.27, lab, ha='left', va='bottom', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
+            ax.text(top + 2.0, y, txt, va='center', fontsize=11, fontweight='bold', color=C[ck], alpha=a)
+        ax.set_xlim(0, 118)
+        ax.set_ylim(-0.4, 2.7)
         ax.set_yticks([])
         ax.set_xticks([0, 25, 50, 75, 100])
         ax.spines['left'].set_visible(False)
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
-        ax.set_xlabel('CIFAR-10 test accuracy (%); full labeled set: 50,000')
+        ax.set_xlabel('CIFAR-10 test accuracy (%)')
         sp.save(fig, out / f'fixmatch_step{k}.svg')
 
 def echo():
@@ -259,12 +255,12 @@ def echo():
         if k >= 2:
             ax.plot(e, np.minimum(1, e / r) * 100, color=C['compute'], lw=3)
             ax.axvline(r, color=C['neutral'], lw=1, ls='--')
-            ax.text(r + 0.04, 60, 'e = r = 1.92', color=C['neutral'], fontsize=11)
+            ax.text(r + 0.05, 48, 'H100 rate / host rate = 1.92', color=C['neutral'], fontsize=11)
             ax.plot([e2], [100], 'o', ms=11, color=C['compute'], mec='white', mew=1.5, zorder=5)
             ax.annotate('e = 2: 90 epochs, 6.1 h to 3.2 h', (e2, 100), xytext=(8, -26), textcoords='offset points', fontsize=12, fontweight='bold', color=C['compute'])
         if k == 3:
             ax.plot(e, [100] * len(e), color=C['memory'], lw=2.5, ls=(0, (4, 2)))
-            ax.text(2.35, 103, 'host twice as fast (r = 0.5)', color=C['memory'], fontsize=11, fontweight='bold')
+            ax.text(3.2, 103, 'host twice as fast as the H100', ha='right', color=C['memory'], fontsize=11, fontweight='bold')
         ax.plot([1], [100 / r], 'o', ms=11, color=C['danger'], mec='white', mew=1.5, zorder=5)
         ax.annotate('no echo: busy 52%', (1, 100 / r), xytext=(10, -4), textcoords='offset points', fontsize=12, fontweight='bold', color=C['danger'])
         ax.set_xlim(0.9, 3.2)
@@ -292,7 +288,7 @@ def roi():
     for n, v in zip(runs, vals):
         ck = 'data' if v > 1 else 'danger'
         ax.plot([n], [v], 'o', ms=9, color=C[ck], zorder=5)
-        off, ha = {50: ((-8, 4), 'right'), 5: ((-6, -20), 'right')}.get(n, ((9, -20), 'left'))
+        off, ha = {1: ((2, 10), 'left'), 50: ((-8, 4), 'right'), 5: ((-6, -20), 'right')}.get(n, ((9, -20), 'left'))
         ax.annotate(f"{ {0.1818181818: '0.2', 0.9090909091: '0.9', 1.818181818: '1.8', 9.090909091: '9.1'}[v]}$\\times$", (n, v), xytext=off, textcoords='offset points', fontsize=12, fontweight='bold', color=C[ck], ha=ha)
     ax.set_xscale('log')
     ax.set_xticks([1, 5, 10, 50])
@@ -359,13 +355,12 @@ def minhash():
         for i in range(3):
             hl = i == 1
             b += box(xs[3] + 2 + 66 * i, 70, 60, 110, C['data'] if hl else C['neutral'], C['data_l'] if hl else '#F4F4F4', sw=3 if hl else 1.5, op=vis[3], rx=4)
-        b += text(xs[3] + 95, 115, 'page A', 15, color=C['data'], weight='bold', op=vis[3])
-        b += text(xs[3] + 95, 140, 'page B', 15, color=C['data'], weight='bold', op=vis[3])
+        b += text(xs[3] + 98, 120, 'page A', 14, color=C['data'], weight='bold', op=vis[3])
+        b += text(xs[3] + 98, 145, 'page B', 14, color=C['data'], weight='bold', op=vis[3])
         b += text(xs[3] + 95, 210, 'same bucket:', 15, color=C['data'], weight='bold', op=vis[3])
         b += text(xs[3] + 95, 230, 'compare only these', 15, color=C['data'], weight='bold', op=vis[3])
-        b += text(450, 295, f'All pairs of 8M pages: {mant} × 10{sup} comparisons', 19, color=C['neutral'], op=vis[3])
-        b += f'''<line x1="225" y1="289" x2="675" y2="289" stroke="{C['danger']}" stroke-width="2.5" opacity="{vis[3]}"/>\n'''
-        b += text(450, 335, 'Instead: one 40 GB read (6 s) and 4.1 GB of signatures', 19, color=C['data'], weight='bold', op=vis[3])
+        b += text(450, 295, f'All pairs of 8M pages: {mant} × 10{sup} comparisons.', 19, color=C['neutral'], op=vis[3])
+        b += text(450, 335, 'MinHash: one 40 GB read (6 s) and 4.1 GB of signatures.', 19, color=C['data'], weight='bold', op=vis[3])
         (out / f'minhash_step{k}.svg').write_text(svg_doc(W, H, b))
 
 def data_path():
@@ -403,7 +398,6 @@ def data_path():
 if __name__ == '__main__':
     data_wall()
     gpt2_tokens()
-    icr_bars()
     warmup()
     tokens_per_param()
     scoreboard()

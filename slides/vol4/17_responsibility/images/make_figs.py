@@ -58,28 +58,29 @@ def canvas(w, h, xlim, ylim):
 
 def cruise_timeline():
     for step in (1, 2):
-        fig, ax = canvas(6.0, 2.5, (0, 30), (0, 10))
+        fig, ax = canvas(7.0, 2.5, (0, 35), (0, 10))
         s2 = step >= 2
         ax.text(0.2, 8.6, 'The motion', fontsize=12.5, fontweight='bold', color=P['red_d'], va='center')
-        box(ax, 7.0, 7.3, 22.6, 2.6, '2 Oct 2023: ran over a pedestrian thrown into its path,\nthen pulled over 6.1 m with her beneath it', P['red_l'], P['red'], fs=11.5, bold=False)
+        box(ax, 7.6, 7.3, 27.2, 2.6, '2 Oct 2023: ran over a pedestrian thrown into its path,\nthen pulled over 6.1 m with her beneath it', P['red_l'], P['red'], fs=12.5, bold=False)
         ax.text(0.2, 5.0, 'The record', fontsize=12.5, fontweight='bold', color=P['slate'], va='center')
-        ax.plot([7.0, 29.6], [5.0, 5.0], color=P['gray'], lw=2)
-        events = [(8.0, '3 Oct', 'regulator told\nit stopped'), (14.3, '3 to 18 Oct', '15 days without\na full account'), (20.4, '19 Oct', 'full video\nto the CPUC'), (26.6, '24 Oct', 'DMV suspends\ndriverless permits')]
+        ax.plot([7.6, 34.8], [5.0, 5.0], color=P['gray'], lw=2)
+        events = [(9.8, '3 Oct', 'regulator told\nit stopped'), (17.0, '3 to 18 Oct', '15 days without\na full account'), (24.0, '19 Oct', 'full video\nto the CPUC'), (31.0, '24 Oct', 'DMV suspends\ndriverless permits')]
         for x, d, t in events:
             ax.plot([x], [5.0], 'o', color=P['slate'], ms=8)
-            ax.text(x, 5.75, d, ha='center', va='bottom', fontsize=11.5, fontweight='bold', color=P['slate'])
-            ax.text(x, 4.3, t, ha='center', va='top', fontsize=11, color=P['text'], linespacing=1.05)
-        ax.text(0.2, 0.9, '2024', fontsize=12.5, fontweight='bold', color=P['amber_d'], va='center', alpha=a(s2))
-        pens = [('CPUC  $112,500', 7.0), (f'NHTSA  ${1500000.0:,.0f}', 14.6), ('DOJ fine  $500,000', 22.2)]
-        for t, x in pens:
-            box(ax, x, 0.05, 7.3, 1.7, t, P['amber_l'], P['amber'], fs=11.5, shown=s2)
+            ax.text(x, 5.65, d, ha='center', va='bottom', fontsize=12, fontweight='bold', color=P['slate'])
+            ax.text(x, 4.4, t, ha='center', va='top', fontsize=12, color=P['text'], linespacing=1.1)
+        ax.text(0.2, 1.0, '2024 penalties', fontsize=12.5, fontweight='bold', color=P['amber_d'], va='center', alpha=a(s2))
+        pens = [('CPUC', '$112,500', 11.6), ('NHTSA', '$1,500,000', 20.5), ('DOJ, criminal fine', '$500,000', 30.0)]
+        for who, amt, x in pens:
+            ax.text(x, 1.05, amt, ha='center', va='bottom', fontsize=13.5, fontweight='bold', color=P['amber_d'], alpha=a(s2))
+            ax.text(x, 0.85, who, ha='center', va='top', fontsize=12, color=P['text'], alpha=a(s2))
         save(fig, f'cruise_timeline_step{step}')
 DECISIONS = [('Policy weights', 'learning team', 'policy manifest'), ('Enforcer thresholds', 'safety engineering', 'enforcement record'), ('Authority state', 'assistant on shift', 'authority record'), ('Operating envelope', 'systems adjudicator', 'release manifest'), ('Crossing rule', 'facility management', 'no record'), ('Staffing ratio', 'operations', 'no record')]
 
 def decision_chain():
     for step in (1, 2, 3):
-        fig, ax = canvas(6.4, 3.0, (0, 70), (-4.5, 29.5))
-        box(ax, 0.2, 9.0, 9.6, 10.0, 'Admitted\ncommand\n1.3 m/s,\none tick', P['green_l'], P['green'], fs=11.5)
+        fig, ax = canvas(5.9, 2.2, (0, 70), (-4.5, 29.5))
+        box(ax, 0.2, 6.2, 9.6, 15.6, 'Admitted\ncommand\n1.3 m/s,\none tick', P['green_l'], P['green'], fs=10.5)
         ax.text(21.8, 27.4, 'Decision', ha='center', fontsize=11.5, color=P['gray'], fontweight='bold')
         ax.text(41.0, 27.4, 'Made by', ha='center', fontsize=11.5, color=P['gray'], fontweight='bold')
         ax.text(58.5, 27.4, 'Held in', ha='center', fontsize=11.5, color=P['gray'], fontweight='bold')
@@ -94,7 +95,7 @@ def decision_chain():
             ax.text(58.5, y + 1.7, rec, ha='center', va='center', fontsize=11, color=col, fontweight='bold' if red else 'normal')
         s3 = step >= 3
         ax.add_patch(Rectangle((31.8, -0.5), 37.9, 27.0, fc='none', ec=P['amber'], lw=2.2, ls='--', alpha=a(s3)))
-        ax.text(50.7, -3.0, 'Approval record: each decision has an owner', ha='center', va='center', fontsize=11.5, color=P['amber_d'], fontweight='bold', alpha=a(s3))
+        ax.text(50.5, -2.9, 'Approval record: each decision has an owner', ha='center', va='center', fontsize=10.5, color=P['amber_d'], fontweight='bold', alpha=a(s3))
         save(fig, f'decision_chain_step{step}')
 
 def chain_prob():
@@ -122,15 +123,15 @@ def chain_prob():
         save(fig, f'chain_prob_step{step}')
 
 def time_test():
-    fig, ax = plt.subplots(figsize=(5.8, 1.9))
-    fig.subplots_adjust(left=0.33, right=0.97, bottom=0.3, top=0.95)
+    fig, ax = plt.subplots(figsize=(5.9, 1.65))
+    fig.subplots_adjust(left=0.345, right=0.985, bottom=0.31, top=0.98)
     rows = [('Time the hazard leaves', 0.8461538462, P['green'], '0.85 s (1.10 m at 1.3 m/s)'), ('Out-of-loop takeover', 4.465, P['red'], '4.5 s: travels 5.8 m')]
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v, color=col, height=0.55)
         ax.text(-0.08, y, lab, ha='right', va='center', fontsize=12.5, fontweight='bold', color=P['text'])
         ax.text(v + 0.08, y, txt, ha='left', va='center', fontsize=12.5, color=col, fontweight='bold')
-    ax.set_xlim(0, 8.2)
+    ax.set_xlim(0, 7.6)
     ax.set_ylim(-0.6, 1.6)
     ax.set_yticks([])
     ax.set_xlabel('Seconds', fontsize=12)
@@ -150,10 +151,11 @@ def queue():
             r, w, _ = Q[k]
             sh = k in pts
             ax.plot([k], [w / 60], 'o', color=P['red'], ms=9, alpha=a(sh))
-            tx, ty = {10: (3.0, 4.0), 20: (12.0, 7.4), 32: (17.5, 12.2)}[k]
-            ax.annotate(f"{ {10: '10', 20: '20', 32: '32'}[k]} machines\n{ {10: '0.25', 20: '0.50', 32: '0.80'}[k]} busy, { {10: '1', 20: '3', 32: '12'}[k]} min", xy=(k, w / 60), xytext=(tx, ty), ha='left', va='bottom', fontsize=14, color=P['red_d'], alpha=a(sh), linespacing=1.0, arrowprops=dict(arrowstyle='-', color=P['red'], lw=1.0, alpha=a(sh)))
+            tx, ty = {10: (3.0, 4.0), 20: (12.0, 7.4), 32: (14.5, 11.9)}[k]
+            ax.annotate(f"{ {10: '10', 20: '20', 32: '32'}[k]} machines\n{ {10: '0.25', 20: '0.50', 32: '0.80'}[k]} busy, { {10: '1', 20: '3', 32: '12'}[k]} min", xy=(k, w / 60), xytext=(tx, ty), ha='left', va='bottom', fontsize=14, color=P['red_d'], alpha=a(sh), linespacing=1.2, arrowprops=dict(arrowstyle='-', color=P['red'], lw=1.0, alpha=a(sh)))
         ax.set_xlim(0, 34)
         ax.set_ylim(0, 15)
+        ax.set_yticks([0, 5, 10, 15])
         ax.tick_params(labelsize=14)
         ax.set_xlabel('Machines per assistant', fontsize=15)
         ax.set_ylabel('Mean wait (min)', fontsize=15)
@@ -161,7 +163,7 @@ def queue():
 
 def ladder():
     road = ['Testing with a\nsafety driver', 'Driverless\ntesting', 'Deployment to\nthe public']
-    floor = ['Commissioning\nwith a spotter', 'Unattended in a\nzone people avoid', 'Open floor\namong workers']
+    floor = ['Commissioning\nwith a spotter', 'Unattended, in a\nclosed zone', 'Open floor\namong workers']
     for step in (1, 2):
         fig, ax = canvas(6.0, 2.7, (0, 60), (0, 28))
         s2 = step >= 2
@@ -233,9 +235,9 @@ def fines():
     save(fig, 'fines')
 
 def detect_data():
-    fig = plt.figure(figsize=(6.0, 2.8))
-    ax1 = fig.add_axes([0.2, 0.2, 0.3, 0.68])
-    ax2 = fig.add_axes([0.69, 0.2, 0.3, 0.68])
+    fig = plt.figure(figsize=(6.8, 2.45))
+    ax1 = fig.add_axes([0.185, 0.205, 0.285, 0.665])
+    ax2 = fig.add_axes([0.70, 0.205, 0.285, 0.665])
     li = {'YOLOX': (12.64, 42.47), 'RetinaNet': (14.36, 44.33), 'Faster RCNN': (5.24, 26.06), 'Cascade RCNN': (5.12, 26.57), 'ALFNet': (36.62, 53.47), 'CSP': (37.74, 50.42), 'MGAN': (33.58, 46.53), 'PRNet': (44.69, 61.25)}
     names = list(li)
     for i, k in enumerate(names):
@@ -252,7 +254,7 @@ def detect_data():
     ax1.text(3, 8.15, 'adults', color=P['slate'], fontsize=11, fontweight='bold')
     ax1.text(38, 8.15, 'children', color=P['red'], fontsize=11, fontweight='bold')
     ax1.set_ylim(-0.6, 8.9)
-    ax1.set_title('Li et al. 2025, Table 7', fontsize=11.5, loc='left', x=-0.55, pad=14)
+    ax1.set_title('Li et al. 2025, Table 7', fontsize=11.5, loc='left', x=0, pad=8)
     w = {'Faster R-CNN R-50-C4': (64.5, 53.6), 'Faster R-CNN R-50-FPN': (63.1, 53.6), 'Faster R-CNN R-101-FPN': (70.0, 57.3), 'Faster R-CNN X-101-FPN': (69.8, 62.1), 'Mask R-CNN R-50-C4': (66.9, 51.5), 'Mask R-CNN R-50-FPN': (67.6, 51.2), 'Mask R-CNN R-101-FPN': (65.6, 55.2), 'Mask R-CNN X-101-FPN': (69.2, 62.9)}
     wn = list(w)
     short = [s.replace('Faster R-CNN ', 'Faster ').replace('Mask R-CNN ', 'Mask ') for s in wn]
@@ -268,9 +270,9 @@ def detect_data():
     ax2.set_xlabel('AP75 (%)', fontsize=11)
     ax2.tick_params(axis='x', labelsize=10.5)
     ax2.text(46.2, 8.15, 'darker', color=P['red'], fontsize=11, fontweight='bold')
-    ax2.text(62, 8.15, 'lighter skin', color=P['slate'], fontsize=11, fontweight='bold')
+    ax2.text(75, 8.15, 'lighter skin', ha='right', color=P['slate'], fontsize=11, fontweight='bold')
     ax2.set_ylim(-0.6, 8.9)
-    ax2.set_title('Wilson et al. 2019, Table 4', fontsize=11.5, loc='left', x=-0.62, pad=14)
+    ax2.set_title('Wilson et al. 2019, Table 4', fontsize=11.5, loc='left', x=0, pad=8)
     save(fig, 'detect_data')
 
 def miss_frames():
@@ -319,7 +321,7 @@ def shortfall():
                 ax.plot([x_person], [row[4]], 'o', color=col, ms=10, alpha=a(sh), zorder=5)
                 g = rows.index(row)
                 ax.annotate(f"seen in {_VALS[f'g{g}_pct']}%: {_VALS[f'g{g}_vi']} m/s, {_VALS[f'g{g}_e']} J", xy=(x_person, row[4]), xytext=(0.52, 0.44 if k == 1 else 0.68), ha='right', va='center', fontsize=14, color=col, fontweight='bold', alpha=a(sh), arrowprops=dict(arrowstyle='-', color=col, lw=1.0, alpha=a(sh)))
-        ax.text(0.03, 0.06, 'seen in 95%:\nstops short', fontsize=14, color=P['slate'], fontweight='bold')
+        ax.text(0.03, 0.06, 'seen in 95%:\nstops in time', fontsize=14, color=P['slate'], fontweight='bold')
         ax.axvline(x_person, color=P['text'], lw=1.4, ls='--')
         ax.text(x_person - 0.02, 1.45, 'person', ha='right', fontsize=14)
         ax.set_xlim(0, x_person * 1.04)
@@ -339,12 +341,13 @@ def li_conv():
         dr, vi, ei = ({'YOLOX': 108.3333333, 'RetinaNet': 108.3333333, 'Faster RCNN': 65.0, 'Cascade RCNN': 65.0, 'ALFNet': 108.3333333, 'CSP': 65.0, 'MGAN': 65.0, 'PRNet': 130.0}[k], {'YOLOX': 0.6582805886, 'RetinaNet': 0.6582805886, 'Faster RCNN': 0.5099019514, 'Cascade RCNN': 0.5099019514, 'ALFNet': 0.6582805886, 'CSP': 0.5099019514, 'MGAN': 0.5099019514, 'PRNet': 0.7211102551}[k], {'YOLOX': 79.73333333, 'RetinaNet': 79.73333333, 'Faster RCNN': 47.84, 'Cascade RCNN': 47.84, 'ALFNet': 79.73333333, 'CSP': 47.84, 'MGAN': 47.84, 'PRNet': 95.68}[k])
         is_worked = (k == 'YOLOX')
         ax.barh(y, dr, color=P['red_d'] if is_worked else P['red'], alpha=1.0 if is_worked else 0.78, height=0.64)
-        ax.text(dr + 3, y, f'+{row.extra_frames} fr: {vi:.2f} m/s, {ei:.0f} J', va='center', fontsize=11.5, fontweight='bold' if is_worked else 'normal', color=P['red_d'])
+        ax.text(dr + 3, y, f'{dr:.0f} mm', va='center', fontsize=12, fontweight='bold' if is_worked else 'normal', color=P['red_d'])
     ax.set_yticks(range(len(names)))
     ax.set_yticklabels(names[::-1], fontsize=11.5)
-    ax.set_xlim(0, 290)
+    ax.set_xlim(0, 160)
+    ax.set_xticks([0, 50, 100, 150])
     ax.tick_params(axis='x', labelsize=11.5)
-    ax.set_xlabel('Modeled clearance lost (mm) at 1.3 m/s', fontsize=12)
+    ax.set_xlabel('Modeled clearance lost at 1.3 m/s (mm)', fontsize=12)
     save(fig, 'li_conv')
 
 def intervals():
@@ -400,7 +403,7 @@ def retention():
             for s0 in starts:
                 ax.barh(0, window_s / 3600 * 6, left=s0 / 3600, color=P['green'], height=0.56)
         if step >= 3:
-            ax.text(day_h / 2, -0.62, '1.0% kept (96x cut); auto-purged on expiry', ha='center', va='center', fontsize=13.5, color='#047857', fontweight='bold', bbox=dict(boxstyle='round,pad=0.25', fc='#DCFCE7', ec=P['green'], lw=1.3))
+            ax.text(day_h / 2, -0.62, '1% of the footage is kept', ha='center', va='center', fontsize=13.5, color='#047857', fontweight='bold')
         ax.text(-0.4, 1, 'Continuous', ha='right', va='center', fontsize=15, fontweight='bold')
         ax.text(-0.4, 0, 'Triggered', ha='right', va='center', fontsize=15, fontweight='bold')
         ax.set_xlim(0, day_h)

@@ -59,32 +59,28 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture shifts from training efficiency to serving deployed models. It begins inside one eight-GPU serving replica, meaning a single complete copy of the model, and scales out to a fleet of replicas under live traffic. Serving capacity depends on how often the fleet returns acceptable responses on time. For a language model, memory for attention state limits how many requests a replica can admit.
+  Last lecture kept a fleet busy with work that was always waiting. A deployed model has a different job, because requests arrive when users send them and each user is waiting for an answer. This lecture asks how many requests a fleet can answer on time, and what each answer costs. We begin inside one replica, which is a single complete copy of the model running on eight GPUs, and later spread traffic over many replicas. For a language model, the limit we will keep meeting is memory. Every conversation in progress must keep its attention state on the GPU until the answer is finished.
 
-  \notecue{Teach}{Read the thesis aloud once. The full lecture runs about 71.5 minutes. Skipping optional slides leaves a 60-minute core path. To fit 50 minutes, cut the model-class table, reasoning-budget slide, and open questions first, and trim pair discussions.}
-
-  \notecue{Next}{Next, predict how a model's one-time training bill compares with a single year of serving it.}
+  \notecue{Teach}{The full lecture runs about 71.5 minutes, and the core path about 60. For 50 minutes, cut the model-class table, the reasoning slide, and the open questions first, then shorten the pair discussions.}
 }
 \mlsystitle{Serving at Scale}{Serving capacity is the rate at which a fleet returns acceptable responses on time. For language models, memory for attention state bounds that rate.}{cover_inference_blueprint.png}
 
 \begin{frame}{Predict: training or a year of serving?}
   \mlsysactivity{Predict}{2 min}
-  \centering
+  \vspace*{-0.35cm}\centering
   \mlsyssteps[width=0.95\textwidth,height=4.4cm,keepaspectratio]{hook_step}{3}\\[0.15cm]
   {\small 1 million daily users, 50 requests each, \$0.001 per request (scenario input)}\\[0.15cm]
   {\normalsize\choice{A}{about \$2M}\qquad\choice{B}{about \$5M}\qquad\answerat{3}{C}{about \$18M}\qquad\choice{D}{about \$200M}}
   \mlsyscredit{Serving at Scale, Napkin Math 10.1 (cost per request assumed in the chapter).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Training is paid once per model version, whereas serving recurs on every request. Suppose a team spends \$2M to train a 70-billion-parameter (70B) model, and on H100 GPUs one million daily users send 50 requests each at an assumed \$0.001 per request. Before reading on, choose the first year's serving bill from A (\$2M), B (\$5M), C (\$18M), or D (\$200M).
+  We start with the bill, because it shows why serving deserves a lecture of its own. A team pays to train a model once, but it pays to serve the model every time someone sends a request. Suppose the training run for a 70-billion-parameter (70B) model cost \$2 million. The service then attracts one million users a day, each sending 50 requests, and we assume that each request costs a tenth of a cent. Choose the answer closest to the first year's serving bill.
 
-  \notecue{Check}{The answer is C. At 50 million requests per day, the service runs 18.25 billion requests a year for \$18.25M, or 9.1$\times$ training. Cutting request cost by 10\% saves roughly \$1.8M yearly, nearly repaying training. Option C holds because serving scales linearly with traffic. A tempting answer is A, because training's peak GPU count is easy to mistake for lifetime spend.}
+  \notecue{Check}{The answer is C. One million users sending 50 requests each make 50 million requests a day, or about 18 billion a year. At a tenth of a cent each, the bill is \$18.25 million, roughly nine times the training run. A tenth of a cent looks negligible, which makes A or B seem safe, but it is paid on every request. Small savings count for the same reason, and cutting the cost by 10\% returns about \$1.8 million a year.}
 
-  \notecue{Watch for}{The \$0.001 per request is a scenario input from Napkin Math 10.1. Lower traffic or a larger training run reverses the ratio, and the closing synthesis prices serving from measured data.}
+  \notecue{Watch for}{The price per request is an assumption. At the end of the lecture we compare it with a price derived from measurements.}
 
-  \notecue{Teach}{Take a vote on A through D before revealing the third bar.}
-
-  \notecue{Next}{Next, examine the eight-GPU 70B reference replica and Azure traffic trace that anchor every calculation.}
+  \notecue{Teach}{Take a vote on A through D before revealing the serving bar.}
 }
 \end{frame}
 
@@ -98,9 +94,9 @@
     \begin{column}{0.53\textwidth}
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{mlsysaccent}\footnotesize
         \textbf{Reference replica}\\[0.04cm]
-        70B model, grouped-query attention (GQA: 8 shared KV heads)\\
-        8$\times$ H100, 80 GB binary (85.9 GB) HBM each\\
-        FP16 weights: 141.2 GB (70.6B $\times$ 2 B; $\approx$ 17.6 GB/GPU)
+        70B model with grouped-query attention (GQA)\\
+        8$\times$ H100, each sold as 80 GB (85.9 decimal GB)\\
+        FP16 weights: 141.2 GB, split across the 8 GPUs
       \end{mlsyscard}
       \vspace{0.08cm}
       \begin{mlsyscard}[top=0.18em,bottom=0.18em]{datastroke}\footnotesize
@@ -113,11 +109,11 @@
   \mlsyscredit{Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons. Replica: Serving at Scale, \S10.7. Trace: Azure LLM inference trace 2023 (Patel et al., ISCA 2024), CC BY.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  To price serving from real hardware and traffic rather than an assumed rate, the running case pairs one reference replica with one measured trace. The replica runs a 70.6B grouped-query attention model, where groups of query heads share 8 key-value (KV) heads to cut attention memory, on one 8$\times$ H100 node. Its FP16 weights total 141.2 GB ($70.6\text{B} \times 2\text{ B}$), about 17.6 GB per GPU. Each 80 GB binary nameplate H100 holds 85.9 decimal GB of HBM, giving 687.2 decimal GB per node (derived, using decimal GB throughout). The photo shows an HGX B200 baseboard with the same eight-GPU NVLink layout. Traffic comes from Microsoft's 2023 Azure LLM inference trace (Patel et al., ISCA 2024), an open cloud production dataset grounding serving design in real request lengths. Its one-hour chat sample logs 19,366 requests, about 5.38 requests per second (req/s), with medians of 1,020 prompt and 129 answer tokens.
+  To replace that assumed price, we need a real machine and real traffic, and the rest of the lecture uses the same pair. The machine is one node with eight H100 GPUs, holding one copy of a 70B model. Its 70.6 billion weights take two bytes each, or 141.2 GB. No single H100 can hold that much, so the weights are split across all eight. The photo shows a newer board that joins eight GPUs in the same way.
 
-  \notecue{Watch for}{The Azure trace samples a larger production service, so 5.38 req/s reflects sample volume rather than total service load.}
+  The traffic comes from Microsoft, which published an hour of requests sampled from its Azure language-model service in 2023 (Patel et al., ISCA 2024). In that sample, a typical user sent about a thousand tokens and received a little over a hundred back. The total length matters to us because, as we will see, a replica must hold every one of those tokens in memory.
 
-  \notecue{Next}{Next, recall Lecture 9's ML goodput to see what is missing when responses have deadlines.}
+  \notecue{Watch for}{An H100 is sold as 80 GB, counted in binary units. The same memory is 85.9 GB in the decimal units used here, so the node holds 687.2 GB.}
 }
 \end{frame}
 
@@ -132,22 +128,17 @@
       None of them sees a deadline.}
     \end{column}
     \begin{column}{0.43\textwidth}
-      \centering\uncover<2->{\safeimg[width=\textwidth,height=2.1cm,keepaspectratio]{recall_slo_filter.pdf}}\\[0.15cm]
-      \uncover<3->{\begin{mlsyscard}[top=0.2em,bottom=0.2em]{mlsysaccent}\footnotesize
-        \textbf{Today:} count completed requests that meet the endpoint's requirements for acceptance and latency.
-      \end{mlsyscard}}
+      \centering\uncover<2->{\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{recall_slo_filter.pdf}}
     \end{column}
   \end{columns}
   \mlsyscredit{Lecture 9 (Fleet Efficiency): ML goodput and its three factors.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Before sizing that replica for live traffic, test whether Lecture 9's efficiency yardstick still applies. Recall the three factors of ML goodput from Lecture 9 and decide which one sees a request that arrives too late, since a busy replica can still produce useless work if answers miss deadlines.
+  Lecture 9 gave us a way to judge whether a fleet uses its hardware well. Before we apply it to this replica, we should check that it still measures the right thing. Name the three factors of ML goodput, and then decide which of them would notice a request that finished after its user had given up.
 
-  \notecue{Check}{The three factors are scheduling ($S$), runtime ($R$), and program goodput ($P$), measured via model FLOPs utilization (MFU) or model bandwidth utilization (MBU). None catches a late response. Runtime or program goodput is a tempting answer because both track execution efficiency, yet all three measure capacity conversion rather than deadline compliance. A replica at 90\% MBU that delivers half its answers late loses half its useful output. Service-level objective (SLO) goodput counts completed requests per second that meet the endpoint's acceptance and latency requirements for a fixed request mix. A ranking service can count an acceptable list delivered by its deadline.}
+  \notecue{Check}{The factors are scheduling, runtime, and program goodput, and none of them would notice. Each one measures how much of the fleet's capacity turns into computation, and a late answer takes as much computation as one that arrives on time. Runtime and program goodput look like candidates because both describe how well the hardware runs, but neither knows when the answer was due. Serving therefore needs another measure on top. A service-level objective (SLO) states what the endpoint promises, such as a limit on response time. SLO goodput counts only the acceptable responses per second that keep the promise.}
 
-  \notecue{Teach}{Give 45 seconds for recall before revealing the equation and the SLO filter diagram.}
-
-  \notecue{Next}{Next, preview the five segments of the lecture, moving from one replica out to a full serving fleet.}
+  \notecue{Teach}{Give 45 seconds for recall before revealing the equation and the diagram.}
 }
 \end{frame}
 
@@ -157,11 +148,11 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Define SLO goodput and serving tax; read a latency frontier.
-        \item Size concurrency with Little's law and iteration-level batching.
-        \item Budget KV memory for admission and pick the lever per factor.
-        \item Split phases, shard replicas, and test decode against its target.
-        \item Route, contain, and scale a replica fleet under real traffic.
+        \item Measure capacity by counting only on-time responses.
+        \item Estimate how many requests are open at once, and choose how to batch them.
+        \item Calculate how many requests fit in GPU memory.
+        \item Split a request's work across GPUs and still meet its target.
+        \item Route traffic and add replicas so that the slowest requests still arrive on time.
       \end{itemize}
     \end{column}
     \begin{column}{0.31\textwidth}
@@ -171,11 +162,11 @@
   \fleetterm{$T_{\text{compute}}/N$ and $T_{\text{sync}}(N)$}{Compute ($C_1$) and Coordination ($C_3$)}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  A fleet may keep its GPUs busy and still return too few acceptable responses on time. How much does each response that meets the contract cost? The five goals map one-to-one onto the lecture's five segments in the Runtime and Serving layer. The first four segments analyze one eight-GPU reference replica, and the final segment routes, isolates, and scales a fleet of replicas. In the Fleet Law and C$^3$ taxonomy, this lecture acts primarily on $T_{\text{compute}}/N$ and $T_{\text{sync}}(N)$ across Compute ($C_1$) and Coordination ($C_3$).
+  SLO goodput gives us the question for the day. How many requests can the fleet answer within its contract, and what does each of those answers cost? We take it in five steps. First we state what the contract promises. Then we ask how many requests should share the hardware at once, and how many of them fit in memory. After that we look inside a request, at its two phases and at the GPUs that split the work. These four steps stay within a single replica, and the last one spreads live traffic over a fleet of them.
+
+  In the Fleet Law, the lecture works mostly on two terms. Sharing and splitting the work changes the compute term, and the waiting that appears when GPUs or replicas must coordinate belongs to the synchronization term.
 
   \notecue{Teach}{Read the Fleet Law and C$^3$ line aloud once.}
-
-  \notecue{Next}{The endpoint's contract determines which completions count. The next section applies that rule to a streaming service.}
 }
 \end{frame}
 
@@ -184,27 +175,24 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  To turn deadlines into a capacity measure, Section 1 answers what counts as a served request. It splits first-token and per-token budgets, defines SLO goodput and the serving tax, and reads a measured throughput-latency frontier.
-
-  \notecue{Next}{Next, decompose a single streamed LLM request into its first-token budget and per-token cadence budget.}
+  A request can finish and still be useless to the person who sent it, so we first decide which requests count. This section defines the timing promises a streaming service makes and measures capacity by them. It then shows how much output a GPU gives up when the promises are tight.
 }
 \mlsysdivider{What counts as a served request?}{Serving at Scale, \S10.1 to \S10.4}
 \section{Contract}
 
 \begin{frame}{A streamed response has a first-token budget and a cadence budget}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=3.9cm,keepaspectratio]{lifecycle_step}{3}\\[0.05cm]
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{lifecycle_step}{3}\\[0.05cm]
   {\small TTFT: time to first token.\quad TPOT: time per output token.\quad TBT: one gap between tokens.}\\[0.1cm]
-  {\footnotesize\textcolor{midgray}{Real log, Azure:}\enspace\texttt{TIMESTAMP,ContextTokens,GeneratedTokens}\\
-  \texttt{2023-11-16 18:15:46.6805900,374,44}}
+  {\footnotesize\textcolor{midgray}{Azure log row (time, prompt tokens, output tokens):}\enspace\texttt{2023-11-16 18:15:46.6805900,374,44}}
   \mlsyscredit{Serving at Scale, \S10.1 (figure 1) and \S10.2. Log: Azure LLM inference trace 2023 (Patel et al., ISCA 2024), CC BY. Explore: Inference Lifecycle (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Because a user judges both when an answer starts and how smoothly it streams, one request spends separate first-token and cadence budgets. First, routing, queueing, and prefill produce the first token, where prefill runs one forward pass over the prompt to populate the KV cache of stored key and value vectors. That total wait is time to first token (TTFT), so queueing spends TTFT directly. Next, decode emits one token per iteration. Time per output token (TPOT) is the mean gap between tokens, lengthened by concurrent requests sharing each step, whereas time between tokens (TBT) measures each individual gap and catches a visible stall that a healthy mean TPOT hides. The Azure log row records an arrival timestamp, 374 prompt tokens setting prefill work and TTFT, and 44 generated tokens setting how long the request holds a decode slot.
+  A person watching a chatbot notices two things, how long it takes to begin and whether the words then arrive smoothly. The strip follows one request from left to right. The request is routed and waits in a queue. Then comes prefill, in which the model reads the whole prompt in one pass and stores its keys and values in the KV cache. Prefill produces the first token, so everything up to that point counts toward the time to first token (TTFT).
 
-  \notecue{Watch for}{A faster decode kernel shrinks neither queueing delay before prefill nor TBT stalls caused when another request's long prefill enters the batch.}
+  After that the model decodes, producing one token per step. The average gap between tokens is the time per output token (TPOT). An average can hide trouble, though. If one gap is very long, the text freezes on the screen while the average still looks healthy. Services therefore also track the time between tokens (TBT), one gap at a time. The log row shows what a provider records, here a prompt of 374 tokens and an answer of 44.
 
-  \notecue{Next}{Next, compare two serving configurations to see why raw completed throughput misranks systems when deadlines matter.}
+  \notecue{Watch for}{A faster decode step does not fix a slow start, because the queue and prefill come before any decoding.}
 }
 \end{frame}
 
@@ -213,12 +201,9 @@
   \vspace*{-0.12cm}
   \begin{columns}[c]
     \begin{column}{0.48\textwidth}
-      \begin{mlsyscard}[top=0.16em,bottom=0.16em]{mlsysaccent}\footnotesize
-        \textbf{Same mix, same TTFT and TPOT targets}\\
-        X: 1,200 req/s completed, 70\% on time\\
-        Y: 1,000 req/s completed, 95\% on time
-      \end{mlsyscard}\par\vspace{0.08cm}
-      \centering\mlsyssteps[width=\textwidth,height=2.1cm,keepaspectratio]{slo_vote_step}{2}
+      \centering{\small Same mix, same TTFT and TPOT targets\\
+      X completes 1,200 req/s, Y completes 1,000}\\[0.1cm]
+      \mlsyssteps[width=\textwidth,height=3.6cm,keepaspectratio]{slo_vote_step}{2}
     \end{column}
     \begin{column}{0.48\textwidth}
       \small
@@ -230,16 +215,16 @@
   \end{columns}
   \vspace{0.08cm}
   \uncover<3->{\centering\footnotesize SLO goodput counts completions per second meeting the endpoint's targets for a fixed mix.\par}
-  \mlsyscredit{Serving at Scale, \S10.3.1 and its self-check.}
+  \mlsyscredit{Serving at Scale, \S10.3.1 (SLO goodput). Rates are illustrative, chosen for this vote.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Suppose both configurations return acceptable answers and the streaming endpoint sets targets for TTFT and TPOT. On the same request mix and targets, configuration X completes 1,200 req/s with 70\% on time, whereas configuration Y completes 1,000 req/s with 95\% on time. Before reading on, choose A, B, or C for higher capacity.
+  With the timing promises defined, we can compare two systems that make them. Both configurations serve the same mix of requests under the same TTFT and TPOT targets. Configuration X completes 1,200 requests per second, and 70\% of them are on time. Configuration Y completes 1,000, and 95\% are on time. Decide which one has more capacity.
 
-  \notecue{Check}{The answer is B. Configuration Y delivers 950 on-time req/s, compared with 840 for X, and late requests earn zero useful capacity no matter how busy the GPUs stayed. A tempting answer is A, which reflects the training habit of maximizing raw throughput without deadlines. Here a stream must meet both timing targets to count. The mix must stay fixed because a 2,000-token prompt requires far more work than a 20-token prompt. Sitting atop Lecture 9's ML goodput, SLO goodput is the capacity yardstick for every mechanism ahead.}
+  \notecue{Check}{The answer is B. Y delivers 950 useful answers per second and X delivers 840. Choosing X means counting every completed request. That habit comes from training, where a slow step still moves the job forward. Here a late answer has used the GPU without helping its user. The comparison is fair only because both configurations serve the same mix. A 2,000-token prompt takes far more work than a 20-token one, so a system given easier requests would look better without being better.}
 
   \notecue{Teach}{Run a one-minute pair vote on A, B, or C before revealing the calculation and definition.}
 
-  \notecue{Next}{Next, break down the serving tax that consumes latency outside the model forward pass.}
+  \notecue{Next}{If late requests earn nothing, we need to know where a request's time goes.}
 }
 \end{frame}
 
@@ -250,15 +235,15 @@
   \mlsyscredit{Serving at Scale, \S10.3.2 and equation 1 (illustrative budget).}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Meeting an SLO requires budgeting the full request path rather than model execution alone. Inside an illustrative 100 ms end-to-end target, a 70 ms model forward pass leaves only 30 ms for everything else, called the serving tax, split into four non-model terms. Four sequential network hops at 50 to 500 $\mu$s each cost 0.2 to 2 ms under Lecture 3's $\alpha$-$\beta$ model ($\alpha + \text{bytes}/\beta$). Serialization (converting structured payloads into wire format and back), routing, and collecting replies across multiple backends add further overhead, and queueing delay grows steeply as utilization approaches capacity. Adding replicas shrinks queueing, whereas colocating adjacent services on one host removes network hops.
+  A request is late when everything along its path adds up to more than the target, so we add up the path. Suppose the target is 100 ms and the model needs 70 ms to run. The remaining 30 ms must pay for everything else, which the chapter calls the serving tax. The request crosses the network, and the four exchanges here take at most 2 ms. Its data is packed into messages and unpacked again, which is serialization. A router chooses a replica, and a gateway may have to collect results from several services.
 
-  \notecue{Watch for}{Microbenchmarks of model kernels measure only $T_{\text{model}}$, whereas users experience the full sum along the request path.}
+  Whatever time is left covers waiting in a queue. Queueing deserves the most attention, because it grows steeply as a replica approaches full load. Each part also has its own remedy. More replicas shorten the queue, while placing two services on the same host removes a network hop.
 
-  \notecue{Next}{Next, measured InferenceX benchmark data shows how sharply tightening the per-user speed contract reduces per-GPU output.}
+  \notecue{Watch for}{A benchmark of the model alone sees only the 70 ms, but the user waits for the whole sum.}
 }
 \end{frame}
 
-\begin{frame}{B200 output falls 30-fold as the minimum user rate rises}
+\begin{frame}{Faster streams cut the output of a B200 GPU 30-fold}
   \begin{columns}[c]
     \begin{column}{0.73\textwidth}
       \centering
@@ -275,13 +260,13 @@
   \mlsyscredit{InferenceX (SemiAnalysis), DeepSeek-R1, FP8, 1,024 tokens in and out, snapshot 2026-10-12, via MLSysIM; Serving at Scale, \S10.6.2. Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  How steeply does the latency contract move real throughput? SemiAnalysis's open InferenceX benchmark tests serving stacks across frameworks, parallel layouts, and accelerators on DeepSeek-R1, a mixture-of-experts reasoning model, at FP8 (1,024 input and 1,024 output tokens). Each point is a measured configuration. For example, the B200 run in the log row sustains 17.84 tok/s/user at the median and 1,073.49 tok/s/GPU. Raising the minimum median user rate from 13 to 100 tok/s cuts the best observed B200 output from 6,256 to 208 tok/s/GPU. Larger batches can raise aggregate output while slowing each stream.
+  A tight contract leaves less room for delay, and it also lowers what a GPU can produce. This chart measures how much. InferenceX is an open benchmark that runs DeepSeek-R1, a large reasoning model, on many GPUs and software settings. Each dot is one tested setup. To the right, each user's text streams faster. Higher up, the GPU produces more text in total. Every line falls, because a GPU reaches high output by serving many users together, and a larger group makes each user wait longer for the next token.
 
-  For a minimum of 50 tok/s/user, consider the measured points on or to the right of the dashed line. The best H100 run delivers 82 tok/s/GPU at a median of 61.6 tok/s/user. The best GB200 NVL72 run delivers 3,653 tok/s/GPU at 61.7 tok/s/user. The observed throughput ratio is 44.5$\times$, while peak dense FP8 compute per GPU differs by about 2.5$\times$. The benchmark varies memory, interconnect, and software together.
+  The dashed line marks a promise of 50 tokens per second. To compare GPUs, hold that promise fixed and look to the right of the line. The circled GB200 run delivers 44.5 times the output of the circled H100 run, although its peak arithmetic is only about 2.5 times higher. Memory, network, and software all differ too, so the chart cannot say which one earns the rest.
 
-  \notecue{Watch for}{The lines join observations. A point where a line crosses the target can fall between two tested configurations.}
+  \notecue{Watch for}{The lines only connect tested setups. A point between two dots has not been measured.}
 
-  \notecue{Next}{Section 1 defined capacity as SLO goodput inside a contract; Section 2 turns to batching and concurrency.}
+  \notecue{Teach}{The raw row is one B200 dot, at 17.84 tokens per second per user and 1,073 per GPU.}
 }
 \end{frame}
 
@@ -290,14 +275,12 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 2 answers how long requests should wait to share a step. It derives the batching knee past which weight reuse saturates, uses Little's law to size requests in flight, and removes fixed-batch slot waste with iteration-level batching.
-
-  \notecue{Next}{Next, derive the batching knee where fixed per-batch work matches marginal per-request work.}
+  The benchmark showed that a GPU produces more when users share it, and that the users pay for sharing in speed. This section asks how large the group should be and how long a request should wait to join it. We begin with the reason sharing helps at all.
 }
 \mlsysdivider{How long should a request wait to share a step?}{Serving at Scale, \S10.6}
 \section{Batching}
 
-\begin{frame}{Throughput saturates past a knee near $t_0 / t_{\text{req}}$}
+\begin{frame}{Past the knee, a larger batch adds little throughput}
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
       \small Batch service time\\[0.05cm]
@@ -313,11 +296,11 @@
   \mlsyscredit{Serving at Scale, \S10.6.2 and Napkin Math 10.2 (assumed service times).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Grouping requests amortizes one-time step costs across more outputs, yet larger batches eventually stop paying off. In this linear batch service model, each batch pays a fixed cost $t_0$ once for weight reads and kernel launches, plus $t_{\text{req}}$ per request. Throughput is $X(B) = B / (t_0 + B t_{\text{req}})$, climbing steeply while $t_0$ dominates and saturating toward $1 / t_{\text{req}}$. The knee at $B = t_0 / t_{\text{req}}$ marks half peak throughput, where fixed and variable costs match. A vision model with 2 ms fixed cost and 1 ms per image hits its knee at $B = 2$. For LLM decode, streaming 140 GB across one H100's 3.35 TB/s memory takes 41.8 ms, or about 40 ms fixed. Adding 0.5 ms per sequence for KV reads puts its knee near 80. Spreading weights across 8 GPUs divides both terms by 8, leaving the knee unchanged.
+  Sharing helps because part of the work costs the same however many requests take part. To produce a token, the GPU reads the model's weights from memory, and one read can serve every request in the batch. That fixed cost is $t_0$. Each request then adds a little work of its own, $t_{\text{req}}$. In a small batch the fixed cost dominates, so each added request is nearly free and throughput climbs. In a large batch the requests' own work dominates, and adding more gains little.
 
-  \notecue{Watch for}{The knee is only a candidate operating point. Production batches also wait to form and must fit inside the latency budget remaining after queueing.}
+  The knee lies where the two costs are equal, so its batch size is their ratio. The vision model reaches it at 2 images. The language model reaches it near 80, because streaming the weights takes about 40 ms on one H100 while each added sequence costs only half a millisecond. Spreading the model over eight GPUs shortens both costs equally, so the knee stays where it is.
 
-  \notecue{Next}{Next, measured B200 data tests how rising concurrency trades per-GPU output against per-user speed.}
+  \notecue{Watch for}{The knee is a starting point for choosing a batch. The batch must still finish in the time left after queueing.}
 }
 \end{frame}
 
@@ -327,28 +310,25 @@
   \mlsyscredit{InferenceX (SemiAnalysis), DeepSeek-R1, FP8, B200 with SGLang, colocated; snapshot 2026-10-12, via MLSysIM.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Does production hardware obey that batching curve? Sweeping concurrency from 1 to 512 in InferenceX data for SGLang running DeepSeek-R1 in FP8 on eight B200 GPUs confirms the trade-off. Per-GPU output climbs 63$\times$, from 17 to 1,073 tok/s, while each user's stream slows 7.8$\times$, from 139 to 18 tok/s. Paired points at the same concurrency reflect different parallel layouts. A product requiring at least 50 tok/s per user caps concurrency near 64, well before per-GPU throughput saturates.
+  The knee came from a simple model with assumed times, so we check the trade against a real machine. This sweep runs DeepSeek-R1 on eight B200 GPUs and raises the number of requests served at once from 1 to 512. In the upper panel, the output of each GPU grows 63-fold. In the lower panel, the text reaching each user slows from 139 to 18 tokens per second. Where two dots share a column, the two setups divide the model across the GPUs differently.
 
-  \notecue{Watch for}{On hardware in production, the per-user latency target typically caps concurrency long before the throughput curve flattens.}
+  A product must choose a point along this sweep. If it promises each user 50 tokens per second, it has to stop near 64 requests, even though the GPUs could produce far more with a larger group. The promise to the user sets the batch size here, well before the hardware runs out.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and note that measured B200 runs confirm the analytical knee trade-off.}
-
-  \notecue{Next}{Next, apply Little's law to compare requests in flight for vision against streamed chat.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that measured B200 runs show the same trade as the knee model.}
 }
 \end{frame}
 
 \begin{frame}{Estimate: how many requests are in flight?}
   \mlsysactivity{Estimate}{2.5 min}
-  \vspace*{-0.22cm}
-  \begin{columns}[T]
+  \begin{columns}[c]
     \begin{column}{0.44\textwidth}
-      \begin{mlsyscard}[top=0.10em,bottom=0.10em]{mlsysaccent}\footnotesize
-        \textbf{Little's law:} in flight $=$ rate $\times$ mean time\\
-        1,000 req/s;\enspace Vision: 100 ms mean\\
-        Replica: batch 8 in 80 ms;\enspace 80\% util.\\
-        Chat: \textbf{211 output tok};\enspace 50 ms TPOT
-      \end{mlsyscard}\par\vspace{0.05cm}
-      \centering\uncover<3->{\safeimg[width=\textwidth,height=1.95cm,keepaspectratio]{littles_law_bars.pdf}}
+      \begin{mlsyscard}{mlsysaccent}\footnotesize
+        \textbf{Given: 1,000 requests per second}\\[0.05cm]
+        Vision: 100 ms in the system\\
+        Chat: 211 output tokens, 50 ms each\\
+        Vision replica: batches of 8 in 80 ms, kept at most 80\% busy
+      \end{mlsyscard}\par\vspace{0.25cm}
+      {\small\textbf{Little's law}\\ in flight $=$ rate $\times$ mean time}
     \end{column}
     \begin{column}{0.53\textwidth}
       \footnotesize
@@ -358,32 +338,30 @@
         \toprule
         & \textbf{Vision} & \uncover<3->{\textbf{Chat (decode)}} \\
         \midrule
-        Arrival rate & 1,000/s & \uncover<3->{1,000/s} \\
-        Mean service time & 0.10 s & \uncover<3->{\textbf{10.55 s} ($211\!\times\!50$ ms)} \\
-        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,550} (derived)} \\
+        Mean time & 0.10 s & \uncover<3->{10.55 s} \\
+        Requests in flight & \textbf{100} & \uncover<3->{\textbf{10,550}} \\
         \bottomrule
-      \end{tabular}\\[0.10cm]
-      Vision: $8 / 0.08 = 100$ req/s $\Rightarrow \lceil 1{,}000 / 80 \rceil = \mathbf{13}$ replicas.\\[0.08cm]}
-      \uncover<3->{Chat: \textbf{211 mean output tokens}, \textbf{decoding only} (excludes prefill, queueing).\\
-      \textcolor{midgray}{Each holds its KV cache for those 10.55 s.}}
+      \end{tabular}\\[0.35cm]
+      Vision: $8 / 0.08 = 100$ req/s per replica,\\ so $\lceil 1{,}000 / 80 \rceil = \mathbf{13}$ replicas.\\[0.25cm]}
+      \uncover<3->{Each chat holds its KV cache for all 10.55 s.}
     \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, Theorem 10.1. Chat line derived: Azure trace 2023 mean answer, 50 ms TPOT target of \S10.15.1 (illustrative).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  How many requests occupy a fleet at once? Little's law multiplies arrival rate by mean time in the system. At 1,000 req/s, vision averages 0.10 s, and one replica runs batch 8 in 80 ms under an 80\% fleet utilization target. Chat averages 211 Azure output tokens at 50 ms TPOT. Before reading on, estimate requests in flight for both and the vision replica count.
+  We have seen how requests share a step. We also need to know how many requests are open at the same moment, because each of them occupies the fleet. Little's law gives this number from two averages, the arrival rate and the time each request stays. A shop works the same way. With the same number of customers arriving, it is more crowded when each one stays longer.
 
-  \notecue{Check}{Vision keeps 100 requests in flight. One replica serves 100 req/s, needing $\lceil 1{,}000 / 80 \rceil = 13$ replicas at 80\% utilization (10 at full utilization). Chat spends 10.55 s decoding alone, excluding prefill and queueing, keeping 10,550 requests in flight (derived), each holding KV state. A tempting answer is 100 at equal queries per second (QPS), overlooking that streamed answers hold slots for seconds rather than tenths of a second, keeping over 100$\times$ more requests in flight.}
+  Two services each receive 1,000 requests per second. A vision request stays a tenth of a second, and a chat answer averages 211 tokens at 50 ms each. Estimate how many requests each has in flight, and how many vision replicas are needed.
 
-  \notecue{Watch for}{Little's law relates means only and says nothing about 99th-percentile (p99) tail latency.}
+  \notecue{Check}{Vision has 100 requests in flight and chat has 10,550. Equal arrival rates suggest equal crowds, but a chat stays over 100 times longer because its answer comes one token at a time. For the vision replicas, a batch of 8 in 80 ms gives 100 requests per second. Kept at most 80\% busy, each replica handles 80, so the service needs 13.}
 
-  \notecue{Teach}{Give pairs two minutes before revealing the table and bars.}
+  \notecue{Watch for}{Little's law describes averages. It says nothing about the slowest requests, such as the 99th percentile (p99).}
 
-  \notecue{Next}{Next, Azure answer lengths quantify how much slot time fixed batches waste.}
+  \notecue{Teach}{Give pairs two minutes before revealing the table.}
 }
 \end{frame}
 
-\begin{frame}{Fixed batches of eight idle half the slots on real chat}
+\begin{frame}{Fixed batches of eight leave half their slot time idle}
   \begin{columns}[c]
     \begin{column}{0.72\textwidth}
       \centering
@@ -399,26 +377,28 @@
   \mlsyscredit{Azure LLM inference trace 2023 (Patel et al., ISCA 2024), CC BY; batches of 8 consecutive requests (derived). Serving at Scale, eq.~4, Napkin Math 10.3. Photo: Tedder, CC BY 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Keeping so many chats in flight would be straightforward if every answer had the same length, yet real outputs vary widely. Across 19,366 measured answers in the Azure conversation trace, the median is 129 tokens, the mean is 211, and the maximum is 1,000, with two modes for short replies and replies near 400 tokens. Because a static batch holds every slot until its longest sequence finishes, the idle slot fraction equals $1 - \text{mean}/\text{max}$ (equation 4). The four-request illustration on the next slide wastes 37.5\% (a batch of four, unlike the eight-request trace bars below it). Grouping consecutive Azure conversation requests into fixed batches of 8 idles 50\% of slot time (derived). Azure's companion coding trace is even more heavy-tailed, with a larger maximum-to-mean ratio that leaves fixed batches of 8 idling 63\% (derived).
+  Thousands of open chats would be easy to batch if every answer had the same length, but the histogram shows a wide spread. Half of the answers in the Azure chat trace have 129 tokens or fewer, and a second group sits near 400. Now suppose a server takes eight requests and keeps the group fixed until all eight are finished. The longest answer decides when the batch ends. A request that finishes early leaves its slot empty, and no waiting request may take it.
 
-  \notecue{Watch for}{Idle share bounds the opportunity. How much a scheduler recovers depends on queued demand and available KV memory.}
+  The formula gives the wasted share. If the average answer in a batch is half as long as the longest one, half of the slot time is idle. That is the result when we group the real chat requests in eights. Azure's trace of coding requests is more uneven, and its batches leave 63\% of their slot time idle.
 
-  \notecue{Next}{Next, see how iteration-level batching eliminates this synchronization waste by refilling slots the moment any sequence finishes.}
+  \notecue{Watch for}{The idle share is the most a better scheduler could recover. A slot can be refilled only if another request is waiting and has room in memory.}
 }
 \end{frame}
 
-\begin{frame}{Iteration-level batching refills a slot when a request ends}
+\begin{frame}{Continuous batching refills a slot when a request ends}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.8cm,keepaspectratio]{cb_step}{3}\\[0.08cm]
-  {\small Measured: vLLM, 2 to 4$\times$ the throughput of FasterTransformer and Orca at similar latency.}
+  {\small Also called iteration-level batching. vLLM measured 2 to 4$\times$ the throughput of earlier engines.}
   \mlsyscredit{Serving at Scale, Napkin Math 10.3 and \S10.6.5; Yu et al., OSDI 2022 (Orca); Kwon et al., SOSP 2023 (vLLM). Explore: Continuous Batching Comparison (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To reclaim those idle slots, iteration-level (continuous) batching updates batch membership after every token step. Take four requests with 50, 200, 100, and 150 output tokens at 20 ms per iteration. Fixed batching holds every slot until R2 ends at iteration 200, idling 300 of 800 slot-iterations (37.5\%). Under iteration-level batching, when R1 finishes at iteration 50, R5 takes slot 1 while R2, R3, and R4 keep decoding; R6 joins at iteration 100 and R7 at 150, advancing seven requests in the same 200 iterations. Orca (Yu et al., OSDI 2022) introduced this scheduler, and vLLM (Kwon et al., SOSP 2023) paired it with paged KV memory (developed in Section 3). Combining iteration-level admission with paged KV memory as a whole-system design, vLLM reported 2 to 4$\times$ higher throughput at matched latency than FasterTransformer and Orca, provided prefilled requests are waiting and free KV blocks exist.
+  The waste came from a rule that nobody may join a batch until everybody has finished. Continuous batching drops that rule. The scheduler looks at the batch after every token and gives an empty slot to the next request in line.
 
-  \notecue{Watch for}{Returning R1's output early helps R1's latency, yet throughput rises only when another request refills the vacated slot.}
+  The picture shows four slots over 200 steps. Under the old rule, the blue requests would hold all four slots until the longest one, R2, finished, and the green areas would be idle. Here R5 takes the first slot as soon as R1 ends at step 50, and R6 and R7 fill in behind the others. Seven requests make progress in the time that used to serve four.
 
-  \notecue{Next}{Next, broaden the view beyond LLMs to see how each model class selects its own batching primitive.}
+  The Orca system introduced this scheduling in 2022. A year later vLLM combined it with a better way of storing the KV cache, which the next section explains, and reported two to four times the throughput of earlier engines at similar latency.
+
+  \notecue{Watch for}{Returning R1's answer early helps R1's user, but throughput rises only when another request takes the slot.}
 }
 \end{frame}
 
@@ -426,7 +406,7 @@
   \begin{columns}[c]
   \begin{column}{0.72\textwidth}
   \footnotesize
-  \begin{tabular}{@{}P{2.6cm}P{3.0cm}P{3.9cm}@{}}\toprule
+  \begin{tabular}{@{}P{2.75cm}P{2.5cm}P{4.45cm}@{}}\toprule
     \textbf{Workload} & \textbf{Batching} & \textbf{Limiting resource} \\\midrule
     Vision (CNN) & dynamic window & compute; batch of 32 to 256 \\[0.05cm]
     LLM decode & iteration-level & bandwidth and KV memory \\[0.05cm]
@@ -443,27 +423,26 @@
   \mlsyscredit{Serving at Scale, \S10.5.1 (tables 4 and 9); Gupta et al., HPCA 2020; Hazelwood et al., HPCA 2018. Photo: Pittigrilli, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Iteration-level batching solves variable-length LLM decode, yet serving at scale does not mean LLMs alone. On large consumer platforms, recommendation and ranking consume most inference cycles (Gupta et al. 2020; Hazelwood et al. 2018). Each workload's limiting resource dictates its batching primitive. Fixed-shape vision convolutional neural networks (CNNs) use dynamic time windows with batches of 32 to 256, whereas variable-length LLM decode uses iteration-level batching. Recommendation (Archetype B, Lecture 1's recommender workload) uses feature-parallel batching to group sparse embedding-table lookups (where each query fetches specific user and item rows) by destination shard under 10 ms. Speech endpoints stream 10 to 20 ms audio frames under real-time deadlines that keep batches small. Paged KV memory adds no value to vision or recommendation.
+  Continuous batching was designed for answers of unknown length, and not every model has that problem. The table asks what runs out first in four kinds of model, because that decides how to batch them. Images have a fixed size, so a vision service can wait briefly, collect a batch, and run it in one go. A recommender spends its time fetching small entries from very large tables of user and item data, so it groups its lookups by the server that holds them. Speech arrives as a stream of short audio frames, and each frame has a deadline, which keeps batches small.
 
-  \notecue{Teach}{For a 50-minute class, skip this table after noting that batching primitives follow each workload's limiting resource.}
+  Language models are only one row of this table. On large consumer platforms, recommendation and ranking can use most of the inference cycles (Gupta et al. 2020; Hazelwood et al. 2018).
 
-  \notecue{Next}{Next, examine how test-time reasoning tokens multiply both latency and KV cache occupancy.}
+  \notecue{Teach}{For a 50-minute class, skip this table and say that each model class batches around the resource it runs out of first.}
 }
 \end{frame}
 
-\begin{frame}{Reasoning tokens multiply latency and KV residency}
+\begin{frame}{128 reasoning tokens turn a 0.1 s answer into a 12.9 s wait}
   \centering
-  {\Huge\bfseries\textcolor{mlsysaccent}{128$\times$}}\\[0.25cm]
-  {\normalsize 100 ms for 1 token \quad$\rightarrow$\quad 12.8 s for 128 reasoning tokens}\\[0.35cm]
-  {\small A per-request compute budget caps tokens, samples, or search steps\\ in both time and capacity.}
+  \safeimg[width=0.95\textwidth,height=4.0cm,keepaspectratio]{reasoning.pdf}\\[0.3cm]
+  {\small A per-request budget caps how many tokens, samples, or search steps one request may use.}
   \mlsyscredit{Serving at Scale, \S10.6.9 and Napkin Math 10.4 (100 ms per token, a round figure).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Whereas continuous batching absorbs natural output-length variation, test-time compute chooses to spend extra tokens per request to improve answer quality, multiplying both latency and memory residency. At the chapter's round figure of 100 ms per token, generating 128 serial reasoning tokens stretches a one-token response to 12.8 s, a 128$\times$ increase. Faster hardware scales both times down together, leaving that ratio unchanged while KV state stays occupied throughout. Sampling 8 candidates in parallel trades lower added latency for higher compute and KV footprint. Every reasoning deployment therefore needs an explicit per-request compute budget in both time and capacity, backed by measured quality gains.
+  So far the service had to accept whatever length an answer turned out to have. A reasoning model makes its answer longer on purpose. It writes out intermediate steps first, because the extra work can improve the result. At the chapter's round figure of 100 ms per token, a one-token answer takes a tenth of a second. With 128 reasoning tokens in front of it, the user waits 12.9 s.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and note that reasoning tokens multiply both latency and KV occupancy before moving to Section 3.}
+  A faster GPU shortens both bars by the same factor, so the reasoning still takes 128 times as long as the answer. The request also holds its memory for the whole time. Exploring several answers in parallel avoids most of the added wait, but it uses more compute and memory at once. A service therefore limits what one request may spend, and it should set that limit by how much the extra work has been measured to improve the answers.
 
-  \notecue{Next}{Section 3 turns to the HBM admission budget that caps how many active requests fit on one replica.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that reasoning tokens lengthen both the wait and the time a request holds memory.}
 }
 \end{frame}
 
@@ -472,16 +451,14 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 2 showed that batching raises weight reuse up to a knee and iteration-level admission refills idle slots, yet every active request holds KV memory until it finishes. Section 3 answers how many requests fit on one replica by dividing free HBM by per-request KV state and mapping each memory lever to one factor.
-
-  \notecue{Next}{Next, compute the exact byte cost of one cached token across all layers of the 70B reference model.}
+  Batching tells us how many requests we would like to run together, and memory tells us how many we can. Every open request keeps its KV cache on the GPU until it finishes, so the thousands of chats we counted all need room at once. This section finds the cost of one token and then counts how many requests fit.
 }
 \mlsysdivider{How many requests can one replica hold?}{Serving at Scale, \S10.7 and \S10.9}
 \section{KV Memory}
 
-\begin{frame}{A cached token costs bytes in every layer}
+\begin{frame}{Every token a request holds takes 0.33 MB of KV cache}
   \centering
-  {\normalsize $m_{\text{token}} = 2 \times \underbrace{80}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} = 327{,}680\ \text{B} \approx 0.33\ \text{MB}$}\\[0.6cm]
+  {\normalsize $m_{\text{token}} = \underbrace{2}_{\text{key, value}} \times \underbrace{80}_{\text{layers}} \times \underbrace{8}_{\text{KV heads}} \times \underbrace{128}_{\text{head width}} \times \underbrace{2}_{\text{bytes}} = 327{,}680\ \text{B} \approx 0.33\ \text{MB}$}\\[0.6cm]
   \begin{columns}[T]
   \begin{column}{0.41\textwidth}
   \raggedright\footnotesize\ttfamily
@@ -493,30 +470,30 @@
   \end{column}
   \begin{column}{0.57\textwidth}
   \centering
-  {\small Max batch $= \dfrac{\text{HBM} - \text{weights} - \text{reserve}}{\text{context} \times m_{\text{token}}}$}\\[0.05cm]
   \uncover<2->{\footnotesize
   \begin{tabular}{@{}P{3.8cm}P{4.2cm}@{}}\toprule
-    \textbf{Lever} & \textbf{Factor it changes} \\\midrule
+    \textbf{Lever} & \textbf{What it reduces} \\\midrule
     Grouped-query attention & KV heads (64 $\rightarrow$ 8 cuts 8$\times$) \\
     KV quantization & bytes per element \\
-    Shorter admitted context & context \\
-    Paging & waste only \\\bottomrule
+    Shorter admitted context & tokens per request \\
+    Paging & unused reservations only \\\bottomrule
   \end{tabular}}
   \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, equation 5 and Napkin Math 10.5. Config: Llama 3.1 70B config.json (Hugging Face mirror unsloth/Meta-Llama-3.1-70B, read 2026-10-18).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To budget how many sequences fit on one replica, start with the byte footprint of a single token. Every cached token stores both a key vector and a value vector (the factor of 2) across all layers and KV heads so later tokens attend without recomputing history. Meta's Llama 3.1 70B \texttt{config.json} specifies 80 layers, 64 query attention heads sharing 8 KV heads, head width $8192/64 = 128$, and a maximum context length (\texttt{max\_position\_embeddings}) of 131,072 tokens. At 2 FP16 bytes per element, one token costs 327,680 B, or about 0.33 MB. Maximum batch size then divides free HBM by context length times $m_{\text{token}}$, and every memory lever moves one factor. Grouped-query attention cuts KV heads from 64 to 8 (an 8$\times$ reduction requiring training or adaptation), KV quantization stores fewer bytes per element, context caps shorten admitted tokens, and paging removes reservation waste without changing bytes per token.
+  We begin with the smallest unit, one token held in the cache. The model keeps a key and a value for that token so that later tokens can refer back to it without repeating the work. It keeps them in all 80 layers, for each of 8 KV heads. Multiplying the factors gives about a third of a megabyte. The settings on the left come from the published configuration of Llama 3.1 70B, so the count describes a real model.
 
-  \notecue{Watch for}{Model weights are shared across all concurrent requests, whereas KV state multiplies linearly with every admitted request.}
+  A third of a megabyte is small, but a conversation holds a thousand tokens or more. The table lists the ways to reduce the total. Grouped-query attention, in which several query heads share one KV head, is already at work here. Without it there would be 64 KV heads and eight times the memory. Paging is the exception in the table. It leaves the cost of a token unchanged and recovers space that was reserved but never used.
 
-  \notecue{Next}{Next, estimate how many 128K-context requests and how many median chat requests fit in 526 GB of free HBM.}
+  \notecue{Watch for}{All requests share one copy of the weights, but each request needs its own KV cache.}
 }
 \end{frame}
 
 \begin{frame}{Estimate: how many requests fit in 526 GB?}
   \mlsysactivity{Estimate}{3 min}
+  \vspace*{-0.3cm}
   \begin{columns}[c]
     \begin{column}{0.46\textwidth}
       \begin{mlsyscard}{mlsysaccent}\small
@@ -538,46 +515,43 @@
   \mlsyscredit{Serving at Scale, Napkin Math 10.5 (registered byte capacity). Median chat from the Azure trace 2023 (prompt 1,020 + answer 129).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Apply that admission ratio to the reference node, which holds $8 \times 85.9 = 687.2$ decimal GB of HBM, with 141.2 GB in FP16 weights and 20 GB reserved for the system. At 0.33 MB per token, estimate how many 128K-token (131,072) requests and median Azure chats fit before reading on.
+  With the cost of a token known, we can count requests. The node has 687.2 GB of memory. The weights take 141.2 GB, the system keeps 20 GB, and the rest is for KV caches. Estimate how many requests fit if each holds 128K tokens, which is 131,072, and how many fit if each is a typical Azure chat of 1,149 tokens.
 
-  \notecue{Check}{Subtracting weights and reserve leaves 526.0 GB for KV caches. One 128K-token request takes 42.9 GB, so at most 12 fit. A median Azure chat holds 1,149 tokens (1,020 prompt plus 129 answer) for 376.5 MB, so 1,397 fit (derived), a 116$\times$ swing. Linking to Little's law, 10,550 in-flight chats average the Azure trace's 1,167-token mean prompt plus half of 211 answer tokens (on average halfway through generation), about 417 MB each, needing roughly 4.4 TB or 8.4 replicas of KV memory before any batch cap (derived). A tempting error starts from 640 GB ($8 \times 80$), mixing binary gigabytes (GiB) with decimal GB, whereas an 80 GiB card holds 85.9 decimal GB.}
+  \notecue{Check}{The space left is 526 GB. A 128K-token request needs 42.9 GB, so 12 fit. A typical chat needs 376.5 MB, so 1,397 fit. The same machine holds over a hundred times more of one than of the other, so its capacity means little until we say which requests it serves. An estimate that comes out low may have started from eight times the 80 GB on the label, which mixes binary and decimal units. Now return to the 10,550 chats in flight. At average lengths, each holds about 413 MB halfway through its answer. Together they need about 4.4 TB, more than eight of these replicas.}
 
-  \notecue{Teach}{Give pairs two minutes before revealing the 128K and chat counts.}
-
-  \notecue{Next}{Next, see how paged KV allocation reclaims memory stranded by worst-case contiguous reservations.}
+  \notecue{Teach}{Give pairs two minutes before revealing the two counts.}
 }
 \end{frame}
 
 \begin{frame}{Pages return the KV memory that reservations strand}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.3cm,keepaspectratio]{paging_step}{3}\\[0.08cm]
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{paging_step}{3}\\[0.08cm]
   \uncover<2->{\small Measured: earlier systems left 60 to 80\% of reserved KV memory unused (vLLM authors).\\[0.04cm]}%
   \uncover<3->{\small Shared 2,000-token system prompt, 1,000 users: 6.6 TB $\rightarrow$ 1.3 TB.}
   \mlsyscredit{Serving at Scale, \S10.7.2 to \S10.7.4 and Napkin Math 10.6 (64-head attention); Kwon et al., SOSP 2023. Explore: Paged Attention (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Reaching that KV budget requires ending reservation waste. Contiguous allocation reserves each request's maximum context up front because answer length is unknown. Reserving 8 slots when requests use 3 and 5 leaves half empty, echoing vLLM's finding that earlier systems left 60 to 80\% of reserved KV memory unused (Kwon et al. 2023). Borrowing operating-system virtual-memory paging, where a lookup table tracks fixed-size blocks anywhere in memory, PagedAttention splits the KV cache into fixed blocks via a per-request block table, capping internal waste at one partly filled final block per sequence. Paging also enables prefix sharing. In Napkin Math 10.6 (using 64-head multi-head attention at 2.62 MB/token, 8$\times$ our GQA cache, plus 500 unique tokens per user), 1,000 users sharing a 2,000-token system prompt cut KV usage from 6.6 TB to 1.3 TB (one shared copy plus unique tokens), or 79.9\% less, provided shared prefixes stay within one tenant.
+  Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B each reserve eight slots and fill three and five of them, so half the memory holds nothing. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
 
-  \notecue{Watch for}{Paging does not accelerate arithmetic. It raises capacity by admitting more requests into the same HBM.}
+  Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. At most, the last block is partly empty. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
 
-  \notecue{Next}{Next, examine how lower numeric precision shrinks weights once and KV state for every active request.}
+  \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster. The 6.6 TB example uses 64 KV heads, so each token takes eight times the memory it does in our replica.}
 }
 \end{frame}
 
-\begin{frame}{Precision shrinks weights once and KV per request}
+\begin{frame}{Low precision shrinks the weights once and every KV cache}
   \centering
-  \safeimg[width=0.95\textwidth,height=5.0cm,keepaspectratio]{precision.pdf}\\[0.1cm]
-  {\small Decode-bound: low-bit weights. Prefill-bound: 8-bit weights and activations (W8A8) or FP8.}
-  \mlsyscredit{Serving at Scale, \S10.9, Napkin Math 10.7 (decimal 80 GB per GPU, runtime reserves omitted), table 11.}
+  \safeimg[width=0.95\textwidth,height=5.0cm,keepaspectratio]{precision.pdf}
+  \mlsyscredit{Serving at Scale, \S10.9, Napkin Math 10.7 (decimal 80 GB per GPU, runtime reserves omitted).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Paging recovers waste without changing bytes per token, whereas lower precision shrinks stored bytes. Napkin Math 10.7 uses 80 decimal GB per GPU with zero reserve (not Slide 21's 85.9 GB and 20 GB reserve). Using round 70B weights, 4-bit storage cuts 140 GB to 35 GB (one card), while 175B still needs 87.5 GB at 4 bits. For 4,096-token requests, 4-bit integer (INT4) weights plus an 8-bit integer (INT8) KV cache lift max batch from roughly 372 at FP16 to 901 (2.4$\times$). Shrinking weights once expands free KV from 500 GB to 605 GB (1.21$\times$), whereas halving per-request KV bytes doubles admitted sequences. Match format to phase, using low-bit weights for bandwidth-bound decode and 8-bit W8A8 or FP8 for compute-bound prefill.
+  Paging recovers wasted space, while storing each number in fewer bits makes the data itself smaller. The left chart applies this to the weights. Moving a 70B model from 16 bits to 4 shrinks it from 140 GB to 35 GB, which fits on one GPU. The right chart counts how many 4,096-token requests fit on the node. With 4-bit weights and an 8-bit cache, the count rises from 372 to 901.
 
-  \notecue{Watch for}{Perplexity, a next-token prediction metric, can shift under 1\% while rare languages or reasoning degrade sharply, so evaluate task quality.}
+  Most of that gain comes from the cache. The weights are stored once, so shrinking them frees a fixed amount and leaves 21\% more room. Every request has its own cache, so halving the cache doubles the number that fit.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide after noting that shrinking KV bytes multiplies batch size more than shrinking weights.}
+  \notecue{Watch for}{These bars use 80 decimal GB per GPU with no system reserve, so they do not match the previous estimate. Lower precision also needs a quality check on the real task, because a general score can hold steady while rare languages or reasoning get worse.}
 
-  \notecue{Next}{Next, test four common fallacies about what extra HBM and paging buy.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that shrinking the cache admits more requests than shrinking the weights.}
 }
 \end{frame}
 
@@ -594,19 +568,17 @@
   \end{column}
   \begin{column}{0.27\textwidth}
     \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.05cm]
-    {\footnotesize H100: 80 GB HBM and 3.35 TB/s per card}
+    {\footnotesize H100: 80 GB, 3.35 TB/s\\ PCIe card shown; the numbers are for the SXM module\par}
   \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, \S10.16 (fallacies), \S10.7.3, \S10.7.5. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Before moving from memory sizing to step time, judge all four statements on what HBM, paging, and GQA buy. As Lecture 2 separated memory capacity from bandwidth, serving must pass both tests on every step.
+  This section has treated memory as the limit, so we should also be clear about what more memory does not give us. Judge each of the four statements before reading the answers. It helps to keep two questions apart, how many requests are let in and how quickly each step runs.
 
-  \notecue{Check}{Statements 1, 2, and 3 are false, and Statement 4 is true. Statement 1 is tempting because extra HBM admits more sequences, yet each adds KV reads until TPOT or compute caps step time. Statement 2 fails because paging adds slight block-table indirection and buys admission rather than faster steps. Statement 3 fails because GQA is a model architecture choice built during training or checkpoint adaptation, not a serving flag that drops KV heads from an unchanged model. Statement 4 holds because 70B weights fit easily while 128K context caps the node at 12 sequences. Memory buys admission, leaving step time to Section 4.}
+  \notecue{Check}{Only the fourth is true. More memory lets in more requests, but each one adds cache reads to every step. At some point the step is too slow for the TPOT target, and the remaining space cannot be used. Paging also lets in more requests, and looking up the blocks adds a little time to each step. Grouped-query attention is built into the model when it is trained or adapted, so no flag can add it to a finished model. The fourth statement is what our estimate showed. The weights fit easily, yet the node held only 12 long requests.}
 
-  \notecue{Teach}{Vote on all four statements, discuss briefly with a neighbor, and revote before revealing answers.}
-
-  \notecue{Next}{Section 4 addresses the two phases inside each request and how sharding splits a replica across GPUs.}
+  \notecue{Teach}{Vote on all four statements, discuss briefly with a neighbor, and vote again before revealing the answers.}
 }
 \end{frame}
 
@@ -615,90 +587,86 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 3 established how many requests fit in HBM; Section 4 asks whether they run fast enough, specifically whether prefill and decode should share a worker and how many GPUs one replica should span. It examines phase interference, separate phase pools (disaggregation), tensor-parallel sharding, and step-time budgets.
-
-  \notecue{Next}{Next, plot prefill and decode on the H100 roofline to expose their opposite bottlenecks.}
+  We know how many requests fit on a replica, but they must also run fast enough. A request has two phases that use a GPU in opposite ways, and a replica has eight GPUs that must cooperate on every token. This section takes up both problems and then tests one decode step against a 50 ms target.
 }
 \mlsysdivider{Should prefill and decode share a worker, and how many GPUs per replica?}{Serving at Scale, \S10.8, \S10.10, \S10.15.1}
 \section{Phases and Shards}
 
 \begin{frame}{Prefill runs past the ridge and decode runs below it}
   \begin{columns}[c]
-  \begin{column}{0.68\textwidth}
+  \begin{column}{0.66\textwidth}
   \centering
   \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{roofline_step}{3}
   \end{column}
-  \begin{column}{0.29\textwidth}
-    \centering\mlsysphoto[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.1cm]
-    {\footnotesize H100: 989 TFLOP/s FP16 over 3.35 TB/s gives a ridge of 295 FLOP/byte}\\[0.2cm]
-    {\small Prefill: intensity $\approx$ prompt length.\\[0.05cm] Decode: intensity $\approx$ batch.}
+  \begin{column}{0.32\textwidth}
+    \centering\mlsysphoto[width=\textwidth,height=2.0cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
+    {\footnotesize H100: 989 TFLOP/s FP16 over 3.35 TB/s gives a ridge of 295 FLOP/byte.\\ PCIe card shown; the numbers are for the SXM module.\par}\vspace{0.2cm}
+    \raggedright\footnotesize\textbf{Prefill}: intensity $\approx$ prompt length\\[0.05cm] \textbf{Decode}: intensity $\approx$ batch
   \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, \S10.8.1 (weight-traffic approximation); ridge derived. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Why do prefill and decode pull one worker in opposite directions? Recall from Lectures 2 and 9 that an H100's 989 TFLOP/s of dense FP16 compute over 3.35 TB/s of HBM bandwidth sets a ridge point of 295 FLOP per byte (derived). Batch-one decode starts near 1 FLOP per byte of weights read, deep in the memory-bandwidth region. Batching decode lifts arithmetic intensity roughly to the batch size, yet even the batching knee near 80 remains below the ridge once KV reads are counted. Prefill amortizes one weight read across all prompt tokens, so its intensity tracks prompt length. The Azure median prompt of 1,020 tokens sits well into the compute-bound ceiling, where faster tensor cores accelerate prefill directly.
+  Prefill and decode use the same weights, so it may seem strange that they strain different parts of the GPU. The roofline from Lecture 2 explains it. The horizontal axis shows how much arithmetic the GPU does for each byte it reads. To the left of the ridge, the GPU waits for memory. To the right, arithmetic is the limit.
 
-  \notecue{Watch for}{Because the same weights run both compute-bound prefill and bandwidth-bound decode, placing both phases on one worker forces a hardware mismatch.}
+  Decode with one request reads all the weights to produce a single token, so it sits far to the left. Batching moves it right, because more tokens share each read, but even 80 requests stay short of the ridge at 295. Prefill handles the whole prompt in one pass. A prompt of about a thousand tokens shares each read among all of them and lands well past the ridge. Faster arithmetic therefore helps prefill, and faster memory helps decode.
 
-  \notecue{Next}{Next, see how colocating an unchunked long prefill stalls every active decode stream.}
+  \notecue{Watch for}{The points count only weight reads. Decode also reads the KV cache, which keeps it on the memory side even as the batch grows.}
 }
 \end{frame}
 
-\begin{frame}{A whole prefill lands in every active stream's token gap}
+\begin{frame}{A long prompt stalls every stream that is already decoding}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.4cm,keepaspectratio]{chunk_step}{2}\\[0.1cm]
   {\small 10,000-token prompt in 512-token chunks: at least $\lceil 10{,}000 / 512 \rceil = 20$ iterations.}
   \mlsyscredit{Serving at Scale, \S10.8.2 and Example 10.5; Agrawal et al., OSDI 2024 (Sarathi-Serve). Timing illustrative.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  When both phases share one worker under continuous batching, running a 10,000-token prompt's full prefill at once stalls every active decode stream, stretching individual token gaps (TBT) to hundreds of milliseconds. Chunked prefill, used by Sarathi-Serve (Agrawal et al., OSDI 2024) to curb this interference, splits the prompt into 512-token chunks scheduled alongside decode tokens under one per-iteration token budget. Active streams then wait at most one hybrid iteration, and each prefill chunk piggybacks on decode's weight read to use idle arithmetic. The arriving prompt pays at least $\lceil 10{,}000 / 512 \rceil = 20$ iterations in TTFT. Making chunks too small, such as 32 tokens, reintroduces kernel launch overhead and extra weight reads.
+  The two phases often share one worker, and this slide shows what goes wrong when they do. Several users are already receiving text when someone submits a prompt of 10,000 tokens. In the top row the worker reads the whole prompt at once. That can take hundreds of milliseconds, and nobody else receives a token in the meantime.
 
-  \notecue{Watch for}{Chunking relocates latency rather than erasing it, because chunk size trades active streams' TBT against the arriving prompt's TTFT.}
+  In the bottom row the prompt is cut into chunks of 512 tokens, and each step handles one chunk together with the next token for every active user. The gaps stay short. This is chunked prefill, as used in Sarathi-Serve (Agrawal et al., OSDI 2024). It also uses the GPU well, because the chunk takes up arithmetic that decode leaves idle. The cost falls on the new request, which now needs at least 20 steps before its first token.
 
-  \notecue{Next}{Next, instead of interleaving phases on one node, separate prefill and decode into dedicated pools.}
+  \notecue{Watch for}{Chunking moves the delay rather than removing it. Smaller chunks protect the active users but make the new one wait longer, and very small chunks lose time to launch overhead.}
 }
 \end{frame}
 
-\begin{frame}{Split pools pay a KV handoff and win at slower streams}
+\begin{frame}{Separate prefill and decode pools pay off for slower streams}
   \begin{columns}[c]
     \begin{column}{0.31\textwidth}
       \small
-      Handoff of the prefill's cache:\\[0.03cm]
-      $T = \alpha + M_{\text{KV}} / \beta$\\[0.12cm]
-      Median chat, 377 MB:\\ 0.8 ms NVLink, 7.5 ms IB\\[0.1cm]
-      128K request, 42.9 GB:\\ 95 ms over NVLink\\[0.14cm]
-      \centering\safeimg[width=0.88\textwidth,height=1.5cm,keepaspectratio]{qsfp-optical-module.jpg}\\[0.02cm]
-      {\scriptsize\textcolor{midgray}{Optical link: 50 GB/s per direction (NVLink 450 GB/s).}\par}
+      {\bfseries Time to move the cache}\\[0.1cm]
+      Median chat, 377 MB:\\ 0.8 ms over NVLink,\\ 7.5 ms over InfiniBand\\[0.3cm]
+      128K request, 42.9 GB:\\ 95 ms over NVLink\\[0.3cm]
+      {\footnotesize\textcolor{midgray}{Per direction: NVLink 450 GB/s, InfiniBand NDR 50 GB/s.}\par}
     \end{column}
     \begin{column}{0.67\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{disagg.pdf}
     \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, \S10.8.3 and eq.~10; Zhong et al., OSDI 2024. Bars: InferenceX, DeepSeek-R1, FP8. Photo: Jesseschulman, CC BY-SA 3.0, Wikimedia Commons.}
+  \mlsyscredit{Serving at Scale, \S10.8.3 and eq.~10; Zhong et al., OSDI 2024. Bars: InferenceX, DeepSeek-R1, FP8.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Chunked prefill limits interference on one worker, yet hybrid steps still compromise hardware layout. Prefill-decode disaggregation, as in DistServe (Zhong et al., OSDI 2024), assigns each phase to its own GPU pool and pays a KV handoff of $T = \alpha + M_{\text{KV}} / \beta$ (Lecture 3's $\alpha$-$\beta$ model on Lecture 2's bandwidth staircase). At 450 GB/s per direction over NVLink versus 50 GB/s over cross-node InfiniBand, a 377 MB median chat cache crosses in 0.8 ms or 7.5 ms, while a 128K request's 42.9 GB adds 95 ms to TTFT even over NVLink (all derived). For each layout, the bars show the highest observed throughput that meets the minimum median user rate. At minima of 25 and 50 tok/s/user, split pools deliver 1.7 to 2.9$\times$ as many tokens per GPU on B200 and H200. With a minimum of 100, the two H200 layouts deliver 51 and 52 tok/s/GPU. On B200 the split layout falls behind, 148 to 208 tok/s/GPU.
+  Chunking limits the interference, but both phases still run on the same GPUs. The other choice is to separate them, so that one pool reads prompts and another writes answers, as in DistServe (Zhong et al., OSDI 2024). The KV cache is built in the first pool and needed in the second, so it must travel. For a typical chat the trip takes less than 10 ms even between nodes. A 128K-token request needs 95 ms over NVLink, and that time delays its first token.
 
-  \notecue{Watch for}{The measurements do not isolate disaggregation alone because software stacks also vary. Choose split or colocated pools by measured SLO goodput.}
+  The bars show when the separation pays. Each pair compares the best measured output of split and colocated pools under the same promise to the user. At 25 and 50 tokens per second, split pools produce 1.7 to 2.9 times as much. At 100 the advantage is gone, and on the B200 the split pools fall behind.
 
-  \notecue{Next}{Next, apply the Fleet Law to tensor-parallel sharding across the eight GPUs of a replica.}
+  \notecue{Watch for}{The software also differs between these setups, so the bars do not isolate the effect of splitting. A service should measure both layouts against its own targets.}
 }
 \end{frame}
 
 \begin{frame}{Sharding divides compute and adds AllReduces per layer}
-  \centering
-  {\normalsize $T_{\text{step}}(N) = \dfrac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + T_{\text{sync}}(N) - T_{\text{overlap}}$}\\[0.2cm]
+  \vspace*{-0.25cm}\centering
+  {\small $T_{\text{step}}(N) = \dfrac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + T_{\text{sync}}(N) - T_{\text{overlap}}$}\\[0.1cm]
   \mlsyssteps[width=0.95\textwidth,height=3.5cm,keepaspectratio]{tp_step}{2}\\[0.05cm]
   \uncover<2->{\small 80 layers: 2,400 ms $\rightarrow$ 348 ms (6.9$\times$ on 8 GPUs).\\ Weights set the minimum shard count; the SLO chooses the serving parallelism.}
   \mlsyscredit{Serving at Scale, equations 12 and 13, Example 10.6 (assumed 30 ms serial layer, 0.3 ms per AllReduce).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Whether phases share a pool or split, Lecture 1's Fleet Law sets how many GPUs one replica spans, dividing compute by $N$ while adding collectives and synchronization. In the chapter's long-prompt prefill reference, one serial layer takes 30 ms (12 ms attention, 18 ms feed-forward). Applying 8-way tensor parallelism (Lecture 6) cuts compute to 3.75 ms and adds two 0.3 ms AllReduce collectives summing partial outputs, giving 4.35 ms per layer. Across 80 layers, latency drops from 2,400 ms to 348 ms, a 6.9$\times$ speedup. Weights set the minimum shard floor (140 GB requires at least two 80 GiB, or 85.9 decimal GB, GPUs), whereas the SLO sets the serving degree. During decode, small layer compute lets collective latency dominate.
+  Whether or not the phases are split, a replica spans several GPUs, and we should ask how many. The Fleet Law from Lecture 1 applies directly. Splitting a layer across $N$ GPUs divides its compute by $N$, but the GPUs must then combine their partial results with an AllReduce, and each layer needs two of them.
 
-  \notecue{Watch for}{Tensor parallelism runs 160 collectives per token on an 80-layer model and must stay inside one NVLink domain, because slower cross-node links multiply latency 160 times. MoE expert parallelism adds AllToAll collectives (Lecture 5; \S10.10.4).}
+  In the chapter's example, reading a long prompt takes 30 ms per layer on one GPU. Eight GPUs cut the compute to 3.75 ms, and the two AllReduces add 0.6 ms. The result is 6.9 times faster rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
 
-  \notecue{Next}{Next, inspect a vLLM launch command to see these memory and scheduling levers as engine flags.}
+  \notecue{Watch for}{An 80-layer model performs 160 AllReduces for every decode step. Any added network delay is paid 160 times, so the group should stay inside one NVLink domain.}
 }
 \end{frame}
 
@@ -722,46 +690,44 @@
   \mlsyscredit{vLLM engine arguments (vllm/engine/arg\_utils.py, github.com/vllm-project/vllm, read 2026-10-18). Values are an untuned example.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  These serving-time memory and scheduling levers from Sections 3 and 4 surface directly as launch flags in vLLM's \texttt{arg\_utils.py}. The first six flags govern sharding and KV admission. Specifically, \texttt{--tensor-parallel-size} and \texttt{--gpu-memory-utilization} shape the 526 GB KV budget, \texttt{--block-size} and \texttt{--enable-prefix-caching} control paging and prefix sharing, and \texttt{--max-model-len} with \texttt{--kv-cache-dtype} set per-request bytes. Three iteration-scheduling flags, \texttt{--enable-chunked-prefill}, \texttt{--max-num-batched-tokens}, and \texttt{--max-num-seqs}, govern token cadence.
+  The choices in the last two sections appear as settings when an engineer starts a server. This command launches vLLM, and each line is a decision we have already discussed. The first six lines settle how many requests fit. They set how many GPUs share the weights, how long a request may grow, how much memory the engine may use, how large a page is, whether common prefixes are shared, and how many bytes each cached element takes.
 
-  \notecue{Watch for}{The printed values are an untuned example. Every production flag must be calibrated against measured SLO goodput.}
+  The last three lines settle how smoothly tokens arrive. They turn on chunked prefill, limit how many tokens one step may process, and limit how many requests run together. This grouping helps when something goes wrong, because a server that runs out of memory and a server that stutters need different lines changed.
 
-  \notecue{Teach}{For a 50-minute class, skip this listing after noting that serving engines expose these serving-time memory and cadence levers as launch flags.}
+  \notecue{Watch for}{The values are an untuned example. Each one should be chosen by measuring SLO goodput.}
 
-  \notecue{Next}{Next, predict whether INT4 weight quantization alone brings the reference replica under a 50 ms TPOT target.}
+  \notecue{Teach}{For a 50-minute class, skip this listing and say that a serving engine exposes these memory and timing choices as launch flags.}
 }
 \end{frame}
 
 \begin{frame}{Predict: does the replica meet a 50 ms TPOT?}
-  \mlsysactivity{Predict}{3 min}
+  \mlsysactivity{Predict}{2.5 min}
   \centering
-  \mlsyssteps[width=0.97\textwidth,height=5.0cm,keepaspectratio]{budget_step}{4}\\[0.05cm]
+  \mlsyssteps[width=0.97\textwidth,height=4.75cm,keepaspectratio]{budget_step}{3}\\[0.05cm]
   {\small Step one: INT4 weights cut GEMM (matrix-multiply, 34 ms) by 45\%. Does the step reach 50 ms?}
-  \mlsyscredit{Serving at Scale, \S10.15.1 and table 26 (constructed budget); speculation: equation 6, $K = 5$, acceptance 0.78.}
+  \mlsyscredit{Serving at Scale, \S10.15.1 and table 26 (constructed budget).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Combining memory, sharding, and kernel costs, test a batch-one decode step on the reference replica against an illustrative 50 ms TPOT target. The constructed baseline takes 85 ms (34 ms in GEMMs, 51 ms elsewhere), or 16$\times$ above the 5.2 ms weight-streaming floor. Predict whether cutting GEMM time 45\% with INT4 weights reaches 50 ms.
+  We can now test the replica against a promise of 50 ms per token, with one request running alone. The top bar is the chapter's constructed budget for one decode step, 85 ms in total, divided by kind of work. That is about 16 times the 5.2 ms floor that Lecture 9 found for reading the weights, so there is time to recover. The largest part is matrix multiplication, labeled GEMM, at 34 ms. Storing the weights in 4 bits shortens that part by 45\%. Predict whether the step then meets the target.
 
-  \notecue{Check}{No, step time drops only to 69.7 ms ($85 - 0.45 \times 34$). Yes is tempting because matrix-multiply time nearly halves, yet attention, element-wise kernels (normalization and activations), launch overhead, and AllReduces still total 51 ms. Lecture 9's operator fusion and CUDA graph replay reach 49.6 ms, leaving 10.2 ms in AllReduce (about 64 $\mu$s each across 160 collectives, reflecting the small-collective protocol and synchronization cost Lecture 9 flagged). Speculation (next) reaches 15.2 ms mean TPOT (3.26$\times$ faster) yet emits bursts every 53.6 ms, missing a 50 ms TBT limit.}
+  \notecue{Check}{It does not. The step falls only to 69.7 ms. Cutting the largest part nearly in half sounds decisive, but the other 51 ms is untouched, and that alone exceeds the target. No improvement to matrix multiplication could have been enough. The remaining savings must come from the rest of the step. Operator fusion and graph replay, both from Lecture 9, shorten attention, element-wise work, and launch overhead, and they bring the step to 49.6 ms. The time spent in AllReduce has not changed, so it is now a larger share of the step.}
 
   \notecue{Teach}{Vote on whether INT4 weights reach 50 ms before revealing the remaining bars.}
-
-  \notecue{Next}{Next, inspect speculative decoding to see how it reaches 15.2 ms mean TPOT with exact quality.}
 }
 \end{frame}
 
 \begin{frame}{Speculative decoding trades idle compute for shorter mean TPOT}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{spec_step}{3}\\[0.08cm]
-  {\footnotesize $E = 3.52$ tokens/round ($K = 5$, $p = 0.78$): $53.6 / 3.52 = 15.2$ ms mean TPOT, $53.6$ ms burst TBT.}
-  \mlsyscredit{Serving at Scale, \S10.15.1 and equation 6 (constructed budget). Explore: Speculative Decoding (mlsysbook.ai).}
+  \uncover<3->{\small The mean falls to $53.6 / 3.52 = 15.2$ ms per token, but tokens arrive in bursts 53.6 ms apart.}
+  \mlsyscredit{Serving at Scale, \S10.15.1 and equation 6 (constructed budget; each draft accepted with probability 0.78). Explore: Speculative Decoding (mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  How does speculative decoding cut mean TPOT without altering output quality? It bypasses the low-batch weight-bandwidth ceiling in three stages. First, a lightweight draft model generates $K = 5$ candidate tokens serially in 4.0 ms. Second, the 70B target model verifies all 5 positions in one 49.6 ms parallel pass, reading weights once instead of five times (248 ms serially) using decode's spare arithmetic. Third, rejection sampling accepts the matching prefix (here, 3 tokens), draws one exact bonus token at the first mismatch from the target distribution, and discards remaining drafts, leaving output quality unchanged. At acceptance probability $p = 0.78$, each 53.6 ms round yields $E = 3.52$ tokens, giving 15.2 ms mean TPOT (3.26$\times$ faster) alongside a 53.6 ms burst TBT. Together, phase handling, sharding, fused kernels, and speculation bound one replica's token cadence.
+  At 49.6 ms the replica meets its target with almost nothing to spare. Speculative decoding goes further by getting several tokens out of one pass of the large model. A small draft model guesses the next five tokens, one after another. The 70B model then checks all five in a single pass. The check takes about as long as producing one token, because the weights are read only once and decode has arithmetic to spare.
 
-  \notecue{Watch for}{Speculative gains shrink as batch size grows because larger batches already consume the spare arithmetic that parallel verification relies on.}
+  The large model keeps the guesses up to the first one it rejects, replaces that one with its own choice, and discards the rest. The acceptance rule is built so that the output follows the large model's own probabilities, which means quality does not change. On average a round yields 3.52 tokens in 53.6 ms.
 
-  \notecue{Next}{Section 5 leaves the single replica to examine fleet-wide tail control.}
+  \notecue{Watch for}{The tokens arrive in bursts, so this service meets a 50 ms target on the average gap and misses it on the gap between bursts. The gain also shrinks as batches grow, because they leave less idle arithmetic for checking.}
 }
 \end{frame}
 
@@ -770,9 +736,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Sections 1 through 4 sized and budgeted one replica from HBM to collectives. Section 5 scales to a fleet of replicas, asking how routing on remaining work, budgeting parallel fan-out tails, absorbing traffic bursts, and isolating tenants keep tail latency inside the contract.
-
-  \notecue{Next}{Next, examine randomized load balancing and the work signals an LLM router needs.}
+  We can now size one replica and time its steps, but real traffic needs many replicas. A fleet has problems that a single machine does not. Requests can pile up on one replica, wait for the slowest of many shards, or arrive faster than new machines can start. This section asks how to keep even the slowest requests, the tail, within the contract.
 }
 \mlsysdivider{How does a fleet of replicas keep the tail inside the contract?}{Serving at Scale, \S10.11 to \S10.13}
 \section{Fleet}
@@ -784,8 +748,8 @@
     \centering\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{p2c.pdf}
   \end{column}
   \begin{column}{0.35\textwidth}
-    \centering\mlsysphoto[width=\textwidth,height=1.9cm,keepaspectratio]{datacenters-ashburn-aerial.jpg}\\[0.02cm]
-    {\scriptsize Data centers in Ashburn, Virginia (US-East)}\\[0.2cm]
+    \centering\mlsysphoto[width=\textwidth,height=2.7cm,keepaspectratio]{datacenters-ashburn-aerial.jpg}\\[0.02cm]
+    {\scriptsize\textcolor{midgray}{Data centers in Ashburn, Virginia (US-East)}}\\[0.2cm]
     \raggedright\footnotesize Random: $\Theta(\log n / \log\log n)$\\ Two probes: $\Theta(\log\log n)$\\[0.15cm]
     LLM signal: active tokens, remaining decode, KV pressure
   \end{column}
@@ -793,15 +757,15 @@
   \mlsyscredit{Simulated here (balls into bins). Serving at Scale, \S10.11.2 and \S10.11.3; Mitzenmacher 2001. Photo: Theodore Christopher, CC0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  In a large region such as Ashburn (US-East), a router spreads traffic across thousands of replicas without polling every one. Mitzenmacher's load-balancing theorem (``The Power of Two Choices,'' IEEE TPDS 2001) analyzes a static balls-into-bins model placing $n$ equal-size jobs sequentially into $n$ empty bins without departures. Random placement leaves the busiest of 100,000 simulated replicas with 7.6 jobs ($\Theta(\log n / \log\log n)$), whereas probing two random replicas and picking the lighter halves that peak to 3.6 jobs ($\Theta(\log\log n)$). Because remaining LLM decode varies fiftyfold, routers compare active tokens, estimated remaining decode, and KV pressure, preserve KV prefix affinity for multi-turn chats, and admit atomically against stale probes. Mixed fleets weight probes by capacity; at 15,000 req/s, 10 H100s at 1,000 req/s and 20 A100s at 600 req/s balance at 68.2\% utilization.
+  The first decision in a fleet is where to send each request. Asking every replica how busy it is would make the router a bottleneck, and choosing one at random sometimes hits a replica that is already loaded. A good compromise is to ask two. The router picks two replicas at random and sends the request to the less busy one.
 
-  \notecue{Watch for}{The two-choices bound models static placement and does not by itself bound p99 tail latency.}
+  The chart shows a simulation of how much this helps. With 100,000 replicas and as many equal jobs, random choice leaves the busiest replica with 7.6 jobs, and two probes bring that down to 3.6. Mitzenmacher analyzed this effect in 2001. For language models, the router must also decide what busy means. Two replicas with the same number of requests can have very different amounts of work left, so it compares active tokens, remaining decode, and pressure on KV memory.
 
-  \notecue{Next}{Next, diagnose how fan-out turns modest per-shard tail latency into frequent request-level slowdowns.}
+  \notecue{Watch for}{The simulation places equal jobs that never finish. It explains why two probes help, but it does not predict p99 latency in a live fleet.}
 }
 \end{frame}
 
-\begin{frame}{Diagnose: how often is a 100-leaf request slow?}
+\begin{frame}{Diagnose: how often is a 100-shard request slow?}
   \mlsysactivity{Diagnose}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.34\textwidth}
@@ -810,8 +774,7 @@
       \end{mlsyscard}
       \vspace{0.1cm}
       \uncover<2->{\small $1 - 0.99^{100} = \mathbf{63\%}$\\[0.05cm]
-      Leaves at p99.99: 1\%\\[0.1cm]
-      {\footnotesize Archetype B: $10^{7}$ QPS $\times 10^{-4}$ = 1,000 slow/s}}
+      With shards at p99.99: 1\%}
     \end{column}
     \begin{column}{0.64\textwidth}
       \centering
@@ -819,61 +782,59 @@
       \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{fanout.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, \S10.11.1 and Lighthouse 10.2 (independence assumed).}
+  \mlsyscredit{Serving at Scale, \S10.11.1 (independence assumed).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Balancing replicas is not enough when one request fans out across many shards, echoing Lecture 4's storage fan-out tail. A ranking request queries $N = 100$ independent shards and waits for all, with each meeting p99 ($q = 1\%$ slow). Calculate how often the parent request is slow.
+  Good routing protects a request that goes to one replica, but some requests need many machines at once. This ranking request is sent to 100 shards and cannot be answered until the last one replies. Each shard keeps its own promise and is slow only 1\% of the time. Work out how often the whole request is slow, assuming the shards are independent.
 
-  \notecue{Check}{The answer is 63\%. Across $N$ leaves with tail rate $q$, parent tail probability is $1 - (1 - q)^N$, so 100 leaves compound 1\% to $1 - 0.99^{100} = 63\%$. A tempting answer is 1\%, averaging leaves instead of taking their maximum. Keeping the parent at p99 requires leaves near p99.99 (0.01\% slow). At Archetype B's $10^7$ queries per second, that one-in-10,000 event fires 1,000 times per second. Fewer shards cut $N$, work-aware routing and isolation cut $q$, hedged requests (Lecture 4) trade duplicate work for lower $q$, and partial-result deadlines cap damage.}
+  \notecue{Check}{About 63\% of requests are slow. It may seem that the request should be slow as rarely as its shards, but it waits for the slowest shard, not an average one. It is fast only when all 100 are fast, and that happens with probability $0.99^{100}$. To keep the request itself at 1\%, each shard may be slow only about once in 10,000 times. A service can ask fewer shards, keep their queues short, send a duplicate when a reply is late, as in Lecture 4, or return a partial answer at a deadline.}
 
-  \notecue{Watch for}{Independence is optimistic, because shared switches or heavily queried hot keys slow many leaves at once.}
+  \notecue{Watch for}{Real shards can share a switch or a popular key and slow down together. The combined tail should be measured, not only calculated.}
 
-  \notecue{Teach}{Give one minute before revealing the formula and curve.}
-
-  \notecue{Next}{Next, measured Azure traces reveal two autoscaling timescales.}
+  \notecue{Teach}{Give one minute before revealing the formula and the curves.}
 }
 \end{frame}
 
 \begin{frame}{Real LLM traffic doubles daily and bursts each second}
   \begin{columns}[c]
-    \begin{column}{0.73\textwidth}
+    \begin{column}{0.67\textwidth}
       \centering\safeimg[width=\textwidth,height=5.8cm,keepaspectratio]{traffic.pdf}
     \end{column}
-    \begin{column}{0.25\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.9cm,keepaspectratio]{tsubame4-h100-node.jpg}\\[0.05cm]
-      {\footnotesize Cold start, 70B: 1 min provision + 4.7 min to fetch 140 GB + 1 min warmup = \textbf{6.7 min}}
+    \begin{column}{0.31\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{tsubame4-h100-node.jpg}\\[0.15cm]
+      {\small Cold start, 70B: \textbf{6.7 min}}\\[0.05cm]
+      {\footnotesize 1 min to provision, 4.7 min to fetch 140 GB, 1 min to warm up\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Azure LLM inference traces 2024 (Stojkovic et al., HPCA 2025) and 2023 (Patel et al.), CC BY. Photo: H100 node of TSUBAME 4.0, Fukumoto, CC BY-SA 4.0. Example 10.11.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Routing assumes ready replicas exist, yet demand moves on two timescales. Microsoft's 2024 Azure LLM trace (Stojkovic et al., HPCA 2025) logs one week of conversation traffic in 10-minute averages swinging roughly 2.2$\times$ daily, from 25 to 38 req/s nightly troughs to 62 to 80 req/s weekday peaks, quieter on weekends. By contrast, the 2023 one-hour coding trace (Patel et al.) at 1-second resolution averages 2.6 req/s yet spikes to 67 req/s in the busiest second. Cold-starting one 70B H100 node takes 6.7 minutes, combining 1 min provisioning, 4.7 min fetching 140 GB at 0.5 GB/s, and 1 min warmup. On forecastable daily (diurnal) ramps, reactive scaling lags by 6.7 minutes and overshoots to clear the built-up queue, so starting replicas 30 minutes early cuts peak count from 45 to 30 (Example 10.12). Second-scale bursts require ready headroom or admission control, and scale-down waits longer because draining and rebuilding cost minutes.
+  A router can only choose among replicas that are running, so we need to know how demand changes and how quickly we can respond. The upper panel shows a week of chat traffic on Azure. It rises by day and falls by night, by about a factor of two, and that pattern can be forecast. The lower panel shows an hour of coding requests, second by second. The average is 2.6 requests per second, but the busiest second brings 67.
 
-  \notecue{Watch for}{Never autoscale on average GPU utilization. Scale on outstanding work relative to per-phase service rates.}
+  Starting a new replica takes nearly seven minutes, most of it spent fetching the weights. That is quick enough for the daily rise if we start early. In the chapter's example, starting 30 minutes ahead cuts the peak from 45 replicas to 30, because no backlog has built up. It is far too slow for a one-second burst. For bursts, the fleet must keep spare replicas ready or turn some requests away.
 
-  \notecue{Next}{Next, see what happens when overload triggers client retries and how breakers and backpressure contain them.}
+  \notecue{Watch for}{Average GPU utilization is a poor signal for adding replicas, because decode can wait on memory while the arithmetic looks idle. Scale on outstanding work instead.}
 }
 \end{frame}
 
-\begin{frame}{A slow replica spreads overload through retries}
+\begin{frame}{A circuit breaker stops one slow replica from overloading others}
   \centering
   \mlsyssteps[width=0.88\textwidth,height=4.1cm,keepaspectratio]{breaker_step}{2}\\[0.15cm]
-  {\small Backpressure (503) turns routing into admission control when every replica is degraded.\\
-  Deadlines travel with each request; canceled work leaves the batch.}
+  {\small When every replica is degraded, the fleet rejects some requests at the edge (HTTP 503).}
   \mlsyscredit{Serving at Scale, \S10.11.10 (illustrative 50 ms to 500 ms slowdown); Nygard 2007.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  When a burst or fault outpaces ready headroom, retries can turn one slow replica into a fleet-wide cascade. In the chapter's illustration, one replica slowing from 50 to 500 ms builds a queue, triggers client timeouts and retries, and pushes overload onto healthy neighbors. A circuit breaker begins closed and trips open once errors or latencies cross a threshold, letting requests fail fast or reroute within a retry budget. After a cooldown interval, a half-open state sends probes and closes again once the replica recovers. Opening a breaker shifts load without adding capacity. When every replica is saturated, HTTP 503 (Service Unavailable) overload backpressure turns routing into edge admission control alongside Lecture 7's graceful degradation fallbacks. Deadlines must travel with each request so canceled work leaves continuous batches immediately instead of holding abandoned KV pages.
+  A burst can do more damage than its extra requests alone, because clients react to it. Suppose one replica slows from 50 ms to 500 ms. Its queue grows, clients time out, and they send their requests again. The repeated requests land on healthy replicas, which then slow down too.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and the next quota slide, noting that circuit breakers and HTTP 503 backpressure stop retry cascades, then move to the cost synthesis.}
+  A circuit breaker stops this chain. It works like the electrical kind, so closed is the normal state, in which traffic flows. When errors or delays pass a limit, the breaker opens, and requests to that replica fail at once or go elsewhere in limited numbers. After a pause it lets a few test requests through, and it closes again if they succeed. Opening a breaker moves load without adding capacity. If every replica is struggling, the fleet has to refuse some requests on arrival.
 
-  \notecue{Next}{Next, examine token-based tenant quotas that prevent one bursting tenant from exhausting shared KV pools.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and the quota slide. Say that breakers and early rejection stop retries from spreading a slowdown, then move to the cost question.}
 }
 \end{frame}
 
-\begin{frame}[fragile]{Quotas in tokens confine one tenant's burst}
+\begin{frame}[fragile]{Per-tenant quotas keep one burst from slowing the others}
   \begin{columns}[c]
-    \begin{column}{0.45\textwidth}
+    \begin{column}{0.49\textwidth}
 \begin{semiverbatim}\footnotesize
 class TenantQuota:
     max_concurrent_requests
@@ -884,21 +845,22 @@ class TenantQuota:
     max_batch_tokens
 \end{semiverbatim}
     \end{column}
-    \begin{column}{0.53\textwidth}
+    \begin{column}{0.49\textwidth}
       \centering
       {\small One tenant bursts to 5$\times$ its 100 QPS.}\\[0.15cm]
-      \safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{quota.pdf}\\[0.1cm]
-      {\footnotesize Shared 60 GB KV pool (3 tenants, 20 GB each): one at 45 GB cuts the others from 40 GB (200 seqs) to 15 GB (75 seqs).}
+      \safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{quota.pdf}
     \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, \S10.12, listing 1, Example 10.9 (scenario values).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Healthy replicas still lose isolation when one bursting tenant crowds shared pools. In Example 10.9, ten tenants send 100 QPS each under a 50 ms p99 target. When tenant 3 bursts to 500 QPS without quotas, every tenant's p99 rises from 15 ms to between 22 and 45 ms, whereas capping tenant 3 at 120 QPS keeps others at 15 ms. In a shared 60 GB KV pool (3 tenants at 20 GB each), one taking 45 GB cuts the others from 200 sequences to 75. Because requests span 20 to 100,000 tokens, \texttt{TenantQuota} meters input and output tokens, KV MB, batch tokens, and concurrency atomically inside Lecture 8's fleet quotas. On March 20, 2023, OpenAI took ChatGPT offline when a Redis client connection-pooling race returned unread cached responses from canceled requests to other users, exposing conversation titles and proving caches are security isolation boundaries (Lecture 13). Work-aware routing, headroom, and isolation together protect fleet tails.
+  Users can suffer even when every replica is healthy, if one customer takes more than a fair share. In the chapter's example, ten tenants share a pool, and each sends 100 requests per second. Then one of them sends five times as many. Without limits, the p99 latency of the others rises from 15 ms to as much as 45 ms. With a cap of 120 requests per second, they stay at 15 ms, and only the tenant that caused the burst is delayed or refused.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide, noting that token quotas isolate tenant latency and KV capacity.}
+  Counting requests is not enough for language models, because one request may carry 20 tokens and another 100,000. The quota on the left therefore also limits tokens, KV memory, and the number of requests running at once.
 
-  \notecue{Next}{Next, return to the opening cost question by pricing measured H100 throughput at an illustrative GPU-hour rate.}
+  \notecue{Watch for}{Even without a quota, the other tenants stay inside the 50 ms target in this example. What they lose is the margin that would absorb a larger burst.}
+
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that quotas on tokens and memory protect tenants from one another.}
 }
 \end{frame}
 
@@ -925,34 +887,42 @@ class TenantQuota:
   \mlsyscredit{Derived: InferenceX H100 frontier (DeepSeek-R1, FP8) and Serving at Scale table 25 (hypothetical price).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  The opening hook assumed \$0.001 per request; now answer the driving question from measured data. Before reading on, name four drivers setting one served request's cost.
+  We opened with an assumed price of a tenth of a cent per request. Now we can derive a price from measured throughput and see what moves it. Before reading the list, name four things that set the cost of a served request.
 
-  \notecue{Check}{Each of the five segments supplies one driver. Contract sets batch size, iteration-level batching keeps slots full, KV memory caps admission, phase handling and NVLink sharding shape step time, and fleet controls protect the tail. Omitting the latency contract misses the largest multiplier, a 35$\times$ spread. For minimum median rates of 13, 50, and 100 tok/s/user, the best observed H100 runs deliver 479, 82, and 13.8 output tok/s/GPU, respectively. At the chapter's hypothetical \$4.00 per GPU-hour, those rates cost \$2.32, \$13.53, and \$80.46 per million output tokens. At the middle target, a 211-token answer costs roughly \$0.003 in output tokens alone. Halving the bill starts with whichever lever raises SLO goodput at the target.}
+  \notecue{Check}{Each section supplied one. The contract limits how many users share a GPU. Batching keeps the shared slots full, and KV memory limits how many requests fit. Phases and shards set how fast each step runs. The fleet needs spare capacity to protect its tail. The contract is the easiest to leave out, because it is not hardware, yet the chart shows how much it matters. On the same H100, a million output tokens cost \$2.32 when each user is promised 13 tokens per second and \$80.46 when each is promised 100. At the middle promise, an average answer of 211 tokens costs about three tenths of a cent, roughly three times what we assumed.}
 
-  \notecue{Watch for}{DeepSeek-R1 differs from the reference 70B model, so the steep scaling trend transfers while exact dollar rates vary.}
+  \notecue{Watch for}{These runs use DeepSeek-R1, not our 70B model, and the GPU price is hypothetical. The trend carries over, but the dollar amounts do not.}
 
-  \notecue{Teach}{Give one minute to list four cost drivers before revealing the five-segment list.}
-
-  \notecue{Next}{Next, condense each segment into one takeaway rule.}
+  \notecue{Teach}{Give one minute to list four cost drivers before revealing the list.}
 }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.18cm}
-    \item For a fixed mix, SLO goodput counts completions per second that meet the endpoint's acceptance and latency requirements.
-    \item Batching trades waiting for reuse up to a knee; iteration-level admission keeps slots full.
-    \item Free HBM over per-request KV state admits 12 long requests or 1,397 chats.
-    \item Chunk or split the phases, and shard only as far as the collectives allow.
-    \item A fleet routes on work, budgets the fan-out tail, and keeps ready headroom.
-  \end{itemize}
+  \begin{takerows}{5}
+    \take{Contract}{A fleet's serving capacity is the number of acceptable responses it returns on time each second.}{\takepic{\fill[OrangeLine] (0.05,0.57) rectangle (1.8,0.92);\draw[RedLine,fill=RedL,line width=0.8pt] (1.8,0.58) rectangle (2.55,0.91);
+      \fill[GreenLine] (0.05,0.08) rectangle (2.03,0.43);\draw[RedLine,fill=RedL,line width=0.8pt] (2.03,0.09) rectangle (2.13,0.42);
+      \draw[midgray,line width=0.8pt] (0.05,0) -- (0.05,1);
+      \node[font=\tiny\bfseries,text=white,inner sep=0pt] at (0.92,0.745) {on time};\node[font=\tiny\bfseries,text=RedLine,inner sep=0pt] at (2.175,0.745) {late};\node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.04,0.255) {on time};}}
+    \take{Batching}{Larger batches raise throughput up to a point, and continuous batching keeps the batch full.}{\takepic{\foreach \y/\m in {0.8/0.63,0.54/2.5,0.28/1.25,0.02/1.88} {\fill[GreenLine] (0.05,\y) rectangle (2.55,\y+0.19);\fill[BlueLine] (0.05,\y) rectangle (0.05+\m,\y+0.19);
+      \ifdim\m pt<2.5pt\draw[white,line width=1.2pt] (0.05+\m,\y) -- ++(0,0.19);\fi}}}
+    \take{KV Memory}{Memory limits how many requests a replica can hold, and longer conversations take more of it.}{\takepic{\foreach \y in {0.02,0.33,0.64} \fill[BlueLine] (0.1,\y) rectangle (0.68,\y+0.27);
+      \foreach \i in {0,...,8} \fill[GreenLine] (1.36,0.02+\i*0.1) rectangle (1.94,0.085+\i*0.1);
+      \foreach \x in {0.05,1.31} \draw[midgray,line width=1pt] (\x,0.96) -- (\x,-0.01) -- ++(0.68,0) -- ++(0,0.97);
+      \draw[RedLine,line width=1.4pt] (0,0.97) -- (2.04,0.97);
+      \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (1.01,0.45) {long};\node[font=\tiny\bfseries,text=GreenLine,inner sep=0pt] at (2.31,0.45) {short};}}
+    \take{Phases and Shards}{Process long prompts in small pieces, and add GPUs only until communication cancels the gain.}{\takepic{\foreach \x in {0.05,0.22,1.72,1.89,2.06,2.23,2.4} \fill[BlueLine] (\x,0.6) rectangle ++(0.13,0.34);
+      \fill[OrangeLine] (0.39,0.6) rectangle (1.68,0.94);
+      \foreach \i in {0,...,5} {\fill[BlueLine] (0.05+\i*0.42,0.06) rectangle ++(0.13,0.34);\fill[OrangeLine] (0.21+\i*0.42,0.06) rectangle ++(0.215,0.34);}}}
+    \take{Fleet}{Send each request to a replica with little work left, and keep spare replicas for bursts.}{\takepic{\draw[midgray,line width=0.8pt] (0,1) -- (0,0) -- (2.55,0);
+      \draw[midgray,line width=1.6pt] (0.15,0.2) -- (0.72,0.44) -- (1.3,0.6) -- (1.87,0.76) -- (2.45,0.89);\foreach \x/\y in {0.15/0.2,0.72/0.44,1.3/0.6,1.87/0.76,2.45/0.89} \fill[midgray] (\x,\y) circle (0.06);
+      \draw[BlueLine,line width=1.6pt] (0.15,0.18) -- (0.72,0.25) -- (1.3,0.31) -- (1.87,0.31) -- (2.45,0.39);\foreach \x/\y in {0.15/0.18,0.72/0.25,1.3/0.31,1.87/0.31,2.45/0.39} \fill[BlueLine] (\x,\y) circle (0.06);
+      \node[font=\tiny\bfseries,text=midgray,inner sep=0pt] at (0.85,0.82) {random};\node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (1.65,0.13) {two probes};}}
+  \end{takerows}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  These five takeaways summarize one rule per segment. Define capacity as SLO goodput, batch to the knee with iteration-level refill, and budget KV memory explicitly (12 long requests versus 1,397 chats). Manage prefill-decode interference alongside NVLink sharding, and route on remaining work while keeping tail headroom.
+  We can now answer the question we began with. A fleet's capacity is the number of acceptable responses it returns on time, for a given mix of requests. Batching raises that number by letting many users share each read of the weights, up to the knee. Memory decides how many users fit, and long conversations use it up quickly. Handling the two phases well keeps the stream smooth, and splitting the model across GPUs shortens each step until communication takes back the gain. The fleet then has to route well and hold some capacity in reserve, so that the slowest requests still arrive on time. The cost of an answer follows from the same list, because a GPU that keeps its promises to fewer users charges each of them more.
 
   \notecue{Teach}{If time is tight, emphasize the first and third items.}
-
-  \notecue{Next}{Next, consider three open design questions for discussion or written reflection.}
 }
 \end{frame}
 
@@ -965,11 +935,9 @@ class TenantQuota:
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  These three open questions have no single right answer. Consider who should set per-request reasoning budgets (\S10.6.9), whether fleets should switch dynamically between colocated and split pools as traffic shifts across the InferenceX bars, and when routing to a smaller fallback model beats paying recurring frontier serving costs.
+  These questions have no settled answers, and each one extends something from this lecture. The first concerns reasoning, where a longer answer costs the user time and the provider capacity, so whoever sets the budget decides which of the two matters more. The second comes from the split-pool measurements, where the better layout depended on the promise made to the user. The third returns to the opening bill. A smaller model saves money on every request, and the difficulty is to say how many wrong answers that saving is worth.
 
-  \notecue{Teach}{Use these for brief discussion or homework prompts. For a 50-minute class, skip this slide and move to the reading list.}
-
-  \notecue{Next}{Next, review the chapter sections and five foundational systems papers behind this lecture's mechanisms.}
+  \notecue{Teach}{Use these for a brief discussion or as homework prompts. For a 50-minute class, skip this slide and move to the reading list.}
 }
 \end{frame}
 
@@ -986,9 +954,7 @@ class TenantQuota:
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Read Chapter 10 (\S10.3, \S10.6 to \S10.8, \S10.11, and \S10.15.1), work Napkin Math 10.5 by hand, and explore the four interactive figures on mlsysbook.ai. Each mechanism traces to a source paper, including Orca for iteration-level batching, vLLM for PagedAttention block tables, Sarathi-Serve for chunked prefill, DistServe for disaggregated pools, and Mitzenmacher for the power of two choices. Both the Azure traces and the InferenceX datasets are openly available for course projects.
-
-  \notecue{Next}{Next, bridge from data-center HBM replicas to millions of power-constrained phones in Lecture 11.}
+  To review the lecture, begin with the chapter sections listed here and work Napkin Math 10.5 by hand, because it is the memory estimate that decided how many requests fit. The interactive figures let you watch a batch refill and pages being assigned. The papers give the original argument for each idea. Orca and vLLM cover continuous batching and paged memory. Sarathi-Serve and DistServe offer the two answers to the conflict between prefill and decode, and Mitzenmacher's paper analyzes the two random probes. The Azure traces and the InferenceX results are public, so a course project can build on the data shown today.
 }
 \end{frame}
 
@@ -1005,9 +971,9 @@ class TenantQuota:
   \mlsyscredit{Photo: Dennis Cort\'es, CC0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture's replicas ran in data centers with hundreds of gigabytes of HBM and kilowatt racks. Lecture 11 moves to user phones constrained to a few watts and memory shared with foreground apps, asking when models should learn locally and how a federated fleet (a population improving a shared model without collecting raw examples) chooses which devices contribute.
+  Every machine in this lecture sat in a data center, with hundreds of gigabytes of memory in each node. The next lecture moves to the phone in a user's hand, which runs on a few watts and shares its memory with whatever app is open. The job changes too, from answering requests with a finished model to helping a model learn.
 
-  \notecue{Next}{Continue to Lecture 11, Edge Intelligence, to analyze on-device learning budgets and federated fleets.}
+  \notecue{Next}{Lecture 11 asks when a model should learn on the phone itself, and what a fleet of phones can teach a shared model without sending its users' raw data to a server.}
 }
 \end{frame}
 

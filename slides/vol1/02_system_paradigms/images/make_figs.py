@@ -47,13 +47,13 @@ sp.hbars_steps(out / 'power_tiers', [('Cloud', mag(Q_(3, 'MW'), 'W'), 'neutral',
 def rtt(step):
     rows = [('Arm to cloud, 1,500 km', None, mag(Q_(15.0, 'ms'), 'ms'), None)]
     rows += [('Virginia to Ohio, 484 km', None, 4.836163932, 13.446), ('Virginia to Oregon, 3,503 km', None, 35.02514629, 68.147), ('Virginia to Ireland, 5,462 km', None, 54.61523595, 68.126), ('Virginia to Tokyo, 10,872 km', None, 108.7218142, 148.291)]
-    fig, ax = sp.plt.subplots(figsize=(5.8, 2.75))
+    fig, ax = sp.plt.subplots(figsize=(5.8, 3.3))
     n = len(rows)
     for i, (label, km, floor, meas) in enumerate(rows):
         y = n - 1 - i
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
         ax.barh(y + 0.17, floor, color=C['danger_l'], edgecolor=C['danger'], lw=1.2, height=0.32)
-        ax.text(max(floor, 10) + 1.5, y + 0.17, f'{floor:.1f}' if floor < 10 else f'{floor:.0f}', va='center', fontsize=11, color=C['danger'], fontweight='bold')
+        ax.text(max(floor, 10) + 1.5, y + 0.17, (f'{floor:.1f}' if floor < 10 else f'{floor:.0f}') + (' fiber floor' if i == 0 else ''), va='center', fontsize=11, color=C['danger'], fontweight='bold')
         if meas is not None:
             a2 = 1.0 if step == 2 else 0.0
             ax.barh(y - 0.17, meas, color=C['danger'], height=0.32, alpha=a2)
@@ -61,7 +61,6 @@ def rtt(step):
     budget = 10.0
     ax.axvline(budget, color=C['data'], lw=2.5)
     ax.text(budget + 1, n - 0.25, 'Arm budget 10 ms', color=C['data'], fontsize=11, fontweight='bold', va='center')
-    ax.text(0.99, 0.99, 'light: fiber floor\ndark: AWS median', transform=ax.transAxes, ha='right', va='top', fontsize=10, color=C['neutral'])
     ax.set_xlim(0, 185)
     ax.set_ylim(-0.6, n + 0.05)
     ax.set_yticks([])
@@ -76,7 +75,7 @@ CAM_RAW = mag(Q_(18662400000.0, 'B / s'), 'B/s')
 CAM_LINK = mag(Q_(10, 'Gbps'), 'B/s')
 CAM_META = mag(Q_(20000.0, 'B / s'), 'B/s')
 with sp.plt.rc_context({'xtick.labelsize': 14}):
-    sp.hbars_steps(out / 'camera_bandwidth', [('100 raw camera feeds', CAM_RAW, 'danger', '18.7 GB/s'), ('10 Gb/s factory link', CAM_LINK, 'neutral', '1.25 GB/s: 15× too small'), ('Defect metadata only', CAM_META, 'data', '20 KB/s')], 'B/s', xlabel='Data rate (bytes per second, log scale)')
+    sp.hbars_steps(out / 'camera_bandwidth', [('100 raw camera feeds', CAM_RAW, 'danger', '18.7 GB/s'), ('10 Gb/s factory link', CAM_LINK, 'neutral', '1.25 GB/s: 15× too small'), ('Defect metadata only', CAM_META, 'data', '20 KB/s')], 'B/s', xlabel='Data rate (bytes per second, log scale)', size=(5.8, 1.5))
 
 def memory_wall():
     pts = {'flops': [(1997.079403, 1.000037468), (1998.002669, 0.6873408712), (2002.410782, 38.34979599), (2006.550409, 132.7496217), (2008.007908, 294.9996246), (2009.010624, 324.4996449), (2010.0106, 471.9998417), (2011.010576, 501.4998904), (2012.010552, 1180.001746), (2013.013268, 1711.003785), (2014.013244, 4130.016323), (2016.013196, 5015.021692), (2013.013268, 7375.037687), (2016.013196, 21240.15291), (2007.336691, 1528.103034), (2007.298336, 273.7596118), (2008.007908, 619.5001189), (2009.010624, 1770.004006), (2010.0106, 2065.00532), (2010.865374, 4663.969504), (2012.010552, 8850.048275), (2015.01322, 18124.92488), (2014.013244, 16225.10813), (2016.013196, 29500.23125), (2017.015911, 62540.58324), (2017.484393, 330404.1712), (2020.382954, 920413.4814), (2022.736322, 2919074.458), (2008.007908, 3097.51048), (2009.010624, 8850.048275), (2012.010552, 14750.09533), (2013.013268, 23600.17464), (2016.013196, 47200.41423), (2017.015911, 40503.84349), (2017.388505, 132751.4376), (2018.363824, 362854.6468), (2022.388385, 811261.6819)], 'dram': [(2003.753216, 1.000037468), (2006.799718, 4.21069608), (2008.490088, 7.579261674), (2015.533755, 33.68570692), (2016.481677, 48.17322707), (2016.752904, 21.07328501), (2017.484393, 59.015845), (2018.807649, 29.474986), (2020.489801, 102.3074015), (2020.684316, 50.02199862), (2021.506215, 127.3086222), (2022.237704, 134.151063)], 'interconnect': [(2003.005288, 1.000037468), (2007.046287, 2.000077688), (2010.843457, 3.200127225), (2016.273463, 8.000332585), (2016.873449, 6.400263258), (2017.484393, 10.00042036), (2019.424073, 12.80054413), (2020.489801, 20.00086777), (2022.018531, 25.60112349), (2022.736322, 40.00179058)]}
@@ -148,7 +147,7 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
     m = xs <= RIDGE
     ax.plot(xs[m], xs[m] * BW, color=C['memory'], lw=3.5)
     ax.plot(xs[~m], [PEAK] * (~m).sum(), color=C['compute'], lw=3.5)
-    ax.text(1500, PEAK * 0.72, '312 TFLOP/s', color=C['compute'], fontsize=12, fontweight='bold', ha='center', va='top')
+    ax.text(RIDGE * 1.35, PEAK * 0.62, '312\nTFLOP/s', color=C['compute'], fontsize=12, fontweight='bold', ha='left', va='top')
     ax.axvline(RIDGE, color=C['neutral'], lw=1.2, ls='--')
     ax.text(RIDGE * 1.15, 0.22, 'Ridge\n153', color=C['neutral'], fontsize=12, va='bottom')
     if peak2:
@@ -162,8 +161,8 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
         ax.plot([x], [y], 'o', ms=11, color=C[ck], mec='white', mew=1.5, zorder=5)
         ax.annotate(label, (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, va=va, fontsize=12, fontweight='bold', color=C[ck])
     if arrow:
-        ax.annotate('', xy=(256, PEAK), xytext=(1.3, 1.3 * BW), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=2))
-        ax.text(4, 6, 'batch B', color=C['neutral'], fontsize=12, fontweight='bold', ha='left', va='top')
+        ax.annotate('', xy=(110, 110 * BW * 0.45), xytext=(2.2, 2.2 * BW * 0.45), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=2))
+        ax.text(14, 9, 'more\nusers', color=C['neutral'], fontsize=12, fontweight='bold', ha='left', va='top')
     if qmark:
         ax.text(1.0, 6, '???', color=C['danger'], fontsize=18, fontweight='bold', ha='center')
     ax.set_xscale('log')
@@ -212,7 +211,7 @@ def tpu_roofline():
     ax.set_ylabel('Measured TOPS (log)')
     sp.save(fig, out / 'tpu_roofline.svg')
 tpu_roofline()
-sp.hbars_steps(out / 'voice_upload', [('Every microphone streams', mag(Q_(32000000000000.0, 'B / s'), 'B/s'), 'danger', '32 TB/s'), ('Wake word on the device', mag(Q_(37037037040.0, 'B / s'), 'B/s'), 'data', '≈37 GB/s: 860× less')], 'B/s', xlabel='Audio sent to the cloud (bytes per second, log scale)', size=sp.SHORT)
+sp.hbars_steps(out / 'voice_upload', [('Every microphone streams', mag(Q_(32000000000000.0, 'B / s'), 'B/s'), 'danger', '32 TB/s'), ('Wake word on the device', mag(Q_(37037037040.0, 'B / s'), 'B/s'), 'data', '≈37 GB/s: 860× less')], 'B/s', xlabel='Audio sent to the cloud (bytes per second, log scale)', size=(5.8, 1.6))
 
 def trends():
     rows = load_series('vol1/02_system_paradigms/data/microprocessor_trends.csv').entries
@@ -238,7 +237,7 @@ trends()
 
 def energy(step):
     J = lambda key, unit: mag(Q_(_NUMS[key], unit), 'J')
-    rows = [('TinyML: keyword spotting', J('e_kws_uj', 'uJ'), 'compute', '≈10 μJ'), ('Measured: KWS, Syntiant NDP9120', J('tiny_best_uj', 'uJ'), 'compute', '31.5 μJ (MLPerf Tiny)'), ('Mobile: MobileNetV2, phone', J('e_mobile_mj', 'mJ'), 'memory', '≈2.6 mJ'), ('Mobile: send 1 MB by radio', J('upload_mj', 'mJ'), 'danger', '≈100 mJ: 39× the phone'), ('Edge: ResNet-50, Jetson', J('e_edge_mj', 'mJ'), 'data', '≈14.4 mJ'), ('Cloud: ResNet-50, A100', J('e_cloud_mj', 'mJ'), 'danger', '≈15.5 mJ'), ('Cloud: LLM query (anchor)', J('e_llm_kj', 'kJ'), 'danger', '≈1 kJ')]
+    rows = [('TinyML: keyword spotting', J('e_kws_uj', 'uJ'), 'neutral', '≈10 μJ'), ('Measured: KWS, Syntiant NDP9120', J('tiny_best_uj', 'uJ'), 'neutral', '31.5 μJ (MLPerf Tiny)'), ('Mobile: MobileNetV2, phone', J('e_mobile_mj', 'mJ'), 'neutral', '≈2.6 mJ'), ('Mobile: send 1 MB by radio', J('upload_mj', 'mJ'), 'danger', '≈100 mJ: 39× the phone'), ('Edge: ResNet-50, Jetson', J('e_edge_mj', 'mJ'), 'neutral', '≈14.4 mJ'), ('Cloud: ResNet-50, A100', J('e_cloud_mj', 'mJ'), 'neutral', '≈15.5 mJ'), ('Cloud: LLM query (anchor)', J('e_llm_kj', 'kJ'), 'neutral', '≈1 kJ')]
     fig, ax = sp.plt.subplots(figsize=(5.8, 2.95))
     n = len(rows)
     for i, (label, v, ck, txt) in enumerate(rows):
@@ -250,20 +249,14 @@ def energy(step):
         if send:
             ax.barh(y, v, left=1e-06, height=0.62, facecolor='white', edgecolor=C[ck], lw=2.2, ls='--', alpha=alpha)
         elif meas:
-            ax.barh(y, v, left=1e-06, facecolor=C['compute_l'], edgecolor=C[ck], lw=1.5, hatch='///', height=0.62)
+            ax.barh(y, v, left=1e-06, facecolor='white', edgecolor=C[ck], lw=1.5, hatch='///', height=0.62)
         else:
             ax.barh(y, v, left=1e-06, color=C[ck], height=0.62)
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['danger'] if send else C['text'], alpha=alpha)
         ax.text(v * 2.2, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=alpha)
-    ynpu = n - 3
-    npu = J('npu_mj', 'mJ')
-    ax.plot([npu, npu], [ynpu - 0.31, ynpu + 0.31], color='white', lw=2.5, alpha=1.0 if step == 2 else 0.0)
-    ax.text(0.5, ynpu, '(tick: NPU alone ≈0.1 mJ)', color=C['memory'], fontsize=12, fontweight='bold', ha='left', va='center', alpha=1.0 if step == 2 else 0.0)
-    ax.annotate('', xy=(400000.0, n - 1), xytext=(400000.0, 0), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=2))
-    ax.text(600000.0, (n - 1) / 2, '100,000,000×', color=C['danger'], fontsize=12, fontweight='bold', rotation=90, va='center', ha='left')
     ax.set_xscale('log')
-    ax.set_xlim(1e-06, 1000000.0)
-    ax.set_xticks([1e-06, 0.0001, 0.01, 1, 100.0, 10000.0, 1000000.0])
+    ax.set_xlim(1e-06, 100000.0)
+    ax.set_xticks([1e-06, 0.0001, 0.01, 1, 100.0, 10000.0])
     ax.tick_params(axis='x', labelsize=13)
     ax.minorticks_off()
     ax.set_ylim(-0.6, n - 0.4)
@@ -291,7 +284,8 @@ def doorbell(step):
             ax.text(2, y + 0.34, txt, va='bottom', ha='left', fontsize=12, fontweight='bold', color=C[ck], zorder=4, bbox=dict(facecolor='white', edgecolor='none', pad=1.5))
         else:
             ax.text(v + 4, y, txt, va='center', ha='left', fontsize=12, fontweight='bold', color=C[ck])
-    ax.axvline(100, color=C['neutral'], lw=2, ls='--')
+    # the budget line stops at the bar, so it does not cross the label above it
+    ax.plot([100, 100], [-0.5, 1.3], color=C['neutral'], lw=2, ls='--')
     ax.set_xlim(0, 230)
     ax.set_ylim(-0.5, 1.9)
     ax.set_yticks([])

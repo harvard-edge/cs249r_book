@@ -88,7 +88,7 @@ local function materials_line(slides, sheet)
       table.insert(inlines, pandoc.Space())
       sep(inlines, "·")
     end
-    table.insert(inlines, pandoc.Link("Study sheet (PDF)", sheet.url))
+    table.insert(inlines, pandoc.Link(sheet.draft and "Study sheet (draft PDF)" or "Study sheet (PDF)", sheet.url))
   end
   return pandoc.Div({ pandoc.Para(inlines) },
     pandoc.Attr("", { "chapter-slides", "text-muted", "small" }))

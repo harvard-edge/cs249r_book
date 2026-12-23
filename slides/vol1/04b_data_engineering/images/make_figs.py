@@ -8,13 +8,13 @@ the scenario's exact value, so a label and its bar cannot disagree.
 
 Typed here, because MLSysIM does not yet hold them (the chapter types them
 too): the latency ladder's DRAM 100 ns, remote SSD 2 ms, and object store
-20 ms against a 1 ms line (the chapter's Sec. 4.10 margin figure); the tier
+10 to 50 ms (table 7) against a 1 ms line (the chapter's Sec. 4.10 margin figure); the tier
 bandwidth ranges for the in-memory cache (20 to 50 GB/s), the object store's
-high end (500 MB/s per connection), and archive (10 to 50 MB/s) from table 8;
+high end (500 MB/s per connection), and archive (10 to 50 MB/s) from table 7;
 and the straggler batch times, seven workers at 12 ms and one at 180 ms
 (Sec. 4.10.5). Axis limits and label positions are layout.
 
-Diagrams (drift types) are SVG written by this script.
+The drift-type panels are schematic: their curves and bars carry no data.
 
 Run from this folder: python3 make_figs.py
 """
@@ -32,7 +32,7 @@ out = Path(__file__).parent
 C = sp.C
 plt = sp.plt
 
-def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=None, size=sp.SIZE, note=None, xticks=None, fs=13, tick_fs=None):
+def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=None, size=sp.SIZE, note=None, xticks=None, fs=13, tick_fs=None, gap_pt=0):
     """Horizontal bars with direct value labels and vertical reference lines.
 
     rows: (label, value, color, value_text[, "in"]); a value may be a
@@ -40,7 +40,8 @@ def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=No
     lines: (x, text, color, text_y[, visible]); hidden lines keep their
     label in the layout (alpha 0) so the figure size does not change.
     fs sets bar and value labels; tick_fs, when given, sets the tick labels,
-    the axis label, and the reference-line labels (for plots drawn small)."""
+    the axis label, and the reference-line labels (for plots drawn small).
+    gap_pt adds points of space between a bar and the text on either side."""
     fig, ax = plt.subplots(figsize=size)
     n = len(rows)
     for i, r in enumerate(rows):
@@ -50,11 +51,11 @@ def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=No
         y = n - 1 - i
         shown = step is None or i < step
         ax.barh(y, hi - lo, left=lo, color=C[ck], height=0.62, alpha=1.0 if shown else 0.0)
-        ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=fs, color=C['text'], fontweight='bold')
+        ax.annotate(label, (0, y), xytext=(-2 - gap_pt, 0), xycoords=ax.get_yaxis_transform(), textcoords='offset points', ha='right', va='center', fontsize=fs, color=C['text'], fontweight='bold')
         if inside:
             ax.text(hi / 1.25 if log_x else hi * 0.97, y, txt, va='center', ha='right', fontsize=fs, color='white', fontweight='bold', alpha=1.0 if shown else 0.0)
         else:
-            ax.text(hi * 1.18 if log_x else hi + (xlim[1] if xlim else hi) * 0.015, y, txt, va='center', fontsize=fs, color=C[ck], fontweight='bold', alpha=1.0 if shown else 0.0)
+            ax.annotate(txt, (hi * 1.18 if log_x else hi + (xlim[1] if xlim else hi) * 0.015, y), xytext=(gap_pt, 0), textcoords='offset points', va='center', fontsize=fs, color=C[ck], fontweight='bold', alpha=1.0 if shown else 0.0)
     for ln in lines:
         x, text, ck, ty = ln[:4]
         vis = ln[4] if len(ln) > 4 else True
@@ -84,13 +85,11 @@ def bars_lines(path, rows, step=None, lines=(), log_x=True, xlim=None, xlabel=No
 def steps(stem, rows, **kw):
     for k in range(1, len(rows) + 1):
         bars_lines(out / f'{stem}_step{k}.svg', rows, step=k, **kw)
-bars_lines(out / 'transfer_time.svg', [('10 Gb/s link', 222.2222222, 'danger', '9.3 days'), ('100 Gb/s link', 22.22222222, 'neutral', '22 h')], lines=[(20, '20 h training run', 'data', 1.06)], log_x=False, xlim=(0, 330), size=(4.0, 1.35), xlabel='Time to move 1 PB (hours)')
-
 def price_trend():
     rows = load_series('vol1/04_data_engineering/data/storage_price_per_tb.csv').entries
     series = [('dram', 'DRAM', C['danger']), ('ssd', 'Solid-state drive', C['data']), ('hdd', 'Hard disk', C['memory'])]
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.75))
+        fig, ax = plt.subplots(figsize=(4.4, 3.1))
         label_y = {'dram': 10000.0, 'ssd': 150.0, 'hdd': 1.5}
         for key, name, col in series:
             pts = [(r['year'], r[key]) for r in rows if r[key] is not None]
@@ -99,11 +98,11 @@ def price_trend():
         first = next((r for r in rows if r['hdd'] is not None))
         last = rows[-1]
         a = 1.0 if k == 2 else 0.0
-        ax.annotate('\\$88B per TB, 1956', xy=(first['year'], first['hdd']), xytext=(1960, 300000.0), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
-        ax.annotate('\\$10.6 per TB, 2023', xy=(last['year'], last['hdd']), xytext=(1988, 0.1), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
-        ax.text(1957, 300.0, '2023: DRAM 42× SSD,\nSSD 2.4× hard disk', fontsize=11, fontweight='bold', color=C['text'], alpha=a, va='center')
+        ax.annotate('\\$88B per TB, 1956', xy=(first['year'], first['hdd']), xytext=(1957, 1000000.0), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
+        ax.annotate('\\$10.6 per TB, 2023', xy=(last['year'], last['hdd']), xytext=(1980, 0.08), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
+        ax.text(1956, 700.0, '2023: DRAM 42× SSD,\nSSD 2.4× hard disk', fontsize=11, fontweight='bold', color=C['text'], alpha=a, va='center')
         ax.set_yscale('log')
-        ax.set_xlim(1955, 2048)
+        ax.set_xlim(1954, 2025)
         ax.set_ylim(0.01, 1e+17)
         ax.set_xticks([1960, 1980, 2000, 2020])
         ax.set_yticks([1, 100000.0, 10000000000.0, 1000000000000000.0])
@@ -111,16 +110,15 @@ def price_trend():
         ax.minorticks_off()
         ax.grid(axis='y', color=C['grid'], linewidth=0.6)
         ax.set_ylabel('Price per TB\n(2020 US\\$, log)', fontsize=11)
-        ax.text(1.0, -0.2, 'Data: Our World in Data (McCallum price records)', transform=ax.transAxes, ha='right', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'price_trend_step{k}.svg')
 price_trend()
-bars_lines(out / 'latency_ladder.svg', [('DRAM', 100.0 * 1e-06, 'memory', '100 ns'), ('Local NVMe', 0.1, 'memory', '100 µs', 'in'), ('Remote SSD', 2, 'danger', '2 ms'), ('Object store', (20, 150), 'danger', '20–150 ms')], lines=[(1, '1 ms', 'danger', 1.07)], xlim=(3e-05, 18000.0), size=(1.75, 1.45), xlabel='Access latency (log)', fs=12, tick_fs=12, xticks=[(0.0001, '100 ns'), (100, '100 ms')])
-bars_lines(out / 'tier_bandwidth.svg', [('Memory cache', (20000, 50000), 'memory', '20–50 GB/s'), ('Local NVMe', (5000.0, 7000.0), 'memory', '5–7 GB/s'), ('Object store', (100, 500), 'danger', f'{0.1:.1f}–0.5 GB/s'), ('Archive', (10, 50), 'danger', '10–50 MB/s')], xlim=(5, 3000000.0), size=(1.55, 1.45), xlabel='Bandwidth (MB/s, log)', fs=12, tick_fs=12, xticks=[(10, '10'), (10000.0, '10,000')])
-bars_lines(out / 'appetite.svg', [('Arithmetic ceiling', 12682, 'compute', '12,682 img/s'), ('Sustained (chapter)', 3200.0, 'compute', '3,200 img/s  (25%)'), ('Measured (NVIDIA)', 2470.0, 'neutral', '2,470 img/s  (19%)')], log_x=False, xlim=(0, 19000), size=(5.6, 1.75), xlabel='Images per second')
+bars_lines(out / 'latency_ladder.svg', [('DRAM', 100.0 * 1e-06, 'memory', '100 ns'), ('Local NVMe', 0.1, 'memory', '100 µs', 'in'), ('Remote SSD', 2, 'danger', '2 ms'), ('Object store', (10, 50), 'danger', '10–50 ms')], lines=[(1, '1 ms budget', 'danger', 1.07)], xlim=(3e-05, 18000.0), size=(1.85, 1.6), xlabel='Access latency (log)', fs=12, tick_fs=12, gap_pt=3, xticks=[(0.0001, '100 ns'), (100, '100 ms')])
+bars_lines(out / 'tier_bandwidth.svg', [('Memory cache', (20000, 50000), 'memory', '20–50 GB/s'), ('Local NVMe', (5000.0, 7000.0), 'memory', '5–7 GB/s'), ('Object store', (100, 500), 'danger', f'{0.1:.1f}–0.5 GB/s'), ('Archive', (10, 50), 'danger', '10–50 MB/s')], xlim=(5, 3000000.0), size=(1.7, 1.6), xlabel='Bandwidth (MB/s, log)', fs=12, tick_fs=12, gap_pt=3, xticks=[(10, '10'), (10000.0, '10,000')])
+bars_lines(out / 'appetite.svg', [('Arithmetic ceiling', 12682, 'compute', '12,682 img/s'), ('Sustained (assumed)', 3200.0, 'compute', '3,200 img/s  (25%)'), ('Measured (NVIDIA)', 2470.0, 'neutral', '2,470 img/s  (19%)')], log_x=False, xlim=(0, 19000), size=(5.6, 1.75), xlabel='Images per second')
 steps('decoded_bytes', [('JPEG, 150 KB', 480.0, 'compute', '480 MB/s  (48% lost)'), ('Decoded FP32, 602 KB', 1926.7584, 'danger', '1.9 GB/s  (87% lost)')], lines=[(250, 'Supply: 250 MB/s', 'neutral', 1.07)], log_x=False, xlim=(0, 3000), size=(6.4, 1.3), fs=15, tick_fs=14, xlabel='Storage bandwidth needed at 3,200 img/s (MB/s)')
-supply_rows = [('Needed at 3,200 img/s', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', 5000.0, 'memory', '5–7 GB/s', 'in'), ('Needed at the ceiling', 1902.3, 'danger', '1.9 GB/s'), ('Needed, eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
+supply_rows = [('Needed: one A100, today', 480.0, 'compute', '480 MB/s'), ('Object store, 1 connection', 100, 'neutral', '100 MB/s'), ('Attached block volume', 250, 'neutral', '250 MB/s'), ('SATA SSD', 500, 'memory', '500 MB/s'), ('Local NVMe SSD', 5000.0, 'memory', '5–7 GB/s', 'in'), ('Needed: one A100, peak', 1902.3, 'danger', '1.9 GB/s'), ('Needed: eight A100s', 3840.0, 'danger', '3.8 GB/s', 'in')]
 for k in (1, 2, 3):
-    bars_lines(out / f'storage_supply_step{k}.svg', supply_rows, step=4 + k, lines=[(15414.0672, 'decoded:\n15.4 GB/s', 'danger', 1.06, k == 3)], xlim=(30, 100000.0), size=(5.8, 3.0), xlabel='Sequential read bandwidth (MB/s, log scale)', xticks=[(100, '100'), (1000, '1,000'), (10000, '10,000')])
+    bars_lines(out / f'storage_supply_step{k}.svg', supply_rows, step=4 + k, lines=[(15414.0672, 'eight A100s,\ndecoded: 15.4 GB/s', 'danger', 1.06, k == 3)], xlim=(30, 100000.0), size=(5.8, 3.0), xlabel='Sequential read bandwidth (MB/s, log scale)', xticks=[(100, '100'), (1000, '1,000'), (10000, '10,000')])
 
 def choke(step):
     per_worker = 375
@@ -165,7 +163,7 @@ def speech_commands_v1v2(step):
     v1_on_v2, v2_on_v2 = 82.7, 88.2
     gain_data = v2_on_v1 - v1_on_v1
     drop_test = v1_on_v1 - v1_on_v2
-    fig, ax = plt.subplots(figsize=(4.4, 2.65))
+    fig, ax = plt.subplots(figsize=(4.7, 2.75))
     x = np.array([0.0, 1.35])
     w = 0.36
     # Group 0: v1 test (always shown)
@@ -181,14 +179,15 @@ def speech_commands_v1v2(step):
     ax.text(x[1] - w / 2 - 0.03, v1_on_v2 + 0.4, f'{v1_on_v2:.1f}%', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
     ax.text(x[1] + w / 2 + 0.03, v2_on_v2 + 0.4, f'{v2_on_v2:.1f}%', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['memory'], alpha=a2)
     ax.text(x[1], 93.2, f'−{drop_test:.1f} pts: v2 test harder', ha='center', va='bottom', fontsize=11, fontweight='bold', color=C['compute'], alpha=a2)
-    # Clean vector legend strip above the bars (zero overlap)
-    for lx, col, lab in ((-0.50, C['neutral'], 'Trained on v1'), (0.62, C['memory'], 'Trained on v2')):
-        ax.add_patch(plt.Rectangle((lx, 97.6), 0.11, 1.35, facecolor=col, edgecolor='none', clip_on=False))
-        ax.text(lx + 0.15, 98.25, lab, fontsize=12, fontweight='bold', color=col, va='center')
-    ax.set_xticks(x)
-    ax.set_xticklabels(['v1 test set\n(fixed yardstick)', 'v2 test set\n(new yardstick)'], fontsize=11.5)
+    # Each bar is labeled with its training data, each group with its test set
+    d = w / 2 + 0.03
+    ax.set_xticks([x[0] - d, x[0] + d, x[1] - d, x[1] + d])
+    ax.set_xticklabels(['v1 data', 'v2 data'] * 2, fontsize=11.5)
+    ax.tick_params(axis='x', length=0)
+    for gx, lab in ((x[0], 'v1 test set (held fixed)'), (x[1], 'v2 test set (new)')):
+        ax.text(gx, -0.155, lab, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=12, fontweight='bold', color=C['text'])
     ax.set_xlim(-0.62, 1.98)
-    ax.set_ylim(75, 100.5)
+    ax.set_ylim(75, 95.5)
     ax.set_yticks([75, 80, 85, 90, 95])
     ax.set_yticklabels(['75%', '80%', '85%', '90%', '95%'], fontsize=11)
     ax.set_ylabel('Top-1 accuracy', fontsize=11.5)
@@ -197,11 +196,11 @@ def speech_commands_v1v2(step):
     sp.save(fig, out / f'speech_commands_v1v2_step{step}.svg')
 for k in (1, 2):
     speech_commands_v1v2(k)
-steps('format_bytes', [('Row format (CSV)', 100, 'neutral', 'reads 100 of 100 columns'), ('Columnar (Parquet)', 100 * 0.2, 'data', 'reads 20 columns: 5× less')], log_x=False, xlim=(0, 175), size=(6.0, 1.1), fs=15, tick_fs=14, xlabel='Share of the table read from disk (%)')
+steps('format_bytes', [('Row format (CSV)', 100, 'neutral', 'reads 100 of 100 columns'), ('Columnar (Parquet)', 100 * 0.2, 'data', 'reads 20 columns: 5× less')], log_x=False, xlim=(0, 175), size=(6.0, 1.1), fs=15, tick_fs=14, xticks=[(t, str(t)) for t in (0, 25, 50, 75, 100)], xlabel='Share of the table read from disk (%)')
 
 def profiler_bars():
     rows = [('Default', {'step': 132827.0, 'DataLoader': 77528.0, 'dl_pct': float(58.37)}), ('4 workers', {'step': 76170.0, 'DataLoader': 768.0, 'dl_pct': float(1.01)})]
-    fig, ax = plt.subplots(figsize=(4.6, 1.1))
+    fig, ax = plt.subplots(figsize=(5.6, 1.05))
     for i, (lab, v) in enumerate(rows):
         y = 1 - i
         dl, rest = (v['DataLoader'] / 1000, (v['step'] - v['DataLoader']) / 1000)
@@ -209,6 +208,8 @@ def profiler_bars():
         ax.barh(y, rest, left=dl, color=C['neutral_l'], height=0.6)
         ax.text(-3, y, lab, ha='right', va='center', fontsize=15, color=C['text'])
         ax.text(dl + rest + 2, y, f"{v['step'] / 1000:.1f} ms", va='center', fontsize=15, fontweight='bold', color=C['text'])
+        if i == 1:
+            ax.text(dl + rest + 32, y, '1.74× faster', va='center', fontsize=15, fontweight='bold', color=C['data'])
         if dl > 20:
             ax.text(dl / 2, y, f"DataLoader {v['dl_pct']:.1f}%", ha='center', va='center', fontsize=14, fontweight='bold', color='white')
             ax.text(dl + rest / 2, y, 'rest of step', ha='center', va='center', fontsize=14, color=C['text'])
@@ -223,7 +224,7 @@ def profiler_bars():
     ax.set_xlabel('Average step time (ms)', fontsize=14)
     sp.save(fig, out / 'profiler_steps.svg')
 profiler_bars()
-bars_lines(out / 'codec_minutes.svg', [('gzip', 13.88888889, 'danger', '13.9 min'), ('Snappy', 3.333333333, 'data', '3.3 min')], log_x=False, xlim=(0, 24), size=(3.4, 1.4), xlabel='CPU decompression, 100 GB (min)')
+bars_lines(out / 'codec_minutes.svg', [('gzip', 13.88888889, 'danger', '13.9 min'), ('Snappy', 3.333333333, 'data', '3.3 min')], log_x=False, xlim=(0, 18), size=(3.1, 1.05), xlabel='CPU decompression, 100 GB (min)')
 bars_lines(out / 'stragglers.svg', [('Workers 1 to 7', 12, 'data', '12 ms each'), ('Worker 8', 180, 'danger', '180 ms')], log_x=False, xlim=(0, 260), size=(3.6, 1.4), xlabel='Time to load one batch (ms)')
 xs = np.linspace(-50, -10, 400)
 train = np.array([0.0004290603332, 0.000455559267, 0.0004835680694, 0.0005131645068, 0.0005444298425, 0.000577448964, 0.0006123105141, 0.0006491070242, 0.0006879350518, 0.0007288953197, 0.0007720928588, 0.0008176371539, 0.000865642292, 0.0009162271136, 0.0009695153663, 0.001025635862, 0.001084722636, 0.001146915107, 0.001212358245, 0.001281202733, 0.001353605138, 0.001429728081, 0.001509740409, 0.001593817371, 0.001682140788, 0.001774899239, 0.001872288229, 0.001974510377, 0.00208177559, 0.002194301247, 0.00231231238, 0.002436041851, 0.002565730538, 0.002701627514, 0.002843990226, 0.002993084674, 0.003149185589, 0.00331257661, 0.003483550458, 0.003662409107, 0.003849463953, 0.004045035983, 0.004249455935, 0.004463064459, 0.004686212274, 0.004919260316, 0.005162579884, 0.005416552782, 0.005681571454, 0.005958039112, 0.006246369855, 0.006546988789, 0.006860332129, 0.007186847302, 0.007526993035, 0.007881239435, 0.008250068064, 0.008633971998, 0.00903345588, 0.009449035959, 0.009881240116, 0.01033060788, 0.01079769045, 0.01128305064, 0.01178726292, 0.01231091331, 0.01285459939, 0.01341893019, 0.01400452612, 0.01461201889, 0.01524205135, 0.01589527742, 0.01657236188, 0.01727398024, 0.01800081854, 0.01875357315, 0.01953295054, 0.02033966704, 0.02117444859, 0.02203803042, 0.02293115681, 0.02385458068, 0.02480906332, 0.025795374, 0.02681428956, 0.02786659403, 0.02895307817, 0.03007453906, 0.03123177958, 0.03242560793, 0.03365683714, 0.03492628448, 0.03623477092, 0.03758312057, 0.03897216003, 0.04040271782, 0.04187562365, 0.04339170786, 0.04495180062, 0.04655673131, 0.04820732773, 0.04990441541, 0.05164881678, 0.05344135043, 0.05528283031, 0.05717406487, 0.05911585628, 0.06110899954, 0.06315428162, 0.06525248061, 0.06740436479, 0.06961069175, 0.07187220747, 0.0741896454, 0.07656372551, 0.07899515337, 0.08148461919, 0.08403279688, 0.08664034305, 0.0893078961, 0.09203607525, 0.09482547955, 0.09767668691, 0.1005902532, 0.1035667112, 0.1066065698, 0.1097103129, 0.1128783984, 0.1161112577, 0.1194092942, 0.1227728829, 0.1262023691, 0.1296980678, 0.1332602629, 0.136889206, 0.1405851159, 0.1443481777, 0.1481785422, 0.1520763246, 0.1560416046, 0.1600744249, 0.1641747912, 0.1683426711, 0.1725779936, 0.1768806489, 0.1812504873, 0.1856873189, 0.1901909135, 0.1947609997, 0.1993972647, 0.204099354, 0.208866871, 0.2136993768, 0.2185963902, 0.223557387, 0.2285818004, 0.2336690207, 0.2388183953, 0.2440292287, 0.2493007826, 0.2546322758, 0.260022885, 0.2654717442, 0.2709779455, 0.2765405393, 0.2821585345, 0.2878308992, 0.2935565608, 0.2993344071, 0.3051632862, 0.3110420074, 0.3169693419, 0.3229440238, 0.32896475, 0.3350301821, 0.3411389463, 0.3472896349, 0.3534808071, 0.3597109898, 0.3659786788, 0.37228234, 0.3786204101, 0.3849912983, 0.3913933869, 0.397825033, 0.4042845695, 0.4107703066, 0.4172805329, 0.4238135166, 0.4303675076, 0.4369407381, 0.4435314244, 0.4501377683, 0.4567579587, 0.4633901728, 0.4700325779, 0.4766833328, 0.4833405891, 0.4900024933, 0.4966671876, 0.5033328124, 0.5099975067, 0.5166594109, 0.5233166672, 0.5299674221, 0.5366098272, 0.5432420413, 0.5498622317, 0.5564685756, 0.5630592619, 0.5696324924, 0.5761864834, 0.5827194671, 0.5892296934, 0.5957154305, 0.602174967, 0.6086066131, 0.6150087017, 0.6213795899, 0.62771766, 0.6340213212, 0.6402890102, 0.6465191929, 0.6527103651, 0.6588610537, 0.6649698179, 0.67103525, 0.6770559762, 0.6830306581, 0.6889579926, 0.6948367138, 0.7006655929, 0.7064434392, 0.7121691008, 0.7178414655, 0.7234594607, 0.7290220545, 0.7345282558, 0.739977115, 0.7453677242, 0.7506992174, 0.7559707713, 0.7611816047, 0.7663309793, 0.7714181996, 0.776442613, 0.7814036098, 0.7863006232, 0.791133129, 0.795900646, 0.8006027353, 0.8052390003, 0.8098090865, 0.8143126811, 0.8187495127, 0.8231193511, 0.8274220064, 0.8316573289, 0.8358252088, 0.8399255751, 0.8439583954, 0.8479236754, 0.8518214578, 0.8556518223, 0.8594148841, 0.863110794, 0.8667397371, 0.8703019322, 0.8737976309, 0.8772271171, 0.8805907058, 0.8838887423, 0.8871216016, 0.8902896871, 0.8933934302, 0.8964332888, 0.8994097468, 0.9023233131, 0.9051745205, 0.9079639247, 0.9106921039, 0.913359657, 0.9159672031, 0.9185153808, 0.9210048466, 0.9234362745, 0.9258103546, 0.9281277925, 0.9303893082, 0.9325956352, 0.9347475194, 0.9368457184, 0.9388910005, 0.9408841437, 0.9428259351, 0.9447171697, 0.9465586496, 0.9483511832, 0.9500955846, 0.9517926723, 0.9534432687, 0.9550481994, 0.9566082921, 0.9581243763, 0.9595972822, 0.96102784, 0.9624168794, 0.9637652291, 0.9650737155, 0.9663431629, 0.9675743921, 0.9687682204, 0.9699254609, 0.9710469218, 0.972133406, 0.9731857104, 0.974204626, 0.9751909367, 0.9761454193, 0.9770688432, 0.9779619696, 0.9788255514, 0.979660333, 0.9804670495, 0.9812464269, 0.9819991815, 0.9827260198, 0.9834276381, 0.9841047226, 0.9847579486, 0.9853879811, 0.9859954739, 0.9865810698, 0.9871454006, 0.9876890867, 0.9882127371, 0.9887169494, 0.9892023096, 0.9896693921, 0.9901187599, 0.990550964, 0.9909665441, 0.991366028, 0.9917499319, 0.9921187606, 0.992473007, 0.9928131527, 0.9931396679, 0.9934530112, 0.9937536301, 0.9940419609, 0.9943184285, 0.9945834472, 0.9948374201, 0.9950807397, 0.9953137877, 0.9955369355, 0.9957505441, 0.995954964, 0.996150536, 0.9963375909, 0.9965164495, 0.9966874234, 0.9968508144, 0.9970069153, 0.9971560098, 0.9972983725, 0.9974342695, 0.9975639581, 0.9976876876, 0.9978056988, 0.9979182244, 0.9980254896, 0.9981277118, 0.9982251008, 0.9983178592, 0.9984061826, 0.9984902596, 0.9985702719, 0.9986463949, 0.9987187973, 0.9987876418, 0.9988530849, 0.9989152774, 0.9989743641, 0.9990304846, 0.9990837729, 0.9991343577, 0.9991823628, 0.9992279071, 0.9992711047, 0.9993120649, 0.999350893, 0.9993876895, 0.999422551, 0.9994555702, 0.9994868355, 0.9995164319, 0.9995444407, 0.9995709397])
@@ -296,39 +297,56 @@ def psi_bins():
         ax.set_axisbelow(True)
         sp.save(fig, out / f'psi_bins_step{k}.svg')
 psi_bins()
-FONT = 'font-family="Helvetica, Arial, sans-serif"'
-HEX = {'text': '#1A1A2E'}
 
-def svg(path, body, w=900, h=500):
-    path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n<rect width="{w}" height="{h}" fill="white"/>\n' + body + '\n</svg>\n')
-
-def txt(x, y, s, size=20, bold=False, color='#1A1A2E', anchor='middle'):
-    b = ' font-weight="bold"' if bold else ''
-    return f'<text x="{x}" y="{y}" {FONT} font-size="{size}"{b} fill="{color}" text-anchor="{anchor}" dominant-baseline="central">{s}</text>'
-
-def box(x, y, w, h, fill, stroke, rx=8):
-    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" stroke="{stroke}" stroke-width="2.5"/>'
 
 def drift(k):
-    panels = [('Covariate shift', 'p(x) changes', 'p(y | x) stays', 'New microphone,\nsame words', 'Compare input\nfeatures', C['memory'], C['memory_l']), ('Label shift', 'p(y) changes', 'p(x | y) stays', 'Flu season: more\npositive cases', 'Compare the\nprediction mix', C['compute'], C['compute_l']), ('Concept drift', 'p(y | x) changes', 'the mapping moves', 'Fraudsters change\ntactics', 'Needs fresh\nlabels', C['danger'], C['danger_l'])]
-    s = ''
-    for j, (name, what, keep, ex, det, col, light) in enumerate(panels):
-        x = 10 + j * 297
-        if j >= k:
-            s += box(x, 10, 285, 380, '#FAFAFA', '#DDDDDD')
-            continue
-        s += box(x, 10, 285, 380, 'white', col)
-        s += f'<rect x="{x}" y="10" width="285" height="58" rx="8" fill="{col}"/>'
-        s += txt(x + 142, 39, name, 27, True, 'white')
-        s += txt(x + 142, 100, what, 27, True, col)
-        s += txt(x + 142, 135, keep, 22, False, '#555555')
-        for m, ln in enumerate(ex.split('\n')):
-            s += txt(x + 142, 185 + m * 30, ln, 23)
-        s += box(x + 18, 270, 249, 100, light, col)
-        dl = det.split('\n')
-        for m, ln in enumerate(dl):
-            s += txt(x + 142, 320 - (len(dl) - 1) * 15 + m * 30, ln, 23, True, col)
-    svg(out / f'drift_step{k}.svg', s, h=400)
+    """What moves in each kind of shift: gray is training, color is now.
+    The curves and bars are schematic."""
+    panels = [('Covariate shift', 'p(x) changes', 'p(y | x) stays', 'New microphone,\nsame words', 'Compare input\nfeatures', C['memory']),
+              ('Label shift', 'p(y) changes', 'p(x | y) stays', 'Flu season:\nmore positive cases', 'Compare the\nprediction mix', C['compute']),
+              ('Concept drift', 'p(y | x) changes', 'the mapping moves', 'Fraudsters\nchange tactics', 'Needs fresh\nlabels', C['danger'])]
+    x = np.linspace(0, 10, 300)
+    bell = lambda m: np.exp(-(x - m) ** 2 / 3.0)
+    gray = C['neutral']
+    fig, axes = plt.subplots(1, 3, figsize=(7.6, 1.15), gridspec_kw=dict(wspace=0.3))
+    for j, (ax, (name, what, keep, ex, det, col)) in enumerate(zip(axes, panels)):
+        a = 1.0 if j < k else 0.0
+        if j == 0:
+            ax.plot(x, bell(3.6), color=gray, lw=2, ls='--', alpha=a)
+            ax.plot(x, bell(6.4), color=col, lw=3, alpha=a)
+            ax.text(1.9, 0.93, 'training', color=gray, fontsize=10.5, ha='right', alpha=a)
+            ax.text(8.1, 0.93, 'now', color=col, fontsize=10.5, fontweight='bold', ha='left', alpha=a)
+        elif j == 1:
+            for cx, old, new in ((3, 0.85, 0.5), (7, 0.25, 0.6)):
+                ax.bar(cx - 0.65, old, 1.2, facecolor='white', edgecolor=gray, lw=1.8, ls='--', alpha=a)
+                ax.bar(cx + 0.65, new, 1.2, color=col, alpha=a)
+        else:
+            ax.plot(x, bell(5), color=gray, lw=2, alpha=a)
+            ax.plot([4, 4], [0, 1.12], color=gray, lw=2, ls='--', alpha=a)
+            ax.plot([6.2, 6.2], [0, 1.12], color=col, lw=3, alpha=a)
+            ax.annotate('', xy=(6.1, 0.45), xytext=(4.1, 0.45), arrowprops=dict(arrowstyle='-|>', color=col, lw=1.8, alpha=a))
+            ax.text(3.7, 1.0, 'old rule', color=gray, fontsize=10.5, ha='right', alpha=a)
+            ax.text(6.5, 1.0, 'new rule', color=col, fontsize=10.5, fontweight='bold', ha='left', alpha=a)
+        ax.set_xlim(0, 10)
+        ax.set_ylim(0, 1.18)
+        ax.set_yticks([])
+        ax.spines['left'].set_visible(False)
+        ax.spines['bottom'].set_alpha(a)
+        if j == 1:
+            ax.set_xticks([3, 7])
+            ax.set_xticklabels(['healthy', 'flu'], fontsize=11, alpha=a)
+            ax.tick_params(axis='x', length=0)
+        else:
+            ax.set_xticks([5])
+            ax.set_xticklabels(['input x'], fontsize=11, alpha=a)
+            ax.tick_params(axis='x', length=0)
+        t = lambda dy, s, **kw: ax.annotate(s, (0.5, 1 if dy > 0 else 0), xycoords='axes fraction', xytext=(0, dy), textcoords='offset points', ha='center', alpha=a, **kw)
+        t(47, name, fontsize=15, fontweight='bold', color=col, va='center')
+        t(28, what, fontsize=12.5, fontweight='bold', color=C['text'], va='center')
+        t(12, keep, fontsize=11.5, color=gray, va='center')
+        t(-40, ex, fontsize=12, color=C['text'], va='center')
+        t(-74, det, fontsize=11.5, fontweight='bold', color=col, va='center')
+    sp.save(fig, out / f'drift_step{k}.svg')
 for k in (1, 2, 3):
     drift(k)
 print('figures written')

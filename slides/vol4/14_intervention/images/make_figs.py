@@ -77,13 +77,13 @@ def dmv():
         ax.text(sd[0][0] + 0.25, sd[0][1] * 0.82, f'{sd[0][1]:,.0f}', color=sp.C['memory'], fontsize=12, va='top', fontweight='bold')
         y2020 = dict(sd)[2020]
         ax.text(2020, y2020 * 1.35, f'{y2020:,.0f}', color=sp.C['memory'], fontsize=12, ha='center', fontweight='bold')
-        ax.text(2016.6, 22000.0, 'with a safety driver', color=sp.C['memory'], fontsize=12, fontweight='bold', ha='center')
+        ax.text(2016.1, 2000.0, 'with a safety driver', color=sp.C['memory'], fontsize=12, fontweight='bold', ha='left')
         if step == 1:
             ax.text(2023.5, 1100.0, '2021 to 2025?', color=sp.C['neutral'], fontsize=13, ha='center', fontweight='bold')
         else:
             y2021 = dict(sd)[2021]
             ax.text(2021.15, y2021 * 0.62, f'{y2021:,.0f}', color=sp.C['memory'], fontsize=12, ha='center', va='top', fontweight='bold')
-            ax.text(2025.25, sd[-1][1] * 0.9, f"{sd[-1][1]:,.0f}\n{last['disengagements']:.0f} takeovers", color=sp.C['memory'], fontsize=12, va='top', fontweight='bold')
+            ax.text(2025.3, 11800.0, f"{sd[-1][1]:,.0f}\n{last['disengagements']:.0f} takeovers", color=sp.C['memory'], fontsize=12, va='bottom', fontweight='bold')
             ax.plot([p[0] for p in dl], [p[1] for p in dl], 's-', color=sp.C['data'], lw=2.5, ms=7)
             ax.text(2025.25, dl[-1][1] * 1.05, f'{dl[-1][1]:,.0f}', color=sp.C['data'], fontsize=12, va='bottom', fontweight='bold')
             ax.text(2022.6, 125000.0, 'driverless testing', color=sp.C['data'], fontsize=12, fontweight='bold', ha='right')
@@ -92,7 +92,7 @@ def dmv():
         ax.set_yticks([1000.0, 10000.0, 100000.0])
         ax.set_yticklabels(['1,000', '10,000', '100,000'])
         ax.minorticks_off()
-        ax.set_xlim(2014.5, 2027.7)
+        ax.set_xlim(2014.5, 2028.9)
         ax.set_xticks([2015, 2017, 2019, 2021, 2023, 2025])
         ax.set_ylabel('Miles per disengagement')
         ax.grid(axis='y', color=sp.C['grid'], lw=0.6)
@@ -134,7 +134,8 @@ def strip():
     tp, tc, tm = (0.2 * 1000.0, 0.17 * 1000.0, 0.1 * 1000.0)
     t_act_end = tv + tp + tc + tm
     t_in = 0.605 * 1000.0
-    spare_ms = 0.1310075 / 1.3 * 1000.0
+    spare = 0.1310075 - 1.3 * 0.06331072  # complete budget, after dispatch to admission
+    spare_ms = spare / 1.3 * 1000.0
     for step in (1, 2, 3):
         b = []
         for name, y in lanes.items():
@@ -153,7 +154,7 @@ def strip():
         b.append(text(x0 - 12, ty + 30, 'Travel', 23, TXT, anchor='end', weight='bold'))
         b.append(box(X(0), ty + 6, X(spare_ms) - X(0), 34, RED_F, RED, rx=2))
         if step < 3:
-            b.append(text(X(spare_ms) + 10, ty + 32, f'spare {0.1310075 * 1000.0:.0f} mm, gone at {spare_ms:.0f} ms', 23, RED, anchor='start', weight='bold'))
+            b.append(text(X(spare_ms) + 10, ty + 32, f'spare {spare * 1000.0:.1f} mm, gone at {spare_ms:.1f} ms', 23, RED, anchor='start', weight='bold'))
         if step >= 2:
             y = lanes['Operator']
             for t0, dur, lab in [(tv, tp, 'perceive'), (tv + tp, tc, 'decide'), (tv + tp + tc, tm, 'act')]:
@@ -164,10 +165,47 @@ def strip():
             b.append(box(X(t_act_end), y + 8, X(t_in) - X(t_act_end), 44, GREEN_F, GREEN, rx=3))
             b.append(text(X(t_act_end) - 10, y + 38, f'handshake {0.031 * 1000.0:.0f} ms', 23, '#047857', anchor='end', weight='bold'))
             b.append(line(X(t_in), 44, X(t_in), ay, GREEN, 2.5, dash='6,4'))
-            b += bracket(X(0), X(t_in), 36, f'in-loop takeover, {t_in:.0f} ms, before any command changes', GREEN, 23)
+            b += bracket(X(0), X(t_in), 36, f'in-loop takeover, {t_in:.0f} ms', GREEN, 23)
             b.append(box(X(spare_ms), ty + 6, X(t_in) - X(spare_ms), 34, 'url(#hatch)', RED, rx=2))
-            b.append(text(X(0), ty - 8, 'spare 131 mm, then 786.5 mm in all', 22, RED, anchor='start', weight='bold'))
+            b.append(text(X(0), ty - 8, f'spare {spare * 1000.0:.1f} mm; the takeover covers {1.3 * t_in:.1f} mm', 22, RED, anchor='start', weight='bold'))
         svg(f'strip_step{step}', 900, 412, b)
+
+def stops():
+    """Napkin Math 14.1 on the complete budget: the stop alone, then with the in-loop takeover."""
+    v, room = 1.3, 1100.0
+    machine = v * (133.6 + 63.31072)
+    brake = (v ** 2 / (2 * 2.0) + v * 2.0 / (2 * 64.0 / 9.0)) * 1000.0
+    allow = 190.0
+    wait = v * 605.0
+    x0, x1, tmax = (180, 855, 2000.0)
+    X = lambda mm: x0 + (x1 - x0) * mm / tmax
+    rows = [(['Machine', 'alone'], 92, 0.0), (['With the', 'takeover'], 200, wait)]
+    for step in (1, 2):
+        b = []
+        for labs, y, w in rows:
+            b += lines(x0 - 14, y + 24, labs, 23, TXT, anchor='end', weight='bold', gap=27)
+            if w and step == 1:
+                b.append(box(X(0), y, X(room) - X(0), 58, 'white', GRAY, dash='6,4', rx=3))
+                b.append(text((X(0) + X(room)) / 2, y + 38, '?', 28, SLATE, weight='bold'))
+                continue
+            t = 0.0
+            for lab, d, f, s, c in [('delay', machine, AMBER_F, AMBER, '#92400E'), (f'waiting {w:.1f}', w, RED_F, RED, RED), ('braking', brake, '#334155', '#334155', 'white'), ('margin', allow, LGRAY, GRAY, SLATE)]:
+                if d:
+                    b.append(box(X(t), y, X(t + d) - X(t), 58, f, s, rx=0, sw=2))
+                    if lab != 'margin':
+                        b.append(text((X(t) + X(t + d)) / 2, y + 37, lab, 21, c, weight='bold'))
+                    elif not w:
+                        b.append(text((X(t) + X(t + d)) / 2, y + 80, lab, 21, c, weight='bold'))
+                    t += d
+            b.append(text(X(room) + 14 if not w else X(t), y + 37 if not w else y + 84, f'stops at {t:,.1f} mm', 22, SLATE if not w else RED, anchor='start' if not w else 'end', weight='bold'))
+        b.append(line(X(room), 44, X(room), 316, RED, 3, dash='7,5'))
+        b.append(text(X(room), 34, 'rack end, 1,100 mm', 23, RED, weight='bold'))
+        b.append(line(x0, 316, x1, 316, SLATE, 2))
+        for mm in range(0, 2001, 500):
+            b.append(line(X(mm), 316, X(mm), 324, SLATE, 2))
+            b.append(text(X(mm), 348, f'{mm:,}', 21, SLATE))
+        b.append(text((x0 + x1) / 2, 378, 'distance from detection (mm)', 21, SLATE))
+        svg(f'stops_step{step}', 900, 390, b)
 
 def zhang():
     vals = np.array([2.1, 2.89, 2.31, 1.86, 1.63, 3.441, 3.418, 3.775, 3.487, 3.64975, 3.99788, 3.97542, 4.31232, 3.69467, 3.73959, 2.47, 2.18, 2.1, 1.9, 3.8, 2.0, 3.8, 2.1, 2.3, 1.8, 3.0, 2.8, 4.2, 3.3, 2.92, 1.93, 2.24, 2.41, 2.71, 2.39, 2.16, 2.21, 5.86, 5.87, 2.4706, 2.1337, 1.70696, 1.70696, 1.9, 2.19, 2.14, 2.48, 2.245, 1.885, 2.22, 1.85, 2.12, 1.71, 1.8, 1.78, 1.72, 1.8, 1.74, 1.67, 1.9, 1.67, 2.22, 2.64, 2.8, 3.09, 2.53, 2.57, 2.58, 3.32, 3.52, 2.76, 3.7, 3.66, 2.41, 3.41, 3.41, 2.62, 3.25, 3.56, 4.026, 8.7, 4.3, 6.8, 2.24, 2.85, 6.91, 2.32, 2.12, 2.37, 2.21, 2.4, 2.1, 1.8, 1.77, 1.61, 1.6, 1.08, 1.47, 1.02, 1.05, 4.14, 4.73, 3.58, 3.9, 3.07, 3.33, 2.71, 2.83, 4.48, 3.83, 0.87, 1.01, 1.97, 3.02, 2.11, 1.86, 4.32, 3.36, 1.93, 1.88, 2.27, 1.1, 2.0, 2.32, 2.09, 2.33, 2.49, 2.69, 3.36, 3.48, 3.46, 3.61, 1.98, 1.82, 2.2, 1.49, 1.28, 2.36, 2.21, 2.12, 2.02, 1.74, 2.24, 1.9, 3.2, 2.86, 2.91, 3.03, 4.72, 4.77, 3.74, 5.02, 4.11, 3.3, 2.77, 5.22, 3.68, 4.32, 4.88, 5.31, 3.07, 3.22, 2.22, 2.04, 2.1, 2.15, 2.29, 1.97, 2.25, 3.2, 2.4706, 2.78504, 2.77381, 4.0428, 3.22301, 3.24547, 2.4, 3.76, 3.5, 3.98, 4.66, 5.51, 4.45, 1.0, 2.3, 2.0, 2.03, 1.8, 3.58, 3.66, 6.80538, 5.13211, 2.97, 3.94, 2.246, 3.22301, 2.25723, 2.38076, 1.83049, 2.0214, 1.03, 1.36, 2.24, 1.01, 1.0, 1.19, 1.01, 3.5, 2.82, 2.44, 2.34, 2.2, 2.09, 2.05, 2.2, 5.09, 4.63, 1.52728, 1.64, 2.56, 1.36, 1.16, 0.92, 1.08, 1.34, 2.8, 2.06, 5.64, 5.42, 2.25723, 2.62782, 2.31338, 2.39199, 2.49306, 2.61659, 2.41445, 2.48183, 2.6, 1.69, 1.54, 2.19, 1.29, 1.42, 2.06, 1.63, 1.46, 2.42, 2.48, 2.8, 8.2, 8.0, 1.51, 1.55, 1.8, 2.0, 1.84, 1.76, 2.65, 3.14, 2.47, 2.31, 2.29, 2.24, 3.56, 3.68, 2.46, 2.09, 2.12, 1.98, 3.28, 4.01, 4.17, 4.625, 4.63, 2.25, 2.8, 1.98, 2.91, 3.31, 2.83, 1.7968, 1.76311, 2.87488, 6.95137, 3.67221, 2.56, 2.73, 2.061, 2.688, 2.026, 1.96, 2.53, 2.86, 3.09, 1.92, 2.97, 1.82, 2.11, 1.51, 1.75, 2.67, 3.17, 1.09, 1.55, 0.956561086, 0.9819004525, 0.8930041152, 1.025514403, 1.13, 0.7152631579, 0.9268421053, 0.9773684211, 0.887755102, 0.806122449, 19.79, 2.086187845, 2.806629834, 3.47, 3.45, 3.9, 3.26, 1.66, 3.09, 2.33, 1.94, 4.14, 4.73, 1.984615385, 2.267307692, 2.5, 2.096153846, 2.213461538, 2.555769231, 1.89, 2.06, 2.18, 1.04, 0.69, 2.45937, 5.22195, 5.43532, 1.771362049, 1.792549476, 1.931082654, 2.154365541, 2.244004657, 2.82, 2.69, 2.62, 1.62, 2.26, 4.58, 4.94, 4.87, 4.51, 4.1, 5.46, 5.18, 5.04, 5.04, 4.99, 1.3, 1.21, 1.31, 1.39, 1.41, 1.42, 1.34, 1.46, 2.95, 2.88, 2.8, 2.06, 2.05, 2.32, 2.31, 1.54, 1.61, 1.226302306, 1.692570453, 0.7677198975, 1.067463706, 3.45, 2.26, 4.07, 3.49, 4.33, 3.61, 1.86, 2.3, 2.37, 6.27, 3.321325648, 2.701729107, 1.99, 1.75, 1.64, 1.51, 1.66, 1.89, 1.75, 1.91, 2.600760456, 3.205323194, 2.09, 1.74, 1.72, 2.833619211, 2.749571184, 2.929674099, 2.677530017, 2.497427101, 2.077186964, 2.26, 2.25, 2.11, 2.37, 2.38, 2.16, 5.26687, 1.77, 1.37, 2.36, 3.09, 1.94, 7.36, 3.8, 3.34, 5.97, 3.01, 3.275, 3.2, 2.87, 2.84, 2.79, 2.97, 2.07, 2.21, 2.16, 1.63, 2.57, 2.969207082, 3.351809084, 5.060046189, 5.027713626, 3.621247113, 4.44, 4.55, 3.96, 5.3, 6.8, 5.4, 7.0, 2.767727931, 2.585383502, 1.55, 1.36, 1.12, 2.05, 1.35, 1.14, 1.95, 1.46, 1.22, 2.661921708, 2.733096085, 2.889679715, 2.277580071, 1.722419929, 2.192170819, 1.329878049, 1.86402439, 1.441463415, 2.187804878, 2.86, 2.37, 2.1, 2.5, 2.33, 2.04, 1.98, 2.56, 2.49, 2.32, 2.15, 2.18, 2.11, 2.22, 3.45, 2.54, 2.58, 2.47, 2.48, 2.41, 2.5, 2.42, 2.18, 2.23, 1.88, 2.05, 1.97, 1.95, 2.119402985, 2.46, 2.67, 3.6, 2.5, 3.4, 3.14, 3.45, 2.92, 3.11, 2.6, 1.212903226, 1.578494624, 2.425806452, 3.802150538, 1.48, 2.88, 3.21])
@@ -344,7 +382,7 @@ def quintic():
     u = 2.0 * (10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5)
     du = np.where((t > 0) & (t < W), 2.0 * 30 * s ** 2 * (1 - s) ** 2 / W, 0.0)
     for step in (1, 2):
-        fig, (a1, a2) = plt.subplots(2, 1, figsize=(5.8, 2.9), sharex=True, gridspec_kw=dict(hspace=0.25))
+        fig, (a1, a2) = plt.subplots(2, 1, figsize=(5.8, 3.1), sharex=True, gridspec_kw=dict(hspace=0.55))
         step_u = np.where(t >= 0, 2.0, 0.0)
         a1.plot(t * 1000.0, step_u, color=RED, lw=2.4)
         a1.text(20, 1.55, 'step', color=RED, fontsize=12, fontweight='bold')
@@ -429,7 +467,7 @@ def channels():
     t_in = 0.605 * 1000.0
     for step in (1, 2):
         b = []
-        b.append(text(x0, 34, f'Takeover window {t_in:.0f} ms; the spare at 1.3 m/s is {0.1310075 * 1000.0:.0f} mm', 22, SLATE, anchor='start'))
+        b.append(text(x0, 34, f'Takeover window {t_in:.0f} ms; the spare at 1.3 m/s is {(0.1310075 - 1.3 * 0.06331072) * 1000.0:.1f} mm', 22, SLATE, anchor='start'))
         for lab, y in [('Arm', 96), ('Base', 182), ('Console', 268)]:
             b.append(text(x0 - 12, y, lab, 24, TXT, anchor='end', weight='bold'))
         b.append(box(X(0), 66, X(t_in) - X(0), 46, BLUE_F, BLUE, rx=3))
@@ -442,8 +480,8 @@ def channels():
         else:
             b.append(box(X(0), 238, X(t_in) - X(0), 46, GREEN_F, GREEN, rx=3))
             b.append(text((X(0) + X(t_in)) / 2, 269, 'ARM: MAN   |   BASE: AUTO, MOVING', 23, '#047857', weight='bold'))
-            b.append(text(20, 326, "Announce every channel's owner, or commit the untransferred", 23, '#047857', anchor='start', weight='bold'))
-            b.append(text(20, 356, 'channel into a certified hold with the brake on.', 23, '#047857', anchor='start', weight='bold'))
+            b.append(text(x0, 326, "Announce every channel's owner, or commit the untransferred", 23, '#047857', anchor='start', weight='bold'))
+            b.append(text(x0, 356, 'channel into a certified hold with the brake on.', 23, '#047857', anchor='start', weight='bold'))
         svg(f'channels_step{step}', 900, 370, b)
 
 def lh2904():
@@ -452,6 +490,7 @@ def lh2904():
     G, B = (9.0, 13.0)
     rows = [('Right gear', 40), ('Left gear', 102), ('Crew', 164), ('Spoilers, reversers', 226), ('Wheel brakes', 288)]
     b = []
+    b.append(line(X(G), 30, X(G), 352, RED, 2, dash='5,4'))  # drawn first, behind the bar labels
     for name, y in rows:
         b.append(text(x0 - 12, y + 30, name, 24, TXT, anchor='end', weight='bold'))
     b.append(box(X(0), 44, X(15) - X(0), 36, GREEN_F, GREEN, rx=3))
@@ -472,7 +511,6 @@ def lh2904():
     for s, lab in [(0, '0'), (3, '3'), (6, '6'), (G, '9'), (B, '13'), (15, '15 s')]:
         b.append(line(X(s), ay, X(s), ay + 8, SLATE, 2))
         b.append(text(X(s), ay + 32, lab, 23, RED if s == B else SLATE, weight='bold' if s == B else 'normal'))
-    b.append(line(X(G), 30, X(G), ay, RED, 2, dash='5,4'))
     b.append(line(X(B), 286, X(B), ay, RED, 2, dash='5,4'))
     b.append(text(X(G), 24, '9 s', 23, RED, weight='bold'))
     svg('lh2904', 900, 392, b)
@@ -506,18 +544,13 @@ def masks():
             b.append(text(xx, 58, st, 22, SLATE, anchor='start' if x == 10 else 'middle'))
         if step == 2:
             b += bracket(679, 890, 264, 'trains', BLUE, 22, up=False)
-            wx = 10 + w * (4.465 - 2.0) / 4.465
-            bw = 10 + w - wx
-            b.append(box(wx, 184, bw, 20, AMBER, AMBER, rx=3, sw=1))
-            b.append(text(wx + bw / 2, 201, '2 s', 20, 'white', weight='bold'))
-            b.append(text(10, 326, 'A fixed 2 s window (Sirius) masks the last 2 s of the 4.465 s drift;', 22, '#92400E', anchor='start'))
-            b.append(text(10, 354, 'the first 2.465 s (2,465 ticks) stay in the data as if good.', 22, '#92400E', anchor='start'))
-        svg(f'masks_step{step}', 900, 366, b)
+        svg(f'masks_step{step}', 900, 304, b)
 
 def main():
     dmv()
     propose_admit()
     strip()
+    stops()
     zhang()
     deadline()
     leases()

@@ -26,7 +26,7 @@ def numbers() -> dict:
     bw = h100.memory.bandwidth.to("byte/s").magnitude
     cap_b = h100.memory.capacity.to("byte").magnitude
     ridge = h100.ridge_point().to("flop/byte").magnitude
-    n.update(peaktflops=c(peak / 1e12), fpeight=c(h100.compute.precision_flops["fp8"].to("TFLOP/s").magnitude),
+    n.update(peaktflops=c(peak / 1e12),
              bandwidthtb=f"{bw / 1e12:.2f}", ridge=c(round(ridge)),
              capgib=c(h100.memory.capacity.to("GiB").magnitude), capgb=f"{cap_b / 1e9:.1f}")
 
@@ -42,8 +42,7 @@ def numbers() -> dict:
     rack = Systems.Racks.DGX_H100_4Node
     rack_kw = rack.total_power.to("kW").magnitude
     trad_kw = Infrastructure.Racks.Traditional.power_kw
-    n.update(rackkw=f"{rack_kw:.1f}", nodekw=f"{rack_kw / rack.nodes_per_rack:.1f}", tradkw=c(trad_kw),
-             liquidkw=c(Infrastructure.Racks.AI_High.power_kw), rackratio=f"{rack_kw / trad_kw:.1f}")
+    n.update(rackkw=f"{rack_kw:.1f}", nodekw=f"{rack_kw / rack.nodes_per_rack:.1f}", tradkw=c(trad_kw))
 
     # Reliability (chapter: WscThroughput, fig-three-walls-grid)
     mttf = Systems.Reliability.Gpu.mttf_hours
@@ -60,10 +59,9 @@ def numbers() -> dict:
     wgb = r.weight_bytes.to("GB").magnitude
     flops = r.flops_per_step.to("flop").magnitude
     n.update(wparams=f"{dec.workload.parameters.to('param').magnitude / 1e9:.1f}", wgb=f"{wgb:.1f}",
-             wgflop=c(flops / 1e9), wtcomp=f"{r.compute_time.to('ms').magnitude:.2f}",
+             wgflop=f"{flops / 1e9:.1f}", wtcomp=f"{r.compute_time.to('ms').magnitude:.2f}",
              wtmem=f"{r.memory_time.to('ms').magnitude:.1f}", wshare=f"{r.memory_share * 100:.1f}",
-             wintensity=c(flops / r.weight_bytes.to("byte").magnitude),
-             wratio=c(r.memory_time.to("ms").magnitude / r.compute_time.to("ms").magnitude))
+             wintensity=c(flops / r.weight_bytes.to("byte").magnitude))
     # Roofline points (chapter: RooflineLandscapeMath)
     n.update(rtraini=c(2048 * 1.0), posTRAIN=f"{2048 * 1.0:.0f}")  # ASSUMED-by-chapter: 2,048 local tokens share each weight read
 
@@ -83,7 +81,7 @@ def numbers() -> dict:
              modelbillions=c(Models.Language.GPT3.parameters.to("param").magnitude / 1e9),
              trainops=c(Literature.Chinchilla.ComputeConstant), tpword=fmt_word(step0.tensor_parallel))
     n.update(effone=f"{e1k:.2f}", effeight=f"{e8k:.2f}", hwratio=c(hw), speedup=f"{hw * e8k / e1k:.1f}",
-             lost=c((1 - e8k) * 100), gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
+             gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
              gpuseight=c(Systems.Clusters.Frontier_8K.total_accelerators))
 
     # ---- Q1: compute-only time on the 1,024-GPU reference cluster (chapter: PodTrainingMath, ReferenceClusterTrainingTime)
@@ -96,8 +94,8 @@ def numbers() -> dict:
     total = 6 * P * D
     rate = N * peak * eta
     days = total / rate / 86400
-    n.update(qparams=c(P / 1e9), qtokens=c(D / 1e9), qgpus=c(N), qeta=c(eta * 100), qtotal=f"{total / 1e23:.2f}", qtotalsci=f"{total / 1e23:.2f}\\times 10^{{23}}",
-             qrate=f"{rate / 1e17:.2f}", qratesci=f"{rate / 1e17:.2f}\\times 10^{{17}}", qhours=c(total / rate / 3600), qdays=f"{days:.1f}",
+    n.update(qparams=c(P / 1e9), qtokens=c(D / 1e9), qgpus=c(N), qeta=c(eta * 100), qtotalsci=f"{total / 1e23:.2f}\\times 10^{{23}}",
+             qratesci=f"{rate / 1e17:.2f}\\times 10^{{17}}", qhours=c(total / rate / 3600), qdays=f"{days:.1f}",
              qdaysscaled=f"{days / float(n['effone']):.1f}")
 
     # ---- Q2: ASSUMED 70B model, mixed-precision Adam, TP-8, H100 80 GiB
@@ -108,7 +106,7 @@ def numbers() -> dict:
     while per_tp / pp > cap_b:
         pp *= 2
     n.update(stateparams=c(p70 / 1e9), statetotal=c(state / 1e9), statetp=c(per_tp / 1e9), statepp=c(pp),
-             stategpu=c(per_tp / pp / 1e9), stateroom=f"{(cap_b - per_tp / pp) / 1e9:.1f}", stategpus=c(tp * pp))
+             stategpu=c(per_tp / pp / 1e9), stateroom=f"{(cap_b - per_tp / pp) / 1e9:.1f}")
 
     # ---- Q3: 10 GB buffer on NVLink vs one InfiniBand port (chapter: BufferTransfer10GB)
     pay = st.payload.to("GB").magnitude
@@ -116,7 +114,7 @@ def numbers() -> dict:
 
     # ---- Q4: ASSUMED 16,384-GPU job, independent failures
     big = 16384
-    n.update(fleetgpus=c(big), fleetmtbf=f"{mttf / big:.1f}", fleetmtbfmin=c(mttf / big * 60))
+    n.update(fleetgpus=c(big), fleetmtbf=f"{mttf / big:.1f}")
     # Q4(b): its power on four-node DGX H100 racks vs a hall built for traditional racks (chapter: RackPowerRackRecap)
     rack_gpus = rack.accelerator_count
     node_gpus = rack.node.accelerators_per_node
@@ -126,7 +124,7 @@ def numbers() -> dict:
     trad_nodes = math.floor(trad_kw / node_kw_r)                  # whole nodes a traditional rack can feed
     assert trad_nodes >= 1
     n.update(nodegpus=c(node_gpus), rackgpus=c(rack_gpus), nodespr=c(rack.nodes_per_rack), bigracks=c(racks_big),
-             bigmw=f"{racks_big * rack_kw_r / 1e3:.1f}", tradnodes=c(trad_nodes),
+             bigmw=f"{racks_big * rack_kw_r / 1e3:.1f}", tradnodes=fmt_word(trad_nodes),
              tradracks=c(big / (trad_nodes * node_gpus)))
     return n
 

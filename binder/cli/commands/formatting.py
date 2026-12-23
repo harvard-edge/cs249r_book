@@ -15,18 +15,23 @@ Usage:
     binder format all      — Run all formatters
 """
 
+import importlib.util
 import re
 import sys
 import subprocess
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 from rich.console import Console
 from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.discovery import display_path
+from binder.cli.core.discovery import display_path
+from binder.cli.core.qmd import iter_qmd_files
+from binder.topics.prose import spelling_dict
+from binder.topics.prose.format import fix_terms
+from binder.topics.tables.format import align_tables
 
 console = Console()
 
@@ -36,14 +41,13 @@ _SCRIPT_PATHS = {
     "python": _SCRIPTS_DIR / "content" / "format_python_in_qmd.py",
     "tables": _SCRIPTS_DIR / "content" / "format_tables.py",
     "divs": _SCRIPTS_DIR / "content" / "format_div_spacing.py",
-    "prettify": _SCRIPTS_DIR / "utilities" / "prettify_pipe_tables.py",
 }
 
 
 class FormatCommand:
     """Auto-format QMD content."""
 
-    TARGETS = ["blanks", "python", "lists", "divs", "percent-tables", "mitpress-terms", "tables", "prettify", "all"]
+    TARGETS = ["blanks", "python", "lists", "divs", "percent-tables", "mitpress-terms", "tables", "prettify", "pre-commit", "all"]
 
     def __init__(self, config_manager, chapter_discovery):
         """Store the shared config manager and chapter discovery helpers."""
@@ -85,6 +89,7 @@ class FormatCommand:
             "mitpress-terms": self._run_mitpress_terms,
             "tables": self._run_tables,
             "prettify": self._run_prettify,
+            "pre-commit": self._run_pre_commit,
         }
         return dispatch[target](files, check_only)
 
@@ -119,13 +124,12 @@ class FormatCommand:
                 if not p.is_absolute():
                     p = (Path.cwd() / p).resolve()
                 if p.is_dir():
-                    result.extend(sorted(p.rglob("*.qmd")))
+                    result.extend(iter_qmd_files(p))
                 elif p.suffix == ".qmd" and p.exists():
                     result.append(p)
             return result
         # Default: all content files
-        base = self.config_manager.book_dir
-        return sorted(base.rglob("*.qmd"))
+        return iter_qmd_files(self.config_manager.book_dir)
 
     # ------------------------------------------------------------------
     # Help
@@ -134,27 +138,31 @@ class FormatCommand:
     def _print_help(self) -> None:
         """Print the format targets and usage examples."""
         table = Table(show_header=True, header_style="bold cyan", box=None)
-        table.add_column("Target", style="cyan", width=12)
-        table.add_column("Description", style="white", width=45)
+        table.add_column("Target", style="cyan", width=18, no_wrap=True)
+        table.add_column("Description", style="white", overflow="fold")
 
         table.add_row("blanks", "Collapse extra blank lines (native)")
         table.add_row("python", "Format hidden executable Python cells (Black; 150)")
         table.add_row("lists", "Fix bullet list spacing (blank line before lists)")
-        table.add_row("divs", "Fix div/callout spacing (paragraph ↔ list gaps)")
-        table.add_row("percent-tables", "Rewrite 'percent' → % inside pipe tables (native)")
-        table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, …)")
+        table.add_row("divs", "Fix div/callout spacing (paragraph <-> list gaps)")
+        table.add_row("percent-tables", "Rewrite 'percent' -> % inside pipe tables (native)")
+        table.add_row("mitpress-terms", "Apply §10.7 canonical spellings (trade-off, Wi-Fi, etc.)")
         table.add_row("tables", "Prettify grid tables (align columns, bold headers)")
         table.add_row("prettify", "Prettify pipe tables (align columns)")
+        table.add_row("pre-commit", "Tidy layout only: python, blanks, lists, prettify")
         table.add_row("all", "Run all formatters")
 
         console.print(Panel(
             table,
-            title=_rich_escape("binder format <target> [files...] [--check]"),
+            title=_rich_escape("binder format <target> [files...] [-c|--check]"),
             border_style="cyan",
         ))
+        console.print("[dim]Options:[/dim]")
+        console.print("  [cyan]-c, --check[/cyan]        [dim]Check formatting without writing files (exits non-zero if changes needed)[/dim]")
+        console.print("  [cyan]--include-display[/cyan]  [dim]For `python` target only: also format displayed code blocks[/dim]")
         console.print("[dim]Examples:[/dim]")
         console.print("  [cyan]./binder/binder format blanks[/cyan]                [dim]# fix all files[/dim]")
-        console.print("  [cyan]./binder/binder format tables --check[/cyan]        [dim]# check only, no writes[/dim]")
+        console.print("  [cyan]./binder/binder format tables --check[/cyan]        [dim]# check only, no writes (alias: -c)[/dim]")
         console.print("  [cyan]./binder/binder format python path/to/ch.qmd[/cyan] [dim]# single file[/dim]")
         console.print("  [cyan]./binder/binder format python --include-display path/to/ch.qmd[/cyan]")
         console.print("                                              [dim]# intentional layout-changing opt-in[/dim]")
@@ -197,6 +205,99 @@ class FormatCommand:
         return all(ok for _, ok in results)
 
     # ------------------------------------------------------------------
+    # Pre-commit batched pipeline (4 formatters in one Python process)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _load_script_module(module_name: str, script_path: Path):
+        """Load a formatter script in-process, reusing sys.modules if already loaded."""
+        existing = sys.modules.get(module_name)
+        if existing is not None and getattr(existing, "__file__", None) == str(script_path):
+            return existing
+        spec = importlib.util.spec_from_file_location(module_name, script_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot load formatter script: {script_path}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _run_pre_commit(self, file_args: List[str], check_only: bool) -> bool:
+        """Tidy the layout of chapters: code cells, empty lines, lists, and table columns.
+
+        This runs at each commit, so it never changes a word. ``check pre-commit`` reports
+        wording; ``format mitpress-terms`` and ``format percent-tables`` correct it on request.
+
+        Pipeline order:
+          1. python (hidden executable cells, include_display=False)
+          2. blanks (collapse consecutive blank lines)
+          3. lists (blank before lists, tight consecutive items)
+          4. prettify (align pipe-table columns)
+
+        Reads each file once and writes at most once. Returns True (exit 0) when
+        no files changed, or False (exit 1) when any file was modified (or would
+        be modified under ``--check``).
+        """
+        files = self._resolve_files(file_args)
+        if not files:
+            console.print("[green]pre-commit: All files clean[/green]")
+            return True
+
+        python_script = _SCRIPT_PATHS["python"]
+        if not python_script.exists():
+            console.print(f"[red]pre-commit: Script not found: {python_script}[/red]")
+            return False
+
+        python_mod = self._load_script_module("_binder_format_python_in_qmd", python_script)
+        format_python_blocks = python_mod.format_python_blocks
+
+        modified: List[Tuple[Path, List[str]]] = []
+        for path in files:
+            original = path.read_text(encoding="utf-8")
+            text = original
+            stages_changed: List[str] = []
+
+            nxt = format_python_blocks(text, include_display=False)
+            if nxt != text:
+                text = nxt
+                stages_changed.append("python")
+
+            nxt = self._collapse_blank_lines(text)
+            if nxt != text:
+                text = nxt
+                stages_changed.append("blanks")
+
+            nxt = self._fix_list_spacing(text)
+            if nxt != text:
+                text = nxt
+                stages_changed.append("lists")
+
+            prettified, table_count = align_tables(text)
+            if table_count > 0 and prettified != text:
+                text = prettified
+                stages_changed.append("prettify")
+
+            if text != original:
+                if not check_only:
+                    path.write_text(text, encoding="utf-8")
+                modified.append((path, stages_changed))
+
+        if not modified:
+            console.print("[green]pre-commit: All files clean[/green]")
+            return True
+
+        label = "Would modify" if check_only else "Modified"
+        console.print(f"[yellow]pre-commit: {label} {len(modified)} file(s)[/yellow]")
+        for path, stages in modified[:10]:
+            rel = display_path(path, self.config_manager.book_dir)
+            console.print(f"  {_rich_escape(rel)} {_rich_escape('[' + ', '.join(stages) + ']')}")
+        if len(modified) > 10:
+            console.print(f"  [dim]... {len(modified) - 10} more[/dim]")
+        if check_only:
+            console.print("[dim]Apply by rerunning ./binder/binder format pre-commit without --check.[/dim]")
+        return False
+
+    # ------------------------------------------------------------------
     # Blanks  (native — ported from format_blank_lines.py)
     # ------------------------------------------------------------------
 
@@ -206,28 +307,29 @@ class FormatCommand:
         Rewrites unambiguous spelling/hyphenation errors and proper-noun
         miscapitalizations (tradeoff → trade-off, datacenter → data center,
         WiFi → Wi-Fi, …). Shares its detection/rewrite with the
-        ``spelling-dict`` validator scope via ``cli.checks.mitpress_terms`` so
-        the fixer fixes exactly what the check flags; skips glossary files.
+        ``spelling-dict`` check, so it fixes exactly what the check flags; skips
+        glossary files.
         """
-        from cli.checks.mitpress_terms import fix_text, should_skip_file
-
-        files = [p for p in self._resolve_files(file_args) if not should_skip_file(p)]
-        return self._rewrite_files("mitpress-terms", files, lambda text: fix_text(text)[0], check_only)
+        files = [
+            path
+            for path in self._resolve_files(file_args)
+            if spelling_dict.CHECK.applies_to(str(path))
+        ]
+        return self._rewrite_files("mitpress-terms", files, fix_terms, check_only)
 
     def _run_percent_tables(self, file_args: List[str], check_only: bool) -> bool:
         """Rewrite the word 'percent' to the % symbol inside pipe tables.
 
         Tables invert the prose convention: dense cells use the % symbol
         ('86.4%') where body prose spells out 'percent'. Shares its detection
-        and rewrite with the ``percent-in-tables`` validator scope via
-        ``cli.checks.percent_tables`` so the fixer fixes exactly what the
-        check flags. Must run BEFORE ``prettify`` so columns realign after the
-        substitution shortens cells.
+        with ``check numbers --scope percent-in-tables``, so the fixer fixes
+        exactly what the check flags. Must run BEFORE ``prettify`` so columns
+        realign after the substitution shortens cells.
         """
-        from cli.checks.percent_tables import fix_text
+        from binder.topics.math.format import percent_symbols
 
         files = self._resolve_files(file_args)
-        return self._rewrite_files("percent-tables", files, lambda text: fix_text(text)[0], check_only)
+        return self._rewrite_files("percent-tables", files, percent_symbols, check_only)
 
     def _run_blanks(self, file_args: List[str], check_only: bool) -> bool:
         """Collapse multiple consecutive blank lines into single blank lines."""
@@ -472,31 +574,10 @@ class FormatCommand:
         return clean
 
     def _run_prettify(self, file_args: List[str], check_only: bool) -> bool:
-        """Prettify pipe tables (align columns)."""
-        script = _SCRIPT_PATHS["prettify"]
-        if not script.exists():
-            console.print(f"[red]prettify: Script not found: {script}[/red]")
-            return False
-
-        cmd = [sys.executable, str(script)]
-        if check_only:
-            cmd.append("--check")
-        if file_args:
-            cmd.extend(file_args)
-        else:
-            content_dir = self.config_manager.book_dir
-            cmd.append(str(content_dir))
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode == 0:
-            return True
-        else:
-            if result.stdout:
-                for line in result.stdout.strip().splitlines()[:10]:
-                    console.print(f"  [yellow]{line}[/yellow]")
-            console.print(f"[yellow]prettify: Tables reformatted (exit {result.returncode})[/yellow]")
-            return False
+        """Align pipe-table columns."""
+        return self._rewrite_files(
+            "prettify", self._resolve_files(file_args), lambda text: align_tables(text)[0], check_only
+        )
 
     # ------------------------------------------------------------------
     # Helpers

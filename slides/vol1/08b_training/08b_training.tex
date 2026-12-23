@@ -53,11 +53,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Part 1 (Lecture 8) priced one GPT-2 XL training step at 598 GB in FP32 and found it far too large for a single accelerator. This lecture shrinks that step term by term by matching each memory component to the technique that removes it, while naming the exact cost of every technique.
+  Part 1 ended with a problem it did not solve. One training step of GPT-2 XL, run entirely in 32-bit arithmetic, needs 598 GB of memory, and the accelerator we have holds 80 GB. Today we bring that number down until the step fits. We take the largest piece of memory each time, ask which technique removes it, and then ask what the technique took in return.
 
-  \notecue{Teach}{The full lecture runs 72.5 minutes; skipping the optional slides produces a 54-minute core path.}
-
-  \notecue{Next}{Enter Section 1 to compare 2012's memory wall with today's 598 GB step.}
+  \notecue{Teach}{The full lecture runs 72.5 minutes. Skipping the slides marked Optional leaves a 54-minute core path, so a 50-minute class must also trim 4 minutes. Work through the softmax example yourself instead of in pairs, which takes it from 4.5 to 2.5 minutes, and shorten the vote on accumulation and checkpointing and the true-or-false vote from 2.5 to 1.5 minutes each.}
 }
 \mlsystitle{Model Training, Part~2}{A step that needs seven accelerators' memory shrinks as each memory term meets the technique that removes it, at a cost the engineer must name.}{cover_training_blueprint.png}
 
@@ -66,9 +64,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 asks how many accelerators one training step needs, showing why single-chip memory still falls short after AlexNet in 2012 and establishing the baseline terms that later sections shrink.
-
-  \notecue{Next}{Compare two GPUs a decade apart that face the same memory capacity gap.}
+  We begin with the size of the gap. This section asks how many accelerators one training step needs, and it looks back to 2012 first, because running out of memory on one chip is an old problem.
 }
 \mlsysdivider{How many accelerators does one training step need?}{Model Training, \S8.6.6 and \S8.7.1}
 \section{The Step}
@@ -90,13 +86,9 @@
   \mlsyscredit{Photos: Fritzchens Fritz (CC0); Geekerwan (CC BY 3.0); Wikimedia Commons. AlexNet: Krizhevsky et al. 2012, via Model Training, \S8.7.1. GPT-2 XL: Napkin Math 8.10.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    A decade brought far larger GPUs, yet training memory still outruns one chip. Recall from Lecture 1 that AlexNet, trained on ImageNet in 2012, held 60 million parameters and had to split across two 3 GB NVIDIA GTX 580 GPUs (its bare silicon chip, or compute die, sits on the left) because one card lacked training memory. A decade later on the right, an H100 carries 80 GB, roughly 27 times more memory. Even so, GPT-2 XL has 1.5 billion parameters, and at a batch of 32 sequences of 1,024 tokens it demands 598 GB per step in FP32.
+    The die on the left is an NVIDIA GTX 580, the GPU that trained AlexNet for the 2012 ImageNet competition. The card held 3 GB of memory. AlexNet did not fit in 3 GB during training, so its authors split the network across two cards. Ten years later the H100 on the right holds 80 GB, about 27 times as much. It would be natural to expect the problem to have gone away. It has not. GPT-2 XL, a language model with 1.5 billion parameters, needs 598 GB for one step in FP32, the 32-bit floating-point format.
 
-    \notecue{Check}{Did a 27-fold increase in GPU memory solve the capacity wall? A tempting answer is yes, if model sizes had stayed near AlexNet's scale. It did not, because model sizes and training batches grew even faster than hardware memory.}
-
-    \notecue{Watch for}{The GTX 580 photograph shows the compute die alone. The 3 GB of DRAM sat in separate memory packages on the card.}
-
-    \notecue{Next}{Predict how many H100s this 598 GB step will need by the end of the lecture.}
+    \notecue{Check}{Why did 27 times more memory not settle the matter? It would have, had models stayed the size of AlexNet. Models and the batches they train on grew faster than the memory on a chip, so the gap is now wider than it was in 2012.}
   }
 \end{frame}
 
@@ -109,15 +101,11 @@
   \mlsyscredit{Model Training, Napkin Math 8.10 (FP32, standard attention, batch 32 of 1,024 tokens). The H100's 80 GB is 80 GiB, or 85.9 GB in the decimal units used for tensor sizes.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Before shrinking anything, place that 598 GB FP32 step next to one H100 and make a prediction. The bar stacks 24 GB of static state (gray) with 574 GB of FP32 activations (green) for 598 GB, roughly seven times one H100's dashed line at 85.9 GB (80 GiB converted to decimal gigabytes for tensor sizing). The model, effective batch of 32, and arithmetic per update stay fixed throughout the lecture. Choose A (8), B (4), C (2), or D (1) H100s before reading on.
+    Here is that step drawn to scale against the chip. The dashed line is everything one H100 can hold, and the bar is about seven times taller. Almost all of the bar is green, which means it is activations, the intermediate values saved for the backward pass. The gray sliver at the bottom is the fixed state that the model needs at any batch size. The three empty places on the axis are for the techniques of this lecture. The model, the batch of 32, and the arithmetic of the training algorithm stay the same throughout. How many H100s will the step need when all three places are filled?
 
-    \notecue{Check}{Hold your prediction as the scoreboard updates after every section. A tempting answer is A or B, because memory seems to scale rigidly with arithmetic.}
+    \notecue{Check}{Write down one choice and keep it. The chart returns after each technique, and the vote near the end of Section 4 settles the answer. As a first guide, look at how much of the bar is green, because the gray part will not move.}
 
-    \notecue{Watch for}{This question covers memory feasibility only. Even if the step fits on one H100, memory feasibility alone still leaves Part 1's roughly 35-day compute time for the complete training run.}
-
-    \notecue{Teach}{Take a finger vote for A, B, C, or D and record the tally without revealing the answer.}
-
-    \notecue{Next}{Spend 60 seconds recalling Part 1's four training-state components to see which terms can shrink.}
+    \notecue{Teach}{Take a finger vote for A through D and record the tally without giving the answer.}
   }
 \end{frame}
 
@@ -128,17 +116,15 @@
   {\normalsize Write the four kinds of state a step holds, the bytes per parameter\\of mixed-precision Adam, and which term grows with batch size.}\\[0.4cm]
   \uncover<2->{%
     \safeimg[width=0.85\textwidth,height=2.2cm,keepaspectratio]{static_bytes.pdf}\\[0.1cm]
-    {\normalsize Batch 32, mixed precision: 24 static $+$ 86 activations $+$ 201 scores $=$ \textbf{311 GB}}}
+    {\normalsize 24 GB fixed $+$ 287 GB of activations that grow with the batch $=$ \textbf{311 GB}}}
   \mlsyscredit{Model Training, \S8.3.2 and Napkin Math 8.3.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    To shrink that oversized step, first identify what sits inside it. Before viewing the bar, write from memory Part 1's four training-state terms, the bytes per parameter of mixed-precision Adam, and which term grows with batch size. Anyone who missed Part 1 gets the full baseline here.
+    To shrink the bar we need to know what is inside it, and Part 1 already worked that out. Before looking at the answer, write down the four kinds of state a step holds, the bytes per parameter for mixed-precision Adam, and the one term that grows with the batch.
 
-    \notecue{Check}{The four terms are weights, gradients, optimizer state, and activations. Mixed-precision Adam holds 2 B of 16-bit weights, 2 B of 16-bit gradients, 4 B of FP32 master weights, and 8 B for Adam's two FP32 moments (running averages of gradients and squared gradients), totaling 16 B/param or 24 GB for GPT-2 XL. A tempting error treats every term as fixed per parameter. Only activations grow with batch and sequence length, adding 86 GB of per-token activations and 201 GB of attention scores for 311 GB in mixed precision. Doubling those 287 GB of activations in FP32 yields 574 GB plus 24 GB static, giving the previous slide's 598 GB.}
+    \notecue{Check}{The four are weights, gradients, optimizer state, and activations. Mixed-precision Adam spends 2 bytes on the 16-bit weight, 2 on the 16-bit gradient, 4 on a 32-bit master copy of the weight, and 8 on Adam's two running averages. That makes 16 bytes per parameter, or 24 GB for GPT-2 XL. These bytes are the same at any batch size. Activations are different, because every token in the batch saves its own. They add 287 GB in 16-bit form, for a total of 311 GB. In FP32 each activation takes twice the space, and the total is the 598 GB we just saw.}
 
-    \notecue{Teach}{Give 60 seconds for solo recall before revealing the bar, confirming fixed 16 B/param static state versus batch-dependent activations.}
-
-    \notecue{Next}{Frame today's driving question and the four objectives organizing the lecture.}
+    \notecue{Teach}{Give 60 seconds of silent recall before showing the bar.}
   }
 \end{frame}
 
@@ -146,19 +132,17 @@
   \normalsize
   By the end of today, you will be able to:\\[0.2cm]
   \begin{itemize}\setlength{\itemsep}{0.22cm}
-    \item Explain what FP16 and BF16 keep and lose, and why 32 bits remain.
-    \item Trace where attention's bytes go, and compute softmax one block at a time.
-    \item Size a micro-batch and a checkpoint schedule for a step that does not fit.
-    \item Name what each technique costs: numerics, arithmetic, or update frequency.
+    \item Explain what a number loses in 16 bits, and why some values stay in 32.
+    \item Explain why attention waits on memory, and compute softmax one block at a time.
+    \item Choose a micro-batch size and a checkpoint schedule that make a step fit.
+    \item Name what each technique costs in precision, arithmetic, or update frequency.
   \end{itemize}
   \vspace{0.15cm}
   {\small\textcolor{midgray}{Running case: GPT-2 XL, 48 layers, batch 32 $\times$ 1,024 tokens, one H100 (80 GiB = 85.9 GB).}}\\[0.2cm]
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Those baseline counts establish Section 1's central finding, that activations rather than static state push the FP32 step to seven accelerators and keep even mixed precision far past one chip, framing today's driving question of how to fit the step onto one. The first three learning goals map directly to the sections on Precision, Tiling, and Trade-offs. The fourth goal repeats at the close of every section, requiring you to name what each memory reduction costs in numerics, arithmetic, or update frequency. The running case stays fixed throughout, using GPT-2 XL with 48 layers, width 1,600, and 25 attention heads at batch 32 of 1,024 tokens on one 85.9 GB H100. Lecture 7 introduced the API (application programming interface) calls \texttt{autocast}, \texttt{GradScaler}, and \texttt{checkpoint}, and today derives why each works and what it costs. The thread strip at the bottom fills the iron law's machine factor (seconds per FLOP) and the performance half of the dual mandate.
-
-    \notecue{Next}{Enter Section 2 to shrink activations and raise throughput with 16-bit floating-point formats.}
+    The recall tells us where to aim. The fixed state fits on one chip with room to spare, so the activations are what push the step to seven accelerators. The lecture attacks them in three ways. We first store them in fewer bits, then avoid storing the largest of them, and finally hold fewer of them at one time. Those are the first three goals on the slide. The fourth goal applies to every section, because each saving is paid for in numerics, in arithmetic, or in how often the model updates. We use one case from start to finish, GPT-2 XL with a batch of 32 sequences on one H100. Lecture 7 showed the framework calls that switch these techniques on. Today explains why they work.
   }
 \end{frame}
 
@@ -167,9 +151,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 2 examines the first lever for memory and speed, switching arithmetic and activations from 32-bit FP32 to the 16-bit formats FP16 and BF16, and asks what each 16-bit format preserves or gives up.
-
-  \notecue{Next}{Compare hardware peak rates across floating-point precisions before examining the bit layouts of FP32, FP16, and BF16.}
+  The simplest way to shrink a number is to store it in fewer bits. Going from 32 bits to 16 halves the activations at once. A 16-bit number must also lose something, and this section asks what it loses and how training survives the loss.
 }
 \mlsysdivider{What does a 16-bit number keep, and what does it lose?}{Model Training, \S8.6.3}
 \section{Precision}
@@ -184,85 +166,72 @@
       {\footnotesize\textcolor{midgray}{Google TPU v3 board: TPUs pioneered BF16 for deep learning training.}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Model Training, Fig.\ 10 (NVIDIA datasheets, dense rates). Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
+  \mlsyscredit{Model Training, Fig.\ 9 (NVIDIA datasheets, dense rates). Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Leaving FP32 does more than halve activation bytes, because hardware puts nearly all its throughput into narrow matrix units. In Figure 10 (log scale, dense peak rates), NVIDIA's 2017 Volta V100, the first Tensor Core GPU, reached 15.7 TFLOP/s in FP32 against 125 TFLOP/s in 16-bit. From V100 to NVIDIA's 2024 B200, dense peak FP32 grew 4.8 times while 16-bit throughput grew 18 times, alongside Google's TPU v3 (right), which kept the BF16 format TPU v2 introduced. The H100 reaches 989 TFLOP/s dense FP16/BF16 versus 67 TFLOP/s in FP32, a 15-fold gap leaving 14 of 15 FLOPs idle. TensorFloat-32 (TF32) reaches 494.5 TFLOP/s; 8-bit FP8 and 4-bit FP4 follow in Lecture 10b.
+    Memory is one reason to leave FP32, and this chart gives a second. Each group of bars is one generation of NVIDIA accelerator, and each color is a number format. The axis is logarithmic, so equal steps up are equal multiples. On the H100, FP32 peaks at 67 TFLOP/s and the 16-bit formats peak at 989. A program that stays in FP32 therefore leaves about 14 of every 15 available operations unused. The gap exists because a multiplier for narrow numbers takes less silicon and needs fewer bytes delivered to it, so designers can place many more on a chip. The gap has also widened, since most of the growth from one generation to the next went to the narrow formats. Google's TPUs, on the right, made the same choice and introduced BF16, one of the two 16-bit formats we compare next.
 
-    \notecue{Check}{Why do hardware architects favor narrow formats? Smaller multipliers pack denser in silicon and move fewer bytes per operand.}
-
-    \notecue{Watch for}{NVIDIA's H100 datasheet headlines 1,979 TFLOP/s in BF16 with 2:4 structured sparsity (two zeros in every block of four weights); the dense peak is half, 989 TFLOP/s.}
-
-    \notecue{Teach}{Skip in a 50-minute class; note that FP32 leaves 14 of 15 H100 FLOPs unused.}
-
-    \notecue{Next}{Compare the exact exponent and mantissa bit splits of FP32, FP16, and BF16.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that an FP32 run leaves 14 of every 15 H100 FLOPs unused.}
   }
 \end{frame}
 
 \begin{frame}{FP16 gives up range; BF16 gives up precision}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.2cm,keepaspectratio]{fp_formats_step}{4}
-  \mlsyscredit{Model Training, \S8.6.3 and table 9. FP32 and BF16 range ends from the IEEE 754 and bfloat16 formats.}
+  \mlsyscredit{Model Training, \S8.6.3 and table 6. FP32 and BF16 range ends from the IEEE 754 and bfloat16 formats.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Cutting a floating-point number from 32 bits to 16 forces a choice between exponent range and mantissa precision. Under the IEEE 754 floating-point standard, FP32 uses 1 sign bit, 8 exponent bits for range, and 23 mantissa bits for roughly 7 decimal digits. FP16 keeps 5 exponent bits and 10 mantissa bits (about 3 digits), narrowing its normal range to $6.1 \times 10^{-5}$ through 65,504, with reduced-precision subnormals to about $6 \times 10^{-8}$ often flushed to zero. BF16 keeps FP32's 8 exponent bits and cuts the mantissa to 7 bits, preserving full range at 2 to 3 digits. Because deep backpropagation often produces small gradients (Lecture 5), a $10^{-6}$ gradient stays normal in FP32 and BF16 yet falls below FP16's normal floor.
+    A floating-point number has two parts that matter here. The exponent, in blue, sets how large or small the number can be. The mantissa, in orange, sets how many digits it carries. With only 16 bits, a format cannot keep both. FP16 keeps more mantissa and cuts the exponent to 5 bits, so its range is the short green bar on the right. BF16 keeps all 8 exponent bits of FP32 and cuts the mantissa to 7 bits, so it covers the full range with only two or three digits. The dashed red line shows why this matters for training. It marks a gradient of $10^{-6}$, an ordinary size deep in a network. FP32 and BF16 both cover it, but it lies below the normal range of FP16.
 
-    \notecue{Check}{Which 16-bit format better suits gradients, and why? FP16 is tempting for its extra mantissa digits. The better choice is BF16, because it preserves FP32's dynamic range so small gradients avoid underflow.}
-
-    \notecue{Next}{Test what happens when a small optimizer update meets a 16-bit weight, before turning to loss scaling.}
+    \notecue{Check}{Which 16-bit format suits gradients better? FP16 has more digits, but a value below its normal range loses some of those digits, and many GPUs may round it to zero. BF16 keeps small gradients, at lower precision, and that is usually the better bargain.}
   }
 \end{frame}
 
-\begin{frame}{A small update vanishes into a 16-bit weight}
+\begin{frame}{What does a tiny update do to a 16-bit weight?}
   \mlsysactivity{Predict}{2 min}
   \centering
   {\normalsize A weight of 0.5 is stored in FP16. The optimizer adds 0.0001.\\What is stored now? After 10,000 such updates?}\\[0.3cm]
   \uncover<2->{%
     \only<-2|handout:0>{\safeimg[width=0.92\textwidth,height=4.0cm,keepaspectratio]{swamp_step1.pdf}}%
     \only<3-|handout:1>{\safeimg[width=0.92\textwidth,height=4.0cm,keepaspectratio]{swamp_step2.pdf}}}
-  \mlsyscredit{Derived from the IEEE 754 FP16 format; checked with numpy float16. Rule of 2,048: Model Training, \S8.6.3; Micikevicius et al. 2018.}
+  \mlsyscredit{Derived from the IEEE 754 FP16 format; checked with numpy float16. Rounding rule: Model Training, \S8.6.3; Micikevicius et al. 2018.}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    Narrow mantissas create a second failure even when numbers stay inside normal range. Suppose an FP16 weight of 0.5 receives an update of 0.0001 once, then 10,000 times. Predict both stored values before reading on.
+    Range is one way to lose a number. Rounding is another, and it can happen to numbers of quite ordinary size. Here a weight of 0.5 is stored in FP16, and the optimizer adds 0.0001. Decide what is stored after one update, and then after 10,000 of them.
 
-    \notecue{Check}{FP16 stores 0.5 both times. A tempting answer is 0.5001 and 1.5, which assumes exact decimal arithmetic. Near 0.5, FP16's grid spacing is $2^{-11} \approx 4.9 \times 10^{-4}$, so 0.5001 lies closer to 0.5 than to 0.50049 and rounds back to 0.5. After 10,000 steps, FP32 reaches 1.5 while FP16 stays at 0.5. Updates over 2,048 times smaller than a weight vanish in this rounding loss, called swamping (Micikevicius et al., 2018), which requires an FP32 master copy.}
+    \notecue{Check}{The stored weight is 0.5 both times. Near 0.5, FP16 can represent only values about 0.0005 apart, so the next one up is 0.50049. The sum 0.5001 is much closer to 0.5 and rounds back to it. The next update starts again from 0.5 and is lost in the same way. Ordinary arithmetic says 1.5 after 10,000 updates, and FP32 does reach 1.5. This loss is called swamping. The cure is to keep a 32-bit master copy of each weight and apply the updates there.}
 
-    \notecue{Watch for}{BF16 does not prevent swamping; its spacing near 0.5 is $2^{-8} \approx 3.9 \times 10^{-3}$, coarser still. Swamping is sum rounding, not underflow.}
+    \notecue{Watch for}{BF16 does not help here. It has fewer mantissa bits, so its values near 0.5 are even farther apart.}
 
-    \notecue{Teach}{Have students write both numbers before revealing the plot. Skip in a 50-minute class; the next two slides cover underflow and master weights.}
-
-    \notecue{Next}{See how loss scaling lifts small gradients back into FP16's representable range.}
+    \notecue{Teach}{Have students write both numbers before showing the plot. In a 50-minute class, skip this slide; the master copy returns two slides later.}
   }
 \end{frame}
 
 \begin{frame}{Loss scaling moves small gradients into FP16's range}
   \centering
-  \mlsyssteps[width=0.94\textwidth,height=4.45cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
+  \mlsyssteps[width=0.94\textwidth,height=4.35cm,keepaspectratio]{loss_scale_step}{2}\\[0.0cm]
   {\normalsize\uncover<2->{Scaling the loss by $S$ adds $\log_2 S$ to every gradient's exponent.}}\\[0.05cm]
   {\footnotesize\uncover<3->{\textbf{Dynamic scaler:} overflow past 65,504 $\rightarrow$ skip the step, halve $S$.\enspace 2,000 clean steps $\rightarrow$ double $S$.}}
   \mlsyscredit{Data: Micikevicius et al., ICLR 2018, Figure 3 (SSD activation gradients, FP32 training; bins read from the figure, redrawn) and \S3.2 ($\times 8$). Rule: Model Training, \S8.6.3.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To train in FP16 without losing small gradients, engineers lift them into FP16's unused upper exponents. In the histogram from Micikevicius et al. (ICLR 2018, Figure 3), the paper behind the standard FP16 mixed-precision recipe, FP32 activation gradients from the SSD object detector were 67 percent zero, and roughly 82 percent of nonzero values fell below $2^{-24}$ (about $6 \times 10^{-8}$, FP16's subnormal floor). Those became zero in FP16, so unscaled FP16 diverged while upper exponents sat empty. Multiplying the loss by $S$ shifts gradients right by $\log_2 S$ exponent steps by linearity, and dividing by $S$ in FP32 before stepping loses nothing. Because the unscaled top sits near $2^{-10}$ (26 doublings below $2^{16}$), shifting by $S = 8$ matched FP32 with 23 doublings left below 65,504. A dynamic scaler (\texttt{GradScaler}, Lecture 7) doubles $S$ after 2,000 clean steps and skips and halves $S$ past 65,504. At $S = 1{,}024$, a $10^{-6}$ gradient moves to $1.02 \times 10^{-3}$, while any gradient $>64$ overflows; BF16's $10^{-38}$ floor rarely needs scaling.
+    FP16 loses gradients that are too small, so the remedy is to make them larger for a while. The gray histogram shows gradients measured by Micikevicius and colleagues while training an object-detection network. Most of the nonzero values lie in the red region, where FP16 stores zero. At the other end, the top of the FP16 range is empty. If we multiply the loss by a factor $S$, the chain rule multiplies every gradient by $S$ as well. On this logarithmic axis the whole histogram slides right. The orange outline shows a factor of 8, which was enough for this network to match FP32 training. Before the weights are updated, the gradients are divided by $S$ in 32 bits, so the update keeps its proper size.
 
-    \notecue{Next}{Combine 16-bit compute, loss scaling, and FP32 master weights into the mixed-precision training loop.}
+    A larger $S$ saves more small gradients, but the largest ones may pass 65,504 and overflow. Software therefore adjusts $S$ as training runs. It skips a step that overflows and halves $S$, and it doubles $S$ after 2,000 clean steps.
   }
 \end{frame}
 
 \begin{frame}{Mixed precision keeps 32 bits where values accumulate}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.75cm,keepaspectratio]{mixed_precision_step}{3}\\[0.1cm]
-  {\normalsize\uncover<3->{Master copy and moments stay 32-bit, so a parameter still costs \textbf{16 B}.}}
+  \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{mixed_precision_step}{3}\\[0.1cm]
+  {\normalsize\uncover<3->{Master copy and moments stay 32-bit, so a parameter still costs \textbf{16 B}.}}\\[0.1cm]
+  {\small\uncover<3->{\textcolor{midgray}{BF16 needs no loss scaling (steps 3 and 5) but keeps the master weights.}}}
   \mlsyscredit{Model Training, \S8.6.3 (interactive Explore figure: FP16 Mixed-Precision Training).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Seeing all six stages together (\S8.6.3 interactive figure) shows which tensors move to 16 bits and which stay at 32. In stages 1 and 2, FP32 master weights cast (convert) to FP16 for Tensor Core forward execution while activations save in 16 bits, delivering the memory cut. In stages 3 to 5, the loss scales, backward computes FP16 gradients, and gradients cast to FP32 and unscale. In stage 6, Adam updates FP32 master weights to prevent swamping, where a tiny update like 0.0001 falls below half the 16-bit grid spacing and rounds away. Because master weights and moments stay 32-bit, static state remains 16 B/param.
+    We now have both repairs, a master copy against rounding and loss scaling against underflow, and this loop puts them together. Start at the top left with the 32-bit master weights. They are copied down to 16 bits, and the forward pass runs on the copy and saves 16-bit activations. That is where the memory is saved. The loss is scaled, the backward pass produces 16-bit gradients, and those are divided by $S$ in 32 bits. The update is then applied to the master weights, where small changes are not rounded away. The rule behind the design is to compute in 16 bits and accumulate in 32. The master copy uses up what the smaller weights and gradients saved, so a parameter still costs 16 bytes.
 
-    \notecue{Check}{Which stages does BF16 drop, and why? Dropping both loss scaling and master weights is tempting. BF16 omits only stages 3 and 5 thanks to its FP32 exponent range, yet keeps stage 6's FP32 master copy because its 7-bit mantissa is coarser still.}
-
-    \notecue{Watch for}{As Lecture 7 noted, \texttt{autocast} keeps softmax and reductions (such as sums and averages) in FP32.}
-
-    \notecue{Next}{Diagnose overflow and underflow in real FP16 runs before updating GPT-2 XL's scoreboard.}
+    \notecue{Check}{Which stages can BF16 drop? It can drop 3 and 5, the scaling and unscaling, because its range matches that of FP32. It must keep the master weights, because range does nothing for rounding, and BF16 rounds more coarsely than FP16.}
   }
 \end{frame}
 
@@ -285,19 +254,15 @@
   \mlsyscredit{Left: our run, torch.amp.GradScaler at its defaults, two-layer MLP in FP16 autocast, PyTorch 2.13, Apple M5 Max GPU (images/scaler\_run.py). Model Training, \S8.6.3.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    In practice, you spot mixed-precision failures by reading the loss-scale trace. On the left, a healthy \texttt{torch.amp.GradScaler} run over 28,000 steps on an FP16 two-layer MLP (PyTorch 2.13, Apple M5 Max, \texttt{images/scaler\_run.py}) starts at $2^{16}$, doubles every 2,000 clean steps to $2^{25}$, overflows at step 18,001, skips and halves, and repeats with only 5 skips total. Diagnose Run A and Run B and name each fix.
+    When this loop goes wrong in practice, the loss scale is the first place to look. The trace on the left comes from a small network we trained in FP16. The scale climbs by doubling, reaches a level where gradients overflow, drops back by half, and tries again 2,000 steps later. An occasional skipped step is therefore normal. Now consider two runs that are not healthy. In Run A the scale halves every few dozen steps. In Run B it stays at 1, and some gradients are exactly zero. Name the failure in each.
 
-    \notecue{Check}{Run A suffers repeated overflows past 65,504, pointing to gradient spikes, bad batches, or a high learning rate. Run B, with its scale stuck at 1, suffers underflow below FP16's $6.1 \times 10^{-5}$ normal floor and about $6 \times 10^{-8}$ subnormal floor; enable dynamic scaling or switch to BF16.}
+    \notecue{Check}{Run A is overflowing again and again. Something keeps producing very large gradients, such as a bad batch or a learning rate that is too high. Run B is underflowing. With a scale of 1 nothing lifts the small gradients, and FP16 turns them into zeros. Raising the learning rate would not help Run B, because a gradient that has become zero leaves nothing to multiply. Turn on dynamic scaling, or use BF16.}
 
-    \notecue{Watch for}{A tempting diagnosis for Run B is the learning rate, yet an exact zero gradient produces zero update at any step size.}
-
-    \notecue{Teach}{Give pairs two minutes to name each failure mode and fix before revealing the diagnoses. Skip in a 50-minute class.}
-
-    \notecue{Next}{Update GPT-2 XL's run time and memory scoreboard after moving to 16-bit mixed precision.}
+    \notecue{Teach}{Give pairs two minutes to name each failure and a fix before showing the diagnoses. Skip in a 50-minute class.}
   }
 \end{frame}
 
-\begin{frame}{16-bit arithmetic: 518 days to 35, and 598 GB to 311}
+\begin{frame}{16-bit arithmetic cuts 518 days to 35 and 598 GB to 311 GB}
   \begin{columns}[c]
     \begin{column}{0.46\textwidth}
       \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{precision_days_col.pdf}
@@ -311,11 +276,11 @@
   \mlsyscredit{Model Training, Napkin Math 8.6 and 8.7 (50\% utilization held fixed, \$4 per hour).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Applying mixed precision to GPT-2 XL shows what the first lever buys in both time and memory. At 50 percent utilization and \$4 per hour on one H100 (left), run time drops from 518 days (\$49,751) in FP32 to 70 days in TF32 and 35 days (\$3,370) in BF16. On the right scoreboard, memory falls from 598 GB to 311 GB, still 3.6 H100s, because activations halve from 574 to 287 GB while 24 GB of static state stays unchanged. Across Section 2, 16-bit formats raise peak throughput and halve activations at the cost of FP32 master weights, loss scaling, and unchanged 16 B/param static state, yet 287 GB of activations still overflow one chip.
+    With the numerics under control, we can see what 16 bits bought for GPT-2 XL. The left chart is time. If the H100 delivers half of its peak in every format, the run falls from 518 days in FP32 to 35 days in BF16. The right chart is memory, our running scoreboard. The activations halved, the gray base did not move, and the step now needs 311 GB. The price was a set of 32-bit master weights and, for FP16, loss scaling. This is good progress, but the bar is still more than three times the height of the dashed line.
 
-    \notecue{Watch for}{Holding utilization fixed overstates real speedup. By Amdahl's law, the unaccelerated share of work limits total gain, so non-Tensor-Core work (normalization, elementwise operations, optimizer updates, and input waits) caps speedup below 15 times.}
+    \notecue{Watch for}{Read the 15-fold speedup as an upper limit. Only matrix arithmetic runs on the fast 16-bit units. Normalization, optimizer updates, and waiting for input take as long as before, and by Amdahl's law they limit the gain for the whole run.}
 
-    \notecue{Next}{Enter Section 3 to target the single largest tensor left inside those 311 GB.}
+    \notecue{Next}{What is left inside the 311 GB, and is any one piece much larger than the rest?}
   }
 \end{frame}
 
@@ -324,9 +289,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  One tensor accounts for most of the remaining 311 GB. Section 3 locates that tensor, asks why attention moves far more bytes than its arithmetic needs, and removes it by tiling inside on-chip SRAM (small, fast memory beside the compute units).
-
-  \notecue{Next}{Break down saved activations inside a single GPT-2 XL transformer layer.}
+  One tensor accounts for most of the 311 GB that remain. This section finds it, asks why attention moves so many bytes, and then computes attention in small tiles that never leave the chip. Lecture 6b told us that tiling saves the memory, and now we see how. Because the tensor is never written to memory, it no longer has to fit there.
 }
 \mlsysdivider{Why does attention move more bytes than its arithmetic needs?}{Model Training, \S8.3.3, \S8.3.4, and \S8.6.4}
 \section{Tiling}
@@ -338,11 +301,9 @@
   \mlsyscredit{Model Training, Napkin Math 8.3 and \S8.6.4. The split of the score bar follows its byte counts.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    To see where the 287 GB of activations live, zoom into one GPT-2 XL layer from Part 1 at batch 32 in FP16. Attention scores take 4,194 of 5,043 MB, or 83 percent, amounting to roughly 201 of 287 GB across all 48 layers. Splitting that score bar exposes 5 bytes per entry across three saved copies, namely softmax probabilities $P$ (2 B), a dropout mask (1 B), and post-dropout $P$ (2 B). FlashAttention, Dao et al.'s tiled kernel that avoids quadratic score storage, is this section's focus. It stores none of those three copies, keeping only a running maximum and sum per row and recomputing tiles during the backward pass to eliminate all 201 GB.
+    To find the large tensor, we open up a single transformer layer. The top bar is everything the layer saves for the backward pass. The projections and the feed-forward block are the two short pieces on the left. The red piece is the attention scores, and it takes 83 percent of the layer. It is so large because attention compares every token with every other token, so its size grows with the square of the sequence length. The lower bar shows that the layer saves this square matrix in three forms, namely the softmax probabilities, the dropout mask, and the probabilities after dropout. Over 48 layers they come to 201 GB of the 287 GB. FlashAttention, the method this section develops, saves none of the three. It keeps two numbers for each row and rebuilds the scores when the backward pass needs them.
 
-    \notecue{Watch for}{The explicit per-layer line items sum to 242 GB across 48 layers. The chapter's 287 GB library total adds roughly 45 GB of extra saved tensors such as linear and normalization inputs, GELU outputs, and dropout masks.}
-
-    \notecue{Next}{Trace how standard attention and FlashAttention cross the boundary between off-chip HBM and on-chip SRAM.}
+    \notecue{Watch for}{Multiplying this bar by 48 gives about 242 GB, less than 287. The larger figure also counts tensors this simple breakdown leaves out, such as the inputs to linear and normalization layers.}
   }
 \end{frame}
 
@@ -352,9 +313,9 @@
   \mlsyscredit{Model Training, \S8.3, \S8.3.4, \S8.6.4 (interactive Explore figure: Attention Across the Memory Boundary). 228 KB/SM: Hardware Acceleration.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Eliminating stored scores also relieves attention's speed bottleneck, because moving scores across the accelerator's two memory tiers often dominates attention runtime. On an H100, off-chip HBM3 holds 80 GB at 3.35 TB/s (Part 1), whereas on-chip SRAM on modern accelerators holds 30 to 50 MB chip-wide at 15 to 20 TB/s (228 KB of shared memory per streaming multiprocessor, or SM, on H100; Lecture 11 develops SMs). Unfused standard attention makes four full HBM trips, writing scores $S$, reading $S$, writing probabilities $P$, and reading $P$. Counting score traffic alone gives an arithmetic intensity of $d_{\text{head}}/2 = 64/2 = 32$ FLOP/byte (per-head width $d_{\text{head}} = 1{,}600 / 25 = 64$) against the H100's 295 FLOP/byte roofline ridge (Lecture 2 introduced the roofline model, Part 1 gave the H100 ridge, and Lecture 11 develops the memory hierarchy), so Tensor Cores stall on HBM. FlashAttention instead streams query, key, and value ($Q, K, V$) blocks into SRAM, keeps $S$ and $P$ on chip via online softmax using running row maximum $m$ and sum $\ell$, and writes only output $O$ and $(m, \ell)$ to HBM.
+    The scores cost time as well as space, and this picture shows why. An accelerator has two kinds of memory. HBM, at the bottom, is large and sits off the chip. SRAM, at the left, is tiny and sits beside the compute units, and it is several times faster. Standard attention runs as separate kernels that pass results through HBM. It writes the scores, reads them back for softmax, writes the probabilities, and reads those back too. That is four trips with a very large matrix. The arithmetic done on each byte is small, about 32 FLOPs, while an H100 needs about 295 per byte to stay busy. The compute units therefore wait for memory.
 
-    \notecue{Next}{Inspect measured A100 attention kernel runtimes before sizing a single tile.}
+    FlashAttention takes the route drawn here. It streams blocks of queries, keys, and values into SRAM, forms the scores $S$ and probabilities $P$ there, and discards them after use. Only the output and two running values per row, $m$ and $\ell$, return to HBM.
   }
 \end{frame}
 
@@ -373,15 +334,11 @@
   \mlsyscredit{Dao et al., FlashAttention, NeurIPS 2022, Figure 1, left and right panels (NVIDIA A100), arxiv.org/abs/2205.14135.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Measured timings confirm that memory traffic, not matrix math, owns attention runtime. On an NVIDIA A100 (Dao et al., NeurIPS 2022, Figure 1), 20 MB of SRAM at 19 TB/s is 12.7 times faster than 40 GB of HBM at 1.5 TB/s (left). On GPT-2 (right), the two matrix multiplications are thin slices, while mask, softmax, and dropout dominate runtime despite minimal FLOPs because each moves the entire score matrix through HBM. Fusing all five stages (Lecture 7) into one tiled SRAM kernel ran 7.6 times faster.
+    We can check this explanation against a measurement. Dao and colleagues, who developed FlashAttention, timed each stage of attention on an A100. The tall bar on the right is the standard version. The two matrix multiplications hold nearly all of the arithmetic, yet they are thin slices. Dropout, softmax, and the mask do very little arithmetic, but each one moves the entire score matrix, and together they fill most of the bar. The short bar is the same computation fused into one kernel that keeps its tiles in SRAM. It runs 7.6 times faster.
 
-    \notecue{Check}{Which slices would a faster matrix engine shrink? A tempting answer is the whole bar, yet faster math shrinks only the two thin matrix multiplications and leaves the memory-bound stages untouched.}
+    \notecue{Check}{Suppose the chip had a faster matrix engine. Which part of the tall bar would shrink? Only the two thin slices would. The other stages wait on memory, and faster arithmetic does not deliver bytes any sooner.}
 
-    \notecue{Watch for}{These timings come from an A100, and the wide SRAM-to-HBM bandwidth gap carries over to the H100.}
-
-    \notecue{Teach}{Skip in a 50-minute class and note orally that fusing the five kernels ran 7.6 times faster.}
-
-    \notecue{Next}{Size one $128 \times 128$ score tile against an H100 SM's 228 KB of shared memory.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that fusing the five kernels made attention 7.6 times faster.}
   }
 \end{frame}
 
@@ -392,13 +349,9 @@
   \mlsyscredit{Model Training, \S8.6.4 (4,096 tokens, one head, FP32 scores); 228 KB per SM: Hardware Acceleration. Tile count derived.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Keeping scores on chip works only if a single tile fits inside SRAM when the full matrix does not. In the chapter's 4,096-token single-head FP32 example (\S8.6.4), partitioning the score matrix into $128 \times 128$ tiles produces $32 \times 32 = 1{,}024$ tiles. FlashAttention pins one 128-query block (the blue row) and streams key and value blocks past it one tile at a time in SRAM. The full FP32 matrix takes 67.1 MB per head, or 1.1 GB across 16 heads, whereas a single tile takes 65.5 KB and fits inside one SM's 228 KB of shared memory (on-chip SRAM).
+    Working inside SRAM depends on the pieces being small enough to fit there. This example uses one attention head and a sequence of 4,096 tokens. The full score matrix takes 67.1 MB. On an H100, each streaming multiprocessor (SM), one of the many processor blocks on the chip, has 228 KB of shared memory, so the matrix has no chance of fitting. Now cut the matrix into tiles of 128 by 128. One tile takes 65.5 KB and fits easily. On the left, FlashAttention holds one block of 128 queries, the blue row, and streams the keys and values past it. It computes one tile, uses it, and moves to the next.
 
-    \notecue{Check}{What mathematical obstacle seems to block tiling softmax? Standard softmax divides by the sum of exponentials across the entire row, yet a single tile sees only one slice of that row at a time.}
-
-    \notecue{Watch for}{The chapter sizes scores in FP32 because softmax commonly accumulates in FP32. In FP16, every byte count halves while quadratic growth with sequence length remains.}
-
-    \notecue{Next}{Work through online softmax on a four-score row to resolve that obstacle exactly.}
+    \notecue{Check}{What seems to stand in the way? Softmax divides each score's exponential by a sum over the entire row, and a tile contains only a short stretch of that row. It looks as though we need the whole row before we can finish any part of it.}
   }
 \end{frame}
 
@@ -431,46 +384,40 @@
   \mlsyscredit{Toy example, derived. Algorithm: Model Training, \S8.6.4; Milakov and Gimelshein 2018; Dao et al. 2022.}
   \note{%
     \mlsysnotemeta{4.5 min}{Core}%
-    Online softmax (introduced by Milakov and Gimelshein in 2018) bypasses that obstacle by updating $m$ and rescaling $\ell$ and $O$ whenever the maximum rises. Scores $x = [1, 3, 2, 5]$ pair with values $v = [10, 20, 30, 40]$, giving whole-row $m = 5$, $\ell = 1.203$, and $O = 44.38$. Block 1 (\texttt{[1, 3]}) gives $m = 3$, $\ell = 1.135$, and $O = 10e^{-2} + 20 = 21.35$. Predict $m$ and $\ell$ for Block 2 (2 and 5).
+    The way around this is called online softmax, and four scores are enough to show it. We keep a running maximum $m$, a running sum $\ell$, and a running output $O$. The first row of the table is the ordinary answer, computed from all four scores. The second row uses only block 1, whose largest score is 3. Now block 2 arrives with scores 2 and 5. Work out the new $m$ and $\ell$.
 
-    \notecue{Check}{Adding Block 2 directly to $1.135$ fails under the old maximum. Block 2 raises $m$ to 5, rescaling $\ell$ to $1.135 \times e^{3-5} = 1.135 \times 0.135 = 0.154$, then adding $e^{-3} = 0.050$ and $1$ to obtain $1.203$. The same factor rescales $O$ to $21.35 \times 0.135 = 2.89$, plus $30e^{-3} = 1.49$ and $40$ to give $44.38$, so $O/\ell = 36.9$ from $(m, \ell, O)$ alone in SRAM.}
+    \notecue{Check}{The new maximum is 5. The old sum, 1.135, was measured against a maximum of 3, so the new terms cannot simply be added to it. Multiplying it by $e^{3-5}$ restates it against 5 and gives 0.154. Adding $e^{-3}$ and 1 for the new scores gives 1.203, the same as the whole row. The output is rescaled by the same factor, and $O/\ell$ is 36.9 either way.}
 
-    \notecue{Watch for}{Online softmax is mathematically exact, not an approximation.}
+    \notecue{Watch for}{Nothing here is approximate. In exact arithmetic, the blocks give the same result as the full row.}
 
-    \notecue{Teach}{Give pairs two minutes for Block 2's $m$ and $\ell$; hint that old terms rescale by $e^{3-5}$ when $m$ rises to 5.}
-
-    \notecue{Next}{Compare backward storage per head before predicting FlashAttention's runtime.}
+    \notecue{Teach}{Give pairs two minutes for $m$ and $\ell$. If they are stuck, hint that the old terms need a factor of $e^{3-5}$.}
   }
 \end{frame}
 
 \begin{frame}{Backward keeps two numbers per row in place of the matrix}
   \begin{columns}[c]
-    \begin{column}{0.66\textwidth}
-      \centering\safeimg[width=\textwidth,height=3.6cm,keepaspectratio]{flash_store.pdf}\\[0.2cm]
-      {\normalsize 32.7$\times$ less stored per head; backward recomputes the tiles.}
+    \begin{column}{0.58\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.0cm,keepaspectratio]{flash_store.pdf}\\[0.2cm]
+      {\normalsize 32.7$\times$ less stored per head;\\backward recomputes the tiles.}
     \end{column}
-    \begin{column}{0.31\textwidth}
-      \centering\safeimg[width=\textwidth,height=2.8cm,keepaspectratio]{amd-fiji-hbm.jpg}\\[0.08cm]
-      {\footnotesize\textcolor{midgray}{Four HBM stacks flanking a GPU die: avoiding off-die writes saves both space and bandwidth.}}
+    \begin{column}{0.40\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{amd-fiji-hbm.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{Four HBM stacks flank an AMD Fiji die.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Model Training, \S8.6.4 (4,096 tokens, FP32). Photo: C.\ Spille/pcgameshardware.de (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Because online softmax never writes the score matrix during forward, FlashAttention saves only $(m, \ell)$ per row in its place for backward. At 4,096 tokens in FP32 (\S8.6.4), standard attention stores $Q, K, V, O$ plus both score and probability matrices, totaling 138.4 MB per head. FlashAttention stores $Q, K, V, O$ and $(m, \ell)$, totaling 4.2 MB, or 32.7 times less, widening with sequence length while recomputing score tiles from $Q$ and $K$ in SRAM during backward. On the right, the AMD Fiji die flanked by four HBM stacks shows why avoiding off-die traffic saves both capacity and bandwidth.
+    The forward pass no longer writes the score matrix, but the backward pass still needs those scores. FlashAttention computes them again. It saves the queries, keys, values, and output, as any version would, and adds only the final $m$ and $\ell$ for each row. From these it can rebuild any tile inside SRAM. The chart compares what each method stores for one head at 4,096 tokens. The scale is logarithmic, and the difference is a factor of 32.7. It widens for longer sequences, because the matrix grows with the square of the length and two numbers per row do not. The photograph shows what is being avoided. The memory stacks sit beside the processor die, and every byte stored there has to leave the chip and come back.
 
-    \notecue{Check}{Does trading extra backward arithmetic for fewer HBM bytes speed up or slow down modern GPUs? Extra FLOPs pull toward slower execution, whereas dropping off-chip HBM traffic pulls toward faster execution; the next slide tests which force wins with measurements.}
-
-    \notecue{Teach}{Hold the verdict for the next slide. Skip this slide in a 50-minute class and mention the 32.7-fold storage reduction orally.}
-
-    \notecue{Next}{Predict whether FlashAttention's extra recomputation runs faster or slower end to end.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that the backward pass stores 32.7 times less and rebuilds the tiles.}
   }
 \end{frame}
 
 \begin{frame}{More FLOPs and fewer bytes: which wins?}
   \mlsysactivity{Predict}{2 min}
-  {\normalsize FlashAttention recomputes tiles, so it does more arithmetic. Faster or slower?}\\[0.25cm]
   \centering
+  {\normalsize FlashAttention recomputes tiles, so it does more arithmetic. Faster or slower?}\\[0.3cm]
   \uncover<2->{%
     \begin{tabular}{@{}lrr@{}}
       \toprule
@@ -480,68 +427,48 @@
       HBM reads and writes & 40.3 GB & \textbf{4.4 GB} \\
       Runtime & 41.7 ms & \textbf{7.3 ms} \\
       \bottomrule
-    \end{tabular}\\[0.1cm]
+    \end{tabular}\\[0.2cm]
     {\footnotesize\textcolor{midgray}{GPT-2 medium attention, forward and backward, 1,024 tokens, batch 64, A100.}}}\\[0.35cm]
   {\Large\uncover<3->{GPT-2 XL step: 311 GB $\rightarrow$ \textbf{109.6 GB}}}
   \mlsyscredit{Table: Dao et al. 2022, Figure 2 (left). GPT-2 XL step: Model Training, \S8.6.4 and Napkin Math 8.10.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Because FlashAttention drops the score matrix and recomputes tiles during the backward pass, it adds arithmetic. Before reading the measured table, predict whether it runs faster or slower than standard attention, and name the reason.
+    Rebuilding tiles is extra work. FlashAttention therefore performs more arithmetic than standard attention, while moving fewer bytes. Decide which effect is larger. Will it run faster or slower, and why?
 
-    \notecue{Check}{It runs faster. A tempting answer is slower, which assumes compute speed limits attention when memory traffic governed every millisecond. Measurements from Dao et al. (2022, Figure 2) on GPT-2 medium (a mid-sized GPT-2 variant, forward plus backward, 1,024 tokens, batch 64, A100) settle the trade. Arithmetic climbs 13 percent, from 66.6 to 75.2 GFLOPs, yet HBM reads and writes drop 9 times, from 40.3 to 4.4 GB, so attention runs 5.7 times faster, dropping from 41.7 to 7.3 ms. Dropping saved attention scores cuts GPT-2 XL's step from 311 GB to 109.6 GB, paying backward recomputation while leaving roughly 24 GB above one H100's 85.9 GB.}
+    \notecue{Check}{It runs faster. More arithmetic would mean more time if arithmetic were the slow part, but we saw that attention spends its time waiting for memory. The measurements agree. The arithmetic rises by 13 percent, the HBM traffic falls about ninefold, and the runtime drops from 41.7 to 7.3 ms.
 
-    \notecue{Teach}{Take a vote on faster or slower, asking for one reason, before revealing the table.}
+    It saves memory as well. Without the stored scores, the GPT-2 XL step falls from 311 GB to 109.6 GB. That is still about 24 GB more than one H100 holds.}
 
-    \notecue{Next}{Inspect how one standard PyTorch call selects FlashAttention automatically before Section 4 addresses the remaining excess.}
+    \notecue{Watch for}{The table was measured on a smaller model, GPT-2 medium, on an A100. The 109.6 GB is the chapter's calculation for GPT-2 XL.}
+
+    \notecue{Teach}{Vote on faster or slower, and ask for one reason, before showing the table.}
   }
 \end{frame}
 
-\begin{frame}{You already call it, because one PyTorch function picks the kernel}
-  \centering\vspace{-0.15cm}
-  {\small\ttfamily out = F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)}\\[0.04cm]
-  {\footnotesize\textcolor{midgray}{GPT-2 XL attention, one sequence: 25 heads, 1,024 tokens, head width 64, FP32, CPU.}}\\[0.18cm]
-  \begin{columns}[c]
-    \begin{column}{0.58\textwidth}
-      {\scriptsize\ttfamily
-      \begin{tabular}{@{}lrr@{}}
-        \multicolumn{3}{@{}l}{\normalfont\bfseries\color{GreenLine}== default dispatch (fused)} \\
-        operator & self MB & total ms \\
-        \_sdpa\_flash\_attention\_for\_cpu & -3.6 & \textcolor{GreenLine}{\textbf{13.16}} \\
-        aten::empty\_strided & \textcolor{GreenLine}{\textbf{6.6}} & 0.17 \\[0.12cm]
-        \multicolumn{3}{@{}l}{\normalfont\bfseries\color{RedLine}== forced math backend} \\
-        \_sdpa\_attention\_math & -124.3 & \textcolor{RedLine}{\textbf{45.23}} \\
-        aten::bmm & \textcolor{RedLine}{\textbf{111.4}} & 21.13 \\
-        aten::\_safe\_softmax & -26.2 & 19.02 \\
-      \end{tabular}}
-    \end{column}
-    \begin{column}{0.39\textwidth}
-      \centering
-      \begin{tikzpicture}[font=\scriptsize]
-        \node[anchor=west, font=\scriptsize\bfseries, text=darktext] at (0, 2.35) {Runtime (ms)};
-        \fill[GreenL, draw=GreenLine] (0, 1.78) rectangle (1.16, 2.16);
-        \node[anchor=west, text=GreenLine, font=\scriptsize\bfseries] at (1.26, 1.97) {Default: 13.2 ms};
-        \fill[RedL, draw=RedLine] (0, 1.32) rectangle (4.0, 1.70);
-        \node[anchor=east, text=RedLine, font=\scriptsize\bfseries] at (3.92, 1.51) {Math: 45.2 ms (3.4$\times$)};
-        \node[anchor=west, font=\scriptsize\bfseries, text=darktext] at (0, 0.88) {Peak allocation (MB)};
-        \fill[GreenL, draw=GreenLine] (0, 0.32) rectangle (0.24, 0.70);
-        \node[anchor=west, text=GreenLine, font=\scriptsize\bfseries] at (0.34, 0.51) {Default: 6.6 MB};
-        \fill[RedL, draw=RedLine] (0, -0.14) rectangle (4.0, 0.24);
-        \node[anchor=east, text=RedLine, font=\scriptsize\bfseries] at (3.92, 0.05) {Math: 111.4 MB};
-      \end{tikzpicture}
-    \end{column}
-  \end{columns}
-  \vspace{0.15cm}
-  {\small\uncover<2->{Math path materializes a 104.9 MB score matrix and runs 3.4$\times$ slower; same output to $10^{-6}$.}}
+\begin{frame}{One PyTorch call picks the fused attention kernel for you}
+  \centering
+  {\normalsize\ttfamily F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)}\\[0.25cm]
+  \begin{tikzpicture}[font=\small]
+    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 3.55) {Runtime};
+    \fill[GreenL, draw=GreenLine] (0, 2.75) rectangle (2.33, 3.25);
+    \node[anchor=west, text=GreenLine, font=\small\bfseries] at (2.43, 3.0) {Default (fused): 13.2 ms};
+    \fill[RedL, draw=RedLine] (0, 2.1) rectangle (8.0, 2.6);
+    \node[anchor=west, text=RedLine, font=\small\bfseries] at (8.1, 2.35) {Unfused: 45.2 ms};
+    \node[anchor=west, font=\small\bfseries, text=darktext] at (0, 1.5) {Largest allocation};
+    \fill[GreenL, draw=GreenLine] (0, 0.7) rectangle (0.47, 1.2);
+    \node[anchor=west, text=GreenLine, font=\small\bfseries] at (0.57, 0.95) {Default (fused): 6.6 MB};
+    \fill[RedL, draw=RedLine] (0, 0.05) rectangle (8.0, 0.55);
+    \node[anchor=west, text=RedLine, font=\small\bfseries] at (8.1, 0.3) {Unfused: 111.4 MB};
+  \end{tikzpicture}\\[0.15cm]
+  {\normalsize\uncover<2->{The unfused path stores the whole score matrix; the outputs match to $10^{-6}$.}}
   \mlsyscredit{Our torch.profiler run, PyTorch 2.13, Apple M5 Max CPU (images/sdpa\_profile.py; rows from images/data/sdpa\_profile.txt). API: PyTorch docs, scaled\_dot\_product\_attention.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    In practice, you get that speedup from one PyTorch call, \texttt{F.scaled\_dot\_product\_attention}, rather than writing custom tiling kernels. This \texttt{torch.profiler} trace measures one GPT-2 XL sequence with 25 heads, 1,024 tokens, and head width 64 in FP32 (PyTorch 2.13, Apple M5 Max CPU, \texttt{images/sdpa\_profile.py}). Default dispatch picks the fused flash kernel, allocating only the 6.6 MB output in 13.16 ms. Forcing the unfused math backend materializes the 104.9 MB score matrix (111.4 MB allocated) and takes 45.23 ms, or 3.4 times slower, while matching numerically to $10^{-6}$. On FP16/BF16 GPUs, the same call invokes the FlashAttention CUDA kernel. Across Section 3, FlashAttention keeps two numbers per row instead of the score matrix, leaving only ordinary activations to handle next.
+    None of this has to be written by hand. PyTorch provides one attention call and chooses the kernel itself. We timed that call on a CPU for one GPT-2 XL sequence, first with the default choice and then with fusion turned off. The unfused version allocates 111.4 MB, nearly all of it for the score matrix. The fused version allocates 6.6 MB, which is only the output, and finishes 3.4 times sooner. The two results agree to about one part in a million. On a GPU with 16-bit inputs, the same call can select FlashAttention.
 
-    \notecue{Watch for}{Negative \texttt{self MB} means an operator freed an intermediate tensor. These CPU timings illustrate dispatch behavior rather than GPU throughput.}
+    \notecue{Watch for}{These are CPU timings. They show that the default path avoids the matrix, and they do not predict GPU speed.}
 
-    \notecue{Teach}{Skip in a 50-minute class and summarize Tiling by noting that FlashAttention keeps two numbers per row.}
-
-    \notecue{Next}{Enter Section 4 to eliminate the remaining 24 GB excess over one H100.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that one PyTorch call selects the fused kernel.}
   }
 \end{frame}
 
@@ -550,9 +477,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  With attention scores gone, only ordinary per-token activations remain. Section 4 examines what engineers must give up to fit the remaining 24 GB onto one chip.
-
-  \notecue{Next}{Plot step memory against the number of sequences resident (held in memory at once) after FlashAttention.}
+  The score matrix is gone, and the step is still about 24 GB too large. What remains is ordinary activations, with no single tensor to blame. To go further we have to give something up, and this section compares the choices.
 }
 \mlsysdivider{When the activations still do not fit, what do we give up?}{Model Training, \S8.6.5 and \S8.6.6}
 \section{Trade-offs}
@@ -563,30 +488,23 @@
   \mlsyscredit{Derived from Model Training, Napkin Math 8.10 (85.6 GB of activations at batch 32; 24 GB static).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Before choosing a trade-off, measure how much of the batch already fits once attention scores are gone. Step memory starts at 24 GB of static state and climbs linearly by 2.67 GB per sequence, which is 85.6 GB of activations divided by 32, crossing the H100's 85.9 GB ceiling near 23 sequences. At two power-of-two operating points, batch 16 fits at 66.8 GB, whereas batch 32 overflows at 109.6 GB.
+    Before giving anything up, we should see how close we are. This line shows the memory of a step as the number of sequences grows. It starts at 24 GB, the fixed state, and each sequence adds 2.67 GB of activations. It crosses the capacity of the H100 at about 23 sequences. A batch of 16 fits comfortably, and our batch of 32 does not.
 
-    \notecue{Check}{Why not train at batch 23 instead? It is tempting to fill every available gigabyte, yet changing the effective batch size (total examples per weight update) alters gradient noise (batch-to-batch variance in the gradient estimate) and requires retuning the learning-rate schedule (how step size changes over training) designed for 32.}
-
-    \notecue{Next}{Preserve effective batch 32 while keeping only 16 sequences resident through gradient accumulation.}
+    \notecue{Check}{Why not simply train with 23? The step would fit, but it would be a different training run. With fewer examples in each update, the gradient estimate is noisier, and the learning-rate schedule was chosen for 32. We would have to tune it again. We would rather keep the batch of 32 and find another way to fit it.}
   }
 \end{frame}
 
-\begin{frame}[t]{Accumulation adds micro-batch gradients, then updates once}
-  \vspace{-0.24cm}
+\begin{frame}{Accumulation adds micro-batch gradients, then updates once}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=2.66cm,keepaspectratio]{grad_accum_step}{3}\\[0.04cm]
-  {\footnotesize\textbf{$K$ equal-sized micro-batches, weights fixed}\enspace\textcolor{midgray}{(each $g_j$ = mean gradient over $b$ examples)}}\\[0.01cm]
-  {\small $\displaystyle \frac{1}{B}\sum_{i=1}^{B}\nabla \ell_i \;=\; \frac{1}{K}\sum_{j=1}^{K}\underbrace{\Bigl(\frac{1}{b}\sum_{i\in\text{micro-batch } j}\nabla \ell_i\Bigr)}_{g_j}, \qquad B = K\,b$}\\[0.01cm]
-  {\footnotesize\uncover<3->{\textbf{GPT-2 XL ($K{=}2 \times b{=}16$ seqs):} 24.0 GB static $+$ 42.8 GB activations $=$ \textbf{66.8 GB} (vs.\ 109.6 GB, $B{=}32$).\\[-0.08cm]
-  Same FLOPs per update; one optimizer step per two passes.}}
+  \mlsyssteps[width=0.92\textwidth,height=3.9cm,keepaspectratio]{grad_accum_step}{3}\\[0.25cm]
+  {\normalsize\uncover<3->{The average of equal micro-batch means is the mean over all 32 sequences.}}\\[0.12cm]
+  {\normalsize\uncover<3->{GPT-2 XL: 24.0 GB static $+$ 42.8 GB activations $=$ \textbf{66.8 GB}, down from 109.6 GB.}}
   \mlsyscredit{Model Training, \S8.6.5, Eq.\ 10, Napkin Math 8.10 (interactive Explore figure: Gradient Accumulation).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Gradient accumulation decouples effective batch size from resident memory (\S8.6.5, Equation 10). One micro-batch (subset) of $b$ sequences runs forward to compute its loss, and the backward pass adds its mean gradient $g_j$ into the gradient buffer while weights stay fixed. After $K$ micro-batches, the sum is divided by $K$ for one optimizer step. By linearity, averaging $K$ equal micro-batch means equals the exact batch mean over $B = Kb$. For GPT-2 XL with $K=2, b=16$, memory falls from 109.6 GB to 66.8 GB, combining 24.0 GB of static state with 42.8 GB of activations. FLOPs per update stay identical, at the cost of one update per two passes and potential underutilization on tiny micro-batches.
+    A batch of 32 does not have to be in memory all at once. Gradient accumulation splits it into two micro-batches of 16. The first runs forward and backward, leaves its gradient in a buffer, and frees its activations. The second does the same and adds its gradient to the buffer. Only then does the optimizer divide by two and update the weights. Because both halves are the same size, the average of their two means is the mean over all 32 sequences, so the update is the one we wanted. Only 16 sequences are ever resident, and the step falls to 66.8 GB. It fits. The arithmetic for each update is unchanged. The cost is that the weights now move once for every two passes, and very small micro-batches can leave the accelerator poorly used.
 
-    \notecue{Watch for}{Exact equivalence requires identical examples, fixed weights, and proper mean scaling. Recall from Lecture 6 that BatchNorm normalizes across examples, so per-micro-batch statistics break equivalence, whereas GPT-2's LayerNorm normalizes per token and preserves it up to dropout and rounding order.}
-
-    \notecue{Next}{Diagnose a classic loss-averaging bug in gradient accumulation before turning to activation checkpointing.}
+    \notecue{Watch for}{The match depends on each example being processed independently. BatchNorm, from Lecture 6, computes statistics across the batch, so smaller micro-batches change its result. GPT-2 uses LayerNorm, which does not have this problem.}
   }
 \end{frame}
 
@@ -611,36 +529,33 @@
       \uncover<2->{\textbf{Sum of four means} $=$ 4$\times$ the batch mean. Divide each loss by 4.}
     \end{column}
   \end{columns}
-  \mlsyscredit{Adapted from Model Training, listing 8 and \S8.6.5 (practical considerations).}
+  \mlsyscredit{Adapted from Model Training, listing 7 and \S8.6.5 (practical considerations).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Because accumulation relies on averaging micro-batch gradients, omitting the division inflates updates and can break training. This loop accumulates four micro-batches under SGD (\texttt{lr=0.1, momentum=0.9}) before stepping, yet training diverges as if the learning rate were too high. Before reading on, find the bug in the highlighted line and name the fix.
+    The division by the number of micro-batches is easy to forget. This loop accumulates four micro-batches for each update, and training diverges as though the learning rate were too high. The learning rate is what the author intended. Find the line that is wrong.
 
-    \notecue{Check}{The bug is calling \texttt{loss.backward()} without dividing by the micro-batch count. It is tempting to assume that \texttt{loss\_fn} averages across all four passes automatically, because each call returns a mean. Instead, each \texttt{loss\_fn} returns the mean over one micro-batch, so calling \texttt{loss.backward()} four times sums four means and produces 4 times the true batch gradient. Replacing it with \texttt{(loss / 4).backward()}, or dividing \texttt{lr} by 4, restores the batch-mean convention.}
+    \notecue{Check}{The fault is in \texttt{loss.backward()}. Each loss is already an average, so it is easy to believe the averaging is done. It is an average over one micro-batch only. Calling \texttt{backward} four times adds four such averages, and the sum is four times the gradient of the full batch. Dividing each loss by 4 corrects it.}
 
-    \notecue{Watch for}{Adam masks this error by normalizing by gradient scale, yet gradient clipping (norm 1.0) and Adam's epsilon (its small stability constant) still shift subtly, causing hard-to-debug drift.}
+    \notecue{Watch for}{With Adam the same mistake is harder to see. Adam divides by the size of the gradient, so most of the extra factor cancels, and training goes slightly wrong with no obvious failure.}
 
-    \notecue{Teach}{Give pairs two minutes to spot the bug before revealing the green line. Skip in a 50-minute class.}
-
-    \notecue{Next}{Examine activation checkpointing, which keeps batch 32 resident by recomputing interior layers.}
+    \notecue{Teach}{Give pairs two minutes to find the line before showing the correction. Skip in a 50-minute class.}
   }
 \end{frame}
 
 \begin{frame}{Checkpointing stores some activations and recomputes the rest}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.85cm,keepaspectratio]{act_ckpt_step}{3}
+  \mlsyssteps[width=0.95\textwidth,height=4.5cm,keepaspectratio]{act_ckpt_step}{3}\\[0.2cm]
+  {\normalsize\uncover<3->{One segment plus the saved checkpoints live at once, for about one extra forward pass.}}
   \mlsyscredit{Model Training, \S8.6.5 (interactive Explore figure: Activation Checkpointing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    When shrinking the resident batch is not desirable, activation checkpointing (distinct from Part 1's disk checkpoints for fault recovery) trades arithmetic for memory instead. During the forward pass, only segment boundaries ($a_0$ and $a_3$, in green) stay in memory while interior activations ($a_1, a_2, a_4$, in dashed gray) are discarded once used. When the backward pass needs $a_4$, it replays the forward pass from $a_3$ (in orange), computes gradients, and frees $a_4$. It then replays from $a_0$ to regenerate $a_1$ and $a_2$, freeing each right after use, the mechanism behind Lecture 7's \texttt{torch.utils.checkpoint}.
+    Accumulation holds fewer sequences at a time. The other choice is to keep all 32 and hold fewer of their activations. This is activation checkpointing, which Lecture 7 introduced, and it is unrelated to the checkpoints that Part 1 saved to disk. Follow the top row, the forward pass. Only $a_0$ and $a_3$ are saved, and the others are dropped as soon as the next layer has used them. The backward pass runs from right to left. When it needs $a_4$, it starts from $a_3$ and runs that layer forward again. When it reaches the first segment, it starts from $a_0$ and rebuilds $a_1$ and $a_2$. Each rebuilt value is freed once it has been used, so only one segment is rebuilt in memory at a time.
 
-    \notecue{Check}{What does the backward pass pay for every orange box? It pays one extra forward execution of that layer, rather than an extra backward pass.}
-
-    \notecue{Next}{Size a checkpoint schedule for GPT-2 XL's 48 layers.}
+    \notecue{Check}{What does each orange box cost? It costs one more forward computation of that layer. The backward work itself does not change.}
   }
 \end{frame}
 
-\begin{frame}{For GPT-2 XL, eight segment inputs replace 85.6 GB}
+\begin{frame}{Eight segments cut GPT-2 XL's activations to 11.5 GB}
   \centering
   \vspace*{0.2cm}
   \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{ckpt_segments_step}{2}\\[0.2cm]
@@ -648,48 +563,50 @@
   \mlsyscredit{Model Training, Napkin Math 8.8 (48 layers in 8 segments of 6) and \S8.6.5.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Apply that boundary-and-replay schedule to fit GPT-2 XL's full batch on one H100 (Napkin Math 8.8). Partitioning the 48 layers into 8 segments of 6 layers lets the forward pass retain only the eight boundary tensors (each $32 \times 1{,}024 \times 1{,}600$ in 16 bits), totaling 0.84 GB in green, while dropping interior activations. During the backward pass, the model replays one 6-layer segment at a time (in orange), holding 10.7 GB live before freeing it and moving back. Activations fall 7.4 times, from 85.6 GB to 11.5 GB, bringing total step memory to 35.5 GB. Recall from Lecture 5 that a training step normally costs roughly 3 forward passes of work; running every layer forward twice turns 3 into 4, adding one-third more arithmetic.
+    Now apply the idea to GPT-2 XL. Its 48 layers are cut into 8 segments of 6 layers. During the forward pass we keep only the input to each segment, the green bars, and together they take less than 1 GB. During the backward pass we rebuild one segment at a time, the orange block, and it needs 10.7 GB while it is live. The activations therefore peak at 11.5 GB where they used to take 85.6 GB, and the whole step needs 35.5 GB with all 32 sequences resident.
 
-    \notecue{Next}{Derive why spacing checkpoints every $\sqrt{L}$ layers minimizes peak memory before choosing a strategy for GPT-2 XL.}
+    The price is arithmetic. A training step costs about as much as three forward passes, one for the forward pass itself and about two for the backward pass. Running every layer forward a second time makes that four, which is one-third more work.
   }
 \end{frame}
 
-\begin{frame}{Checkpoints every $\sqrt{L}$ layers minimize memory}
+\begin{frame}{For equal layers, a checkpoint every $\sqrt{L}$ layers is best}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.6cm,keepaspectratio]{sqrt_ckpt_step}{2}\\[0.1cm]
   {\small\uncover<2->{Measured: a 1,000-layer ResNet, 48 GB $\rightarrow$ 7 GB for 30\% more time (Chen et al. 2016).}}
-  \mlsyscredit{Model Training, \S8.6.5.2 and table 13 (curve derived, equal layers); Chen et al. 2016, abstract.}
+  \mlsyscredit{Model Training, \S8.6.5.3 and table 9 (curve derived, equal layers); Chen et al. 2016, abstract.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Why divide 48 layers into 8 segments rather than fewer or more? For $L = 48$ equal layers and $k$ evenly spaced checkpoints, peak activation memory in layer-equivalents (one layer's activations) is $k$ stored boundaries plus $48/k$ rebuilt layers, or $k + 48/k$. Both $k = 1$ and $k = 48$ give 49 units, whereas $k = \sqrt{48} \approx 7$ and GPT-2 XL's $k = 8$ hit about 14, cutting activation memory 71 percent for one extra forward pass (+33 percent arithmetic). Chen et al. (2016), who analyzed this $\sqrt{L}$ schedule, cut a 1,000-layer ResNet from 48 GB to 7 GB for 30 percent more time.
+    We chose 8 segments without saying why. The curve shows the reasoning for a network of 48 equal layers with $k$ checkpoints. Two things occupy memory, the $k$ saved checkpoints and the one segment being rebuilt, which has $48/k$ layers. With few checkpoints, the segments are long. With many, the checkpoints themselves fill the memory. The sum is smallest when the two are equal, at the square root of 48, or about 7. Our 8 is close to that and divides 48 evenly. Chen and colleagues, who proposed this schedule in 2016, trained a 1,000-layer network in 7 GB where it had needed 48, for 30 percent more time.
 
-    \notecue{Check}{Why does extra arithmetic stay near one forward pass for interior schedules ($k$ well below $L$)? Adding checkpoints looks costlier, yet each dropped layer replays once ($L - k$ extra layer forwards, nearing zero only as $k$ approaches $L$).}
+    \notecue{Watch for}{The curve treats a checkpoint as if it cost as much as a whole layer. In GPT-2 XL a segment input is much smaller than a layer's activations, so the saving on the previous slide was larger than this curve predicts.}
 
-    \notecue{Watch for}{Because $k + L/k$ prices each boundary equal to a full layer, it understates GPT-2 XL's larger saving on the previous slide, where boundaries hold only hidden tensors.}
-
-    \notecue{Teach}{Skip in a 50-minute class; note that checkpoints every $\sqrt{L}$ layers minimize memory.}
-
-    \notecue{Next}{Compare whole-layer recomputation with selective attention-core recomputation.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that a checkpoint every $\sqrt{L}$ layers is best when layers are equal.}
   }
 \end{frame}
 
-\begin{frame}{Recomputing only the attention core costs 7\% against 39\%}
+\begin{frame}{Recomputing only attention adds 7\% to a layer's time, not 39\%}
+  \begin{columns}[c]
+    \begin{column}{0.64\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.6cm,keepaspectratio]{selective_recompute.pdf}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-ga100-die.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{The A100's GPU die}}
+    \end{column}
+  \end{columns}
+  \vspace{0.2cm}
   \centering
-  \safeimg[width=0.95\textwidth,height=3.9cm,keepaspectratio]{selective_recompute.pdf}\\[0.2cm]
-  {\normalsize Bytes saved per layer: $sbh\,(34 + 5as/h)$.\enspace GPT-2 XL: $34 + 80$.}\\[0.1cm]
-  {\normalsize\uncover<2->{Dropping and recomputing the 80 (the scores) takes 287 $\rightarrow$ \textbf{85.6 GB}, 70.2\% less.}}
-  \mlsyscredit{Korthikanti et al., Reducing Activation Recomputation in Large Transformer Models, MLSys 2023, arxiv.org/abs/2205.05198: Table 4 (one layer of a 22B GPT, A100) and Table 2. GPT-2 XL values derived.}
+  {\normalsize\uncover<2->{For GPT-2 XL, dropping only the scores takes activations from 287 to \textbf{85.6 GB}.}}
+  \mlsyscredit{Korthikanti et al., MLSys 2023, arxiv.org/abs/2205.05198, Tables 2 and 4. GPT-2 XL values derived. Die photo: Kurnal Insights (CC BY 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Recomputing whole layers wastes arithmetic on cheap tensors (Korthikanti et al., MLSys 2023). Table 2 gives saved bytes per layer as $sbh(34 + 5as/h)$ (sequence $s$, batch $b$, width $h$, heads $a$), where 34 counts non-score activations and $5as/h$ counts attention scores at 5 B/score. For GPT-2 XL ($a = 25, s = 1{,}024, h = 1{,}600$), $5(25)(1{,}024)/1{,}600 = 80$; dropping 80 cuts 287 to 85.6 GB (70.2 percent less, matching FlashAttention). On a 22B GPT layer on an A100 (Table 4), full recomputation rises from 19.6 to 27.2 ms (+39 percent) versus 20.9 ms (+7 percent) for selective.
+    Rebuilding a whole layer repeats all of its arithmetic, including the expensive matrix products of the feed-forward block, whose outputs take little space. Korthikanti and colleagues asked what happens if we drop only the tensors that are large and cheap to rebuild. In a transformer those are the attention scores. The bars show one layer of a 22-billion-parameter GPT model on an A100. Recomputing the full layer adds 39 percent to its time. Recomputing only the attention adds 7 percent.
 
-    \notecue{Check}{Why recompute attention over feed-forward layers (each block's dense sublayer)? Attention scores hold the most bytes per recomputed FLOP.}
+    \notecue{Check}{Why choose attention and leave the feed-forward block alone? The scores free the most bytes for each operation repeated, so they are the best return on the extra arithmetic.}
 
-    \notecue{Watch for}{At cluster scale on a 530B model across 2,240 A100s, Korthikanti et al. paired selective recomputation with sequence parallelism (splitting sequence activations across GPUs) to reach 54.2 percent MFU versus 42.1 percent with full checkpointing (29 percent faster).}
+    \notecue{Watch for}{For GPT-2 XL this takes activations from 287 to 85.6 GB. FlashAttention already gave us the same saving by removing the same tensors, so the two savings do not add.}
 
-    \notecue{Teach}{Skip in a 50-minute class; note that selective attention recomputation costs 7 percent instead of 39 percent.}
-
-    \notecue{Next}{Choose between gradient accumulation, activation checkpointing, or both for GPT-2 XL.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that recomputing only attention costs 7 percent more time where a full layer costs 39.}
   }
 \end{frame}
 
@@ -712,13 +629,13 @@
   \mlsyscredit{Model Training, Napkin Math 8.8 and 8.10.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Both accumulation and checkpointing close GPT-2 XL's remaining gap from 109.6 GB, so now choose a policy. Pick Option A (two micro-batches of 16), Option B (eight checkpoint segments), or Option C (both), and name one cost of your choice.
+    We now have two ways to close the last 24 GB, and it is time to choose. Option A accumulates two micro-batches of 16. Option B keeps all 32 sequences and checkpoints eight segments. Option C does both. Pick one, and name one thing it costs.
 
-    \notecue{Check}{Both A and B fit and keep effective batch 32 with identical total updates. Option A reaches 66.8 GB at unchanged FLOPs (about 35 days), making one update per two micro-batch passes (half the update frequency per pass versus stepping every 16 sequences) and risking lower GPU utilization from serialized smaller micro-batches. Option B hits 35.5 GB for one-third more arithmetic (about 47 days). Option C combines both costs. The chapter selects A because 16 sequences fit without extra FLOPs. The scoreboard drops ninefold from 598 GB to 66.8 GB (dashed bar shows B at 35.5 GB), answering Option D (1 H100) from the opening prediction.}
+    \notecue{Check}{Both A and B fit, and both produce the same number of updates from the same batch of 32. They differ in cost. A needs 66.8 GB and adds no arithmetic, so the run stays near 35 days. B needs only 35.5 GB, but one-third more arithmetic stretches the run to about 47 days. C pays both prices for room we do not need. The chapter chooses A, because 16 sequences already fit. B is the better choice when a larger resident batch is worth the extra work.
 
-    \notecue{Teach}{Have students vote A, B, or C and state one concrete cost before revealing the costs and scoreboard.}
+    The chart also answers the opening prediction. The step went from 598 to 66.8 GB, and it needs one H100, option D.}
 
-    \notecue{Next}{See how these four single-GPU levers appear in Hugging Face training code.}
+    \notecue{Teach}{Vote on A, B, or C, and ask for one cost, before showing the figures.}
   }
 \end{frame}
 
@@ -754,37 +671,34 @@
   \mlsyscredit{Code, quote: Hugging Face Transformers v5.0.0, huggingface.co/docs/transformers/perf\_train\_gpu\_one (Apache-2.0); batch values set to the running case (guide: 4 and 16). GPT-2 XL: Napkin Math 8.8, 8.10.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    This \texttt{TrainingArguments} block adapts Hugging Face Transformers v5.0.0 (a standard Python model library; its single-GPU guide uses 4 and 16) to GPT-2 XL, adding \texttt{attn\_implementation="sdpa"} for fused scaled dot-product attention. In the table, \texttt{bf16} cuts 598 to 311 GB at the cost of mantissa bits, and \texttt{sdpa} cuts to 109.6 GB via recomputed tiles. Accumulation cuts to 66.8 GB by updating once per micro-batch pair (fewer updates per pass, identical total updates), while \texttt{gradient\_checkpointing} (the library's name for activation checkpointing) reaches 35.5 GB for one-third more arithmetic, which the docs cite as roughly 20 percent slower wall time.
+    In everyday work these techniques are settings in a training library. This is the configuration for Hugging Face Transformers, a widely used Python library, with the batch values set to our case. The setting \texttt{bf16} selects mixed precision, and \texttt{sdpa} selects PyTorch's fused attention. A batch of 16 with two accumulation steps gives the micro-batches, and the last switch turns on checkpointing. The table lists what each setting saved and what it cost. The code takes one line each. The work of this lecture is knowing which lines a given run needs.
 
-    \notecue{Check}{Which flag should you disable first once the step already fits? Turn off \texttt{gradient\_checkpointing}. It adds unnecessary full-layer recomputation that slows this already-fitting step, whereas \texttt{sdpa} recomputes attention tiles yet still speeds up execution by cutting HBM traffic.}
+    \notecue{Check}{This configuration turns everything on, and our step already fits. Which setting should go first? Remove \texttt{gradient\_checkpointing}, since it repeats every layer's forward pass to free memory we no longer need. Keep \texttt{sdpa}. It also recomputes, but it saves so much memory traffic that attention runs faster.}
 
-    \notecue{Watch for}{The guide warns against heavy accumulation on tiny micro-batches, because 1 times 64 underuses the GPU compared with 4 times 16.}
-
-    \notecue{Next}{Move beyond one GPU to see how data parallelism and state sharding handle models whose static state overflows one card.}
+    \notecue{Watch for}{The documentation reports about 20 percent slower training with checkpointing. Our one-third counts arithmetic, and measured time depends on the hardware.}
   }
 \end{frame}
 
-\begin{frame}{Beyond one GPU: DDP replicates state; ZeRO/FSDP shards it}
+\begin{frame}{On eight GPUs, sharding cuts Llama 3 8B from 128 to 16 GB each}
   \begin{columns}[c]
-    \begin{column}{0.67\textwidth}
-      \centering\mlsyssteps[width=\textwidth,height=4.45cm,keepaspectratio]{zero_shard_step}{3}
+    \begin{column}{0.66\textwidth}
+      \centering\mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{zero_shard_step}{3}
     \end{column}
-    \begin{column}{0.30\textwidth}
-      {\centering\safeimg[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\par}\vspace{0.12cm}
-      \raggedright\footnotesize
-      \textbf{8$\times$ H100 NVLink} (450 GB/s/dir):\\[0.08cm]
-      GPT-2 XL Ring AllReduce: \textbf{12 ms} (2\% of 0.60 s step).\\[0.08cm]
-      \uncover<3->{\textcolor{mlsysaccent}{\textbf{ZeRO-3 / FSDP:}} 8$\times$ less state per GPU at \textbf{1.5$\times$} comm. volume.}
+    \begin{column}{0.31\textwidth}
+      \centering\safeimg[width=\textwidth,height=4.2cm,keepaspectratio]{nvidia-dgx-b200-hgx.jpg}\\[0.08cm]
+      {\footnotesize\textcolor{midgray}{Eight-GPU server board (B200)}}
     \end{column}
   \end{columns}
+  \vspace{0.2cm}
+  \centering{\normalsize\uncover<3->{Splitting everything holds 8$\times$ less state and sends 1.5$\times$ the bytes.}}
   \mlsyscredit{Model Training, \S8.7 (8$\times$ H100 NVLink; Rajbhandari et al.\ SC 2020). Photo: Pokiiri (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Today's four single-GPU levers never shrink the 16 B/param static base, so models like Part 1's 128 GB Llama 3 8B full fine-tune move onto an 8-GPU NVIDIA DGX/HGX server board on 450 GB/s/dir NVLink. Distributed Data Parallel (DDP, ZeRO-0) replicates all 16 B/param and averages gradients via Ring AllReduce, sending $2(N-1)/N$ of gradient bytes per GPU ($1.75 \times 3 = 5.25$ GB for GPT-2 XL, 12 ms or 2 percent of a 0.60 s step), yet Llama 3 8B stays at 128 GB/GPU. Zero Redundancy Optimizer stage 1 (ZeRO-1) shards (splits across GPUs) the 12 B/param optimizer state (4 B FP32 master copy plus 8 B moments, 128 to 44 GB); ZeRO-2 also shards gradients (30 GB) at DDP's communication volume. ZeRO-3, implemented by PyTorch's Fully Sharded Data Parallel (FSDP), shards weights too (8-fold cut to 16 GB/GPU, 3 GB for GPT-2 XL), paying 1.5 times communication volume to re-gather weights in forward and backward.
+    Every technique so far reduced activations, and none touched the 16 bytes per parameter. For Llama 3 8B that fixed state is 128 GB, already too much for one H100, so we need more GPUs. The top bar shows the simplest way to use eight. Each GPU keeps a full copy and they average their gradients, which PyTorch calls Distributed Data Parallel (DDP). It adds speed, but every GPU still holds 128 GB.
 
-    \notecue{Check}{Which ZeRO stage cuts the most memory first? Weight sharding is tempting, yet ZeRO-1 shards the largest slice, the 12 B/param master-plus-moments state.}
+    The copies are redundant, and the Zero Redundancy Optimizer (ZeRO) removes them in stages by giving each GPU one-eighth of a tensor. Stage 1 splits the optimizer state, stage 2 also splits the gradients, and stage 3 also splits the weights. PyTorch's version of stage 3 is called Fully Sharded Data Parallel (FSDP). Each GPU then holds 16 GB. In return, the GPUs must gather each layer's weights before using them, and they send about 1.5 times as many bytes.
 
-    \notecue{Next}{Close in Section 5 by pricing what fitting GPT-2 XL onto one chip actually cost.}
+    \notecue{Check}{Which stage saves the most? The first does, because the master weights and Adam's averages take 12 of the 16 bytes. It also sends no more data than DDP.}
   }
 \end{frame}
 
@@ -793,9 +707,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 5 tests four common claims against each technique's true trade-off, then audits the full reduction from 598 GB to 66.8 GB beside AlexNet's 2012 split.
-
-  \notecue{Next}{Judge four claims about FlashAttention, accumulation, BF16, and mixed-precision speedups.}
+  The step fits. This last section asks what we paid for that. We first test four claims that are often made about these techniques, and then add up the costs beside the AlexNet example that opened the lecture.
 }
 \mlsysdivider{What did fitting the step cost?}{Model Training, \S8.6.6 and \S8.8}
 \section{Wrap-Up}
@@ -808,62 +720,67 @@
     \toprule
     \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
     \midrule
-    FlashAttention reduces attention's FLOPs. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Slightly more FLOPs, far fewer bytes.} \\
+    FlashAttention does more FLOPs in less time. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} It moves far fewer bytes.} \\
     Accumulating $K$ micro-batches multiplies activation memory by $K$. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} One micro-batch is resident at a time.} \\
     BF16 needs no FP32 master weights. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} BF16 fixes range and leaves precision coarse.} \\
     Mixed precision makes training 15$\times$ faster on an H100. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 15$\times$ is the peak ratio; Amdahl bounds it.} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Model Training, \S8.6 self-check and \S8.8.}
+  \mlsyscredit{Model Training, \S8.6 and \S8.8. FlashAttention: Dao et al.\ 2022.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Each memory lever removes one constraint while leaving another intact (\S8.6 self-check and \S8.8). Mark each claim true or false before reading on.
+    These claims are common, and even the false ones are close to something true. Mark each one true or false, and be ready to say what the technique really changes.
 
-    \notecue{Check}{All four claims are false. First, FlashAttention sounds like it cuts work, yet it performs roughly 13 percent more FLOPs while cutting HBM traffic ninefold. Second, gradient accumulation holds only one micro-batch's activations at a time, never $K$ copies. Third, Claim 3 is especially tempting because BF16 avoids FP16 gradient underflow, yet its 7-bit mantissa leaves a coarse grid spacing ($3.9 \times 10^{-3}$ near weight 0.5) that still swamps tiny updates by rounding them away without FP32 master weights. Fourth, 15 times is the H100 peak ratio, and Amdahl's law on non-Tensor-Core work caps real speedup.}
+    \notecue{Check}{Only the first is true. FlashAttention does slightly more arithmetic, and it is faster because it moves far fewer bytes. The second is false because accumulation frees each micro-batch before the next one starts, so memory holds one of them, however large $K$ is. The third is false. BF16 solves the problem of range, but its values are widely spaced, and small updates would still round away without a 32-bit master copy. The fourth is also false, because 15 times is the ratio of two peak rates. Work that does not use the 16-bit units runs no faster, so the whole run gains less.}
 
-    \notecue{Teach}{Have students mark T or F solo, compare in pairs, and then reveal the verdicts. If many mark Claim 3 true, revisit swamping briefly.}
-
-    \notecue{Next}{Review the complete scoreboard with every bill alongside AlexNet's two GTX 580s.}
+    \notecue{Teach}{Students mark T or F alone, compare in pairs, and then see the verdicts. If many accept the third claim, return briefly to the weight of 0.5.}
   }
 \end{frame}
 
-\begin{frame}{Back to AlexNet, where one H100 now holds the step at a price}
+\begin{frame}{One H100 now holds the step that needed seven, at a price}
   \begin{columns}[c]
     \begin{column}{0.64\textwidth}
-      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{scoreboard_costs.pdf}
+      \centering\safeimg[width=\textwidth,height=4.7cm,keepaspectratio]{scoreboard_costs.pdf}\\[0.2cm]
+      {\small\uncover<3->{Now a profile finds the limiting term, a one-core\\tokenizer that leaves the GPU 48\% busy.}}
     \end{column}
     \begin{column}{0.33\textwidth}
       \centering
-      \uncover<2->{\mlsysphoto[width=0.75\textwidth,height=2.4cm,keepaspectratio]{nvidia-gtx580-die.jpg}\\[0.1cm]
+      \uncover<2->{\mlsysphoto[width=\textwidth,height=3.1cm,keepaspectratio]{nvidia-gtx580-die.jpg}\\[0.1cm]
       {\small 2012: AlexNet split across\\two 3 GB GTX 580s.\\[0.1cm]2022: one 80 GB H100,\\after three techniques.}}
     \end{column}
   \end{columns}
-  \vspace{0.25cm}
-  \centering{\small\uncover<3->{It fits; a profile now finds the limiting term, a one-core tokenizer (48\% busy).}}
   \mlsyscredit{Model Training, Napkin Math 8.10 and \S8.6.6. Photo: Fritzchens Fritz (CC0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Return now to AlexNet's two-card split and today's driving question of how a seven-accelerator step fits onto one H100 and what it costs. Mixed precision cut 598 to 311 GB for FP32 master weights and loss scaling, and FlashAttention cut to 109.6 GB by recomputing backward tiles. Two micro-batches of 16 cut to 66.8 GB with one optimizer update per two passes (risking small-batch underutilization), against checkpointing's 12 extra days, while the 16 B/param static base never moved. AlexNet split across two 3 GB cards in 2012, whereas GPT-2 XL's step is roughly 200 times larger and now fits one 80 GB H100. Fitting the step unlocks profiling. In the chapter's walkthrough (\S8.6.6), profiling this fitted run exposes a single-core CPU tokenizer (splitting text into tokens) holding GPU busy time to 48 percent, the same input-pipeline bottleneck diagnosed in Lecture 4b and Part 1.
+    We opened by asking how a step that needs seven accelerators could fit on one, and this chart is the full answer. Mixed precision halved the activations, and we paid by keeping 32-bit master weights and scaling the loss. FlashAttention removed the score matrix, and we paid by rebuilding tiles in the backward pass. Accumulation held half the batch at a time, and we paid with one update for every two passes. The gray base never changed. In 2012 the authors of AlexNet met the same limit and used a second GPU. Here three techniques brought the step down to one.
 
-    \notecue{Next}{Summarize Part 2 in four takeaways.}
+    A step that fits can finally be run and measured. In the chapter's example, the profile shows that the GPU is busy only 48 percent of the time, because a single CPU core is preparing the text. The next improvement is therefore in the input pipeline. We could not have learned that from a step that did not run.
   }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item 16-bit formats raise the arithmetic peak 15$\times$ and halve activations; 32-bit master weights and loss scaling keep the numerics.
-    \item FlashAttention computes exact attention tile by tile, keeping two numbers per row instead of the score matrix.
-    \item Accumulation trades update frequency for memory; checkpointing trades one forward pass.
-    \item Fit the step first, then profile it; each technique costs numerics, arithmetic, or update frequency.
-  \end{itemize}
+  \begin{takerows}{4}
+  \take{Precision}{Sixteen-bit numbers halve the activations, but accumulated values need 32 bits.}{\takepic{\fill[midgray] (0,0.58) rectangle (0.08,0.92); \fill[BlueLine] (0.08,0.58) rectangle (0.73,0.92); \fill[OrangeLine] (0.73,0.58) rectangle (2.6,0.92);
+    \fill[midgray] (0,0.08) rectangle (0.08,0.42); \fill[BlueLine] (0.08,0.08) rectangle (0.73,0.42); \fill[OrangeLine] (0.73,0.08) rectangle (1.3,0.42);
+    \node[font=\tiny\bfseries,text=white,inner sep=0pt] at (1.66,0.75) {FP32}; \node[font=\tiny\bfseries,text=OrangeLine,anchor=west,inner sep=0pt] at (1.38,0.25) {BF16};}}
+  \take{Tiling}{Attention can be computed exactly in small tiles, without ever storing all the scores.}{\takepic{\fill[RedL] (0.02,0.02) rectangle (0.98,0.98); \fill[BlueLine] (0.26,0.74) rectangle (0.5,0.98);
+    \draw[RedLine!55,line width=0.5pt] (0.26,0.02) -- (0.26,0.98) (0.5,0.02) -- (0.5,0.98) (0.74,0.02) -- (0.74,0.98) (0.02,0.26) -- (0.98,0.26) (0.02,0.5) -- (0.98,0.5) (0.02,0.74) -- (0.98,0.74);
+    \draw[RedLine,densely dashed,line width=1pt] (0.02,0.02) rectangle (0.98,0.98);
+    \draw[->,BlueLine,line width=1.2pt] (1.08,0.6) -- (1.68,0.6);
+    \draw[GreenLine,fill=GreenL,line width=1.1pt,rounded corners=1.5pt] (1.78,0.26) rectangle (2.56,0.94); \fill[BlueLine] (2.05,0.48) rectangle (2.29,0.72);
+    \node[font=\tiny\bfseries,text=GreenLine,inner sep=0pt] at (2.17,0.1) {on chip};}}
+  \take{Activations}{To hold fewer activations, run smaller batches in turn or recompute some layers during the backward pass.}{\takepic{\foreach \x in {0.02,1.64} {\draw[GreenLine,fill=GreenL,line width=1pt,rounded corners=1.5pt] (\x,0.62) rectangle ++(0.36,0.34); \draw[GreenLine,line width=1pt] (\x+0.18,0.6) -- (\x+0.18,0.21); \draw[-{Stealth[length=3.5pt,width=4pt]},OrangeLine,line width=1pt] (\x+0.18,0.21) -- (\x+0.52,0.21);}
+    \foreach \x in {0.56,1.1,2.18} {\draw[midgray!70,densely dashed,line width=0.8pt,rounded corners=1.5pt] (\x,0.62) rectangle ++(0.36,0.34); \draw[OrangeLine,fill=OrangeL,line width=1pt,rounded corners=1.5pt] (\x,0.04) rectangle ++(0.36,0.34);}
+    \draw[-{Stealth[length=3pt,width=3.6pt]},OrangeLine,line width=1pt] (0.93,0.21) -- (1.09,0.21);}}
+  \take{Trade-offs}{Every technique that saves memory has a cost that an engineer should state.}{\takepic{\fill[GreenLine] (0.12,0.02) rectangle (0.54,0.97); \fill[GreenLine] (0.76,0.02) rectangle (1.18,0.51); \fill[GreenLine] (1.4,0.02) rectangle (1.82,0.19); \fill[GreenLine] (2.04,0.02) rectangle (2.46,0.126);
+    \draw[midgray,line width=0.8pt] (0,0.02) -- (2.6,0.02); \draw[BlueLine,line width=1.1pt,densely dashed] (0,0.157) -- (2.6,0.157);
+    \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (0.97,0.64) {cost}; \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (1.61,0.33) {cost}; \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (2.25,0.33) {cost};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These four takeaways track each section and the engineering workflow order. First, 16-bit formats raise peak throughput 15-fold and halve activations while 32-bit master weights and loss scaling protect numerics. Next, FlashAttention tiles exact attention on chip using two numbers per row. Then accumulation trades per-pass update frequency and risks small-batch underutilization while checkpointing pays one extra forward pass. Finally, fit the step first and profile it second, naming the exact cost of each technique.
+    Four sentences are worth keeping, one from each part of the lecture. Sixteen-bit formats save memory and time, provided that values which accumulate stay in 32 bits. Attention can be computed exactly without ever storing its score matrix. When activations still do not fit, we can hold fewer sequences or recompute some layers, and the two have different prices. The last point is about price. Every technique we used to make the step fit cost something in precision, in arithmetic, or in how often the weights update.
 
-    \notecue{Teach}{Ask students to star the line they would have gotten wrong before class.}
-
-    \notecue{Next}{Consider three open engineering trade-offs before reviewing the readings.}
+    \notecue{Teach}{Have students name the price of one technique to a neighbor without looking at the slide.}
   }
 \end{frame}
 
@@ -876,11 +793,9 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Three open trade-offs push today's ideas past a single right answer. The first asks how low precision can go before scaling machinery outweighs savings, looking ahead to 8-bit floating-point (FP8) and per-tensor scaling (tracking a separate scale factor per tensor), both developed in Lecture 10b. The second weighs buying a second H100 against paying 12 extra days for checkpointing, balancing hourly rental, deadline, and multi-GPU scaling (\S8.7). The third asks which other kernels merit FlashAttention-style IO-aware (memory-traffic-focused) rewrites.
+    Each of these questions extends something from today into territory that is still being worked out. The first follows our precision section downward. An 8-bit format halves the bytes again, but its range is so narrow that each tensor needs its own scale factor, and at some point that bookkeeping costs more than it saves. The second puts a price on the choice between time and hardware. Rental rates, the deadline, and how well two GPUs share the work would all enter the answer. The third asks where else a computation spends its time moving data that it could have kept on the chip.
 
-    \notecue{Teach}{Skip in a 50-minute class, or pick one prompt for a two-minute discussion or short written response.}
-
-    \notecue{Next}{Review the chapter walkthrough, interactive tools, and primary papers.}
+    \notecue{Teach}{Skip in a 50-minute class, or choose one question for a two-minute discussion or a short written answer.}
   }
 \end{frame}
 
@@ -896,9 +811,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 8 (\S8.6.3 to \S8.7), rework Napkin Math 8.8 for 12 segments of 4 layers, and try all four interactive Explore figures. Each paper anchors one idea. Micikevicius et al. cover master weights and loss scaling, Kalamkar et al. (2019) show why BF16's wide range avoids loss scaling across many workloads, and Dao et al. introduce FlashAttention. Chen et al. derive $\sqrt{L}$ checkpointing, Korthikanti et al. analyze selective recomputation, Rajbhandari et al. introduce ZeRO sharding, and Horace He's essay frames performance bottlenecks.
-
-    \notecue{Next}{Preview how Lecture 9 moves from fitting the step to shrinking total training work.}
+    The chapter sections listed here cover everything in this lecture, and reworking the checkpointing example with 12 segments of 4 layers is a good test of whether the method is clear. The interactive figures let you step through the four mechanisms. Among the papers, start with the one behind the idea you found hardest. Micikevicius covers mixed precision, Dao covers FlashAttention, Chen and Korthikanti cover recomputation, and Rajbhandari covers sharding. The essay by Horace He is an accessible account of how to tell whether a program is limited by compute or by memory.
   }
 \end{frame}
 
@@ -906,12 +819,12 @@
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DATA SELECTION}}\\[0.5cm]
   {\LARGE\bfseries Which data is worth training on?}\\[0.4cm]
-  {\normalsize\textcolor{midgray}{Memory constrained the training-time law until today's techniques fit the step, yet its numerator, $6PD$, never changed.}}
+  {\normalsize\textcolor{midgray}{The step now fits, but the work in the training-time law, $6PD$, is the same as before.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Recall Part 1's training-time law, $6PD / (R_{\text{peak}} \cdot \eta_{\text{hw}})$, where memory sat outside as a feasibility requirement. Across Lectures 8 and 8b, we satisfied memory and lowered cost per FLOP while leaving total work $6PD$ untouched. Lecture 9 turns to the data factor and asks which of the $D$ tokens deserve a training step.
+    Part 1 gave us a law for training time, with the total work $6PD$ on top and the speed of the machine below. Everything in these two lectures concerned the machine. We made the step fit, and we made each operation cheaper. The work itself, the parameters $P$ times the training tokens $D$, is exactly what it was. The next lecture turns to $D$ and asks whether every token deserves to be trained on.
 
-    \notecue{Next}{Read Data Selection before Lecture 9.}
+    \notecue{Next}{If some examples teach a model more than others, how would we find them before paying to train on them?}
   }
 \end{frame}
 

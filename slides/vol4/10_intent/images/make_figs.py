@@ -85,22 +85,30 @@ def autort():
 
 def mug_affordance():
     for step in (1, 2, 3):
-        fig, ax = canvas(5.8, 3.4, (0, 11.6), (0, 6.8))
-        ax.add_patch(Rectangle((1.2, 0.8), 3.4, 4.2, fc=P['slate_l'], ec=P['slate'], lw=2.2))
-        ax.add_patch(Ellipse((2.9, 5.0), 3.4, 0.7, fc='white', ec=P['slate'], lw=2.2))
-        ax.add_patch(Wedge((4.6, 2.9), 1.15, -80, 80, width=0.38, fc=P['slate_l'], ec=P['slate'], lw=2.2))
-        sites = [((2.9, 5.0), 'rim', (0.3, 6.05)), ((1.2, 2.2), 'wall', (0.05, 0.25)), ((5.55, 2.9), 'handle', (5.9, 4.35))]
+        fig, ax = canvas(5.8, 2.9, (0, 11.6), (0, 5.8))
+        ax.add_patch(Rectangle((0.5, 0.35), 3.9, 4.3, fc=P['slate_l'], ec=P['slate'], lw=2.2))
+        ax.add_patch(Ellipse((2.45, 4.65), 3.9, 0.8, fc='white', ec=P['slate'], lw=2.2))
+        ax.add_patch(Wedge((4.4, 3.0), 1.35, -80, 80, width=0.45, fc=P['slate_l'], ec=P['slate'], lw=2.2))
+        sites = [((2.45, 4.65), 'rim', (2.15, 5.3)), ((0.5, 1.8), 'wall', (0.85, 1.65)), ((5.5, 3.0), 'handle', (3.0, 2.88))]
         for (x, y), name, (tx, ty) in sites:
-            ax.add_patch(Circle((x, y), 0.16, fc=P['navy'], ec='white', lw=1.2))
-            ax.text(tx, ty, name, fontsize=14, color=P['navy'], fontweight='bold')
-        s2 = step >= 2
-        arrow(ax, 8.6, 2.9, 5.95, 2.9, P['blue'], shown=s2, lw=2.6)
-        ax.text(7.1, 3.25, 'approach', fontsize=13, color=P['blue'], ha='center', fontweight='bold', alpha=a(s2))
-        ax.plot([6.15, 6.15], [2.35, 3.45], color=P['navy'], lw=2.5, alpha=a(s2))
-        ax.text(6.35, 1.95, 'aperture', fontsize=13, color=P['navy'], fontweight='bold', alpha=a(s2))
-        s3 = step >= 3
-        box(ax, 8.0, 4.7, 3.4, 1.6, 'wrench ceiling\n(force, torque)', P['red_l'], P['red'], shown=s3, fs=12, tc=P['red_d'])
-        box(ax, 8.0, 0.4, 3.4, 1.6, 'evidence epoch\n(capture time)', P['petrol_l'], P['petrol'], shown=s3, fs=12, tc=P['slate'])
+            ax.add_patch(Circle((x, y), 0.17, fc=P['navy'], ec='white', lw=1.2))
+            ax.text(tx, ty, name, fontsize=13.5, color=P['navy'], fontweight='bold')
+        # labels share one left edge; each line starts at the thing it names
+        tx, s2, s3 = 8.0, step >= 2, step >= 3
+        def label(y, num, name, more, color, shown):
+            ax.text(tx, y, f'{num}  {name}', fontsize=13.5, color=color, fontweight='bold', va='center', alpha=a(shown))
+            if more:
+                ax.text(tx + 0.47, y - 0.45, more, fontsize=12, color=P['text'], va='center', alpha=a(shown))
+        ax.plot([5.6, 6.3, 7.8], [3.15, 4.4, 4.4], color=P['navy'], lw=1.3, alpha=a(s2))
+        label(4.4, 1, 'pose', None, P['navy'], s2)
+        arrow(ax, 7.8, 3.0, 5.95, 3.0, P['blue'], shown=s2, lw=2.6)
+        label(3.0, 2, 'approach', None, P['blue'], s2)
+        ax.plot([6.2, 6.2], [2.45, 3.55], color=P['navy'], lw=2.8, alpha=a(s2))
+        ax.plot([6.2, 6.5, 7.8], [2.45, 2.2, 2.2], color=P['navy'], lw=1.3, alpha=a(s2))
+        label(2.2, 3, 'aperture', None, P['navy'], s2)
+        ax.plot([5.53, 5.95, 7.8], [2.83, 1.4, 1.4], color=P['red'], lw=1.3, alpha=a(s3))
+        label(1.4, 4, 'wrench ceiling', 'force and torque', P['red_d'], s3)
+        ax.text(8.0, 0.22, '5  evidence epoch', fontsize=13.5, color=P['petrol'], fontweight='bold', va='center', alpha=a(s3))
         save(fig, f'mug_affordance_step{step}')
 
 def goalset():
@@ -128,7 +136,7 @@ def ap_mcu():
     for step in (1, 2, 3):
         fig, ax = canvas(5.9, 2.9, (0, 11.8), (0, 5.8))
         ax.text(3.0, 5.45, 'Application processor: proposes', ha='center', fontsize=11.5, color=P['navy'], fontweight='bold')
-        ax.text(9.2, 5.45, 'Safety MCU: commands', ha='center', fontsize=11.5, color=P['green_d'], fontweight='bold')
+        ax.text(9.2, 5.45, 'Safety MCU: grants or refuses', ha='center', fontsize=11.5, color=P['green_d'], fontweight='bold')
         ax.plot([6.15, 6.15], [0.2, 5.2], color=P['slate'], lw=1.6, ls=(0, (6, 4)))
         box(ax, 0.2, 3.3, 2.4, 1.3, 'intent model\n336 ms, 2 Hz', P['navy_l'], P['navy'], fs=11.5)
         box(ax, 3.0, 3.3, 2.7, 1.3, 'unique\nreferent?', P['navy_l'], P['navy'], fs=11.5)
@@ -140,36 +148,42 @@ def ap_mcu():
         ax.text(7.6, 2.95, 'board link:\nCRC, sequence', ha='center', va='top', fontsize=10.5, color=P['slate'], alpha=a(s2))
         box(ax, 6.6, 3.3, 2.0, 1.3, 'mailbox\n(SRAM)', P['slate_l'], P['slate'], shown=s2, fs=11.5, dashed=True)
         s3 = step >= 3
-        box(ax, 9.0, 3.3, 2.6, 1.3, 'permission\npath, 1 kHz', P['green_l'], P['green'], shown=s3, fs=11.5)
+        box(ax, 9.0, 3.3, 2.6, 1.3, 'four checks,\n1 kHz loop', P['green_l'], P['green'], shown=s3, fs=11.5)
         arrow(ax, 8.6, 3.95, 9.0, 3.95, P['green'], shown=s3)
-        box(ax, 9.0, 0.5, 2.6, 1.2, 'joint drives', 'white', P['slate'], shown=s3, fs=11.5, rad=0.0)
+        box(ax, 9.0, 0.5, 2.6, 1.2, 'intent lease\n+ timer', P['green_l'], P['green'], shown=s3, fs=11.5)
         arrow(ax, 10.3, 3.3, 10.3, 1.7, P['green'], shown=s3)
-        box(ax, 6.6, 0.5, 2.0, 1.2, 'lease\ntimer', P['red_l'], P['red'], shown=s3, fs=11.5, tc=P['red_d'])
-        arrow(ax, 8.6, 1.1, 9.0, 1.1, P['red'], shown=s3, ls='--')
+        box(ax, 6.45, 0.5, 1.6, 1.2, 'joint\ndrives', 'white', P['slate'], shown=s3, fs=11.5, rad=0.0)
+        arrow(ax, 9.0, 1.1, 8.05, 1.1, P['red'], shown=s3)
+        ax.text(8.52, 0.36, 'stop on expiry', ha='center', va='top', fontsize=10.5, color=P['red_d'], alpha=a(s3))
         save(fig, f'ap_mcu_step{step}')
 
 def conformal():
     cases = [('Jar beside mug\n(raw 0.62, 0.48)', V['p_mug'], V['p_jar'], 'set size 2: refuse'), ('Jar scores 0.10\n(raw 0.62, 0.10)', V['p_mug_low'], V['p_jar_low'], 'set size 1: proceed')]
     for step in (1, 2):
-        fig, axes = plt.subplots(1, 2, figsize=(5.8, 2.6), sharey=True)
-        fig.subplots_adjust(left=0.12, right=0.98, bottom=0.3, top=0.8, wspace=0.18)
+        fig, axes = plt.subplots(1, 2, figsize=(5.4, 3.7), sharey=True)
+        fig.subplots_adjust(left=0.14, right=0.99, bottom=0.2, top=0.85, wspace=0.14)
         for i, (ax, (title, pm, pj, verdict)) in enumerate(zip(axes, cases)):
             shown = i < step
             for x, (name, p) in enumerate((('mug', pm), ('jar', pj))):
                 keep = p >= V['thresh']
                 c = P['navy'] if keep else P['gray_l']
                 ax.bar(x, p, color=c, width=0.6, alpha=a(shown))
-                ax.text(x, p + 0.03, f'{p:.2f}', ha='center', fontsize=13, fontweight='bold', color=P['text'], alpha=a(shown))
+                ax.text(x, p + 0.03, f'{p:.2f}', ha='center', fontsize=15, fontweight='bold', color=P['text'], alpha=a(shown))
             ax.axhline(V['thresh'], color=P['red'], ls='--', lw=1.6, alpha=a(shown))
             ax.set_xticks([0, 1])
-            ax.set_xticklabels(['mug', 'jar'], fontsize=13)
+            ax.set_xticklabels(['mug', 'jar'], fontsize=15)
             ax.set_ylim(0, 1.1)
-            ax.set_title(title, fontsize=12, alpha=a(shown))
-            ax.text(0.5, -0.32, verdict, transform=ax.transAxes, ha='center', va='top', fontsize=12.5, fontweight='bold', color=P['red_d'] if 'refuse' in verdict else P['green_d'], alpha=a(shown))
+            ax.set_title(title, fontsize=14, alpha=a(shown))
+            ax.text(0.5, -0.15, verdict, transform=ax.transAxes, ha='center', va='top', fontsize=14.5, fontweight='bold', color=P['red_d'] if 'refuse' in verdict else P['green_d'], alpha=a(shown))
             for t in ax.get_xticklabels():
                 t.set_alpha(a(shown))
-        axes[0].set_ylabel('normalized score', fontsize=12)
-        axes[0].text(0.5, V['thresh'] + 0.03, '0.40', color=P['red'], fontsize=11, fontweight='bold', ha='center')
+            if not shown:
+                ax.tick_params(length=0)
+                for s in ax.spines.values():
+                    s.set_alpha(0)
+        axes[0].set_ylabel('normalized score', fontsize=14)
+        axes[0].tick_params(axis='y', labelsize=13)
+        axes[0].text(0.5, V['thresh'] + 0.02, '0.40', color=P['red_d'], fontsize=13, fontweight='bold', ha='center', va='bottom')
         save(fig, f'conformal_step{step}')
 
 def imprecise():
@@ -192,37 +206,73 @@ def imprecise():
     save(fig, 'imprecise')
 
 def wrong_object():
-    fig, ax = canvas(4.6, 2.0, (0, 10.8), (0, 4.7))
-    labels = [('confident\nwrong object', P['amber']), ('passes every\ngeometric check', P['slate']), ('mug-rated\nsqueeze crushes\nthe jar', P['red'])]
-    xs = [1.5, 5.4, 9.2]
-    for (t, c), x in zip(labels, xs):
-        ax.add_patch(Circle((x, 3.3), 0.42, fc=c, ec='white'))
-        ax.text(x, 2.6, t, ha='center', va='top', fontsize=12.5, color=P['text'], fontweight='bold')
-    for x0, x1 in ((1.9, 4.9), (5.9, 8.9)):
-        arrow(ax, x0, 3.3, x1, 3.3, P['slate'])
+    """The jar drawn against the same 15 mm box and scale as imprecise(); its region is schematic."""
+    r = V['r_tol']
+    fig = plt.figure(figsize=(3.0, 2.8))
+    ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
+    ax.set_aspect('equal')
+    ax.set_xlim(-46, 40)
+    ax.set_ylim(-40, 40)
+    ax.axis('off')
+    ax.add_patch(Rectangle((-r, -r), 2 * r, 2 * r, fc='none', ec=P['green'], lw=2.4, ls='--'))
+    ax.add_patch(Ellipse((0, 0), 10, 12, fc=P['blue_l'], ec=P['blue'], lw=2.2))
+    ax.plot([0], [0], 'o', color=P['navy'], ms=5)
+    ax.text(0, r + 3, 'sharp estimate', fontsize=13, color=P['navy'], fontweight='bold', ha='center', va='bottom')
+    ax.text(r + 2, -r + 1, '15 mm\ntolerance', fontsize=12.5, color=P['green_d'], fontweight='bold', ha='left', va='bottom')
     save(fig, 'wrong_object')
 
 def latch():
-    rows = [('tripwire', V['f_trip'], P['amber']), ('at brake', V['f_brake'], P['amber']), ('200 ms stall,\nno local trip', V['f_stall'], P['red'])]
+    """Force on the latch against time since contact (linear spring, constant approach speed)."""
+    rate = 400.0 * 0.03  # N/mm x mm/ms = N/ms (400 N/mm plate, 0.03 m/s approach)
+    t_trip = V['f_trip'] / rate
+    t_brake = t_trip + 2.0  # 2 ms contact-loop response
+    f_brake = rate * t_brake
+    t_limit = V['f_limit'] / rate
+    assert abs(f_brake - V['f_brake']) < 1e-9
     for step in (1, 2, 3):
-        fig = plt.figure(figsize=(5.8, 2.4))
-        ax = fig.add_axes([0.25, 0.22, 0.72, 0.72])
-        n = len(rows)
-        for i, (lab, v, c) in enumerate(rows):
-            y = n - 1 - i
-            shown = i < step
-            ax.barh(y, v, color=c, height=0.6, alpha=a(shown))
-            ax.text(v * 1.12, y, f'{v:,.0f} N', va='center', fontsize=13, color=c, fontweight='bold', alpha=a(shown))
-            ax.text(8.5, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=P['text'], alpha=a(shown))
-        ax.axvline(V['f_limit'], color=P['red'], ls='--', lw=1.8)
-        ax.text(V['f_limit'] * 1.06, n - 0.42, '100 N latch limit', color=P['red_d'], fontsize=11.5, fontweight='bold', va='bottom')
-        ax.set_xscale('log')
-        ax.set_xlim(10, 20000.0)
-        ax.set_ylim(-0.6, n - 0.1)
-        ax.set_yticks([])
-        ax.spines['left'].set_visible(False)
-        ax.set_xlabel('Contact force on the latch (N, log scale)', fontsize=12)
+        s2, s3 = (step >= 2, step >= 3)
+        fig = plt.figure(figsize=(5.8, 2.75))
+        ax = fig.add_axes([0.13, 0.2, 0.84, 0.76])
+        ax.axhline(V['f_limit'], color=P['red'], ls='--', lw=1.8)
+        ax.text(0.1, V['f_limit'] + 3, '100 N latch limit', color=P['red_d'], fontsize=12, fontweight='bold', va='bottom')
+        ax.plot([0, t_trip], [0, V['f_trip']], color=P['amber'], lw=3)
+        ax.plot([t_trip], [V['f_trip']], 'o', ms=9, color=P['amber'])
+        ax.text(t_trip + 0.25, V['f_trip'] - 3, '15 N: tripwire', color=P['amber'], fontsize=12.5, fontweight='bold', va='top')
+        ax.plot([t_trip, t_brake], [V['f_trip'], f_brake], color=P['navy'], lw=3, alpha=a(s2))
+        ax.plot([t_brake], [f_brake], 'o', ms=9, color=P['navy'], alpha=a(s2))
+        ax.text(t_brake + 0.3, f_brake - 3, '39 N: braking starts, 2 ms later', color=P['navy'], fontsize=12.5, fontweight='bold', va='top', alpha=a(s2))
+        ax.plot([t_brake, t_limit], [f_brake, V['f_limit']], color=P['red'], lw=2.5, ls=':', alpha=a(s3))
+        ax.plot([t_limit], [V['f_limit']], 'o', ms=9, color=P['red'], alpha=a(s3))
+        ax.text(t_limit + 0.25, V['f_limit'] - 7, f'no local trip:\n{t_limit:.1f} ms', color=P['red_d'], fontsize=12.5, fontweight='bold', va='top', alpha=a(s3))
+        ax.set_xlim(0, 11)
+        ax.set_ylim(0, 122)
+        ax.set_yticks([0, 50, 100])
+        ax.set_xticks([0, 2, 4, 6, 8, 10])
+        ax.set_ylabel('force (N)', fontsize=12)
+        ax.set_xlabel('time since contact (ms)', fontsize=12)
         save(fig, f'latch_step{step}')
+
+def belief_expiry():
+    """Lecture 9's belief record as one line: epoch, initial error, growth to the tolerance."""
+    fig = plt.figure(figsize=(3.9, 3.1))
+    ax = fig.add_axes([0.17, 0.2, 0.79, 0.76])
+    t = np.array([0.0, V['tau_u']])
+    ax.plot(t, V['e0'] + V['v_belt'] * t / 1000, color=P['amber'], lw=3)
+    ax.axhline(V['r_tol'], color=P['red'], ls='--', lw=1.8)
+    ax.text(1, V['r_tol'] + 0.4, '15 mm grasp tolerance', color=P['red_d'], fontsize=13, fontweight='bold', va='bottom')
+    ax.plot([0], [V['e0']], 'o', ms=10, color=P['navy'], clip_on=False)
+    ax.text(5, V['e0'] - 0.5, '3 mm at capture', color=P['navy'], fontsize=13, fontweight='bold', va='top')
+    ax.plot([V['tau_u']], [V['r_tol']], 'o', ms=10, color=P['red'])
+    ax.plot([V['tau_u']] * 2, [0, V['r_tol']], color=P['red'], ls=':', lw=1.6)
+    ax.text(V['tau_u'] - 2, 6.2, 'expires\n60 ms', color=P['red_d'], fontsize=13, fontweight='bold', ha='right', va='center')
+    ax.set_xlim(0, 72)
+    ax.set_ylim(0, 18)
+    ax.set_yticks([0, 5, 10, 15])
+    ax.set_xticks([0, 20, 40, 60])
+    ax.tick_params(labelsize=12)
+    ax.set_xlabel('time since capture (ms)', fontsize=13)
+    ax.set_ylabel('error (mm)', fontsize=13)
+    save(fig, 'belief_expiry')
 
 def cadence():
     t = np.linspace(0, 560, 600)
@@ -239,7 +289,7 @@ def cadence():
         ax1.text(5, 22, 'untracked\n60 ms', color=P['amber'], fontsize=12, fontweight='bold')
         ax1.text(V['tau_t'] + 12, 6.5, 'tracked: 219 ms', color=P['petrol'], fontsize=12, fontweight='bold', alpha=a(step >= 3))
         ax1.set_ylim(0, 32)
-        ax1.set_ylabel('target error\n(mm)', fontsize=11)
+        ax1.set_ylabel('error (mm)', fontsize=11.5)
         ax1.set_yticks([0, 15, 30])
         plt.setp(ax1.get_xticklabels(), visible=False)
         s2, s3 = (step >= 2, step >= 3)
@@ -252,7 +302,6 @@ def cadence():
             ax2.barh(y, V['onset'], left=tau, color='white', edgecolor=P['red'], hatch='///', height=0.6, alpha=a(s3))
             ax2.text(tau + V['onset'] + 8, y, '+22 ms stop onset', va='center', fontsize=10.5, color=P['red_d'], alpha=a(s3))
         ax2.axvline(V['tau_u'], color=P['amber'], ls=':', lw=1.4, alpha=a(s3))
-        ax2.text(448, 1.0, '82 ms < 336 ms\ninference', va='center', ha='center', fontsize=10.2, fontweight='bold', color=P['red_d'], alpha=a(s3), bbox=dict(boxstyle='round,pad=0.2', fc='#FEE2E2', ec=P['red'], lw=0.9, alpha=a(s3)))
         ax2.set_yticks([2, 1, 0])
         ax2.set_yticklabels(['model', 'lease,\nuntracked', 'lease,\ntracked'], fontsize=10.5)
         ax2.set_ylim(-0.5, 2.9)
@@ -270,7 +319,7 @@ def transit():
         ax = fig.add_axes([0.22, 0.3, 0.75, 0.66])
         ax.barh(1, V['t_transit'], color=P['navy'], height=0.55)
         ax.text(V['t_transit'] + 6, 1, '300 ms at 1 m/s', va='center', fontsize=12.5, color=P['navy'], fontweight='bold')
-        ax.axvline(V['tau_t'], color=P['red'], ls='--', lw=1.8)
+        ax.plot([V['tau_t']] * 2, [0.62, 1.75], color=P['red'], ls='--', lw=1.8)
         ax.text(V['tau_t'] - 5, 1.55, 'evidence 219 ms', color=P['red_d'], fontsize=11.5, ha='right', va='center', fontweight='bold')
         s2 = step >= 2
         n_cap = 2
@@ -301,7 +350,7 @@ def aisle():
         ax.text(2850, -560, 'cross aisle', ha='center', va='top', fontsize=11.5, color=P['slate'])
         s3 = step >= 3
         ax.add_patch(Rectangle((-200, 0), 6400, w, fc=P['red_l'], ec='none', alpha=0.6 * a(s3)))
-        ax.text(3000, w + 210, '2 s set: 3.2 m spans the 1.30 m aisle', ha='center', va='center', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s3))
+        ax.text(2850, w * 0.84, '2 s: 3.2 m, wider than the 1.30 m aisle', ha='center', va='center', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s3))
         y0 = w * 0.55
         ax.add_patch(Rectangle((150, y0 - 220), 440, 440, fc=P['slate'], ec=P['slate']))
         ax.text(370, y0 - 330, 'robot', ha='center', va='top', fontsize=11.5, color=P['slate'])
@@ -309,14 +358,15 @@ def aisle():
         ax.plot([5600], [y0], '*', ms=18, color=P['navy'])
         ax.text(5600, y0 - 170, 'goal', ha='center', va='top', fontsize=11.5, color=P['navy'])
         cx, cy = (2850, w * 0.55 - 260)
-        ax.plot([cx], [cy], 'o', ms=11, color=P['red'])
+        ax.plot([cx], [cy], 'o', ms=4, color=P['red'])
         ax.text(cx, cy - V['d_t'] - 40, 'coworker', fontsize=11.5, color=P['red_d'], va='top', ha='center')
         ax.add_patch(Circle((cx, cy), V['d_u'], fc='none', ec=P['red'], lw=1.8, ls='--'))
         s2 = step >= 2
         ax.add_patch(Circle((cx, cy), V['d_t'], fc='none', ec=P['red'], lw=2.2, ls='--', alpha=a(s2)))
         dx = np.sqrt(max(V['d_t'] ** 2 - (y0 - cy) ** 2, 0))
         ax.plot([cx - dx, cx + dx], [y0, y0], color=P['red'], lw=5, alpha=a(s2))
-        ax.text(4650, -210, '96 mm at 60 ms\n351 mm at 219 ms', ha='center', va='center', fontsize=10.5, color=P['red_d'], fontweight='bold', alpha=a(s2))
+        ax.text(3290, cy + 20, '60 ms: 96 mm', ha='left', va='bottom', fontsize=11.5, color=P['red_d'], fontweight='bold')
+        ax.text(3290, cy - 20, '219 ms: 351 mm', ha='left', va='top', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s2))
         save(fig, f'aisle_step{step}')
 
 def lease_terms():
@@ -445,6 +495,7 @@ def paper_crops():
     from PIL import ImageDraw
     ImageDraw.Draw(knowno).rectangle((0, 640, 26, 705), fill=(255, 255, 255))
     knowno.save(OUT / 'knowno_set.png')
+    Image.open(OUT / 'franka-panda.jpg').crop((0, 0, 933, 870)).save(OUT / 'franka-arm.jpg', quality=92)
 
 def main():
     autort()
@@ -455,6 +506,7 @@ def main():
     imprecise()
     wrong_object()
     latch()
+    belief_expiry()
     cadence()
     transit()
     aisle()

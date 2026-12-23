@@ -5,7 +5,6 @@ new bibliography entries without direct, unvalidated file edits to bibs/referenc
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import ssl
@@ -20,7 +19,9 @@ from typing import Any
 
 import certifi
 
-from cli.checks import bib_lint
+from binder.cli.core import bib_parser
+from binder.cli.core.bib_parser import compute_entry_hash
+from binder.cli.core.project_config import resolve_bib_path
 
 # SSL Contexts: Primary with certifi roots, fallback with permissive TLS for corporate proxies
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
@@ -84,12 +85,6 @@ TRUSTED_DOMAINS = {
     "uni-kassel.de", "dlsyscourse.org", "gov.cn", "computerhistory.org",
     "circleci.com", "cloudflare.com", "cnbc.com", "tensorflow.org", "google.dev"
 }
-
-
-def compute_entry_hash(raw_text: str) -> str:
-    """Compute canonical SHA-256 hash of normalized entry text."""
-    normalized = re.sub(r"\s+", " ", raw_text.strip())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def clean_str(s: str) -> str:
@@ -565,7 +560,7 @@ def parse_bibtex_export(text: str) -> dict[str, Any]:
     First"`` authors, year, pages, DOI), or ``{}`` if the text does not parse.
     """
     try:
-        entries, _ = bib_lint.parse_bib(text)
+        entries, _ = bib_parser.parse_bib(text)
     except ValueError:
         return {}
     if not entries:
@@ -663,17 +658,13 @@ def add_entry(
     check_duplicates: bool = True,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Atomically append a verified entry to references.bib and seal it into the manifest."""
-    bib_path = repo_root / "bibs" / "references.bib"
+    bib_path = resolve_bib_path("master", repo_root)
     if not bib_path.is_file():
         fallback = repo_root / "books" / "references.bib"
         if fallback.is_file():
             bib_path = fallback
 
-    manifest_path = repo_root / "bibs" / "manifest.json"
-    if not manifest_path.is_file():
-        legacy = repo_root / "binder" / "tools" / "bib_verification_manifest.json"
-        if legacy.is_file():
-            manifest_path = legacy
+    manifest_path = resolve_bib_path("manifest", repo_root)
 
     if not bib_path.is_file():
         return False, f"Bibliography file not found: {bib_path}", None
@@ -681,7 +672,7 @@ def add_entry(
         return False, f"Verification manifest not found: {manifest_path}", None
 
     bib_text = bib_path.read_text(encoding="utf-8")
-    existing_entries, _ = bib_lint.parse_bib(bib_text)
+    existing_entries, _ = bib_parser.parse_bib(bib_text)
     existing_keys = {e.key for e in existing_entries}
 
     key = metadata["key"]
@@ -708,9 +699,13 @@ def add_entry(
         return False, f"Failed to parse manifest: {e}", None
 
     # Record manifest entry
+    try:
+        bib_rel = bib_path.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        bib_rel = "bibs/references.bib"
     manifest_record = {
         "key": key,
-        "file": "bibs/references.bib",
+        "file": bib_rel,
         "entry_type": metadata["entry_type"],
         "title": clean_str(str(metadata["fields"].get("title", ""))),
         "year": str(metadata["fields"].get("year", "")),
@@ -834,15 +829,15 @@ def reseal_entry(
     metadata, and the manifest record is rewritten only if every checked field
     agrees. The entry text in ``references.bib`` is never modified here.
     """
-    bib_path = repo_root / "bibs" / "references.bib"
-    manifest_path = repo_root / "bibs" / "manifest.json"
+    bib_path = resolve_bib_path("master", repo_root)
+    manifest_path = resolve_bib_path("manifest", repo_root)
     if not bib_path.is_file() or not manifest_path.is_file():
-        return False, "bibs/references.bib or bibs/manifest.json not found", None
+        return False, f"{bib_path} or {manifest_path} not found", None
 
-    entries, _ = bib_lint.parse_bib(bib_path.read_text(encoding="utf-8"))
+    entries, _ = bib_parser.parse_bib(bib_path.read_text(encoding="utf-8"))
     matches = [e for e in entries if e.key == key]
     if len(matches) != 1:
-        return False, f"expected exactly one @{{{key}}} in references.bib, found {len(matches)}", None
+        return False, f"expected exactly one @{{{key}}} in {bib_path.name}, found {len(matches)}", None
     entry = matches[0]
 
     checked, mismatches = compare_entry_to_source(entry, resolved)
@@ -858,9 +853,13 @@ def reseal_entry(
     details["checked_fields"] = checked
     details["style_edit"] = note
 
+    try:
+        bib_rel = bib_path.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        bib_rel = "bibs/references.bib"
     record = {
         "key": key,
-        "file": "bibs/references.bib",
+        "file": bib_rel,
         "entry_type": entry.entry_type,
         "title": clean_str(_entry_field(entry, "title")),
         "year": _entry_field(entry, "year"),
@@ -889,7 +888,7 @@ def ingest_inbox(
         return 0, 0, [f"Inbox file does not exist: {inbox_path}"]
 
     inbox_text = inbox_path.read_text(encoding="utf-8")
-    entries, _ = bib_lint.parse_bib(inbox_text)
+    entries, _ = bib_parser.parse_bib(inbox_text)
     if not entries:
         return 0, 0, ["Inbox contains 0 parseable entries."]
 

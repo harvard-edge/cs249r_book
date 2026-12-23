@@ -46,10 +46,6 @@ def numbers() -> dict:
     # raw values for the TikZ ladder (GB/s)
     n.update(ladderhbm=fx(hbm, 1), ladderdram=fx(dram, 1), ladderstripe=fx(stripe, 1), ladderpfs=fx(pfs_share, 3),
              ladderimage=fx(image_node, 4), laddertext=fx(text_node, 6))
-    # Mistake 1: HBM vs one NVMe drive (chapter: StorageFuelLineContext.bw_ratio), and the text job's need
-    one_drive = Hardware.Cloud.H100.storage.bandwidth.to(GBs).magnitude
-    n.update(tierratio=c(hbm / one_drive), textgpus=c(text.consumers),
-             textjob=c(text.result.bandwidth.to("MB/s").magnitude))
 
     # ---- Worked example: 175B checkpoint staged on local NVMe (chapter: Gpt3TieredCheckpoint2K)
     ck = SC.Gpt3TieredCheckpoint2K
@@ -90,9 +86,11 @@ def numbers() -> dict:
     # ---- Q2 ASSUMED: 90 percent hits, misses 40x slower (equation as the chapter's HotTierCacheExample)
     h, miss = 0.90, 40
     mean = h + (1 - h) * miss
-    need = (miss - 2) / (miss - 1)                  # hit rate for E[T] = 2 T_hot (half the all-hot rate)
+    half_mean = 2                                   # half the all-hot rate means E[T] = 2 T_hot
+    need = (miss - half_mean) / (miss - 1)          # from h + (1 - h) * miss = half_mean
     n.update(hitpct=c(h * 100), missx=c(miss), missshare=fx(1 - h, 1), hit=fx(h, 1), meanservice=fx(mean, 1),
-             allhotpct=c(1 / mean * 100), halfhit=fx(need * 100, 1))
+             allhotpct=c(1 / mean * 100), halfhit=fx(need * 100, 1),
+             halfmean=c(half_mean), halfnum=c(miss - half_mean), halfden=c(miss - 1))
     # Chapter's own case for the front: 95 percent hits, 100x misses -> 5.95, one-sixth
     cache = SC.HotTierCacheExample
     n.update(chhit=c(cache.hit_rate * 100), chmiss=c(cache.miss_penalty), chmean=fx(cache.result.mean_service, 2),
@@ -104,14 +102,14 @@ def numbers() -> dict:
     depth = math.ceil(p99 / p_ms)
     stall = (slow - p_ms) / slow * 100
     n.update(pms=c(p_ms), pnine=c(p99), pmb=c(p_mb), pgpus=c(per_node), depth=c(depth),
-             pbuffer=c(depth * p_mb * per_node), slowms=c(slow), slowgap=c(slow - p_ms), stallpct=fx(stall, 2))
+             pbuffer=c(depth * p_mb * per_node), slowms=c(slow), stallpct=fx(stall, 2))
 
-    # ---- Q4: the chapter's metadata meltdown (ImageFileMetadataMeltdown)
+    # ---- Q4 (a): the chapter's metadata meltdown (ImageFileMetadataMeltdown)
     melt = SC.ImageFileMetadataMeltdown
     n.update(files=f"{melt.files / 1e6:.0f}", shards=c(melt.shards), filesper=c(melt.files_per_shard),
              ratedbw=c(melt.rated_bandwidth.to(GBs).magnitude))
 
-    # ---- Q5 ASSUMED: a rollout of the 175B FP16 weights to 200 replicas at once, read from the chapter's
+    # ---- Q4 (b) ASSUMED: a rollout of the 175B FP16 weights to 200 replicas at once, read from the chapter's
     #      100 GB/s aggregate object store or its 1 TB/s parallel file system (scenario Gpt3RolloutFanout100).
     #      200 replicas at the chapter's 1 GB/s single-client rate ask for 200 GB/s, so the aggregate binds.
     ro = SC.Gpt3RolloutFanout100
@@ -123,10 +121,9 @@ def numbers() -> dict:
     pfs_ro = ro.links["file system"].to(GBs).magnitude
     assert ro_n * client >= obj                                    # the object aggregate, not the per-client rate, binds
     n.update(roweights=c(ro_gb), roreplicas=c(ro_n), rototal=c(ro_total), roobject=c(obj), ropfs=fx(pfs_ro / 1000, 0),
-             roobjtime=c(ro_total / obj), roobjmin=fx(ro_total / obj / 60, 1), ropfstime=c(ro_total / pfs_ro),
-             rochapter=c(ro.copies))
+             roobjtime=c(ro_total / obj), ropfstime=c(ro_total / pfs_ro))
 
-    # ---- Mistake 2: stream vs stage a 50 TB vision corpus (VisionCorpusStreamVsStage)
+    # ---- Common mistake (object storage): stream vs stage a 50 TB vision corpus (VisionCorpusStreamVsStage)
     plan = SC.VisionCorpusStreamVsStage
     ds_tb = plan.dataset_bytes.to("TB").magnitude
     egress = plan.egress_rate.to("dollar/GB").magnitude
@@ -134,10 +131,7 @@ def numbers() -> dict:
     assert abs(per_run - plan.result.stream_egress_per_run) < 1e-6
     store = plan.result.source_storage_cost
     n.update(corpustb=c(ds_tb), epochs=c(plan.epochs), egress=fx(egress, 2), perrun=c(per_run),
-             storeyear=c(store), localrate=c(plan.local_rate.to("dollar/TB/month").magnitude),
-             objectrate=fx(plan.object_rate.to("dollar/GB/month").magnitude, 2),
-             breakeven=fx(plan.result.break_even_epochs, 1),
-             stageegress=c(ds_tb * 1000 * egress))   # staging reads the corpus once per run
+             storeyear=c(store))
     return n
 
 

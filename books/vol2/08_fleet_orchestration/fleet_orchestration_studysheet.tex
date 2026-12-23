@@ -10,66 +10,60 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A shared fleet wastes money when jobs wait beside idle accelerators. The \hl{scheduler} decides which
-jobs run, where, and when one yields, and \hl{feasibility} comes before fairness. In C\textsuperscript{3}
-terms, orchestration spends coordination to turn compute and communication into useful progress.
+A shared fleet wastes money when jobs wait beside idle accelerators. The \hl{scheduler} decides which jobs run,
+where, and when one must give up its accelerators. It checks \hl{feasibility} (can the job run there?) before
+fairness. Favoring throughput, fairness, waiting time or cost can hurt the others.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Feasibility before fairness.}{A share a job cannot run on delivers nothing: check gang, fit, topology
-  and memory first, then share fairly.}
-\idea{A rigid gang is all or nothing.}{Half a gang runs no steps; partial holds can deadlock. Grant
-  atomically, reserve for the queue head, backfill jobs that end in time.}
-\idea{Admit, place, reconcile.}{The scheduler's view is stale: reuse a lost node's GPUs only
-  after its lease lapses and old work is fenced.}
-\idea{Placement sets the communication term.}{Give the chattiest group the fastest tier; judge by
-  completion time, including the wait for a compact slot.}
-\idea{Every transition must repay itself.}{A preemption, resize or spot reclaim pays lost work, restart,
-  reload and warmup; move only if the gain outlasts them.}
-\idea{Count utilization in tiers.}{A full queue beside idle GPUs is usually a policy written for an
-  older fleet, not a bug.}
+\idea{A rigid gang gets all its GPUs or none.}{Its workers run only together, and two half-filled gangs can block
+  each other forever. A small job may borrow GPUs held for the next gang only if it will free them in time (backfill).}
+\idea{Scheduling has three stages.}{Admission checks quotas, placement picks nodes, and reconciliation corrects
+  what is running. An unreachable node may still be running a job, so cut it off (fencing) before reusing its GPUs.}
+\idea{Placement sets the communication time.}{Put the most frequent traffic on the fastest links. Judge a
+  placement by completion time, including the wait for nearby GPUs.}
+\idea{Resize a job only if it repays the pause.}{An elastic job declares a range of sizes, so it can shrink instead of
+  stopping. Each extra GPU usually adds less speed. A resize or move must last long enough to regain lost time.}
+\idea{Count utilization in tiers.}{First find which tier is low (table below). When jobs wait beside idle GPUs, the
+  cause is often a request or rule that does not fit the hardware.}
+\idea{Lend idle quota, but keep serving headroom.}{A team's quota (guaranteed share) holds only if lent GPUs return in time. Request
+  bursts can arrive faster than that, so keep spare serving replicas ready.}
 \end{ideas}
 
 \vspace{10pt}
-\sheetsec{Where each group goes}
+\sheetsec{Where worker groups usually go}
 \begin{sheettable}{@{}l l L@{}}
-\thead{Tier} & \thead{Per direction} & \thead{Put there}\\ \midrule
+\thead{Tier} & \thead{Per direction} & \thead{Group and its traffic}\\ \midrule
 Node (NVLink) & \val{nvlink} GB/s & tensor parallel: every layer\\
-One leaf switch & \val{ndr} GB/s & pipeline stage boundaries\\
+One leaf switch & \val{ndr} GB/s & pipeline: between stages\\
 Spine (oversubscribed) & \val{spinelo}--\val{spinehi} GB/s & data parallel: once per step\\
 \end{sheettable}
+\vspace{2pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}Tensor parallel splits each layer across GPUs, pipeline parallel gives stages
+different layers, and data parallel copies the model. A leaf switch serves one rack. An oversubscribed spine
+has too few links between racks. Its rate is each network port's share when full.\par}
 
 \vspace{10pt}
 \sheetsec{Which utilization tier is low?}
 \begin{sheettable}{@{}l L@{}}
-\thead{Tier counts} & \thead{If low, check}\\ \midrule
-Allocated: whole gangs & demand, quotas, health; requested vs. needed\\
+\thead{Tier and what it counts} & \thead{If low, check}\\ \midrule
+Allocated: complete gangs & demand, quotas, health, placement; jobs that request too much\\
 Active: hardware busy & input supply, communication waits\\
-Productive: progress kept & replay, synchronization, overhead\\
+Productive: progress kept & repeated work, synchronization, overhead\\
 \end{sheettable}
 
-\vspace{10pt}
-\sheetsec{Match the signal to the objective}
-\begin{sheettable}{@{}l L l@{}}
-\thead{Signal} & \thead{Answers} & \thead{Example}\\ \midrule
-GPU-hours used & unknown run lengths & Tiresias\\
-Iteration boundaries & costly preemption & Gandiva\\
-Normalized finish time & unequal delay & Themis\\
-Goodput & batch size with GPUs & Pollux\\
-\end{sheettable}
 \end{leftcol}%
 \begin{rightcol}
-\sheetsec{Formulas you will use}
-\fcard{Queue wait (one server)}%
+\fcard{Queue wait (one first-come server)}%
   {\frac{\QueueWaitTime}{1/\ServiceRate} = \under{\frac{\ServingUtilization}{1-\ServingUtilization}}{load}
    \cdot \under{\frac{1+\ServiceTimeVariationCoefficient^2}{2}}{variability}}%
-  {Mean wait $\QueueWaitTime$ in mean-job durations $1/\ServiceRate$, at offered load $\ServingUtilization$ and
-   job-length spread $\ServiceTimeVariationCoefficient$ (standard deviation over mean). Slowdown
-   $\JobSlowdown_{\JobIndex} = (\JobQueueWaitTime_{\JobIndex}+\IsolatedJobRunTime_{\JobIndex})/\IsolatedJobRunTime_{\JobIndex}$,
-   with isolated run $\IsolatedJobRunTime_{\JobIndex}$.}%
-  {Poisson arrivals, one first-come server; ignores gangs and packing.}%
+  {$\QueueWaitTime$ is the mean wait, $1/\ServiceRate$ the mean job length, $\ServingUtilization$ the offered load
+   (arriving work $\div$ capacity), and $\ServiceTimeVariationCoefficient$ the spread of job lengths (standard
+   deviation $\div$ mean). A job that waits $\JobQueueWaitTime_{\JobIndex}$ and takes $\IsolatedJobRunTime_{\JobIndex}$ at full speed has slowdown
+   $(\JobQueueWaitTime_{\JobIndex}+\IsolatedJobRunTime_{\JobIndex})/\IsolatedJobRunTime_{\JobIndex}$.}%
+  {Needs load below 1 and random (Poisson) arrivals; ignores gangs.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (20,0) -- (230,0); \draw[dim] (20,0) -- (20,52);
      \foreach \x/\t in {0/0,0.5/{0.5},0.8/{0.8},1/1}{
@@ -83,48 +77,61 @@ Goodput & batch size with GPUs & Pollux\\
      \node[lab, anchor=east] at (176,{\val{waitmixed}+5}) {mixed, $\ServiceTimeVariationCoefficient = \val{cvmixed}$: \val{waitmixed}$\times$};
      \node[note, anchor=west] at (24,46) {wait $\div$ mean job};
      \node[note, anchor=west] at (24,36) {gray: $\ServiceTimeVariationCoefficient = \val{cvuniform}$, \val{waituniform}$\times$ at \val{loadref}};
-     \node[note, anchor=north] at (120,-12) {offered load};
+     \node[note, anchor=north] at (70,-4) {offered load};
    \end{tikzpicture}}
-\fcard{Dominant share (DRF)}%
+\fcard{Dominant share, for dominant-resource fairness (DRF)}%
   {\DominantShare_{\TenantIndex} = \max_{\ResourceTypeIndex}\frac{\TenantResourceAllocation}{\FleetResourceCapacity}}%
-  {A tenant's largest share of any resource: GPUs, CPU, memory, network. Progressive filling gives the
-   next bundle to the tenant with the smaller $\DominantShare$ until a resource runs out; it equalizes
+  {Tenant (team) $\TenantIndex$ holds $\TenantResourceAllocation$ of the fleet's $\FleetResourceCapacity$ units of
+   resource $\ResourceTypeIndex$; $\DominantShare_{\TenantIndex}$ is its largest share. Progressive filling gives the next
+   bundle (one worker's needs) to the tenant with the smallest $\DominantShare$ until a resource runs out. It equalizes
    $\DominantShare$, not every share.}%
-  {Only over bundles that pass the feasibility tests.}{}
+  {Use only bundles that pass gang, memory and placement checks.}{}
 \fcard{Effective spot price}%
   {\EffectiveSpotTrainingCost = \SpotHourlyPrice \times \frac{\BilledAllocationTime}{\RetainedProductiveTime}}%
-  {Price per hour of retained progress: billed time is progress kept plus checkpoints, restarts
-   and discarded work. Spot pays while it stays below the on-demand price.}%
-  {Scenario rates: \$\val{spotrate} spot, \$\val{ondemand} on demand, per GPU-hour.}{}
+  {$\EffectiveSpotTrainingCost$ is the cost per hour of progress kept ($\RetainedProductiveTime$). $\SpotHourlyPrice$ is the
+   price of GPUs the provider can take back. Billed time $\BilledAllocationTime$ is $\RetainedProductiveTime$ plus checkpoints (saving state),
+   restarts, and work lost since the last checkpoint. Spot is cheaper if $\EffectiveSpotTrainingCost$ is below the on-demand price.}{}{}
+
+\vspace{10pt}
+\sheetsec{Match the signal to the objective}
+\begin{sheettable}{@{}l L l@{}}
+\thead{Signal} & \thead{Use it to} & \thead{Scheduler}\\ \midrule
+GPU-hours used & favor jobs that have used less & Tiresias\\
+Actual $\div$ fair finish time & expose unfair delay & Themis\\
+Goodput (progress/s) & set GPUs and batch size & Pollux\\
+\end{sheettable}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{ybilled} $\div$ \val{yint} = \val{yratio}; \$\val{spotrate} $\times$ \val{yratio} = \$\val{yeff},
-  \val{ysavepct}\% below on demand. Break-even: \$\val{spotrate}$(t+\val{ylosth})/t$ = \$\val{ondemand}
-  gives $t$ = \val{ylosth} $\times$ \val{spotrate} $\div$ \val{gap} $\approx$ \val{beh} h, or \val{bemin}
-  minutes (spot card).}
-\ans{1}{(a) Load factor \val{loadfactor} becomes \val{qloadfactor}; times variability \val{varmixed}: \val{waitmixed}
-  becomes \val{qwait} mean jobs. (b) $\IsolatedJobRunTime_{\JobIndex}$ is one mean job: \val{qwait} + one = \val{qslow} (queue card). (c) GPU-hours used: favor jobs with less (signals table).}
-\ans{2}{(a) A: \val{ashare} of every resource; P: cores, \val{ccores}/\val{capcores} = \val{cshare}. (b) \val{aperp} A
-  bundles per P: A \val{abundles}, P \val{cbundles}, both $\DominantShare$ = \val{qdrfshare}. Cores fill
-  (\val{acorestotal} + \val{ccorestotal}), so \val{qgpusidle} GPUs sit idle (DRF card).}
+\ans{Finish}{(a) \val{ybilled} $\div$ \val{yint} = \val{yratio}; \$\val{spotrate} $\times$ \val{yratio} = \$\val{yeff} per
+  hour of progress, \val{ysavepct}\% below on demand. (b) If $t$ hours are kept, spot costs
+  \$\val{spotrate}$(t+\val{ylosth})/t$. This equals \$\val{ondemand} at $t$ = \val{ylosth} $\times$ \val{spotrate} $\div$
+  (\val{ondemand} $-$ \val{spotrate}) $\approx$ \val{beh} h, or \val{bemin} minutes (Effective spot price).}
+\ans{1}{(a) The load factor rises from \val{loadfactor} to \val{qloadfactor}. Times variability \val{varmixed}, the wait
+  rises from \val{waitmixed} to \val{qwait} job lengths. (b) It waits \val{qwait} lengths and runs for one, so its slowdown is \val{qslow}.
+  (c) GPU-hours used: low use suggests a short job if only a few run very long (Queue wait; Match the signal to the objective).}
+\ans{2}{(a) A: \val{ashare} of every resource. P: \val{ccores} $\div$ \val{capcores} = \val{cshare}, from cores.
+  (b) \val{aperp} A bundles match one P bundle, so A gets \val{abundles} and P gets \val{cbundles}, both at
+  $\DominantShare$ = \val{qdrfshare}. That uses all the cores (\val{acorestotal} + \val{ccorestotal}), so
+  \val{qgpusidle} GPUs stay idle (Dominant share).}
 \columnbreak
-\ans{3}{Allocated, in the older pools. Requested vs. measured peak memory per pool
-  shows templates over-asking for the newest pool. Fix the policy (capability matching,
-  backfill; tier table).}
-\ans{4}{\val{tpgb} GB $\div$ \val{nvlink} GB/s = \val{tpnv} ms on NVLink; $\div$ \val{ndr} GB/s = \val{tpib} ms
-  across nodes, \val{tpslow}$\times$ slower, paid every layer, every step. Keep tensor parallel
-  in a node (placement table).}
+\ans{3}{(a) Allocated, in the A100-\val{smallcap} GB and V100 pools. (b) Compare its requested and measured peak memory,
+  and check it can run on the other hardware. Jobs that fit should request less.
+  Jobs that need \val{largecap} GB still wait (Which utilization tier is low?).}
+\ans{4}{(a) \val{tpgb} GB $\div$ \val{nvlink} GB/s = \val{tpnv} ms inside a node; \val{tpgb} GB $\div$ \val{ndr} GB/s
+  = \val{tpib} ms across nodes, \val{tpslow} times as long. (b) In every layer of every step, so use one node
+  if possible (Where worker groups usually go).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Is spot cheaper for a \val{wdays}-day run on \val{wgpus} GPUs?}
-\val{wmodel} needs \val{whours} h of training: \$\val{ondemand} per GPU-hour on demand, or
-\$\val{spotrate} on spot with \val{ckptpct}\% checkpoint overhead and \val{perday} interruptions per training day
-(\val{wint} in all), each \val{restarth} h to restart.\par\vspace{5pt}
+Training \val{wmodel} takes \val{whours} h. A GPU-hour costs \$\val{ondemand} on demand or
+\$\val{spotrate} on spot. Spot adds \val{ckptpct}\% for checkpoints and \val{perday} interruptions per training day
+(\val{wint} in all), each with a \val{restarth} h restart. Assume no work is lost and new GPUs are
+ready immediately.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sc{140/\val{drawod}}
@@ -136,7 +143,7 @@ Goodput & batch size with GPUs & Pollux\\
   \draw[accbox] (50,0) rectangle (\a,12);
   \draw[hotbox] (\a,0) rectangle (\b,12);
   \node[lab, anchor=west] at ({\b+4},6) {\$\val{wspotk}k};
-  \node[note, anchor=north west] at (50,-3) {solid: checkpoints and restarts};
+  \node[note, anchor=north west] at (50,-3) {dark: checkpoints and restarts};
 \end{tikzpicture}\par}\vspace{6pt}
 \begin{steps}
 \item On demand: \val{wgpus} $\times$ \val{whours} h $\times$ \$\val{ondemand} = \res{\$\val{wodcost}}.
@@ -144,49 +151,47 @@ Goodput & batch size with GPUs & Pollux\\
   (restarts) = \val{wbilled} h.
 \item Effective price: \$\val{spotrate} $\times$ \val{wbilled} $\div$ \val{whours} = \$\val{spotrate} $\times$
   \val{wratio} = \res{\$\val{weff}} per GPU-hour of progress.
-\item Bill \val{wgpus} $\times$ \val{wbilled} $\times$ \$\val{spotrate} = \$\val{wspotcost}: \res{\val{wsavepct}\% less},
+\item Spot bill: \val{wgpus} $\times$ \val{wbilled} $\times$ \$\val{spotrate} = \$\val{wspotcost}: \res{\val{wsavepct}\% less},
   but \val{wlongerpct}\% more GPU-hours.
 \end{steps}
-\takeaway{The discount survives while overhead stays small.}
+\takeaway{Judge spot by its effective price: here \$\val{weff}, against \$\val{ondemand} on demand.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
-\begin{practicebox}\boxtitle{Slow storage: does the discount survive?}
-Each interruption bills a \val{yckpt}-minute save and a \val{yrestart}-minute restart, once per
-\val{yint} h of progress kept.\par
-\textbf{Given:} each event bills \val{yint} + \val{ylosth} = \val{ybilled} h for \val{yint} h kept.\par
-\textbf{You:} find the effective price and saving against \$\val{ondemand}, then the progress per
-interruption at which spot stops paying.\par\vspace{34pt}
+\begin{practicebox}\boxtitle{Slow storage: does spot still save money?}
+Prices stay the same. Each interruption now bills a \val{yckpt}-minute save and a \val{yrestart}-minute
+restart after \val{yint} h of progress. No work is lost.\par
+\textbf{Given:} \val{yint} + \val{ylosth} = \val{ybilled} h are billed per \val{yint} h of progress.\par
+\textbf{You:} (a) Find the effective price and saving against \$\val{ondemand}. (b) After how much progress per interruption
+does spot cost the same as on demand?\par\vspace{12pt}
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Half a gang still makes half the progress.''}%
-  {A rigid \val{gang}-GPU job holding \val{gangheld} runs no steps; an elastic one could start at its minimum gang. Two
-   whole-cluster jobs each holding half deadlock: \val{cluster} GPUs $\times$ \$\val{ondemand} =
-   \$\val{clusterhour} an hour, idle.}{}
-\mistake{``\val{assigned}\% of GPUs are assigned, so \val{assigned}\% are working.''}%
-  {\val{incomplete}\% sit in incomplete gangs and \val{inputwait}\% wait for input: \val{complete}\% is in
-   complete groups, at most \val{executing}\% training.}{}
+  {A rigid \val{gang}-GPU job that holds \val{gangheld} runs no steps. If two jobs each need a full
+   \val{cluster}-GPU cluster and each holds half, neither can run, wasting \val{cluster} $\times$ \$\val{ondemand} =
+   \$\val{clusterhour} hourly.}{}
 \mistake{``Size each team's quota to its peak.''}%
-  {Peaks of \val{peaka} and \val{peakb} need \val{peaksum} GPUs; \val{shared} shared cover either
-   peak (not both) if borrowed jobs yield in time. The extra \val{extra} (\val{extrapct}\%) idle
-   whenever peaks miss.}{}
+  {Separate quotas for peaks of \val{peaka} and \val{peakb} GPUs need \val{peaksum}. A shared cluster of \val{shared} covers one peak at a time, if the other
+   team leaves room and lent GPUs return in time. The extra \val{extra} (\val{extrapct}\%) sit idle whenever total demand fits in \val{shared}.}{}
 
 \vspace{4pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a mixed queue ($\ServiceTimeVariationCoefficient = \val{cvmixed}$) rises from \val{loadref} to
-  \val{qload} offered load. (a) Mean wait, in mean jobs? (b) Slowdown of a mean-length job? (c) Which signal can cut short jobs' wait without runtime estimates?
-\item \assumed{} the chapter's cluster: \val{capgpus} GPUs, \val{capcores} cores, \val{capmem} GB. A's replica:
-  \val{agpu} GPU, \val{acores} cores, \val{amem} GB; P's preprocessing job: \val{cgpu} GPU, \val{ccores} cores, \val{cmem} GB. (a) Each bundle's dominant share?
-  (b) Fill progressively: bundles each, and how many GPUs idle, why?
-\item Pools of A100-\val{largecap} GB, A100-\val{smallcap} GB and V100 show middling utilization; hundreds of jobs
-  wait, all for A100-\val{largecap} GB. Which tier is low, where? What separates a request problem from a demand
-  problem?
-\item A tensor-parallel group is split across two nodes under one leaf. How much slower is a \val{tpgb} GB activation
-  exchange, and how often is it paid?
+\item \assumed{} offered load in a mixed queue ($\ServiceTimeVariationCoefficient = \val{cvmixed}$) rises
+  from \val{loadref} to \val{qload}. (a) What is the mean wait before and after, in mean job lengths? (b) At \val{qload}, what is the
+  slowdown of a mean-length job with a mean wait? (c) Which signal favors short jobs without runtime estimates?
+\item \assumed{} a cluster has \val{capgpus} GPUs, \val{capcores} CPU cores and \val{capmem} GB of memory. Team A's bundle is
+  \val{agpu} GPU, \val{acores} cores and \val{amem} GB; team P's is \val{cgpu} GPU, \val{ccores} cores and \val{cmem} GB.
+  (a) What is each bundle's dominant share? (b) After progressive filling, how many bundles does each team have, how many GPUs
+  are idle, and why?
+\item The A100-\val{largecap} GB GPU pool is \val{poolnew}\% allocated, the A100-\val{smallcap} GB pool \val{poolmid}\% and the older V100 GPUs
+  \val{poolold}\%. \assumed{} all \val{pending} waiting jobs request A100-\val{largecap} GB. (a) Which utilization tier is low, and where? (b) How can you
+  tell if a job needs \val{largecap} GB?
+\item A tensor-parallel group is split across two nodes under one leaf switch. (a) At the front table's rates, how many times as long does a \val{tpgb} GB
+  exchange take across nodes as inside one? (b) How often does this delay occur?
 \end{qs}
 \end{rightcol}
 \end{document}

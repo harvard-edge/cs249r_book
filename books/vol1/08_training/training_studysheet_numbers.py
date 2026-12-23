@@ -37,8 +37,7 @@ def numbers() -> dict:
     cap_gb = h100.memory.capacity.to("GB").magnitude
     tdp = h100.tdp.to("W").magnitude
     n.update(hpeak=c(peak), hfp32=c(fp32), hcapgib=c(cap_gib), hcapgb=f"{cap_gb:.1f}", htdp=c(tdp),
-             hbw=f"{h100.memory.bandwidth.to('TB/s').magnitude:.2f}", bfx=f"{peak / fp32:.0f}",
-             bftf=f"{peak / h100.compute.precision_flops['tf32'].to('TFLOP/s').magnitude:.0f}")
+             bfx=f"{peak / fp32:.0f}")
 
     # ---- Work per token (chapter lighthouse: 2 forward + 4 backward = 6 FLOPs per parameter per token)
     fwd, bwd = 2, 4
@@ -48,7 +47,7 @@ def numbers() -> dict:
     b16, b32 = BYTES_FP16.to("byte").magnitude, BYTES_FP32.to("byte").magnitude
     bw, bg, bm, bmom = b16, b16, b32, 2 * b32
     bstate = bw + bg + bm + bmom
-    n.update(bw=c(bw), bg=c(bg), bmaster=c(bm), bmom=c(bmom), bstate=c(bstate), b32=c(b32),
+    n.update(bw=c(bw), bg=c(bg), bmaster=c(bm), bmom=c(bmom), bstate=c(bstate),
              b32state=c(b32 + b32 + 2 * b32), xinfer=c(bstate / b16))
 
     # ---- Worked example: GPT-2 XL, batch 32 x 1,024 tokens, mixed precision, one H100 (chapter walkthrough)
@@ -63,13 +62,12 @@ def numbers() -> dict:
     a_score = r(a_std - a_fl)
     n["gmicrocount"] = fmt_word(amp.batch_size / micro.batch_size)
     a_mic = r(micro.activations.to("GB").magnitude)
-    a_fp32 = r(Scenarios.Gpt2XlBatch32ActivationsFp32.activations("none").to("GB").magnitude)
     t_std, t_fl, t_mic = r(static + a_std), r(static + a_fl), r(static + a_mic)
     capr = r(cap_gb)
     n.update(gpb=f"{p_b:.1f}", gbatch=c(amp.batch_size), gmicro=c(micro.batch_size), gseq=c(acts.sequence),
              gstatic=f"{static:.0f}", gact=f"{a_std:.1f}", gtot=f"{t_std:.1f}", gover=f"{t_std / capr:.1f}",
              gscore=f"{a_score:.1f}", gactfl=f"{a_fl:.1f}", gtotfl=f"{t_fl:.1f}", gexcess=f"{t_fl - capr:.1f}",
-             gactmic=f"{a_mic:.1f}", gmom=f"{p_b * bmom:.0f}", gtotmic=f"{t_mic:.1f}", ghead=f"{capr - t_mic:.1f}", gact32=f"{a_fp32:.1f}")
+             gactmic=f"{a_mic:.1f}", gmom=f"{p_b * bmom:.0f}", gtotmic=f"{t_mic:.1f}")
     # check the scenario totals against the printed sums
     assert abs(flash.training_total.to("GB").magnitude - t_fl) < 0.1
     assert abs(micro.training_total.to("GB").magnitude - t_mic) < 0.1
@@ -87,8 +85,8 @@ def numbers() -> dict:
     l4 = r(lw + lad + la4)
     n.update(lpb=f"{lp:.2f}", lw=f"{lw:.1f}", lad=f"{lad:.2f}", lbatch=c(lora.batch_size), lseq=c(Scenarios.Llama3_8BBatch4Activations.sequence),
              lact4=f"{la4:.1f}", lbatchnew=c(batch_new), lact8=f"{la8:.1f}", ltot8=f"{l8:.1f}", ltot4=f"{l4:.1f}",
-             lsteps=c(batch_new // lora.batch_size), lfull=f"{r(lp * bstate, 0):.0f}", lhead=f"{capr - l4:.1f}",
-             lrank=c(16), ladm=f"{lora.adapter_parameters / 1e6:.1f}")
+             lsteps=c(batch_new // lora.batch_size), lfull=f"{r(lp * bstate, 0):.0f}",
+             ladm=f"{lora.adapter_parameters / 1e6:.1f}")
 
     # ---- Q1: ASSUMED GPT-2 XL trained on 20B more tokens on one H100 at 40 percent, rented at 4 dollars/hour
     tokens, eta, price = 20e9, 0.40, 4.0
@@ -116,7 +114,7 @@ def numbers() -> dict:
     q3int = Decimal(f"{tp:.1f}") / workers
     n.update(q3comp=f"{tc:.0f}", q3prep=f"{tp:.1f}", q3w=c(workers),
              q3int=str(q3int.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)),
-             q3serial=f"{tc / (tc + tp) * 100:.0f}", q3rate=f"{amp.batch_size / (tc / 1e3):.0f}")
+             q3serial=f"{tc / (tc + tp) * 100:.0f}")
 
     # ---- Q4: ring AllReduce inside one server (chapter: GPT2NodeAllReduce); ASSUMED four accelerators
     node = Systems.Nodes.DGX_H100
@@ -127,9 +125,10 @@ def numbers() -> dict:
     t_ar = r(factor * grad / link * 1e3)
     per_rep = amp.batch_size // nacc
     eta_ch = Scenarios.Gpt2XlRunOnOneH100.efficiency
-    t_c = r((fwd + bwd) * p_b * 1e9 * per_rep * acts.sequence / (peak * 1e12 * eta_ch) * 1e3)
-    n.update(q4n=c(nacc), q4link=c(link), q4grad=f"{grad:.0f}", q4factor=f"{factor:.1f}", q4ar=f"{t_ar:.1f}",
-             q4per=c(per_rep), q4eta=f"{eta_ch * 100:.0f}", q4comp=f"{t_c:.0f}", q4share=f"{t_ar / (t_c + t_ar) * 100:.1f}")
+    rep_tflop = r((fwd + bwd) * p_b * 1e9 * per_rep * acts.sequence / 1e12)
+    t_c = r(rep_tflop / (peak * eta_ch) * 1e3, 0)
+    n.update(q4n=c(nacc), q4link=c(link), q4grad=f"{grad:.0f}", q4factor=f"{factor:.1f}", q4ring=f"2({nacc}-1)/{nacc}", q4ar=f"{t_ar:.1f}",
+             q4per=c(per_rep), q4tflop=f"{rep_tflop:.1f}", q4eta=f"{eta_ch * 100:.0f}", q4comp=f"{t_c:.0f}", q4share=f"{t_ar / (t_c + t_ar) * 100:.1f}")
 
     # ---- Activation checkpointing recompute cost (chapter: GPT2WalkthroughCalc, recompute_overhead =
     # one extra forward pass over a three-forward-pass step), printed as the fraction the chapter states
@@ -141,12 +140,7 @@ def numbers() -> dict:
     # ---- Mistakes
     # 2: linear scaling rule, chapter's illustrative batch 512 -> 4,096 at learning rate 0.1 (FallaciesPitfallsSetup)
     bs0, bs1, lr0 = 512, 4096, 0.1
-    n.update(m2b0=c(bs0), m2b1=c(bs1), m2lr0=f"{lr0:.1f}", m2lr1=f"{lr0 * bs1 / bs0:.1f}", m2k=c(bs1 / bs0))
-    # 3: ResNet-50 input feed on the H100 (ResNetFeedH100)
-    rf = Scenarios.ResNet50H100InputFeed
-    dem = round(rf.sustained_rate.to("count/second").magnitude, -2)
-    sup = rf.host_supply.to("count/second").magnitude
-    n.update(m3dem=c(dem), m3sup=c(sup), m3busy=f"{sup / dem * 100:.0f}")
+    n.update(m2b0=c(bs0), m2b1=c(bs1), m2lr0=f"{lr0:.1f}", m2lr1=f"{lr0 * bs1 / bs0:.1f}")
     return n
 
 

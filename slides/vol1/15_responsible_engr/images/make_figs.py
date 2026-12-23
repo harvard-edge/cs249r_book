@@ -11,7 +11,7 @@ fairness Scenarios.* (credit service, its price and feedback loop, the
 evaluation budget, the shared threshold, the frontier, the proxy and goal).
 Figure-only values are layout: coordinates, axis limits, and the illustrative
 check slices A, B, and D (slice C's interval is the evaluation budget's).
-The verification panel quotes the chapter quiz's recruiting-tool figures.
+The verification panel uses the chapter's credit service (82.5% overall accuracy).
 
 The Patterson, DLRM TCO, fleet-share, lineage, and DP-SGD figures moved to
 Lecture 15b on 2026-10-17 and are generated there; their generators were
@@ -63,7 +63,7 @@ def bar_steps(stem, rows, steps, size, xmax, xlabel, note=None, vlines=None, log
         if note:
             fig.text(0.99, 0.01, note, ha='right', va='bottom', fontsize=9, color=C['neutral'])
         sp.save(fig, out / f'{stem}_step{k}.svg')
-fig_rows = [('Ranked by predicted cost', 17.7, 'neutral', '17.7%', 1), ('Ranked by health', 46.5, 'danger', '46.5%   2.6× as many', 3)]
+fig_rows = [('Ranked by predicted cost', 17.7, 'neutral', '17.7%', 1), ('Ranked by health', 46.5, 'danger', '46.5%, 2.6 times as many', 3)]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 1.6))
     for i, (label, v, ck, txt, first) in enumerate(fig_rows):
@@ -83,7 +83,7 @@ for k in (1, 2, 3):
     ax.set_axisbelow(True)
     ax.set_xlabel('Black patients among those auto-enrolled (%)')
     sp.save(fig, out / f'hook_share_step{k}.svg')
-bar_steps('label_choice', [('Label: total cost', 14.1, 'neutral', '14.1%', 1), ('Label: avoidable cost', 21.0, 'compute', '21.0%', 2), ('Label: active chronic illnesses', 26.7, 'data', '26.7%   1.9× the cost label', 3)], 3, (5.8, 2.2), 40, 'Black patients among the top 3% of predicted risk (%)')
+bar_steps('label_choice', [('Label: total cost', 14.1, 'neutral', '14.1%', 1), ('Label: avoidable cost', 21.0, 'compute', '21.0%', 2), ('Label: active chronic illnesses', 26.7, 'data', '26.7%, 1.9 times the cost label', 3)], 3, (5.8, 2.2), 40, 'Black patients among the top 3% of predicted risk (%)')
 t = np.linspace(0, 1, 200)
 knee = 0.5
 proxy = 1.0 + (1.2 - 1.0) * t
@@ -112,7 +112,7 @@ for k in (1, 2):
     ax.set_yticklabels(['1.00'])
     ax.set_xlabel('Optimization effort on clicks')
     ax.set_ylabel('Normalized value')
-    ax.text(0.0, -0.22, 'Illustrative (Systems Perspective 15.2)', transform=ax.transAxes, fontsize=11, color=C['neutral'])
+    ax.text(0.0, -0.22, 'Illustrative (Systems Perspective 15.1)', transform=ax.transAxes, fontsize=11, color=C['neutral'])
     sp.save(fig, out / f'proxy_goal_step{k}.svg')
 bar_steps('gender_shades', [('All faces (reported)', 10.0, 'neutral', '10.0%', 1), ('Lighter men', 0.8, 'memory', '0.8%', 2), ('Darker men', 0.7, 'memory', '0.7%', 2), ('Lighter women', 9.8, 'memory', '9.8%', 2), ('Darker women', 34.5, 'danger', '34.5%  (43×)', 2)], 2, (3.45, 2.05), 62, 'Face++ gender-classification error (%)')
 n = np.logspace(2, 5, 300)
@@ -156,33 +156,28 @@ for k in (1, 2):
     ax.set_axisbelow(True)
     ax.set_xlabel('Error on darker-skinned women (%)')
     sp.save(fig, out / f'raji_step{k}.svg')
-metrics = [('False positive rate', 44.85, 23.45, 1), ('False negative rate', 27.99, 47.72, 1), ('Positive predictive\nvalue (PPV)', 63.0, 59.0, 2), ('Base rate (derived)', 100 * 0.5143398268, 100 * 0.3936430318, 2)]
+metrics = [('Did not reoffend, but flagged high risk (FPR)', 44.85, 23.45, 1), ('Did reoffend, but flagged low risk (FNR)', 27.99, 47.72, 1), ('Flagged high risk, and did reoffend (PPV)', 63.0, 59.0, 2), ('Reoffended, all defendants (base rate)', 100 * 0.5143398268, 100 * 0.3936430318, 2)]
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(3.85, 2.0))
+    fig, ax = plt.subplots(figsize=(5.8, 2.35))
     nm = len(metrics)
     for i, (name, b, w, first) in enumerate(metrics):
         y = nm - 1 - i
-        on = k >= first
-        a = 1.0 if on else 0.0
+        a = 1.0 if k >= first else 0.0
         ax.barh(y + 0.19, b, height=0.36, color=C['compute'], alpha=a)
         ax.barh(y - 0.19, w, height=0.36, color=C['memory'], alpha=a)
-        tag_b = f'{b:.0f}% Black' if i in (0, 2) else f'{b:.0f}%'
-        tag_w = f'{w:.0f}% White' if i in (0, 2) else f'{w:.0f}%'
-        ax.text(b + 1.2, y + 0.19, tag_b, va='center', fontsize=12, color=C['compute'], fontweight='bold', alpha=a)
-        ax.text(w + 1.2, y - 0.19, tag_w, va='center', fontsize=12, color=C['memory'], fontweight='bold', alpha=a)
-        ax.text(-0.01, y, name, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'], alpha=a, linespacing=0.95)
-    ax.axhline(1.5, color=C['grid'], lw=1, alpha=1.0 if k >= 2 else 0.0)
+        ax.text(b + 1.2, y + 0.19, f'{b:.0f}% Black', va='center', fontsize=11, color=C['compute'], fontweight='bold', alpha=a)
+        ax.text(w + 1.2, y - 0.19, f'{w:.0f}% White', va='center', fontsize=11, color=C['memory'], fontweight='bold', alpha=a)
+        ax.text(-0.02, y, name, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'], alpha=a)
     ax.set_yticks([])
-    ax.set_xlim(0, 102)
+    ax.set_xlim(0, 90)
     ax.set_ylim(-0.6, nm - 0.4)
     ax.spines['left'].set_visible(False)
     ax.grid(axis='x', color=C['grid'], linewidth=0.6)
     ax.set_axisbelow(True)
     ax.set_xticks([0, 20, 40, 60, 80])
-    ax.tick_params(axis='x', labelsize=11.5)
-    ax.set_xlabel('Percent', fontsize=12)
+    ax.set_xlabel('Percent of the group named first in each row')
     sp.save(fig, out / f'compas_step{k}.svg')
-bar_steps('price', [('Before (TPR 60%)', 150.0, 'memory', '$150', 1), ('TPR raised to 90%', 75.0, 'danger', '$75   half the utility', 1)], 1, (4.4, 1.3), 260, 'Group B utility per applicant (US$)')
+bar_steps('price', [('Before (TPR 60%)', 150.0, 'memory', '$150', 1), ('TPR raised to 90%', 75.0, 'danger', '$75, half the profit', 1)], 1, (4.4, 1.3), 260, 'Lender profit per Group B applicant (US$)')
 q = np.arange(0, 9)
 grow = np.array([3.0, 3.3, 3.63, 3.993, 4.3923, 4.83153, 5.314683, 5.8461513, 6.43076643])
 decay = np.array([3.0, 2.7, 2.43, 2.187, 1.9683, 1.77147, 1.594323, 1.4348907, 1.29140163])
@@ -263,16 +258,16 @@ g.line(170, 196, 170, 72, C['danger'], first=2)
 g.write('care_chain', 2)
 g = Svg(900, 330)
 g.text(300, 30, 'Verification: built to the spec?', 24, C['text'], 'bold')
-for i, (a, b) in enumerate((('Latency', 'within SLA'), ('Availability', '99.9%'), ('Accuracy', '87% overall'))):
+for i, (a, b) in enumerate((('Latency', 'on target'), ('Availability', 'on target'), ('Accuracy', '82.5% overall'))):
     x = 20 + i * 195
     g.rect(x, 70, 180, 140, C['data_l'], C['data'])
     g.text(x + 90, 115, a, 22, C['text'], 'bold')
-    g.text(x + 90, 160, b, 24, C['data'], 'bold')
+    g.text(x + 90, 160, b, 22, C['data'], 'bold')
     g.circle(x + 155, 92, 9, C['data'], C['data'])
 g.text(750, 30, 'Validation: right spec?', 24, C['text'], 'bold', first=2)
 g.rect(620, 70, 260, 140, C['danger_l'], C['danger'], first=2, sw=3)
-g.text(750, 115, 'Fair hiring?', 22, C['text'], 'bold', first=2)
-g.text(750, 160, "Downgrades resumes\nwith “women's”", 20, C['danger'], 'bold', first=2)
+g.text(750, 115, 'Fair lending?', 22, C['text'], 'bold', first=2)
+g.text(750, 160, 'Rejects qualified\nminority applicants', 20, C['danger'], 'bold', first=2)
 g.add(1, f'''<line x1="600" y1="55" x2="600" y2="300" stroke="{C['grid']}" stroke-width="2"/>''')
 g.text(300, 270, 'Every check the team wrote is green.', 22, C['neutral'])
 g.text(750, 270, 'The check nobody wrote', 22, C['danger'], 'bold', first=2)
@@ -300,7 +295,7 @@ def gx(v):
 g.add(1, f'''<line x1="{x0}" y1="330" x2="{x1}" y2="330" stroke="{C['neutral']}" stroke-width="2"/>''')
 for v in (0, LIMIT, 10):
     g.text(gx(v), 355, f'{v:.0f}', 22, C['neutral'])
-g.text((x0 + x1) / 2, 388, 'TPR gap between groups (points)', 22, C['neutral'])
+g.text((x0 + x1) / 2, 388, 'Gap in share of qualified applicants approved, TPR (points)', 22, C['neutral'])
 g.add(1, f'''<line x1="{gx(LIMIT)}" y1="30" x2="{gx(LIMIT)}" y2="330" stroke="{C['danger']}" stroke-width="2.5" stroke-dasharray="8 5"/>''')
 g.text(gx(LIMIT), 18, 'Limit: 5 points', 22, C['danger'], 'bold')
 slices = [('Slice A', 1.8, 0.8, 'PASS', 'data', 1, 70), ('Slice B', 8.0, 1.0, 'FAIL', 'danger', 1, 145), ('Slice C: few labels', SLICE_C, SLICE_C, 'INSUFFICIENT', 'compute', 2, 220), ('Slice D', 2.6, 1.0, 'PASS', 'data', 3, 295)]
@@ -357,6 +352,29 @@ g.line(222, 340, 262, 340, C['data'], arrow=False, first=3)
 g.line(262, 340, 262, 95, C['data'], first=3)
 g.text(270, 270, 'retrain', 18, C['data'], 'bold', 'start', first=3)
 g.write('censored_loop', 3)
+# The exposure loop of the ranking service (DLRM scenario, section 15.3.4)
+SHOWN, CATALOG = 20, 1_000_000
+g = Svg(900, 350)
+g.rect(10, 140, 180, 90, C['compute_l'], C['compute'])
+g.text(100, 185, 'Ranking\nmodel', 23, C['text'], 'bold')
+g.rect(300, 60, 250, 90, C['data_l'], C['data'])
+g.text(425, 105, f'Shown: {SHOWN} items\nper user each day', 22, C['text'], 'bold')
+g.rect(670, 60, 220, 90, C['data_l'], C['data'])
+g.text(780, 105, 'Clicks logged', 23, C['text'], 'bold')
+g.line(193, 168, 296, 112, C['neutral'])
+g.line(553, 105, 666, 105, C['data'])
+g.line(780, 58, 780, 22, C['data'], arrow=False)
+g.line(781, 22, 99, 22, C['data'], arrow=False)
+g.line(100, 22, 100, 136, C['data'])
+g.text(190, 42, 'retrain', 21, C['data'], 'bold')
+g.rect(300, 245, 250, 90, '#F4F4F4', C['neutral'], first=2, dash='6 4')
+g.text(425, 290, f'Not shown:\n{CATALOG - SHOWN:,} items', 22, C['neutral'], 'bold', first=2)
+g.line(193, 203, 296, 272, C['neutral'], first=2)
+g.line(553, 290, 666, 290, C['danger'], first=2, dash='6 5')
+g.text(780, 290, 'No clicks,\nso no evidence', 22, C['danger'], 'bold', first=2)
+g.line(425, 242, 425, 154, C['network'], first=3, sw=4)
+g.text(442, 198, 'Exploration: 1% of slots, at random', 21, C['network'], 'bold', 'start', first=3)
+g.write('exposure_loop', 3)
 x_lo, x_hi = (150, 890)
 
 def ax_x(score):
@@ -372,22 +390,14 @@ for grp, ck, y in (('A', 'memory', 95), ('B', 'danger', 200)):
         g.add(1, f'<path d="M{cx - 16},{y} H{cx + 16} M{cx},{y - 16} V{y + 16}" stroke="{C[ck]}" stroke-width="7"/>')
 cx75 = ax_x(0.7)
 cx81 = ax_x(0.37)
-cxB = ax_x(0.55)
 g.add(1, f'''<line x1="{cx75}" y1="55" x2="{cx75}" y2="256" stroke="{C['neutral']}" stroke-width="2.5" stroke-dasharray="8 6"/>''')
-g.text(cx75, 34, 'shared 75%', 20, C['neutral'], 'bold', first=1)
+g.text(cx75, 30, 'Cutoff 1:\n75% correct', 20, C['neutral'], 'bold', first=1)
 g.add(2, f'''<line x1="{cx81}" y1="55" x2="{cx81}" y2="256" stroke="{C['text']}" stroke-width="3" stroke-dasharray="8 6"/>''', last=2)
-g.text(cx81, 34, 'shared 81.25%', 20, C['text'], 'bold', first=2, last=2)
-# Step 3: split boundary (A stays at 0.37, B shifts to 0.55 -> 15/16 = 93.75%, B FPR = 0.25)
-g.add(3, f'''<line x1="{cx81}" y1="55" x2="{cx81}" y2="164" stroke="{C['memory']}" stroke-width="3.5" stroke-dasharray="8 5"/>''')
-g.text(cx81, 34, 'A cutoff', 20, C['memory'], 'bold', first=3)
-g.add(3, f'''<line x1="{cxB}" y1="164" x2="{cxB}" y2="256" stroke="{C['data']}" stroke-width="3.5" stroke-dasharray="8 5"/>''')
-g.line(cx81, 164, cxB + 6, 164, C['data'], first=3, sw=2.5)
-g.text((cxB + cx81) / 2, 144, 'B cutoff', 19, C['data'], 'bold', first=3)
-g.text(450, 288, 'Left of a line: approved.  Circle: would repay.  Cross: would default.', 19, C['neutral'])
-g.text(160, 322, 'At 75%: A errors 3, B errors 1 (12/16)', 20, C['memory'], 'bold', 'start', first=1, last=1)
-g.text(160, 322, 'At 81.25%: A errors 0, B errors 3 (tripled; 13/16)', 20, C['danger'], 'bold', 'start', first=2, last=2)
-g.text(160, 322, 'Split cutoffs: 93.75% (A: 0 err; B: 1 err, FPR 25%)', 20, C['data'], 'bold', 'start', first=3)
-g.write('threshold', 3)
+g.text(cx81, 30, 'Cutoff 2:\n81.25% correct', 20, C['text'], 'bold', first=2, last=2)
+g.text(450, 288, 'Left of the cutoff: approved.  Circle: would repay.  Cross: would default.', 19, C['neutral'])
+g.text(160, 322, 'Cutoff 1: 3 errors in A, 1 error in B', 20, C['memory'], 'bold', 'start', first=1, last=1)
+g.text(160, 322, 'Cutoff 2: 0 errors in A, 3 errors in B', 20, C['danger'], 'bold', 'start', first=2, last=2)
+g.write('threshold', 2)
 g = Svg(560, 470)
 g.rect(10, 10, 540, 105, C['data_l'], C['data'], first=1, sw=2.5)
 g.text(25, 34, 'Before training', 25, C['data'], 'bold', 'start', first=1)
@@ -419,9 +429,9 @@ for k in (1, 2):
     ax.plot(xx, yy, color=C['neutral'], lw=2.5, ls='--')
     (xa, ya), (xb, yb), (xc, yc) = ((0.18, 0.9472676278), (0.05, 0.9132120559), (0.0, 0.85))
     pts_f = [
-        (xa, ya, 'danger', 'A: unconstrained', (-6, 10), 'left', 1),
-        (xb, yb, 'data', 'B: 91% accuracy,\ndisparity 0.05', (-12, -36), 'right', 2),
-        (xc, yc, 'memory', 'C: strict equality,\nlarge drop', (-28, -2), 'right', 2),
+        (xa, ya, 'danger', 'Unconstrained', (-6, 10), 'left', 1),
+        (xb, yb, 'data', '91% accuracy,\ndisparity 0.05', (-12, -36), 'right', 2),
+        (xc, yc, 'memory', 'Strict equality,\nlarge drop', (-28, -2), 'right', 2),
     ]
     for x, y, ck, lab, off, ha, st in pts_f:
         if k >= st:
@@ -448,4 +458,19 @@ ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 ax.set_xlabel('Tonnes of CO₂e (log scale)')
 sp.save(fig, out / 'next_part2.svg')
+# Published figures cropped to their plot panel, so that the slide can set the
+# axis text and direct labels at a readable size. The data are untouched.
+from PIL import Image, ImageDraw
+im = Image.open(out / 'obermeyer_fig1a.png').convert('RGB')
+d = ImageDraw.Draw(im)
+for box in ((130, 125, 400, 250), (450, 266, 730, 306), (850, 266, 1180, 306)):
+    d.rectangle(box, fill='white')      # small legend and line names, reset on the slide
+for x in (237, 347):
+    d.line((x, 125, x, 306), fill=(235, 235, 235), width=4)
+for box in ((130, 292, 730, 292), (850, 292, 1180, 292), (130, 133, 400, 133)):
+    d.line(box, fill=(235, 235, 235), width=4)
+im.crop((85, 86, 1279, 1278)).save(out / 'obermeyer_fig1a_panel.png')
+Image.open(out / 'lum_fig1b.png').convert('RGB').crop((6, 6, 1225, 1225)).save(out / 'lum_fig1b_map.png')
+Image.open(out / 'lum_fig2a.png').convert('RGB').crop((8, 8, 1256, 1256)).save(out / 'lum_fig2a_map.png')
+Image.open(out / 'lum_fig3.png').convert('RGB').crop((100, 300, 1199, 1215)).save(out / 'lum_fig3_panel.png')
 print('figures written')

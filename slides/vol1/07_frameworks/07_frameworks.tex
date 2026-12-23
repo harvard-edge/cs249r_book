@@ -80,22 +80,24 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Lectures 6 and 6b chose model architectures and counted their arithmetic and memory traffic. This lecture opens the software framework that lowers Python code into compiled accelerator kernels, the device functions launched by the host CPU. It measures three decisions that the framework makes silently. Those decisions govern when each operation runs, what training keeps for gradients, and where each tensor lives. The cover diagram maps that stack from model intent through graph capture, differentiation, fusion, and dispatch.
+  In Lectures 6 and 6b we chose model architectures and counted the arithmetic and memory traffic each one needs. A model is still only a description, though, and something has to turn it into work for the hardware. That something is the software framework, such as PyTorch or TensorFlow. It takes a few lines of Python and turns them into kernels, the compiled functions that the host CPU launches on the accelerator.
 
-  \notecue{Teach}{The full lecture totals 71.5 minutes. Skipping the optional slides yields a complete 51.5-minute core path.}
+  Along the way the framework decides when each operation runs, what training keeps for its gradients, and where every tensor lives. It makes these decisions without telling us. Today we find out what each one costs.
 
-  \notecue{Next}{Next, examine a 1999 spacecraft loss in which two flight programs passed every unit test yet still failed together.}
+  \notecue{Teach}{The full lecture totals 71.5 minutes. Skipping the optional slides leaves a complete 51.5-minute core path.}
+
+  \notecue{Next}{We begin with a spacecraft that was lost because of a decision nobody wrote down.}
 }
 \mlsystitle{ML Frameworks}{The framework silently decides when each operation runs, what training keeps for its gradients, and where every tensor lives, and those decisions can cost more than the arithmetic.}{cover_frameworks_blueprint.png}
 
 % =============================================================================
 % HOOK (no section: the hook runs before the first divider)
 % =============================================================================
-\begin{frame}{Why did two tested programs lose the Mars Orbiter?}
+\begin{frame}{Why did two working programs lose the Mars Orbiter?}
   \mlsysactivity{Predict}{2 min}
   \begin{columns}[c]
     \begin{column}{0.36\textwidth}
-      \centering\safeimg[width=\textwidth,height=5.5cm,keepaspectratio]{mco-tests.jpg}
+      \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{mco-tests.jpg}
     \end{column}
     \begin{column}{0.60\textwidth}
       {\large Mars Climate Orbiter, 1999}\\[0.35cm]
@@ -108,15 +110,13 @@
   \mlsyscredit{Photo: the Mars Climate Orbiter in testing, NASA (public domain), Wikimedia Commons. Account: ML Frameworks, War Story 7.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see how unstated software assumptions sink a verified system, consider NASA's 1999 Mars Climate Orbiter, shown here in pre-launch testing. Two teams built its flight software. The contractor Lockheed Martin wrote the ground program that computed each thruster firing's impulse, and NASA's Jet Propulsion Laboratory (JPL) built the navigation program that integrated those values to steer the craft. Both programs passed their unit tests. Before reading on, predict what failed.
+    This is NASA's Mars Climate Orbiter during testing, before its launch. Two teams supplied software for steering it from the ground. Lockheed Martin, the contractor, wrote the program that computed how hard each thruster firing pushed the spacecraft. NASA's Jet Propulsion Laboratory (JPL) wrote the navigation program that took those numbers and worked out the trajectory. Each program did correctly what its own team meant it to do, and the spacecraft was still lost. Before reading on, predict what failed.
 
-    \notecue{Check}{The interface failed. Neither program had an internal logic bug. Ground software emitted pound-force seconds into an untagged file, while navigation read newton-seconds. Tempting answers are a logic bug, a bad sensor, or a hardware failure, because tested systems seem likely to break inside one component rather than at an undocumented boundary.}
+    \notecue{Check}{The interface between the two programs failed. The ground software wrote its numbers in pound-force seconds, and the navigation software read them as newton-seconds. We tend to look for a bug or a broken part, because we expect a failure to sit inside one component. Here the error sat between them.}
 
-    \notecue{Watch for}{This was not a casual typo. Each program carried an implicit assumption that the data crossing the boundary never encoded.}
+    \notecue{Watch for}{This was more than a typing mistake. Each program assumed a unit, and nothing in the data said which one.}
 
-    \notecue{Teach}{Ask what failed when both programs passed unit tests, and pause before revealing the interface answer.}
-
-    \notecue{Next}{Next, trace the 4.45-fold numerical error across the cruise in the investigation board's trajectory diagram.}
+    \notecue{Teach}{Ask what could fail when both programs work, and pause before showing the answer.}
   }
 \end{frame}
 
@@ -139,23 +139,25 @@
     \begin{column}{0.44\textwidth}
       \centering
       \uncover<3->{\begin{tikzpicture}
-        \node[anchor=north west, inner sep=0] (img) at (0,0) {\includegraphics[height=5.4cm]{mco-encounter-diagram.png}};
-        \node[font=\small\bfseries, text=GreenLine, anchor=west, align=left] at (3.95,-0.75) {226 km\\[-0.05cm]{\footnotesize\mdseries estimated}};
-        \node[font=\small\bfseries, text=RedLine, anchor=west, align=left] at (3.95,-2.15) {57 km\\[-0.05cm]{\footnotesize\mdseries actual}};
-        \node[font=\footnotesize, text=midgray, anchor=north west] at (0,-5.45) {Board's figure, schematic};
+        \node[anchor=north west, inner sep=0] (img) at (0,0) {\includegraphics[height=4.8cm]{mco-encounter-diagram.png}};
+        \node[font=\small\bfseries, text=GreenLine, anchor=west, align=left] at (3.55,-0.67) {226 km\\[-0.05cm]{\footnotesize\mdseries estimated}};
+        \node[font=\small\bfseries, text=RedLine, anchor=west, align=left] at (3.55,-1.91) {57 km\\[-0.05cm]{\footnotesize\mdseries actual}};
+        \node[font=\footnotesize, text=midgray, anchor=north west] at (0,-4.85) {Board's figure, schematic};
       \end{tikzpicture}}
     \end{column}
   \end{columns}
   \mlsyscredit{Right: NASA, Mars Climate Orbiter Mishap Investigation Board Phase I Report, 1999, figure 4 (p.\ 14), public domain, llis.nasa.gov. ML Frameworks, War Story 7.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    That missing unit turned every thruster update into a silent factor-of-4.45 error, because one pound-force second equals 4.45 newton-seconds. The bare number left ground software untagged, entered navigation 4.45 times too small, and accumulated drift across the cruise. In Figure 4 of the 1999 NASA Mishap Investigation Board report (page 14), the craft passed 57 km above Mars instead of the estimated 226 km and was destroyed on September 23, 1999. ML pipelines fail identically when quantization scale factors (the multipliers converting integers back to floating-point values), feature units, or tensor layouts such as NCHW (batch, channels, height, width) versus NHWC (batch, height, width, channels) mismatch silently, so frameworks verify shape, data type, and device at every call.
+    The drawing on the left shows how a missing unit can go unnoticed. The ground software writes a bare number, and the navigation software reads a bare number. One pound-force second equals 4.45 newton-seconds, however, so navigation took every firing to be 4.45 times weaker than it was.
 
-    \notecue{Check}{What else does an ML framework decide without explicit Python instructions? It chooses execution timing, saved gradient state, and tensor placement, anchoring today's five sections.}
+    Those small errors added up during the cruise. The investigation board's figure on the right shows the result. The team expected to pass 226 km above Mars, but the spacecraft came within 57 km, too low to survive.
 
-    \notecue{Teach}{Ask what else an ML framework decides without explicit Python instructions before moving to the driving question.}
+    Machine learning code has the same weakness. A tensor may hold its image channels first or last, and a reader that assumes the wrong order still gets plausible numbers. Frameworks therefore check the shape, data type, and device of every input to every operation.
 
-    \notecue{Next}{Next, connect the architecture work from Lectures 6 and 6b to today's driving question.}
+    \notecue{Check}{What else does a framework decide that your Python never says? It decides when operations run, what is saved for gradients, and where tensors are placed.}
+
+    \notecue{Teach}{Take two or three answers to that question before moving on.}
   }
 \end{frame}
 
@@ -165,13 +167,11 @@
   {\LARGE\bfseries What does the framework decide between\\your Python and the accelerator,\\[0.15cm] and what does each decision cost?}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Lectures 6 and 6b showed that a model's architecture fixes its arithmetic count and data volume, from weight reuse in convolutions to quadratic sequence cost in attention. Those lectures left open the software layer between Python and the accelerator, which silently decides when operations run, what state training retains for gradients, and which kernel executes on which device. Today's driving question puts a cost on all three decisions. Before reading on, decide whether a matrix multiply's dimensions or its launch timing belongs to the architecture or the framework.
+    The orbiter was lost to an assumption that nobody stated, and our own code contains assumptions of the same kind. Lectures 6 and 6b showed that the architecture fixes how much work a model does. It does not say when that work starts, what is kept in memory afterward, or which device does it. The framework fills in those answers, and each one has a cost in time or memory. The question on this slide will guide the whole lecture.
 
-    \notecue{Check}{The matrix dimensions belong to the architecture because they fix the arithmetic work, whereas launch timing, saved gradient buffers, and device placement belong to the framework. A tempting mistake is treating every speed or memory difference as a property of the model equations alone.}
+    \notecue{Check}{Consider a matrix multiply. Its dimensions belong to the architecture, because they fix the amount of arithmetic. The moment it launches, the buffers saved for its gradient, and the device it runs on belong to the framework. When a model runs slowly, it is natural to blame its equations, but the cause may lie entirely in this second group.}
 
-    \notecue{Teach}{Ask the room to separate one cost fixed by architecture in Lectures 6 and 6b from one left to the framework, then read today's driving question aloud.}
-
-    \notecue{Next}{Next, review the four measurable learning outcomes and how they fit the course threads.}
+    \notecue{Teach}{Ask the room for one cost fixed by the architecture and one left to the framework, then read the driving question aloud.}
   }
 \end{frame}
 
@@ -179,17 +179,19 @@
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.3cm}
     \item Explain why eager code is easy to debug and slow on small operations.
-    \item Estimate dispatch overhead, compile payback, and copy time.
-    \item Explain why autodiff sets training memory, far beyond the weights.
+    \item Estimate the time spent on launches, compiling, and copies to the accelerator.
+    \item Explain why computing gradients makes training need far more memory than the weights alone.
     \item Trace one training step through the framework, line by line.
   \end{itemize}
   \vspace{0.35cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Answering that driving question builds four skills, ordered from eager execution through automatic differentiation (autodiff) to a full training-step trace. The second outcome is the central quantitative skill. Given an operation count, a per-operation host cost, and a link bandwidth, you should be able to predict where a step spends its time before running a profiler. The thread strip highlights the Machine axis of D$\cdot$A$\cdot$M (Data, Algorithm, Machine), measured in seconds per FLOP, along with the performance half of the course, because dispatch overhead and fusion change execution speed without altering the model.
+    To answer that question, we need four abilities, and the lecture builds them in this order. We start with eager execution, in which each line runs as soon as Python reaches it. We then learn to estimate what that style costs. Next comes automatic differentiation, or autodiff, which computes gradients for us and turns out to set the memory bill for training. At the end we follow one complete training step and see all of these at work together.
 
-    \notecue{Next}{Next, map the framework's three unstated decisions directly onto Lecture 1's iron law.}
+    The second ability is the one to practice most. If you know how many operations a step launches and what each launch costs the host, you can predict where the time goes before you open a profiler.
+
+    The strip at the bottom marks the Machine part of Data, Algorithm, and Machine, because today the model stays the same while the way the machine runs it changes.
   }
 \end{frame}
 
@@ -209,17 +211,18 @@
       \node[font=\small\bfseries, text=BlueLine] at (0,-1.35) {bytes moved $\Dvol$};}
     \uncover<3->{\draw[flow] (py.south -| a) -- (a); \draw[flow] (a) -- (acc.north -| a);
       \node[font=\small\bfseries, text=GreenLine] at (4.65,-1.35) {efficiency $\etahw$};}
-  \end{tikzpicture}\\[0.05cm]
-  \uncover<4->{\normalsize $T = \dfrac{\Dvol}{\BW} + \dfrac{O}{\Rpeak \cdot \etahw} + \Llat$\qquad the model fixes $O$; the framework shapes the rest.\\[0.05cm]
-    {\footnotesize\textcolor{midgray}{$\Dvol$ bytes moved, $\BW$ bandwidth, $O$ operations, $\Rpeak$ peak rate, $\etahw$ efficiency, $\Llat$ fixed overhead}}}
+  \end{tikzpicture}\\[0.3cm]
+  \uncover<4->{\normalsize $T = \dfrac{\Dvol}{\BW} + \dfrac{O}{\Rpeak \cdot \etahw} + \Llat$\qquad the model fixes $O$; the framework shapes the rest.}
   \mlsyscredit{ML Frameworks, \S7.1 and table 1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Each of those skills targets one term of Lecture 1's iron law, because three unstated framework decisions sit between a model's Python and the accelerator. Execution chooses whether to run operations immediately or capture a graph, shaping fixed latency overhead $L_{\text{lat}}$. Automatic differentiation decides which forward tensors to keep for gradients, shaping bytes moved $D_{\text{vol}}$. Abstraction chooses kernels, layouts, numerical precisions, and devices, shaping achieved hardware efficiency $\eta_{\text{hw}}$. Combining all three in the iron law shows that the model architecture fixes the operation count $O$, while the framework shapes every remaining term.
+    Here is the whole lecture in one picture. At the top are a few lines of Python, and at the bottom is the accelerator. Between them the framework makes three decisions.
 
-    \notecue{Watch for}{These links are primary emphases rather than strict partitions. Kernel fusion, which combines consecutive operations into one kernel, lowers both launch overhead and memory traffic at once.}
+    The first is execution, which is when each operation runs. It mainly affects $L_{\text{lat}}$, the fixed overhead paid before useful work begins. The second is differentiation, which is what training must keep for its gradients. It mainly affects $D_{\text{vol}}$, the bytes moved. The third is abstraction, which is the choice of kernel and device. It mainly affects $\eta_{\text{hw}}$, the fraction of the hardware's peak speed that we actually get.
 
-    \notecue{Next}{Next, Section 1 examines execution modes and what a compiler can see.}
+    These are the terms of the iron law from Lecture 1, written at the bottom. The model fixes only $O$, the number of arithmetic operations. The framework shapes the rest, so the same model can run at very different speeds.
+
+    \notecue{Watch for}{The three links are not strict. Combining several operations into one kernel, for example, reduces both overhead and bytes moved.}
   }
 \end{frame}
 
@@ -228,9 +231,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 examines the framework's first decision, which governs when each operation runs and how much of the program the framework can inspect before launching kernels.
+  We take the three decisions one at a time, starting with when each operation runs. This choice also settles something less obvious, namely how much of the program the framework can see before it has to act.
 
-  \notecue{Next}{Next, trace eager execution line by line in PyTorch.}
+  \notecue{Next}{The simplest answer is to run every line at once, as ordinary Python does.}
 }
 \mlsysdivider{When does each operation run, and what can a compiler see?}{ML Frameworks, \S7.3.1 to \S7.3.6}
 \section{Execution}
@@ -255,7 +258,7 @@
         \uncover<2->{\node[op] (m) at (0,2.1) {$\times 2$};
           \node[val] (y) at (0,1.0) {y = [2., 4.]};
           \draw[flow] (x) -- (m); \draw[flow] (m) -- (y);}
-        \uncover<3->{\node[note, anchor=west, text=OrangeLine, font=\footnotesize\bfseries] at (1.4,1.0) {already a value};}
+        \uncover<3->{\node[note, anchor=west, text=OrangeLine, font=\footnotesize\bfseries] at (1.6,1.0) {already a value};}
         \uncover<4->{\node[op] (s) at (0,-0.1) {sum};
           \node[val] (z) at (0,-1.2) {z = 6.};
           \draw[flow] (y) -- (s); \draw[flow] (s) -- (z);}
@@ -265,11 +268,11 @@
   \mlsyscredit{ML Frameworks, Example 7.1. TinyTorch module 01 builds eager tensor operations like these.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Start with the simplest execution model, running every line the moment Python reaches it. Creating \texttt{x} immediately materializes \texttt{[1., 2.]} in tensor memory. Evaluating \texttt{y = x * 2} dispatches a multiply kernel right away and produces \texttt{[2., 4.]}. Because \texttt{y} already holds real numbers, \texttt{print(y)} succeeds at once, as would a debugger or a Python \texttt{if} branch on \texttt{y}. Evaluating \texttt{y.sum()} then runs immediately as well, giving \texttt{6.}. Executing each operation immediately as Python runs, building any needed gradient graph on the fly, is define-by-run execution, PyTorch's default and the model you build in TinyTorch module 01.
+    The simplest way to run a program is to do each line as soon as Python reaches it. This is called eager execution, and it is how PyTorch works by default. When Python reaches \texttt{y = x * 2}, the framework launches a multiply right away, and \texttt{y} holds real numbers before the next line begins. That is why \texttt{print(y)} works. A debugger works for the same reason, and so does a Python \texttt{if} that tests \texttt{y}.
 
-    \notecue{Check}{When \texttt{y = x * 2} runs, does the runtime know that \texttt{y.sum()} follows next? No. A tempting assumption is that the interpreter inspects the whole block first, yet eager Python hands the runtime one line at a time. That narrow view keeps debugging simple while blocking cross-operation optimization.}
+    You will build tensors that behave this way in the first TinyTorch module.
 
-    \notecue{Next}{Next, contrast define-by-run execution with static graph mode in TensorFlow 1.x.}
+    \notecue{Check}{When the multiply runs, does the framework know that a sum comes next? It does not. We can see the whole block of code on the slide, so it is easy to imagine that the framework can too. Python hands it only one line at a time. This makes the code easy to debug, and it also means that the framework can never plan ahead.}
   }
 \end{frame}
 
@@ -307,15 +310,13 @@
   \mlsyscredit{TensorFlow 1.x, ML Frameworks, listing 2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see past one line at a time, static graph mode separates program definition from execution, shown here in TensorFlow 1.x on $2x + 1$. Calling \texttt{tf.placeholder} and the two math lines builds a symbolic graph without computing numbers. Before reading on, predict whether \texttt{print(y)} displays numbers or a symbol.
+    If running one line at a time prevents planning, the alternative is to write the whole program down first and run it afterward. TensorFlow 1.x worked this way. The first lines here describe a calculation, $2x + 1$, without performing it. A placeholder stands for an input that will arrive later. Before reading on, predict what \texttt{print(y)} shows.
 
-    \notecue{Check}{It prints a symbolic node descriptor, \texttt{Tensor("mul:0", ...)}, rather than numbers. A tempting answer is numbers, which assumes eager evaluation. Graph construction defers all execution until \texttt{sess.run} feeds \texttt{x = [1.0]} and produces \texttt{[3.]}. Seeing multiply and add together lets the compiler fuse them into one kernel, plan buffers ahead of time, and prune unused branches.}
+    \notecue{Check}{It prints a description of a node in the graph and no numbers, because nothing has been computed yet. The line \texttt{y = x * 2} only recorded a multiply. The numbers appear when \texttt{sess.run} supplies a value for \texttt{x} and asks for \texttt{z}. The wait has a benefit. The compiler now sees the multiply and the add together, so it can combine them into one kernel.}
 
-    \notecue{Watch for}{Graph execution did not vanish when TensorFlow 2 adopted eager defaults. Modern compilers such as \texttt{torch.compile}, \texttt{tf.function}, and \texttt{jax.jit} recover whole-graph visibility from standard Python.}
+    \notecue{Watch for}{Graphs did not disappear when TensorFlow 2 made eager execution its default. Tools such as \texttt{torch.compile}, \texttt{tf.function}, and \texttt{jax.jit} build them from ordinary Python.}
 
-    \notecue{Teach}{Take a quick show of hands before revealing \texttt{print(y)}, choosing between numbers and a symbol.}
-
-    \notecue{Next}{Next, quantify how whole-graph visibility lets a compiler fuse a three-operation chain into one kernel.}
+    \notecue{Teach}{Take a quick show of hands, numbers or a symbol, before revealing the output of \texttt{print(y)}.}
   }
 \end{frame}
 
@@ -343,13 +344,13 @@
   \mlsyscredit{ML Frameworks, \S7.3.2. FlashAttention applies the same idea to attention: up to 9$\times$ fewer HBM accesses (Dao et al. 2022; Lecture 8b).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Whole-graph visibility pays off on the chain of LayerNorm, Dropout (randomly zeroing activations during training), and ReLU. Three separate kernels read from HBM (blue) and write back (red), costing 3 launches and 6 HBM trips. One fused kernel reads once, keeps intermediates in on-chip registers (fast slots beside the arithmetic units) and SRAM (detailed in Lecture 11), and writes once, cutting traffic roughly threefold to 2 trips and 1 launch. Generally, $k$ elementwise operations (acting on each entry independently) over $N$ elements of $b$ bytes move $2kNb$ bytes unfused versus $2Nb$ fused. Recall FlashAttention from Lecture 6b (Dao et al., 2022), which applies tiled fusion for up to 9 times fewer HBM accesses (revisited in Lecture 8b).
+    To see what combining operations saves, consider three that often appear in a row. They are LayerNorm, Dropout (which sets random activations to zero during training), and ReLU. On the left, each kernel reads its input from HBM, the accelerator's main memory, and writes its result back. The next kernel then reads that same result again.
 
-    \notecue{Check}{Why can an eager runtime not fuse these calls? It launches LayerNorm before Python reaches Dropout, never seeing the chain together.}
+    On the right, the compiler has fused the three into one kernel. The data is read once, stays on the chip while all three operations are applied, and is written once. The arithmetic has not changed. What disappeared is the traffic between the steps, along with two of the three launches. The formula says the same for any chain of $k$ elementwise operations, those that treat each number separately.
 
-    \notecue{Watch for}{Fusion still must save intermediates needed for backward, and LayerNorm's row reduction (mean and variance per row) is harder to fuse than pure elementwise operations. Lecture 11b examines where fusion stops paying.}
+    \notecue{Check}{Why can an eager framework not do this? By the time Python reaches Dropout, LayerNorm has already been launched.}
 
-    \notecue{Next}{Next, predict how simple graph tracing behaves on a Python branch.}
+    \notecue{Watch for}{LayerNorm also needs a mean and a variance for each row, so it is harder to fuse than the other two.}
   }
 \end{frame}
 
@@ -372,29 +373,27 @@
       \Large
       \choice{A}{tensor([-3.])}\\[0.15cm]
       \answer{2}{B}{tensor([-2.])}\\[0.15cm]
-      \choice{C}{an error}\\[0.25cm]
+      \choice{C}{an error}\\[0.55cm]
       \uncover<2->{%
       \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.8mm]}]
         \node[val, minimum width=1.1cm] (x) at (0,0) {x};
         \node[op, minimum size=0.65cm] (m) at (1.9,0) {$\times 2$};
         \node[val, minimum width=1.2cm, draw=RedLine, fill=RedL, text=RedLine] (o) at (3.9,0) {-2.};
         \draw[flow] (x) -- (m); \draw[flow] (m) -- (o);
-        \node[font=\scriptsize, text=midgray] at (1.9,-0.62) {only one branch recorded};
+        \node[font=\footnotesize, text=midgray] at (1.95,-0.75) {only one branch recorded};
       \end{tikzpicture}}
     \end{column}
   \end{columns}
   \mlsyscredit{ML Frameworks, listing 3 and \S7.3.6.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To capture graphs without rewriting code, \texttt{torch.jit.trace} runs \texttt{f} once on an example input and records only the tensor operations that execute. Tracing on \texttt{[1.0]} takes the positive branch and freezes \texttt{x * 2} alone into the graph. Before reading on, predict what \texttt{g} returns when called on \texttt{[-1.0]}.
+    Fusion needs a graph, and we would like to get one without giving up ordinary Python. One early method is tracing. PyTorch runs the function once on an example input and records every tensor operation that takes place. Here the example is positive, so the function takes the first branch and the recording contains one multiply by 2. Predict what the recorded function returns for $-1$.
 
-    \notecue{Check}{The answer is Option B, \texttt{tensor([-2.])}. The Python \texttt{if} statement vanished during tracing, and PyTorch prints only a \texttt{TracerWarning} rather than raising an error. Option A is tempting if you assume Python control flow survived tracing. Option C assumes an error halts execution, whereas silent wrong output is far more dangerous. PyTorch 2.14.1 marks \texttt{torch.jit.trace} deprecated in favor of \texttt{torch.compile} and \texttt{torch.export}, PyTorch's graph exporter.}
+    \notecue{Check}{It returns $-2$, which is option B. The correct answer for the original function is $-3$, but the \texttt{if} was never recorded. Python evaluated it during the trace, and the recording kept only the multiply that followed. PyTorch usually prints a warning while tracing, but no error is raised, and the function quietly returns wrong numbers.}
 
-    \notecue{Watch for}{Treat tracer warnings as correctness failures rather than harmless log noise.}
+    \notecue{Watch for}{Treat a tracer warning about a branch as a bug. PyTorch now marks this function as deprecated in favor of \texttt{torch.compile} and \texttt{torch.export}.}
 
-    \notecue{Teach}{Have the class vote A, B, or C before revealing B. In a 50-minute class, skip this slide and say that the next slide shows how modern graph capture handles branches safely.}
-
-    \notecue{Next}{Next, see how \texttt{torch.compile} handles data-dependent branching without returning wrong answers.}
+    \notecue{Teach}{Have the class vote A, B, or C. In a 50-minute class, skip this slide and say that recording one example run can lose a branch.}
   }
 \end{frame}
 
@@ -408,7 +407,7 @@
         \cn{\ \ \ \ return x * 3}
         \cl{1|handout:0}{f(torch.tensor([1.0]))\ \ \ \cc{ [2.]}}
         \cl{2|handout:0}{f(torch.tensor([-1.0]))\ \ \cc{ [-3.]}}
-        \cl{3-|handout:1}{f(torch.tensor([1.,2.]))\ \cc{ new shape}}
+        \cl{3-|handout:1}{f(torch.tensor([1.,2.]))\ \cc{ recompiles}}
       \end{codebox}
       \vspace{0.2cm}
       {\footnotesize\ttfamily\raggedright\textcolor{midgray}{log:} Graph Break Reason:\\
@@ -417,40 +416,41 @@
     \begin{column}{0.39\textwidth}
       \centering
       \begin{tikzpicture}[font=\footnotesize]
+        \path (-2.6,3.15) rectangle (2.6,-1.4); % fixed size, so the steps do not shift
         \node[kern, minimum width=3.0cm] (c) at (0,2.7) {compiled: \texttt{x.sum() > 0}};
         \node[draw=midgray, fill=vlightgray!25, rounded corners=2pt, minimum width=3.0cm, minimum height=0.7cm, align=center, text=darktext] (py) at (0,1.6) {graph break: Python\\reads the Boolean};
         \node[kern, minimum width=2.1cm] (b2) at (-1.3,0.2) {compiled:\\\texttt{x * 2}};
         \draw[flow] (c) -- (py);
         \draw[flow] (py) -- (b2);
-        \node[note, anchor=north] at (-1.3,-0.4) {guard: shape [1]};
+        \only<1-2|handout:0>{\node[note, anchor=north] at (-1.3,-0.4) {guard: shape [1]};}
         \uncover<2->{\node[kern, minimum width=2.1cm] (b3) at (1.3,0.2) {compiled on\\first use: \texttt{x * 3}};
           \draw[flow] (py) -- (b3);
           \node[font=\footnotesize\bfseries, text=GreenLine, anchor=north] at (1.3,-0.4) {returns [-3.]};}
-        \uncover<3->{\node[font=\footnotesize\ttfamily, text=RedLine, align=left] at (0,-1.65) {log: - 0/0: tensor 'x'\\size mismatch at index 0.\\expected 1, actual 2};}
+        \only<3->{\node[note, anchor=north, align=center, text=RedLine, font=\footnotesize\bfseries] at (-1.3,-0.4) {shape [2] fails\\the guard};}
       \end{tikzpicture}
     \end{column}
   \end{columns}
-  \mlsyscredit{ML Frameworks, \S7.3.6; Ansel et al., ASPLOS 2024. Log: TORCH\_LOGS="graph\_breaks,recompiles", PyTorch 2.14.1, run here (images/profile\_frameworks.py), excerpt.}
+  \mlsyscredit{ML Frameworks, \S7.3.6; Ansel et al., ASPLOS 2024. Log: TORCH\_LOGS="graph\_breaks", PyTorch 2.14.1, run here (images/profile\_frameworks.py), excerpt.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To capture graphs without freezing one branch, PyTorch 2's \texttt{@torch.compile} (Ansel et al., ASPLOS 2024) inspects Python bytecode, the low-level instructions the interpreter runs. Because \texttt{x.sum() > 0} depends on tensor data, it captures the comparison, inserts a graph break returning control to Python to read the Boolean, and compiles \texttt{x * 2} behind guards, runtime checks on shape and data type (dtype, here shape \texttt{[1]}). Calling \texttt{f([-1.0])} takes the second branch, compiles \texttt{x * 3} on first use, and returns \texttt{[-3.]}. Passing shape \texttt{[2]} fails the guard, as logged by PyTorch 2.14.1 via \texttt{TORCH\_LOGS}, and triggers recompilation.
+    A recording of one run can lose a branch, so PyTorch 2 takes a more careful approach. The \texttt{torch.compile} decorator reads the function's Python bytecode, the low-level instructions that the interpreter executes. When it reaches the \texttt{if}, it finds a question that only the data can answer. It compiles the code up to that point, hands control back to Python to read the answer, and compiles each branch when it is first used. This handover is called a graph break. It is why $-1$ now correctly gives $-3$.
 
-    \notecue{Check}{What does each graph break cost? Execution drops back to eager dispatch at the split, and kernel fusion cannot cross the break boundary. A tempting assumption is that a break is free because both sides stay compiled.}
+    Compiled code also carries guards, which are checks that the shape and data type match what was compiled. An input of shape 2 fails the check for shape 1, so PyTorch compiles again.
 
-    \notecue{Watch for}{Graph breaks trade speed for correctness. Hot loops with frequent breaks or shape-driven recompiles can run slower than plain eager code.}
+    \notecue{Check}{Are graph breaks free, since both sides are still compiled? They are not. Python runs again at each break, and the compiler cannot fuse operations across it.}
 
-    \notecue{Next}{Next, compare eager operator counts against compact compiler intermediate representations.}
+    \notecue{Watch for}{A loop with many breaks, or with shapes that keep changing, can run slower than plain eager code.}
   }
 \end{frame}
 
-\begin{frame}{Compilers work from 123 to 203 operators out of thousands}
+\begin{frame}{Compilers work from about 200 operators instead of thousands}
   \begin{columns}[c]
     \begin{column}{0.70\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.7cm,keepaspectratio]{ops_surface_step}{2}
     \end{column}
     \begin{column}{0.28\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=3.0cm,keepaspectratio]{google-tpu-v3-board.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{TPU v3: implements XLA HLO's 123 ops}}
+      {\footnotesize\textcolor{midgray}{Google's TPU v3 runs programs that XLA compiles}}
     \end{column}
   \end{columns}
   \vspace{0.12cm}
@@ -458,13 +458,13 @@
   \mlsyscredit{ML Frameworks, \S7.3.6, figure 6: PyTorch v2.9 and TensorFlow v2.20 registries (2025); ONNX, Core ATen IR, JAX lax, and XLA HLO operator sets. Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    After capturing a graph, a compiler lowers it into a compact intermediate representation (IR), shrinking 2025 eager registries 13 to 14 times from 2,658 functions in PyTorch v2.9 and 1,563 in TensorFlow v2.20. The Open Neural Network Exchange (ONNX) standard for portable models defines 203 operators, PyTorch's Core ATen IR defines 192, JAX \texttt{lax} defines roughly 135, and the Accelerated Linear Algebra (XLA) compiler used by TensorFlow and JAX defines 123 High-Level Optimizer (HLO) operations. Google's TPU v3 board (Lecture 5) targets XLA HLO's 123 operations rather than 2,658 kernels. Section 1 showed that compilers optimize only what they see together, raising what eager dispatch costs.
+    Once a compiler has a graph, it must translate it for a particular chip. How many operations does that chip have to support? The gray bars show the eager frameworks, where PyTorch alone defines 2,658 operators. The orange bars show the smaller sets that compilers translate them into, each about 200 or fewer. Such a set is called an intermediate representation, or IR, because it sits between the framework and the hardware.
 
-    \notecue{Check}{Which list must a hardware startup implement to run PyTorch models? Supporting a compact IR unlocks the front end through lowering, whereas implementing 2,658 eager operators stalls bring-up. Operator coverage often decides hardware viability.}
+    ONNX is a standard for moving models between tools, Core ATen belongs to PyTorch, and XLA is the compiler behind TensorFlow and JAX. Google's TPU, on the right, runs programs that XLA has compiled.
 
-    \notecue{Teach}{Skip in a 50-minute class, and close Execution on the previous slide by stating that a compiler optimizes only what it sees together.}
+    \notecue{Check}{Which list should a hardware startup implement to run PyTorch models? The small one, because the compiler rewrites the thousands of eager operators in terms of that core.}
 
-    \notecue{Next}{Next, Section 2 measures the microsecond host cost of eager dispatch.}
+    \notecue{Teach}{Skip in a 50-minute class. Close Execution on the previous slide by saying that a compiler can improve only what it sees together.}
   }
 \end{frame}
 
@@ -473,9 +473,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 5 noted that small eager operations pay fixed host CPU overhead. Section 2 measures that price in microseconds and derives when it leaves a fast accelerator idle.
-
-  \notecue{Next}{Next, estimate host dispatch time for one eager GPT-2 XL token.}
+  We have seen that eager execution is convenient and that it hides the program from the compiler. Now we put a price on it. Lecture 5 mentioned that every small operation costs the host CPU a fixed amount of time. This section measures that cost and shows when it leaves a fast accelerator with nothing to do.
 }
 \mlsysdivider{Why does a fast accelerator sit idle waiting for Python?}{ML Frameworks, \S7.1, \S7.3.4, \S7.3.6, \S7.3.7}
 \section{Overhead}
@@ -498,41 +496,30 @@
       \choice{C}{3 ms}\qquad \answer{2}{D}{9 ms}
     \end{column}
   \end{columns}
-  \vspace{0.35cm}
+  \vspace{0.7cm}
   \centering
-  \begin{tikzpicture}[xscale=0.95, font=\footnotesize]
-    \node[anchor=east, font=\footnotesize\bfseries, text=BlueLine] at (-0.15,0.82) {GPU read};
-    \fill[BlueL, draw=BlueLine, line width=0.9pt] (0,0.58) rectangle (0.9,1.06);
-    \node[anchor=west, font=\footnotesize\bfseries, text=BlueLine] at (1.05,0.82) {0.9 ms (weights from HBM)};
-    \uncover<2->{
-      \node[anchor=east, font=\footnotesize\bfseries, text=RedLine] at (-0.15,0.12) {Host issue};
-      \fill[RedL, draw=RedLine, line width=0.9pt] (0,-0.12) rectangle (8.64,0.36);
-      \node[font=\footnotesize\bfseries, text=RedLine] at (4.32,0.12) {576 $\times$ 15\,\textmu s = 8.6 ms ($\approx$ 10$\times$ GPU read)};
-    }
-  \end{tikzpicture}
+  \uncover<2->{\normalsize $576 \times 15$\,\textmu s $=$ 8.6 ms of host work for a 0.9 ms read.}
   \mlsyscredit{ML Frameworks, \S7.1. The per-kernel costs are the chapter's illustrative overhead model.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Recall GPT-2 XL at batch 1 from Lecture 1, the course's bandwidth-bound decode lighthouse. Streaming its 3 GB of FP16 weights from H100 HBM at 3.35 TB/s takes 0.9 ms. Running eagerly issues 48 blocks times 12 kernels, or 576 kernels per token. In the chapter's illustrative model, each kernel costs 10 \textmu s of Python dispatch plus 5 \textmu s of driver launch, or 15 \textmu s total. Before reading on, predict the host time per token.
+    Let us price one real case. GPT-2 XL, the language model from Lecture 1, generates one token at a time on an H100. For each token the GPU must read all 3 GB of weights, which takes 0.9 ms. The model has 48 blocks with about 12 kernels each, and an eager framework issues those kernels one by one. Each costs the host 10 \textmu s of Python work, called dispatch, and 5 \textmu s to launch. Before reading on, predict how long the host needs for one token.
 
-    \notecue{Check}{The answer is Option D, 9 ms. Multiplying gives $576 \times 15\,\text{\textmu s} = 8.6\text{ ms}$, nearly ten times the GPU weight read. Option C (3 ms) counts only the 5 \textmu s launches at 2.9 ms, while Option B (1 ms) assumes the host matches HBM bandwidth.}
+    \notecue{Check}{The answer is D, about 9 ms. There are 576 kernels, and each costs 15 \textmu s. Counting only the launches and leaving out the Python work leads to C. Choosing B assumes that the host keeps pace with the GPU, and nothing forces it to.}
 
-    \notecue{Watch for}{These per-kernel timings are an illustrative chapter model. Real values depend on CPU speed, framework version, and driver, though the order of magnitude holds.}
+    \notecue{Watch for}{The 10 and 5 \textmu s are the chapter's illustrative values. Real costs vary with the processor and the framework version.}
 
-    \notecue{Teach}{Give 20 seconds to multiply before revealing D. Skip this slide and the next in a 50-minute class.}
-
-    \notecue{Next}{Next, compare host launch and dispatch time against the GPU's 0.9 ms weight read.}
+    \notecue{Teach}{Give 20 seconds to multiply. Skip this slide and the next in a 50-minute class.}
   }
 \end{frame}
 
 \begin{frame}{Issuing the step takes ten times as long as the weight read}
   \begin{columns}[c]
-    \begin{column}{0.70\textwidth}
+    \begin{column}{0.65\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.7cm,keepaspectratio]{decode_step}{3}
     \end{column}
-    \begin{column}{0.28\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=3.0cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{H100s stalled waiting for host dispatch}}
+    \begin{column}{0.33\textwidth}
+      \centering\mlsysphoto[trim=60bp 137bp 520bp 130bp,clip,width=\textwidth,height=3.6cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{PCIe cards shown; the numbers\\are for the SXM module.}}
     \end{column}
   \end{columns}
   \vspace{0.12cm}
@@ -540,62 +527,67 @@
   \mlsyscredit{ML Frameworks, \S7.1: 3 GB at 3.35 TB/s; 576 launches at 5\,\textmu s; 576 operations at 15\,\textmu s. Photo: Geekerwan (CC BY 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Placing that 8.6 ms estimate beside the H100's 0.9 ms weight read (3 GB from HBM) exposes where eager decode stalls. Even 576 driver launches alone at 5 \textmu s each take 2.9 ms, over three times the weight read, and adding Python dispatch reaches 8.6 ms, roughly ten times the read. Because launches are asynchronous, the host queues work without waiting, so the bars do not add. The 0.9 ms of device work overlaps inside the 8.6 ms host window while the H100s sit mostly idle.
+    Now we can set the host's time beside the GPU's. The top bar is the time the GPU needs to read the weights. The middle bar is the time to launch the kernels, already about three times longer. The bottom bar adds the Python work and reaches roughly ten times the weight read.
 
-    \notecue{Check}{Would a faster GPU speed up this token? No, because host dispatch sets the pace; higher bandwidth only leaves the GPU idle longer. Real fixes cut launches through fusion or CUDA Graphs, a feature of CUDA (NVIDIA's GPU computing platform, released in 2007) that records and replays all 576 kernels from one host call once shapes and addresses are fixed (Lecture 13b).}
+    The two sides run at the same time, because the host launches a kernel and moves on without waiting for it to finish. The bars should therefore not be added together. The GPU finishes each kernel quickly and then waits for the host to send the next one, so it is idle for most of every token.
 
-    \notecue{Teach}{Skip in a 50-minute class, because the next slide demonstrates the same dispatch mechanism on single operations.}
+    \notecue{Check}{Would a faster GPU help? It would only wait longer, because the host sets the pace. What helps is fewer launches. Fusion is one way. Another is CUDA Graphs, a feature of NVIDIA's CUDA programming platform that records a sequence of kernels and replays it with one request.}
 
-    \notecue{Next}{Next, compare the same 15 \textmu s host cost against a tiny ReLU and a large matrix multiply.}
+    \notecue{Teach}{Skip in a 50-minute class. The next slide shows the same effect on single operations.}
   }
 \end{frame}
 
 \begin{frame}{A small operation spends 94 percent of its time in dispatch}
   \centering
-  \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{dispatch_share_step}{3}\\[0.2cm]
-  \only<1-2|handout:0>{\normalsize The same 15\,\textmu s on every operation; only the kernel time changes.}%
-  \only<3-|handout:1>{\normalsize Compiling five small ops into one fused kernel cuts 55\,\textmu s eager to 9\,\textmu s (6.1$\times$ faster).}
-  \mlsyscredit{ML Frameworks, \S7.3.4 and \S7.3.6 (interactive Explore figure: Python Dispatch Overhead); illustrative model.}
+  \mlsyssteps[width=0.92\textwidth,height=4.3cm,keepaspectratio]{dispatch_share_step}{2}\\[0.2cm]
+  {\normalsize Every operation pays the same 15\,\textmu s; only the kernel time changes.}
+  \mlsyscredit{ML Frameworks, \S7.3.4; illustrative model.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because every eager operation pays roughly 15 \textmu s of Python dispatch and driver launch on the host (gray) regardless of GPU kernel time (orange), operation size decides whether dispatch dominates. A small ReLU takes 1 \textmu s on the device, so 15 \textmu s consumes 15 of 16 \textmu s, or 94 percent; a 100 \textmu s matrix multiply shrinks that identical 15 \textmu s to 13 percent. For five small operations, the chapter's interactive Python Dispatch Overhead model counts only the 10 \textmu s Python dispatch share per eager call (omitting eager driver launches) plus five 1 \textmu s kernels, totaling 55 \textmu s. One fused compiled kernel counts one 5 \textmu s launch (omitting the single Python entry) plus 4 \textmu s of execution, totaling 9 \textmu s, or 6.1 times faster.
+    This cost does not hurt every model equally. In the chapter's illustrative numbers, every eager operation costs the host 15 \textmu s, made up of the Python work, called dispatch, and the kernel launch.
 
-    \notecue{Check}{Which levers rescue a model built from many tiny layers? Larger batches place more work inside each operation, fusion lowers the operation count, and graph capture collapses launches to one. Buying a faster GPU alone does not shrink host dispatch.}
+    The top bar is a small ReLU that needs 1 \textmu s on the GPU, so nearly all of its time is overhead. The bottom bar is a large matrix multiply that needs 100 \textmu s, and there the same 15 \textmu s hardly matters. The size of the operation makes the difference.
 
-    \notecue{Next}{Next, inspect both overhead-bound and compute-fed regimes inside real PyTorch profiler traces.}
+    Fusion helps because it pays the fixed cost once for a whole chain. Five small operations take 80 \textmu s when issued separately. If one fused kernel does the same work in 4 \textmu s, the total is 19 \textmu s.
+
+    \notecue{Check}{What would help a model made of many tiny layers? Larger batches give each operation more work, and fusion reduces the number of operations. A faster GPU shortens only the thin orange part of the top bar.}
   }
 \end{frame}
 
 \begin{frame}{A profiler trace shows the accelerator idle between small kernels}
   \centering
   \renewcommand{\arraystretch}{1.0}
-  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{2.7cm}@{\hspace{0.25cm}}m{11.6cm}@{}}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}m{2.7cm}@{\hspace{0.25cm}}m{10.6cm}@{}}
     \small\bfseries Small operations:\newline \textcolor{RedLine}{overhead bound} & \begin{tikzpicture}
-      \node[inner sep=0, anchor=south west] (t1) at (0,0) {\includegraphics[width=11.6cm]{trace_overhead_bound.png}};
+      \node[inner sep=0, anchor=south west] (t1) at (0,0) {\includegraphics[width=10.6cm]{trace_overhead_bound.png}};
       \begin{scope}[x={(t1.south east)}, y={(t1.north west)}]
         \draw[RedLine, line width=1.4pt, {Stealth[length=4pt]}-{Stealth[length=4pt]}] (0.24,0.17) -- (0.37,0.17);
         \node[inner sep=1pt, font=\footnotesize\bfseries, text=RedLine, anchor=north] at (0.305,0.0) {GPU idle};
       \end{scope}
     \end{tikzpicture} \\[0.15cm]
-    \small\bfseries\uncover<2->{Large operations:\newline \textcolor{GreenLine}{the host runs ahead}} & \uncover<2->{\includegraphics[width=11.6cm]{trace_runs_ahead.png}} \\
+    \small\bfseries\uncover<2->{Large operations:\newline \textcolor{GreenLine}{the host runs ahead}} & \uncover<2->{\includegraphics[width=10.6cm]{trace_runs_ahead.png}} \\
   \end{tabular}\\[0.2cm]
   {\footnotesize\textcolor{midgray}{Rows: host operator (blue), its cudaLaunchKernel call (pink), GPU kernel (orange).}}
   \mlsyscredit{PyTorch profiler traces, NVIDIA GPU: Horace He, ``Making Deep Learning Go Brrrr From First Principles,'' 2022, horace.io/brrr\_intro.html.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Real PyTorch profiler traces on an NVIDIA GPU, from Horace He's 2022 essay ``Making Deep Learning Go Brrrr From First Principles,'' make both regimes visible in microseconds across three rows. Blue bars show the host \texttt{aten::cos} call, pink bars show \texttt{cudaLaunchKernel} in NVIDIA's CUDA GPU runtime, and orange bars show the GPU execution stream. In the top trace with small tensors, each orange kernel is a thin sliver separated by wide idle gaps while the GPU waits for the next launch. In the bottom trace with large tensors, kernels last longer than their host launches. The CPU then queues work ahead so the GPU stream stays busy and launch overhead hides behind execution.
+    Those bars came from a simple model, so we now look at real programs. These PyTorch profiler recordings were published by Horace He in 2022. Time runs from left to right. The blue and pink boxes show the host preparing and launching an operation, and the orange boxes show the GPU running it.
 
-    \notecue{Check}{How can you detect an overhead-bound workload without opening a profiler? Enlarge the batch size sharply, a test we run empirically in Section 5. If step time barely rises, host overhead limits the step. Elementwise or compute-bound steps lengthen with batch size once past host overhead, whereas weight-bandwidth-bound matrix multiplies stay roughly flat until batch size grows enough for compute to catch up.}
+    In the top recording the tensors are small. Each kernel finishes almost at once, and the GPU then sits idle until the next launch arrives. In the bottom recording the tensors are large. Now each kernel lasts longer than a launch, so the host gets ahead, and its overhead is hidden behind useful work.
 
-    \notecue{Next}{Next, express this regime boundary quantitatively with the dispatch overhead law.}
+    \notecue{Check}{How could you tell which case you are in without a profiler? Make the batch much larger and time the step again. If the time hardly changes, the GPU was not the limit, and host overhead is the first suspect. We run this test in Section 5.}
+
+    \notecue{Watch for}{A step limited by reading weights from memory also stays nearly flat, so confirm the cause with a profile.}
   }
 \end{frame}
 
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  To predict which trace a workload will resemble before profiling, the dispatch overhead law divides total host issue time ($N_{\text{ops}} \cdot t_{\text{dispatch}}$) by total device time ($T_{\text{compute}} + T_{\text{memory}}$, assuming no overlap). When this ratio exceeds 1, host dispatch consumes more than half the step and the workload is overhead bound. In Napkin Math 7.2, a small 6-operation multilayer perceptron spends 90 \textmu s in dispatch against 2.6 \textmu s on the device, giving a ratio of 35 and 97 percent host overhead. By contrast, a large-batch GPT-3 block spends 0.18 ms across 12 kernels against 100 ms on the device, for a ratio of 0.002. Per-operation work size, more than total parameter count, sets the regime.
+  We can turn those two recordings into a rule that predicts which one a program will resemble. The top of the fraction is the time the host spends, which is the number of operations times the cost of each. The bottom is the time the device spends on arithmetic and memory. When the ratio is above 1, the host takes more than half of the step, and we call the step overhead bound.
 
-  \notecue{Next}{Next, calculate when upfront compilation time pays back its per-step speedup.}
+  The two examples lie at opposite ends. A small multilayer perceptron, or MLP, has only six operations, yet its device work is so brief that the ratio is about 35. A GPT-3 layer on a large batch has 12 kernels, and its ratio is close to zero because each kernel is enormous. What matters is the work inside each operation, more than the size of the model.
+
+  The fraction also shows the remedies. Fusion makes the top smaller, and a larger batch makes the bottom larger.
 }
 \mlsysfocus{The dispatch overhead law}{%
   $\displaystyle \text{Overhead ratio} = \frac{N_{\text{ops}} \cdot t_{\text{dispatch}}}{T_{\text{compute}} + T_{\text{memory}}}$\\[0.5cm]
@@ -604,7 +596,7 @@
 }
 
 \begin{frame}{Estimate: when does compiling pay off?}
-  \mlsysactivity{Your turn}{4 min}
+  \mlsysactivity{Your turn}{3.5 min}
   \begin{columns}[T]
     \begin{column}{0.38\textwidth}
       \vspace{0pt}\begin{mlsyscard}{mlsysaccent}
@@ -613,47 +605,43 @@
         Compiled: 2,150 images/s\\
         Compile: 30 s per code change
       \end{mlsyscard}
-      \vspace{0.12cm}
-      \uncover<5->{\footnotesize\textcolor{midgray}{\textbf{Measured:} TorchInductor compiles take tens of seconds (Ansel et al., ASPLOS 2024); steady runs amortize them.}}
     \end{column}
     \begin{column}{0.58\textwidth}
       \vspace{0pt}\normalsize
-      \uncover<2->{$N_{\text{breakeven}} = \dfrac{T_{\text{compile}}}{t_{\text{eager}} - t_{\text{compiled}}}$\\[0.18cm]}
-      \uncover<3->{{\small $1/1{,}450 = 0.690$ ms;\enspace $1/2{,}150 = 0.465$ ms}\\[0.08cm]
-        $= \dfrac{30\ \text{s}}{0.690 - 0.465\ \text{ms}}$\\[0.18cm]}
-      \uncover<4->{{\Large\textbf{\textcolor{mlsysaccent}{$\approx$ 134,000 images}}}\\[0.18cm]}
+      \uncover<2->{$N_{\text{breakeven}} = \dfrac{T_{\text{compile}}}{t_{\text{eager}} - t_{\text{compiled}}}$\\[0.3cm]}
+      \uncover<3->{{\small $1/1{,}450 = 0.690$ ms;\enspace $1/2{,}150 = 0.465$ ms}\\[0.2cm]
+        $= \dfrac{30\ \text{s}}{0.690 - 0.465\ \text{ms}}$\\[0.3cm]}
+      \uncover<4->{{\Large\textbf{\textcolor{mlsysaccent}{$\approx$ 134,000 images}}}\\[0.3cm]}
       \uncover<5->{\small 10,000 images, 10 edits: eager 6.9 s;\\compiled $10{\times}30 + 4.7 = 305$ s (\textbf{44$\times$ slower}).}
     \end{column}
   \end{columns}
   \mlsyscredit{ML Frameworks, table 4, equation 3, and \S7.10. Values are the chapter's hypothetical scenario, not measurements.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Compilation removes dispatch overhead, yet compiling costs upfront seconds after every edit. This hypothetical ResNet-50 scenario (Table 4, Equation 3, \S7.10) compares 1,450 images/s eager against 2,150 images/s compiled, with a 30 s compile per edit. Estimate the breakeven image count and the time for 10,000 images across 10 edits before reading on.
+    Fusion requires compiling, and compiling takes time of its own. When is it worth it? In this hypothetical case, compiling makes ResNet-50 faster, but it costs 30 seconds after every change to the code. Estimate how many images you must process to earn back one compile. Then consider 10,000 images with ten code changes along the way.
 
-    \notecue{Check}{Breakeven equals compile time divided by time saved per image. Eager takes 0.690 ms/image and compiled takes 0.465 ms/image, saving 0.225 ms. Dividing 30 s by 0.225 ms gives roughly 134,000 images, about one minute of steady serving. For 10,000 images across 10 edits, eager takes 6.9 s while compiled takes $10 \times 30 + 4.7 = 305\text{ s}$, or 44 times slower, refuting the fallacy that compile cost is negligible.}
+    \notecue{Check}{Begin with the time per image. Compiling saves about 0.225 ms on each one, and 30 seconds divided by that saving is about 134,000 images. At the compiled speed that takes about a minute, so a long run earns the cost back quickly. The second case never does. Ten compiles take 300 seconds, while the eager version finishes everything in 6.9 seconds.}
 
-    \notecue{Watch for}{Stay eager while editing code, and compile for long runs or steady serving rather than applying universal rules. Ansel et al. (ASPLOS 2024) measure TorchInductor, the compiler backend behind \texttt{torch.compile}, compiling in tens of seconds.}
+    \notecue{Watch for}{The lesson depends on what you are doing. Stay eager while the code is changing, and compile when it settles into a long run.}
 
-    \notecue{Teach}{Give two minutes in pairs before revealing the derivation.}
-
-    \notecue{Next}{Next, inspect measured \texttt{torch.compile} speedups and ablations.}
+    \notecue{Teach}{Give pairs two minutes before revealing the derivation.}
   }
 \end{frame}
 
 \begin{frame}{Measured: compiled models run faster, mostly from fusion}
   \centering
-  \mlsyssteps[width=0.9\textwidth,height=4.3cm,keepaspectratio]{pt2_speedup_step}{2}\\[0.15cm]
-  \uncover<2->{\small Turning off fusion and inlining takes the 1.91$\times$ speedup to 0.80$\times$, slower than eager.}
+  \mlsyssteps[width=0.9\textwidth,height=4.6cm,keepaspectratio]{pt2_speedup_step}{2}\\[0.15cm]
+  \uncover<2->{\small Hugging Face models in float16: 1.91$\times$ with fusion and inlining, 0.80$\times$ without.}
   \mlsyscredit{Ansel et al., ``PyTorch 2,'' ASPLOS 2024: Table 3 (TorchInductor, NVIDIA A100, float32, 182 models) and Table 4 (Hugging Face, float16).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Real PyTorch 2 measurements from Ansel et al. (ASPLOS 2024) ground that scenario by comparing TorchInductor against eager PyTorch on an NVIDIA A100 across 182 FP32 models from three suites (TorchBench, Hugging Face, and TIMM, PyTorch Image Models), summarized by geometric means, which average ratios multiplicatively. Inference speedups run from 1.47 times on Hugging Face to 2.73 times on TorchBench, while training (forward and backward without the optimizer) gains 1.24 to 1.38 times. Table 4's ablation on Hugging Face FP16 models isolates the cause. Disabling fusion and inlining drops the 1.91 times speedup to 0.80 times, slower than eager. Section 2 established that host overhead dominates small operations and compilation pays once amortized.
+    Our breakeven example used hypothetical speeds, so what do real models gain? The PyTorch team measured 182 models from three public collections on an NVIDIA A100. Each bar is an average speedup over eager execution, and the dashed line marks no gain. Every bar passes that line. Inference gains more than training.
 
-    \notecue{Check}{Which speedup belongs in the breakeven equation? Use your own model's measured saving rather than a suite geometric mean, because individual models in Figure 4 of Ansel et al. (2024) fall below 1.0 times.}
+    The line below the chart explains where the speed comes from. In a separate test on the Hugging Face models, the team turned off fusion, together with inlining, the step that merges small pieces of code so they can be fused. The speedup then became a slowdown, to 0.80 times eager speed. Most of the benefit comes from seeing operations together and combining them.
 
-    \notecue{Teach}{Skip in a 50-minute class, and close Overhead by noting that compilation pays once amortized over enough runs.}
+    \notecue{Check}{Which speedup should go into your own breakeven estimate? Use one measured on your own model. These bars are averages, and some individual models in the study ran slower when compiled.}
 
-    \notecue{Next}{Next, Section 3 examines how automatic differentiation drives training memory.}
+    \notecue{Teach}{Skip in a 50-minute class. Close Overhead by saying that compiling pays only after enough runs.}
   }
 \end{frame}
 
@@ -662,16 +650,14 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Execution governs step time, whereas Section 3 examines the framework's second unstated decision, which governs how automatic differentiation computes gradients and why training must remember the forward pass.
-
-  \notecue{Next}{Next, trace PyTorch's reverse-mode autograd tape on a two-operation expression.}
+  So far we have followed the first decision, when operations run, and its cost was time. The second decision is about gradients, and its main cost is memory. To see why, we need to look at how a framework computes a gradient in the first place.
 }
 \mlsysdivider{Why does training have to remember the forward pass?}{ML Frameworks, \S7.4}
 \section{Autodiff}
 
 \begin{frame}{Reverse-mode autodiff records a tape forward and walks it back}
   \begin{columns}[c]
-    \begin{column}{0.53\textwidth}
+    \begin{column}{0.56\textwidth}
       \begin{codebox}[\footnotesize]
         \cl{1|handout:0}{x = torch.ones(1, requires\_grad=True)}
         \cl{2|handout:0}{y = x * 2\ \ \ \ \ \ \ \cc{ MulBackward0}}
@@ -680,9 +666,9 @@
         \cl{5-|handout:1}{print(x.grad)\ \ \ \cc{ tensor([2.])}}
       \end{codebox}
       \vspace{0.25cm}
-      \uncover<5->{\small For a million parameters and one loss, forward mode needs a million passes; reverse mode needs one backward pass and builds no Jacobian (40 GB in FP32 for one 100,000-wide layer).}
+      \uncover<5->{\normalsize One backward pass gives the gradient of every parameter.}
     \end{column}
-    \begin{column}{0.43\textwidth}
+    \begin{column}{0.42\textwidth}
       \centering
       \begin{tikzpicture}
         \node[val, minimum width=2.1cm] (x) at (0,3.3) {x = 1.};
@@ -705,13 +691,15 @@
   \mlsyscredit{ML Frameworks, \S7.3.3 and \S7.4.3. Node names printed by PyTorch 2.14.1, run here. TinyTorch module 06 (Autograd) builds this tape.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To compute gradients automatically without manual calculus, PyTorch records a reverse-mode autograd tape as the forward pass runs, starting when \texttt{requires\_grad=True} marks \texttt{x}. Evaluating \texttt{y = x * 2} computes 2 and attaches \texttt{MulBackward0}, which links backward through \texttt{next\_functions} to \texttt{AccumulateGrad}, the leaf sink writing into \texttt{x.grad}. Next, \texttt{z = y + 1} attaches \texttt{AddBackward0} and finishes the forward tape. Calling \texttt{z.backward()} seeds $\partial z/\partial z = 1$, walks backward by the chain rule (propagating local derivative 1 across addition and multiplying by 2 across multiplication), populates \texttt{x.grad}, and releases the tape. Reading \texttt{x.grad} then returns \texttt{[2.]}. With millions of parameters and one scalar loss, forward mode (sweeping one parameter direction at a time) requires millions of passes. Reverse mode obtains every gradient in one pass without storing a Jacobian, the full matrix of partial derivatives, which would take 40 GB in FP32 for one 100,000-wide layer. You build this tape in TinyTorch module 06.
+    Training needs the derivative of the loss with respect to every weight, and nobody wants to work those out by hand. PyTorch does it by keeping a record. We mark \texttt{x} as needing a gradient, and from then on each operation adds a note saying how to undo its step. The multiply adds one note and the add adds another. This record is called the tape.
 
-    \notecue{Next}{Next, inspect exactly which forward values backward rules must retain in memory.}
+    Calling \texttt{z.backward()} walks the tape from the end to the beginning. The red arrows show the chain rule at work. We start with 1 at the output, multiply by 1 to pass the add, and multiply by 2 to pass the multiply. The gradient of \texttt{x} is therefore 2.
+
+    Why go backward? A model has millions of weights but only one loss. Working forward would take a separate pass for each weight. Working backward from the single loss gives every gradient in one pass. This is called reverse-mode differentiation, and you will build it in TinyTorch module 06.
   }
 \end{frame}
 
-\begin{frame}{Every backward rule reads a value saved on the way forward}
+\begin{frame}{Backward rules read values saved on the way forward}
   \begin{columns}[c]
     \begin{column}{0.60\textwidth}
       \begin{codebox}[\footnotesize]
@@ -736,75 +724,73 @@
         \only<3|handout:0>{\node[val, minimum width=3.2cm, fill=OrangeL, draw=OrangeLine] at (0,1.1) {hidden = 2.0};}
         \only<2|handout:0>{\node[val, minimum width=3.2cm, fill=OrangeL, draw=OrangeLine] at (0,0.2) {activated = 2.0};}
       \end{tikzpicture}\\[0.3cm]
-      \uncover<4->{\small Deeper or larger batches keep more of them.}
+      \uncover<4->{\small Deeper networks and larger batches save more.}
     \end{column}
   \end{columns}
   \mlsyscredit{ML Frameworks, listing 7 and \S7.4.1.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Reverse mode's single backward pass carries a memory price that Lecture 5 introduced as saved activations, because each derivative rule evaluates at the forward operating point. In this scalar two-layer network with \texttt{x = 1.0}, \texttt{w1 = 2.0}, and \texttt{w2 = 3.0}, the forward pass computes \texttt{hidden}, \texttt{activated}, and \texttt{output} while storing \texttt{x}, \texttt{hidden}, and \texttt{activated}. During backward, \texttt{d\_w2} reads \texttt{activated} to get 2.0, \texttt{d\_hidden} checks the sign of \texttt{hidden} for the ReLU derivative to yield 3.0, and \texttt{d\_w1} reads \texttt{x} to yield 3.0. Because every saved tensor stays resident until backward consumes it, deeper networks and larger batches scale memory steeply.
+    One backward pass for every gradient sounds like a bargain, but there is something to pay. To find the gradient of \texttt{w2}, the backward pass needs \texttt{activated}, a value computed on the way forward. To pass back through the ReLU, it needs to know whether \texttt{hidden} was positive. To find the gradient of \texttt{w1}, it needs \texttt{x}. The three boxes on the right are exactly these values, and each one must stay in memory until the backward pass has used it.
 
-    \notecue{Check}{What must the backward pass do if \texttt{hidden} is deleted after forward to save RAM? It cannot skip the value or infer it from \texttt{output} alone, so it must recompute \texttt{hidden} from \texttt{x} and \texttt{w1}. That trade-off is the basis of activation checkpointing (developed in Lecture 8b).}
+    This network has one number at each stage. A real network has a large tensor at each layer, for every example in the batch, and that is why depth and batch size drive training memory.
 
-    \notecue{Next}{Next, predict how many times its weight size ResNet-50 holds during training.}
+    \notecue{Check}{Suppose you delete \texttt{hidden} after the forward pass to save memory. Can the backward pass still finish? It can, but only by computing \texttt{hidden} again from \texttt{x} and \texttt{w1}. Spending arithmetic to save memory in this way is called activation checkpointing, and Lecture 8b develops it.}
   }
 \end{frame}
 
-\begin{frame}{Predict: how many times its weights does training hold?}
+\begin{frame}{Predict: how much memory does training need?}
   \mlsysactivity{Predict}{1 min}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.8cm,keepaspectratio]{train_memory_step}{3}\\[0.1cm]
-  \only<1|handout:0>{\small Weights alone: 25.6 million parameters $\times$ 4 bytes.}%
+  \only<1|handout:0>{\small Does training at batch 64 hold about 2, 10, or 100 times the weights?}%
   \only<2|handout:0>{\small Weights + gradients + two Adam moments + saved activations: 82 to 121$\times$ the weights.}%
   \only<3-|handout:1>{\small Batch 512 holds 64 to 96 GB of activations, so recompute some or shrink the batch.}
   \mlsyscredit{Illustrative scenario: ML Frameworks, \S7.4.3 and \S7.10 (batch 64, $224{\times}224$ images, FP32, Adam).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Apply Lecture 5's four-term training budget in the chapter's illustrative capacity scenario for FP32 ResNet-50 with Adam on $224 \times 224$ images (\S7.4.3, \S7.10). Its 25.6 million weights occupy 102.2 MB. Before reading on, predict whether batch-64 training holds roughly 2, 10, or 100 times the weights.
+    How much memory do those saved values take in a real network? We use ResNet-50, whose weights fill about 102 MB. We train it on batches of 64 images with Adam, an optimizer that keeps two extra numbers for every weight. Predict whether training needs about 2, 10, or 100 times the memory of the weights.
 
-    \notecue{Check}{The answer is roughly 100 times. Batch 64 adds 102.2 MB of gradients, 204.5 MB for Adam's two moment buffers, and 8 to 12 GB of saved activations, totaling 8.4 to 12.4 GB (with the lighter segment showing the estimate range), or 82 to 121 times the weights. Tempting answers of 2 or 10 omit activations. Batch 512 reaches 64 to 96 GB of activations, overflowing an 80 GB H100 without smaller batches or activation checkpointing (roughly one extra forward pass).}
+    \notecue{Check}{It needs about 100 times. Counting only what belongs to the weights gives a small answer. The gradients add one more copy, and Adam adds two. That makes four times the weights. Everything else is saved activations, 8 to 12 GB of them in this scenario. They also grow with the batch, so a batch of 512 would need 64 to 96 GB, which may not fit on an 80 GB H100.}
 
-    \notecue{Watch for}{Enlarging batches to cut dispatch overhead without budgeting activations can trigger recomputation that lowers throughput. Lectures 8 and 8b derive full budgets and fixes.}
+    \notecue{Watch for}{A larger batch hides dispatch overhead, but it also raises this memory bill.}
 
-    \notecue{Teach}{Ask for a vote on 2, 10, or 100 times before revealing totals. Skip this slide and the next in a 50-minute class, since Lecture 5 traced training memory.}
-
-    \notecue{Next}{Next, test this estimate against layer-by-layer measurements on ResNet-50.}
+    \notecue{Teach}{Take a vote on 2, 10, or 100. Skip this slide and the next in a 50-minute class, since Lecture 5 traced training memory.}
   }
 \end{frame}
 
 \begin{frame}{Measured: activations rise in forward and drain in backward}
   \centering
-  \mlsyssteps[width=0.9\textwidth,height=4.4cm,keepaspectratio]{resnet_measured_step}{2}\\[0.1cm]
+  \mlsyssteps[width=0.94\textwidth,height=4.7cm,keepaspectratio]{resnet_measured_step}{2}\\[0.0cm]
   \uncover<2->{\small Peak 5.8 GB, 56$\times$ the weights. Doubling the batch doubles the rise.}
   \mlsyscredit{Measured here: torchvision ResNet-50, batch 64, FP32, Adam; PyTorch 2.14.1, Apple M5 Max GPU, allocated memory after every layer (images/profile\_frameworks.py).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Testing that paper estimate on real hardware tracks allocated memory after every layer of torchvision ResNet-50 (batch 64, FP32, Adam, PyTorch 2.14.1, Apple M5 Max laptop GPU, \texttt{images/profile\_frameworks.py}). Step 1 climbs through the blue forward band from 0.14 GB to a 5.6 GB peak, then drains through the orange backward band as saved tensors free after their last reader. Step 2 starts at 0.35 GB because Adam allocated 206 MB of moment buffers, peaking at 5.8 GB, or 56 times the 102 MB weights. At batch 128, peak activation growth rose exactly 2.00 times, confirming linear scaling.
+    That was an estimate, so we ran the experiment, as we did in Lecture 5 with a different optimizer. This chart shows the memory in use after every layer of ResNet-50, for two training steps on a laptop GPU. During the forward pass, in blue, the curve climbs because each layer saves its values. During the backward pass, in orange, it falls because each saved value is released once it has been used. The weights are the dashed line at the very bottom.
 
-    \notecue{Check}{Why is 5.8 GB below the chapter's 8.4 to 12.4 GB estimate? PyTorch saves fewer tensors per layer than the scenario assumed and frees them eagerly during backward rather than holding every tensor until backward ends.}
+    The peak is 5.8 GB, or 56 times the weights. The second step peaks slightly higher because Adam's extra numbers now exist. When we doubled the batch, the rise doubled too, as the previous slide assumed.
 
-    \notecue{Watch for}{Linear scaling holds while the constant factor varies, implying about 43 GB of activations at batch 512 here, so measure one step before buying memory.}
+    \notecue{Check}{Why is the measured peak below the estimate of 8.4 to 12.4 GB? The estimate assumed that more tensors are saved in each layer than PyTorch actually keeps here.}
 
-    \notecue{Teach}{Skip with the previous prediction slide in a 50-minute class.}
+    \notecue{Watch for}{Growth in proportion to the batch is dependable, but the starting amount differs between setups. Measure one step before you buy hardware.}
 
-    \notecue{Next}{Next, see why PyTorch's caching allocator can trigger out-of-memory errors despite free blocks.}
+    \notecue{Teach}{Skip together with the previous slide in a 50-minute class.}
   }
 \end{frame}
 
-\begin{frame}{Caching avoids OS calls, but fragmentation still triggers OOM}
+\begin{frame}{Free memory in small pieces cannot hold one large tensor}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{allocator_blocks_step}{4}\\[0.1cm]
-  \uncover<4->{\small \texttt{nvidia-smi} reports reserved pool memory, which stays flat even after tensors are freed.}
+  \mlsyssteps[width=0.95\textwidth,height=5.0cm,keepaspectratio]{allocator_blocks_step}{4}\\[0.1cm]
+  \uncover<4->{\small \texttt{nvidia-smi} reports the whole pool, even after tensors are freed.}
   \mlsyscredit{ML Frameworks, \S7.4.3 (interactive Explore figure: Live and Cached Allocator Blocks).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Allocating and freeing tensors on every layer cannot call CUDA's low-level device allocation (\texttt{cudaMalloc}) and release (\texttt{cudaFree}) each time without stalling the GPU pipeline, so frameworks use a caching allocator that keeps reserved blocks in a pool. Initially, live tensors A, B, and C fill all 12 units. Freeing B returns its 4 units to the pool rather than CUDA, so \texttt{nvidia-smi}, NVIDIA's GPU monitor, stays flat at 12 units. Allocating D(2) leaves 2 cached free units, and freeing A(4) creates 6 free units split into 4 and 2 by live tensor D. Requesting contiguous E(6) then fails with \texttt{CUDA OutOfMemoryError} despite 6 free units.
+    The memory curve rises and falls on every step, which means that tensors are constantly being created and released. Asking the GPU driver for memory each time would be slow, so the framework keeps a pool of its own and reuses it.
 
-    \notecue{Check}{Why does \texttt{nvidia-smi} stay full after you delete tensors in PyTorch? A tempting guess is a memory leak, yet the caching allocator deliberately keeps blocks reserved for fast reuse unless \texttt{empty\_cache()} or expandable segments reclaim them.}
+    Reuse has a weakness. Imagine a pool of 12 units filled by three tensors, A, B, and C. B is released, and a smaller tensor D takes part of its place. Then A is released as well. Six units are now free, but D sits between them. A new tensor E needs six adjacent units and cannot be placed, so the program stops with an out-of-memory error. This condition is called fragmentation.
 
-    \notecue{Teach}{Skip in a 50-minute class, noting that \texttt{nvidia-smi} reports reserved pool memory rather than live tensors.}
+    \notecue{Check}{You delete a tensor, and \texttt{nvidia-smi}, NVIDIA's monitoring tool, still shows the memory as full. Is that a leak? Usually it is not. The tool reports the whole pool, and the framework is holding the freed space for the next tensor.}
 
-    \notecue{Next}{Next, inspect the PyTorch interfaces that control mixed precision and activation recomputation.}
+    \notecue{Teach}{Skip in a 50-minute class, noting that \texttt{nvidia-smi} reports the pool and not the live tensors.}
   }
 \end{frame}
 
@@ -826,44 +812,43 @@
     \begin{column}{0.46\textwidth}
       \centering
       \begin{tikzpicture}[font=\footnotesize]
-        \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.0,3.55) {Autocast: a precision list per operator};
-        \node[kern, minimum width=2.6cm, minimum height=0.65cm] at (-1.5,2.85) {16-bit:\\matmul, conv};
-        \node[hbm, minimum width=2.6cm, minimum height=0.65cm, align=center, font=\footnotesize\bfseries] at (1.5,2.85) {FP32:\\softmax, loss};
+        \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.1,3.6) {Autocast: a precision list per operator};
+        \node[kern, minimum width=3.1cm, minimum height=0.62cm, inner xsep=1pt, font=\footnotesize] at (-1.65,2.95) {16-bit: matmul, conv};
+        \node[val, minimum width=3.1cm, inner xsep=1pt, font=\footnotesize] at (1.65,2.95) {FP32: softmax, loss};
         \uncover<2->{
-          \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.0,1.9) {GradScaler: keep small gradients};
-          \node[val, minimum width=1.3cm, font=\footnotesize] (l) at (-2.3,1.3) {loss $\times S$};
-          \node[val, minimum width=1.3cm, font=\footnotesize] (b) at (-0.35,1.3) {backward};
-          \node[val, minimum width=1.3cm, font=\footnotesize] (g) at (1.75,1.3) {grads $\div S$};
-          \draw[flow] (l) -- (b); \draw[flow] (b) -- (g);
-          \node[note] at (0,0.75) {an overflowing step is skipped};}
+          \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.1,1.95) {GradScaler: keep small gradients};
+          \node[val, minimum width=1.5cm, font=\footnotesize] (l) at (-2.25,1.3) {loss $\times S$};
+          \node[val, minimum width=1.5cm, font=\footnotesize] (b) at (-0.05,1.3) {backward};
+          \node[val, minimum width=1.5cm, font=\footnotesize] (g) at (2.2,1.3) {grads $\div S$};
+          \draw[flow] (l) -- (b); \draw[flow] (b) -- (g);}
         \uncover<3->{
-          \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.0,0.15) {Checkpoint: keep only the input};
-          \node[val, minimum width=1.3cm, font=\footnotesize] (h1) at (-2.3,-0.5) {h1 kept};
-          \node[val, minimum width=1.3cm, font=\footnotesize, dashed, fill=white] (h2) at (-0.35,-0.5) {h2 dropped};
-          \node[val, minimum width=1.3cm, font=\footnotesize] (o) at (1.75,-0.5) {out};
+          \node[font=\footnotesize\bfseries, text=darktext, anchor=west] at (-3.1,0.3) {Checkpoint: keep only the input};
+          \node[val, minimum width=1.5cm, font=\footnotesize] (h1) at (-2.25,-0.35) {h1 kept};
+          \node[val, minimum width=1.5cm, font=\footnotesize, dashed, fill=white] (h2) at (-0.05,-0.35) {h2 dropped};
+          \node[val, minimum width=1.5cm, font=\footnotesize] (o) at (2.2,-0.35) {out};
           \draw[flow] (h1) -- (h2); \draw[flow] (h2) -- (o);
-          \draw[-{Stealth[length=2.2mm]}, RedLine, line width=1.1pt] (1.75,-0.95) .. controls (0.8,-1.5) and (-1.4,-1.5) .. (-2.3,-0.95);
-          \node[font=\footnotesize\bfseries, text=RedLine] at (-0.3,-1.6) {backward reruns the segment};}
+          \draw[-{Stealth[length=2.2mm]}, RedLine, line width=1.1pt] (2.2,-0.8) .. controls (1.2,-1.35) and (-1.3,-1.35) .. (-2.25,-0.8);
+          \node[font=\footnotesize\bfseries, text=RedLine] at (-0.05,-1.55) {backward reruns the segment};}
       \end{tikzpicture}
     \end{column}
   \end{columns}
   \mlsyscredit{ML Frameworks, \S7.4.2 (listing 9, checkpoint) and \S7.4.3 (listing 12, autocast and GradScaler); PyTorch \texttt{torch.amp} and \texttt{torch.utils.checkpoint}.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    A caching allocator reuses blocks without shrinking live tensors. To reduce activation memory directly without rewriting model math (\S7.4.2 and \S7.4.3), frameworks expose two levers across three calls, pairing mixed precision with activation checkpointing. For mixed precision, \texttt{autocast} consults a per-operator precision list so matrix multiplications and convolutions run in 16-bit while softmax, reductions, and losses stay in FP32, and \texttt{GradScaler} multiplies the loss by $S$ before backward so small FP16 gradients do not underflow to zero, divides gradients by $S$ before updating, and skips overflowing steps. For recomputation, \texttt{checkpoint(segment, h1)} saves only input \texttt{h1}, drops \texttt{h2}, and reruns the segment during backward.
+    Tidier reuse does not make the saved activations any smaller. For that, frameworks offer two tools, and both need only a few lines of code.
 
-    \notecue{Watch for}{This slide shows the software mechanism only. Lecture 8b works out FP16 versus BF16 numerics, adjusting the scale $S$ automatically, byte savings, and checkpoint placement.}
+    The first is mixed precision. Inside \texttt{autocast}, the framework runs large matrix multiplies and convolutions in 16 bits, which halves the bytes of their results. Sensitive operations such as the loss stay in 32 bits. FP16, the 16-bit format in this code, cannot represent very small gradients, however, and they would round to zero. \texttt{GradScaler} therefore multiplies the loss by a factor $S$ before the backward pass and divides the gradients by $S$ afterward. If a gradient becomes too large to represent, it skips that update.
 
-    \notecue{Teach}{Keep discussion to the software mechanism only. Skip this slide in a 50-minute class, because Lecture 8b develops both techniques in detail.}
+    The second tool is checkpointing, which we met when we imagined deleting \texttt{hidden}. The call at the bottom keeps the input \texttt{h1}, drops \texttt{h2}, and runs the segment again when the backward pass needs it.
 
-    \notecue{Next}{Next, diagnose a common autograd runtime error caused by overwriting a saved tensor in place.}
+    \notecue{Teach}{Keep to what the calls do. Skip this slide in a 50-minute class, because Lecture 8b develops both techniques.}
   }
 \end{frame}
 
 \begin{frame}{Diagnose: why does this edit break backward?}
   \mlsysactivity{Diagnose}{2 min}
   \begin{columns}[c]
-    \begin{column}{0.46\textwidth}
+    \begin{column}{0.44\textwidth}
       \begin{codebox}[\footnotesize]
         \cn{h = x @ w}
         \cl{2-|handout:1}{a = torch.sigmoid(h)}
@@ -874,35 +859,33 @@
       \vspace{0.15cm}
       {\scriptsize\ttfamily\raggedright\textcolor{RedLine}{RuntimeError: modified by an inplace operation: output 0 of Sigmoid is at version 1; expected version 0.}\par}
     \end{column}
-    \begin{column}{0.51\textwidth}
+    \begin{column}{0.54\textwidth}
       \centering
       \uncover<2->{
-      \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.8mm]},
-          st/.style={rounded corners=2.5pt, minimum height=0.62cm, inner xsep=6pt, align=center, text=darktext, line width=0.9pt}]
-        \node[st, draw=GreenLine, fill=GreenL] (a0) at (0,2.0) {\texttt{a}: \textbf{version 0}};
-        \node[st, draw=BlueLine, fill=BlueL] (sv) at (4.1,2.0) {\texttt{SigmoidBackward}\\expects \textbf{v0}};
-        \draw[->, BlueLine, line width=0.9pt] (a0) -- node[above, font=\tiny] {saves ref} (sv);
-        \node[st, draw=OrangeLine, fill=OrangeL] (a1) at (0,0.75) {\texttt{a += 1} $\rightarrow$ \textbf{version 1}};
+      \begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2.2mm]},
+          st/.style={rounded corners=2.5pt, minimum height=0.8cm, inner xsep=5pt, align=center, text=darktext, line width=0.9pt}]
+        \node[st, draw=GreenLine, fill=GreenL] (a0) at (0,2.4) {\texttt{a}: \textbf{version 0}};
+        \node[st, draw=BlueLine, fill=BlueL] (sv) at (4.3,2.4) {\texttt{SigmoidBackward}\\expects \textbf{v0}};
+        \draw[->, BlueLine, line width=0.9pt] (a0) -- node[above, font=\footnotesize] {saves ref} (sv);
+        \node[st, draw=OrangeLine, fill=OrangeL] (a1) at (0,0.6) {\texttt{a += 1} $\rightarrow$ \textbf{version 1}};
         \draw[->, OrangeLine, line width=0.9pt] (a0) -- (a1);
-        \node[st, draw=RedLine, fill=RedL, text=RedLine] (err) at (4.1,0.75) {\textbf{v1 $\neq$ v0: stop!}};
+        \node[st, draw=RedLine, fill=RedL, text=RedLine] (err) at (4.3,0.6) {\textbf{v1 $\neq$ v0: error}};
         \draw[->, RedLine, dashed, line width=1pt] (a1) -- (err);
         \draw[->, RedLine, line width=1pt] (sv) -- (err);
-      \end{tikzpicture}\\[0.2cm]
+      \end{tikzpicture}\\[0.35cm]
       {\small Fix: \texttt{a = a + 1} allocates a fresh tensor.}}
     \end{column}
   \end{columns}
   \mlsyscredit{ML Frameworks, Example 7.2. Error text: PyTorch 2.14.1, run here (images/profile\_frameworks.py), abridged.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Trying to save activation memory with an in-place edit exposes how strictly autograd guards saved state. Replacing \texttt{a = a + 1} with \texttt{a += 1} after \texttt{torch.sigmoid(h)} raises a \texttt{RuntimeError} in PyTorch 2.14.1 reporting version 1 instead of version 0. Diagnose why sigmoid breaks and how PyTorch detects it.
+    Saving memory by hand is riskier. Here someone replaces \texttt{a = a + 1} with \texttt{a += 1}, which overwrites the tensor instead of creating a new one. The forward pass runs normally, and then \texttt{backward()} fails with this error. Try to explain why the edit causes trouble and how PyTorch noticed.
 
-    \notecue{Check}{The rule \texttt{SigmoidBackward} computes its derivative from sigmoid's output \texttt{a}, so autograd saved \texttt{a} at version 0. Each tensor's version counter increments on in-place writes. Running \texttt{a += 1} raised the version to 1, aborting backward. PyTorch does not forbid every in-place edit, but it rejects writes modifying a tensor saved for backward; out-of-place \texttt{a = a + 1} allocates a fresh tensor and preserves version 0.}
+    \notecue{Check}{The derivative of a sigmoid is computed from its output, so the tape kept a reference to \texttt{a}. The edit then changed \texttt{a} in place, and the value the tape depended on was gone. PyTorch noticed because every tensor carries a version number that goes up with each overwrite. The tape saved version 0 and later found version 1. An in-place edit fails only when the backward pass needed the overwritten value.}
 
-    \notecue{Watch for}{This check prevents silent gradient corruption like the Mars Orbiter's unit failure. Section 3 showed that saved forward values govern training memory far beyond the weights.}
+    \notecue{Watch for}{Compare this with the orbiter. There, no check existed and the wrong numbers flowed on. Here, the framework stops rather than return a wrong gradient.}
 
-    \notecue{Teach}{Give pairs one minute before revealing the diagram. Close Autodiff by emphasizing that saved forward values set training memory far beyond weights.}
-
-    \notecue{Next}{Next, Section 4 examines tensor memory layouts and host-to-device bandwidth.}
+    \notecue{Teach}{Give pairs one minute before showing the diagram. Close Autodiff by repeating that saved forward values set training memory.}
   }
 \end{frame}
 
@@ -911,46 +894,52 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 4 addresses the framework's third decision, covering how multidimensional tensors map onto flat memory, which device owns each tensor, and what transfers across the host link cost.
-
-  \notecue{Next}{Next, see how shape and strides let tensors transpose and slice without copying bytes.}
+  We have now covered when operations run and what training keeps. The third decision is where the data lives. That includes how a tensor is arranged within memory and which device's memory holds it. We begin with the arrangement, because it explains why some operations on a tensor cost nothing.
 }
 \mlsysdivider{How are tensors laid out, and how far apart are host and device?}{ML Frameworks, \S7.5.1 to \S7.5.3}
 \section{Devices}
 
 \begin{frame}{Strides map tensor indices to 1D memory without copying}
   \centering
-  \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{tensor_layout_step}{4}\\[0.1cm]
-  \uncover<4->{\small Views and transposes cost zero bytes; calling \texttt{.contiguous()} pays a full copy.}
+  \mlsyssteps[width=0.95\textwidth,height=5.4cm,keepaspectratio]{tensor_layout_step}{4}
   \mlsyscredit{ML Frameworks, \S7.5.1 (interactive Explore figure: Tensor Memory Layout).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because physical memory is a flat 1D array, frameworks view each multidimensional tensor through shape and strides, the elements skipped along each axis. On a $2 \times 3$ tensor, row-major order (C and PyTorch default, strides \texttt{[3, 1]}) contrasts with column-major order (strides \texttt{[1, 2]}), used by the scientific computing language Fortran and some Basic Linear Algebra Subprograms (BLAS) libraries. By $i \cdot s_0 + j \cdot s_1$, element \texttt{(1, 0)} (value 4) sits at \texttt{[3]} in row-major memory and \texttt{[1]} in column-major. Reading row 0 touches adjacent addresses \texttt{[0, 1, 2]} in row-major order so accesses coalesce into one cache line, a fixed contiguous block (memory coalescing, Lecture 11b), whereas column-major hops across \texttt{[0, 2, 4]}. Calling \texttt{.T} copies zero bytes, issuing only a new header with shape \texttt{(3, 2)} and strides \texttt{[1, 3]}.
+    We think of a tensor as a grid, but memory is one long line of cells. The framework connects the two with strides, which say how many cells to skip when moving one step along each axis. Take a tensor with two rows and three columns, holding the numbers 1 to 6. PyTorch stores it row by row. Moving down one row skips three cells, and moving right one column skips one, so its strides are 3 and 1.
 
-    \notecue{Check}{When does a transpose actually copy bytes? Only when a downstream kernel requires contiguous memory and your code calls \texttt{.contiguous()}. A tempting belief is that \texttt{.T} rearranges elements in memory right away.}
+    Now transpose it. The rows become columns, yet the numbers in memory do not move. The framework only swaps the strides to 1 and 3, and the same six cells are read in a different order. This is why a transpose is nearly free, however large the tensor is. The price comes later. Reading along a row now jumps around in memory, and hardware is fastest when it reads neighboring cells.
 
-    \notecue{Next}{Next, measure the 52-fold bandwidth drop between on-package GPU HBM and the PCIe host link.}
+    \notecue{Check}{When does a transpose copy data? It does so only when something needs the elements side by side and the code calls \texttt{.contiguous()}.}
   }
 \end{frame}
 
 \begin{frame}{The host link runs 52 times slower than device memory}
   \begin{columns}[c]
-    \begin{column}{0.27\textwidth}
-      \centering\mlsysphoto[width=\textwidth,height=3.3cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{An H100 PCIe card: GPU and HBM under the shroud; the edge connector is the host link}}
+    \begin{column}{0.34\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \node[anchor=south west, inner sep=0] (ph) at (0,0) {\mlsysphoto[trim=330bp 27bp 270bp 130bp,clip,width=\textwidth,keepaspectratio]{nvidia-h100-pcie.jpg}};
+        \begin{scope}[x={(ph.south east)}, y={(ph.north west)}]
+          \node[font=\footnotesize\bfseries, text=VioletLine, inner sep=1pt] (hl) at (0.62,0.10) {PCIe host link};
+          \draw[-{Stealth[length=2mm]}, VioletLine, line width=1.2pt] (hl.north -| 0.40,0) -- (0.40,0.285);
+        \end{scope}
+      \end{tikzpicture}\\[0.1cm]
+      {\footnotesize\textcolor{midgray}{PCIe card shown; the numbers\\are for the SXM module.}}
     \end{column}
-    \begin{column}{0.71\textwidth}
+    \begin{column}{0.64\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=4.6cm,keepaspectratio]{bandwidth_step}{3}
     \end{column}
   \end{columns}
   \mlsyscredit{Photo: Geekerwan (CC BY 3.0), Wikimedia Commons. Bandwidths: ML Frameworks, \S7.5.2 and table 7.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Strides govern layout inside one memory space, whereas moving tensors between host and device crosses a steep hardware cliff visible on this H100 PCIe card. Under the shroud, the GPU sits beside its on-package HBM3 stacks, while the gold edge connector is the PCIe host link (recalled from Lectures 0 and 6b). Internal HBM3 delivers 3,350 GB/s, and NVLink, NVIDIA's high-bandwidth GPU-to-GPU interconnect, delivers 450 GB/s per direction. PCIe Gen5 x16 delivers 64 GB/s, which is 52 times slower than HBM3. Moving a 4 MB tensor therefore takes 1.2 \textmu s inside HBM versus 62.5 \textmu s over PCIe. Frameworks tag every tensor with a device and reject cross-device operations so costly transfers stay explicit.
+    Rearranging a tensor within one memory can be free, but moving it between memories is not. The photograph shows an H100 card. The GPU and its HBM sit together under the cover, and the gold connector along the bottom edge plugs into the host computer. All data from the CPU enters through that connector, which is called PCIe.
 
-    \notecue{Check}{How should you fix a loop that creates inputs on the CPU and copies them every step? Allocate those tensors directly on the device, or copy them once outside the loop. Leaving creation on the CPU forces repeated PCIe transfers on every iteration.}
+    The chart compares the speeds. The bar for the host link is barely visible, because it is 52 times slower than HBM. NVLink, NVIDIA's direct connection between GPUs, falls in between. A 4 MB tensor that moves inside HBM in 1.2 \textmu s needs 62.5 \textmu s to cross PCIe.
 
-    \notecue{Next}{Next, calculate the transfer time for one ImageNet batch over PCIe.}
+    Because crossing is so costly, frameworks label every tensor with its device and refuse to mix devices in one operation. You must request the copy yourself.
+
+    \notecue{Check}{A training loop creates a tensor on the CPU in every step and copies it over. What should change? Create it directly on the GPU, or copy it once before the loop.}
   }
 \end{frame}
 
@@ -972,27 +961,27 @@
       \uncover<4->{Inside HBM: 11.5\,\textmu s. Free only if overlapped.}
     \end{column}
   \end{columns}
-  \vspace{0.3cm}
+  \vspace{0.6cm}
   \centering
   \uncover<3->{
   \begin{tikzpicture}[font=\footnotesize, >={Stealth[length=2mm]},
       bx/.style={rounded corners=2.5pt, minimum height=0.7cm, inner xsep=8pt, align=center, text=darktext, line width=0.9pt}]
-    \node[bx, draw=midgray, fill=vlightgray!30] (cpu) at (0,0) {\textbf{Host DRAM}\\38.5 MB batch};
-    \node[bx, draw=BlueLine, fill=BlueL] (gpu) at (7.8,0) {\textbf{GPU HBM3}\\3.35 TB/s (11.5\,\textmu s)};
-    \draw[->, VioletLine, line width=1.6pt] (cpu) -- node[above, font=\footnotesize\bfseries, text=VioletLine] {PCIe Gen5 x16 (64 GB/s)} node[below, font=\footnotesize\bfseries, text=mlsysaccent] {0.6 ms (52$\times$ slower)} (gpu);
+    \node[bx, draw=midgray, fill=vlightgray!30] (cpu) at (0,0) {\textbf{Host DRAM}};
+    \node[bx, draw=BlueLine, fill=BlueL] (gpu) at (7.8,0) {\textbf{GPU HBM3}};
+    \draw[->, VioletLine, line width=1.6pt] (cpu) -- node[above, font=\footnotesize\bfseries, text=VioletLine] {PCIe Gen5 x16} node[below, font=\footnotesize\bfseries, text=VioletLine] {0.6 ms} (gpu);
   \end{tikzpicture}}
   \mlsyscredit{ML Frameworks, \S7.5.3. Bandwidth-only lower bounds; real transfers add protocol and synchronization costs.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Apply that 52-fold gap to a full ImageNet batch. Before reading on, compute the bandwidth lower bound for copying 64 FP32 images of size $224 \times 224 \times 3$ over PCIe Gen5 x16 at 64 GB/s, and compare it against HBM3 at 3.35 TB/s.
+    How much does that slow link cost for a realistic batch? Take 64 color images of the usual ImageNet size, stored as 32-bit numbers. Estimate how long the copy takes over PCIe, and compare it with the same movement inside HBM.
 
-    \notecue{Check}{Multiplying the dimensions by 4 bytes per value gives $64 \times 224 \times 224 \times 3 \times 4\text{ bytes} \approx 38.5\text{ MB}$. Dividing by PCIe Gen5 x16's 64 GB/s yields 0.6 ms per batch. Inside HBM3, the same 38.5 MB moves in 11.5 \textmu s, which is 52 times faster. Whether 0.6 ms hurts depends on compute time. Hidden behind a 5 ms step it costs zero, run serially it adds 12 percent, and against a 0.5 ms step the copy exceeds computation.}
+    \notecue{Check}{Each number takes 4 bytes, so the batch is about 38.5 MB. At 64 GB/s it crosses in about 0.6 ms. Inside HBM the same bytes would move in 11.5 \textmu s.}
 
-    \notecue{Watch for}{Do not compare copy time against raw FLOP counts. Compare it against actual per-batch compute duration.}
+    Is 0.6 ms a problem? That depends on the computation beside it. If the GPU computes for 5 ms and waits for the copy first, the step becomes 12 percent longer. If the GPU computes for only 0.5 ms, the copy takes longer than the work itself. If the copy happens during the computation, it can cost nothing.
 
-    \notecue{Teach}{Give 45 seconds solo before revealing the arithmetic. In a 50-minute class, skip this slide and mention the 0.6 ms transfer time on the next slide.}
+    \notecue{Watch for}{These are best-case times from bandwidth alone. Real transfers take somewhat longer.}
 
-    \notecue{Next}{Next, overlap PCIe copies with GPU compute using pinned memory and separate streams.}
+    \notecue{Teach}{Give 45 seconds alone before revealing the arithmetic. In a 50-minute class, skip this slide and mention the 0.6 ms copy on the next one.}
   }
 \end{frame}
 
@@ -1020,11 +1009,11 @@
   \mlsyscredit{ML Frameworks, \S7.5.2 and listing 13.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Because every training batch must still cross PCIe, the way to hide transfer time (violet) behind GPU compute (orange) is to run them concurrently. Serial execution copies each batch before computing it, paying the sum on every step. Overlapped execution uses a separate CUDA stream, an independent GPU command queue, to drive the GPU's dedicated transfer hardware (the copy engine) for batch $i+1$ while compute units process batch $i$, so step time approaches $\max(T_{\text{copy}}, T_{\text{compute}})$. Overlap requires two conditions. Host buffers must be pinned (page-locked) so direct memory access (DMA), hardware transfers that bypass the CPU, avoids synchronous OS staging, and the loop must avoid accidental CPU-GPU synchronizations such as \texttt{.item()}, tensor prints, or \texttt{torch.cuda.synchronize()}.
+    Every batch has to cross the slow link, but the GPU does not have to stand still while it does. In the top row, each batch is copied and then computed, so every step pays for both. In the bottom row, the GPU computes one batch while the next is already on its way. Each step then takes only as long as the slower of the two.
 
-    \notecue{Check}{What happens when a training loop logs \texttt{loss.item()} on every iteration? A single scalar log looks harmless, yet each call forces the host to wait for the GPU, collapsing the overlapped timeline back to serial execution.}
+    This works because the GPU has separate hardware for copying, the copy engine. Two things are needed to use it. The copy must go in its own stream, which is an independent queue of work for the GPU. The batch must also sit in pinned host memory, which the operating system does not move, so the copy engine can read it directly.
 
-    \notecue{Next}{Next, inspect how PyTorch's \texttt{DataLoader} wires workers, prefetching, pinning, and asynchronous copies.}
+    \notecue{Check}{What happens if the loop prints \texttt{loss.item()} on every step? It looks harmless, but the host needs the finished value, so it stops until the GPU is done. The overlap is lost, and we are back in the top row.}
   }
 \end{frame}
 
@@ -1032,7 +1021,8 @@
   \begin{columns}[c]
     \begin{column}{0.58\textwidth}
       \begin{codebox}[\footnotesize]
-        \cn{loader = DataLoader(dataset, batch\_size=64,}
+        \cn{loader = DataLoader(}
+        \cn{\ \ \ \ dataset, batch\_size=64,}
         \cl{1|handout:0}{\ \ \ \ num\_workers=4,\ \ \ \ \ \cc{ processes}}
         \cl{2|handout:0}{\ \ \ \ prefetch\_factor=2,\ \cc{ per worker}}
         \cl{3|handout:0}{\ \ \ \ pin\_memory=True)\ \ \cc{ page-locked}}
@@ -1062,13 +1052,13 @@
   \mlsyscredit{ML Frameworks, listing 15 and \S7.5.3. TinyTorch module 05 builds a DataLoader.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    In practice, PyTorch's \texttt{DataLoader} (Listing 15, \S7.5.3; TinyTorch module 05) wires that overlapped pipeline from four arguments. Setting \texttt{num\_workers=4} spawns four CPU processes for parallel decoding, and \texttt{prefetch\_factor=2} queues two batches per worker, keeping eight batches in host RAM. Setting \texttt{pin\_memory=True} uses page-locked DMA buffers, and \texttt{.to("cuda", non\_blocking=True)} dispatches asynchronous PCIe copies overlapping compute. Feeding 1,000 raw RGB images/s (three color channels at one byte per channel at $224 \times 224$, a quarter the byte width of single-precision floating point) requires 150.5 MB/s; Lecture 4b sized the workers, and this API connects them. Section 4 showed that the 52-fold HBM-to-PCIe gap makes placement, pinning, and overlap decide whether copies stall training.
+    You rarely have to build this overlap yourself, because PyTorch's \texttt{DataLoader} sets up most of it. Follow the drawing from top to bottom. Four worker processes read and prepare images in parallel. Each keeps two batches ready, which makes eight waiting in host memory. A slow image then does not stall the GPU, because other batches are already prepared. Finished batches move into pinned memory, and \texttt{non\_blocking=True} lets the copy proceed while the host continues.
 
-    \notecue{Watch for}{Adding excess workers duplicates dataset metadata in host RAM and adds scheduling overhead once the GPU is already fed.}
+    Lecture 4b worked out how many workers a GPU needs, and this is where that number goes. You will build a simple loader in TinyTorch module 05.
 
-    \notecue{Teach}{Skip in a 50-minute class, and close Devices by reiterating the 52-fold PCIe gap and the value of placement, pinning, and overlap.}
+    \notecue{Watch for}{More workers are not always better. Each takes host memory, and once the GPU is kept busy, extra workers only add overhead.}
 
-    \notecue{Next}{Next, Section 5 traces all three framework decisions inside one concrete training step.}
+    \notecue{Teach}{Skip in a 50-minute class. Close Devices by repeating that the host link is 52 times slower than HBM, so place data once, pin it, and overlap the copies.}
   }
 \end{frame}
 
@@ -1077,9 +1067,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 5 brings execution, autodiff, and device abstraction together inside the smallest complete training step from the chapter to measure where one step's time goes.
-
-  \notecue{Next}{Next, trace all three decisions line by line across one compact training loop.}
+  We have studied the three decisions separately, but a real program makes all of them at once. In this last section we follow one small training step from beginning to end and ask where its time goes.
 }
 \mlsysdivider{Where does one training step's time go?}{ML Frameworks, \S7.7 and \S7.9}
 \section{One Step}
@@ -1087,6 +1075,8 @@
 \begin{frame}{One training step exercises all three decisions}
   \begin{columns}[c]
     \begin{column}{0.49\textwidth}
+      \begin{minipage}[c]{3.5cm}\safeimg[trim=22bp 154bp 286bp 75bp,clip,width=3.4cm]{mnist-examples.png}\end{minipage}\hfill
+      \begin{minipage}[c]{3.2cm}\raggedright\footnotesize\textcolor{midgray}{One batch \texttt{x}: 32 handwritten digits}\end{minipage}\par\vspace{0.2cm}
       \begin{codebox}[\footnotesize]
         \cn{optimizer.zero\_grad()}
         \cl{1-2|handout:0}{h = torch.relu(x @ W1 + b1)}
@@ -1098,23 +1088,25 @@
     \end{column}
     \begin{column}{0.48\textwidth}
       \centering
-      \begin{tikzpicture}[font=\scriptsize,
-          ln/.style={rounded corners=2.5pt, minimum width=6.1cm, minimum height=0.68cm, align=left, text width=5.8cm, inner sep=4pt, text=darktext, line width=1pt}]
-        \uncover<1->{\node[ln, draw=OrangeLine, fill=OrangeL] at (0,2.4) {\textbf{\textcolor{OrangeLine}{1.\ Execution:}} 3 eager launches per layer (matmul, add, ReLU).};}
-        \uncover<2->{\node[ln, draw=GreenLine, fill=GreenL]   at (0,1.45) {\textbf{\textcolor{GreenLine}{2.\ Abstraction:}} cuBLAS selects a GEMM for $32{\times}784{\times}128$.};}
-        \uncover<3->{\node[ln, draw=BlueLine, fill=BlueL]     at (0,0.5) {\textbf{\textcolor{BlueLine}{3.\ Differentiation:}} reverse tape reads saved \texttt{x} and \texttt{h}.};}
-        \uncover<4->{\node[ln, draw=VioletLine, fill=VioletL] at (0,-0.45) {\textbf{\textcolor{VioletLine}{4.\ Optimizer:}} Adam streams 28 B/param (2.85 MB total).};}
+      \begin{tikzpicture}[font=\footnotesize,
+          ln/.style={rounded corners=2.5pt, minimum height=1.05cm, align=left, text width=6.2cm, inner sep=5pt, text=darktext, line width=1pt}]
+        \uncover<1->{\node[ln, draw=OrangeLine, fill=OrangeL] at (0,3.75) {\textbf{\textcolor{OrangeLine}{1.\ Execution:}} the \texttt{h} line launches three kernels (multiply, add, ReLU).};}
+        \uncover<2->{\node[ln, draw=GreenLine, fill=GreenL]   at (0,2.5) {\textbf{\textcolor{GreenLine}{2.\ Abstraction:}} on this GPU, \texttt{@} runs a cuBLAS matrix-multiply kernel.};}
+        \uncover<3->{\node[ln, draw=BlueLine, fill=BlueL]     at (0,1.25) {\textbf{\textcolor{BlueLine}{3.\ Differentiation:}} \texttt{backward()} reads the saved \texttt{x} and \texttt{h}.};}
+        \uncover<4->{\node[ln, draw=VioletLine, fill=VioletL] at (0,0) {\textbf{\textcolor{VioletLine}{Then the update:}} Adam moves 28 bytes per parameter, 2.85 MB.};}
       \end{tikzpicture}
     \end{column}
   \end{columns}
-  \mlsyscredit{ML Frameworks, \S7.7: the two-layer MNIST network (784, 128, 10) at batch 32, FP32, on an H100.}
+  \mlsyscredit{ML Frameworks, \S7.7: the two-layer MNIST network (784, 128, 10) at batch 32, FP32, on an H100. Digits: Josef Steppan (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Follow all three decisions through a two-layer version of Lecture 5's MNIST classifier (784, 128, 10) at batch 32 in FP32 on an H100. For execution, \texttt{torch.relu(x @ W1 + b1)} issues 3 eager kernels, writing intermediates to HBM and appending tape nodes. For abstraction, the dispatcher routes the CUDA FP32 multiply to cuBLAS, NVIDIA's tuned linear-algebra library, for a $32 \times 784 \times 128$ GEMM; NVIDIA's matrix-multiply Tensor Cores (Lecture 8b) engage only under TensorFloat-32 (TF32) or 16-bit types. For differentiation, \texttt{loss.backward()} reads saved \texttt{x} and \texttt{h} for \texttt{W2}, the ReLU mask, and \texttt{W1}, skipping \texttt{x}'s gradient. FP32 Adam reads 4 tensors and writes 3, streaming 28 bytes per parameter, or 2.85 MB across 101,770 parameters; larger models use PyTorch's \texttt{nn.Module} container to group weights for \texttt{model.parameters()} discovery and \texttt{state\_dict()} saving.
+    This is the handwritten-digit classifier from Lecture 5, cut down to two layers. The six lines on the left are one complete training step, and each of our three decisions appears in them.
 
-    \notecue{Check}{Which single Python line launches the most GPU kernels? Although the first forward line looks dense, \texttt{loss.backward()} launches the most because it expands into kernels for every backward node on the tape.}
+    The line that computes \texttt{h} looks like one action. Run eagerly, it launches three kernels, for a multiply, an add, and a ReLU. That is the execution decision. The \texttt{@} symbol says only that two matrices are multiplied. The framework sees that they are on an NVIDIA GPU and picks a kernel from cuBLAS, NVIDIA's linear algebra library. That is the abstraction decision. The call to \texttt{backward()} then reads the values of \texttt{x} and \texttt{h} that were saved on the way forward, which is the differentiation decision.
 
-    \notecue{Next}{Next, compare host dispatch time against ideal compute and memory bounds for this step.}
+    Finally, Adam updates the weights. It reads four numbers for each weight and writes three back, so even this small model moves 2.85 MB.
+
+    \notecue{Check}{Which single line of the forward and backward passes launches the most kernels? It is \texttt{loss.backward()}, because that one call runs a backward kernel for each step on the tape.}
   }
 \end{frame}
 
@@ -1126,25 +1118,25 @@
   \mlsyscredit{ML Frameworks, \S7.7.3 (selected forward/backward ops; excludes bias adds, Adam): 67 TFLOP/s, 3.35 TB/s; 5$\times$10\,\textmu s entries + 9$\times$5\,\textmu s launches. Measured: Apple M5 Max, PyTorch 2.14.1, median of 7.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Pricing the selected forward and backward ops (\S7.7.3, omitting bias adds and Adam) shows dispatch swamping the accelerator. Idealized lower bounds put 13.1 MFLOP at roughly 0.2 \textmu s (H100's 67 TFLOP/s FP32 peak) and 1.2 MB at roughly 0.4 \textmu s (3.35 TB/s HBM3); adding Adam's ideal device traffic stays near a microsecond. Four forward Python calls and one \texttt{loss.backward()} C++ entry launching five backward kernels yield 5 entries (10 \textmu s) and 9 launches (5 \textmu s), or 95 \textmu s, over 100 times device work. Section 2's batch-size test on an Apple M5 Max GPU (PyTorch 2.14.1, eager, median of 7 trials, \texttt{images/profile\_frameworks.py}) takes 1.10 ms/step at batch 32 and 0.92 ms/step at batch 1,024, so 32 times more images add zero time.
+    How long does that step take? The top two bars show the least time an H100 would need for the main forward and backward operations, and both are well under a microsecond. The red bar is the host's share. It covers four forward operations and one call to \texttt{backward()}, at 10 \textmu s each, and the nine kernels they launch, at 5 \textmu s each. The total of 95 \textmu s is more than a hundred times the device work.
 
-    \notecue{Check}{Which fix helps most among a faster GPU, \texttt{torch.compile}, and batch 1,024? Compilation or larger batches cut relative overhead; a faster GPU leaves dispatch unchanged.}
+    If the host sets the pace, a larger batch should cost almost nothing. We tried it on a laptop GPU. A batch of 1,024 took no longer than a batch of 32, although it held 32 times as many images.
 
-    \notecue{Watch for}{Laptop host costs exceed the H100 model and vary across runs on a shared machine, so read the flat batch-size ratio rather than raw milliseconds.}
+    \notecue{Check}{What would help most, a faster GPU, compiling, or a larger batch? Compiling and larger batches both spend fewer launches on each image. A faster GPU shortens only the bars that are already tiny.}
 
-    \notecue{Next}{Next, apply a systems filter to choose between two framework deployment paths.}
+    \notecue{Watch for}{The bars model an H100, and the timings come from a different machine. Compare the two batch sizes with each other, not with the bars.}
   }
 \end{frame}
 
 \begin{frame}{Discuss: which framework path would you ship?}
-  \mlsysactivity{Discuss}{3 min}
+  \mlsysactivity{Discuss}{2 min}
   \begin{columns}[c]
-    \begin{column}{0.26\textwidth}
-      \centering\safeimg[width=\textwidth,height=1.8cm,keepaspectratio]{intel-nuc.jpg}\\[0.06cm]
-      {\footnotesize\textbf{Target:} CPU embedded Linux}\\[0.04cm]
+    \begin{column}{0.30\textwidth}
+      \centering\safeimg[width=\textwidth,height=3.4cm,keepaspectratio]{intel-nuc.jpg}\\[0.15cm]
+      {\footnotesize\textbf{Target:} embedded Linux, CPU}\\[0.04cm]
       {\footnotesize\textcolor{midgray}{20 ms p99, 256 MB RAM}}
     \end{column}
-    \begin{column}{0.71\textwidth}
+    \begin{column}{0.67\textwidth}
       \centering
       \renewcommand{\arraystretch}{1.08}
       \small
@@ -1152,33 +1144,21 @@
         \toprule
         \textbf{Path} & \textbf{p99 latency} & \textbf{Peak memory} \\
         \midrule
-        \alt<2->{\colorbox{mlsysaccent!15}{A: PyTorch $\rightarrow$ ONNX Runtime}}{A: PyTorch $\rightarrow$ ONNX Runtime} & 18 ms & 140 MB \\
+        A: PyTorch $\rightarrow$ ONNX Runtime & 18 ms & 140 MB \\
         B: TensorFlow $\rightarrow$ TF Lite & 15 ms & 90 MB \\
         \bottomrule
-      \end{tabular}\\[0.12cm]
-      {\small Your team already maintains PyTorch models and an ONNX export pipeline.}\\[0.08cm]
-      \uncover<2->{\small\bfseries\textcolor{mlsysaccent}{Both pass. Filter on the target first, then weigh the cost of a second stack.}}
+      \end{tabular}\\[0.4cm]
+      {\small Your team already maintains PyTorch models\\and an ONNX export pipeline.}
     \end{column}
   \end{columns}
-  \vspace{-0.04cm}
-  \centering
-  {\scriptsize\setlength{\tabcolsep}{5pt}\begin{tabular}{@{}ccc@{}}
-    \textcolor{OrangeLine}{\textbf{PyTorch:}} eager + \texttt{torch.compile} &
-    \textcolor{BlueLine}{\textbf{TensorFlow:}} \texttt{tf.function} + SavedModel &
-    \textcolor{GreenLine}{\textbf{JAX:}} \texttt{grad}, \texttt{vmap}, \texttt{jit}
-  \end{tabular}}
   \mlsyscredit{ML Frameworks, \S7.8 and \S7.9 (hypothetical project measurements, not general rankings). Photo: Project Kei (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Those runtime costs become lasting commitments when selecting a stack. An embedded Linux CPU (Intel NUC) budgets 20 ms p99 latency (99 of 100 requests under 20 ms) and 256 MB RAM. Path A exports PyTorch to ONNX Runtime, a standalone ONNX engine (18 ms, 140 MB). Path B converts TensorFlow to TensorFlow Lite (TF Lite), its compact embedded runtime (15 ms, 90 MB). For a PyTorch and ONNX team, which path ships?
+    The choice of framework also shapes how a model is shipped. Suppose we must run a vision model on the small computer shown here. It has to answer 99 of every 100 requests within 20 ms, which is what p99 means, and stay within 256 MB of memory. One path exports a PyTorch model to ONNX Runtime. The other converts a TensorFlow model to TensorFlow Lite. The team already works in PyTorch. Decide which path you would ship.
 
-    \notecue{Check}{Select Path A. Both pass the limits, so unused headroom does not justify a second stack and migration cost; Path B tempts on raw numbers alone. Below, PyTorch (\texttt{torch.compile}), TensorFlow (\texttt{tf.function}, SavedModel export format), and JAX (\texttt{grad}, \texttt{vmap} vectorization, \texttt{jit} compilation) summarize the three families.}
+    \notecue{Check}{Path A is the better choice here. Path B has the lower numbers, but both paths meet both limits, and meeting a limit by more earns little. What separates them is the cost of moving the team to a second framework. The answer would change if the limit were 16 ms, or if ONNX Runtime lacked an operation the model needs. JAX, the third major framework, would face the same test.}
 
-    \notecue{Watch for}{The choice flips at 16 ms or on an unsupported ONNX operator. Bare-metal runtimes such as TFLite Micro remove OS dependencies with a fixed arena and compiled model buffer while linking only needed operators, unneeded on Linux. Lecture 13 covers serving runtimes.}
-
-    \notecue{Teach}{Give pairs 90 seconds and take one argument for each path before revealing Path A.}
-
-    \notecue{Next}{Next, tie all three unstated framework decisions back to the Mars Climate Orbiter.}
+    \notecue{Teach}{Give pairs 90 seconds, and take one argument for each path before giving the answer.}
   }
 \end{frame}
 
@@ -1204,31 +1184,40 @@
   \mlsyscredit{Photo: NASA (public domain), Wikimedia Commons. Memory: measured earlier in this lecture.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    We opened with the Mars Climate Orbiter, lost when an interface hid unstated assumptions, and asked what a framework decides and what each decision costs. For when operations run, the small-operation dispatch trap from our overhead and training-step traces costs eager GPT-2 XL decoding 8.6 ms on the host for a 0.9 ms weight read, solved by compilation, fusion, and replay. For what training keeps, autodiff's saved forward activations push ResNet-50 training to a 5.8 GB measured peak (8.4 to 12.4 GB estimated) for 102 MB of weights, managed by checkpointing and batch sizing. For where data lives, PCIe runs 52 times slower than HBM, managed by placement, pinning, and overlap. Before reading on, name from memory the single number you would check first on a new model.
+    We can now return to the orbiter. It was lost because one program made an assumption and nothing in the interface stated it. A framework also makes decisions that our code never states. We asked what each one costs, and this table is our answer.
 
-    \notecue{Check}{Strong first checks are the dispatch overhead ratio for small operations or the activation memory footprint for training, because either can dominate total cost.}
+    When operations run cost GPT-2 XL 8.6 ms of host time for a 0.9 ms weight read. What training keeps raised ResNet-50 to a 5.8 GB peak, although its weights take only 102 MB. Where data lives matters because the link to the host is 52 times slower than the GPU's own memory.
 
-    \notecue{Teach}{Give 30 seconds to write from memory the single number they would check first on a new model.}
+    The last column is the practical part. Each decision has a setting or a call that lets us make it ourselves, and that is what the orbiter's interface lacked.
 
-    \notecue{Next}{Next, consolidate the lecture into four summary takeaways.}
+    \notecue{Check}{Faced with a new model, which number would you check first? For many small operations, start with the overhead ratio. For training, start with the memory held by saved activations.}
+
+    \notecue{Teach}{Give 30 seconds to write down that one number from memory.}
   }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \normalsize
-  \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item Eager code shows the framework one operation at a time, easy to debug at about 15\,\textmu s of host time each.
-    \item A captured graph lets the compiler fuse and plan; compiling pays only after enough runs.
-    \item Reverse mode gets every gradient in one pass by keeping forward values, and those set training memory.
-    \item The host link is 52$\times$ slower than HBM, so place data once, pin it, and overlap the copies.
-  \end{itemize}
+  \begin{takerows}{4}
+  \take{Overhead}{Eager code is easy to debug, but every operation costs the host about 15\,\textmu s.}{\takepic{\foreach \x in {0,0.66,1.32,1.98} {\fill[BlueLine] (\x,0.62) rectangle ++(0.6,0.32); \fill[OrangeLine] (\x+0.5,0.06) rectangle ++(0.12,0.32);}
+    \foreach \x in {0.66,1.32,1.98} \draw[<->,mlsysaccent,line width=1.1pt] (\x,0.22) -- ++(0.46,0);}}
+  \take{Compiling}{Compiling lets the framework combine operations, but pays off only after many runs.}{\takepic{\foreach \x in {0.02,0.45,0.88} {\draw[OrangeLine,fill=OrangeL,line width=0.9pt,rounded corners=1pt] (\x,0.68) rectangle ++(0.34,0.3); \draw[BlueLine,line width=0.9pt] (\x+0.1,0.27) -- (\x+0.1,0.66); \draw[RedLine,line width=0.9pt] (\x+0.24,0.27) -- (\x+0.24,0.66);}
+    \draw[BlueLine,fill=BlueL,line width=0.9pt,rounded corners=1pt] (0.02,0.03) rectangle (1.22,0.25);
+    \draw[OrangeLine,fill=OrangeL,line width=0.9pt,rounded corners=1pt] (1.52,0.68) rectangle (2.58,0.98); \draw[BlueLine,line width=0.9pt] (1.8,0.27) -- (1.8,0.66); \draw[RedLine,line width=0.9pt] (2.3,0.27) -- (2.3,0.66);
+    \draw[BlueLine,fill=BlueL,line width=0.9pt,rounded corners=1pt] (1.52,0.03) rectangle (2.58,0.25);}}
+  \take{Autodiff}{Training needs so much memory because the backward pass reads values saved during the forward pass.}{\takepic{\fill[BlueL] (0,0) rectangle (1.3,1); \fill[OrangeL] (1.3,0) rectangle (2.6,1);
+    \draw[BlueLine,line width=1.8pt] (0.05,0.06) .. controls (0.35,0.55) and (0.85,0.72) .. (1.3,0.74) .. controls (1.75,0.72) and (2.25,0.55) .. (2.55,0.06);
+    \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (0.42,0.88) {forward}; \node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt] at (2.1,0.88) {backward};}}
+  \take{Devices}{The host link is 52 times slower than the accelerator's memory, so copy data rarely.}{\takepic{\draw[midgray,line width=0.8pt] (0.02,0) -- (0.02,1);
+    \fill[BlueLine] (0.03,0.58) rectangle (2.6,0.9); \fill[VioletLine] (0.03,0.1) rectangle (0.08,0.42);
+    \node[font=\scriptsize\bfseries,text=VioletLine,anchor=west,inner sep=1pt] at (0.16,0.26) {52$\times$ slower};}}
+  \end{takerows}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    These four takeaways capture the quantitative rules behind those three decisions. Eager dispatch costs roughly 15 \textmu s per operation. Graph capture enables kernel fusion and pays back its compile cost only after enough runs. Reverse-mode automatic differentiation saves forward activations that dominate training memory. Finally, the 52-fold PCIe bandwidth gap demands explicit placement, pinned memory, and copy-compute overlap. Mark the takeaway you could least explain tomorrow and reread that section first.
+    If you remember four things from today, let them be these. Eager code is easy to work with because it runs one line at a time, and it is slow on small operations for the same reason. A graph lets the compiler combine operations, but compiling has to be earned back over many runs. Reverse mode gives every gradient in one pass, and the price is keeping the forward values, which is why training needs so much memory. Finally, the link to the host is slow, so move data across it rarely and while the GPU is busy.
 
-    \notecue{Teach}{Ask the class to star the takeaway they could least explain tomorrow and reread that section first.}
+    Choose the one you would find hardest to explain tomorrow, and reread that section first.
 
-    \notecue{Next}{Next, consider three open framework design questions.}
+    \notecue{Teach}{Ask the class to star the takeaway they could least explain tomorrow.}
   }
 \end{frame}
 
@@ -1241,11 +1230,11 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    None of these three engineering questions has a fixed answer. Compiling by default trades researcher iteration speed against steady throughput, which is why PyTorch kept compilation opt-in. Activation checkpointing adds recomputation overhead whenever arithmetic is already the limiting factor. Standardizing on a small operator core such as ONNX's 203 operators eases hardware bring-up yet lags newly invented research operations. Pick one prompt and write two sentences defending a stance.
+    These questions do not have settled answers, and each grows out of a trade we saw today. Compiling by default would speed up long runs and slow down everyone who is still editing code. PyTorch leaves the choice to the user. Checkpointing saves memory by repeating arithmetic, so it makes little sense when memory is plentiful and arithmetic is already the limit. A small standard set of operators would make new hardware easier to support, but new research often needs an operation that is not yet in the set.
 
-    \notecue{Teach}{Have the class pick one prompt and write two sentences defending a stance, or skip this slide in a 50-minute class.}
+    Choose one question and defend a position in two sentences.
 
-    \notecue{Next}{Next, review the chapter readings, interactive figures, and TinyTorch labs.}
+    \notecue{Teach}{Have the class choose one question and write two sentences, or skip this slide in a 50-minute class.}
   }
 \end{frame}
 
@@ -1262,9 +1251,9 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Start with Chapter 7 (\S7.1 to \S7.7, \S7.9, \S7.10), Napkin Math 7.1 and 7.2, and the three interactive Explore figures on dispatch overhead, allocator fragmentation, and tensor strides. TinyTorch modules 01, 05, and 06 implement eager tensors, a batched DataLoader, and the autograd tape in code. Primary readings cover PyTorch's eager runtime and caching allocator (Paszke et al., 2019), \texttt{torch.compile} guards and breaks (Ansel et al., 2024), and forward versus reverse automatic differentiation (Baydin et al., 2018). The list closes with the 1999 NASA orbiter report and Horace He's 2022 profiler essay.
+    The chapter covers everything we did today in more depth, and the two Napkin Math boxes are good practice for the overhead estimates. If one idea is still unclear, try its interactive figure first. There is one for dispatch overhead, one for the memory pool, and one for strides. To see how the pieces are made, build them in TinyTorch, where three modules cover tensors, the data loader, and the tape.
 
-    \notecue{Next}{Next, preview Lecture 8, which scales today's single step into a full training run.}
+    Among the papers, Paszke and colleagues explain the design of eager PyTorch, and Ansel and colleagues explain how \texttt{torch.compile} captures graphs. Baydin and colleagues survey automatic differentiation. Horace He's essay is the easiest place to start, and it is the source of the profiler recordings we saw.
   }
 \end{frame}
 
@@ -1274,9 +1263,9 @@
   {\LARGE\bfseries Why does training cost so much more\\than inference, and what decides\\whether a step fits on one accelerator?\par}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Today traced one training step through the framework, whereas a real training run repeats that step millions of times. Lecture 8 prices an entire training run in time, energy, and step memory, and Lecture 8b makes an oversized step fit on one accelerator.
+    Today we followed a single training step. A real training run repeats that step a very large number of times, and every cost we measured is paid each time. Lecture 8 asks how long such a run takes and how much memory one step needs. Lecture 8b then shows how to make a step fit when it is too large for one accelerator.
 
-    \notecue{Next}{Next, read Chapter 8 (Model Training) before Lecture 8.}
+    \notecue{Next}{Read the Model Training chapter before Lecture 8, and keep one question in mind. Why should training cost so much more than running the finished model?}
   }
 \end{frame}
 

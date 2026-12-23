@@ -302,7 +302,7 @@ Recheck the shared controller and packaged chapter endpoints with:
 python3 binder/tools/scripts/check_original_player.py
 python3 binder/tools/scripts/check_original_player_speed.py
 python3 binder/tools/scripts/check_original_figures.py --build-root books/_build/parallel/RUN
-python3 binder/tools/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
+python3 books/shared/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
 ```
 
 The endpoint checker opens the targeted Explore view without autoplay, visits
@@ -500,7 +500,7 @@ Keep the artwork index and screenshots outside version control. The authored
 manifests, generated registry, and volume JavaScript bundles are versioned.
 
 Run the Quarto format and compiler tests together with
-`python3 -m pytest binder/tests/test_figure_explore.py binder/tests/test_figure_explore_compiler.py binder/tests/test_diagram_determinism.py -q`.
+`python3 -m pytest binder/tests/book/figures/test_figure_explore.py binder/tests/book/figures/test_figure_explore_compiler.py binder/tests/book/figures/test_diagram_determinism.py -q`.
 The browser QA utility is `binder/tools/scripts/check_figure_explore_browser.cjs`;
 its `--help` describes the build tree, Playwright module, and output options.
 Its report separates automated checks from human visual and pedagogical review.
@@ -570,7 +570,7 @@ runs after the deferred lesson factories have loaded.
 
 ## Verification
 
-Run `python3 -m pytest binder/tests/test_figure_explore.py -q` from the repo root.
+Run `python3 -m pytest binder/tests/book/figures/test_figure_explore.py -q` from the repo root.
 These tests render actual Quarto HTML, LaTeX, and EPUB, verify shipped assets,
 and check unknown/mismatched enrollment fails closed. Full chapter builds and
 browser checks cover the actual diagram, theme, keyboard tabs, no-JS/print

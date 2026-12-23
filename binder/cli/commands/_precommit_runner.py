@@ -1,0 +1,778 @@
+"""Single-process batched pre-commit validator orchestrator for Binder.
+
+Provides:
+  - ``CorpusCache``: per-run shared in-memory cache of discovered QMD lists,
+    file text, and parsed bibliography keys.
+  - ``StagedPartition``: partitions staged file paths into exact file classes
+    and escalation triggers (matching the Wave A ``books/config/binder/`` and
+    ``books/vol2/15_sustainable_ai/data/`` canonical paths).
+  - ``ScopeSpec`` & ``SCOPE_SPECS``: exhaustive classification of every active
+    ``default=True`` scope in ``ValidateCommand.GROUPS`` plus the two opt-in
+    pre-commit scopes (``figures:print-scale`` and ``figures:explore-bindings``).
+  - ``PreCommitRunner``: routes each scope with exact ``FILE_LOCAL``,
+    ``VOLUME_LOCAL``, or ``CORPUS_GLOBAL`` locality and escalation rules inside
+    a single Python process.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+from argparse import Namespace
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Optional, Sequence
+
+from binder.cli.commands._validation_targets import is_chapter_qmd, staged_deletions
+from binder.cli.core.project_config import DEFAULT_RULE_FILES
+from binder.cli.core.qmd import GENERATED_DIRS, iter_qmd_files
+from binder.topics.check import Check as TopicCheck
+from binder.topics.registry import CHECKS as TOPIC_CHECKS
+
+VOLUME_NAMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
+_VOLUME_SET = frozenset(VOLUME_NAMES)
+_RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+_DATASET_EXTS = frozenset({".csv", ".tsv", ".parquet", ".feather", ".npy", ".npz", ".pkl", ".xlsx"})
+_KNOWN_RULE_FILES = frozenset(DEFAULT_RULE_FILES)
+_RULES = "books/config/binder/rules/"
+_BASELINES = "books/config/binder/baselines/"
+# Markers in ``StagedPartition.changed`` for a commit that deletes files of the book.
+DELETED_FILE = "<deleted file>"
+DELETED_IMAGE = "<deleted image>"
+_NON_READER_JSON_NAMES = frozenset({"datapackage.json", "epoch_sustainability_manifest.json"})
+_VOL_RE = re.compile(r"^vol[1-4]$")
+
+
+class Locality(str, Enum):
+    """Execution locality tier for a validator scope."""
+
+    FILE_LOCAL = "FILE_LOCAL"
+    VOLUME_LOCAL = "VOLUME_LOCAL"
+    CORPUS_GLOBAL = "CORPUS_GLOBAL"
+    SPECIALIZED_HOOK = "SPECIALIZED_HOOK"
+
+
+@dataclass
+class CorpusCache:
+    """Per-run in-memory cache shared across all scopes in one pre-commit run."""
+
+    repo_root: Path
+    book_dir: Path
+    chapter_qmds_all: list[Path] | None = None
+    text_by_path: dict[Path, str] = field(default_factory=dict)
+
+    def read_text(self, path: Path) -> str:
+        """Read UTF-8 text from *path* once and cache by resolved path."""
+        try:
+            key = path.resolve()
+        except OSError:
+            key = path
+        cached = self.text_by_path.get(key)
+        if cached is not None:
+            return cached
+        text = path.read_text(encoding="utf-8")
+        self.text_by_path[key] = text
+        return text
+
+    def get_chapter_qmds_all(self) -> list[Path]:
+        """Return all chapter QMD files under ``book_dir`` (computed lazily once)."""
+        if self.chapter_qmds_all is None:
+            self.chapter_qmds_all = [
+                p for p in iter_qmd_files(self.book_dir) if is_chapter_qmd(p)
+            ]
+        return list(self.chapter_qmds_all)
+
+
+def _volume_of(path: Path, book_dir: Path, repo_root: Path | None = None) -> str | None:
+    """Return ``vol1``..``vol4`` only when *path* is anchored under ``books/<vol>``."""
+    resolved = path.resolve()
+    resolved_book = book_dir.resolve()
+    try:
+        rel = resolved.relative_to(resolved_book)
+    except ValueError:
+        rel = None
+    if rel is not None:
+        if rel.parts and rel.parts[0] in _VOLUME_SET:
+            return rel.parts[0]
+        if (
+            len(rel.parts) >= 2
+            and rel.parts[0] == "books"
+            and rel.parts[1] in _VOLUME_SET
+        ):
+            return rel.parts[1]
+        return None
+    if repo_root is not None:
+        try:
+            rel_repo = resolved.relative_to(repo_root.resolve())
+        except ValueError:
+            return None
+        if (
+            len(rel_repo.parts) >= 2
+            and rel_repo.parts[0] == "books"
+            and rel_repo.parts[1] in _VOLUME_SET
+        ):
+            return rel_repo.parts[1]
+    return None
+
+
+def _rel_posix(path: Path, root: Path) -> str:
+    """Return POSIX path relative to *root*, or full POSIX path when outside."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _expand_input_paths(
+    repo_root: Path,
+    raw_files: Sequence[str | Path],
+    *,
+    staged_deleted: set[Path] | None = None,
+) -> list[Path]:
+    """Resolve input files/directories into deduplicated existing file Paths.
+
+    Raises ``ValueError`` if any explicit path does not exist on disk and is not
+    a staged git deletion.
+    """
+    deleted_set = staged_deleted or set()
+    resolved_files: list[Path] = []
+    for raw in raw_files:
+        p = Path(raw)
+        if p.is_absolute():
+            cand = p.resolve()
+            if not cand.exists():
+                if cand in deleted_set:
+                    continue
+                raise ValueError(f"Path not found: {raw}")
+            p = cand
+        else:
+            cand_repo = (repo_root / p).resolve()
+            cand_cwd = (Path.cwd() / p).resolve()
+            if cand_repo.exists():
+                p = cand_repo
+            elif cand_cwd.exists():
+                p = cand_cwd
+            else:
+                if cand_repo in deleted_set or cand_cwd in deleted_set:
+                    continue
+                raise ValueError(f"Path not found: {raw}")
+        if p.is_file():
+            resolved_files.append(p)
+        elif p.is_dir():
+            for dirpath, dirnames, filenames in os.walk(p):
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d not in GENERATED_DIRS and not d.endswith("_files")
+                ]
+                for fname in sorted(filenames):
+                    resolved_files.append((Path(dirpath) / fname).resolve())
+    return list(dict.fromkeys(resolved_files))
+
+
+@dataclass(frozen=True)
+class StagedPartition:
+    """The files of a commit, sorted by kind."""
+
+    full_corpus: bool
+    all_paths: tuple[Path, ...]
+    chapter_qmds: tuple[Path, ...]
+    raw_book_qmds: tuple[Path, ...]
+    notation_qmds: tuple[Path, ...]
+    concept_ymls: tuple[Path, ...]
+    book_jsons: tuple[Path, ...]
+    raster_images: tuple[Path, ...]
+    svg_files: tuple[Path, ...]
+    dataset_files: tuple[Path, ...]
+    touched_volumes: tuple[str, ...]
+    changed: frozenset[str] = frozenset()  # repository paths, and the two DELETED markers
+    has_deleted_book_files: bool = False
+
+    def includes(self, triggers: Sequence[str]) -> bool:
+        """Return True if a trigger changed: a file, or any file in a folder that ends in "/"."""
+        return any(
+            path == trigger or (trigger.endswith("/") and path.startswith(trigger))
+            for trigger in triggers
+            for path in self.changed
+        )
+
+    @classmethod
+    def from_inputs(
+        cls,
+        repo_root: Path,
+        book_dir: Path,
+        raw_files: Sequence[str | Path],
+        *,
+        force_full: bool = False,
+        staged_deleted: Sequence[Path] | None = None,
+    ) -> "StagedPartition":
+        """Sort the paths given on the command line."""
+        resolved_repo = repo_root.resolve()
+        resolved_book = book_dir.resolve()
+        if staged_deleted is not None:
+            deleted_all = tuple(dict.fromkeys(Path(p).resolve() for p in staged_deleted))
+        elif not force_full and raw_files:
+            deleted_all = tuple(sorted(staged_deletions(resolved_repo)))
+        else:
+            deleted_all = ()
+        deleted_set = set(deleted_all)
+
+        expanded = (
+            _expand_input_paths(resolved_repo, raw_files, staged_deleted=deleted_set)
+            if raw_files
+            else []
+        )
+        full_corpus = bool(force_full or not raw_files)
+
+        chapter_qmds: list[Path] = []
+        raw_book_qmds: list[Path] = []
+        notation_qmds: list[Path] = []
+        concept_ymls: list[Path] = []
+        book_jsons: list[Path] = []
+        raster_images: list[Path] = []
+        svg_files: list[Path] = []
+        dataset_files: list[Path] = []
+
+        touched_vols: set[str] = set()
+
+        changed: set[str] = set()
+
+        deleted_book_paths = tuple(
+            p for p in deleted_all if resolved_book in p.parents
+        )
+        has_deleted_book_files = bool(deleted_book_paths)
+        for deleted in deleted_book_paths:
+            changed.add(DELETED_FILE)
+            if deleted.suffix.lower() in _RASTER_EXTS | {".svg"}:
+                changed.add(DELETED_IMAGE)
+            volume = _volume_of(deleted, resolved_book, resolved_repo)
+            if volume in _VOLUME_SET:
+                touched_vols.add(volume)
+
+        for path in expanded:
+            rel_repo = _rel_posix(path, resolved_repo)
+            in_books = path == resolved_book or resolved_book in path.parents
+            rel_book = _rel_posix(path, resolved_book) if in_books else ""
+            suffix = path.suffix.lower()
+            vol = _volume_of(path, resolved_book, resolved_repo) if in_books else None
+
+            name = f"books/{rel_book}" if in_books else rel_repo
+            changed.add(name)
+            # A new rule file that no check names yet might affect any of them.
+            unknown_rule = name.startswith(_RULES) and path.name not in _KNOWN_RULE_FILES
+            if name == "books/config/binder/binder.yaml" or unknown_rule:
+                full_corpus = True
+
+            if not in_books:
+                continue
+
+            if suffix == ".qmd":
+                raw_book_qmds.append(path)
+                if is_chapter_qmd(path):
+                    chapter_qmds.append(path)
+                if vol in _VOLUME_SET:
+                    touched_vols.add(vol)
+                if rel_book.endswith("frontmatter/notation.qmd"):
+                    notation_qmds.append(path)
+            elif path.name.endswith("_concepts.yml"):
+                concept_ymls.append(path)
+                if vol in _VOLUME_SET:
+                    touched_vols.add(vol)
+            elif suffix == ".json":
+                # Exclude machine-readable manifests and books/config/ files
+                if (
+                    path.name not in _NON_READER_JSON_NAMES
+                    and not rel_book.startswith("config/")
+                    and not rel_book.startswith("_extensions/")
+                ):
+                    book_jsons.append(path)
+            elif suffix in _RASTER_EXTS:
+                raster_images.append(path)
+            elif suffix == ".svg":
+                svg_files.append(path)
+            elif suffix in _DATASET_EXTS:
+                dataset_files.append(path)
+
+        return cls(
+            full_corpus=full_corpus,
+            all_paths=tuple(expanded),
+            chapter_qmds=tuple(chapter_qmds),
+            raw_book_qmds=tuple(raw_book_qmds),
+            notation_qmds=tuple(notation_qmds),
+            concept_ymls=tuple(concept_ymls),
+            book_jsons=tuple(book_jsons),
+            raster_images=tuple(raster_images),
+            svg_files=tuple(svg_files),
+            dataset_files=tuple(dataset_files),
+            touched_volumes=tuple(sorted(touched_vols)),
+            changed=frozenset(changed),
+            has_deleted_book_files=has_deleted_book_files,
+        )
+
+
+@dataclass(frozen=True)
+class ScopeSpec:
+    """Declarative routing specification for one ``(group, scope)`` pair."""
+
+    group: str
+    scope: str
+    locality: Locality
+    target_kind: str = "chapter_qmds"
+    escalate_on: tuple[str, ...] = ()
+    opt_in_precommit: bool = False
+    notes: str = ""
+
+
+# Execution order mirrors `.pre-commit-config.yaml`: structural checks first,
+# content/markup/code checks middle, prose/style/notation/index last.
+EXECUTION_GROUP_ORDER: tuple[str, ...] = (
+    "headers",
+    "structure",
+    "labels",
+    "refs",
+    "footnotes",
+    "figures",
+    "images",
+    "tables",
+    "listings",
+    "markup",
+    "code",
+    "prose",
+    "punctuation",
+    "numbers",
+    "math",
+    "notation",
+    "index",
+    "sources",
+    "registry",
+    "units",
+)
+
+
+def _spec(
+    group: str,
+    scope: str,
+    locality: Locality,
+    target_kind: str = "chapter_qmds",
+    *,
+    escalate_on: tuple[str, ...] = (),
+    opt_in_precommit: bool = False,
+    notes: str = "",
+) -> tuple[tuple[str, str], ScopeSpec]:
+    return (
+        (group, scope),
+        ScopeSpec(
+            group=group,
+            scope=scope,
+            locality=locality,
+            target_kind=target_kind,
+            escalate_on=escalate_on,
+            opt_in_precommit=opt_in_precommit,
+            notes=notes,
+        ),
+    )
+
+
+def _topic_locality(check: TopicCheck) -> Locality:
+    """Return how much of the book a topic check must read after an edit."""
+    if check.suffix != ".qmd" or check.find_in_repo:
+        return Locality.SPECIALIZED_HOOK  # this runner only selects chapters
+    if check.find_across:
+        return Locality.CORPUS_GLOBAL
+    return Locality.VOLUME_LOCAL if check.find_in_volume else Locality.FILE_LOCAL
+
+
+def _topic_escalation(check: TopicCheck) -> tuple[str, ...]:
+    """Return the configuration files that make a topic check read every page again."""
+    triggers = []
+    if check.baseline:
+        triggers.append(_BASELINES + "captions_baseline.json")
+    if check.rule_file:
+        triggers.append(check.rule_file if "/" in check.rule_file else _RULES + check.rule_file)
+    return tuple(triggers)
+
+
+# Exhaustive registry covering every active default=True scope in
+# ValidateCommand.GROUPS plus the opt-in pre-commit scopes
+# (figures:print-scale, figures:explore-bindings).
+SCOPE_SPECS: dict[tuple[str, str], ScopeSpec] = dict(
+    [
+        # ---- SPECIALIZED_HOOK (kept in dedicated hooks / post-build) ----
+        _spec("cli", "contract", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("cli", "volume-entrypoints", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("cli", "binder-canonical", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("cli", "boundary", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("epub", "hygiene", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("pdf", "verify", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("pdf", "numbering", Locality.SPECIALIZED_HOOK, "none"),
+        _spec("pdf", "table-spacing", Locality.SPECIALIZED_HOOK, "none"),
+
+        # ---- checks from binder/topics ----
+        *(
+            _spec(
+                check.group,
+                check.name,
+                _topic_locality(check),
+                "none" if _topic_locality(check) is Locality.SPECIALIZED_HOOK else "chapter_qmds",
+                escalate_on=_topic_escalation(check),
+            )
+            for check in TOPIC_CHECKS
+            if check.default
+        ),
+
+        # ---- Topic checks that need more than their generated entry ----
+        _spec(
+            "numbers",
+            "currency",
+            Locality.FILE_LOCAL,
+            "currency_files",
+            escalate_on=("binder/topics/math/currency.py",),
+        ),
+        _spec(
+            "figures",
+            "files",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on=(DELETED_IMAGE,),
+        ),
+        _spec(
+            "figures",
+            "data-provenance",
+            Locality.FILE_LOCAL,
+            "chapters_and_datasets",
+            escalate_on=(
+                "books/datapackage.json",
+                "books/vol2/15_sustainable_ai/data/epoch_sustainability_manifest.json",
+                "binder/topics/datasets/",
+                DELETED_FILE,
+            ),
+        ),
+        _spec(
+            "figures",
+            "cell-provenance",
+            Locality.FILE_LOCAL,
+            "raw_book_qmds",
+            escalate_on=("binder/topics/datasets/",),
+        ),
+        _spec(
+            "figures",
+            "explore-bindings",
+            Locality.FILE_LOCAL,
+            escalate_on=(
+                "books/_extensions/mlsysbook-ext/figure-explore/",
+                "binder/cli/core/explore_figures.py",
+                "binder/tools/scripts/compile_figure_explore.py",
+                "binder/topics/figures/explore_bindings.py",
+                "binder/tests/book/figures/test_figure_explore_compiler.py",
+            ),
+            opt_in_precommit=True,
+        ),
+        _spec("figures", "print-scale", Locality.FILE_LOCAL, opt_in_precommit=True),
+        _spec("images", "external", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec("registry", "sources", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec(
+            "images",
+            "missing",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            escalate_on=(DELETED_IMAGE,),
+        ),
+        _spec(
+            "refs",
+            "citations",
+            Locality.FILE_LOCAL,
+            "chapter_qmds",
+            notes="Reads the changed pages and the bibliography",
+        ),
+        _spec("bib", "integrity", Locality.SPECIALIZED_HOOK, "none"),  # refs:citations covers edits
+        _spec("sources", "case-studies", Locality.FILE_LOCAL, "chapter_qmds"),
+        _spec(
+            "structure",
+            "pdf-entry-numbering",
+            Locality.FILE_LOCAL,
+            "raw_book_qmds",
+            notes="The first page of a volume is not a chapter",
+        ),
+        _spec("structure", "concept-maps", Locality.VOLUME_LOCAL, "concept_maps"),
+        _spec("refs", "margin-pointers", Locality.VOLUME_LOCAL, "raw_book_qmds"),
+        _spec("notation", "registry", Locality.CORPUS_GLOBAL, "notation_qmds"),
+        _spec("notation", "strict", Locality.VOLUME_LOCAL, "raw_book_qmds"),
+        _spec("notation", "collisions", Locality.FILE_LOCAL, "raw_book_qmds"),
+        _spec("notation", "conventions", Locality.CORPUS_GLOBAL, "raw_book_qmds"),
+    ]
+)
+
+
+def validate_scope_specs(groups: Mapping[str, Sequence[Any]]) -> None:
+    """Assert that every ``default=True`` scope in ``ValidateCommand.GROUPS`` is registered."""
+    live_all: set[tuple[str, str]] = set()
+    live_defaults: set[tuple[str, str]] = set()
+    for group_name, scopes in groups.items():
+        for sc in scopes:
+            key = (group_name, sc.name)
+            live_all.add(key)
+            if getattr(sc, "default", True):
+                live_defaults.add(key)
+
+    missing_defaults = sorted(live_defaults - set(SCOPE_SPECS))
+    if missing_defaults:
+        joined = ", ".join(f"{g}:{s}" for g, s in missing_defaults)
+        raise RuntimeError(
+            f"Unregistered default=True scope(s) missing from _precommit_runner.SCOPE_SPECS: {joined}"
+        )
+
+    stale_specs = sorted(set(SCOPE_SPECS) - live_all)
+    if stale_specs:
+        joined = ", ".join(f"{g}:{s}" for g, s in stale_specs)
+        raise RuntimeError(
+            f"Stale scope(s) in _precommit_runner.SCOPE_SPECS no longer exist in GROUPS: {joined}"
+        )
+
+
+def ordered_consolidated_specs(
+    groups: Mapping[str, Sequence[Any]],
+    *,
+    selected_groups: Optional[set[str]] = None,
+    selected_scopes: Optional[set[str]] = None,
+) -> list[ScopeSpec]:
+    """Return consolidated pre-commit specs in deterministic execution order."""
+    validate_scope_specs(groups)
+    ordered: list[ScopeSpec] = []
+    seen_groups: set[str] = set()
+
+    def _collect_group(group_name: str) -> None:
+        if group_name in seen_groups or group_name not in groups:
+            return
+        seen_groups.add(group_name)
+        if selected_groups is not None and group_name not in selected_groups:
+            return
+        for sc in groups[group_name]:
+            spec = SCOPE_SPECS.get((group_name, sc.name))
+            if spec is None or spec.locality is Locality.SPECIALIZED_HOOK:
+                continue
+            if selected_scopes is not None and spec.scope not in selected_scopes:
+                continue
+            ordered.append(spec)
+
+    for group_name in EXECUTION_GROUP_ORDER:
+        _collect_group(group_name)
+    for group_name in groups:
+        _collect_group(group_name)
+    return ordered
+
+
+def _is_escalated(spec: ScopeSpec, partition: StagedPartition) -> bool:
+    """Return True if the commit makes this check read every page, not only the changed ones."""
+    return partition.full_corpus or partition.includes(spec.escalate_on)
+
+
+def _should_run_corpus_global(spec: ScopeSpec, partition: StagedPartition) -> bool:
+    if partition.full_corpus or partition.has_deleted_book_files or _is_escalated(spec, partition):
+        return True
+    kind = spec.target_kind
+    if kind == "chapter_qmds":
+        return bool(partition.chapter_qmds)
+    if kind == "notation_qmds":
+        return bool(partition.notation_qmds)
+    if kind == "raw_book_qmds":
+        return bool(partition.raw_book_qmds)
+    return True
+
+
+def _should_run_volume_local(spec: ScopeSpec, partition: StagedPartition) -> bool:
+    if partition.full_corpus or partition.has_deleted_book_files:
+        return True
+    if not partition.touched_volumes:
+        return False
+    kind = spec.target_kind
+    if kind == "concept_maps":
+        return bool(partition.raw_book_qmds or partition.concept_ymls)
+    if kind == "raw_book_qmds":
+        return bool(partition.raw_book_qmds)
+    if kind == "chapter_qmds":
+        return bool(partition.chapter_qmds)
+    return True
+
+
+def _merge_results(results: Sequence[Any]) -> Any:
+    """Merge multi-volume ValidationRunResults for one scope into a single result."""
+    if len(results) == 1:
+        return results[0]
+    first = results[0]
+    merged_issues = []
+    for res in results:
+        merged_issues.extend(res.issues)
+    merged = copy.copy(first)
+    merged.files_checked = sum(res.files_checked for res in results)
+    merged.issues = merged_issues
+    merged.elapsed_ms = sum(res.elapsed_ms for res in results)
+    return merged
+
+
+class PreCommitRunner:
+    """Execute all consolidated book validators in one process with shared caching."""
+
+    def __init__(self, validate_cmd: Any) -> None:
+        self.cmd = validate_cmd
+        self.repo_root = validate_cmd.config_manager.root_dir.resolve()
+        self.book_dir = validate_cmd.config_manager.book_dir.resolve()
+
+    def run(
+        self,
+        ns: Namespace,
+        raw_files: Sequence[str | Path],
+        *,
+        force_full: bool = False,
+        selected_groups: Optional[Iterable[str]] = None,
+        selected_scopes: Optional[Iterable[str]] = None,
+    ) -> list[Any]:
+        """Run all applicable consolidated scopes and return ``ValidationRunResult`` list."""
+        group_filter = set(selected_groups) if selected_groups else None
+        scope_filter = set(selected_scopes) if selected_scopes else None
+
+        if group_filter is not None:
+            unknown = sorted(group_filter - set(self.cmd.GROUPS))
+            if unknown:
+                raise ValueError(
+                    f"Unknown check group(s): {', '.join(unknown)}. "
+                    f"Valid groups: {', '.join(sorted(self.cmd.GROUPS))}"
+                )
+
+        specs = ordered_consolidated_specs(
+            self.cmd.GROUPS,
+            selected_groups=group_filter,
+            selected_scopes=scope_filter,
+        )
+
+        partition = StagedPartition.from_inputs(
+            self.repo_root,
+            self.book_dir,
+            raw_files,
+            force_full=force_full,
+        )
+        cache = CorpusCache(repo_root=self.repo_root, book_dir=self.book_dir)
+
+        runs: list[Any] = []
+        self.cmd._reset_run_caches(active=True)
+        self.cmd._corpus_cache = cache
+        # Unify ValidateCommand's text cache with CorpusCache.text_by_path so every
+        # runner and helper module shares a single read-once backing dictionary.
+        self.cmd._text_cache = cache.text_by_path
+        try:
+            for spec in specs:
+                runs.extend(self._dispatch_spec(spec, partition, cache, ns))
+        finally:
+            self.cmd._batch_qmd_files = None
+            self.cmd._target_files = None
+            self.cmd._concept_maps_validate_taxonomy = True
+            self.cmd._corpus_cache = None
+            self.cmd._reset_run_caches(active=False)
+        return runs
+
+    def _clone_ns(self, ns: Namespace, *, files: Sequence[str]) -> Namespace:
+        cloned = copy.copy(ns)
+        cloned.files = list(files)
+        return cloned
+
+    def _run_one(
+        self,
+        spec: ScopeSpec,
+        root: Path,
+        ns: Namespace,
+        *,
+        batch_qmds: Optional[list[Path]] = None,
+        target_files: Optional[list[Path]] = None,
+        concept_maps_validate_taxonomy: bool = True,
+    ) -> list[Any]:
+        self.cmd._batch_qmd_files = batch_qmds
+        self.cmd._target_files = target_files
+        self.cmd._concept_maps_validate_taxonomy = concept_maps_validate_taxonomy
+        try:
+            return self.cmd._run_group(spec.group, [spec.scope], root, ns)
+        finally:
+            self.cmd._batch_qmd_files = None
+            self.cmd._target_files = None
+            self.cmd._concept_maps_validate_taxonomy = True
+
+    def _dispatch_spec(
+        self,
+        spec: ScopeSpec,
+        partition: StagedPartition,
+        cache: CorpusCache,
+        ns: Namespace,
+    ) -> list[Any]:
+        if spec.locality is Locality.CORPUS_GLOBAL:
+            if not _should_run_corpus_global(spec, partition):
+                return []
+            dispatch_ns = self._clone_ns(ns, files=[])
+            return self._run_one(spec, self.book_dir, dispatch_ns)
+
+        if spec.locality is Locality.VOLUME_LOCAL:
+            if not _should_run_volume_local(spec, partition):
+                return []
+            validate_tax = (
+                spec.scope != "concept-maps"
+                or partition.full_corpus
+                or bool(partition.concept_ymls)
+                or partition.has_deleted_book_files
+            )
+            dispatch_ns = self._clone_ns(ns, files=[])
+            if (
+                partition.full_corpus
+                or len(partition.touched_volumes) == len(VOLUME_NAMES)
+                or (partition.has_deleted_book_files and not partition.touched_volumes)
+            ):
+                return self._run_one(
+                    spec,
+                    self.book_dir,
+                    dispatch_ns,
+                    concept_maps_validate_taxonomy=validate_tax,
+                )
+            vol_results: list[Any] = []
+            for vol in partition.touched_volumes:
+                vol_dir = self.book_dir / vol
+                if not vol_dir.is_dir():
+                    continue
+                vol_results.extend(
+                    self._run_one(
+                        spec,
+                        vol_dir,
+                        dispatch_ns,
+                        concept_maps_validate_taxonomy=validate_tax,
+                    )
+                )
+            if not vol_results:
+                return []
+            return [_merge_results(vol_results)]
+
+        # FILE_LOCAL
+        return self._dispatch_file_local(spec, partition, cache, ns)
+
+    def _run_on(self, spec: ScopeSpec, ns: Namespace, **files: list[Path]) -> list[Any]:
+        """Run a check on the files given, or not at all if there are none."""
+        return self._run_one(spec, self.book_dir, ns, **files) if any(files.values()) else []
+
+    def _dispatch_file_local(
+        self,
+        spec: ScopeSpec,
+        partition: StagedPartition,
+        cache: CorpusCache,
+        ns: Namespace,
+    ) -> list[Any]:
+        whole_book = self._clone_ns(ns, files=[])
+        if _is_escalated(spec, partition):
+            return self._run_one(spec, self.book_dir, whole_book)
+        chapters, pages = list(partition.chapter_qmds), list(partition.raw_book_qmds)
+        kind = spec.target_kind
+        if kind == "chapter_qmds":
+            return self._run_on(spec, whole_book, batch_qmds=chapters)
+        if kind == "raw_book_qmds":
+            return self._run_on(spec, whole_book, batch_qmds=pages, target_files=pages)
+        if kind == "chapters_and_datasets":
+            files = [*pages, *partition.dataset_files]
+            return self._run_on(spec, whole_book, target_files=files)
+        if kind == "currency_files":
+            files = [*pages, *partition.book_jsons, *partition.svg_files]
+            return self._run_on(spec, whole_book, target_files=files)
+        raise ValueError(f"Unsupported target_kind {kind!r} for {spec.group}:{spec.scope}")

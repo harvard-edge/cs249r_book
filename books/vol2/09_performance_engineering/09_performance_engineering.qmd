@@ -429,7 +429,7 @@ The equality between MFU and program goodput under an arithmetic ideal follows d
 
 $$\ProgramGoodput = \frac{\UsefulModelFlops/(\DeviceCount\PeakRate)}{\DistributedStepTime} = \ModelFlopsUtilization$$ {#eq-perf-program-goodput-mfu}
 
-That identity holds only when MFU is measured over the retained steps that survived the runtime boundary, with input stalls already excluded. Published MFU numbers are often averaged over an entire wall-clock run that includes restarts and synchronous checkpoint pauses; multiplying such a run-averaged MFU by a separate runtime goodput factor would penalize those interruptions twice. Hardware FLOPs utilization\index{Hardware FLOPs utilization!vs. MFU} (HFU), which counts all executed floating-point operations including activation recomputation, remains a useful diagnostic alongside MFU because the gap between HFU and MFU isolates the cost of recomputation. In goodput accounting, that recomputation gap is a program goodput loss even when trading extra compute for memory capacity is the right engineering choice. Similarly, when capacity planners size a training run in accelerator-hours by scaling peak throughput by retained-step MFU (@sec-compute-infrastructure-peak-vs-sustained-throughput-625a), they must still multiply by runtime and scheduling goodput to account for the hours lost outside steady-state steps.
+That identity holds only when MFU is measured over the retained steps that survived the runtime boundary, with input stalls already excluded. Published MFU numbers are often averaged over an entire wall-clock run that includes restarts and synchronous checkpoint pauses; multiplying such a run-averaged MFU by a separate runtime goodput factor would penalize those interruptions twice. Hardware FLOPs utilization\index{Hardware FLOPs utilization!vs. MFU} (HFU), which counts all executed floating-point operations including activation recomputation, remains a useful diagnostic alongside MFU because the gap between HFU and MFU exposes the cost of recomputation and padding. In goodput accounting, that recomputation gap is a program goodput loss even when trading extra compute for memory capacity is the right engineering choice. Similarly, when capacity planners size a training run in accelerator-hours by scaling peak throughput by retained-step MFU (@sec-compute-infrastructure-peak-vs-sustained-throughput-625a), they must still multiply by runtime and scheduling goodput to account for the hours lost outside steady-state steps.
 
 ```{python}
 #| echo: false
@@ -1193,7 +1193,7 @@ Sampling and triggered traces isolate bottlenecks inside a running job, yet a pr
 
 : **Regression Test Tiers by Goodput Factor**: Program regressions are caught by canaries and fleet baselines of MFU and step time; runtime and scheduling regressions are caught only by baselines kept over long windows in the job timelines and scheduler records, because their losses are rare per step and appear across many jobs. {#tbl-performance-engineering-scaling-regression-tests tbl-colwidths="[20,10,36,34]"}
 
-The program-goodput tiers catch most regressions introduced by model or kernel changes within minutes, because any per-step slowdown repeats on every iteration and manifests on a small multi-node canary. The runtime and scheduling tiers catch regressions that short canary runs cannot observe: a compiler release that adds minutes to graph compilation leaves steady-state step time untouched, and a quota policy that strands nodes in a shared pool surfaces only across a full diurnal demand cycle. Maintaining per-software-version and per-pool baselines under the same measurement contract allows engineers to tie any shift in scheduling, runtime, or program goodput directly to the release or policy change that introduced it. Benchmark runs miss the same runtime and scheduling losses that short canaries miss, so a cluster sized from benchmark numbers inherits every loss the benchmark omitted.
+The program-goodput tiers catch most regressions introduced by model or kernel changes within minutes, because most per-step slowdowns repeat on every iteration and manifest on a small multi-node canary. The runtime and scheduling tiers catch regressions that short canary runs cannot observe: a compiler release that adds minutes to graph compilation leaves steady-state step time untouched, and a quota policy that strands nodes in a shared pool surfaces only across a full diurnal demand cycle. Maintaining per-software-version and per-pool baselines under the same measurement contract allows engineers to tie any shift in scheduling, runtime, or program goodput directly to the release or policy change that introduced it. Benchmark runs miss the same runtime and scheduling losses that short canaries miss, so a cluster sized from benchmark numbers inherits every loss the benchmark omitted.
 
 ::: {.column-margin .margin-pointer}
 ↩ Gray failures, the silent degradations that surface as stragglers rather than crashes, are established in @sec-fault-tolerance-reliability-reliability-distinguishing-stragglers-failures-285d.
@@ -4050,7 +4050,7 @@ The boundary rule determines where a recompilation is charged. A build that runs
 # │ Goal: Model the per-token saving that an autotuning compilation buys on
 # │       a constructed single-GPU decode budget for a 13B model.
 # │ Show: 8.33 ms per token eager; step fraction 0.635 after compilation;
-# │       ~5.3 ms per token; ~1.58x speedup.
+# │       ~5.3 ms per token; ~1.57x speedup.
 # │ How: GEMM time unchanged; element-wise time cut by fusion; most exposed
 # │      launch overhead removed. All shares are scenario inputs of
 # │      Scenarios.Decode13BCompilationPayback, which computes the step.
@@ -4078,13 +4078,13 @@ class CompilationDividend:
     step_fraction = payback.step_fraction
     new_time_ms = payback.compiled_step.to(ms).magnitude
     new_tps = payback.compiled_rate.to("1/second").magnitude
-    speedup = payback.speedup
+    speedup = 1 / step_fraction  # the printed step fraction's reciprocal
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(elementwise_share + launch_share + gemm_share - 1) < 1e-9, "Budget shares must cover the step")
     check(abs(new_time_ms - _tpt * step_fraction) < 1e-9, "Notebook: compiled step = eager step x step fraction")
     check(round(1000.0 / base_tps, 2) == _tpt, "The eager step is the token rate's inverse at two decimals")
-    check(1.5 < speedup < 1.7, f"Speedup should be ~1.58, got {speedup:.2f}")
+    check(1.5 < speedup < 1.7, f"Speedup should be ~1.57, got {speedup:.2f}")
     check(payback.removed.get('matmul', 0) == 0, "Prose: unchanged matrix multiplies")
     check(
         round(round(gemm_share, 2) + round(elementwise_share, 2) * round(elem_keep, 2) + round(launch_share, 2) * round(launch_keep, 2), 3)

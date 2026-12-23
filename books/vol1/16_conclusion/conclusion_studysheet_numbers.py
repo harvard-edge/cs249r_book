@@ -9,7 +9,7 @@ from pathlib import Path
 
 from mlsysim import Hardware, Literature, Models
 from mlsysim.fmt import fmt_word
-from mlsysim.core.units import BYTES_FP16, BYTES_INT8, HOURS_PER_DAY, DAYS_PER_YEAR
+from mlsysim.core.units import BYTES_FP16
 from mlsysim.engine.scenarios import Scenarios as SC
 
 
@@ -24,7 +24,7 @@ def c(x):
 def numbers() -> dict:
     n = {}
 
-    # ---- Worked example: Llama 2 70B batch-one decode on two H100s (chapter: conclusion-roofline-setup)
+    # ---- Worked example: Llama 2 70B batch-one decode on two H100s (chapter: Physical deliverability)
     ll = SC.Llama2_70B_DecodeTwoH100
     shards = ll.tp_size
     d = ll.result
@@ -36,7 +36,7 @@ def numbers() -> dict:
     t_cmp = d.compute_time.to("ms").magnitude
     ridge = peak / bw
     intensity = flop_g / w_gb                                       # FLOP per byte
-    n["fppword"] = fmt_word(Literature.Chinchilla.DecodeConstant).capitalize()
+    n["fppword"] = fmt_word(Literature.Chinchilla.DecodeConstant)
     n.update(llparams=f"{ll.workload.parameters.to('param').magnitude / 1e9:.0f}", llshards=c(shards),
              llgb=f"{w_gb:.0f}", llgflop=f"{flop_g:.0f}", llbw=f"{bw:.1f}", llpeak=c(peak),
              lltmem=f"{t_mem:.1f}", lltcmp=f"{t_cmp:.3f}", llratio=f"{d.bound_ratio:.0f}",
@@ -55,7 +55,7 @@ def numbers() -> dict:
     n.update(gxparams=f"{gx.workload.parameters.to('param').magnitude / 1e9:.1f}", gxgb=f"{g_gb:.0f}",
              gxgflop=f"{g_gflop:.0f}", gxbw=f"{g_bw:.2f}", gxpeak=c(g_peak),
              gxtmem=f"{r.memory_time.to('ms').magnitude:.3f}", gxtcmp=f"{r.compute_time.to('ms').magnitude:.5f}",
-             gxratio=f"{r.bound_ratio:.0f}", gxridge=f"{g_peak / g_bw:.0f}",
+             gxridge=f"{g_peak / g_bw:.0f}",
              scale=f"{(ll.workload.parameters / gx.workload.parameters).to('').magnitude:.0f}")
 
     # ---- Energy-movement ratio (chapter: conclusion-energy-movement-math)
@@ -66,15 +66,22 @@ def numbers() -> dict:
              edram=f"{dram:.0f}", efpthirtytwo=f"{fp32:.1f}", efpsixteen=f"{fp16:.1f}")
     assert round(round(dram) / round(fp32, 1)) == round(dram / fp32) and round(round(dram) / round(fp16, 1)) == round(dram / fp16)
 
+    # one DRAM access moves this many bits (chapter: energy-movement row of the principles table)
+    access = Hardware.Tech.Memory.DRAM.energy_per_access / Hardware.Tech.Memory.DRAM.energy_per_byte
+    n["drambits"] = f"{access.to('bit').magnitude:.0f}"
+
+    # ---- Q4: arithmetic energy per DRAM access for two programs, from the printed FP32 energy
+    ops_a, ops_b = 20, 400                                               # ASSUMED
+    e_a, e_b = ops_a * round(fp32, 1), ops_b * round(fp32, 1)
+    assert e_a < dram < e_b                                             # movement dominates A, arithmetic B
+    n.update(qeopsa=c(ops_a), qeopsb=c(ops_b), qeenga=c(e_a), qeengb=c(e_b))
+
     # ---- Mistake: Amdahl pitfall (chapter: conclusion-amdahl-pitfall)
     am = SC.HostPreprocessingRequestPath
     frac = am.result.stage_fraction
     n.update(amlocal=f"{am.speedup:.0f}", amfrac=f"{frac * 100:.0f}", amserial=f"{(1 - frac) * 100:.0f}",
+             amfracf=f"{frac:.1f}", amserialf=f"{1 - frac:.1f}",
              amsys=f"{am.result.overall_speedup:.1f}")
-
-    # ---- Mistake: tail latency (chapter: conclusion-tail-latency-ratio)
-    tl = SC.ChatEndpointTtftMeanVersusP99
-    n.update(tlmean=c(tl.mean.to("ms").magnitude), tlp99=c(tl.tail_high.to("ms").magnitude), tlx=f"{tl.gap_high:.0f}", tlp99raw=f"{tl.tail_high.to('ms').magnitude:.0f}")
 
     # ---- Mistake: one accuracy metric. Chapter prose constants (Fallacies section; no mlsysim scenario backs them)
     n.update(fleetdrop="4", slo="100", accA="95", latA="500", accB="93", latB="50")
@@ -84,19 +91,6 @@ def numbers() -> dict:
     n.update(dlrmgb=f"{Models.Recommendation.DLRM.model_size.to('GB').magnitude:.0f}",
              gpugib=f"{h100.memory.capacity.to('GiB').magnitude:.0f}",
              gpugb=f"{h100.memory.capacity.to('GB').magnitude:.0f}")
-
-    # ---- Fleet note (chapter: conclusion-fleet-failure-math) and Q4 (ASSUMED larger pool, run length)
-    fl = SC.GpuFailuresTraining1K
-    mttf_h = fl.component_mtbf.to("hour").magnitude
-    n_gpu = fl.n_components
-    cl_h = fl.result.interval.to("hour").magnitude
-    assert abs(mttf_h / n_gpu - cl_h) < 1e-6
-    n.update(mttfh=c(mttf_h), mttfy=f"{mttf_h / (HOURS_PER_DAY * DAYS_PER_YEAR):.1f}", fleetn=c(n_gpu),
-             fleeth=f"{cl_h:.1f}")
-    q4n, q4days = 4096, 14                                               # ASSUMED
-    q4h = mttf_h / q4n
-    n.update(q4n=c(q4n), q4days=c(q4days), q4h=f"{q4h:.1f}", q4runh=c(q4days * 24),
-             q4fail=f"{q4days * 24 / q4h:.0f}")
 
     # ---- Q2: composed request critical path (ASSUMED stage times, ms)
     retr, plan, tool_a, tool_b, gen, ver, orch, deadline = 40, 120, 150, 90, 400, 60, 30, 1000

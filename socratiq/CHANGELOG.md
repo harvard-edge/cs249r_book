@@ -18,6 +18,32 @@ The preview notes below run from newest to oldest. Where they differ, the newer
 note describes 0.4.0. Reports, plans and profiles now cover one volume at a
 time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
+### Personal AI models
+
+- Offer current models for personal keys: Gemini 3.5 Flash-Lite and 3.8 Flash, Claude Sonnet 5.6 and Haiku 5.5, GPT-6 Luna, and gpt-oss on Groq. The earlier built-in names have been retired or will be soon.
+- Move an older saved setting that names a retired built-in model to its replacement when it uses the provider's own address. Models on Ollama or a custom address keep their names, a free model is never replaced by a paid one, and a retired name you enter again stays.
+- Change the provider or address in Study Tools without losing your current service. The change takes effect once you enter a key or choose a local service. Until then, requests, saved settings and the reader keep what you had, and closing settings or choosing the old provider again brings it back.
+- Send a key only to the provider and address it was entered for. A new provider or address in Study Tools starts with an empty key field, and the reader keeps an address set in Study Tools when you change the model or key. The reader shows the host of that address above the key field. If another tab has removed that key or changed the address, the reader asks for it again before sending anything.
+- Never send a question to the free shared model while your personal model is on. If its key is missing, as in a new tab after a session-only key, the reader and Study Tools stop and ask you to enter the key or switch back. If this browser's saved settings are damaged or blocked, a new tab cannot know your choice and uses the shared model. Study Tools that are already open follow a personal model you connect or turn off in another tab, unless their tab has its own. A personal service without a key now works only on your own computer.
+- The reader sends no key to a server on your own computer, as before. If your local server needs one, use Study Tools.
+- Keep a remembered key in one place in this browser instead of two. A copy saved by an earlier version goes away the next time you save your personal AI settings. Connecting a service for one session in the reader does not erase a key that another tab remembers while the reader is open. If you erase the key in one tab, that tab uses a service that another tab has remembered.
+- Remove the key from this browser's saved settings and the current tab when you turn off your personal model or erase the key in Study Tools. Saving an unrelated setting no longer brings back a key you cleared in another tab, and changing the model leaves a newer key from another tab in place.
+- Ask the built-in Gemini, Claude and GPT models for little or no thinking. In the reader, and for Claude in Study Tools, allow extra output for models that still think, so answers are less likely to be cut short.
+- Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer with a note instead of reporting a network error. Copied and saved text carries the same note. It also no longer repeats a quiz request that was declined or cut off. A quiz request that fails for another reason is repeated only at the same service.
+- Repeat a rate-limited question automatically only with the service that was busy. If you connect, change or turn off a personal model while the reader waits, press Retry to ask the current one.
+- Keep Ollama working in Study Tools after the page reloads.
+
+### Study chat
+
+- Show your question above each answer in a box you can edit and send again. Recent preview builds showed its HTML code instead. HTML inside an AI answer still appears as plain text.
+- Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
+- Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
+- Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
+
+### Progress
+
+- Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
+
 ### Preview build 1.5.0
 
 - Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.

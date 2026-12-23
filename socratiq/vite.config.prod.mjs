@@ -87,10 +87,9 @@ export default defineConfig({
     {
       name: 'copy-study-bundles',
       writeBundle() {
-        // Both consumers must receive the same build. A failed copy fails the release.
+        // Copy the built study bundle into the book shared assets. A failed copy fails the release.
         const source = resolve(root, 'dist_vite/bundle.js');
         for (const [folder, filename] of [
-          ['../binder/tools/scripts/socratiQ', 'bundle.js'],
           ['../books/shared/assets/scripts/socratiq', 'study.js'],
         ]) {
           const destination = resolve(root, folder);
