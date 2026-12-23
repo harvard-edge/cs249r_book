@@ -936,6 +936,7 @@ class WristTimestampSkew:
     r_cam = 0.15 * meter  # category: illustrative (camera lever arm)
     dt_skew = 10.0 * millisecond  # category: illustrative (unmodeled skew)
     eps_pos = 5.0 * millimeter  # category: illustrative (grasp position tolerance)
+    z_grasp = 0.35 * meter  # category: illustrative (camera-to-object distance at grasp)
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     v_eff = (v_wrist + omega_wrist.to(1 / second).magnitude * r_cam / second).to(meter / second)
@@ -943,11 +944,12 @@ class WristTimestampSkew:
     dp_rot = ((v_eff - v_wrist) * dt_skew).to(millimeter)
     dp = (dp_lin + dp_rot).to(millimeter)
     dt_max = (eps_pos / v_eff).to(millisecond)
+    dt_point = (eps_pos / (v_eff + omega_wrist.to(1 / second).magnitude * z_grasp / second)).to(millisecond)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(abs(dp.magnitude - 13.0) < 1e-6, f"Unexpected skew error: {dp}")
     check(abs(dt_max.magnitude - 3.85) < 0.01, f"Unexpected skew bound: {dt_max}")
-    check(dt_max > 1.0 * millisecond, "Prose says millisecond-level alignment suffices")
+    check(dt_point > 1.0 * millisecond, "Prose says millisecond-level alignment suffices")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     v_wrist_str = fmt_velocity(v_wrist, unit=meter / second, precision=0)
@@ -959,11 +961,13 @@ class WristTimestampSkew:
     dp_str = fmt_length(dp, unit=millimeter, precision=0)
     eps_pos_str = fmt_length(eps_pos, unit=millimeter, precision=0)
     dt_max_str = fmt_latency(dt_max, unit=millisecond, precision=1)
+    z_grasp_str = fmt_length(z_grasp, unit=meter, precision=2)
+    dt_point_str = fmt_latency(dt_point, unit=millisecond, precision=1)
 ```
 
 Fusing joint kinematics with optical frames also requires temporal alignment across the transform DAG. Any uncalibrated timestamp skew $\InterSensorClockSkew = \CameraSampleTimestamp - \JointSampleTimestamp$ between the motor communication bus (such as EtherCAT or CANopen) and the camera exposure window evaluates the forward kinematics chain at stale joint angles $\GeneralizedCoordinates(\JointSampleTimestamp) \neq \GeneralizedCoordinates(\CameraSampleTimestamp)$, inducing a spatial tracking error whose first-order approximation is
 $$\WristSkewDisplacement = \WristLinearVelocity \, \InterSensorClockSkew + (\WristAngularVelocity \times \SensorLeverArm) \, \InterSensorClockSkew$$
-At an illustrative wrist linear velocity $\BodySpeed =$ `{python} WristTimestampSkew.v_wrist_str` and angular velocity $\AngularSpeed =$ `{python} WristTimestampSkew.omega_wrist_str` rad/s with a camera lever arm $\LeverArmLength =$ `{python} WristTimestampSkew.r_cam_str`, an unmodeled `{python} WristTimestampSkew.dt_skew_str` skew can displace the camera's own position by up to `{python} WristTimestampSkew.dp_lin_str` plus `{python} WristTimestampSkew.dp_rot_str`, or `{python} WristTimestampSkew.dp_str`. The bound is attained when the angular velocity is perpendicular to the lever arm and the rotational and translational velocities point in the same direction. The resulting displacement alone exceeds the grasp tolerance of `{python} WristTimestampSkew.eps_pos_str`, and an observed point shifts further because the same rotation acts over its distance from the camera. Holding the camera displacement within the tolerance gives a necessary timing requirement $|\InterSensorClockSkew| \le \PositionalTaskTolerance/(\BodySpeed + \AngularSpeed \LeverArmLength)$, with an upper bound of approximately `{python} WristTimestampSkew.dt_max_str`. Millisecond-level alignment therefore suffices, whereas microsecond synchronization is unnecessary. Systems typically meet this requirement by timestamping both streams against a single shared clock (a fieldbus distributed clock or a PTP master) and interpolating the high-rate joint stream at the camera's exposure midpoint.
+At an illustrative wrist linear velocity $\BodySpeed =$ `{python} WristTimestampSkew.v_wrist_str` and angular velocity $\AngularSpeed =$ `{python} WristTimestampSkew.omega_wrist_str` rad/s with a camera lever arm $\LeverArmLength =$ `{python} WristTimestampSkew.r_cam_str`, an unmodeled `{python} WristTimestampSkew.dt_skew_str` skew can displace the camera's own position by up to `{python} WristTimestampSkew.dp_lin_str` plus `{python} WristTimestampSkew.dp_rot_str`, or `{python} WristTimestampSkew.dp_str`. The bound is attained when the angular velocity is perpendicular to the lever arm and the rotational and translational velocities point in the same direction. The resulting displacement alone exceeds the grasp tolerance of `{python} WristTimestampSkew.eps_pos_str`, and an observed point can shift further because the same rotation acts over its distance from the camera. Holding the camera displacement within the tolerance gives a necessary timing requirement $|\InterSensorClockSkew| \le \PositionalTaskTolerance/(\BodySpeed + \AngularSpeed \LeverArmLength)$, with an upper bound of approximately `{python} WristTimestampSkew.dt_max_str`. For an observed point at range $\TargetRange$, the conservative limit tightens to $|\InterSensorClockSkew| \le \PositionalTaskTolerance/(\BodySpeed + \AngularSpeed(\LeverArmLength + \TargetRange))$, or `{python} WristTimestampSkew.dt_point_str` at a grasp range of `{python} WristTimestampSkew.z_grasp_str`. Millisecond-level alignment therefore suffices at that range, whereas microsecond synchronization is unnecessary. Systems typically meet this requirement by timestamping both streams against a single shared clock (a fieldbus distributed clock or a PTP master) and interpolating the high-rate joint stream at the camera's exposure midpoint.
 
 Once those joint and sensor transforms are synchronized in time, the [REP 105 frame convention](https://reps.openrobotics.org/rep-0105/)\index{Standards!REP 105}[^fn-rep-ros-conventions] names these frames and separates a locally continuous `odom` pose from a globally corrected `map` pose. On the mobile manipulator, $\BodyReferenceFrame$ is the base's `base_link`, tracked through the odometric frame `odom`, and the arm's serial chain maps its mounting flange `tool0` through the joint angles back to `base_link`. @Tbl-08-rep105-tree lists the frame roles and the behavioral rules each consumer follows. A local controller consumes a continuous estimate and rejects unexpected transform jumps, while runtime checks verify transform timestamps and estimator uncertainties before execution.
 
