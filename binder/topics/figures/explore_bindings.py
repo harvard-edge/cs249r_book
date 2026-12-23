@@ -30,6 +30,7 @@ BOOKS = Path(__file__).resolve().parents[3] / "books"
 FOLDER = "_extensions/mlsysbook-ext/figure-explore"
 REGISTRY = f"{FOLDER}/figure-registry.json"
 REVIEWED_ART = f"{FOLDER}/canonical-art/manifest.json"
+REVIEWED_PLOTS = f"{FOLDER}/reviewed-plots"
 
 
 def _finding(message: str) -> Finding:
@@ -68,6 +69,17 @@ def _stale_art(pages: Mapping[Path, Page], registry: Mapping[str, Any]) -> Itera
             yield f"{key} source_sha1 differs from figure-registry.json"
 
 
+def _stale_plot(key: str, entry: Mapping[str, Any]) -> Iterator[str]:
+    """Yield a problem with the stored plot that a player draws on."""
+    if entry.get("art_kind") != "png":
+        return
+    file = BOOKS / REVIEWED_PLOTS / f"vol{entry['volume']}" / f"{entry['figure_id']}.png"
+    if not file.exists():
+        yield f"{key} has no stored plot in {REVIEWED_PLOTS}"
+    elif sha1(file.read_bytes()) != entry["art_sha1"]:
+        yield f"{key} has a stored plot that differs from figure-registry.json"
+
+
 def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     """Report interactive figures whose chapter or player changed after their review."""
     by_file = {page.file.resolve(): page for page in pages}
@@ -91,6 +103,8 @@ def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
     for key, page in enrolled.items():
         try:
             for message in _stale(page, digests[page.path], key, registry[key], rebuilt[key]):
+                yield page, _finding(message)
+            for message in _stale_plot(key, registry[key]):
                 yield page, _finding(message)
         except ValueError as exc:  # the figure is gone from the chapter, or is there twice
             yield page, _finding(str(exc))

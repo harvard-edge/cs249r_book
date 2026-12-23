@@ -32,7 +32,7 @@ A small figure in the margin has no number, only an italic line below it:
 | `check images --scope formats` | `formats.py` | An image opens and matches its file extension |
 | `check images --scope svg-xml` | `svg_xml.py` | An SVG file is well-formed XML |
 | `check figures --scope print-scale` | `print_scale.py` | A plot prints at the size it was drawn, with readable text (runs only on request) |
-| `check figures --scope explore-bindings` | `explore_bindings.py` | An interactive figure matches its reviewed chapter and player (runs only on request) |
+| `check figures --scope explore-bindings` | `explore_bindings.py` | An interactive figure matches its reviewed chapter, player, and plot (runs only on request) |
 
 `markdown.py` reads code-cell options and finds the file behind an image path.
 

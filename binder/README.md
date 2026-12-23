@@ -95,7 +95,8 @@ an interactive chapter or player. A chapter edit invalidates the review
 digest of each enrolled figure in that chapter. Compare the rendered art
 and playback with the revised example before refreshing the registry.
 This check reads source and player files. Inspect the generated figures in
-the HTML build to confirm that the Explore controls still work.
+the HTML build to confirm that the Explore controls still work. The HTML
+build names any interactive plot that no longer matches its stored copy.
 
 ### Where to change Binder
 
