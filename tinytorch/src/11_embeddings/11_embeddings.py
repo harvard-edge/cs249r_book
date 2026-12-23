@@ -433,7 +433,7 @@ class Embedding:
 **Expected**: Weight shape is (vocab_size, embed_dim), values are within Xavier bounds
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-embedding-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-embedding-init", "locked": true, "points": 0}
 def test_unit_embedding_init():
     """🧪 Test Embedding.__init__ implementation."""
     print("🧪 Unit Test: Embedding.__init__...")
@@ -763,7 +763,7 @@ class PositionalEncoding:
 **Expected**: Matrix shape is (max_seq_len, embed_dim), values are small (additive)
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-positional-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-positional-init", "locked": true, "points": 0}
 def test_unit_positional_encoding_init():
     """🧪 Test PositionalEncoding.__init__ implementation."""
     print("🧪 Unit Test: PositionalEncoding.__init__...")
@@ -803,7 +803,7 @@ This test validates our PositionalEncoding class works correctly with various se
 **Expected**: Consistent encodings, correct shapes, proper parameter management
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-positional", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-positional", "locked": true, "points": 0}
 def test_unit_positional_encoding():
     """🧪 Test Positional Encoding implementation."""
     print("🧪 Unit Test: Positional Encoding...")

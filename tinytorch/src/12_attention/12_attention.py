@@ -283,7 +283,7 @@ def _compute_attention_scores(Q: Tensor, K: Tensor) -> Tensor:
 **Expected**: (batch, seq, seq) shape, all-ones input gives d_model as score
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-attn-scores", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-attn-scores", "locked": true, "points": 0}
 def test_unit_attention_scores():
     """🧪 Test attention score computation."""
     print("🧪 Unit Test: Attention Scores...")
@@ -348,7 +348,7 @@ def _scale_scores(scores: Tensor, d_k: int) -> Tensor:
 **Expected**: Scores reduced by factor of sqrt(d_k)
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-attn-scale", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-attn-scale", "locked": true, "points": 0}
 def test_unit_scale_scores():
     """🧪 Test attention score scaling."""
     print("🧪 Unit Test: Score Scaling...")
@@ -433,7 +433,7 @@ def _apply_mask(scores: Tensor, mask: Tensor) -> Tensor:
 **Expected**: Masked positions are -infinity, unmasked positions unchanged
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-attn-mask", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-attn-mask", "locked": true, "points": 0}
 def test_unit_apply_mask():
     """🧪 Test causal mask application."""
     print("🧪 Unit Test: Causal Masking...")
@@ -923,7 +923,7 @@ class MultiHeadAttention:
 **Expected**: (batch, heads, seq, head_dim) shape with correct values
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-split-heads", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-split-heads", "locked": true, "points": 0}
 def test_unit_split_heads():
     """🧪 Test head splitting reshape."""
     print("🧪 Unit Test: Split Heads...")
@@ -948,7 +948,7 @@ if __name__ == "__main__":
 **Expected**: (batch, seq, embed_dim) shape matching original input
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-merge-heads", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-merge-heads", "locked": true, "points": 0}
 def test_unit_merge_heads():
     """🧪 Test head merging reshape."""
     print("🧪 Unit Test: Merge Heads...")

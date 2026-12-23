@@ -1015,7 +1015,7 @@ r"""
 **Expected**: Valid models get caches; invalid models get clear error messages
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-create-cache", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-create-cache", "locked": true, "points": 0}
 def test_unit_create_cache_storage():
     """🧪 Test _create_cache_storage validates model and creates cache."""
     print("🧪 Unit Test: _create_cache_storage...")
@@ -1322,7 +1322,7 @@ r"""
 **Expected**: Generates the requested number of tokens, all valid indices into the vocabulary
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-cached-generate", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-cached-generate", "locked": true, "points": 0}
 def test_unit_cached_generate():
     """🧪 Test _cached_generate produces correct number of valid tokens."""
     print("🧪 Unit Test: _cached_generate...")
@@ -1503,7 +1503,7 @@ This test validates that `enable_kv_cache()` works without breaking the model.
 **Expected**: Cache enables/disables cleanly, model forward pass still works
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-noninvasive", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-noninvasive", "locked": true, "points": 0}
 def test_unit_noninvasive_integration():
     """🧪 Unit Test: Non-Invasive Cache Integration"""
     print("🧪 Unit Test: Non-Invasive Cache Integration...")

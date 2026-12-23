@@ -913,7 +913,7 @@ This test validates the event eligibility rules, including the boundaries.
 **Expected**: Thresholds are inclusive where stated, All-Around always qualifies, and non-finite or out-of-range measurements raise
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-qualifies-event", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-qualifies-event", "locked": true, "points": 0}
 def test_unit_qualifies_event():
     """🧪 Test qualifies_event applies each classroom rule at its boundary."""
     print("🧪 Unit Test: qualifies_event...")

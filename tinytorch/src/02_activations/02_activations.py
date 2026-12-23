@@ -504,7 +504,7 @@ This test validates tanh activation behavior.
 **Expected**: All outputs in [-1, 1] (saturating to exactly ±1 in float32 for |x| > 9), tanh(0) = 0, symmetric behavior
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tanh", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-tanh", "locked": true, "points": 0}
 def test_unit_tanh():
     """🧪 Test Tanh implementation."""
     print("🧪 Unit Test: Tanh...")

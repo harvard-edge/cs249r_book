@@ -281,7 +281,7 @@ This test validates our log_softmax function works correctly with numerical stab
 **Expected**: Stable results even with extreme inputs, softmax sums to 1
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-log-softmax", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-log-softmax", "locked": true, "points": 0}
 def test_unit_log_softmax():
     """🧪 Test log_softmax numerical stability and correctness."""
     print("🧪 Unit Test: Log-Softmax...")
@@ -830,7 +830,7 @@ This test validates our BinaryCrossEntropyLoss implementation with binary classi
 **Expected**: Low loss for correct predictions, high loss for wrong predictions, numerical stability at boundaries
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-binary-cross-entropy-loss", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-binary-cross-entropy-loss", "locked": true, "points": 0}
 def test_unit_binary_cross_entropy_loss():
     """🧪 Test BinaryCrossEntropyLoss implementation and properties."""
     print("🧪 Unit Test: Binary Cross-Entropy Loss...")

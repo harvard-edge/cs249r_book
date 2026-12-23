@@ -376,7 +376,7 @@ This test validates our BenchmarkResult class correctly computes statistical pro
 **Expected**: Correct statistics and proper handling of edge cases
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-benchmark-result", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-benchmark-result", "locked": true, "points": 0}
 def test_unit_benchmark_result():
     """🧪 Test BenchmarkResult statistical calculations."""
     print("🧪 Unit Test: BenchmarkResult...")
@@ -701,7 +701,7 @@ r"""
 **Expected**: All attributes initialized, system info captured
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-benchmark-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-benchmark-init", "locked": true, "points": 0}
 def test_unit_benchmark_init():
     """🧪 Test Benchmark initialization."""
     print("🧪 Unit Test: Benchmark.__init__...")
@@ -970,7 +970,7 @@ renaming a model or reordering the list
 that destroys the signal; renaming changes nothing
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-simulated-accuracy", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-simulated-accuracy", "locked": true, "points": 0}
 def test_unit_simulated_accuracy():
     """🧪 Test the simulated-accuracy stand-in."""
     print("🧪 Unit Test: _simulated_accuracy...")
@@ -1108,7 +1108,7 @@ r"""
 **Expected**: Accuracy values in [0, 1] range for each model
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-benchmark-accuracy", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-benchmark-accuracy", "locked": true, "points": 0}
 def test_unit_benchmark_accuracy():
     """🧪 Test Benchmark accuracy measurement."""
     print("🧪 Unit Test: Benchmark.run_accuracy_benchmark...")
@@ -1204,7 +1204,7 @@ r"""
 **Expected**: Non-negative memory values for each model
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-benchmark-memory", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-benchmark-memory", "locked": true, "points": 0}
 def test_unit_benchmark_memory():
     """🧪 Test Benchmark memory measurement."""
     print("🧪 Unit Test: Benchmark.run_memory_benchmark...")
@@ -1403,7 +1403,7 @@ r"""
 **Expected**: All attributes initialized, output directory created
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-benchsuite-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-benchsuite-init", "locked": true, "points": 0}
 def test_unit_benchsuite_init():
     """🧪 Test BenchmarkSuite initialization."""
     print("🧪 Unit Test: BenchmarkSuite.__init__...")
@@ -2568,7 +2568,7 @@ r"""
 **Expected**: Four benchmarks with proper input shapes and thresholds
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-init", "locked": true, "points": 0}
 def test_unit_mlperf_init():
     """🧪 Test MLPerf initialization."""
     print("🧪 Unit Test: MLPerf.__init__...")
@@ -2864,7 +2864,7 @@ r"""
 **Expected**: Always returns a flat numpy array regardless of input format
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-extract-pred", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-extract-pred", "locked": true, "points": 0}
 def test_unit_extract_pred_array():
     """🧪 Test _extract_pred_array helper."""
     print("🧪 Unit Test: _extract_pred_array...")
@@ -2896,7 +2896,7 @@ r"""
 **Expected**: Accuracy value between 0 and 1
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-accuracy", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-accuracy", "locked": true, "points": 0}
 def test_unit_mlperf_accuracy():
     """🧪 Test MLPerf accuracy calculation."""
     print("🧪 Unit Test: MLPerf._run_accuracy_test...")
@@ -3410,7 +3410,7 @@ r"""
 **Expected**: Dict with benchmarks, summary, compliance stats
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-compile", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-compile", "locked": true, "points": 0}
 def test_unit_mlperf_compile_data():
     """🧪 Test MLPerf._compile_report_data implementation."""
     print("🧪 Unit Test: MLPerf._compile_report_data...")
@@ -3453,7 +3453,7 @@ r"""
 **Expected**: Markdown string with COMPLIANT/NON-COMPLIANT status and benchmark details
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-format", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-tinymlperf-format", "locked": true, "points": 0}
 def test_unit_mlperf_format_summary():
     """🧪 Test MLPerf._format_compliance_summary implementation."""
     print("🧪 Unit Test: MLPerf._format_compliance_summary...")
@@ -3664,7 +3664,7 @@ r"""
 **Expected**: Dict with metric types as keys and mean values as floats
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-collect-base", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-collect-base", "locked": true, "points": 0}
 def test_unit_collect_base_metrics():
     """🧪 Test _collect_base_metrics helper."""
     print("🧪 Unit Test: _collect_base_metrics...")
@@ -3749,7 +3749,7 @@ r"""
 **Expected**: Speedup > 1 when optimized is better, retention near 1.0
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-calc-improvements", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-calc-improvements", "locked": true, "points": 0}
 def test_unit_calculate_improvements():
     """🧪 Test _calculate_improvements helper."""
     print("🧪 Unit Test: _calculate_improvements...")
@@ -3899,7 +3899,7 @@ r"""
 **Expected**: Four recommendation categories with appropriate model selections
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-gen-recs", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-gen-recs", "locked": true, "points": 0}
 def test_unit_generate_recommendations():
     """🧪 Test _generate_recommendations helper."""
     print("🧪 Unit Test: _generate_recommendations...")

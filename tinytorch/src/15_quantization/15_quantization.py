@@ -1155,7 +1155,7 @@ This test validates that we correctly forward calibration data through preceding
 **Expected**: Correct number of samples with correct shape after forwarding through preceding layers
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-collect-layer-inputs", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-collect-layer-inputs", "locked": true, "points": 0}
 def test_unit_collect_layer_inputs():
     """🧪 Test collecting intermediate activations for calibration."""
     print("🧪 Unit Test: Collect Layer Inputs...")

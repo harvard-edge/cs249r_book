@@ -594,7 +594,7 @@ parameter left out of that list is a parameter that silently never learns
 **Expected**: Both tensors returned, with the shapes the layer was built with
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-linear-params", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-linear-params", "locked": true, "points": 0}
 def test_unit_parameter_collection_linear():
     """🧪 Test Linear layer parameter collection."""
     print("🧪 Unit Test: Linear Parameter Collection...")
@@ -845,7 +845,7 @@ training-vs-inference distinction without interference from randomness.
 **Expected**: True only when training=True AND p > 0
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-should-apply-dropout", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-should-apply-dropout", "locked": true, "points": 0}
 def test_unit_should_apply_dropout():
     """🧪 Test _should_apply_dropout decision logic."""
     print("🧪 Unit Test: Dropout Decision Logic...")
@@ -897,7 +897,7 @@ $$\mathbf{u} = \begin{bmatrix} 0.3 & 0.8 & 0.1 & 0.6 \end{bmatrix} \xrightarrow{
 **Expected**: Correct shape, values in $\{0, \frac{1}{1-p}\}$, $\approx 50\%$ survival for $p=0.5$
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-generate-dropout-mask", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-generate-dropout-mask", "locked": true, "points": 0}
 def test_unit_generate_dropout_mask():
     """🧪 Test _generate_dropout_mask output properties."""
     # Isolate this graded test from earlier cells and preserve the learner's RNG.

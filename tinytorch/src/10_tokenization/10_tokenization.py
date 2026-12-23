@@ -269,7 +269,7 @@ This test validates our base tokenizer defines the correct interface for all imp
 **Expected**: Base class raises NotImplementedError for both encode and decode
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-base-tokenizer", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-base-tokenizer", "locked": true, "points": 0}
 def test_unit_base_tokenizer():
     """🧪 Test base tokenizer interface."""
     print("🧪 Unit Test: Base Tokenizer Interface...")
@@ -474,7 +474,7 @@ This test validates our character tokenizer works correctly with vocabulary buil
 **Expected**: Correct encoding/decoding, unknown character handling, vocabulary building
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-char-tokenizer", "locked": true, "points": 15}
+# %% nbgrader={"grade": true, "grade_id": "test-char-tokenizer", "locked": true, "points": 0}
 def test_unit_char_tokenizer():
     """🧪 Test character tokenizer implementation."""
     print("🧪 Unit Test: Character Tokenizer...")

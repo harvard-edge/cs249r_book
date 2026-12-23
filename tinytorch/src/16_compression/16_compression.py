@@ -387,7 +387,7 @@ This test validates our sparsity measurement function works correctly.
 **Expected**: Correct sparsity percentages for dense and sparse models
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-measure-sparsity", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-measure-sparsity", "locked": true, "points": 0}
 def test_unit_measure_sparsity():
     """🧪 Test sparsity measurement functionality."""
     print("🧪 Unit Test: Measure Sparsity...")
@@ -715,7 +715,7 @@ This test validates structured pruning removes entire channels correctly.
 **Expected**: Entire channels zeroed, not scattered weights
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-structured-prune", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-structured-prune", "locked": true, "points": 0}
 def test_unit_structured_prune():
     """🧪 Test structured pruning functionality."""
     print("🧪 Unit Test: Structured Prune...")
@@ -911,7 +911,7 @@ This test validates SVD-based matrix factorization for compression.
 **Expected**: Correct factorization with acceptable reconstruction error
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-low-rank", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-low-rank", "locked": true, "points": 0}
 def test_unit_low_rank_approximate():
     """🧪 Test low-rank approximation functionality."""
     print("🧪 Unit Test: Low-Rank Approximate...")
@@ -1162,7 +1162,7 @@ This test validates teacher-student knowledge transfer with temperature scaling.
 **Expected**: Student parameters receive gradients; teacher parameters do not
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-distillation", "locked": true, "points": 15}
+# %% nbgrader={"grade": true, "grade_id": "test-distillation", "locked": true, "points": 0}
 def test_unit_knowledge_distillation():
     """🧪 Test knowledge distillation functionality."""
     print("🧪 Unit Test: Knowledge Distillation...")

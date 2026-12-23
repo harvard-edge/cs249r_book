@@ -396,7 +396,7 @@ This test validates our gradient reduction helper handles all broadcasting scena
 **Expected**: Reduced gradients match original tensor shapes for all broadcasting patterns
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-reduce-broadcast-grad", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-reduce-broadcast-grad", "locked": true, "points": 0}
 def test_unit_reduce_broadcast_grad():
     """🧪 Test _reduce_broadcast_grad helper function."""
     print("🧪 Unit Test: _reduce_broadcast_grad...")
@@ -1502,7 +1502,7 @@ and zeros elsewhere, MaskedFill gives masked positions nothing, and Sum, Mean
 and Max distribute as their definitions require
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-shape-reduction-backward", "locked": true, "points": 7}
+# %% nbgrader={"grade": true, "grade_id": "test-shape-reduction-backward", "locked": true, "points": 0}
 def test_unit_shape_reduction_backward():
     """🧪 Test the shape and reduction backward passes."""
     print("🧪 Unit Test: Shape and Reduction Backward Passes...")
@@ -1580,7 +1580,7 @@ normalization parameters, and other operations broadcast over batches.
 **Expected**: Gradients match original tensor shapes after reduction
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-broadcast-gradients", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-broadcast-gradients", "locked": true, "points": 0}
 def test_unit_broadcast_gradients():
     """🧪 Test gradient broadcasting reduction."""
     print("🧪 Unit Test: Broadcasting in Gradients...")
@@ -2364,7 +2364,7 @@ def _stable_softmax(logits_data):
 **Expected**: Probabilities sum to 1.0, correct values, no overflow on large inputs
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-stable-softmax-helper", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-stable-softmax-helper", "locked": true, "points": 0}
 def test_unit_stable_softmax():
     """🧪 Test stable softmax helper."""
     print("🧪 Unit Test: Stable Softmax Helper...")
@@ -2519,7 +2519,7 @@ def _one_hot_encode(targets, batch_size, num_classes):
 **Expected**: Each row has exactly one 1.0, at the correct class position
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-one-hot-helper", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-one-hot-helper", "locked": true, "points": 0}
 def test_unit_one_hot_encode():
     """🧪 Test one-hot encoding helper."""
     print("🧪 Unit Test: One-Hot Encoding Helper...")

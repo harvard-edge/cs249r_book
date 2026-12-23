@@ -354,7 +354,7 @@ Tensor-wrapped gradients and raw NumPy array gradients.
 **Expected**: NumPy array output regardless of input format
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-extract-gradient", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-extract-gradient", "locked": true, "points": 0}
 def test_unit_extract_gradient():
     """🧪 Test _extract_gradient handles Tensor and ndarray gradients."""
     print("🧪 Unit Test: Gradient Extraction...")
@@ -398,7 +398,7 @@ This test validates our base Optimizer class works correctly.
 **Expected**: Proper parameter storage and gradient clearing
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-optimizer-base", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-optimizer-base", "locked": true, "points": 0}
 def test_unit_optimizer_base():
     """🧪 Test base Optimizer functionality."""
     print("🧪 Unit Test: Base Optimizer...")

@@ -302,7 +302,7 @@ faster wrong answer is worthless
 **Expected**: Matches hand-computed products, rejects mismatched inner dimensions
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-vectorized-matmul", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-vectorized-matmul", "locked": true, "points": 0}
 def test_unit_vectorized_matmul():
     """🧪 Test vectorized matrix multiplication implementation."""
     print("🧪 Unit Test: Vectorized Matrix Multiplication...")

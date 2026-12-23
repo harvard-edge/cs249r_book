@@ -360,7 +360,7 @@ This test validates the helper that counts parameters from a single layer's weig
 **Expected**: Correct weight + bias element counts
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-count-layer-parameters", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-count-layer-parameters", "locked": true, "points": 0}
 def test_unit_count_layer_parameters():
     """🧪 Test _count_layer_parameters helper."""
     print("🧪 Unit Test: _count_layer_parameters...")
@@ -486,7 +486,7 @@ This test validates the helper that computes FLOPs for a Conv2d layer.
 **Expected**: Correct FLOPs accounting for kernel size and channel dimensions
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-count-conv-flops", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-count-conv-flops", "locked": true, "points": 0}
 def test_unit_count_conv_flops():
     """🧪 Test _count_conv_flops helper."""
     print("🧪 Unit Test: _count_conv_flops...")
@@ -933,7 +933,7 @@ This test validates the helper that computes useful-to-total memory ratio.
 **Expected**: Values between 0 and 1, with division-by-zero safety
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-calculate-memory-efficiency", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-calculate-memory-efficiency", "locked": true, "points": 0}
 def test_unit_calculate_memory_efficiency():
     """🧪 Test _calculate_memory_efficiency helper."""
     print("🧪 Unit Test: _calculate_memory_efficiency...")
@@ -1046,7 +1046,7 @@ This test validates the helper that converts raw FLOPs and latency into throughp
 **Expected**: Correct throughput calculations from known FLOP counts and latencies
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-compute-derived-metrics", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-compute-derived-metrics", "locked": true, "points": 0}
 def test_unit_compute_derived_metrics():
     """🧪 Test _compute_derived_metrics helper."""
     print("🧪 Unit Test: _compute_derived_metrics...")
@@ -1144,7 +1144,7 @@ This test validates the helper that estimates backward pass FLOPs and latency fr
 **Expected**: Backward FLOPs and latency are exactly 2x the forward values
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-estimate-backward-costs", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-estimate-backward-costs", "locked": true, "points": 0}
 def test_unit_estimate_backward_costs():
     """🧪 Test _estimate_backward_costs helper."""
     print("🧪 Unit Test: _estimate_backward_costs...")
@@ -1234,7 +1234,7 @@ This test validates the helper that estimates memory requirements for different 
 **Expected**: SGD = 0 extra, Adam = 2x gradient memory, AdamW = 2x gradient memory
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-estimate-optimizer-memory", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-estimate-optimizer-memory", "locked": true, "points": 0}
 def test_unit_estimate_optimizer_memory():
     """🧪 Test _estimate_optimizer_memory helper."""
     print("🧪 Unit Test: _estimate_optimizer_memory...")
@@ -1980,7 +1980,7 @@ This test validates our parameter counting works correctly for different model t
 **Expected**: Correct counts for known model configurations
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-parameter-counting", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-parameter-counting", "locked": true, "points": 0}
 def test_unit_parameter_counting():
     """🧪 Test parameter counting implementation."""
     print("🧪 Unit Test: Parameter Counting...")
@@ -2175,7 +2175,7 @@ This test validates the helper that converts parameter count to memory in MB.
 **Expected**: Exact byte-level accuracy for known parameter counts
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-calculate-parameter-memory", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-calculate-parameter-memory", "locked": true, "points": 0}
 def test_unit_calculate_parameter_memory():
     """🧪 Test _calculate_parameter_memory helper."""
     print("🧪 Unit Test: _calculate_parameter_memory...")
@@ -2218,7 +2218,7 @@ This test validates our memory tracking works correctly and provides useful metr
 **Expected**: Reasonable memory measurements with proper components
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-memory-measurement", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-memory-measurement", "locked": true, "points": 0}
 def test_unit_memory_measurement():
     """🧪 Test memory measurement implementation."""
     print("🧪 Unit Test: Memory Measurement...")
@@ -2302,7 +2302,7 @@ This test validates our latency measurement provides consistent and reasonable r
 **Expected**: Consistent timing measurements with proper statistical handling
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-latency-measurement", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-latency-measurement", "locked": true, "points": 0}
 def test_unit_latency_measurement():
     """🧪 Test latency measurement implementation."""
     print("🧪 Unit Test: Latency Measurement...")

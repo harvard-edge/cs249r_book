@@ -755,7 +755,7 @@ $$\text{dim}_{\text{out}} = \left\lfloor \frac{\text{dim}_{\text{in}} + 2 \cdot 
 **Expected**: Matches hand-calculated values
 """
 
-# %% nbgrader={"grade": true, "grade_id": "conv2d-output-shape", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "conv2d-output-shape", "locked": true, "points": 0}
 def test_unit_conv2d_output_shape() -> None:
     """🧪 Test Conv2d._compute_output_shape for various configurations."""
     print("🧪 Unit Test: Conv2d Output Shape...")
@@ -803,7 +803,7 @@ $$\mathbf{X}_{(1, 1, 3, 3)} = \begin{bmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \\ 7 & 8 & 
 **Expected**: Padded array has correct shape and zero borders
 """
 
-# %% nbgrader={"grade": true, "grade_id": "conv2d-padding", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "conv2d-padding", "locked": true, "points": 0}
 def test_unit_conv2d_padding() -> None:
     """🧪 Test Conv2d._apply_padding for zero-padding behavior."""
     print("🧪 Unit Test: Conv2d Padding...")
@@ -1391,7 +1391,7 @@ $$(8 + 0 - 2) // 2 + 1 = 4 \quad (\text{spatial dimensions halved})$$
 **Expected**: Matches hand-calculated values for various configs
 """
 
-# %% nbgrader={"grade": true, "grade_id": "maxpool2d-output-shape", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "maxpool2d-output-shape", "locked": true, "points": 0}
 def test_unit_maxpool2d_output_shape() -> None:
     """🧪 Test MaxPool2d._compute_pool_output_shape."""
     print("🧪 Unit Test: MaxPool2d Output Shape...")
@@ -1433,7 +1433,7 @@ $$\begin{bmatrix} 1 & 2 & 3 & 4 \\ 5 & 6 & 7 & 8 \\ 9 & 10 & 11 & 12 \\ 13 & 14 
 **Expected**: Output matches hand-computed max values per window
 """
 
-# %% nbgrader={"grade": true, "grade_id": "maxpool2d-loops", "locked": true, "points": 7}
+# %% nbgrader={"grade": true, "grade_id": "maxpool2d-loops", "locked": true, "points": 0}
 def test_unit_maxpool2d_loops() -> None:
     """🧪 Test MaxPool2d._maxpool_loops with known values."""
     print("🧪 Unit Test: MaxPool2d Loops...")
@@ -1744,7 +1744,7 @@ the spatial dimensions after average pooling.
 **Expected**: Same results as MaxPool2d for identical configurations
 """
 
-# %% nbgrader={"grade": true, "grade_id": "avgpool2d-output-shape", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "avgpool2d-output-shape", "locked": true, "points": 0}
 def test_unit_avgpool2d_output_shape() -> None:
     """🧪 Test AvgPool2d._compute_pool_output_shape."""
     print("🧪 Unit Test: AvgPool2d Output Shape...")
@@ -1786,7 +1786,7 @@ $$\begin{bmatrix} 1 & 2 & 3 & 4 \\ 5 & 6 & 7 & 8 \\ 9 & 10 & 11 & 12 \\ 13 & 14 
 **Expected**: Output matches hand-computed averages per window
 """
 
-# %% nbgrader={"grade": true, "grade_id": "avgpool2d-loops", "locked": true, "points": 7}
+# %% nbgrader={"grade": true, "grade_id": "avgpool2d-loops", "locked": true, "points": 0}
 def test_unit_avgpool2d_loops() -> None:
     """🧪 Test AvgPool2d._avgpool_loops with known values."""
     print("🧪 Unit Test: AvgPool2d Loops...")
@@ -2154,7 +2154,7 @@ class BatchNorm2d:
 **Expected**: Accepts valid 4D input, rejects 2D/3D/wrong channels with helpful messages
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-validate", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-validate", "locked": true, "points": 0}
 def test_unit_batchnorm2d_validate_input() -> None:
     """🧪 Test BatchNorm2d._validate_input implementation."""
     print("🧪 Unit Test: BatchNorm2d._validate_input...")
@@ -2193,7 +2193,7 @@ if __name__ == "__main__":
 **Expected**: Training mode computes batch stats and updates running stats; eval mode uses frozen stats
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-get-stats", "locked": true, "points": 3}
+# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-get-stats", "locked": true, "points": 0}
 def test_unit_batchnorm2d_get_stats() -> None:
     """🧪 Test BatchNorm2d._get_stats implementation."""
     print("🧪 Unit Test: BatchNorm2d._get_stats...")
@@ -2237,7 +2237,7 @@ This test validates batch normalization implementation.
 **Expected**: Normalized outputs with proper mean/variance characteristics
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d", "locked": true, "points": 0}
 def test_unit_batchnorm2d() -> None:
     """🧪 Test BatchNorm2d implementation."""
     print("🧪 Unit Test: BatchNorm2d...")
@@ -2329,7 +2329,7 @@ The failure is invisible from the forward pass alone
 **Expected**: Non-None gradients of the right shape, matching finite differences
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-grad", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-batchnorm2d-grad", "locked": true, "points": 0}
 def test_unit_batchnorm2d_gradients() -> None:
     """🧪 Test BatchNorm2d gradient flow."""
     print("🧪 Unit Test: BatchNorm2d Gradients...")
@@ -2418,7 +2418,7 @@ This test validates both max and average pooling implementations.
 **Expected**: Correct output shapes and proper value aggregation
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-pooling", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-pooling", "locked": true, "points": 0}
 def test_unit_pooling() -> None:
     """🧪 Test MaxPool2d and AvgPool2d implementations."""
     print("🧪 Unit Test: Pooling Operations...")

@@ -281,7 +281,7 @@ This test validates our learning rate scheduling implementation.
 **Expected**: Smooth decrease from max_lr to min_lr following cosine curve
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test_scheduler", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test_scheduler", "locked": true, "points": 0}
 def test_unit_cosine_schedule():
     """🧪 Test CosineSchedule implementation."""
     print("🧪 Unit Test: CosineSchedule...")
@@ -418,7 +418,7 @@ This test validates our gradient clipping implementation.
 **Expected**: Gradients scaled down when norm exceeds threshold
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test_clipping", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test_clipping", "locked": true, "points": 0}
 def test_unit_clip_grad_norm():
     """🧪 Test clip_grad_norm implementation."""
     print("🧪 Unit Test: Gradient Clipping...")
@@ -652,7 +652,7 @@ Trainer.__init__ = trainer_init
 **Expected**: All attributes set, counters at zero, empty history
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-init", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-init", "locked": true, "points": 0}
 def test_unit_trainer_init():
     """🧪 Test Trainer.__init__ implementation."""
     print("🧪 Unit Test: Trainer.__init__...")
@@ -910,7 +910,7 @@ Trainer.train_epoch = trainer_train_epoch
 **Expected**: Returns a float loss, model parameters have gradients after the call
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-process-batch", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-process-batch", "locked": true, "points": 0}
 def test_unit_trainer_process_batch():
     """🧪 Test Trainer._process_batch implementation."""
     print("🧪 Unit Test: Trainer._process_batch...")
@@ -953,7 +953,7 @@ if __name__ == "__main__":
 **Expected**: Parameters change after update, gradients are zeroed
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-optimizer-update", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-optimizer-update", "locked": true, "points": 0}
 def test_unit_trainer_optimizer_update():
     """🧪 Test Trainer._optimizer_update implementation."""
     print("🧪 Unit Test: Trainer._optimizer_update...")
@@ -1231,7 +1231,7 @@ Trainer.evaluate = trainer_evaluate
 **Expected**: Returns valid loss and accuracy, model set to eval mode
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-evaluate", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-evaluate", "locked": true, "points": 0}
 def test_unit_trainer_evaluate():
     """🧪 Test Trainer.evaluate implementation."""
     print("🧪 Unit Test: Trainer.evaluate...")
@@ -1398,7 +1398,7 @@ Trainer.save_checkpoint = trainer_save_checkpoint
 **Expected**: File created on disk with correct contents
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-save-checkpoint", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-save-checkpoint", "locked": true, "points": 0}
 def test_unit_trainer_save_checkpoint():
     """🧪 Test Trainer.save_checkpoint implementation."""
     print("🧪 Unit Test: Trainer.save_checkpoint...")
@@ -1515,7 +1515,7 @@ Trainer.load_checkpoint = trainer_load_checkpoint
 **Expected**: All state (epoch, step, model weights, history) restored correctly
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-trainer-load-checkpoint", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-trainer-load-checkpoint", "locked": true, "points": 0}
 def test_unit_trainer_load_checkpoint():
     """🧪 Test Trainer.load_checkpoint implementation."""
     print("🧪 Unit Test: Trainer.load_checkpoint...")

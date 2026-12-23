@@ -632,7 +632,7 @@ This test validates our MLP implementation works correctly.
 **Expected**: Input/output shapes match, correct parameter count
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-mlp", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-mlp", "locked": true, "points": 0}
 def test_unit_mlp():
     """🧪 Test MLP implementation."""
     print("🧪 Unit Test: MLP (Feed-Forward Network)...")
@@ -1130,7 +1130,7 @@ This test validates `sample_next_token` across greedy decoding (temperature=0) a
 **Expected**: Valid token indices, probabilities sum to 1, temperature affects distribution
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-sample-next-token", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-sample-next-token", "locked": true, "points": 0}
 def test_unit_sample_next_token():
     """🧪 Test sample_next_token implementation."""
     print("🧪 Unit Test: Token Sampling...")
@@ -1240,7 +1240,7 @@ This test validates the standalone `generate` utility using a deterministic mock
 **Expected**: Output shape is (1, prompt_len + max_new_tokens), prompt prefix preserved
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-generate", "locked": true, "points": 15}
+# %% nbgrader={"grade": true, "grade_id": "test-generate", "locked": true, "points": 0}
 def test_unit_generate():
     """🧪 Test generate implementation with mock sequence model."""
     print("🧪 Unit Test: Autoregressive Generation...")

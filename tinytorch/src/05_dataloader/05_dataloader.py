@@ -222,7 +222,7 @@ This test validates our Dataset abstract base class is properly defined.
 **Expected**: Cannot instantiate abstract Dataset, can instantiate concrete implementations
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-dataset", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-dataset", "locked": true, "points": 0}
 def test_unit_dataset():
     """🧪 Test Dataset abstract base class."""
     print("🧪 Unit Test: Dataset Abstract Base Class...")
@@ -452,7 +452,7 @@ This test validates our TensorDataset implementation works correctly with tensor
 **Expected**: Correct sample retrieval with proper tensor wrapping
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-tensordataset", "locked": true, "points": 15}
+# %% nbgrader={"grade": true, "grade_id": "test-tensordataset", "locked": true, "points": 0}
 def test_unit_tensordataset():
     """🧪 Test TensorDataset implementation."""
     print("🧪 Unit Test: TensorDataset...")
@@ -1092,7 +1092,7 @@ def _pad_image(data: np.ndarray, padding: int, layout: Optional[str] = None) -> 
 **Expected**: Shape grows by 2*padding on H and W, channels unchanged
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-pad-image", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-pad-image", "locked": true, "points": 0}
 def test_unit_pad_image():
     """🧪 Test _pad_image helper."""
     print("🧪 Unit Test: _pad_image...")
@@ -1187,7 +1187,7 @@ def _random_crop_region(padded_h: int, padded_w: int, target_h: int, target_w: i
 **Expected**: top in [0, padded_h - target_h], left in [0, padded_w - target_w]
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-crop-region", "locked": true, "points": 5}
+# %% nbgrader={"grade": true, "grade_id": "test-crop-region", "locked": true, "points": 0}
 def test_unit_random_crop_region():
     """🧪 Test _random_crop_region helper."""
     print("🧪 Unit Test: _random_crop_region...")
@@ -1402,7 +1402,7 @@ This test validates our augmentation implementations.
 **Expected**: Correct shapes and appropriate randomness
 """
 
-# %% nbgrader={"grade": true, "grade_id": "test-augmentation", "locked": true, "points": 10}
+# %% nbgrader={"grade": true, "grade_id": "test-augmentation", "locked": true, "points": 0}
 
 
 def test_unit_augmentation():

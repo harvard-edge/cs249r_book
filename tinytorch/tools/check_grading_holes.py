@@ -19,8 +19,8 @@ target passed on the reference solution and the total came out too high.
     python3 tools/check_grading_holes.py            # summary table
     python3 tools/check_grading_holes.py --verbose  # name every offending cell
 
-Exit status is 1 when any graded points are unearnable-by-failing, so this can be
-wired into a release gate once the tier assignments are settled.
+Exit status is 1 when an untouched notebook earns any points.
+tests/integration/test_grading_points.py runs this check.
 """
 
 from __future__ import annotations
@@ -132,6 +132,8 @@ def audit_module(name: str, py: pathlib.Path, verbose: bool):
         except Exception:
             continue  # failed for some other reason, which is still a failure
         else:
+            if not points:
+                continue  # a check on supplied code, worth nothing by design
             free += points
             offenders.append(f"{gid} ({points}p)")
 
@@ -188,8 +190,8 @@ def main() -> int:
     if grand_free:
         print(
             "\nEach of these awards full marks for code the student never writes.\n"
-            "Fix by retagging the region role=core in src/, or by removing the\n"
-            "points from a cell that only exercises pre-solved scaffold."
+            "Fix by retagging the region role=core in src/, or by setting\n"
+            "\"points\": 0 on a cell that only exercises pre-solved scaffold."
         )
         return 1
     return 0
