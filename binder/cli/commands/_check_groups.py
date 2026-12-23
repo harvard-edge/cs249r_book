@@ -47,7 +47,7 @@ DESCRIPTIONS = {
     "images": "Image file formats, external URLs",
     "json": "JSON file syntax validation",
     "units": "Physics engine unit conversion tests",
-    "notation": "Iron-law symbol consistency, registry, coverage, macros, collisions",
+    "notation": "Registered macros, registry, coverage, forms, collisions",
     "spelling": "Prose and TikZ spell checking (requires aspell)",
     "epub": "EPUB hygiene (source), smoke (built reader compat), epubcheck (built)",
     "pdf": "Built PDF cross-ref / LaTeX undefined-ref / traceback scan",

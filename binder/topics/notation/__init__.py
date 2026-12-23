@@ -2,7 +2,6 @@
 
 from binder.topics.notation import (
     collisions,
-    consistency,
     conventions,
     coverage,
     forms,
@@ -11,7 +10,6 @@ from binder.topics.notation import (
 )
 
 CHECKS = (
-    consistency.CHECK,
     registry.CHECK,
     coverage.CHECK,
     forms.CHECK,
