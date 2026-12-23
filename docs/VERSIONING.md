@@ -34,15 +34,27 @@ Each `<project>-publish-live` workflow run produces:
    readable by anyone, parseable by tools.
 3. **A draft GitHub Release** — for the human-facing changelog with
    generated commit context and curated release notes.
+   The Slides draft also holds that version's PDF, PowerPoint, and notes
+   archives. The site links `slides-latest`, which each publish replaces, so
+   the numbered release is where an older version can still be downloaded.
 4. **A footer pill on the live site** — small inline "v0.1.1 · Apr 28,
    2026" element. Click to copy hash. Best-effort chrome.
 
 Slides also carry the version inside every downloaded file, because decks
 are copied and shared away from the site. The publish workflow runs
-`make stamp VERSION=X.Y.Z` in `slides/`, which puts the version on the title
-slide, in the notes footer, and in the PDF and PowerPoint file properties. A
-deck built without the stamp says "development copy" in its properties. All
-volumes share one slides version.
+`make stamp VERSION=X.Y.Z` in `slides/`, which puts the version in the PDF
+and PowerPoint file properties. It is not printed on the slides or the notes,
+so that instructors can use them in their own courses. A deck built without the stamp says "development copy" in its properties. All
+volumes share one slides version. The TinyML courseware archives attached to
+the same release are HarvardX files, passed through unchanged, so they carry
+no MLSysBook version.
+
+Study sheets follow the same rule, because students print them. The publish
+workflow runs `build.py --release X.Y.Z`, which puts the version and month in
+the footer of both pages and in the PDF properties, and the release stops if any
+page lacks it. Other builds say "development copy". All volumes share one study
+sheets version. The sheets are release files with no site of their own, so they
+have no `release-manifest.json` or footer pill, and no `site_only` option.
 
 Tier A projects additionally produce:
 
@@ -100,6 +112,7 @@ wrong — file an issue.
 | Labs | B | Marimo notebooks, evolve constantly |
 | Instructors | B | Instructor guide, lower citation stakes |
 | Slides | B | Lecture decks, iterate with the book, not formally cited |
+| Study Sheets | B | Chapter review sheets, iterate with the book, not formally cited |
 
 Tier A and Tier B share the workflow UX. They differ in:
 
@@ -183,6 +196,7 @@ shared/release/release-card.html                ← about-page snippet
 .github/workflows/kits-publish-live.yml
 .github/workflows/labs-publish-live.yml
 .github/workflows/instructors-publish-live.yml
+.github/workflows/studysheets-publish-live.yml   ← no manifest: release files only
 
 # Per-project Quarto/Next config: meta tag + pill include
 staffml/app/src/components/Footer.tsx    ← StaffML uses build-time bake

@@ -31,8 +31,9 @@ Remaining top-level audit and verification entry points under `binder/tools/audi
 | `book_check_lego_quantity_flow.py` | Advisory audit for LEGO quantity-flow and source discipline |
 | `book_check_lego_scenario_inputs.py` | Advisory audit for LEGO scenario inputs that should move into `mlsysim` |
 | `lego_focal_verify.py` | Verify LEGO focal-point coherence across QMD chapters |
-| `chapter_html_verify.py` | Build chapter HTML, audit rendered output, and record pass/fail in a ledger |
-| `chapter_pdf_verify.py` | Build chapter PDF, audit TeX/PDF output, and record pass/fail in a ledger |
+| `chapter_html_verify.py` | Behind `binder audit chapter-html`: build a chapter's page, check it, and record pass/fail in a ledger |
+| `chapter_pdf_verify.py` | Behind `binder audit chapter-pdf`: the same for a chapter's PDF and LaTeX |
+| `chapter_verify.py` | What those two share: choosing chapters, checking the source, the ledger |
 | `check_rendered_html.py` | Scan a built HTML volume for reader-visible defects |
 | `audit_mlsysim_drift.py` | Detect hand-coded constant drift; `--verify-table` backs `check registry --scope drift-table` |
 | `audit_dark_mode.py` | Open a built site in Safari's engine, switch to dark mode, and check contrast (needs Playwright) |
@@ -53,6 +54,7 @@ binder/tools/audit/
 ├── accept_list.py                 — persistent false-positive accept-list
 ├── topic_checks.py                — runs checks from `binder/topics/` as scan categories
 ├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
+├── citations/                     — packets for reading each citation beside its source (see citations/README.md)
 └── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 ```
 

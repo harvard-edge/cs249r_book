@@ -1,5 +1,6 @@
 """Formatter selection and check mode must never rewrite an unrequested chapter."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -65,3 +66,59 @@ def test_delegated_checks_forward_each_path_and_the_check_flag(formatter, tmp_pa
 def test_incomplete_python_fence_keeps_every_line():
     fragment = "```{python}\n#| echo: false\nx = 1\n\n"
     assert python_cells.format_python_blocks(fragment) == fragment
+
+
+def test_format_pre_commit_changes_layout_but_no_words(tmp_path: Path) -> None:
+    qmd = tmp_path / "books" / "vol1" / "01_intro" / "01_intro.qmd"
+    qmd.parent.mkdir(parents=True)
+    dirty = (
+        "# Introduction\n\n\n\n"
+        "A tradeoff is unavoidable:\n"
+        "- First item\n\n"
+        "- Second item\n\n"
+        "| Metric | Gain |\n"
+        "|---|---|\n"
+        "| Latency | 50 percent |\n\n"
+        "```{python}\n"
+        "#| echo: false\n"
+        "x=1+2\n"
+        "```\n"
+    )
+    qmd.write_text(dirty, encoding="utf-8")
+
+    fmt = FormatCommand(SimpleNamespace(book_dir=tmp_path / "books"), None)
+
+    # Check mode reports modifications needed without writing
+    assert fmt.run(["pre-commit", str(qmd), "--check"]) is False
+    assert qmd.read_text(encoding="utf-8") == dirty
+
+    # Apply mode returns False (pre-commit mutator exit 1) and fixes the layout
+    assert fmt.run(["pre-commit", str(qmd)]) is False
+    fixed = qmd.read_text(encoding="utf-8")
+    assert "\n\n\n" not in fixed
+    assert "A tradeoff is" in fixed
+    assert "unavoidable:\n\n- First item\n- Second item" in fixed
+    assert "| Latency | 50 percent |" in fixed
+    assert "x = 1 + 2" in fixed
+
+    # Second run is a clean fixed point (returns True / exit 0)
+    assert fmt.run(["pre-commit", str(qmd)]) is True
+    assert qmd.read_text(encoding="utf-8") == fixed
+
+
+def test_format_pre_commit_prints_escaped_stage_names(tmp_path: Path, monkeypatch) -> None:
+    """Rich markup must not swallow [python, blanks, ...] stage names."""
+    from rich.console import Console
+    import binder.cli.commands.formatting as fmt_mod
+
+    qmd = tmp_path / "books" / "vol1" / "01_intro" / "01_intro.qmd"
+    qmd.parent.mkdir(parents=True)
+    qmd.write_text("# Intro\n\n\n\nA list:\n- one\n", encoding="utf-8")
+
+    rec_console = Console(record=True, width=200)
+    monkeypatch.setattr(fmt_mod, "console", rec_console)
+
+    fmt = FormatCommand(SimpleNamespace(book_dir=tmp_path / "books"), None)
+    assert fmt.run(["pre-commit", str(qmd), "--check"]) is False
+    rendered = rec_console.export_text()
+    assert "[blanks, lists]" in rendered

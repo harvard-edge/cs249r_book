@@ -58,8 +58,6 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   A fleet turns to its storage only now and then, to load data or to save a checkpoint. The traffic we study today happens on every training step, when accelerators exchange gradients and activations with one another. An exchange in which a whole group takes part is called a collective, and each worker process in the group is called a rank. A collective promises what every rank will hold when it finishes. How long it takes depends on two properties of the link, the startup time $\alpha$ and the bandwidth $\beta$, and on how many rounds of messages the exchange needs.
-
-  \notecue{Teach}{Read the subtitle aloud and return to it at the end. The full notes run 70 minutes. Skipping the Optional slides saves 12 minutes and leaves a 58-minute Core lecture that can be tightened to 50.}
 }
 \mlsystitle{Collective Communication}{A collective is a contract on what each rank holds afterward, and its time is the $\alpha$-$\beta$ price paid once per round on a chunk.}{cover_collective_communication_blueprint.png}
 
@@ -86,8 +84,6 @@
     In 2017 a team at Uber wanted to train image models on many GPUs at once. They used TensorFlow, whose standard method was a parameter server. Every GPU sent its gradient to a central server, the server added the gradients together, and every GPU fetched the result. The dashed outlines show ideal scaling, in which 128 GPUs process images 128 times as fast as one. How much of that ideal would you expect the real system to reach?
 
     \notecue{Check}{The answer is C, about half. The bars read about 53\% for the Inception V3 model and 41\% for ResNet-101. A or B seems reasonable if each GPU simply does its own work, but that view leaves out the server. Every gradient must pass through its links, so adding GPUs adds traffic at the one place that is already full, and the GPUs wait.}
-
-    \notecue{Teach}{Take a vote on A through D before showing the bars. If someone blames the slow Ethernet, write the idea down and leave it open, because the next slide tests it.}
 
     \notecue{Next}{Was the network too slow, or was it used badly?}
   }
@@ -134,8 +130,6 @@
     To explain why the ring won, we have to be able to say what a message costs. Lecture 3 gave us the formula for one message on one link, and Lecture 2 gave us the bandwidths of a DGX H100 node. Write both from memory before looking at the answer.
 
     \notecue{Check}{Sending $n$ bytes takes $T(n) = \alpha + n/\beta$. The first term is a fixed startup cost, paid even for a tiny message. The second is the time for the bytes to cross the link. On InfiniBand NDR, the network between our nodes, $\alpha$ is about 1.5 \textmu s and $\beta$ is 50 GB/s. Inside a node, NVLink gives each GPU 450 GB/s, which is nine times more. Anyone who wrote 900 GB/s for NVLink used the datasheet figure, which adds both directions together. A message travels in one direction, so our formulas need the one-way number.}
-
-    \notecue{Teach}{Give 60 seconds of silent writing before showing the formula and the two bandwidths.}
   }
 \end{frame}
 
@@ -217,8 +211,6 @@
     Look again at two of those panels. ReduceScatter leaves each rank with one finished piece of the sum, and AllGather hands every rank all the pieces. Running one after the other therefore gives AllReduce. Each half sends about $M$ bytes per rank for a gradient of $M$ bytes, for a total of about $2M$. The next section shows where that figure comes from.
 
     Fully sharded training uses the two halves separately. It gathers a layer's weights just before computing with them, and it scatters the summed gradients after the backward pass. The bytes come to about the same total, but there are now two calls for every layer instead of one for the whole model. If the weights are also freed after the forward pass to save memory, they must be gathered again, which makes three calls per layer and about $3M$ bytes. Every call pays its own startup time, so the memory saved by sharding is paid for mostly in extra calls.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide. Say only that AllReduce is a ReduceScatter followed by an AllGather, because the ring uses that fact.}
   }
 \end{frame}
 
@@ -242,8 +234,6 @@
     A good rule is to ask for no more than the next computation needs, because anything extra is sent and then thrown away. The table describes four moments in training. For each one, decide what the rank must hold afterward, and then name the collective that delivers exactly that.
 
     \notecue{Check}{Replicas that all apply the same update need the whole sum, so they use AllReduce. A rank that updates only its own shard needs one piece of the sum, which is ReduceScatter. AllReduce would also give a correct answer there, but half of its bytes would deliver pieces that the rank discards. A layer that needs its full weights uses AllGather, since the pieces only have to be collected. Tokens on their way to experts use AllToAll. AllReduce cannot do that job, because it adds matching positions together, and here different tokens must reach different places intact.}
-
-    \notecue{Teach}{Have students write one answer per row and compare with a neighbor before the second column appears.}
 
     \notecue{Next}{We know what each exchange must deliver, so what does it cost to deliver it?}
   }
@@ -332,7 +322,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2 min}{Core}%
     We can now explain Uber's result in numbers. Take our 1 GB buffer on 64 workers, where bytes dominate. A parameter server must receive 1 GB from each worker, 64 GB in all, through one port. At 50 GB/s that takes 1,280 ms. Sending the results back takes as long again, but we allow it to overlap with the receiving. The ring needs 39.4 ms.
 
-    The total traffic is similar in the two designs, but the server pushes all of it through one port, while the ring spreads it evenly over 64. The line at the bottom says that the ring cannot be beaten on bytes. For any algorithm, at least one rank must send $2\frac{N-1}{N}M$ bytes, and in a ring every rank sends exactly that. The simple tree falls in between, for reasons we will see shortly.
+    The total traffic is similar in the two designs, but the server pushes all of it through one port, while the ring spreads it evenly over 64. The line at the bottom says that the ring cannot be beaten on bytes. For any algorithm, at least one rank must send $2M(N-1)/N$ bytes, and in a ring every rank sends exactly that. The simple tree falls in between, for reasons we will see shortly.
 
     \notecue{Watch for}{Adding more parameter servers does relieve the crowded port, but only because it adds ports. A ring uses the ports that the workers already have.}
 
@@ -386,8 +376,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \notecue{Check}{The gradient is 140 GB, and its byte term is about 5.5 s. Startup adds only 0.2 ms. Fusion helped small messages, but here it would only shrink that 0.2 ms. At this size, the useful remedies send fewer bytes, use more ports at once, or hide the transfer behind computation. If the step waits for the whole transfer, halving it saves about 4,900 GPU-hours over 100,000 steps.}
 
     \notecue{Watch for}{NVIDIA's \texttt{nccl-tests} benchmark reports two rates. Buffer size over time gives roughly half the link speed on a healthy ring, because a ring sends the buffer almost twice. Bus bandwidth, introduced in Lecture 3, corrects for this.}
-
-    \notecue{Teach}{Allow 90 seconds for both terms before showing the arithmetic, then ask which remedies would help.}
   }
 \end{frame}
 
@@ -419,8 +407,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\log_2 N$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
 
     The tree gives up the ring's small chunks. At every level a rank forwards the whole message, so the bytes are paid again at each level. That is why the simple tree took 240 ms on our 1 GB buffer and the ring took 39.4 ms. A simple tree suits small messages, where the rounds are what we pay for.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide. Before the next vote, say that a tree needs $2\log_2 N$ rounds but sends the whole message in each one.}
   }
 \end{frame}
 
@@ -459,8 +445,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the crossing moves up to about 7.7 MB.}
 
     \notecue{Watch for}{NVIDIA's collective library, NCCL, makes this choice automatically. A formula like ours suggests what to test. Override the library only when the measured step time improves.}
-
-    \notecue{Teach}{Vote on ring or tree before showing the table, and show the plot last.}
   }
 \end{frame}
 
@@ -488,8 +472,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
     The double binary tree, used in NCCL, repairs a different waste. In a single tree, half the ranks are leaves, and a leaf uses its link in only one direction at a time. The remedy is to run two trees at once, each carrying half the data, arranged so that a leaf in one is an interior rank in the other.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide. Say that better schedules combine few rounds with few bytes, and that NCCL chooses among them.}
-
     \notecue{Next}{All of these schedules assume that every link is equally fast, so what if that is not true?}
   }
 \end{frame}
@@ -513,8 +495,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Inside a real cluster, the links are far from equal. The photo shows eight GPUs on one board, joined by NVLink. On a DGX H100, NVLink gives each GPU 450 GB/s in each direction. The moment data leaves the node, it moves to an InfiniBand port at 50 GB/s.
 
     A single ring through all 64 GPUs has to cross between nodes somewhere. All ranks in a ring move in step, so every one of them slows to 50 GB/s, including the GPUs that sit side by side on the same board. Most of the NVLink capacity goes unused. If the ring leaves each node only once, most of the node's InfiniBand ports are idle too.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and state the ratio of 450 to 50 GB/s at the start of the next one.}
 
     \notecue{Next}{Can a schedule keep every one of these links busy?}
   }
@@ -551,8 +531,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Other fabrics call for other schedules. The chapter covers torus networks in \S5.7.2 and switches that do the adding themselves in \S5.7.3.
 
     \notecue{Watch for}{Numbering ranks in order within each node does not guarantee that they line up across nodes.}
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and go straight to AllToAll.}
   }
 \end{frame}
 
@@ -607,8 +585,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Real tokens do not spread evenly, because the model chooses an expert from the content of each token. Suppose one GPU holds popular experts and receives 672 tokens from the others, not 448. The other seven GPUs receive a little less than before. Does the layer finish sooner, later, or at about the same time?
 
     \notecue{Check}{It finishes later, by the same factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do. Only more balanced routing removes this delay.}
-
-    \notecue{Teach}{Ask whether the layer finishes sooner now that seven GPUs have less to receive. Take a vote, then show the second bar.}
   }
 \end{frame}
 
@@ -652,8 +628,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     A faster step does not guarantee a faster run. Compression changes the gradient slightly, and a model trained on altered gradients may need more steps to reach the same quality. In this scenario, INT8 compression of a 32-bit gradient makes communication four times faster but adds 10\% more steps. Predict what happens to the whole run on a slow network, where communication takes 200 ms per step, and on a fast one, where it takes 30 ms.
 
     \notecue{Check}{Compression helps on the slow network and hurts on the fast one. On the slow network, each step drops from 500 ms to 350 ms, and the run finishes 23\% sooner despite the extra steps. On the fast network, communication was already a small part of the step. Each step drops only from 330 ms to 307.5 ms, about 7\%, and that does not cover 10\% more steps. The run takes 2.5\% longer. The factor of four applied only to communication, and what matters is the time to reach the same quality.}
-
-    \notecue{Teach}{Ask for a prediction on each network separately before showing either pair of bars.}
   }
 \end{frame}
 
@@ -713,8 +687,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
     Microsoft's DeepSpeed team noticed that the estimate settles early in training. Their method, 1-bit Adam, begins with ordinary uncompressed Adam. After the number of steps set by \texttt{freeze\_step}, it fixes the estimate and from then on sends little more than the sign of each value, with error feedback. Tang et al.\ (2021) measured up to five times less communication over the whole run, on up to 256 GPUs, and training converged as fast as before. The saving is far below the factor of 32 that one bit suggests, partly because the opening phase is not compressed.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move on to overlap.}
-
     \notecue{Next}{We have been sending fewer bytes, so can we also avoid waiting for the bytes we do send?}
   }
 \end{frame}
@@ -765,8 +737,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     The code on the left is PyTorch's answer to a choice we have met from both sides. Sending each gradient alone starts transfers early but pays many startups. Waiting to send them all together pays one startup but leaves nothing to overlap. PyTorch collects gradients into buckets of up to 25 MiB and sends each bucket once all of its gradients are ready.
 
     The trace on the right shows what one real run did with its time. It comes from Horovod, and each row is one gradient tensor. In the lower rows, the violet bar is time spent confirming that every rank is ready, the gray is waiting, and the small orange pieces at the end are the actual transfer. Bytes move for 19 of 325 ms. A faster network would shorten only those pieces, so look at a trace before deciding what to improve. Lecture 9 returns to traces in detail.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide. The same trace returns on the Horovod summary slide in the wrap-up.}
   }
 \end{frame}
 
@@ -791,7 +761,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Bandwidth is the only metric that matters. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A 24 KB ring chunk is latency-bound.} \\
     Compression is safe without error feedback. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Dropped values never arrive: 0 of 1.6.} \\
     An async collective always hides its latency. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Overhead and the last bucket stay exposed.} \\
-    Across nodes, a flat ring can take four times as long. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} It runs at one port: 40 ms against 8.3.} \\
+    Across nodes, a flat ring can take over 4$\times$ as long as a hierarchical one. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} It runs at one port: 40 ms against 8.3.} \\
     \bottomrule
   \end{tabular}
   \mlsyscredit{Collective Communication, \S5.12 (Fallacies and Pitfalls).}
@@ -800,8 +770,6 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Each of these statements is something an engineer might say in a design meeting. Decide whether each is true or false, and support your answer with a number from this lecture.
 
     \notecue{Check}{Only the last is true. Bandwidth is not the only thing that matters, because at 1,024 ranks a 25 MB bucket travels in chunks of about 24 KB, and startup takes most of each round. Compression without error feedback is not safe, because our rounding example sent none of a true total of 1.6. An asynchronous collective does not hide all of its cost, because launching it takes processor time and the last bucket has no computation to hide behind. A flat ring does take more than four times as long across nodes, because it runs at the speed of one port and needs 40 ms where the hierarchical schedule needs 8.3 ms. Each false statement is right in some setting, and the mistake is to apply it everywhere.}
-
-    \notecue{Teach}{Vote on all four before showing any verdict. If time allows, add a fifth claim, that rank placement does not matter, and ask for the number that refutes it (one eighth of the bandwidth).}
   }
 \end{frame}
 
@@ -860,15 +828,12 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     Three questions remain open, and each begins from something we saw today. Some network switches can already add gradients as they pass through, a technique NVIDIA calls SHARP (\S5.7.3). It relieves the GPUs, but a switch has little memory and supports only certain operations. The second question asks who should deal with popular experts. A router trained to balance its load helps the network, but it may send tokens to experts that suit them less well. The third concerns overlap. A transfer in progress needs memory for its buffers, and the model may need that memory more.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide or assign one question as a short written reflection.}
   }
 \end{frame}
 
-\begin{frame}{Read and explore}
+\begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Read:} Collective Communication, \S5.3 to \S5.10 and the self-checks. \textbf{Practice:} redo Napkin Math 5.3 for 10 MB; run nccl-tests on two GPUs and fit $\alpha$, $\beta$.
     \item \textbf{Explore:} \emph{Ring AllReduce} (\S5.6.3), \emph{Hierarchical AllReduce} (\S5.7.1), and \emph{Communication-Compute Overlap} (\S5.10.2) on mlsysbook.ai/vol2/.
     \item Sergeev and Del Balso, ``Horovod: Fast and Easy Distributed Deep Learning in TensorFlow,'' 2018.
     \item Patarasuk and Yuan, ``Bandwidth Optimal All-reduce Algorithms for Clusters of Workstations,'' JPDC 2009.
@@ -878,6 +843,8 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Read \S5.3 to \S5.10 and try the self-check questions. For practice, repeat the ring and tree comparison with a 10 MB buffer and see whether the winner changes. With access to two GPUs, run NVIDIA's \texttt{nccl-tests} at several message sizes and estimate $\alpha$ and $\beta$ from the results. The interactive figures let you step through the ring, the hierarchy, and overlap. Of the papers, begin with Horovod, which tells the story that opened this lecture.
+
+    \notecue{In the book}{Collective Communication, \S5.3 to \S5.10 and the self-checks. Practice: redo Napkin Math 5.3 for 10 MB; run nccl-tests on two GPUs and fit $\alpha$, $\beta$.}
   }
 \end{frame}
 

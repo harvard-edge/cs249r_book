@@ -58,8 +58,6 @@
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
   In the last lecture we split one training run across a thousand or more accelerators and assumed that all of them kept working. Today we drop that assumption. On the 10,000 GPUs of today's example, something fails every few hours, so no plan can count on a quiet run. Instead, the job is built so that each failure costs only a limited amount of work.
-
-  \notecue{Teach}{Full lecture notes total 70.5 minutes. Skipping the Optional slides (13.5 minutes) leaves a 57-minute Core lecture adaptable to a 50-minute class. Across two sessions, split cleanly after Checkpoints.}
 }
 \mlsystitle{Fault Tolerance}{At fleet scale failure is the steady state, so a job is engineered to lose a bounded amount of work per failure.}{cover_fault_tolerance_blueprint.png}
 
@@ -115,8 +113,6 @@
     One GPU out of thousands sounds like a small loss. To see why it is not, consider one data-parallel training step on 1,024 GPUs. Each GPU computes gradients on its own share of the batch, and AllReduce then combines those gradients so that every copy of the model stays identical. Now one GPU stops partway through. What do the other 1,023 do, and which term of the Fleet Law grows?
 
     \notecue{Check}{They wait. AllReduce needs a contribution from every GPU before it can finish, so 1,023 healthy GPUs sit at the barrier with nothing to do. The time they spend waiting is synchronization time, and it is counted in $T_{\text{sync}}$. Losing one GPU in 1,024 would cost about a thousandth of the throughput if the GPUs worked on independent tasks, as in the MapReduce jobs of Lecture 1. Here every step depends on every GPU, so the whole job stops.}
-
-    \notecue{Teach}{Give 45 seconds to answer before revealing the Fleet Law equation.}
   }
 \end{frame}
 
@@ -171,8 +167,6 @@
     \notecue{Check}{The answer is D, every few hours. Each GPU we add brings its own chance of failing in the next hour, so 10,000 GPUs fail 10,000 times as often as one. Dividing 50,000 hours by 10,000 leaves 5 hours. An answer of a month or a week usually comes from still picturing one GPU and its 5.7 years.}
 
     \notecue{Watch for}{The 50,000 hours is a planning constant that covers the GPU and nothing else, so 5 hours is an optimistic result.}
-
-    \notecue{Teach}{Poll choices A through D before revealing the answer.}
   }
 \end{frame}
 
@@ -224,8 +218,6 @@
     The 5-hour figure treated the job as if it contained only GPUs. In a real server each GPU reaches the host over a PCIe link, and eight GPUs share a network card (NIC), its cables, and a set of power supplies. When a part without a backup fails, the job stops, so its failures must be counted too. The table gives each part's mean time to failure. Work out the mean time between failures for the full 10,000-GPU system.
 
     \notecue{Check}{Times to failure cannot be added, but rates can, so first turn each time into failures per hour by taking its inverse. In units of $10^{-5}$ per hour, the GPU contributes 2.0 and the PCIe link 0.5. The NIC serves eight GPUs, so each GPU carries one-eighth of its rate, or 0.083. The power supplies add nothing, because a node has six and needs only four, and no single failure stops it. Across 10,000 GPUs the sum comes to 0.258 failures per hour, and its inverse is 3.87 hours. This is the full-system figure we will use from here on.}
-
-    \notecue{Teach}{Give pairs 90 seconds to convert MTTFs into rates and sum them before revealing the arithmetic.}
   }
 \end{frame}
 
@@ -356,8 +348,6 @@
     Three incidents let us practice this diagnosis. In A, a machine gives correct matrix products after a cold boot and wrong ones when it is hot. In B, one worker stops sending its heartbeat, the regular message that says it is still running, and the collective that needs it times out. In C, a driver update crashes every machine it reaches. For each one, name the kind of fault and say what you would do first.
 
     \notecue{Check}{A is intermittent. The clean cold boot makes it look transient, but a transient fault would not return whenever the machine heats up. Quarantine the machine and test it hot. B is a fail-stop fault, meaning that the worker stopped altogether, and it is confined to one node. Replace the node and reload the checkpoint. In C the machines are healthy, and the driver is what they have in common. New machines with the same driver would crash as well, so roll the driver back.}
-
-    \notecue{Teach}{Give pairs two minutes to classify A, B, and C and pick a first action before revealing the answers.}
   }
 \end{frame}
 
@@ -400,8 +390,6 @@
     If no check sees the wrong value directly, we can look for its effect on training. At the MLSys 2024 conference, Jeff Dean of Google showed this trace from a production run. It plots the gradient norm, the overall size of the gradient, as training goes on. For most of the run the points stay in a low band. Inside the red box some of them jump far above it, and Google attributed the jump to silent data corruption.
 
     A spike does not prove that a chip is bad, because an unusual batch of data or an unstable optimizer can also cause one. The system therefore pauses before it applies the update, keeps the inputs, and runs the same step again on hardware known to be good. If the spike disappears, the original chip is the suspect. If the spike remains, the cause lies in the data or in the training itself.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and say on the next one that a sudden jump in the gradient norm triggers a replay.}
   }
 \end{frame}
 
@@ -457,8 +445,6 @@
     Our 175B model fixes the write time. Writing its 2.45 TB to shared storage at 100 GB/s takes 24.5 seconds. Lecture 4 reached a pause of 0.34 seconds, because each node saved to its own drives first and training resumed at once. Here we take the simpler case, in which training waits for the whole write to shared storage.
 
     \notecue{Watch for}{Restarting after a failure also takes time, but that time is the same for every interval, so it does not affect this choice. We count it in the next section.}
-
-    \notecue{Teach}{Hold back the exact minimum for students to derive on the next slide.}
   }
 \end{frame}
 
@@ -483,9 +469,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The best interval is the one that makes the sum of these two costs smallest. We have both numbers for our job on 10,000 GPUs. One save takes 24.5 seconds, and the full system fails every 3.87 hours, which is 13,932 seconds. Find the interval that wastes the least time. Then find the waste if the team saves once an hour, a schedule that sounds reasonable.
 
-    \notecue{Check}{Set the derivative of $W$ to zero and solve for $\tau$. The result, derived by Young in 1974 and refined by Daly in 2006, is $\tau^* = \sqrt{2\delta M}$, a little under 14 minutes. At that interval the two costs are equal, and together they waste 5.9\% of the time. Saving once an hour makes writing almost free, at 0.7\%. Each failure, however, now destroys half an hour of work on average, and the total rises to 13.6\%. The curve is shallow near its lowest point, so missing the optimum by a few minutes costs little.}
-
-    \notecue{Teach}{Give pairs two minutes to solve $dW/d\tau = 0$ and price hourly saves before revealing the curve.}
+    \notecue{Check}{Set the derivative of $W$ to zero and solve for $\tau$. The result, derived by Young in 1974 and refined by Daly in 2006, is that $\tau^*$ is the square root of $2\delta M$, a little under 14 minutes. At that interval the two costs are equal, and together they waste 5.9\% of the time. Saving once an hour makes writing almost free, at 0.7\%. Each failure, however, now destroys half an hour of work on average, and the total rises to 13.6\%. The curve is shallow near its lowest point, so missing the optimum by a few minutes costs little.}
   }
 \end{frame}
 
@@ -537,8 +521,6 @@
     The chart times a small save with four workers. All four shards are finished by 3.3 ms, and the manifest appears at 24.4 ms. Suppose the job were killed at 10 ms. The folder would hold four finished shards and no manifest, so a restore would pass over them and use the previous checkpoint.
 
     \notecue{Watch for}{This trace ran on a laptop and shows only the order of the writes. The time to save 2.45 TB depends on the bandwidth of shared storage.}
-
-    \notecue{Teach}{For a 50-minute class, skip this slide, as the two-phase Prepare and Commit rule on the previous slide carries the mechanism.}
   }
 \end{frame}
 
@@ -592,8 +574,6 @@
     The launcher then starts all four again. They find one another through a protocol called rendezvous, form a new group, and pass the barrier together. In a real job they would now load the last checkpoint. Restarting everyone is slower than keeping the survivors, but it leaves no worker holding outdated state.
 
     \notecue{Watch for}{The restart takes milliseconds here because everything runs on one computer. On a large cluster it is the 3 minutes of the previous slide.}
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and say that one crash restarts the whole group, because the survivors are still connected to the dead worker.}
   }
 \end{frame}
 
@@ -611,8 +591,6 @@
     The interval we chose keeps the average loss small, but some teams must also promise a limit on the worst case. Two limits are common. The recovery point objective (RPO) is the most work that a failure may erase. The recovery time objective (RTO) is the longest wait before work resumes. This job promises 15 minutes for the first and 10 minutes for the second. It saves in the background every 30 minutes, and a reload takes 12 minutes. Which promises does it keep?
 
     \notecue{Check}{It keeps neither, so the answer is D. A failure just before a save erases about 30 minutes of work, twice what the RPO allows. The reload alone takes longer than the RTO, even before we count detection and restart. Choosing B usually means trusting the word ``background.'' Saving in the background shortens the pause for the GPUs, but the last finished checkpoint can still be 30 minutes old.}
-
-    \notecue{Teach}{Poll A through D before revealing D. For a 50-minute class, skip this slide and note that Young-Daly minimizes waste while RPO and RTO set hard bounds.}
   }
 \end{frame}
 
@@ -646,8 +624,6 @@
     \notecue{Check}{Half remains, so the answer is C. The slow GPU needs 2 seconds for its share, and no other GPU can move on until it finishes, so the whole job runs at the pace of its slowest member. An answer of 99.9\% counts the power lost in one chip and forgets the barrier. Replacing the GPU also costs time, so the rule on the slide compares the two. Replace it when the slowdown will waste more time than a restart and the repeated work would.}
 
     \notecue{Watch for}{Heartbeats cannot reveal this problem. Compare each worker's step time with that of the others.}
-
-    \notecue{Teach}{Poll A through D before revealing the answer and replacement rule.}
   }
 \end{frame}
 
@@ -731,8 +707,6 @@
     Shorter settings would close this window sooner. They would also remove healthy replicas that paused for a moment, often when traffic is heavy and every replica is needed.
 
     \notecue{Watch for}{A probe that succeeds shows that the server replied. To learn whether its answers are right, send a known input and compare the output.}
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and summarize graceful degradation orally before moving to the Wrap-Up.}
   }
 \end{frame}
 
@@ -748,8 +722,6 @@
     Each model on this ladder must be loaded and tested before the incident, because there is no time to do it afterward. The service should also climb back slowly. It waits until the load has stayed low for a while, so that it does not switch back and forth.
 
     \notecue{Watch for}{Uptime can look perfect while users receive worse answers. Record how often each fallback model is used.}
-
-    \notecue{Teach}{For a 50-minute class, skip this slide and state orally that a saturated service steps down to smaller, tested models and trades accuracy for availability.}
   }
 \end{frame}
 
@@ -775,8 +747,6 @@
     To choose the right fallback, we must know which part has failed. In this incident, the p99 latency, which the slowest 1\% of requests exceed, jumps from 80 to 800 ms at 14:32, and errors climb to 15\%. The GPUs report that they are healthy. Three kinds of evidence can help. Metrics show when something went wrong, traces show where a request spent its time, and logs record what each component reported. Name a suspect from the metrics, then revise your answer as the other evidence arrives.
 
     \notecue{Check}{The user-embedding cache became unavailable. Whether the cache or its network failed is not yet known. The trace shows model inference at its usual 40 ms, so restarting the GPU replicas would change nothing. The feature service, which looks up data about the user and the item, went from 15 to 700 ms. The logs show the cache timing out from 14:31 and its requests moving to the database. First, trip the circuit breaker, which stops calls to the failing part, and serve default embeddings that were tested in advance. Then look for the cause.}
-
-    \notecue{Teach}{Have pairs commit to a suspect before showing the trace. For a 50-minute class, skip this slide and open the Wrap-Up.}
   }
 \end{frame}
 
@@ -800,7 +770,7 @@
     \midrule
     ECC makes silent data corruption negligible. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} ECC guards stored bits; arithmetic goes unchecked.} \\
     Jobs can fail several times sooner than MTTF over $N$. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Meta's jobs failed 5.5 to 6.2$\times$ sooner.} \\
-    Elastic training lets a job checkpoint less. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A resize still reloads consistent state.} \\
+    Elastic training lets a job checkpoint less. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Resizing still needs consistent state.} \\
     Saving every hour is the safe choice. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} 13.6\% waste against 5.9\% at 13.8 min.} \\
     \bottomrule
   \end{tabular}
@@ -809,11 +779,9 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Each of these four claims sounds sensible, and each would change how a team plans a run. Decide whether each one is true or false, and name the evidence from this lecture that settles it.
 
-    \notecue{Check}{Only the second is true. ECC protects bits in memory, but it cannot tell that a multiplication gave the wrong product. The second is true because MTTF over $N$ counts only GPUs, and jobs on Meta's research cluster failed 5.5 to 6.2 times sooner than it predicts. An elastic job reloads a checkpoint whenever it changes size, so it needs recent ones as much as any other job does. Saving every hour wastes 13.6\% of our job's time, against 5.9\% at the best interval.
+    \notecue{Check}{Only the second is true. ECC protects bits in memory, but it cannot tell that a multiplication gave the wrong product. The second is true because MTTF over $N$ counts only GPUs, and jobs on Meta's research cluster failed 5.5 to 6.2 times sooner than it predicts. An elastic job can carry on with fewer workers, but it still has to recover a consistent state, often from a checkpoint, so resizing is no reason to save less often. Saving every hour wastes 13.6\% of our job's time, against 5.9\% at the best interval.
 
     An hour can also be too short. A job that fails every 50 hours and takes 5 minutes to save should wait 173 minutes between saves. The interval has to be calculated for each job.}
-
-    \notecue{Teach}{Have students mark T or F on all four before revealing the verdicts. If many mark claim (4) true, revisit the Young-Daly U-curve.}
   }
 \end{frame}
 
@@ -885,15 +853,12 @@
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
     These methods leave some questions open. At 100,000 GPUs our full system would fail about every 0.39 hours, and even the best checkpoint interval would waste about 19\% of the time. Writing faster or failing less often would lower that figure, while faster recovery would reduce the separate delay after each failure. The second question asks how much to spend looking for errors that nobody has seen. The third asks which parts of a conversation can be rebuilt quickly and which must be copied ahead of time.
-
-    \notecue{Teach}{For a 50-minute class, skip this slide or assign one prompt as a brief written reflection.}
   }
 \end{frame}
 
-\begin{frame}{Read and explore}
+\begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Read:} Fault Tolerance, \S7.2, \S7.3 to \S7.5, \S7.8 to \S7.12; the self-checks; redo Napkin Math 7.2 for 20,000 GPUs.
     \item \textbf{Explore:} \emph{Checkpoint Recovery Timeline} (\S7.8.1) and \emph{Epoch Fencing} (\S7.9.2) on mlsysbook.ai/vol2/.
     \item Young, ``A First Order Approximation to the Optimum Checkpoint Interval,'' CACM 1974; Daly, FGCS 2006.
     \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024 (reliability section and Table 5).
@@ -902,9 +867,11 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    The most useful exercise is to redo Napkin Math 7.2 for 20,000 GPUs, which shows how the interval changes when the cluster doubles. The listed sections of Chapter 7 and their self-checks prepare you for it. The two interactive figures cover the recovery timeline and the epoch fence.
+    The most useful exercise is to redo Napkin Math 7.2 for 20,000 GPUs, which shows how the interval changes when the cluster doubles. Chapter 7 and its self-checks prepare you for it. The two interactive figures cover the recovery timeline and the epoch fence.
 
     Among the papers, Dubey et al. and Kokolis et al. report the failure rates we compared today, and Young and Daly are the source of the interval formula. Hochschild et al. describe processor cores that compute wrong answers without any warning. Zu et al. explain how Google's TPU v4 supercomputer swaps in spare chips when a machine fails.
+
+    \notecue{In the book}{Fault Tolerance, \S7.2, \S7.3 to \S7.5, \S7.8 to \S7.12; the self-checks; redo Napkin Math 7.2 for 20,000 GPUs.}
   }
 \end{frame}
 

@@ -68,7 +68,9 @@ notes          (error)   Every frame has a note that opens with
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
                          note over 220 words (keeps Portrait US Letter study
-                         notes cleanly clear of the footer); no \\note between
+                         notes cleanly clear of the footer); no \\frac,
+                         \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
+                         so write a/b or "the square root of"); no \\note between
                          frames and no \\mlsysnote replaced before a theme
                          frame uses it.
                (warning) Untagged title, divider, or closing notes
@@ -1047,30 +1049,14 @@ MIN_RE = re.compile(
 TAG_RE = re.compile(
     r"\[(CORE|OPTIONAL)\b[^\]]*\]|\\mlsysnotemeta\{[^}]*\}\{(Core|Optional)\b[^}]*\}", re.I)
 LLM_NOTE_TAG = re.compile(r"\b(NARRATE|ENGAGE|WARN|LINK|FLEX|LAND|BEAT)\s*:")
-# 2026-11-23: notes address the learner; classroom mechanics live only in
-# \notecue{Teach}{...}. These phrases outside a Teach cue mean the note is
-# talking to the instructor (see rules/slides/speaker-notes.md).
+# Notes address the learner. These phrases mean a note is talking to the
+# instructor about running the class, which the notes leave out.
 # 2026-11-24: a hyphenated "Click-" (Click-prediction, Click-through) names a task, not a classroom step.
 INSTRUCTOR_VOICE = re.compile(
     r"\b(?:Ask|Have|Give|Let|Invite|Poll|Remind)\s+(?:students|pairs|the class|anyone)\b"
     r"|\b(?:Most|Many|Some) students\b|\bClick(?:ing)?\b(?!-)(?: forward)?|\bshow of hands\b"
     r"|\bthumbs (?:up|down)\b|\bvote with\b|\b50-minute class\b"
     r"|\bStep \d+ (?:reveals|shows|adds|highlights|plots)\b")
-
-
-def strip_teach_cues(text):
-    """Remove every \\notecue{Teach}{...} (balanced braces) from a note."""
-    out, i, key = [], 0, "\\notecue{Teach}{"
-    while True:
-        j = text.find(key, i)
-        if j < 0:
-            return "".join(out) + text[i:]
-        out.append(text[i:j])
-        k, depth = j + len(key), 1
-        while k < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[k], 0)
-            k += 1
-        i = k
 
 
 def note_minutes(text):
@@ -1080,7 +1066,7 @@ def note_minutes(text):
     return float(m.group(1) or m.group(2))
 
 
-CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Read and explore|Read, practice|Five things)", re.I)
+CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Further reading|Five things)", re.I)
 
 
 def is_structural(f):
@@ -1140,11 +1126,18 @@ def rule_notes(deck, vol, out):
             bad_tag = LLM_NOTE_TAG.search(text)
             if bad_tag:
                 out("notes", "error", f.num, deck.line_of(off),
-                    f"robotic note tag \"{bad_tag.group(0)}\"; write natural prose with \\mlsysnotemeta and \\notecue{{Check|Watch for|Teach|Next}}{{...}}")
-            voice = INSTRUCTOR_VOICE.search(strip_teach_cues(text))
+                    f"robotic note tag \"{bad_tag.group(0)}\"; write natural prose with \\mlsysnotemeta and \\notecue{{Check|Watch for|Next}}{{...}}")
+            if re.search(r"\\notecue\s*\{\s*Teach\s*\}", text):
+                out("notes", "error", f.num, deck.line_of(off),
+                    "note has a \\notecue{Teach} cue; notes do not carry classroom instructions")
+            voice = INSTRUCTOR_VOICE.search(text)
             if voice:
                 out("notes", "warning", f.num, deck.line_of(off),
-                    f"note speaks to the instructor (\"{voice.group(0)}\"); address the learner and move classroom mechanics into \\notecue{{Teach}}{{...}}")
+                    f"note speaks to the instructor (\"{voice.group(0)}\"); address the learner and leave out how to run the class")
+            stacked = re.search(r"\\(?:[dt]?frac|sqrt|sum|prod|int)(?![A-Za-z])", text)
+            if stacked:
+                out("notes", "error", f.num, deck.line_of(off),
+                    f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
             n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
             if n > NOTE_WORD_LIMIT:
                 out("notes", "error", f.num, deck.line_of(off),
