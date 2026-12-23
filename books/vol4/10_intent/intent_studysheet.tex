@@ -10,9 +10,9 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A spoken request does not say where to grip, how hard to squeeze, or how long the camera view stays true. A robot
-may pursue a model's target only under an \hl{intent lease}, a permission limited in space, effort and time. It is
-checked first, because a command past the \hl{causal boundary} becomes motion that cannot be undone.
+A spoken request does not say where to grip, how hard to squeeze, or how long the camera view stays true. An intent model
+proposes a target, and the robot may pursue it only under an \hl{intent lease}, a permission limited in space, effort and time. It is
+checked first, because a command past the \hl{causal boundary} reaches the motors and cannot be undone.
 \end{bigidea}
 
 \begin{leftcol}
@@ -21,14 +21,14 @@ checked first, because a command past the \hl{causal boundary} becomes motion th
 \idea{A label is not yet a target.}{The robot needs the grip point's position and orientation in its own coordinates, an approach
   direction, a jaw opening and a force and torque limit, each tied to dated sensor evidence.}
 \idea{The task sets the tolerance.}{The goal set holds every gripper pose accurate enough for the task.
-  The proposal's error must fit inside it. Never widen it.}
-\idea{A high score does not mean one match.}{Detectors score each box alone, so two objects can both score
+  The proposal's error must fit inside it.}
+\idea{A high score does not mean one match.}{Detectors score each object separately, so two can both score
   high. Refuse unless the calibrated set holds exactly one.}
-\idea{Admission checks physics, not meaning.}{Admission is the safety controller's check before motion. A
+\idea{Admission cannot tell which object it is.}{Admission is the safety controller's check before motion. A
   wrong object can pass every position, reach and force test, so identity needs separate evidence.}
 \idea{The lease approves a target, not a path.}{The path is checked separately. The lease ends on the safety
-  controller's clock, even if the host computer has crashed. Only a newer camera capture can renew it.}
-\idea{A target in reach can still be too late.}{If the move would outlast its evidence, refuse it or split it into stages with fresh evidence.}
+  controller's clock, even if the host computer crashes. Only a newer camera capture can renew it.}
+\idea{A target in reach can still be too late.}{If the move would outlast its evidence, refuse it or split it and re-measure.}
 \end{ideas}
 
 \vspace{6pt}
@@ -36,9 +36,9 @@ checked first, because a command past the \hl{causal boundary} becomes motion th
   {\EvidenceHorizon^{\text{untracked}} = \frac{\PositionalTaskTolerance - \InitialTrackingError}{\DriftVelocityBound},
    \qquad \EvidenceHorizon^{\text{tracked}} = \sqrt{\frac{2(\PositionalTaskTolerance - \InitialTrackingError)}{\SlipAccelerationBound}}}%
   {This is the time from capture until the position error, starting at $\InitialTrackingError$, could reach the
-   tolerance $\PositionalTaskTolerance$. Untracked, it grows at up to drift speed $\DriftVelocityBound$. A tracker
-   re-measures the object each frame, leaving only slip at up to $\SlipAccelerationBound$.}%
-  {Tracker captures renew the lease. The slow intent model only reconfirms which object it is.}%
+   tolerance $\PositionalTaskTolerance$. Untracked, the object drifts at speeds up to $\DriftVelocityBound$. A tracker
+   re-measures it each frame, leaving only slip, with acceleration up to $\SlipAccelerationBound$.}%
+  {First subtract any reserve for the arm's control error from $\PositionalTaskTolerance$. The slow intent model only reconfirms identity.}%
   {\begin{tikzpicture}[sheet]
      \draw[gridline] (0,0) -- (\val{paxis},0);
      \draw[gridline] (0,0) -- (0,\val{ptop});
@@ -51,7 +51,7 @@ checked first, because a command past the \hl{causal boundary} becomes motion th
      \fill (\val{ptauu},\val{prtol}) circle (1.5);
      \fill (\val{ptaut},\val{prtol}) circle (1.5);
      \draw[dim, dashed] (\val{pinfer},0) -- (\val{pinfer},\val{ptop});
-     \node[lab, anchor=south west] at (\val{pinfer}+2,\val{ptop}-12) {inference \val{infer}\,ms};
+     \node[lab, anchor=south west] at (\val{pinfer}+2,\val{ptop}-12) {intent model \val{infer}\,ms};
      \node[note, anchor=north west] at (0,-2) {position error against time since capture};
    \end{tikzpicture}}
 \end{leftcol}%
@@ -61,35 +61,33 @@ checked first, because a command past the \hl{causal boundary} becomes motion th
      \LeaseAdmissionInstant + \IntentAdministrativeLease,\; \StoppingDeadline\right)\\[2pt]
    \StoppingDeadline = \LeaseAdmissionInstant + \frac{\ClearDistance - \StoppingDistance}{\SpeedAtDetection}\\[2pt]
    \StoppingDistance = \SpeedAtDetection\PostRevocationDelay + \frac{\SpeedAtDetection^2}{2\CredibleBrakingDeceleration}\end{gathered}}%
-  {The lease ends when evidence from capture $\MonotonicClockInstant_0$ is too old, the administrative lease
-   $\IntentAdministrativeLease$ from admission $\LeaseAdmissionInstant$ ends, or stopping distance
-   $\StoppingDistance$ would exceed clearance $\ClearDistance$.}%
-  {The arm moves at $\SpeedAtDetection$, brakes $\PostRevocationDelay$ after expiry, and slows at
-   $\CredibleBrakingDeceleration$.}{}
+  {The lease ends when evidence from capture $\MonotonicClockInstant_0$ is too old, the administrative lease (a fixed time
+   $\IntentAdministrativeLease$) runs out, or the clearance left equals the stopping distance $\StoppingDistance$.}%
+  {At admission, time $\LeaseAdmissionInstant$, the clearance is $\ClearDistance$. The arm moves at $\SpeedAtDetection$, starts braking
+   $\PostRevocationDelay$ after expiry, and slows at $\CredibleBrakingDeceleration$.}{}
 \fcard{Goal set and error box}%
   {\sqrt{\left(\tfrac{\XPositionErrorEnvelope}{\PositionalTaskTolerance}\right)^2
    + \left(\tfrac{\YPositionErrorEnvelope}{\PositionalTaskTolerance}\right)^2
    + \left(\tfrac{\ZPositionErrorEnvelope}{\PositionalTaskTolerance}\right)^2} \le 1}%
   {$\XPositionErrorEnvelope$, $\YPositionErrorEnvelope$, $\ZPositionErrorEnvelope$ are the largest errors on each axis,
-   with a reserve for the controller's error. The corner of this box must lie inside the
-   tolerance ellipsoid, here a sphere of radius $\PositionalTaskTolerance$.}%
-  {Passing on each axis alone is necessary but not sufficient.}{}
+   plus the control error reserve. The corner of this box must lie inside the
+   tolerance sphere of radius $\PositionalTaskTolerance$.}{}{}
 \fcard{Calibrated referent set}%
   {\ConformalPredictionSet = \{\, \CandidateIndex : \NormalizedCandidateScore_\CandidateIndex \ge 1 - \ConformalScoreQuantile \,\}}%
-  {$\ConformalPredictionSet$ holds each object the request could mean. Scores $\NormalizedCandidateScore_\CandidateIndex$
-   are scaled to sum to one. $\ConformalScoreQuantile$ is set from labeled scenes for an allowed error rate $\ConformalMiscoverageRate$. Refuse unless exactly one remains.}%
-  {A separate count from depth data must also find only one object.}{}
+  {$\ConformalPredictionSet$ holds each candidate object $\CandidateIndex$ that scores high enough. Scores $\NormalizedCandidateScore_\CandidateIndex$
+   are scaled to sum to one. $\ConformalScoreQuantile$ is set from labeled scenes for an allowed error rate $\ConformalMiscoverageRate$.}%
+  {The chapter's station also needs a depth sensor to count one object.}{}
 \fcard{Reach and occupancy screens}%
   {\begin{gathered}\frac{\TargetTravelDistance}{\SpeedBound} \le \IntentLeaseExpiry - \CurrentMonotonicTime\\[2pt]
    \lVert\CartesianPosition - \EstimatedPosition_\ManifestTrackIndex\rVert \le \ActorBodyRadius_\ManifestTrackIndex
    + \HumanWalkingSpeedBound\,(\ObservationAge + \FiniteChange\MonotonicClockInstant)
    + \OccupancyCoverageMultiplier\TrackPositionDeviation\end{gathered}}%
   {Distance $\TargetTravelDistance$ at top speed $\SpeedBound$ must fit in the time from now
-   ($\CurrentMonotonicTime$) to expiry. The move and its stop must also avoid the region where person
+   ($\CurrentMonotonicTime$) to expiry. The move and its stop must avoid every point $\CartesianPosition$ where person
    $\ManifestTrackIndex$, last seen at $\EstimatedPosition_\ManifestTrackIndex$, could be $\FiniteChange\MonotonicClockInstant$ later.}%
-  {The region adds body radius $\ActorBodyRadius_\ManifestTrackIndex$, walking at up to $\HumanWalkingSpeedBound$
+  {This region adds body radius $\ActorBodyRadius_\ManifestTrackIndex$, walking at up to $\HumanWalkingSpeedBound$
    since the measurement $\ObservationAge$ ago, and tracking margin
-   $\OccupancyCoverageMultiplier\TrackPositionDeviation$. If it fills the aisle, no path is allowed (the freezing robot). Both are necessary but not sufficient.}{}
+   $\OccupancyCoverageMultiplier\TrackPositionDeviation$. If it blocks every path, the robot freezes. Passing both does not prove the path is safe.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -103,7 +101,7 @@ checked first, because a command past the \hl{causal boundary} becomes motion th
 \columnbreak
 \ans{3}{(a) No, \val{qdist}\,mm $\div$ \val{vtcp}\,m/s = \res{\val{qtransit}\,ms}, more than \val{tauu}\,ms.
   (b) Yes, it is less than \val{yexp}\,ms. (c) That the path is clear or that a stop is feasible (Reach and occupancy screens).}
-\ans{4}{(a) \val{vh}\,m/s $\times$ (\val{qage} + \val{tadmin})\,ms = \res{\val{qgrow}\,mm}. Body radius and tracking margin add to this, and the check must also cover the stop. (b) The distance becomes \val{qglong}\,m, wider than the aisle, so the robot finds no path and freezes (Reach and occupancy screens).}
+\ans{4}{(a) \val{vh}\,m/s $\times$ (\val{qage} + \val{tadmin})\,ms = \res{\val{qgrow}\,mm}. Body radius and tracking margin add to this. (b) The distance becomes \val{qglong}\,m, more than the aisle width. The region can block every path, so the robot freezes (Reach and occupancy screens).}
 \end{answers}
 
 \begin{leftcol}
@@ -128,7 +126,7 @@ Assume admission happens at capture and the controller needs no error reserve.\p
 \item Evidence: (\val{rtol} $-$ \val{ezero})\,mm $\div$ \val{vbelt}\,mm/s = \res{\val{tauu}\,ms}.
 \item Stop: \val{vtcp}\,m/s $\times$ \val{trev}\,ms + (\val{vtcp}\,m/s)$^2/(2\times\val{abrake}$\,m/s$^2$) = \val{dreact}\,mm + \val{dbrake}\,mm = \res{\val{dstop}\,mm}.
 \item Deadline: (\val{dclear} $-$ \val{dstop})\,mm $\div$ \val{vtcp}\,m/s = \res{\val{tstop}\,ms}.
-\item Expiry: $\min(\val{tauu}, \val{tadmin}, \val{tstop})$ = \res{\val{tauu}\,ms}, set by the evidence.
+\item Expiry: $\min(\val{tauu}, \val{tadmin}, \val{tstop})$ = \res{\val{tauu}\,ms}, set by evidence.
 \end{steps}
 \takeaway{The intent model takes \val{infer}\,ms, so it cannot renew evidence that lasts \val{tauu}\,ms. Track the mug, slow the belt or refuse the pick.}
 \end{practicebox}
@@ -149,7 +147,7 @@ The other two terms do not change.\par\vspace{4pt}
    \val{erru}\,mm at \val{stall}\,ms, against a tolerance of \val{rtol}\,mm.}{}
 \mistake{``The detector is confident, so skip the ambiguity check.''}%
   {A mug scores \val{smug} and a jar beside it \val{sjar}. Scaled to sum to one, these are \val{cmug} and \val{cjar}. Both
-   pass the \val{cthr} threshold, so the pick is refused.}{}
+   pass \mbox{$1 - \ConformalScoreQuantile$ = \val{cthr}}, so the pick is refused.}{}
 \mistake{``The arm reacts at \val{ftrip}\,N, so the latch never takes more.''}%
   {The arm pushes a cage-door latch of stiffness \val{klatch}\,N/mm at \val{vlatch}\,m/s. In the \val{tcontact}\,ms the controller
    needs to respond, the force rises to \val{ftrip}\,N + \val{klatch}\,N/mm $\times$ \val{vlatch}\,m/s
@@ -159,13 +157,13 @@ The other two terms do not change.\par\vspace{4pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} on each axis, a proposal's error is at most \val{qbox}\,mm, reserve included, and the tolerance is \val{rtol}\,mm. (a) Compute the goal-set test. (b) Is the proposal admitted?
-\item \assumed{} a mug scores \val{qsmug} and a jar beside it \val{qsjar}; $\ConformalScoreQuantile$ = \val{qhat}. (a) Which
-  objects are in the calibrated set? (b) The depth count finds two objects. Does the pick proceed? (c) Later a jar stands
-  alone in the mug's place and the count is one. Does either check catch it?
+\item \assumed{} the request names a mug. A mug scores \val{qsmug} and a jar beside it \val{qsjar}; $\ConformalScoreQuantile$ = \val{qhat}. (a) Which
+  objects are in the calibrated set? (b) The depth count finds two objects. Does the pick proceed? (c) Later the detector finds only
+  a jar and the count is one. Does either check catch it?
 \item \assumed{} at admission the handle is \val{qdist}\,mm away, and the arm's top speed is \val{vtcp}\,m/s. Does the move pass the reach
   test (a) with \val{tauu}\,ms left, untracked, and (b) with \val{yexp}\,ms left, tracked? (c) What does passing not prove?
 \item \assumed{} a coworker was last measured \val{qage}\,ms ago and walks at up to \val{vh}\,m/s. (a) How far could they have walked by
-  the end of a \val{tadmin}\,ms lease that starts now? (b) What goes wrong in a \val{aisle}\,m aisle if the robot screens \val{tlong}\,s ahead?
+  the end of a \val{tadmin}\,ms lease that starts now? (b) What can go wrong in a \val{aisle}\,m aisle if the robot screens \val{tlong}\,s ahead?
 \end{qs}
 \end{rightcol}
 \end{document}

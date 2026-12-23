@@ -103,7 +103,7 @@ def numbers() -> dict:
     per = tr.Llama3_405B_SnapshotDays * float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)) / tr.Llama3_405B_UnexpectedInterruptions
     n.update(llamagpus=f"{llama_gpus:,.0f}", llamastops=f"{tr.Llama3_405B_UnexpectedInterruptions:.0f}",
              llamadays=f"{tr.Llama3_405B_SnapshotDays:.0f}", llamahours=fx(per, 1),
-             llamakept=f"{tr.Llama3_405B_EffectiveTrainingTimeFraction * 100:.0f}", hoursperday=f"{float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)):.0f}")
+             hoursperday=f"{float(getattr(HOURS_PER_DAY, 'magnitude', HOURS_PER_DAY)):.0f}")
     assert Systems.Clusters.Training_1K.total_accelerators == ex.n_devices
 
     # ---- Check yourself

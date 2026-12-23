@@ -5,7 +5,6 @@ and written as \\setnum{key}{value} to system_paradigms_studysheet_numbers.tex n
 Inputs the sheet chooses for its own questions are marked ASSUMED. Results that the sheet
 works through by hand are computed from the rounded inputs it prints, so they reproduce.
 """
-import math
 from pathlib import Path
 
 from mlsysim import Platforms
@@ -60,8 +59,8 @@ def numbers() -> dict:
     ytot = ytx + resp
     ycross = (ydl - resp) * 1e-3 * mbit / BITS                                # MB that use up the deadline
     n.update(ymb=g(ymb), ydl=g(ydl), ytx=g(ytx), ytot=g(ytot),
-             ycross=f"{math.floor(ycross * 100) / 100:.2f}",                 # rounded down: the largest that passes
-             yleft=g(ydl - resp))
+             ycross=g(ycross, 4),                                              # exact at 4 digits: 4.875 MB
+             yleft=g(ydl - resp), ylefts=g((ydl - resp) / 1e3))
 
     # ---- Energy of transmission (chapter scenario Scenarios.RadioUploadVsMobileNetV2)
     radio = SC.RadioUploadVsMobileNetV2.transmit_energy_per_byte.to("mJ/MB").magnitude

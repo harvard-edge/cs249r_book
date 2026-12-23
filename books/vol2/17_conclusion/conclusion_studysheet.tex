@@ -4,7 +4,7 @@
 \input{conclusion_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{17}{Conclusion}
-\sheetsources{Numbers from mlsysim and the chapter's modeled scenarios (GPU failures only). Items marked assumed use new inputs.}
+\sheetsources{Numbers from mlsysim, the book's modeling library, and the chapter's scenarios (GPU failures only); assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -22,7 +22,7 @@ the fleet, measure it, and keep track of the \hl{costs a fix moves elsewhere}.
   every worker show whether a transfer is slow or a worker is late.}
 \idea{A fix can move a cost elsewhere.}{Gradient compression sends fewer bytes but may hurt convergence and accuracy. Keep
   evidence that quality still holds.}
-\idea{Finishing sooner can cost more GPU-hours.}{Doubling the GPUs without doubling the speed uses more GPU-hours for the same work.}
+\idea{Finishing sooner can cost more GPU-hours.}{Doubling the GPUs without doubling the speed uses more GPU-hours (accelerator-hours) for the same work.}
 \idea{Know who must decide.}{If a fairness check has too few labeled outcomes, more reviewers can help. If two
   criteria cannot both be met, the release owner must choose.}
 \idea{Judge a saving over the whole fleet.}{By Amdahl's law, halving link energy per bit at fixed traffic
@@ -33,11 +33,11 @@ the fleet, measure it, and keep track of the \hl{costs a fix moves elsewhere}.
 \sheetsec{Six principles and their metrics}
 \begin{sheettable}{@{}L L L@{}}
 \thead{Principle} & \thead{Key metric} & \thead{Practice it demands}\\ \midrule
-Infrastructure determines capability & FLOP/s, bandwidth, rack power & co-design hardware with algorithms\\
+Infrastructure determines capability & compute speed, bandwidth, power & co-design hardware with algorithms\\
 Communication can dominate & exposed communication time & expect bottlenecks to migrate\\
-Failure is routine & MTBF, checkpoint overhead & treat failure as steady state\\
+Failure is routine & MTBF, checkpoint overhead & treat failure as normal operation\\
 Serving is bounded by its contract & 99th-percentile (p99) latency on target & reserve headroom (spare capacity)\\
-Responsibility constrains design & subgroup error rates, privacy budget & instrument first: measure early\\
+Responsibility constrains design & subgroup error rates, privacy-loss limit & measure before deciding\\
 Sustainability is a first-order cost & energy per query, carbon & compound small efficiency gains\\
 \end{sheettable}
 
@@ -45,18 +45,18 @@ Sustainability is a first-order cost & energy per query, carbon & compound small
 \sheetsec{Two decisions, separate evidence}
 \begin{sheettable}{@{}l L@{}}
 \thead{Decision} & \thead{Passes when}\\ \midrule
-Expand to finish sooner & the measured step speedup beats break-even, and the time saved is worth the extra accelerator-hours\\
-Release the model & tests fixed in advance pass: p99 latency under production-like load, with room to roll back;
-  a record of data, code and weights; a bound on what outputs can disclose; training energy recorded\\
+Expand the fleet & for the same work, the measured step speedup beats break-even, and the time saved is worth the extra accelerator-hours\\
+Release the model & tests fixed in advance pass: p99 latency on target under production-like load, with capacity to restore the old
+  version; a record of data, code, weights and training energy; a bound on what outputs can disclose; tested recovery\\
 \end{sheettable}
 \end{leftcol}%
 \begin{rightcol}
-\fcard{Fleet Law: step time from the three C\textsuperscript{3} costs}%
+\fcard{Fleet Law: compute, communication, coordination (C\textsuperscript{3})}%
   {\DistributedStepTime(\DeviceCount) = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{compute}
    + \under{\CommunicationTime(\DeviceCount)}{communication} + \under{\SynchronizationTime(\DeviceCount)}{coordination}
    - \under{\OverlappedTime}{hidden}}%
   {For fixed work on $\DeviceCount$ devices, only the compute term is sure to shrink as $\DeviceCount$ grows.}%
-  {$\IronLawComputeTime$ is the compute time on one device. Coordination includes waiting for other workers and recovery pauses. Exposed communication is not hidden behind compute.}{}
+  {$\IronLawComputeTime$ is the compute time on one device. Coordination includes waiting for other workers and, averaged over a run, recovery. $\OverlappedTime$ is time hidden behind compute. Other communication is exposed.}{}
 \fcard{Recovery cost of a bigger fleet}%
   {\SystemMtbf = \frac{\MeanTimeToFailure}{\DeviceCount}, \qquad
    \CheckpointOverheadFraction \approx \sqrt{\frac{2\,\CheckpointWriteTime}{\SystemMtbf}}}%
@@ -66,14 +66,14 @@ Release the model & tests fixed in advance pass: p99 latency under production-li
    Run time for fixed work is proportional to $\DistributedStepTime/(1-\CheckpointOverheadFraction)$, so a bigger fleet
    finishes sooner only if its step speedup beats the break-even:
    $(1-\CheckpointOverheadFraction)$ before $\div$ $(1-\CheckpointOverheadFraction)$ after.}%
-  {Assumes independent GPU failures that each stop the job, checkpoints at the Young-Daly interval (which balances write time against lost work), and
+  {Assumes independent GPU failures at one constant rate, each stopping the job, checkpoints at the Young-Daly interval (which balances write time against lost work), and
    $\DistributedStepTime$ measured without interruptions. Accelerator-hours $= \DeviceCount \times$ run time.}{}
 \fcard{What doubling training compute buys}%
   {\ScalingLawLoss \propto \TrainingCompute^{-\ScalingExponent}
    \;\Rightarrow\; \text{doubling multiplies } \ScalingLawLoss \text{ by } 2^{-\ScalingExponent}}%
   {$\ScalingLawLoss$ is the loss and $\TrainingCompute$ the training compute. With the fitted exponent
    $\ScalingExponent = \val{kaplanalpha}$, each doubling multiplies loss by \val{lossfactor} (\val{losscut}\% less).}%
-  {Later doublings remove less loss. Valid only in the fitted range.}{}
+  {It holds only in the fitted range. Each cut is \val{losscut}\% of a smaller loss.}{}
 
 \vspace{8pt}
 \sheetsec{Diagnosing an execution bottleneck}
@@ -89,7 +89,7 @@ Release the model & tests fixed in advance pass: p99 latency under production-li
 \end{tikzpicture}\par}
 \vspace{5pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}Fleet stack, bottom to top: Infrastructure, Distribution, Serving,
-Governance. Assurance (security, robustness) is a row of Governance.\par}
+Governance. The Assurance row (security, privacy) is in Governance.\par}
 
 \end{rightcol}
 
@@ -100,8 +100,7 @@ Governance. Assurance (security, robustness) is a row of Governance.\par}
   $=$ \val{quadover}\%, about \val{quadovergrowth}$\times$ the reference because $\sqrt{\val{quadfactor}} = \val{quadovergrowth}$. Break-even: \val{refkeep} $\div$ \val{quadkeep} $=$
   \val{quadbreakeven}$\times$. At the ideal \val{quadfactor}$\times$ step speedup, accelerator-hours rise \val{quadhoursup}\%.}
 \ans{1}{(a) Aligned timing traces from every worker. They separate arrival times from exposed transfer time.
-  (b) Communication. Expect bottlenecks to migrate, so measure again after the fix. (c) It moves cost into convergence and accuracy
-  risk. Keep the evaluation record showing that quality still meets its target (A fix can move a cost elsewhere).}
+  (b) Communication. Expect bottlenecks to migrate, so measure again. (c) Convergence and accuracy may suffer. Keep convergence and evaluation records showing that quality meets its target (A fix can move a cost elsewhere).}
 \ans{2}{(a) Yes: \val{qspeedup} $>$ \val{breakeven}. Accelerator-hours are multiplied by \val{factor} $\div$ \val{qspeedup} $\times$ \val{breakeven}
   $=$ \val{qhoursratio}, \val{qhoursup}\% more. The team must judge whether the time saved is worth it.
   (b) No. The disclosure test fails. The fix belongs to the Assurance row, and only a revised candidate that passes can ship.
@@ -138,7 +137,7 @@ Writing the \val{ckpttb} TB checkpoint takes \val{writes} s.\par\vspace{5pt}
 \item Overhead: \val{refmtbf} h is \val{refmtbfsec} s, so $\sqrt{\val{youngdaly} \times \val{writes} \div \val{refmtbfsec}}$ $=$ \res{\val{refover}\%}. With
   \val{expgpus} GPUs it is \res{\val{expover}\%}, larger by $\sqrt{\val{factor}} \approx \val{overgrowth}$.
 \item Break-even step speedup (useful share before $\div$ after): \val{refkeep} $\div$ \val{expkeep} $=$ \res{\val{breakeven}$\times$}. A larger measured speedup finishes sooner.
-\item At the ideal \val{factor}$\times$ step speedup, accelerator-hours are multiplied by $\val{factor} \div \val{factor} \times \val{breakeven}$ (GPUs $\div$ speedup $\times$ break-even), a rise of \res{\val{hoursup}\%}.
+\item At the ideal \val{factor}$\times$ step speedup, accelerator-hours are multiplied by $\val{factor} \div \val{factor} \times \val{breakeven}$ (GPU ratio $\div$ speedup $\times$ break-even), a rise of \res{\val{hoursup}\%}.
 \end{steps}
 \takeaway{Recovery from GPU failures alone does not block this expansion. The measured step speedup decides, and exposed communication lowers it.}
 \end{practicebox}
@@ -155,13 +154,13 @@ ideal \val{quadfactor}$\times$ step speedup.
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A faster model is automatically a better system.''}%
-  {If all workers do equal work and wait for the slowest, one worker at \val{slowspeed}\% of its peers' speed cuts throughput by
-   \val{slowdrop}\%. Speeding up the others does not shorten the step.}{}
+  {If workers do equal work and the slowest sets the step time, one worker at \val{slowspeed}\% of peer speed cuts throughput by
+   \val{slowdrop}\%. Faster code on the others does not shorten the step.}{}
 \mistake{``Each server meets its p99, so requests are fast.''}%
   {A server answers \val{fanpct}\% of requests within its p99 latency. If delays are independent, a request that needs \val{fanservers} servers
    has a \val{fanhit}\% chance that at least one is slower than its p99.}{}
 \mistake{``We will add the fairness and audit checks at release review.''}%
-  {A disparity between groups cannot be detected, attributed or remedied after deployment if it was never measured.}{}
+  {That is too late to collect the evidence. A group disparity cannot be remedied if it was never measured.}{}
 
 \sheetsec{Check yourself}
 \begin{qs}
@@ -175,8 +174,8 @@ ideal \val{quadfactor}$\times$ step speedup.
 \item \assumed{} network links draw \val{qlinkshare}\% of fleet power. New optical links use \val{qlinkcut}\% less energy per bit, and
   traffic stays the same. What is the largest possible saving in fleet power, and which rule gives it?
 \item A Llama 3 run on \val{llamagpus} GPUs had \val{llamastops} unexpected interruptions in
-  \val{llamadays} days, yet over \val{llamakept}\% of its time was useful training. (a) How often did it stop? (b) Which
-  principle is this? (c) What must the design budget for?
+  \val{llamadays} days. (a) What was the average time between interruptions? (b) Which
+  principle is this? (c) What lost time must the team plan for?
 \end{qs}
 \end{rightcol}
 \end{document}

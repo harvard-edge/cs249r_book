@@ -19,12 +19,13 @@ cannot be taken back, so the model only \hl{proposes}, and an independent check 
 \sheetsec{Key ideas}
 \begin{ideas}
 \idea{The model proposes and the permission path decides.}{Classical methods can prove some properties but miss
-  cases. A learned model covers more without proof, so this independent check must admit its motion.}
+  cases. A learned model covers more cases without proof, so a separate permission path checks its motion.}
 \idea{Prefill and decode have different limits.}{Prefill reads all input tokens together and reuses each
-  weight, so arithmetic can limit it. Decode rereads all weights for each further output token, so memory limits it.}
+  weight, so arithmetic can limit it. For one request, decode
+  rereads all weights for each further token, so memory limits it.}
 \idea{A chunk supplies motion but no new evidence.}{It holds $\ActionChunkHorizon$ setpoints (motion targets) from one
-  evaluation, which cuts weight reads per setpoint. New evidence still waits one renewal period plus inference.}
-\idea{Two models share the work.}{A slow intent model picks the mug. The pose it saw is out of date on arrival, so a
+  evaluation, which cuts weight reads per setpoint. New evidence can still wait up to one renewal period plus inference.}
+\idea{Two models share the work.}{A slow intent model picks the mug. The pose (position and orientation) it saw is out of date on arrival, so a
   tracker gives the current pose to a fast chunk policy, which renews the motion.}
 \idea{A proposal on time can still be wrong.}{A smooth motion can aim at the wrong thing. Only
   independent evidence, such as measured depth, can show this.}
@@ -33,17 +34,16 @@ cannot be taken back, so the model only \hl{proposes}, and an independent check 
 \vspace{9pt}
 \fcard{Memory wall}%
   {\ProposerEvaluationRate \le \frac{\SustainedMemoryBandwidth}{\WeightMemory}, \qquad \WeightMemory = \Parameters \times \text{bytes per parameter}}%
-  {For one request, each evaluation reads all $\Parameters$ weights from memory at least once, at sustained bandwidth
+  {When the weights do not fit on chip, each evaluation reads all $\Parameters$ of them from memory at least once, at sustained bandwidth
    $\SustainedMemoryBandwidth$. Prefill and decode add time, so the real rate $\ProposerEvaluationRate$ is lower.}%
   {}{}
 \fcard{One fresh evaluation}%
   {\ProposerInferenceTime \approx \under{\max\!\Big(\frac{\PrefillOperations}{\EfficiencyHw\PeakRate},\ \frac{\WeightMemory}{\SustainedMemoryBandwidth}\Big)}{prefill}
    + \under{(\EmittedTokenCount - 1)\,\frac{\WeightMemory}{\SustainedMemoryBandwidth}}{decode sweeps}}%
   {A sweep reads all weights once. Prefill does $\PrefillOperations \approx 2\Parameters\SequenceLength$
-   operations on $\SequenceLength$ input tokens, at a fraction $\EfficiencyHw$ of peak rate $\PeakRate$, and gives the
+   operations (FLOPs) on $\SequenceLength$ input tokens, at a fraction $\EfficiencyHw$ of peak rate $\PeakRate$, and gives the
    first of $\EmittedTokenCount$ output tokens. If arithmetic limits prefill, fewer bits per weight cut only decode time.}%
-  {With 16-bit (FP16) weights, prefill does about $\SequenceLength$ operations (FLOPs) per byte and decode about one. Arithmetic is
-   the limit above the ridge, which is $\PeakRate$ divided by peak bandwidth.}{}
+  {}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{How much of a chunk may run}
@@ -71,40 +71,39 @@ cannot be taken back, so the model only \hl{proposes}, and an independent check 
 \end{tikzpicture}\par}
 \vspace{3pt}
 {\fontsize{8.6}{11}\selectfont The camera frame is taken at 0. The $\ActionChunkHorizon=\val{horizon}$ steps of \val{step} ms are replaced
-every \val{renew} ms, the renewal period. If a renewal is late, the reserve may run while the evidence holds and the chunk lease (a time limit) lasts.\par}
+every \val{renew} ms, the renewal period. If a renewal is late, the reserve may run only while the evidence holds.\par}
 
 \vspace{6pt}
 \fcard{Evidence horizon and minimum supply}%
   {\EvidenceHorizon = \sqrt{\frac{2(\PositionalTaskTolerance - \InitialTrackingError)}{\SlipAccelerationBound}},
    \qquad \MinimumChunkSetpointCount = \left\lceil \frac{\ChunkRenewalPeriod + \ProposerInferenceTime}{\SetpointStepInterval} \right\rceil}%
-  {A tracker predicts the belt's steady motion. Slip acceleration $\SlipAccelerationBound$ uses up the
+  {A tracker predicts steady belt motion. Slip acceleration $\SlipAccelerationBound$ uses up the
    margin from initial error $\InitialTrackingError$ to tolerance $\PositionalTaskTolerance$ in time
-   $\EvidenceHorizon$. Renewal period plus inference must fit: $\ChunkRenewalPeriod + \ProposerInferenceTime \le \EvidenceHorizon$. The chunk needs $\MinimumChunkSetpointCount$ steps of $\SetpointStepInterval$.}%
+   $\EvidenceHorizon$. Renewal period plus inference must fit: $\ChunkRenewalPeriod + \ProposerInferenceTime \le \EvidenceHorizon$. The chunk needs $\MinimumChunkSetpointCount$ setpoints, $\SetpointStepInterval$ apart.}%
   {}{}
 \fcard{KV cache}%
   {\KvCacheMemory = 2 \times \LayerCount \times \HiddenDimension \times \SequenceLength \times \ElementStorageSize}%
-  {The key-value (KV) cache holds a key and a value (the 2) for each of $\SequenceLength$ tokens, in $\LayerCount$ layers of width
-   $\HiddenDimension$, with $\ElementStorageSize$ bytes per number (two at FP16). One read takes
+  {Each of $\LayerCount$ layers stores a key and a value (hence the 2) for each of $\SequenceLength$ tokens. Each is
+   $\HiddenDimension$ numbers of $\ElementStorageSize$ bytes (two in 16-bit format, FP16). One read takes
    $\KvCacheMemory/\SustainedMemoryBandwidth$.}{}{}
 
 \vspace{4pt}
-\sheetsec{Decoders: one \val{horizon}-step chunk, 4-bit weights}
+\sheetsec{Decoders: one \val{horizon}-step chunk, 4-bit intent model}
 \begin{sheettable}{@{}l L r@{}}
 \thead{Decoder} & \thead{After \val{tpre} ms prefill} & \thead{Modeled total}\\ \midrule
-Autoregressive & \val{decsweeps} sweeps, one per further token & \val{decbinnedsec} s\\
-One-pass head & none; the prefill is longer & \val{decparallel} ms\\
+Autoregressive & \val{decsweeps} more sweeps, one per token & \val{decbinnedsec} s\\
 Iterative expert & \val{decsteps} steps of a small added network & \val{decexpert} ms\\
 \end{sheettable}
 
-\vspace{8pt}
+\vspace{6pt}
 \sheetsec{What the permission path can check}
 \begin{sheettable}{@{}>{\raggedright\arraybackslash}p{0.385\linewidth} L@{}}
 \thead{What arrives} & \thead{What can be checked}\\ \midrule
-Latent vector & Only motion. The network's internal numbers show no position or age.\\
+Latent vector (a network's internal numbers) & The chunk's motion, but no position\\
 Target pose + capture time & Pose against depth; age against $\EvidenceHorizon$\\
 Grasp on a photo of a mug & Measured depth shows a flat surface.\\
-Softmax score near one & Depth. A wrong grasp can score high.\\
-Label flipping (chattering) & Smooth depth and position. Debounce (wait for a stable label), filter, limit jerk.\\
+High confidence score & Depth. A wrong grasp can score high.\\
+Label flipping (chattering) & Depth and position stay smooth. Debounce (wait for a stable label), filter the estimate, and limit jerk (how fast acceleration changes).\\
 \end{sheettable}
 \end{rightcol}
 
@@ -123,11 +122,10 @@ Label flipping (chattering) & Smooth depth and position. Debounce (wait for a st
 \ans{2}{(a) $\val{kvpair} \times \val{layers} \times \val{width} \times \val{fpbytes}$ = \val{pertoken} bytes per token, $\times$ \val{ctx} $\approx$ \val{perstep} MB
   per step, $\times$ \val{qsteps} steps = \val{qcache} GB. (b) \val{qcache} + \val{wint} = \val{qtotal} GB, or \val{qshare}\% of \val{memgb} GB.
   (c) \val{qcache} $\div$ \val{bw} $\approx$ \val{qreread} ms, longer than the \val{renew} ms period (KV cache).}
-\ans{3}{(a) The target. A latent vector has no position to compare with depth or to age
-  against $\EvidenceHorizon$. (b) The motion of each chunk (What the permission path can check).}
-\ans{4}{(a) Perceptual chattering. (b) Measured depth and the tracked position stay smooth while the label flips.
-  (c) Debounce the label, filter the estimate over several frames, and limit jerk (how fast acceleration changes).
-  Debouncing delays every real change, and the evidence gets older meanwhile
+\ans{3}{(a) The target. A latent vector gives no position to compare with depth and
+  no target whose age can be checked against $\EvidenceHorizon$. (b) The motion of each chunk (What the permission path can check).}
+\ans{4}{(a) Perceptual chattering. (b) Measured depth and tracked position stay smooth while the label flips.
+  (c) Debounce the label, filter the estimate, and limit jerk
   (What the permission path can check).}
 \end{answers}
 
@@ -136,7 +134,7 @@ Label flipping (chattering) & Smooth depth and position. Debounce (wait for a st
 \begin{practicebox}\boxtitle{How often can the intent model renew?}
 The intent model has \val{params} billion parameters, $\SequenceLength$ = \val{tokensin} input tokens and
 $\EmittedTokenCount$ = \val{tokensout} output tokens. Prefill takes $\PrefillOperations$ = \val{flops}$\times10^{12}$ FLOPs (given), at $\EfficiencyHw$ = \val{util} of the
-\val{peak} TFLOP/s FP16 peak. Memory peaks at \val{bwpeak} GB/s and sustains \val{buspct}\% (\val{bw} GB/s).\par\vspace{5pt}
+\val{peak} TFLOP/s FP16 peak. Memory sustains \val{bw} GB/s.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sc{150/\val{totfp}}
@@ -153,14 +151,13 @@ $\EmittedTokenCount$ = \val{tokensout} output tokens. Prefill takes $\PrefillOpe
 \end{tikzpicture}\par}\vspace{4pt}
 \begin{steps}
 \item FP16 weights: \val{params} billion $\times$ 2 bytes = \val{wfp} GB. Sweep time: \val{wfp} $\div$ \val{bw} = \val{sweepfp} ms, a ceiling of \val{wallfp} Hz.
-\item Prefill: \val{tokensin} FLOPs per byte is above the ridge, ${\val{peak}\times10^{12}} \div (\val{bwpeak}\times10^{9}) \approx \val{ridge}$, so arithmetic sets the time:
-  \val{flops}$\times10^{12} \div (\val{util} \times \val{peak}\times10^{12})$ = \res{\val{tpre} ms}.
+\item Prefill arithmetic: \val{flops}$\times10^{12} \div (\val{util} \times \val{peak}\times10^{12})$ = \res{\val{tpre} ms}. This is longer than one
+  sweep, so arithmetic sets the prefill time.
 \item FP16 total: \val{tpre} + \val{decodesteps} $\times$ \val{sweepfp} = \val{tpre} + \val{decfp} = \res{\val{totfp} ms}.
-\item INT4 (half a byte each): \val{wint} GB, \val{sweepint} ms per sweep. Total: \val{tpre} + \val{decodesteps} $\times$ \val{sweepint} =
-  \res{\val{totint} ms}. Since \val{ratenext} Hz would need \val{periodnext} ms, the machine runs at \val{rate} Hz.
+\item INT4 (4 bits, or half a byte, each): \val{wint} GB, \val{sweepint} ms per sweep. Total: \val{tpre} + \val{decodesteps} $\times$ \val{sweepint} =
+  \res{\val{totint} ms}. The fastest whole-hertz rate is \val{rate} Hz, since \val{ratenext} Hz would need \val{periodnext} ms.
 \end{steps}
-\takeaway{A quarter of the bytes makes it only \val{speedup}$\times$ as fast (\val{lesstime}\% less time), since prefill still
-computes in 16 bits. Prefill is now \val{preshare}\% of the total.}
+\takeaway{With a quarter of the bytes it is only \val{speedup}$\times$ as fast (\val{lesstime}\% less time), since prefill still runs in 16 bits.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -177,9 +174,9 @@ smaller weights alone never exceed, and what would raise that limit?
 \mistake{``A smooth chunk inside joint limits is safe to run to its end.''}%
   {All \val{span} ms rest on one camera frame, whose evidence holds for \val{tau} ms. By the end, \val{slip} m/s$^2$
    of slip can add \val{driftend} mm to the \val{errzero} mm initial error: \val{errend} mm, against a tolerance of \val{tol} mm.}{}
-\mistake{``With chunks and a fast decoder, the big model can drive the arm.''}%
-  {Every decoder needs at least the \val{tpre} ms prefill, longer than the \val{renew} ms renewal period. The fastest
-   delivers a chunk \val{decexpert} ms after capture, or \val{gap} renewal periods.}{}
+\mistake{``With a fast decoder, the big model can drive the arm.''}%
+  {Every decoder needs the big model's \val{tpre} ms prefill, longer than the \val{renew} ms renewal period. The fastest
+   delivers a chunk \val{decexpert} ms after capture.}{}
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
@@ -188,13 +185,11 @@ smaller weights alone never exceed, and what would raise that limit?
   last until the next chunk arrives? Find $\MinimumChunkSetpointCount$. (c) Does it last if renewal slows to \val{qrateslow} Hz?
 \item \assumed{} a model keeps \val{qwindow} s of history at \val{qhz} steps per second, \val{ctx} tokens per step, in \val{layers} layers of width
   $\HiddenDimension$ = \val{width} at FP16. (a) How large is the KV cache? (b) What share of \val{memgb} GB of memory
-  do the cache and \val{wint} GB of weights take together? (c) How long is one read at \val{bw} GB/s? Compare it with
+  do the cache and \val{wint} GB of weights take together? (c) How long does one cache read take at \val{bw} GB/s? Compare it with
   the \val{renew} ms renewal period.
-\item A reviewer suggests passing the chunk policy a latent vector instead of a target pose, since it carries more
-  information and needs no decoding. What can the permission path (a) no longer check and (b) still check?
+\item A reviewer suggests passing the chunk policy a latent vector instead of a target pose. What can the permission path (a) no longer check and (b) still check?
 \item Motor currents spike, and the log shows the target's label flipping between ``mug'' and ``bowl'' every
-  frame. (a) Name this failure. (b) What would show that the object did not change? (c) Name three defenses. What does
-  debouncing cost?
+  frame. (a) Name this failure. (b) What would show that the object did not change? (c) Name three defenses.
 \end{qs}
 \end{rightcol}
 \end{document}

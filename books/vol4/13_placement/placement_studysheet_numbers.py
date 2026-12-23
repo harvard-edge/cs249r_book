@@ -41,12 +41,6 @@ def numbers() -> dict:
     s = 0.5
     n.update(sunl=f(unloaded * s, 2), swcet=f(wcet * s, 2), sceil=f(ceiling * s, 2), sdead=f(deadline * s, 2))
 
-    # ---- Front: stall share (chapter: PlacementInterference)
-    mshr = Scenarios.WarehouseTickMshrStallShare
-    wb = Scenarios.WarehouseTickWritebackStallShare
-    n.update(smshr=f(mshr.slowdown, 0), fmshr=f(mshr.breakeven_share * 100, 1),
-             swb=f(wb.slowdown, 0), fwb=f(wb.breakeven_share * 100, 2))
-
     # ---- Front: relocation toll (chapter: PlacementTransport)
     n.update(tlink=f(aisle.t_board_link.to("ms").magnitude, 2),
              dda=f(aisle.t_dispatch_to_admission.to("ms").magnitude, 1))
@@ -75,13 +69,11 @@ def numbers() -> dict:
     trec = tau * math.log((trip - tq) / (clear - tq))
     assert abs(trec - r.recovery.to("s").magnitude) < 1e-9
     ticks = math.floor(trec * 1e3 / period)  # whole ticks, from the unrounded recovery time as in the chapter
-    # B + I run on the same cluster, so the fixed-cost response is a lower bound; scaled with the clock:
-    rthr_s = texec + (blocking + interf) * (fnom * 1e3 / fthr)
+    # B + I run on the same cluster and may slow too, so this response is a lower bound ("at least")
     n.update(tamb=f(tamb, 0), pq=f(pq, 0), pl=f(pl, 0), rth=f(rth, 0), trip=f(trip, 0), clear=f(clear, 0),
              tau=f(tau, 0), fnom=f(fnom, 1), fthr=f(fthr, 0), tq=f(tq, 0), tl=f(tl, 0),
              cycles=f(cycles, 0), texec=f(texec, 0), rthr=f(rthr, 0), over=f(rthr - deadline, 0),
-             rthrs=f(rthr_s, 0), overs=f(rthr_s - deadline, 0),
-              trec=f(trec, 3), ticks=f(ticks, 0))
+             trec=f(trec, 3), ticks=f(ticks, 0))
     # picture: cooling curve, x = 20 pt per s over 0..8 s, y = 1.3 pt per degC above 50 degC
     n.update(ptq=f(tq, 1), ptrip=f(trip, 1), pclear=f(clear, 1), ptau=f(tau, 2), ptrec=f(trec * 20, 2))
 
@@ -97,7 +89,7 @@ def numbers() -> dict:
              ytrec=f(trec_y, 4), yticks=f(math.floor(trec_y * 1e3 / period), 0))
 
     # ---- Q2: ASSUMED slowdown of 6 on the stalled share (same tick, same declared bound)
-    six = mshr.variant(slowdown=6.0)
+    six = Scenarios.WarehouseTickMshrStallShare.variant(slowdown=6.0)  # chapter: PlacementInterference
     f2 = (wcet / unloaded - 1) / (six.slowdown - 1)
     assert abs(f2 - six.breakeven_share) < 1e-12
     n.update(one=f(1, 0),  # the unit subtracted in the stall-share formula, printed in the answer

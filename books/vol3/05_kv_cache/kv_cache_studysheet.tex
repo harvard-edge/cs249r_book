@@ -18,19 +18,18 @@ each stays limits the turns per second that memory \hl{serves}.
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{The KV cache can be rebuilt.}{It is computed from the exact tokens and model configuration. If it is
-  dropped, prefill (processing the prompt) rebuilds it from the token log, the task record.}
+\idea{The KV cache can be rebuilt.}{It is computed from the exact tokens and model configuration. Prefill
+  (processing the prompt) can rebuild it from the token log.}
 \idea{Longer contexts mean fewer fit.}{The number that fit falls as $1/\SequenceLength$, for $\SequenceLength$ retained tokens each. The harness
-  (code around the model) sets $\SequenceLength$; the model and its number format set the bytes per token.}
-\idea{Count each physical block once.}{Fixed-size blocks waste under one block per sequence. Answers
-  to one prompt share its blocks and copy only a partly filled last block before writing.}
+  (code around the model) decides how large $\SequenceLength$ is.}
+\idea{Count each memory block once.}{Fixed-size cache blocks waste less than one block per context. Several answers to one prompt share its blocks and copy only a partly filled last block before adding tokens.}
 \idea{A cache hit does not prove freshness.}{Reuse needs blocks that are compatible, in memory, and
   open to this caller. It does not check that their information is current.}
 \idea{Split a long prefill into chunks.}{Each iteration (model pass) has a token budget for chunks $\PrefillAllocatedTokenCount_i$
   and one token per generating request in $\DecodeRequestSet$:
   ${\sum_i \PrefillAllocatedTokenCount_i + \lvert\DecodeRequestSet\rvert \le \IterationTokenBudget}$. If those requests go first, each gets a token every iteration.}
 \idea{Lossy methods change the computation.}{Evicting tokens or lowering precision can lose early rules, exact
-  identifiers, or tool-call syntax. Judge them by task acceptance, not perplexity (average prediction error).}
+  identifiers, or tool-call syntax. Check that tasks still pass, not only perplexity (average text-prediction score).}
 \end{ideas}
 
 \vspace{8pt}
@@ -42,7 +41,7 @@ each stays limits the turns per second that memory \hl{serves}.
   {Each token takes $\KvCacheBytesPerToken$ bytes: a key and a value in $\LayerCount$ layers and $\KvHeadCount$ stored heads of
   dimension $\AttentionHeadDimension$, at $\ElementStorageSize$ bytes per number. A context of $\SequenceLength$ tokens takes $\KvCacheMemory$.
   $\BatchSize$ of them fit in the KV pool $\KvPoolMemory$: accelerator memory $\NodeHbmCapacity$ minus weights and a runtime reserve.}%
-  {This assumes full attention and no sharing. Reference node: \val{nodecount} accelerators of
+  {This assumes every layer stores all $\SequenceLength$ tokens and nothing is shared. Reference node: \val{nodecount} accelerators of
   \val{accgib} GiB (\val{accgb} GB) each; \val{modelname}, \val{layers} layers, \val{kvheads} KV heads, head
   dimension \val{headdim}, $\ElementStorageSize = \val{elembytes}$ bytes; weights \val{weightsgb}~GB; reserve~\val{reservegb}~GB.}{}
 \end{leftcol}%
@@ -51,9 +50,9 @@ each stays limits the turns per second that memory \hl{serves}.
   {\MeanSlotOccupancy = \ArrivalRate\,\MeanHoldTime
    \quad\Rightarrow\quad \frac{\text{released rate}}{\text{kept rate}} = 1 + \frac{\ToolTime}{\ModelTime}}%
   {A slot holds one context. Turns per second ($\ArrivalRate$) equal the average slots in use
-  ($\MeanSlotOccupancy$) divided by the average time each is held ($\MeanHoldTime$). A slot kept through a tool wait is held for
+  ($\MeanSlotOccupancy$) divided by the average hold time ($\MeanHoldTime$). A slot kept through a tool wait is held for
   $\ModelTime + \ToolTime$ (generation plus wait). A released slot is held for $\ModelTime$.}%
-  {The ratio is the residency tax, for equal slots and no transfer time. Averages hide bursts, so leave spare memory.}%
+  {Both rates are limits set by memory. Their ratio is the residency tax, for equal slots and no transfer time.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sc{200/\val{cycle}}
      \draw[hotbox] (0,0) rectangle ({\val{gen}*\sc},14);
@@ -62,30 +61,29 @@ each stays limits the turns per second that memory \hl{serves}.
      \node[small, anchor=north west] at (0,-2) {generate \val{gen} s};
      \draw[dim] (0,18) -- (0,22) -- ({\val{cycle}*\sc},22) -- ({\val{cycle}*\sc},18);
      \node[note, anchor=south] at ({\val{cycle}*\sc/2},23) {kept: slot held \val{cycle} s, rate $\div$ \val{tax}};
-     \node[note, anchor=west] at ({\val{cycle}*\sc+4},7) {repair turn};
+     \node[note, anchor=west] at ({\val{cycle}*\sc+4},7) {one turn};
    \end{tikzpicture}}
 
 \fcard{Sharing and reuse}%
   {\text{gain} \approx \frac{1}{1-\SharedPrefixFraction}, \qquad
    \PrefixHitRate = \frac{\sum_{\WorkloadRequestIndex} \ReusedPrefixLength^{(\WorkloadRequestIndex)}}{\sum_{\WorkloadRequestIndex} \PromptLength^{(\WorkloadRequestIndex)}}}%
-  {$\SharedPrefixFraction$ is the share of each request's blocks (input plus output allowance) in a prefix (opening tokens) stored once. For a large pool, the
-  gain is the fit with sharing divided by the fit without. The hit rate $\PrefixHitRate$ divides reused
+  {$\SharedPrefixFraction$ is the fraction of each request's blocks (input plus output allowance) that hold a shared prefix (opening tokens),
+  stored once. In a large pool, sharing multiplies the number of requests that fit by the gain. The hit rate $\PrefixHitRate$ divides reused
   tokens $\ReusedPrefixLength$ by prompt tokens $\PromptLength$, summed over requests $\WorkloadRequestIndex$.}%
-  {Round reuse down to whole blocks if the engine requires it. A match stops at the first
-  changed token, so put stable tokens first.}{}
+  {A match stops at the first changed token, so put stable tokens first.}{}
 
 \vspace{8pt}
 \sheetsec{A paused agent's cache: keep, move, or drop}
 \begin{sheettable}{@{}l >{\hsize=1.5\hsize}L >{\hsize=.5\hsize}L@{}}
 \thead{Policy} & \thead{Choose when} & \thead{On return}\\ \midrule
-Keep & the wait is under a round trip; nothing else needs the memory; or host memory is full and a user waits for the reply & none\\
-Move & the wait is longer, others need the memory, and the host has room & reload from host memory\\
+Keep & the wait is under a round trip, or nothing else needs the memory & none\\
+Move & the wait is longer, others need memory, the host has room, and a short reload is fine & reload from host memory\\
 Drop & host memory is full or resuming is unlikely, and no user waits for the reply & rebuild by prefill\\
 \end{sheettable}
 \vspace{3pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}A round trip copies the cache to host (CPU) memory and back.
 Modeled for \val{ctx} tokens: reload \val{reload} ms, round trip \val{roundtrip} ms, rebuild \val{recompute} s, all
-proportional to $\SequenceLength$. Only unshared blocks are freed.\par}
+proportional to $\SequenceLength$.\par}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -96,24 +94,24 @@ proportional to $\SequenceLength$. Only unshared blocks are freed.\par}
   \val{supfreed} turns/s. Tax: \val{supcycle} $\div$ \val{supgen} = \val{suptax}$\times$. Drop delays the reply most: a
   \val{suprecompute} s rebuild, against a \val{supreload} ms reload. Keep or move instead (paused agent's cache).}
 \ans{1}{(a) \val{qshared} $\div$ \val{qblk} = \val{qshblocks} of \val{qtotblocks} blocks, so $\SharedPrefixFraction =
-  \val{qf}$ and the gain is about \val{qgain}$\times$. (b) None. The match stops at the first
+  \val{qf}$ and the gain is about \val{qgain}$\times$. (b) Nothing. The match stops at the first
   changed token, now the very first one (sharing and reuse).}
-\ans{2}{(a) \val{cpbudget} $-$ \val{cpqdec} = \val{cpqchunk} tokens; $\lceil \val{cpprompt} \div \val{cpqchunk} \rceil
-  = \lceil \val{cpqratio} \rceil$ = \val{cpqiters} iterations. (b) It waits one iteration, because each
-  generating request gets a token in every iteration (key idea five).}
+\ans{2}{(a) \val{cpbudget} $-$ \val{cpqdec} = \val{cpqchunk} tokens; $\lceil$\val{cpprompt} $\div$ \val{cpqchunk}$\rceil$ =
+  $\lceil$\val{cpqratio}$\rceil$ = \val{cpqiters} iterations. (b) Once every iteration,
+  because those requests go first (key idea five).}
 \columnbreak
 \ans{3}{(a) The last two requests each reuse \val{qreuse} tokens in whole blocks: \val{qreusesum} $\div$ \val{qtotal} =
   \val{qrho}\%. (b) The third now reuses \val{qreusecut}: (\val{qreuse} + \val{qreusecut}) $\div$ \val{qtotal} = \val{qrhocut}\%.
   Not a defect: the cache cannot tell that a log is outdated, and the lost reuse is the cost of current evidence (key idea four).}
 \ans{4}{An early rule not used for many turns, an exact identifier such as a commit hash, or
-  tool-call syntax. Perplexity is an average, so a few lost tokens hardly move it. Ask for task acceptance on
-  long repair runs, against runs with the exact cache (key idea six).}
+  tool-call syntax. Perplexity is an average, so losing a few tokens may hardly change it. Ask how often long repair
+  runs pass their checks, compared with runs that use the exact cache (key idea six).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How many turns per second can memory sustain?}
-A repair agent edits code, then waits for its tests. Use the reference node (footprint card). Each context
+A repair agent edits code, then waits for its tests. Use the reference node (footprint and resident fit, front). Each context
 retains \val{ctx} tokens. Each turn generates for \val{gen} s, then waits \val{wait} s.\par\vspace{2pt}
 \begin{steps}
 \item One token: $2 \times \val{layers} \times \val{kvheads} \times \val{headdim} \times \val{elembytes}$ =
@@ -142,25 +140,25 @@ policy (keep, move, or drop) delays the next reply most?\par\vspace{24pt}
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Reserve the full context limit so no request runs out.''}%
-  {With a \val{cap}-token limit and a mean final length of \val{meanfinal}, a finished request fills
-   only    \val{efficiency}\% of its reservation on average, and only \val{reservations} reservations fit. If blocks are
-   added as tokens arrive, an estimated \val{pagedfit} finished requests fit (\val{pagedgain}$\times$).}{}
+  {With a \val{cap}-token limit and a mean final length of \val{meanfinal}, an average request fills
+   only \val{efficiency}\% of its reservation. The chapter estimates that the pool holds \val{reservations} such reservations, or \val{pagedfit} finished requests if blocks are
+   added as needed.}{}
 \mistake{``A prefix hit means the cached evidence is current.''}%
   {A hit saves the \val{rebuild} ms (modeled) rebuild of a \val{hitprefix}-token prefix. It confirms only that the tokens and
    model configuration match. Those tokens can describe older code.}{}
 \mistake{``Move paused state to host memory at every tool call.''}%
-  {Moving costs a \val{roundtrip} ms round trip, \val{reload} ms of it on resume. If blocks are free, it gains nothing. If others need the memory, it is free for \val{freedwait} s of a \val{wait} s test.}{}
+  {Moving costs a \val{roundtrip} ms round trip, \val{reload} ms of it on resume. If free blocks remain, moving gains nothing. Otherwise it frees memory for \val{freedwait} s of a \val{wait} s test.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} requests with \val{qin} input and \val{qout} output tokens each use \val{qblk}-token blocks and share
-  one \val{qshared}-token prefix. (a) Find $\SharedPrefixFraction$ and the gain. (b) A different timestamp in each request becomes the first token. What can they share now?
-\item \assumed{} \val{cpqdec} requests are generating when a \val{cpprompt}-token prompt
-  arrives. The budget is \val{cpbudget} tokens per iteration, and generating requests go first. (a) Find the prompt tokens
-  per iteration and the number of iterations. (b) How long does a generating request wait between tokens?
+  one \val{qshared}-token prefix. (a) Find $\SharedPrefixFraction$ and the gain. (b) Each request now begins with a different timestamp. What is shared?
+\item \assumed{} \val{cpqdec} requests keep generating while a \val{cpprompt}-token prompt
+  is processed. The budget is \val{cpbudget} tokens per iteration, and generating requests go first. (a) Find the largest prompt chunk
+  and the number of iterations. (b) How often does a generating request get a token?
 \item \assumed{} \val{qreq} requests of \val{qprompt} prompt tokens arrive in turn, sharing their first \val{qsame}.
-  The cache starts empty and reuses only whole \val{qb}-token blocks. (a) Find $\PrefixHitRate$. (b) Request 3 instead replaces an outdated test log from token
+  The cache starts empty, keeps every block, and reuses only whole \val{qb}-token blocks. (a) Find $\PrefixHitRate$. (b) Request 3 instead replaces an outdated test log from token
   \val{qcut} on. Find the new $\PrefixHitRate$. Is the lower rate a defect?
 \item A method that evicts tokens halves the KV cache and barely changes perplexity. What could it break in
   the repair agent, and what evidence would you ask for?

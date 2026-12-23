@@ -142,12 +142,6 @@ def numbers() -> dict:
     assert cp.iterations == math.ceil(cp.prompt_tokens / cp.chunk_tokens)
     n.update(prompt=c(cp.prompt_tokens), chunk=c(cp.chunk_tokens), chunkratio=f"{cp.prompt_tokens / cp.chunk_tokens:.1f}",
              chunkiters=c(cp.iterations))
-
-    # ---- Mistake: scaling out takes time (Scenarios.Llama70BReplicaColdStart).
-    cs = Scenarios.Llama70BReplicaColdStart
-    fetch_share = cs.fetch_time / cs.cold_start_time
-    check(float(fetch_share) > 0.5, "Mistake 2: fetching the weights is most of the startup time")
-    n.update(coldmin=f"{cs.cold_start_time.to('minute').magnitude:.1f}")
     return n
 
 

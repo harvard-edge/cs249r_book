@@ -33,11 +33,6 @@ def numbers() -> dict:
     assert abs(travel - over.takeover_travel.to("m").magnitude) < 0.05
     n.update(v=f(v, 1), dclear=f(dclear, 1), window=f(window, 2), takeover=f(take, 2), travel=f(travel, 1))
 
-    # ---- Mistake 3: exposure concentration (chapter: ExposureConcentration)
-    cx = Scenarios.WarehouseCrossingExposure
-    n.update(encshare=f(cx.encounter_share * 100, 0), usershare=f(cx.user_share * 100, 0),
-             conc=f(cx.concentration, 0), rest=f(cx.rest_ratio, 2))
-
     # ---- Front card and worked example: detection gap to impact (chapter: DetectionShortfall,
     # nbk-responsibility-detection-shortfall, middle row)
     det = Scenarios.WarehouseGroupDetectionShortfall
@@ -116,13 +111,6 @@ def numbers() -> dict:
     assert abs(ltotal - lab.total.to("hour").magnitude) < 0.05
     n.update(lmach=f"{lab.queue.machines}", lday=f(lday, 0), lreq=f(lreq, 0),
              lsweep=f(lsweep, 1), ltotal=f(ltotal, 1))
-    # ---- Front, Data about people: event-triggered retention (chapter: Retention, Scenarios.WarehouseEventTriggeredRetention)
-    ret = Scenarios.WarehouseEventTriggeredRetention
-    rwin = ret.window.to("s").magnitude
-    rday = ret.operating_day.to("hour").magnitude
-    rkept = ret.events_per_day * rwin / (rday * 3600)
-    assert abs(rkept - ret.kept_share) < 1e-12
-    n.update(rwin=f(rwin, 0), revents=f"{ret.events_per_day}", rday=f(rday, 0), rkept=f(rkept * 100, 0))
     n.update(aqmach=f"{q1.machines}", aqrate=f(0.6, 1), aqserv=f(4.0, 0), hourmin=f(Q_(1, "hour").to("minute").magnitude, 0),
              aqrho=f(rho1, 2), aqlammin=f(lam1 / 60, 2), aqidle=f(1 - rho1, 2), aqwait=f(w1, 1), aqper=f(0.6 * 4.0 / 60, 2), aqcapq=f(q.utilization_cap / round(0.6 * 4.0 / 60, 2), 1), aqmax=f"{nmax1}")
 
@@ -133,15 +121,11 @@ def numbers() -> dict:
     target = round(1 / st.rates[0].to("1/hour").magnitude)
     hours = st.exposure(st.rates[0]).to("hour").magnitude
     assert abs(lnalpha * target - hours) < 5
-    n.update(alpha=f(alpha, 2), lnalpha=f(lnalpha, 2), conf=f(st.confidence * 100, 0),
-             starget=f(target, 0), shours=f(lnalpha * target, 0))
-    st2 = st.variant(rates=[Q_(1 / 2000, "1/hour")], rigs=8)  # ASSUMED
+    n.update(alpha=f(alpha, 2), lnalpha=f(lnalpha, 2), conf=f(st.confidence * 100, 0))
+    st2 = st.variant(rates=[Q_(1 / 2000, "1/hour")])  # ASSUMED
     t2 = round(lnalpha * 2000, 0)
-    days2 = math.ceil(t2 / (8 * 16))
     assert abs(t2 - st2.exposure(st2.rates[0]).to("hour").magnitude) < 20
-    assert days2 == math.ceil(st2.calendar_days(st2.rates[0]).to("day").magnitude)
-    n.update(atarget=f(2000, 0), amach=f"{8}", aday=f(16, 0),
-             ahours=f(t2, 0), adaysq=f(t2 / (8 * 16), 1), adays=f"{days2}", aship=f"{30}")  # ASSUMED day the new build ships
+    n.update(atarget=f(2000, 0), ahours=f(t2, 0))
 
     # ---- Front line and Q3: per-group sample (chapter: SubgroupIntervals); Q3 uses ASSUMED share
     s = Scenarios.PedestrianGroupEvaluationSample

@@ -23,31 +23,29 @@ only if it lowers this cost or meets a required deadline.
   spreads every charge over more accepted tasks.}
 \idea{Count every task you started.}{These tasks are the cohort. Failed, canceled and pending
   ones stay on the bill. A retried task counts once.}
-\idea{Caching cuts only the price.}{A cache bills repeated input at a lower rate, but each call
-  still re-sends the history. Total input grows roughly as the square of the call count.}
-\idea{A cascade is only as cheap as its gates.}{A cheap model tries first. A check, the gate,
+\idea{Caching does not shorten the history.}{A cache bills repeated input at a lower rate, but each call
+  still re-sends the history. If each call adds a similar amount, total input grows roughly as the square of the call count.}
+\idea{Gate costs and errors limit what a cascade saves.}{A cheap model tries first. A check, the gate,
   accepts its result or calls a stronger model. Each call and gate costs money; wrong acceptances can
   erase the saving.}
 \idea{High utilization means long waits.}{The mean wait climbs steeply as a server nears full load, and
   an agent making calls in sequence waits at each.}
 \idea{Reserve before dispatch, release at settlement.}{Set aside a job's maximum charge in one step, so no
-  other job can claim it. A parent cannot reuse a stopped child agent's allocation until its bills settle.}
+  other job can claim it. A parent cannot reuse a stopped child agent's allocation until its bills settle (become final).}
 \end{ideas}
 
 \vspace{8pt}
 \fcard{Cohort cost per accepted task}%
-  {\CostPerAcceptedTask = \frac{\sum_{i=1}^{\InitiatedTasks} {\TaskCost}_i}{\AcceptedTasks}
-   = \AcceptedTaskMeanCost + \frac{1-\AcceptanceFraction}{\AcceptanceFraction}\,\UnacceptedTaskMeanCost}%
+  {\CostPerAcceptedTask = \frac{\sum_{i=1}^{\InitiatedTasks} {\TaskCost}_i}{\AcceptedTasks}}%
   {Of $\InitiatedTasks$ tasks started, $\AcceptedTasks$ are accepted; the acceptance rate is
-   $\AcceptanceFraction = \AcceptedTasks/\InitiatedTasks$. ${\TaskCost}_i$ is the full cost of task $i$.
-   Accepted tasks cost $\AcceptedTaskMeanCost$ on average, the others $\UnacceptedTaskMeanCost$.}%
-  {The result is provisional while any task or bill is open.}{}
+   $\AcceptanceFraction = \AcceptedTasks/\InitiatedTasks$. ${\TaskCost}_i$ is the full cost of task $i$.}%
+  {}{}
 \fcard{Compaction payback}%
   {\CompactionUpfrontCost = \OutputTokenPrice\SummaryOutputLength + \InputTokenPrice\CompactedContextLength,
    \qquad \CompactionPerCallSaving = \CachedInputTokenPrice(\SequenceLength-\CompactedContextLength)}%
   {Compaction shortens a history from $\SequenceLength$ to $\CompactedContextLength$ tokens.
-   It costs $\CompactionUpfrontCost$ upfront to write a $\SummaryOutputLength$-token summary and send the short
-   history once uncached. Each later call saves $\CompactionPerCallSaving$. If both are positive, it pays back when at least
+   It costs an extra $\CompactionUpfrontCost$ upfront to write a $\SummaryOutputLength$-token summary and send the short
+   history once uncached. Each later cached call saves $\CompactionPerCallSaving$. It pays back when at least
    $1+\lceil\CompactionUpfrontCost/\CompactionPerCallSaving\rceil$ calls remain, counting the first compacted call.}%
   {$\lceil\ \rceil$ means round up. Prices per token: $\InputTokenPrice$ fresh input, $\CachedInputTokenPrice$ cached
    input, $\OutputTokenPrice$ output.}{}
@@ -56,14 +54,15 @@ only if it lowers this cost or meets a required deadline.
 \fcard{Faster model calls and the critical path}%
   {\AcceleratedEpisodeTime = \Time\left[(1-\ModelTimeFraction) + \frac{\ModelTimeFraction}{\AcceleratorGain}\right],
    \quad \text{speedup } \frac{\Time}{\AcceleratedEpisodeTime} \le \frac{1}{1-\ModelTimeFraction}}%
-  {The critical path, the longest chain of dependent steps, sets the finish time $\Time$.
-   Model calls take a fraction $\ModelTimeFraction$ of it, counted without overlap. Making them
-   $\AcceleratorGain$ times faster gives $\AcceleratedEpisodeTime$ if nothing else changes.}%
+  {The critical path, the longest chain of dependent steps and waits, sets the finish time $\Time$.
+   Model calls take a fraction $\ModelTimeFraction$ of it. Making them
+   $\AcceleratorGain$ times faster gives $\AcceleratedEpisodeTime$ if the same path stays
+   critical and no other step changes.}%
   {}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sc{176/(\val{barTests}+\val{barSandbox}+\val{barModel}+\val{barRuntime})}
      \pgfmathsetmacro\xa{\val{barTests}*\sc}
-     \pgfmathsetmacro\xb{\xa+\val{barSandbox}*\sc}
+     \pgfmathsetmacro\xb{\xa+(\val{barSandbox}+\val{barRuntime})*\sc}
      \pgfmathsetmacro\xc{\xb+\val{barModel}*\sc}
      \pgfmathsetmacro\xd{\xb+\val{barModel}*\sc/\val{cpgain}}
      \draw[nbox] (0,22) rectangle (\xa,34);
@@ -76,7 +75,7 @@ only if it lowers this cost or meets a required deadline.
      \node[lab] at ({\xa/2},6) {tests};
      \draw[dim] ({(\xa+\xb)/2},34.5) -- ({(\xa+\xb)/2-7},39);
      \draw[dim] ({(\xb+\xc)/2},34.5) -- ({(\xb+\xc)/2+7},39);
-     \node[small, anchor=south east, inner sep=1pt] at ({(\xa+\xb)/2-7},39) {sandbox};
+     \node[small, anchor=south east, inner sep=1pt] at ({(\xa+\xb)/2-7},39) {sandbox (where code runs) and startup};
      \node[small, anchor=south west, inner sep=1pt] at ({(\xb+\xc)/2+7},39) {model};
      \node[note, anchor=west] at ({\xc+3},28) {\val{cptotal} s};
      \node[note, anchor=west] at ({\xd+3},6) {\val{cpnew} s};
@@ -90,18 +89,18 @@ only if it lowers this cost or meets a required deadline.
    \ServingUtilization = \ArrivalRate\,\mathbb{E}[\RequestServiceTime]\\[3pt]
    \mathbb{E}[\RequestQueueTime] \approx \frac{\InterarrivalVariationCoefficient^2+\ServiceTimeVariationCoefficient^2}{2}\,
    \frac{\ServingUtilization}{1-\ServingUtilization}\,\mathbb{E}[\RequestServiceTime]\end{gathered}}%
-  {For goodput $\TrajectoryGoodput$ (accepted tasks per minute), admit $\TrajectoryAdmissionRate$. Each stays for $\TrajectoryDuration$, so $\ConcurrentTrajectories$ are present on average (Little's law).
+  {For goodput $\TrajectoryGoodput$ (accepted tasks per minute), admit tasks (trajectories) at rate $\TrajectoryAdmissionRate$. Each stays for $\TrajectoryDuration$, so $\ConcurrentTrajectories$ are present on average (Little's law).
    Each makes $\TrajectoryCallCount$ calls, arriving at rate $\ArrivalRate$. Serving a call takes $\RequestServiceTime$, so one
-   server is busy a fraction $\ServingUtilization$ of the time. Before service, a call waits $\RequestQueueTime$.}%
+   server is busy a fraction $\ServingUtilization$ of the time. A call first waits $\RequestQueueTime$.}%
   {$\mathbb{E}$ means average. $\InterarrivalVariationCoefficient^2$ and $\ServiceTimeVariationCoefficient^2$ measure
    how uneven arrival gaps and service times are. The wait is an estimate for one server with
-   $\ServingUtilization<1$ and independent arrivals.}{}
+   $\ServingUtilization<1$ and steady, independent arrivals served in order.}{}
 \fcard{Loop cap with a human fallback}%
-  {\text{Run turn } \TurnIndex \text{ only if } \StageConditionalAcceptanceProbability_{\TurnIndex}\,\HumanFallbackCost > \UniformLoopTurnCost}%
+  {\text{Adding turn } \TurnIndex \text{ lowers the cost if } \StageConditionalAcceptanceProbability_{\TurnIndex}\,\HumanFallbackCost > \UniformLoopTurnCost}%
   {$\StageConditionalAcceptanceProbability_{\TurnIndex}$ is the chance that a retry loop's turn $\TurnIndex$ is accepted if
    reached. $\HumanFallbackCost$ is a person's cost to resolve a leftover ticket. $\UniformLoopTurnCost$ is a turn's full cost,
-   including its check and sandbox (where code runs).}%
-  {The person must take over immediately and resolve every ticket.}{}
+   including its check and sandbox.}%
+  {This assumes the person immediately resolves every leftover ticket.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -116,11 +115,11 @@ only if it lowers this cost or meets a required deadline.
 \ans{2}{(a) \val{sgood} $\div$ \val{salpha} = \val{sadmit} admitted per minute; \val{sadmit} $\times$ \val{sstay} = \val{sconc}
   present; \val{sadmit} $\times$ \val{scalls} = \val{scallrate} calls per minute.\par\columnbreak
   (b) \val{scallrate} $\div$ \val{secpermin} = \val{scallsec} per second;
-  $\ServingUtilization$ = \val{scallsec} $\times$ \val{ssvc} = \val{srho}. Busy over idle time is \val{srho} $\div$ \val{sidle} =
+  $\ServingUtilization$ = \val{scallsec} $\times$ \val{ssvc} = \val{srho}. Busy over idle is \val{srho} $\div$ \val{sidle} =
   \val{sratio}. Wait: \val{svar} $\times$ \val{sratio} $\times$ \val{ssvc} = \val{swait} s.
-  (c) $\ServingUtilization$ = \val{srho} $\times$ \val{salpha} $\div$ \val{salphatwo} $\approx$ \val{srhotwo}, busy over idle is
+  (c) $\ServingUtilization$ = \val{srho} $\times$ \val{salpha} $\div$ \val{salphatwo} $\approx$ \val{srhotwo}, the ratio is
   \val{sratiotwo}, and the wait is \val{swaittwo} s: \val{swaitx}$\times$ as long for \val{sloadrise}\% more load.}
-\ans{3}{Run a turn while $\StageConditionalAcceptanceProbability_{\TurnIndex}\HumanFallbackCost$ is above \$\val{lturn}.
+\ans{3}{A turn helps while $\StageConditionalAcceptanceProbability_{\TurnIndex}\HumanFallbackCost$ is above \$\val{lturn}.
   (a) \$\val{lgone}, \$\val{lgtwo}, \$\val{lgthree}, \$\val{lgfour}: stop after turn \val{lcapword}. (b) \$\val{lhone}, \$\val{lhtwo},
   \$\val{lhthree}, \$\val{lhfour}: stop after turn \val{lcaptwoword}.}
 \ans{4}{(a) \val{balloc} $-$ \val{bsettled} $-$ \val{bbound} = \$\val{bsafe}, not \$\val{bnaive}, because the job can still
@@ -155,7 +154,7 @@ and \$\val{bmodel}, and \val{baccepted} are accepted. Both pay \$\val{envturn} p
   \node[small, anchor=north] at ({(\ma+\mb)/2},-2) {environment};
   \node[small, anchor=north] at ({\mb+11},-2) {check};
 \end{tikzpicture}\par}\vspace{2pt}
-{\centering\fontsize{8}{10}\selectfont\color{muted}cost per accepted repair, split by charge\par}\vspace{3pt}
+{\centering\fontsize{8}{10}\selectfont\color{muted}cost per accepted repair\par}\vspace{3pt}
 \begin{steps}
 \item Frontier: \val{amodel} + \val{aturns} $\times$ \val{envturn} + \val{assess} = \$\val{aattempt} per attempt;
   \val{aattempt} $\times$ \val{tickets} $\div$ \val{aaccepted} = \res{\$\val{aceff}} per accepted repair.
@@ -181,8 +180,8 @@ would beat \$\val{aceff}?\par
 \mistake{``Compaction shrinks every later call, so it always saves.''}%
   {Prices per million tokens: \$\val{cpin} fresh, \$\val{cpcache} cached, \$\val{cpout} output. Compacting \val{cpctx} tokens
    to \val{cpto} with a \val{cpsum}-token summary costs $\CompactionUpfrontCost$ = \$\val{cpup} and saves
-   $\CompactionPerCallSaving$ = \$\val{cpsave} per later call. Payback takes $1+\lceil\val{cpratio}\rceil$ = \val{cppay} calls, and
-   \val{cprest} remain. At half the cached price it takes \val{cppayhalf} calls and loses money.}{}
+   $\CompactionPerCallSaving$ = \$\val{cpsave} per later call. With \val{cprest} calls left, compaction saves money, because payback takes
+   $1+\lceil\val{cpratio}\rceil$ = \val{cppay} calls. At half the cached price, it takes \val{cppayhalf}, so compaction loses money.}{}
 \mistake{``The first tier is cheap, so a cascade always saves money.''}%
   {A cascade costs \$\val{cascceff} per accepted task; the frontier model alone costs
    \$\val{directceff}. If \val{fapct}\% of the \val{tieronexits} results its first gate accepts are wrong,
@@ -194,9 +193,9 @@ would beat \$\val{aceff}?\par
 \item \assumed{} a task runs model calls (\val{qmodel} s), tests (\val{qtests} s) and sandbox setup (\val{qsandbox} s) in
   sequence. (a) Find the new time and speedup if model calls run \val{qgain}$\times$ faster. (b) What is the largest speedup
   faster model calls could give? (c) Which saves more time, (a) or halving the tests?
-\item \assumed{} a service delivers \val{sgood} accepted sessions per minute at
-  $\AcceptanceFraction = \val{salpha}$. Sessions average \val{sstay} minutes and \val{scalls} calls.
-  (a) Find the admission rate, sessions present, and call rate. (b) One server takes all calls, averaging \val{ssvc} s each;
+\item \assumed{} a service delivers \val{sgood} accepted tasks per minute at
+  $\AcceptanceFraction = \val{salpha}$. Tasks average \val{sstay} minutes and \val{scalls} calls.
+  (a) Find the admission rate, tasks present, and call rate. (b) One server takes all calls, averaging \val{ssvc} s each;
   $(\InterarrivalVariationCoefficient^2+\ServiceTimeVariationCoefficient^2)/2 = \val{svar}$. Find utilization and mean wait.
   (c) Repeat (b) with $\AcceptanceFraction = \val{salphatwo}$ and the same goodput.
 \item \assumed{} each turn of a loop costs \$\val{lturn}. Turns one to four accept \val{lqone}, \val{lqtwo},

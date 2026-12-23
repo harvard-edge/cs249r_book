@@ -11,23 +11,23 @@
 \frontside
 \begin{bigidea}
 A model service can stay fast and available while its answers go wrong. The causes fall into three \hl{pillars}:
-environmental change (drift), input-level attacks (including poisoned training data) and system-level faults. Each needs its own \hl{behavioral evidence}, meaning tests of predictions. In C\textsuperscript{3} terms, checks
+environmental change (drift), input-level attacks (including poisoned training data) and system-level faults. Each needs its own \hl{behavioral evidence}, meaning tests of predictions. Among the three C's (C\textsuperscript{3}), checks
 use compute and communication, and coordination decides when to investigate, fall back or halt.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Uncertainty is not a fact check.}{If token entropy is high (an unsure model) or sampled answers disagree, review the claim. Only outside evidence can support it.}
+\idea{A confident answer can still be false.}{High token entropy (an unsure model) or disagreeing sampled answers can signal a claim to review. Only outside evidence supports it.}
 \idea{Ask which probability changed.}{For input $\ModelInput$ and label $\ExampleLabel$, covariate shift changes the inputs
   $\ProbabilityFunction(\ModelInput)$, label shift the label frequencies $\ProbabilityFunction(\ExampleLabel)$, and concept drift
   the rule $\ProbabilityFunction(\ExampleLabel\mid\ModelInput)$, which input monitors can miss.}
-\idea{A drift alert starts an investigation.}{Update the model only if labels confirm a shift, error exceeds tolerance, an update would fix the cause, and the new version passes its release tests.}
-\idea{A model can decline to answer.}{A higher score threshold lowers the risk of accepted answers only if the score
+\idea{A drift alert starts an investigation.}{Update the model only if labels confirm a shift, error exceeds tolerance, and the update fixes the cause and passes its tests.}
+\idea{A model can decline to answer.}{A higher confidence threshold lowers the error rate on accepted answers only if confidence
   ranks requests well by risk of error.}
-\idea{A robustness claim names its attacker.}{State what the attacker can access and how much an input may change, then test that case.}
-\idea{Defend against poisoned data at every step.}{Control and record data sources, filter suspicious records, use losses
-  that limit outliers, and test the trained model.}
+\idea{A robustness claim names its attacker.}{State what the attacker can access and how large an input change may be, by a named measure. Test that case.}
+\idea{Defend against poisoned data at every step.}{Control and record data sources, filter suspicious records, limit the
+  effect of outliers in training, and test the trained model.}
 \end{ideas}
 
 \vspace{6pt}
@@ -36,8 +36,9 @@ use compute and communication, and coordination decides when to investigate, fal
 \thead{Shift} & \thead{Fixed} & \thead{Remedy}\\ \midrule
 Covariate & $\ProbabilityFunction(\ExampleLabel\mid\ModelInput)$ & Weight training examples by new $\div$ old
   $\ProbabilityFunction(\ModelInput)$. Training data must cover new inputs.\\
-Label & $\ProbabilityFunction(\ModelInput\mid\ExampleLabel)$ & Invert the validation confusion matrix to get new class rates from
-  predicted rates. Multiply probabilities by new $\div$ old; rescale to sum to 1.\\
+Label & $\ProbabilityFunction(\ModelInput\mid\ExampleLabel)$ & Invert the validation confusion matrix (prediction rates per true class), if possible, to turn predicted rates into the new
+  $\ProbabilityFunction(\ExampleLabel)$. Multiply each class probability by new $\div$ old
+  $\ProbabilityFunction(\ExampleLabel)$, then rescale to sum to 1.\\
 Concept & neither & Adapt the model with recent labels.\\
 \end{sheettable}
 
@@ -48,7 +49,6 @@ Concept & neither & Adapt the model with recent labels.\\
 Timing & the change starts at a release or library update\\
 Same inputs replayed & old and new pipelines first differ at one stage (software bug), or one replica repeats the
   error until its weights are reloaded (corrupted memory)\\
-Telemetry & memory-error or data-corruption counters rise\\
 \end{sheettable}
 \vspace{3pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}Cheap checks: compare weights with their normal range, and send each replica (model copy) \emph{golden inputs} with known outputs.\par}
@@ -57,29 +57,29 @@ Telemetry & memory-error or data-corruption counters rise\\
 \fcard{Drift size: population stability index (PSI)}%
   {\text{PSI} = \sum_{\ReferenceBinIndex} (\CurrentBinProportion_{\ReferenceBinIndex} - \ReferenceBinProportion_{\ReferenceBinIndex})
    \ln\frac{\CurrentBinProportion_{\ReferenceBinIndex}}{\ReferenceBinProportion_{\ReferenceBinIndex}}}%
-  {Bin $\ReferenceBinIndex$ (a category or range) held share $\ReferenceBinProportion_{\ReferenceBinIndex}$ at baseline and
-   $\CurrentBinProportion_{\ReferenceBinIndex}$ now. The largest term shows which bin contributes most.}%
+  {Bin $\ReferenceBinIndex$ (a fixed category or range) held share $\ReferenceBinProportion_{\ReferenceBinIndex}$ at baseline and
+   $\CurrentBinProportion_{\ReferenceBinIndex}$ now. The largest term shows where to look.}%
   {Usual levels: \val{psiwarn} warning, \val{psicrit} major. Calibrate per service.}{}
-\fcard{Is the shift real? Two-sample KS test}%
+\fcard{Is the shift real? Kolmogorov-Smirnov (KS) test}%
   {\KolmogorovSmirnovStatistic > \KsCriticalCoefficient(\HypothesisTestSignificanceLevel)
    \sqrt{\frac{\DriftTestSampleSize+\ComparisonSampleSize}{\DriftTestSampleSize\ComparisonSampleSize}},
    \quad \KsCriticalCoefficient = \sqrt{-\tfrac{1}{2}\ln\tfrac{\HypothesisTestSignificanceLevel}{2}}}%
   {$\KolmogorovSmirnovStatistic$ is the largest gap between the cumulative distributions of two independent samples,
    of sizes $\DriftTestSampleSize$ and $\ComparisonSampleSize$. Above the critical value (right side), the shift is
    significant at level $\HypothesisTestSignificanceLevel$.}%
-  {Use large samples of a continuous feature; more data lowers the critical value. For many features, divide $\HypothesisTestSignificanceLevel$ by the number of tests.}{}
+  {Use large samples of a continuous feature.}{}
 \fcard{Selective prediction}%
   {\text{fallback load} = (1-\text{coverage})\,\ArrivalRate}%
-  {Answer if the confidence score $\SelectiveAcceptanceScore(\ModelInput)$ reaches the threshold $\ResponseThreshold$. If not, use a stronger model,
+  {Answer if the confidence score $\SelectiveAcceptanceScore(\ModelInput)$ reaches threshold $\ResponseThreshold$. If not, use a stronger model,
    a reviewer or a safe default. Coverage is the share answered; $\ArrivalRate$ is the arrival rate.}%
   {}{}
 \fcard{What a robustness claim costs}%
   {\text{passes per batch} = \AttackStepsPgd + 1, \qquad
    \CertifiedRadius = \SmoothingNoiseStandardDeviation\,\StandardNormalCumulativeDistribution^{-1}(\SmoothedTopClassProbability)}%
-  {Projected gradient descent (PGD) training runs $\AttackStepsPgd$ attack steps, then one update; assume equal cost each.
-   Randomized smoothing takes the top class over noisy copies of an input; no Euclidean change shorter than
-   $\CertifiedRadius$ alters it.}%
-  {$\SmoothingNoiseStandardDeviation$: noise standard deviation.
+  {Projected gradient descent (PGD) training runs $\AttackStepsPgd$ attack steps and one update, assumed equal in cost.
+   Randomized smoothing takes the top class over many noisy copies of an input; no Euclidean change
+   shorter than $\CertifiedRadius$ alters it.}%
+  {$\SmoothingNoiseStandardDeviation$: standard deviation of the Gaussian noise.
    $\SmoothedTopClassProbability > \tfrac{1}{2}$: lower bound on the top class's probability.
    $\StandardNormalCumulativeDistribution^{-1}$: inverse normal CDF.}{}
 
@@ -93,9 +93,9 @@ Telemetry & memory-error or data-corruption counters rise\\
   \node[small, anchor=east, align=right] at (50,40) {error above\\tolerance};
   \node[small, anchor=east, align=right] at (50,12) {error within\\tolerance};
   \node[hotbox, minimum width=92pt, minimum height=30pt, align=center, text width=86pt] at (100,40)
-    {look for concept drift, features changing together, or a fault};
+    {look for concept drift, changed links between features, or a fault};
   \node[accbox, minimum width=92pt, minimum height=30pt, align=center, text width=86pt] at (196,40)
-    {find the affected slices; test recalibration, data repair or retraining};
+    {find the affected groups; test adjusted probabilities, data repair or retraining};
   \node[nbox, minimum width=92pt, minimum height=20pt, align=center, text width=86pt] at (100,12)
     {keep monitoring};
   \node[nbox, minimum width=92pt, minimum height=20pt, align=center, text width=86pt] at (196,12)
@@ -109,16 +109,16 @@ Telemetry & memory-error or data-corruption counters rise\\
 \begin{answers}
 \ans{Finish}{Critical value: \val{kscoef} $\times$ \val{yscale} = \val{ycrit}. \val{yd} is lower, so the shift is not significant. Error is within tolerance: keep monitoring (Drift alert, then what?). A larger sample might detect it.}
 \ans{1}{(a) \val{qrejlo}\% $\times$ \val{qlam} = \val{qloadlo}/s, which fits. \val{qrejhi}\% $\times$ \val{qlam} =
-  \val{qloadhi}/s, \val{qover}/s too many. (b) Only if the score ranks requests well by risk of error. Test on
+  \val{qloadhi}/s, \val{qover}/s too many. (b) Only if confidence ranks requests well by risk of error. Test on
   deployment traffic (Key ideas, item four).}
 \ans{2}{(a) Label shift: $\ProbabilityFunction(\ExampleLabel)$ changed and
-  $\ProbabilityFunction(\ModelInput\mid\ExampleLabel)$ did not. (b) Estimate new class rates from predicted rates
-  and the validation confusion matrix. Multiply each probability by new $\div$ old rate, then rescale to sum to one. Confirm with labels (Which shift?).}
+  $\ProbabilityFunction(\ModelInput\mid\ExampleLabel)$ did not. (b) Invert the validation confusion matrix to turn predicted rates into new class rates.
+  Multiply each class probability by its new $\div$ old rate, then rescale. Confirm with labels (Which shift?).}
 \columnbreak
 \ans{3}{(a) \val{qk} attack steps and one update: \val{qpasses} $\times$ \val{qbase} = \val{qhours}
   accelerator-hours. (b) $\CertifiedRadius$ = \val{rssigma} $\times$ \val{rsq} = \val{rsr}. (c) No. The longest change,
-  \val{rseps} $\times$ \val{rssqrtd} = \val{rscorner}, exceeds $\CertifiedRadius$, so it is not covered (What a robustness claim costs).}
-\ans{4}{(a) A system-level fault, probably a corrupted weight in that replica's memory: the error stops after a reload. A software bug would fail on both replicas. (b) Yes, if the wrong value is in the normal range. Golden inputs
+  \val{rseps} $\times$ \val{rssqrtd} = \val{rscorner}, exceeds $\CertifiedRadius$ (What a robustness claim costs).}
+\ans{4}{(a) A system-level fault, probably a corrupted weight in that replica's memory: the error stops after a reload. A bug in the shared software should fail on both replicas. (b) Yes, if the wrong value is in the normal range. Golden inputs
   still catch it (Diagnose before defending).}
 \end{answers}
 
@@ -156,8 +156,8 @@ $\KolmogorovSmirnovStatistic$ = \val{yd}, and labels show that error is within t
 \mistake{``The sampled answers agree, so the answer is true.''}%
   {Samples from one model can repeat the same false claim. Check the claim against a source or another external check.}{}
 \mistake{``Robustness costs \val{crossgap} points: \val{stdclean}\% clean, \val{robattacked}\% under attack.''}%
-  {These are two models under two conditions. On the same clean images the robust model scores about \val{robclean}\%, so the clean-accuracy penalty is about \val{stdclean} $-$
-   \val{robclean} = \val{cleanpenalty} points. To find the benefit, compare both models under the same attack.}{}
+  {This compares a standard model on clean images with a robust model under attack. On clean images the robust model scores about \val{robclean}\%, a penalty of \val{stdclean} $-$
+   \val{robclean} = \val{cleanpenalty} points. To find the benefit, compare both under the same attack.}{}
 \mistake{``Validation accuracy held, so the training data is clean.''}%
   {Poisoning aimed at one input, one group or a hidden trigger can leave overall accuracy almost unchanged. Test
    for these before release, and record data sources.}{}
@@ -167,8 +167,8 @@ $\KolmogorovSmirnovStatistic$ = \val{yd}, and labels show that error is within t
 \begin{qs}
 \item \assumed{} a service gets \val{qlam} requests/s and answers \val{qcovlo}\% at one threshold, \val{qcovhi}\%
   at a higher one. The fallback can serve \val{qcap}/s. (a) What is the fallback load at each threshold, and which
-  fits? (b) When does the higher threshold lower the risk of the answers given?
-\item During an epidemic a hospital sees more pneumonia, but scans of each disease look the same as before. (a) Which shift is
+  fits? (b) When does the higher threshold lower the error rate on the answers given?
+\item During an epidemic a larger share of patients has pneumonia, but scans of each disease look the same as before. (a) Which shift is
   this? (b) How can you correct the model's probabilities without retraining?
 \item \assumed{} a team makes an image classifier robust. (a) Standard training took \val{qbase} accelerator-hours. About how
   many does training with \val{qk} PGD steps take? (b) Smoothing with $\SmoothingNoiseStandardDeviation$ = \val{rssigma} gives

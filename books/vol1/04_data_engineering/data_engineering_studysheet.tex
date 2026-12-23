@@ -4,42 +4,42 @@
 \input{data_engineering_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{4}{Data Engineering}
-\sheetsources{Numbers from the chapter's keyword-spotting and ResNet-50 scenarios in mlsysim; assumed inputs are marked.}
+\sheetsources{Numbers from the chapter's scenarios in mlsysim, the book's simulator; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
 A model can learn only what its data contains, and it trains no faster than its data arrives.
-Changing the data changes the trained model, so version, test and release data as you would \hl{code}.
+Changing the data can change the trained model, so version, test and release data as you would \hl{code}.
 Storage must also \hl{deliver} data as fast as the accelerator (the training chip) uses it.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Splits are trust boundaries.}{Keep test data separate. Put each speaker or household in one split (training, validation or test),
-  or the score partly rewards memorizing.}
+\idea{Test data must stay separate.}{Put each speaker or household in only one split (training, validation or test).
+  Otherwise the test score partly rewards memorizing.}
 \idea{Data errors spread silently.}{A wrong value can pass format checks, and later stages build on it. As data arrives, check each
   record against rules and compare each batch with the training data.}
-\idea{Labels define the correct answer.}{The model learns a wrong label as if it were right. In the chapter's image example, labels cost \val{labratlo}--\val{labrathi}$\times$ one training run.}
-\idea{Fit once, reuse everywhere.}{Compute scaling values on training data only; using test data is \emph{leakage}.
+\idea{Labels define the correct answer.}{Training treats a wrong label as correct. In the chapter's image example, labels cost \val{labratlo}--\val{labrathi}$\times$ one training run.}
+\idea{Compute scaling values once.}{Take values like the mean from training data; using test data is \emph{leakage}.
   Save them with the model. Recomputing them in serving (live use) causes \emph{training-serving skew}, even with the same code.}
-\idea{Training runs no faster than its data.}{Storage speed, decoding on the host CPU, and bytes per sample each
-  limit the supply. Large datasets are costly to move, so computation often moves to the data (\emph{data gravity}).}
-\idea{Drift is a warning.}{Drift means live data differs from the training data. Only labeled results show
-  whether accuracy fell. Logs can omit what the model missed.}
+\idea{Training runs no faster than its data.}{Storage speed, decoding (unpacking) on the host CPU, and bytes per sample each
+  limit supply. Moving large datasets is costly, so computation often moves to the data (\emph{data gravity}).}
+\idea{Drift is a warning.}{Drift means real-world conditions have changed since training. Only labeled results show
+  whether accuracy fell. Logs can omit missed cases.}
 \end{ideas}
 
 \vspace{11pt}
 \sheetsec{Which failure is it?}
 \begin{sheettable}{@{}l L L@{}}
 \thead{Cause} & \thead{What changed} & \thead{Evidence}\\ \midrule
-Skew & how our code computes inputs, or serving lacks information that training had & run the same raw inputs through both versions of the code\\
+Skew & how our code computes inputs, or serving lacks data that training had & run the same raw inputs through both versions of the code\\
 Covariate shift & only the live inputs (new microphone) & compare live and training inputs (PSI);
   compare old and new devices, all else equal\\
 Rubric change & the rubric (rules for grading answers) & rescore the same predictions under both rubrics\\
-Concept drift & the right label for a given input & only fresh labels can show it\\
+Concept drift & how inputs relate to their correct labels & only fresh labels can show it\\
 \end{sheettable}
 \vspace{3pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}The population stability index (PSI) measures how far inputs have moved. By convention,
@@ -54,15 +54,16 @@ below \val{psiwarn} is stable and above \val{psicrit} needs investigation; adjus
    accelerator can compute, $\ComputeLimitedSampleRate$, and what storage can supply, $\DataSupplyRate$.
    $\StorageBandwidth$ is bandwidth, $\StorageOverheadFraction$ the fraction lost to overhead (zero unless given), and
    $\SampleStorageSize$ the bytes per sample. If the host CPU decodes more slowly, use its rate instead.
-   When supply $\DataSupplyRate$ is below demand $\ComputeLimitedSampleRate$, the share of speed lost (\emph{feeding loss}) is $1 - $ supply $\div$ demand.}%
+   When supply $\DataSupplyRate$ is below demand $\ComputeLimitedSampleRate$, and data loads while the accelerator computes,
+   the share of speed lost (\emph{feeding loss}) is $1 - \text{supply}\div\text{demand}$.}%
   {If storage is the limit: use a faster disk, read large files in order, or compress samples more.
    If decoding is the limit: add CPU workers, decode in hardware, or
-   use a faster format. Storing decoded samples skips decoding but takes more bytes; random crops made before storing stay fixed.}{}
+   use a faster format. Storing decoded samples skips decoding but takes more bytes. Random crops (image cut-outs) made before storing stay the same in every training pass.}{}
 \fcard{False-wake budget}%
-  {\text{false-positive rate per window} \le \frac{\text{false wakes allowed}}{\text{windows listened}}}%
+  {\text{false-positive rate} \le \frac{\text{false wakes allowed}}{\text{windows without the wake word}}}%
   {A false wake is a wake-up without the wake word. \val{fwbudgetword} a month on average, with
-   \val{fwwindowword} windows, allows $\val{fwbudget}/\val{fwwin} \approx \val{fwfpr}$ per window.}%
-  {If testing finds none, this claim needs \val{fwthree} $\div$ (false wakes allowed per hour) hours of
+   \val{fwwindowword} windows that do not overlap, allows $\val{fwbudget}/\val{fwwin} \approx \val{fwfpr}$ per window.}%
+  {If testing finds no false wakes, supporting this limit takes \val{fwthree} $\div$ (false wakes allowed per hour) hours of
    representative audio without the wake word (\val{fwconf}\% confidence, if false wakes are independent with a steady rate). For one per \val{fwmonthh}-hour month: $\val{fwthree} \times \val{fwmonthh} = \val{fwhours}$ hours.}{}
 
 \vspace{11pt}
@@ -76,8 +77,8 @@ below \val{psiwarn} is stable and above \val{psicrit} needs investigation; adjus
   \node[p] at (220,0) {\textbf{Governance}\\audit finds missing records};
 \end{tikzpicture}\par}
 \vspace{6pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Collect data in batches unless it loses value within seconds;
-streaming is fresher but costs more to run. ETL (extract, transform, load) cleans data before storing it. ELT (extract, load, transform) stores raw data first. It takes more space, but transforms can be rerun without collecting again.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}ETL (extract, transform, load) cleans data before storing it. ELT (extract, load, transform) stores the raw data first.
+It takes more space, but transforms can be rerun later.\par}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -86,12 +87,12 @@ streaming is fresher but costs more to run. ETL (extract, transform, load) clean
 \ans{Finish}{\val{disk} MB/s $\div$ \val{deckb} KB $=$ \val{ygot} images/s. Feeding loss: $\val{one} - \val{ygot}/\val{rate} =$ \val{yloss}\%,
   worse than the \val{loss}\% with JPEGs. The CPU no longer decodes images, but each image takes \val{expand}$\times$ the bytes, and every epoch sees the same stored crops. (Data supply bound)}
 \ans{1}{(a) $\val{one} \div \val{qwin} = \val{qfpr}$ per window. (b) One a week is $\val{one}/\val{qweekh}$ per hour: $\val{fwthree} \times \val{qweekh} =$ \val{qhours} hours (\val{qweeks} weeks). (False-wake budget)}
-\ans{2}{(a) The device cannot know a clip's loudest value before the clip ends, so its features differ. This is training-serving skew. Use a level fitted on the training split and saved with the model. (b) Test clips affect the scaling. This leakage makes the test score unreliable. Split first, then fit on the training split. (Fit once, reuse everywhere)}
+\ans{2}{(a) The device cannot know a clip's loudest value before the clip ends, so it scales audio differently. This is training-serving skew. Use a level computed on the training split and saved with the model. (b) Test clips affect the scaling. This leakage makes the test score unreliable. Split first, then compute both from training clips. (Compute scaling values once)}
 \columnbreak
 \ans{3}{(a) Snappy: decoding is the limit, and Snappy needs less CPU work. (b) gzip: storage is the limit, and fewer
   bytes per sample raise the supply rate. (Data supply bound)}
 \ans{4}{(a) \val{psiobs} is above \val{psicrit}, so the inputs have moved enough to investigate. It does not show
-  that accuracy fell. (b) Run the same recordings through the old and new preprocessing, with the same model. Rescore the same
+  that accuracy fell. (b) Run the same recordings through the old and new preprocessing, with the same model and saved scaling values. Rescore the same
   predictions under both rubrics. Compare old- and new-microphone groups with similar speakers and rooms,
   using one preprocessing version and one rubric. (Which failure is it?)}
 \end{answers}
@@ -134,14 +135,14 @@ To save CPU work, the team stores each image already decoded and randomly croppe
 \sheetsec{Common mistakes}
 \mistake{``More data always improves the model.''}%
   {In the chapter's wake-word scenario, \val{morex}$\times$ the examples raises the detection rate by
-   \val{moregainlo}--\val{moregainhi} percentage points for \val{morex}$\times$ the labeling cost. Repeated examples still take time to load.}{}
+   \val{moregainlo}--\val{moregainhi} percentage points for \val{morex}$\times$ the labeling cost. Duplicates cost time but add little.}{}
 \mistake{``Our logs show where the wake-word model fails.''}%
   {The device uploads audio only when it wakes, so a missed wake word leaves no recording.
    To measure misses, collect separate recordings with consent.}{}
 
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a detector always listens, in one-second windows, and may wake falsely at most once a week on average. (a) What false-positive rate per window does this allow? (b) Testing finds no false wakes. How many hours of
+\item \assumed{} a detector always listens, in one-second windows that do not overlap, and may wake falsely at most once a week on average. (a) What false-positive rate per window does this allow? (b) Testing finds no false wakes. How many hours of
   representative audio without the wake word support the claim at \val{fwconf}\% confidence?
 \item A wake-word detector must decide while audio is still arriving. What goes wrong in each case, and what is the fix?
   (a) One engineer scales each stored training clip by its own loudest value. (b) Another computes the mean and

@@ -1,7 +1,7 @@
 """Numbers for The Agent Harness study sheet (Volume III, Chapter 10).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(InstructionHold, BoundaryWait, EscrowByWorkload, DrrShares, Admission), and written as
+(InstructionHold, BoundaryWait, EscrowByWorkload, Admission), and written as
 \\setnum{key}{value} to agent_harness_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -75,25 +75,6 @@ def numbers() -> dict:
     ret_gb = esc.result.retained_memory.to("GB").magnitude
     n.update(lam=fx(lam, 0), waith=fx(wait_h, 0), held=fx(held, 0), lease=fx(lease_mib, 0),
              retgib=fx(ret_gib, 0), retgb=fx(ret_gb, 1))
-
-    # ---- DRR card (chapter: DrrShares, Scenarios.InteractiveMaintenanceDrr)
-    drr = SC.InteractiveMaintenanceDrr
-    dres = drr.result
-    q = drr.quantum
-    ci, cm = drr.classes["interactive"], drr.classes["maintenance"]
-    chg_i, chg_m = ci["input"] + ci["output"], cm["input"] + cm["output"]
-    near(chg_i, dres.charge_per_call["interactive"], 1e-9)
-    near(chg_m, dres.charge_per_call["maintenance"], 1e-9)
-    calls_i = ci["weight"] * q / chg_i
-    rounds_m = chg_m / (cm["weight"] * q)
-    near(calls_i, dres.calls_per_round["interactive"], 1e-9)
-    near(rounds_m, dres.rounds_per_call["maintenance"], 1e-9)
-    share_i = ci["weight"] / (ci["weight"] + cm["weight"])
-    near(share_i, dres.charge_share["interactive"], 1e-9)
-    ratio = calls_i * rounds_m
-    near(ratio, dres.call_ratio, 1e-9)
-    n.update(wint=f"{ci['weight']}", wmnt=f"{cm['weight']}", chgint=grp(chg_i),
-             chgmnt=grp(chg_m), shareint=pct(share_i), callratio=fx(ratio, 0))
 
     # ---- Worked example: the next call (chapter: Admission, Scenarios.RepairNextCallAdmission)
     adm = SC.RepairNextCallAdmission

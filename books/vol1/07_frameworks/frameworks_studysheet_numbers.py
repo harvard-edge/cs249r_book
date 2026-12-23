@@ -77,7 +77,7 @@ def numbers() -> dict:
     q1n, q1k, q1b = 16e6, 3, 2
     unf = 2 * q1k * q1n * q1b
     fus = 2 * q1n * q1b
-    n.update(q1n=f"{q1n / 1e6:.0f} million", q1k=c(q1k), q1bytes=c(q1b), q1bits=c(q1b * BITS_PER_BYTE), q1rw=c(2),  # q1rw: one read + one write per operation
+    n.update(q1n=f"{q1n / 1e6:.0f} million", q1k=c(q1k), q1kword=fmt_word(q1k), q1bytes=c(q1b), q1bits=c(q1b * BITS_PER_BYTE), q1rw=c(2),  # q1rw: one read + one write per operation
              q1unf=c(unf / 1e6), q1fus=c(fus / 1e6),
              q1tunf=c(unf / (bw * 1e12) * 1e6), q1tfus=c(fus / (bw * 1e12) * 1e6),
              q1fewerword=fmt_word(q1k - 1).capitalize(), q1fewer=c(q1k - 1),

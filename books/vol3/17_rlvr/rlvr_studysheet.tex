@@ -11,7 +11,7 @@
 \frontside
 \begin{bigidea}
 In reinforcement learning with verifiable rewards, an automated check, such as a test suite, gives a reward to each attempt
-(a \emph{rollout}) whose outcome it can settle. Training compares rollouts of the same task and reinforces the actions in those that
+(a \emph{rollout}) whose outcome it can determine. The training method here compares rollouts of the same task and reinforces the actions in those that
 scored above average. The check becomes the \hl{objective}, so the policy (the model being trained) improves only as far as the
 check's \hl{scope and protection} allow.
 \end{bigidea}
@@ -19,25 +19,24 @@ check's \hl{scope and protection} allow.
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Learning needs contrast.}{If all rollouts in a group get the same reward, the reward gradient is zero.
-  The penalty for drifting from the starting model can still act.}
+\idea{Learning needs contrast.}{If all rollouts in a group get the same reward, the reward's part of the update is zero.}
 \idea{A reward can be hacked.}{A rollout that weakens a test or patches the test runner can earn full reward without
-  solving the task. This is often easier than a real fix.}
+  solving the task.}
 \idea{Isolate the verifier.}{Apply only the permitted source changes to a fresh copy of the project.
   Keep the tests and the verdict out of reach of the agent and its code.}
-\idea{One final reward credits every turn alike.}{To estimate a turn's value, compare the mean pass rate of
-  $\ContinuationCount$ independent continuations before and after it. Each mean has standard error $\le 1/(2\sqrt{\ContinuationCount})$.}
-\idea{Record what was sampled.}{For each model call, save the exact input, the sampled token IDs and their log
+\idea{One final reward credits every turn alike.}{To estimate how a turn changed the chance of success, run the same
+  policy many times from just before and just after it, and compare the pass rates.}
+\idea{Record what was sampled.}{For each model call, save the exact input, sampled token IDs and their log
   probabilities. If a machine failure stops a rollout, its reward is unresolved, not zero.}
 \idea{Judge by outcomes.}{Rising reward or longer self-checking does not prove better work.
-  Measure acceptance on held-out tasks (tasks not used in training).}
+  Measure acceptance on held-out tasks (not used in training).}
 \end{ideas}
 
 \vspace{8pt}
 \fcard{Reward ordering}%
   {\TrajectoryReward = \CorrectnessReward + \FormatRewardWeight\FormatComplianceScore - \LengthPenaltyWeight\,\NormalizedTrajectoryLength,
    \qquad \FormatRewardWeight + \LengthPenaltyWeight < 1}%
-  {$\CorrectnessReward$ is $1$ for a pass, $0$ for a failure. The format score $\FormatComplianceScore$ and the length
+  {$\CorrectnessReward$ is $1$ for a pass, $0$ for a failure. The weights $\FormatRewardWeight$ and $\LengthPenaltyWeight$ are never negative. The format score $\FormatComplianceScore$ and the length
    $\NormalizedTrajectoryLength$ (tokens used divided by an enforced cap) lie in $[0,1]$. A pass earns
    at least $1-\LengthPenaltyWeight$ and a failure at most $\FormatRewardWeight$, so passes outrank failures.}%
   {}{}
@@ -52,17 +51,17 @@ check's \hl{scope and protection} allow.
 \begin{rightcol}
 \fcard{Group-relative coefficient (GRPO)}%
   {\GroupRelativeAdvantage_i = \frac{\TrajectoryReward_i - \GroupMeanReward}{\GroupRewardStandardDeviation + \AdvantageStabilizer}}%
-  {Group relative policy optimization (GRPO) compares $\GroupSize$ rollouts of one task, so it needs no model that predicts reward.
+  {Group relative policy optimization (GRPO) compares $\GroupSize$ rollouts of one task.
    $\TrajectoryReward_i$ is rollout $i$'s reward; $\GroupMeanReward$ and $\GroupRewardStandardDeviation$ are the group's mean and
    standard deviation (divide by $\GroupSize$); $\AdvantageStabilizer$ only prevents division by zero. Rewards
-   $[\val{grporewards}]$ give $\val{grponeg}, \val{grpopos}, \val{grponeg}$. A group's only pass, correct or hacked, gets about $\sqrt{\GroupSize-1}$.}%
-  {Initially, each of rollout $i$'s $\RolloutPolicyTokenCount_i$ tokens has weight
+   $[\val{grporewards}]$ give $\val{grponeg}, \val{grpopos}, \val{grponeg}$. If rewards are only $0$ or $1$, a lone pass, correct or hacked, gets about $\sqrt{\GroupSize-1}$.}%
+  {Averaging over a rollout's own $\RolloutPolicyTokenCount_i$ tokens gives each token weight
    $\GroupRelativeAdvantage_i/\RolloutPolicyTokenCount_i$, so a long failure is pushed down less per token (length bias).
-   A divisor shared by the group removes this.}{}
+   Using one divisor for the whole group removes this.}{}
 \fcard{Reward contrast}%
   {\GroupContrastProbability = 1 - \AttemptPassProbability^{\GroupSize} - (1-\AttemptPassProbability)^{\GroupSize}}%
-  {This is the chance that a group of $\GroupSize$ independent rollouts, each passing with probability $\AttemptPassProbability$,
-   holds both a pass and a failure. If all tie, every $\GroupRelativeAdvantage_i=0$. An
+  {For rewards of $0$ or $1$, this is the chance that a group of $\GroupSize$ independent rollouts, each passing with probability $\AttemptPassProbability$,
+   holds both a pass and a failure. An
    informative group (one with contrast) costs $\GroupSize/\GroupContrastProbability$ rollouts on average.}%
   {}%
   {\begin{tikzpicture}[sheet]
@@ -80,9 +79,9 @@ check's \hl{scope and protection} allow.
   {\EnvironmentCycleTime = \TurnHorizon(\ModelTime + \ToolTime) + \RolloutAssessmentTime + \EnvironmentResetTime}%
   {A slot runs one rollout at a time: $\TurnHorizon$ turns of model time $\ModelTime$ and tool time $\ToolTime$, then
    assessment $\RolloutAssessmentTime$ and reset $\EnvironmentResetTime$. If nothing waits, its capacity is $1/\EnvironmentCycleTime$ rollouts per second.}%
-  {A rollout that enters training at age $\RolloutAdmissionAge$, timed from its first token, lags the trainer by
+  {A rollout sampled from one policy version and admitted to training at age $\RolloutAdmissionAge$, timed from its first token, lags the trainer by
    $\PolicyVersionLag \approx \lfloor\RolloutAdmissionAge/\PolicyUpdateStepTime\rfloor$ updates of $\PolicyUpdateStepTime$ each ($\lfloor\,\rfloor$ rounds down).
-   Long, hard tasks lag most, so strict limits drop them.}{}
+   Long, hard tasks lag most, so strict lag limits drop them.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -94,10 +93,10 @@ check's \hl{scope and protection} allow.
   is only \val{permod} $\div$ \val{pertarget} = \val{modvstarget}$\times$ that of \val{ptarget}\% tasks (Reward contrast).}
 \ans{1}{(a) Mean \val{qmean}, standard deviation $\sqrt{\val{qvar}} = \val{qstd}$. The pass gets $\val{qcenteredpass} \div \val{qstd} = \val{qpass}$,
   each failure $\val{qcenteredfail} \div \val{qstd} = \val{qfail}$. (b) Still \val{qpass}, because the
-  coefficient depends only on rewards. Keep tests and verdict out of reach (Isolate the verifier).}
+  coefficient depends only on rewards. Apply only permitted source changes to a fresh copy (Isolate the verifier).}
 \columnbreak
 \ans{2}{(a) No. A pass with no format credit and full length scores \val{lowpass}, and a short, well-formatted
-  failure can score close to \val{wformat}. (b) $\LengthPenaltyWeight < \val{wlengthmax}$, so the weights sum to less than one (Reward ordering).}
+  failure can score close to \val{wformat}. (b) Any nonnegative $\LengthPenaltyWeight < \val{wlengthmax}$, so the weights sum to less than one (Reward ordering).}
 \ans{3}{(a) The policy may exploit the check, or the check may accept wrong work. Look for edited tests or runners in rewarded rollouts,
   and regrade them in a fresh workspace. (b) Possibly length bias. Train on the same tasks with per-rollout and shared divisors, and compare failure lengths (A reward can be hacked, Group-relative coefficient).}
 \ans{4}{(a) Work is $\val{supturns}\times(\val{supmodel}+\val{suptool}) + \val{supassess} = \val{supwork}$ s, so capacity rises
@@ -128,7 +127,7 @@ group: doubling the group, or choosing tasks it passes about \val{ptarget}\% of 
   $\GroupContrastProbability = \val{contrasttarget}$; $\val{group} \div \val{contrasttarget}$ = \res{\val{pertarget}} rollouts.
   Step 1 costs \val{perhard} $\div$ \val{pertarget} = \res{\val{saving}$\times$} this.
 \end{steps}
-\takeaway{When most groups tie, easier tasks give contrast for fewer rollouts than bigger groups. The task mix changes, so log it.}
+\takeaway{When most attempts fail, easier tasks give contrast for fewer rollouts than bigger groups.}
 \end{practicebox}
 
 \vspace{6pt}
@@ -151,7 +150,7 @@ The policy now passes \val{pmod}\% of its attempts. \assumed{} the rate is the s
 
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} one rollout in a group of \val{qgroup} passes. (a) What is each rollout's coefficient, ignoring $\AdvantageStabilizer$?
+\item \assumed{} in a group of \val{qgroup}, one rollout passes (reward~1) and the others fail (reward~0). (a) What are the coefficients, ignoring $\AdvantageStabilizer$?
   (b) That pass came from an added file that makes the test runner report failures as passes. What is its coefficient, and what would prevent this?
 \item \assumed{} $\FormatRewardWeight = \val{wformat}$, $\LengthPenaltyWeight = \val{wlength}$. (a) Compare the lowest score of a pass with the
   highest score of a failure. Does every pass outrank every failure? (b) Keeping $\FormatRewardWeight$, which values of $\LengthPenaltyWeight$ guarantee it?

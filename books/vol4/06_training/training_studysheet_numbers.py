@@ -9,7 +9,7 @@ student who works from the printed numbers gets the printed answer.
 import math
 from pathlib import Path
 
-from mlsysim import Embodied, Scenarios
+from mlsysim import Scenarios
 
 
 def f(x, nd, commas=True):
@@ -24,7 +24,6 @@ def sci(x, nd=1):
 
 def numbers() -> dict:
     n = {}
-    rm = Embodied.MobileManipulator.WarehouseMobileManipulator
 
     # ---- Decoder budget (chapter: DecoderBudget, notebook "The renewal slack")
     b = Scenarios.LatchDecoderBudget
@@ -73,13 +72,12 @@ def numbers() -> dict:
     kp = s.site.k_latch.to("N/m").magnitude
     ksim = s.penalty_stiffness.to("N/m").magnitude
     vf = s.site.v_latch_high.to("m/s").magnitude
-    vg = s.site.v_latch_approach.to("m/s").magnitude
     flim = s.site.f_latch_limit.to("N").magnitude
     fsim = vf * math.sqrt(ksim * m)
     frig = vf * math.sqrt(kp * m)
     assert abs(fsim - s.simulated_peak.to("N").magnitude) < 1e-9
     assert abs(frig - s.rigid_peak.to("N").magnitude) < 1e-9
-    n.update(mass=f(m, 0), kplate=sci(kp, 1), ksim=f(ksim, 0), vfast=f(vf, 2), vguard=f(vg, 2),
+    n.update(mass=f(m, 0), kplate=sci(kp, 1), ksim=f(ksim, 0), vfast=f(vf, 2),
              flim=f(flim, 0), fsim=f(fsim, 1), frigid=f(frig, 1))
     # picture: paired bars, 1 N = 1 pt
     n.update(bsim=f(fsim, 1, False), brigid=f(frig, 1, False), blim=f(flim, 1, False))
@@ -88,15 +86,10 @@ def numbers() -> dict:
     n.update(qv=f(vq, 2), qroot=f(math.sqrt(kp * m), 0), qrootsim=f(math.sqrt(ksim * m), 0),
              qfrigid=f(vq * math.sqrt(kp * m), 1), qfsim=f(vq * math.sqrt(ksim * m), 1))
     assert vq * math.sqrt(kp * m) > flim
-    # Q2 answer: the guarded approach the declared ODD admits, from the printed rounded root
-    qfguard = vg * round(math.sqrt(kp * m))
-    n.update(qfguard=f(qfguard, 1))
-    assert qfguard < flim
 
     # ---- Declared ODD (chapter: PretrainSupport over the latch scenario table)
     t = Scenarios.LatchScenarioTable
-    n.update(cells=f(t.cells, 0), supported=f(t.supported, 0),
-             basename=rm.intent_model.name)
+    n.update(cells=f(t.cells, 0), supported=f(t.supported, 0))
     assert t.supported == 1
     return n
 

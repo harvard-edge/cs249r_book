@@ -4,31 +4,31 @@
 \input{inference_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{10}{Serving at Scale}
-\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios; GPU memory in GiB, other sizes decimal; assumed inputs are marked.}
+\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios; GPU memory in GiB ($2^{30}$ bytes), other sizes decimal; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-A model is trained once, but \hl{every request} costs money: lifetime cost = training cost + cost per request $\times$
+Training is paid once per model version, but \hl{every request} costs money: lifetime cost = training cost + cost per request $\times$
 requests. At high traffic, serving can overtake training within weeks. For a fixed request mix, \hl{SLO goodput} counts completions
-per second that meet the service's latency and quality targets (service-level objective, SLO). Batching reuses compute,
-sharding adds communication, and routing and autoscaling add coordination.
+per second that meet the service's latency and quality targets (service-level objective, SLO). Queueing,
+network transfers and coordination use up part of each request's latency target.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{The workload determines batching.}{Vision models suit full (static) or timed (dynamic) batches. Large language models (LLMs) refill
-  free slots each step (continuous batching). Recommenders group embedding lookups.}
+\idea{The workload determines batching.}{Vision models wait for a full batch (static) or a set time (dynamic). Language models refill
+  free batch slots at each step (continuous). Recommendation models group their table lookups.}
 \idea{Batching trades waiting for reuse.}{A batch shares each read of the weights, so throughput rises toward a ceiling. A
   batching window limits the wait to form a batch, not the queue for a busy replica (model copy).}
-\idea{The KV cache often limits the batch.}{It stores a key and a value (KV) for every token so far, so it grows with
-  context length. Paging (storing it in small blocks) wastes less memory but does not shrink the cache.}
-\idea{Long prefills can delay decode.}{Prefill reads the prompt; if the prompt is long, compute is often the limit. Decode
-  writes one token per step; in small batches, memory bandwidth is the limit.}
-\idea{Sharding adds communication.}{Tensor parallelism splits a model across GPUs, which must then exchange
-  results, so it normally stays in one fast interconnect domain. To serve more requests, add replicas.}
+\idea{The KV cache often limits the batch.}{Each request's cache stores a key and a value (KV) for every token so far, so longer
+  contexts fill more GPU memory.}
+\idea{Long prefills can delay decode.}{Prefill reads the prompt; compute often limits a long one. Decode
+  writes one token per step; memory bandwidth limits small batches. On a shared GPU, decode waits while a long prefill runs.}
+\idea{Sharding adds communication.}{Sharding splits a model across GPUs. In tensor parallelism they exchange
+  results for every token, so they normally need fast links. To serve more requests, add replicas.}
 \end{ideas}
 
 \vspace{7pt}
@@ -36,17 +36,17 @@ sharding adds communication, and routing and autoscaling add coordination.
 \begin{sheettable}{@{}l L L@{}}
 \thead{Limit} & \thead{Evidence} & \thead{What to try}\\ \midrule
 KV cache & requests wait for memory while compute idles & fewer KV heads, 8-bit cache, shorter context\\
-Prefill & gaps between tokens spike when long prompts arrive & prefill in chunks (delays that prompt's first token), or use separate pools\\
-Queueing & p99 latency (99\% of requests are faster) rises; model time stays steady & send work to the less busy of two random replicas; add replicas\\
+Prefill & gaps between tokens spike when long prompts arrive & prefill in chunks (delays that prompt's first token) or on separate GPUs\\
+Queueing & p99 latency (99\% of requests are faster) rises; model time stays steady & pick two replicas at random and use the one with less work left; add replicas\\
 \end{sheettable}
 
 \vspace{7pt}
 \fcard{Little's law: sizing replicas}%
   {\RequestConcurrency = \ArrivalRate\,\RequestTimeInSystem, \qquad
    \ReplicaCount \ge \frac{\ArrivalRate}{\TargetServingUtilization\,\EffectiveServiceRate}}%
-  {Mean requests in flight $\RequestConcurrency$ = arrival rate $\ArrivalRate$ $\times$ mean time in system
-   $\RequestTimeInSystem$. Replicas $\ReplicaCount$: use one replica's throughput $\EffectiveServiceRate$ (batching
-   curve) and a target utilization $\TargetServingUtilization < 1$.}%
+  {If the queue does not keep growing (a stable system), mean requests in flight $\RequestConcurrency$ = arrival rate $\ArrivalRate$ $\times$ mean time in system
+   $\RequestTimeInSystem$. Each of $\ReplicaCount$ replicas can serve $\EffectiveServiceRate$ requests/s;
+   $\TargetServingUtilization < 1$ is the target utilization (share of time busy).}%
   {Averages do not prove that p99 latency meets its target.}{}
 \end{leftcol}%
 \begin{rightcol}
@@ -54,10 +54,10 @@ Queueing & p99 latency (99\% of requests are faster) rises; model time stays ste
 \fcard{Batching curve}%
   {\BatchServiceTime(\BatchSize) = \BatchFixedOverheadTime + \BatchSize\,\MarginalRequestServiceTime,
    \qquad \EffectiveServiceRate = \frac{\BatchSize}{\BatchServiceTime(\BatchSize)}}%
-  {A batch of $\BatchSize$ requests takes $\BatchServiceTime$, a fixed $\BatchFixedOverheadTime$ plus $\MarginalRequestServiceTime$ each.
+  {A batch of $\BatchSize$ requests takes time $\BatchServiceTime$: a fixed $\BatchFixedOverheadTime$ plus $\MarginalRequestServiceTime$ for each request.
    Throughput $\EffectiveServiceRate$ rises toward $1/\MarginalRequestServiceTime$ and reaches half of it at the knee, $\BatchSize \approx
-   \BatchFixedOverheadTime/\MarginalRequestServiceTime$. In the modeled decode step below, reading the weights takes \val{tfixed} ms
-   and each sequence adds \val{treq} ms, mostly to read its cache.}%
+   \BatchFixedOverheadTime/\MarginalRequestServiceTime$. In the modeled decode step plotted here, reading the weights takes \val{tfixed} ms
+   and each sequence adds \val{treq} ms.}%
   {In decode, a request gets one token per step, so $\BatchServiceTime$ is time per token.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (20,0) -- (226,0);
@@ -80,18 +80,17 @@ Queueing & p99 latency (99\% of requests are faster) rises; model time stays ste
   {\begin{aligned}\KvCacheBytesPerToken &= 2\,\LayerCount\,\KvHeadCount\,\AttentionHeadDimension\,\ElementStorageSize,
    \qquad \WeightMemory = \Parameters\,\frac{\NumericBitWidth}{8}\\[2pt]
    \BatchSize_{\max} &= \left\lfloor \frac{\DeviceMemoryCapacity - \WeightMemory - \ReservedDeviceMemory}{\SequenceLength\,\KvCacheBytesPerToken} \right\rfloor\end{aligned}}%
-  {Cache per token $\KvCacheBytesPerToken$: a key and a value (the 2) in $\LayerCount$ layers, for $\KvHeadCount$ KV heads of
-   size $\AttentionHeadDimension$, $\ElementStorageSize$ bytes per number. Weights $\WeightMemory$: $\Parameters$ parameters of
-   $\NumericBitWidth$ bits. $\BatchSize_{\max}$ requests of $\SequenceLength$ tokens fit in node memory
-   $\DeviceMemoryCapacity$ beside the weights and a runtime reserve $\ReservedDeviceMemory$.}%
+  {Cache per token $\KvCacheBytesPerToken$: a key and a value (the 2) in $\LayerCount$ layers, for $\KvHeadCount$ KV heads
+   (parallel parts of attention) of $\AttentionHeadDimension$ numbers, at $\ElementStorageSize$ bytes per number. Weights $\WeightMemory$: $\Parameters$ parameters of
+   $\NumericBitWidth$ bits. $\BatchSize_{\max}$ requests of $\SequenceLength$ tokens fit in the replica's total GPU memory
+   $\DeviceMemoryCapacity$ beside the weights and runtime reserve $\ReservedDeviceMemory$.}%
   {}{}
 \fcard{Fan-out tail}%
   {\Pr(\text{request slow}) = 1 - (1 - \IndependentEventProbability)^{\SeriesComponentCount}}%
-  {A request sent to $\SeriesComponentCount$ servers (leaves) waits for the slowest. Each is independently slow with probability
+  {A request sent to $\SeriesComponentCount$ servers (leaves) waits for all of them. Each is independently slow with probability
    $\IndependentEventProbability$. With \val{leaves} leaves, each slow \val{leafslow}\% of the time, \val{slowpct}\% of requests are slow. To keep
-   \val{leafpct}\% fast, each leaf may be slow about \val{leafbudget}\%.}%
-  {Ways to reduce it: fewer shards; queue-aware routing or duplicate (hedged) requests, which lower $\IndependentEventProbability$;
-   partial results at a deadline.}{}
+   \val{leafpct}\% fast, each leaf may be slow only $1 - \val{qfast}^{1/\val{leaves}}$, about \val{leafbudget}\% of the time.}%
+  {}{}
 \end{rightcol}
 
 % ===================================================================== BACK
@@ -102,24 +101,22 @@ Queueing & p99 latency (99\% of requests are faster) rises; model time stays ste
   = \val{budgetfour} GB; $\div$ \val{perrequest} $\to$ \res{\val{batchweightsfour}}. (c) INT8 halves the memory that every request needs;
   INT4 weights free memory only once. Check answer quality after either change. See KV admission budget.}
 \ans{1}{(a) Knee: \val{qfixed} $\div$ \val{qreq} = \val{qknee}. Ceiling: one token per \val{qreq} ms = \val{qceiling} tokens/s.
-  (b) The step takes \val{qfixed} + \val{qextra} = \val{qstep} ms, giving \val{qrate} tokens/s, \val{qshare}\% of the ceiling. It misses the target. (c) (\val{qtarget} $-$ \val{qfixed}) $\div$ \val{qreq} $\to$ \val{qmax} sequences, a \val{qmaxstep} ms step. The
-  target, not the knee, sets the batch. See Batching curve.}
+  (b) The step takes \val{qfixed} + \val{qextra} = \val{qstep} ms, giving \val{qrate} tokens/s, \val{qshare}\% of the ceiling. It misses the target. (c) (\val{qtarget} $-$ \val{qfixed}) $\div$ \val{qreq} $\to$ \val{qmax} sequences, a \val{qmaxstep} ms step. See Batching curve.}
 \columnbreak
 \ans{2}{(a) One minus $\val{qfast}^{\val{qleaves}}$ = \val{qslowpct}\%. (b) Allowed slow share per leaf: one minus $\val{qfast}^{\val{qleafexp}}$ =
-  \val{qleafbudget}\%, so p\val{qleafpct}. (c) Two of: fewer shards, queue-aware routing, hedged requests,
-  partial results. See Fan-out tail.}
+  \val{qleafbudget}\%, so each must be on time \val{qleafpct}\% of the time. See Fan-out tail.}
 \ans{3}{(a) Requests in decode wait until the whole prefill ends, and the average hides that gap.
   (b) \val{prompt} $\div$ \val{chunk} = \val{chunkratio}, so \val{chunkiters} steps. (c) Requests in decode gain: each gap is now one step shared with a chunk. The long
   prompt waits longer for its first token. See What is limiting the service?}
 \ans{4}{(a) \val{qlrate} $\times$ \val{qllats} s = \val{qlinflight} requests. (b) One replica serves \val{lbatch} $\div$ \val{qlsvcs} s =
   \val{qlrep} requests/s. \val{qlrate} $\div$ (\val{lutilfrac} $\times$ \val{qlrep}) = \val{qlneedraw} $\to$ \res{\val{qlneed}} replicas (\val{qlfloor} would
-  leave no spare capacity). (c) The law relates averages; check p\val{leafpct} with a load test or queueing model. See Little's law: sizing replicas.}
+  leave no spare capacity). (c) The law relates averages; check p\val{leafpct} with a load test. See Little's law: sizing replicas.}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
-\begin{practicebox}\boxtitle{How many \val{contextk}K-token requests fit on one \val{gpus}-GPU node?}
-The model has \val{params} billion parameters, \val{layers} layers and \val{kvheads} KV heads of size \val{headdim}. Weights and
+\begin{practicebox}\boxtitle{How many \val{contextk}K-token requests fit on one node?}
+The model has \val{params} billion parameters, \val{layers} layers and \val{kvheads} KV heads of \val{headdim} numbers. Weights and
 cache use FP16 (\val{fpbytes} bytes per number). The node has \val{gpus} H100 GPUs $\times$ \val{hbmgib} GiB = \val{nodegib} GiB
 (\val{nodegb} GB) of memory. Reserve \val{reservegb} GB for the runtime.
 \begin{steps}
@@ -142,15 +139,15 @@ cache use FP16 (\val{fpbytes} bytes per number). The node has \val{gpus} H100 GP
   \node[note, anchor=south east] at (230,16) {node: \val{nodegb} GB};
   \node[note, anchor=south west] at (0,16) {white: reserve and unused};
 \end{tikzpicture}\par}
-\takeaway{The weights are stored once, but every request adds its own cache. Here the cache sets the limit.}
+\takeaway{The weights are stored once, but every request adds its own cache.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Compress the cache or the weights?}
-Keep the same node, reserve and context length. Change one thing at a time: (a) an INT8 cache (one byte per number);
+Keep the worked example's model, node, reserve and context length. Change one thing at a time: (a) an INT8 cache (one byte per number);
 (b) INT4 weights (half a byte per parameter).\par\vspace{4pt}
-\textbf{Given:} \val{budget} GB left for the cache with FP16 weights; \val{perrequest} GB per request with an FP16 cache. Other inputs are in the worked example.\par
+\textbf{Given:} \val{budget} GB left for the cache with FP16 weights; \val{perrequest} GB per request with an FP16 cache.\par
 \textbf{You:} find how many requests fit in (a) and in (b). (c) Why does one change admit more?
 \end{practicebox}
 \end{leftcol}%
@@ -158,11 +155,11 @@ Keep the same node, reserve and context length. Change one thing at a time: (a) 
 \sheetsec{Common mistakes}
 \mistake{``The model fits on the GPU, so it can serve long contexts.''}%
   {The worked example's model with INT4 weights (\val{weightsfour} GB) fits on one \val{hbmgb} GB H100. One \val{contextk}K-token request
-   raises the total to \val{onefit} GB. A second raises it to \val{twofit} GB, which does not fit.}{}
+   brings weights plus cache to \val{onefit} GB, before any runtime reserve. Two requests need \val{twofit} GB, which does not fit.}{}
 \mistake{``Rising p99 means we need a bigger, sharded replica.''}%
-  {If model time is flat while queueing grows, requests are waiting for a free replica. Sharding only divides each
-   request's compute and adds communication. Add replicas, and shed load (reject requests) while they start.
-   In the chapter's scenario, a new 70B replica needs \val{coldmin} min to start, mostly to fetch its weights.}{}
+  {If model time is flat while queueing grows, requests are waiting for a free replica. Sharding splits one
+   replica's weights and compute across GPUs and adds communication. Add replicas, and reject some requests during the
+   minutes that new replicas take to start.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -171,8 +168,7 @@ Keep the same node, reserve and context length. Change one thing at a time: (a) 
   \val{qtarget} ms per token. (a) Find the knee and the throughput ceiling. (b) At batch \val{qbatch}, what share of the ceiling
   is reached? Is the target met? (c) What is the largest batch that meets the target?
 \item \assumed{} a request fans out to \val{qleaves} leaves, each independently on time \val{leafpct}\% of the time.
-  (a) What share of requests is slow? (b) What percentile must each leaf meet to keep \val{leafpct}\% of requests on time?
-  (c) Name two ways to make fewer requests slow.
+  (a) What share of requests is slow? (b) What share of the time must each leaf be on time to keep \val{leafpct}\% of requests on time?
 \item The average time per token is fine, but gaps between tokens spike when long prompts arrive. (a) Why? (b) A \val{prompt}-token prompt is
   prefilled in \val{chunk}-token chunks, one per step. How many steps is that? (c) Who gains from chunking, and who waits longer?
 \item \assumed{} a vision service receives \val{qlrate} requests/s, and each spends \val{qllat} ms in the system on average. Replicas run

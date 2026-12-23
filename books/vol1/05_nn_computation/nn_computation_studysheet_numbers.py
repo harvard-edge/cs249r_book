@@ -72,17 +72,19 @@ def numbers() -> dict:
     # ---- Worked example: training vs inference memory at batch 32 (MnistTrainingMemoryCalc)
     wkb = kb1(r.parameter_bytes.to("byte").magnitude)
     # Gradients match the parameters; Adam keeps two values per parameter (memory card).
-    # Computed from the printed parameter KB so a student's 2 x 437.5 reproduces the sheet,
-    # and checked against mlsysim's unrounded optimizer bytes.
+    # Adam and the state total print in whole KB: at that precision the unrounded bytes and a
+    # student's 2 x 437.5 and 4 x 437.5 give the same value.
     gkb = wkb
-    okb = round(2 * wkb, 1)
+    okb = round(r.optimizer_bytes.to("byte").magnitude / 1e3)
     assert abs(gkb - r.gradient_bytes.to("byte").magnitude / 1e3) < 0.1
-    assert abs(okb - r.optimizer_bytes.to("byte").magnitude / 1e3) < 0.1
+    assert okb == round(2 * wkb)
     act_vals = r.saved_activation_values                    # B x (784+128+64+10)
     akb = kb1(r.saved_activation_bytes.to("byte").magnitude)
     inf_vals = r.inference_activation_values                # B x largest adjacent pair
     ikb = kb1(r.inference_activation_bytes.to("byte").magnitude)
-    statekb = round(wkb + gkb + okb, 1)
+    statekb = round(sum(q.to("byte").magnitude for q in
+                        (r.parameter_bytes, r.gradient_bytes, r.optimizer_bytes)) / 1e3)
+    assert statekb == round(wkb + gkb + okb)
     train_kb = statekb + akb
     infer_kb = wkb + ikb
     true_train = r.training_memory.to("byte").magnitude / 1e3
@@ -92,7 +94,7 @@ def numbers() -> dict:
     assert abs(ratio - r.training_memory_ratio) < 0.05
     pair = widths[0] + widths[1]                            # largest adjacent pair of widths
     assert inf_vals == batch * pair
-    n.update(wkb=f"{wkb:.1f}", gkb=f"{gkb:.1f}", okb=f"{okb:.1f}", statekb=f"{statekb:,.1f}",
+    n.update(wkb=f"{wkb:.1f}", gkb=f"{gkb:.1f}", okb=c(okb), statekb=c(statekb),
              actvals=c(act_vals), actsum=c(sum(widths)), akb=f"{akb:.1f}", pairw=c(pair),
              infvals=c(inf_vals), ikb=f"{ikb:.1f}", trainkb=c(train_kb), inferkb=c(infer_kb),
              memratio=f"{ratio:.1f}")

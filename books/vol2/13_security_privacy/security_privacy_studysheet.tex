@@ -10,8 +10,8 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A machine learning service can run exactly as designed and still leak its training data, or be attacked
-through the interfaces it has to offer. Each control protects \hl{one boundary}, and each has a cost in
+A machine learning service can run as designed and still leak its training data, or be attacked
+through the interfaces it must offer. Each control protects \hl{one boundary} and has a cost in
 \hl{compute, communication or coordination}, the three C\textsuperscript{3} axes.
 \end{bigidea}
 
@@ -21,32 +21,31 @@ through the interfaces it has to offer. Each control protects \hl{one boundary},
 \idea{Write the threat model in four fields.}{Name the asset, the boundary, the adversary and the control.
   Authentication shows who sent an
   update, not that it is harmless.}
-\idea{Learned behavior can be attacked.}{Theft can copy a model through its answers. Poisoning needs write
-  access to training data. Adversarial inputs need only control of an input.}
-\idea{Correct outputs can leak training data.}{Allowed queries can show that a record was used in training
-  (membership inference) or repeat it word for word. Overfitting raises the risk.}
-\idea{Treat model output as untrusted input.}{Text that a model reads can hide instructions that steer it (prompt injection).
+\idea{Learned behavior can be attacked.}{Theft can copy a model through its answers. Poisoning corrupts training
+  through its data or updates. An adversarial input is crafted to make the deployed model err.}
+\idea{Correct outputs can leak training data.}{Answers to allowed queries can show that a record was used in training
+  (membership inference) or repeat the record word for word. Overfitting raises the risk.}
+\idea{Treat model output as untrusted input.}{Text that a model reads can hide instructions that steer its output (prompt injection).
   Keep instructions apart from retrieved text, and enforce permissions outside the model.}
-\idea{Privacy is a budget that you track.}{Differential privacy (DP) limits what a release shows about one person.
+\idea{Privacy is a budget that you track.}{Differential privacy (DP) limits what a release shows about one record or person.
   Each new release from the data spends budget $\PrivacyBudget$. Querying a fixed DP-trained model spends none.}
-\idea{Trust a model only as far as its records reach.}{Provenance is the record of its data, code, weights and
-  hardware. After a breach, isolate the model, keep evidence, roll back to a checked release, and repair the boundary.}
+\idea{Check a model's records before you trust it.}{Provenance is the record of its data, code, weights and
+  hardware. After a breach, isolate the model, keep evidence, restore a safe release that fits today's data, and fix the boundary.}
 \end{ideas}
 
 \vspace{8pt}
 \sheetsec{What three controls cost}
 \begin{sheettable}{@{}>{\hsize=.8\hsize}L >{\hsize=1.2\hsize}L@{}}
 \thead{Control} & \thead{Cost (chapter case)}\\ \midrule
-Robust aggregation, such as a median, that gathers every gradient & \textbf{Communication.} It sends $\DataParallelDegree/2$
-  times the ring AllReduce traffic, or \val{gatherratio}$\times$ for $\DataParallelDegree = \val{dp}$ model replicas.\\
+Robust aggregation, such as a median, that gathers every gradient at every worker & \textbf{Communication.} It sends $\DataParallelDegree/2$
+  times the ring AllReduce traffic, or \val{gatherratio}$\times$ for $\DataParallelDegree = \val{dp}$ data-parallel replicas (model copies).\\
 Encryption that runs at half the network link rate & \textbf{Communication.} Link bandwidth $\LinkBandwidth$ halves, so the
   bandwidth part of communication time $\CommunicationTime$ doubles.\\
-Attestation (signed proof of the software a node loaded) and key release at every restart & \textbf{Coordination.} The node
+Attestation (signed proof of the software a node loaded) before a restarted node gets decryption keys & \textbf{Coordination.} The node
   waits before it rejoins, which adds to synchronization time $\SynchronizationTime$.\\
 \end{sheettable}
 \par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}Ring AllReduce averages the gradients. If their size is
-not limited, one corrupted worker can move the average by any amount. Robust aggregation limits this when few workers are corrupted.\par\vspace{2pt}
-Attestation does not show that a model is correct or that its outputs are private.\par}
+not limited, one corrupted worker can move the average by any amount. Robust aggregation can limit this when few workers are corrupted.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
@@ -57,21 +56,21 @@ Attestation does not show that a model is correct or that its outputs are privat
   {This assumes that every query is billed and the copy is equally good.}{}
 \fcard{Laplace mechanism}%
   {\LaplaceNoiseScale = \frac{\QuerySensitivity\DatasetQuery}{\PrivacyBudget}}%
-  {To publish a sum $\DatasetQuery$ privately, add random noise of scale $\LaplaceNoiseScale$. The sensitivity
+  {To publish a sum $\DatasetQuery$ privately, add random Laplace noise of scale $\LaplaceNoiseScale$. The sensitivity
    $\QuerySensitivity\DatasetQuery$ is the most that one person can change the sum. A smaller $\PrivacyBudget$ gives
    stronger privacy and more noise. Dividing the noisy sum by a fixed, public number of people $\DatasetSize$ gives a
-   mean with expected error $\LaplaceNoiseScale/\DatasetSize$.}%
+   mean with expected absolute error $\LaplaceNoiseScale/\DatasetSize$.}%
   {Chapter case: salaries from \$0 to \$\val{salrange}, $\PrivacyBudget = \val{saleps}$, \val{salgroup} people. Then
-   $\LaplaceNoiseScale$ = \$\val{salscale} and the error is \$\val{salerr}.\par\vspace{2pt}
+   $\LaplaceNoiseScale$ = \$\val{salscale} and the expected absolute error is \$\val{salerr}.\par\vspace{2pt}
    Basic composition: $\ComposedMechanismCount$ releases at $\PrivacyBudget_0$ each spend at most
    $\ComposedMechanismCount\PrivacyBudget_0$ in total.\par\vspace{2pt}
-   DP-SGD clips (limits) each example's gradient and adds noise. Its record must state $\PrivacyBudget$, the small slack
-   $\PrivacyAdditiveSlack$, the protected unit (record or person), and the accountant that added up the budget, with its inputs: clipping norm, noise multiplier, sampling rate and steps.}{}
+   DP-SGD is stochastic gradient descent that limits each example's gradient and adds noise. Its record states $\PrivacyBudget$,
+   the slack $\PrivacyAdditiveSlack$ (a small addition to the limit), the protected unit (record or person), and the accountant
+   (software that adds up the budget) with version and inputs.}{}
 \fcard{Membership ceiling}%
   {\text{members flagged} \leq e^{\PrivacyBudget} \times \text{nonmembers flagged}}%
-  {For a pure $\PrivacyBudget$-DP release (no slack), the percentage of members any test flags is at most $e^{\PrivacyBudget}$ times the percentage of nonmembers. An audit tries one attack. Flagging members more often proves a leak. Failing does not rule one out.}%
-  {For $\PrivacyBudget = \val{epsone}$, $e^{\PrivacyBudget}$ = \val{eone}: the steep line below.
-  Above \val{kneepct}\% of nonmembers, the flatter line is the tighter limit.}%
+  {For a pure $\PrivacyBudget$-DP release ($\PrivacyAdditiveSlack = 0$), the share of members that any test flags is at most $e^{\PrivacyBudget}$ times the share of nonmembers. An audit tries one attack. A reliable result above the ceiling disproves the claim, but one below does not prove it.}%
+  {For $\PrivacyBudget = \val{epsone}$, $e^{\PrivacyBudget}$ = \val{eone}, the steep part of the ceiling below.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (40,0) rectangle (210,64);
      \draw[gridline, dashed] (40,0) -- (210,64);
@@ -92,17 +91,16 @@ Attestation does not show that a model is correct or that its outputs are privat
 \backside
 \begin{answers}
 \ans{Finish}{Time: \val{fqueriesM}M $\div$ \val{fquota} a day = \val{fdays} days. Bill: \$\val{ffee} $\times$ \val{fdays}
-  $\div$ \val{wperiod} = \$\val{fbill}, about \val{fpct}\% of \$\val{ftrainM}M. Then bill every query after a small lifetime allowance at \$\val{fbreak}, and detect linked accounts.}
-\ans{1}{(a) $\LaplaceNoiseScale$ = \$\val{salrange} $\div$ \val{qeps} = \$\val{qscale}. Error: \$\val{qscale} $\div$
+  $\div$ \val{wperiod} = \$\val{fbill}, about \val{fpct}\% of \$\val{ftrainM}M. Then bill every query after a small lifetime allowance at \$\val{fbreak}.}
+\ans{1}{(a) $\LaplaceNoiseScale$ = \$\val{salrange} $\div$ \val{qeps} = \$\val{qscale}. Expected absolute error: \$\val{qscale} $\div$
   \val{qgroup} = \$\val{qerr}, \val{qratio}$\times$ the chapter's \$\val{salerr} (half the budget, half the people). (b) At most \val{qmonths} $\times$ \val{qeps} = \val{qtotal}. (c) $\PrivacyAdditiveSlack$, the protected
-  unit, and the accountant with its inputs (Laplace mechanism).}
+  unit, and the accountant with its version and inputs (Laplace mechanism).}
 \ans{2}{(a) Half of \val{qdp}, so \val{qgatherratio}$\times$ the ring traffic. (b) $\LinkBandwidth$ halves, so the
-  bandwidth part of $\CommunicationTime$ doubles. (c) $\SynchronizationTime$: a node needs fresh evidence
-  and its key before it rejoins (What three controls cost).}
-\ans{3}{The ceiling is \val{eone} $\times$ \val{auditfpr}\% = \val{ceilpct}\%, and the audit found \val{audittpr}\%. If these
-  rates are precise, the claim is false: the accounting or code has an error. A result below the ceiling would not
-  prove it true (Membership ceiling).}
-\ans{4}{(a) Take the replica out of service, cut its network and credential access, keep an isolated copy as evidence, roll back, and repair the boundary that failed. (b) The signed release record, which ties its weights to data, code and dependencies. (c) That it works with today's data and does not share the
+  bandwidth part of $\CommunicationTime$ doubles. (c) $\SynchronizationTime$ grows, because a node must pass attestation
+  and get its keys before it rejoins (What three controls cost).}
+\ans{3}{The ceiling is \val{eone} $\times$ \val{auditfpr}\% = \val{ceilpct}\%, below the audit's \val{audittpr}\%, so the claim is false. A lower result would not
+  prove the claim (Membership ceiling).}
+\ans{4}{(a) Take the replica out of service, cut its network and credential access, keep an isolated copy as evidence, roll back, and repair the boundary that failed. (b) The provenance record, which ties each release's weights to its data, code and settings. (c) That it works with today's data and does not share the
   compromise (key idea six).}
 \end{answers}
 
@@ -112,9 +110,8 @@ Attestation does not show that a model is correct or that its outputs are privat
 The ResNet-50 model behind an API cost \$\val{wtrain} to train. A copy with \val{wfidelity}\% fidelity (agreement with the
 original) takes \val{wqueriesM}M answers. Compare three plans:\par\vspace{2pt}
 \textbf{Per query:} \$\val{wprice} for each query.\\
-\textbf{Daily quota:} \$\val{wtier} a month, up to \val{wquota} queries a day.\\
-\textbf{Lifetime allowance:} the daily quota plan for a customer's first \val{wallowK}K queries, then \$\val{wprice} a
-query and no monthly fee.\par\vspace{4pt}
+\textbf{Daily quota:} \$\val{wtier} per \val{wperiod} days, billed daily, for up to \val{wquota} queries a day.\\
+\textbf{Lifetime allowance:} the daily quota plan for a customer's first \val{wallowK}K queries, then the per-query price.\par\vspace{4pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sc{140/\val{drawtrain}}
@@ -141,7 +138,7 @@ the copier uses many accounts.}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{The large API: is copying cheap on the basic tier?}
 A model cost \$\val{ftrainM}M to train, and copying it takes \val{fqueriesM}M queries. The basic tier allows
-\val{fquota} queries a day. \assumed{} its fee is \$\val{ffee} a month.\par\vspace{2pt}
+\val{fquota} queries a day. \assumed{} it costs \$\val{ffee} per \val{wperiod} days, billed daily.\par\vspace{2pt}
 \textbf{Given:} break-even is \$\val{ftrainM}M $\div$ \val{fqueriesM}M = \$\val{fbreak} per query.\par
 \textbf{You:} find the copying time on this tier, the bill, and its share of training. How would you change the billing so that
 copying costs about as much as training?
@@ -153,21 +150,19 @@ copying costs about as much as training?
   {Attestation shows which software a node loaded, not that its update is harmless. One gradient of unlimited size can corrupt the average in a \val{gpus}-GPU job, so check updates or use robust aggregation.}{}
 \mistake{``A strict system prompt stops prompt injection.''}%
   {A prompt guides the model but does not enforce permissions, and retrieved text can still steer it.
-   Check the user's permission for each tool call outside the model, and hold irreversible actions for approval.}{}
+   Check the user's permission for each tool call outside the model.}{}
 \mistake{``Federated learning keeps the data private.''}%
-  {Clients send model updates, which can still reveal training examples. Secure aggregation hides each update from the server if at least
-   \val{noncolluding} clients do not collude with it. To limit what the model reveals, add DP and track its budget.}{}
+  {Raw data stays on the clients' devices, but the model updates they send can still reveal training examples. Secure aggregation can hide each update from the server. To limit what the model reveals, add DP and track its budget.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} you publish the mean salary of \val{qgroup} people at $\PrivacyBudget = \val{qeps}$, with the salary range
-  on the front. (a) Find the noise scale and expected error. (b) You publish a new mean at this $\PrivacyBudget$ every month for a year. Find the total budget. (c) A DP-SGD model is labeled only ``$\PrivacyBudget = \val{sgdeps}$''.
-  What else must its record state?
-\item \assumed{} a training job has $\DataParallelDegree = \val{qdp}$ replicas. (a) A median gathers every gradient. Compare its traffic with ring AllReduce. (b) Encryption runs at half the link rate. What happens to
-  communication time? (c) Restarted nodes are attested again. Which time grows, and why?
-\item A model is released with a claim of pure DP at $\PrivacyBudget = \val{epsone}$. \assumed{} an audit flags
-  \val{audittpr}\% of members and \val{auditfpr}\% of nonmembers. Is the claim believable? Show why.
+\item \assumed{} you publish the mean salary of a fixed, public list of \val{qgroup} people at $\PrivacyBudget = \val{qeps}$, with the front's salary
+  range. (a) Find the sum's noise scale and the mean's expected absolute error. (b) You publish a new mean at this $\PrivacyBudget$ each month for a year. Find the total budget. (c) The record of a DP-SGD model states only
+  $\PrivacyBudget = \val{sgdeps}$. What is missing?
+\item \assumed{} a training job has $\DataParallelDegree = \val{qdp}$ replicas. (a) Every worker gathers every gradient for a median. Compare the traffic with ring AllReduce. (b) Encryption halves the link rate. How does communication time change? (c) Restarted nodes are attested again. Which time grows, and why?
+\item A model is released with a claim of pure DP at $\PrivacyBudget = \val{epsone}$. \assumed{} an audit with negligible sampling error flags
+  \val{audittpr}\% of members and \val{auditfpr}\% of nonmembers. Can the claim be true? Show why.
 \item One serving replica fails its model signature check. (a) What do you do, and in what order? (b) Which record
   helps you find a release to roll back to? (c) What must you check before restoring it?
 \end{qs}

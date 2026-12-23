@@ -127,7 +127,7 @@ def numbers() -> dict:
     pay_half = 1 + math.ceil(r(up, 4) / r(save_half, 6))
     assert pay_half == cph.result.breakeven_calls > cp.result.remaining_calls
     n.update(cpin=fx(c_in, 0), cpout=fx(c_out, 0), cpcache=fx(c_cache, 2), cpctx=f"{ctx:,}", cpto=f"{comp:,}",
-             cpsum=f"{ksum:,}", cpup=fx(up, 4), cpsave=fx(save, 5), cpratio=fx(up / save, 1), cppay=f"{pay}",
+             cpsum=f"{ksum:,}", cpup=fx(up, 4), cpsave=fx(save, 5), cpratio=fx(up / save, 2), cppay=f"{pay}",
              cprest=f"{cp.result.remaining_calls}", cppayhalf=f"{pay_half}")
 
     # ---- Mistake: cascade gate (chapter: CascadeCost, EconomicsFallacies)

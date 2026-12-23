@@ -42,19 +42,18 @@ def numbers() -> dict:
     hours = total / attempts  # one session is one scheduled hour
     assert abs(hours - camp.campaign_time.to("h").magnitude) < 1e-9
     ncable = camp.cable_flexes_per_attempt
-    ngear = camp.gear_reversals_per_attempt
     lcable = camp.cable_rated_cycles
-    lgear = camp.gear_rated_cycles
     cable = total * ncable
-    gear = total * ngear
-    assert cable == camp.cable_cycles and gear == camp.gear_cycles
+    assert cable == camp.cable_cycles
+    # worked example takeaway: kept attempts x attempt time is under a quarter of the session
+    assert float(f(kept, 1)) * att < 0.25 * sched * 60
     n.update(sched=f(sched, 0), motion=f(motion, 0), attempt=f(att, 0), reset=f(rst, 0), cycle=f(cyc, 0),
              failpct=f(camp.failure_rate * 100, 0), qapct=f(camp.qa_rate * 100, 0),
              failshare=f(camp.failure_rate, 2), qashare=f(camp.qa_rate, 2), retention=f(ret, 2),
              attempts=f(attempts, 0), motionsec=f(motion * 60, 0), kept=f(kept, 1), target=f(target, 0),
-             campaign=f(total, 0), hours=f(hours, 1), cableper=f(ncable, 0), gearper=f(ngear, 0),
-             cablecycles=f(cable, 0), gearcycles=f(gear, 0), cablelife=f(lcable, 0), gearlife=f(lgear, 0),
-             cablepct=f(cable / lcable * 100, 1), gearpct=f(gear / lgear * 100, 1))
+             campaign=f(total, 0), hours=f(hours, 1), cableper=f(ncable, 0),
+             cablecycles=f(cable, 0), cablelife=f(lcable, 0),
+             cablepct=f(cable / lcable * 100, 1))
 
     # picture: to-scale stacked bar of the scheduled hour, 3 pt per minute
     over = (camp.startup + camp.calibration + camp.rest + camp.idle).to("min").magnitude
@@ -90,14 +89,11 @@ def numbers() -> dict:
     vf = pair.fast_speed.to("m/s").magnitude
     assert abs(vg * lag - pair.displacement_guarded.to("mm").magnitude) < 1e-9
     n.update(lag=f(lag, 0), clearance=f(clear, 0), vguarded=f(vg, 2), vfast=f(vf, 2),
-             dxguarded=f(vg * lag, 2), dxfast=f(vf * lag, 1),
-             skewlow=f(pair.shutter_skew_low.to("ms").magnitude, 0),
-             skewhigh=f(pair.shutter_skew_high.to("ms").magnitude, 0))
+             dxguarded=f(vg * lag, 2), dxfast=f(vf * lag, 1))
 
-    # ---- Q1: ASSUMED approach at 0.06 m/s with the same logger lag, clearance and shutter
+    # ---- Q1: ASSUMED approach at 0.06 m/s with the same logger lag and clearance
     v1 = 0.06  # m/s, ASSUMED
-    skew = pair.shutter_skew_high.to("ms").magnitude
-    n.update(qspeed=f(v1, 2), qdx=f(v1 * lag, 1), qceil=f(clear / v1, 1), qskewdx=f(v1 * skew, 2))
+    n.update(qspeed=f(v1, 2), qdx=f(v1 * lag, 1), qceil=f(clear / v1, 1))
 
     # ---- Front bound card (chapter: BoundComparison, Scenarios.ImitationBoundsFiveSecondEpisode)
     bnd = Scenarios.ImitationBoundsFiveSecondEpisode

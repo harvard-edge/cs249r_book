@@ -93,8 +93,7 @@ def numbers() -> dict:
     assert t_exp_s < r(fb_s, 1) and t_exp_usd > r(fb_usd, 3)
     n.update(pturn=pct(p_turn), compturn=fx(1 - p_turn, 2),
              turnexps=fx(t_exp_s, 2), turnexpusd=fx(t_exp_usd, 5),
-             turnsaves=fx(r(fb_s, 1) - t_exp_s, 2), turnlossusd=fx(t_exp_usd - r(fb_usd, 3), 5),
-             turnworst=fx(r(rep_s, 2) + r(fb_s, 1), 2))                 # failed repair, then the fallback
+             turnsaves=fx(r(fb_s, 1) - t_exp_s, 2), turnlossusd=fx(t_exp_usd - r(fb_usd, 3), 5))
 
     # ---- Front + mistake: cost of an undetected loop (chapter: LoopCost)
     lp = SC.RepairLoopToTurnCeiling
@@ -109,12 +108,12 @@ def numbers() -> dict:
     near(usd_cap, (in_cap * 3.0 + cap * lp.output_per_turn * 15.0) / 1e6, 1e-9)        # prices from the scenario
     near(lp.input_price.to("USD / Mtoken").magnitude, 3.0, 1e-12)
     near(lp.output_price.to("USD / Mtoken").magnitude, 15.0, 1e-12)
-    ratio = r(usd_cap, 2) / r(usd_stop, 4)
-    near(ratio, lres.cost_ratio, 0.1)               # printed ratio rounds to the same whole number
+    near(usd_cap / usd_stop, lres.cost_ratio, 0.1)
+    ratio = in_cap / in_stop                        # input tokens, ceiling versus early stop
     n.update(loopfirst=comma(first), loopgrow=comma(grow), loopcap=f"{cap}", loopstop=f"{stop}",
              loopincap=comma(in_cap), loopinstop=comma(in_stop),
-             loopusdcap=fx(usd_cap, 2), loopusdstop=fx(usd_stop, 4), loopratio=fx(ratio, 0),
-             loopcapk=fx(in_cap / 1e6, 1), loopout=comma(lp.output_per_turn))                         # millions of tokens, curve label
+             loopratio=fx(ratio, 0),
+             loopcapk=fx(in_cap / 1e6, 1))  # millions of tokens, curve label
     # curve drawing values (thousands of tokens, scaled; pgfmath stays far below 16,384)
     n.update(curvefirst=fx(first / 1000, 1), curvegrow=fx(grow / 1000, 1),
              curvecap=fx(in_cap / 1000, 1), curvestop=fx(in_stop / 1000, 1))
@@ -131,28 +130,23 @@ def numbers() -> dict:
     q_first = q_bad * q_imp
     q_vr = r(q_v * q_rho, 2)
     q_canary = q_first * (1 - q_vr)
-    q_missed = q_bad * (1 - q_v) * q_imp
     near(q_canary, q_bad * q_imp * (1 - q_v * q_rho), 1e-9)
     n.update(qbad=pct(q_bad), qbadfrac=fx(q_bad, 2), qimpact=comma(q_imp), qcatch=pct(q_v),
              qrevert=pct(q_rho),
-             qvr=fx(q_vr, 2), qcompvr=fx(1 - q_vr, 2), qfirst=comma(q_first), qcanary=comma(q_canary),
-             qmisscompfrac=fx(1 - q_v, 1), qmissed=comma(q_missed),
-             qmissshare=pct(q_missed / q_canary))
+             qvr=fx(q_vr, 2), qcompvr=fx(1 - q_vr, 2), qfirst=comma(q_first), qcanary=comma(q_canary))
 
     # Q2 ASSUMED: first input 1,500 tokens, 1,000 appended per turn, 30-turn ceiling, stop after turn 5
     l_first, l_grow, l_cap, l_stop = 1500, 1000, 30, 5
     s_cap, s_stop = (resend(l_first, l_grow, t) for t in (l_cap, l_stop))
-    assert l_cap % l_stop == 0                                      # the answer prints a whole turn ratio
     n.update(lfirstq=comma(l_first), lgrowq=comma(l_grow), lcapq=f"{l_cap}", lcapmq=f"{l_cap - 1}",
-             lstopq=f"{l_stop}", lturnratio=f"{l_cap // l_stop}",
+             lstopq=f"{l_stop}",
              scapq=comma(s_cap), sstopq=comma(s_stop),
-             sratioq=fx(s_cap / s_stop, 1),
              two="2")
 
     # Q4 ASSUMED: retry layers, attempts per layer, and blocking call pool limits
     q_layers, q_att = 2, 4
     q_pool, q_calls, q_cap = 256, 200, 48
-    n.update(qlayersphrase=f"{fmt_word(q_layers).capitalize()} layers",
+    n.update(qlayersphrase=f"{fmt_word(q_layers).capitalize()} nested layers",
              qatt=f"{q_att}", qlayered=f"{q_att ** q_layers}",
              qpool=f"{q_pool}", qcalls=f"{q_calls}", qcap=f"{q_cap}",
              qfree=f"{q_pool - q_calls}", qprotected=f"{q_pool - q_cap}")

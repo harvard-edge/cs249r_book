@@ -18,19 +18,21 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Operations load follows coupling.}{Models are coupled when they share features, pipelines, or capacity.
+\idea{Operations load grows with coupling.}{Models are coupled when they share features, pipelines, or capacity.
   $\ProductionModelCount$ models form $\ProductionModelCount(\ProductionModelCount-1)/2$ possible pairs; recorded
   dependencies show which can conflict.}
-\idea{The registry records dependencies.}{It lists which models use each
-  model version. Retest them before release. Ship and roll back compatible versions together.}
+\idea{The registry records dependencies.}{This model catalog lists which models use each
+  version. Release a version only after every direct or indirect user passes retesting. Ship and
+  roll back compatible versions together.}
 \idea{A feature is a versioned interface.}{A feature is a computed model input, and a new formula needs a new
-  version. Train only on values that were available at prediction time. Filtering by event time can leak future data.}
+  version. Train only on values available at prediction time.}
 \idea{Release in stages to limit exposure.}{A canary stage gets a small share of traffic. Risk =
-  chance of regression $\times$ harm per request $\times$ requests exposed. The slowest outcome you must observe sets the schedule.}
+  chance of a regression (worse results) $\times$ harm per request $\times$ requests exposed. Each stage must
+  wait for its most delayed outcome.}
 \idea{Watch for two kinds of drift.}{Input drift changes the data a model receives. Concept drift
   changes how the correct output depends on the input, so only labels reveal it.}
-\idea{All release evidence must describe one version.}{An evaluation contract is a record that ties
-  tests, experiments, and the rollback plan to that version.}
+\idea{All release evidence must describe one version.}{An evaluation contract is one record of that
+  version's tests, pass thresholds, owners, and rollback plan.}
 \end{ideas}
 
 \vspace{7pt}
@@ -40,8 +42,8 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
    \qquad \max_{\ReliabilityTargetIndex} \ErrorBudgetConsumption_{\ReliabilityTargetIndex} \le 1}%
   {For each target $\ReliabilityTargetIndex$, divide the fraction of observations that violated it,
    $\ObservedViolationFraction_{\ReliabilityTargetIndex}$, by the fraction allowed over the same window,
-   $\AllowedViolationFraction_{\ReliabilityTargetIndex}$. If any $\ErrorBudgetConsumption_{\ReliabilityTargetIndex}$ is above one, stop promotion (send the new version
-   no more traffic). An average can hide this.}%
+   $\AllowedViolationFraction_{\ReliabilityTargetIndex}$. If any $\ErrorBudgetConsumption_{\ReliabilityTargetIndex}$ is above one, stop promotion (give the
+   version no additional traffic). An average can hide this.}%
   {The serving owner acts on availability and latency, and the data owner on freshness (how current features are). For quality,
    the model owner rolls back or routes to a validated baseline.}%
   {\begin{tikzpicture}[sheet]
@@ -61,28 +63,29 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \fcard{Experiment sample, then stage time}%
   {\RequiredUsersPerVariant = \frac{(\ConfidenceCriticalQuantile + \PowerCriticalQuantile)^2\, 2\BaselineConversionRate(1-\BaselineConversionRate)}{\MinimumDetectableEffect^2},
    \qquad \CanaryStageDuration = \frac{\RequiredUsersPerVariant}{\ArrivalRate\,\CanaryTrafficFraction}}%
-  {$\RequiredUsersPerVariant$ is the number of independent observations each version needs to detect an absolute change
-   $\MinimumDetectableEffect$ from a baseline rate $\BaselineConversionRate$. A stage with a share
-   $\CanaryTrafficFraction$ of the $\ArrivalRate$ requests per hour needs at least $\CanaryStageDuration$ to collect them.}%
+  {$\RequiredUsersPerVariant$ estimates how many independent observations each version needs. The minimum detectable effect
+   $\MinimumDetectableEffect$ is the smallest absolute change from the baseline rate $\BaselineConversionRate$ to detect. A stage that
+   sends the new version a share $\CanaryTrafficFraction$ of the $\ArrivalRate$ requests per hour needs at least
+   $\CanaryStageDuration$ hours.}%
   {$\ConfidenceCriticalQuantile = \val{zalpha}$ allows a five percent chance of a false finding (two-sided test);
-   $\PowerCriticalQuantile = \val{zbeta}$ gives an eight in ten chance (power) of detecting a real change.
+   $\PowerCriticalQuantile = \val{zbeta}$ gives an eight in ten chance (power) of detecting a real change of $\MinimumDetectableEffect$.
    Halving $\MinimumDetectableEffect$ alone quadruples $\RequiredUsersPerVariant$.}{}
 \fcard{False alerts across many checks}%
   {\Pr(\text{at least one false alert}) = 1-(1-\AlertFalsePositiveRate)^{\AlertCheckCount}}%
   {$\AlertFalsePositiveRate$ is the chance that a healthy metric crosses its alert threshold in one check;
    $\AlertCheckCount$ counts independent checks. False crossings a day = metrics $\times$ daily checks $\times$ $\AlertFalsePositiveRate$.}%
-  {Thresholds at three standard deviations (three sigma) give $\AlertFalsePositiveRate = \val{fprate}$; over \val{monitors} checks, the chance is \val{anyround}\%. Group related
-   crossings into one alert to the cause's owner. Report urgent failures at once.}{}
+  {For a normally distributed metric, limits at three standard deviations (three sigma) give
+   $\AlertFalsePositiveRate \approx \val{fprate}$. Over \val{monitors} checks, the chance is \val{anyround}\%. Group related
+   crossings into one alert for the cause's owner.}{}
 \fcard{Platform benefit-cost ratio}%
   {\text{BCR} = \frac{\ProductionModelCount\,\SavedEngineeringTime\,\EngineerHourlyCost}{\PlatformTotalCost}}%
   {With a shared platform, each of $\ProductionModelCount$ models saves $\SavedEngineeringTime$ hours a month at
    $\EngineerHourlyCost$ per hour. The platform costs $\PlatformTotalCost$ a month. Net return is BCR $-$ 1.}%
-  {With savings per model and platform cost fixed, BCR grows in proportion to $\ProductionModelCount$. Saved hours do not lower payroll by themselves.}{}
+  {With the other terms fixed, BCR grows in proportion to $\ProductionModelCount$.}{}
 \fcard{Break-even utilization}%
   {\BreakEvenUtilization = \frac{\text{fixed owned cost per hour}}{\text{node rent per busy hour} - \text{energy per busy hour}}}%
-  {Owning is cheaper than renting only if the node (server) does useful work for more than a share
-   $\BreakEvenUtilization$ of its lifetime hours. Example (\val{nodegpus} GPUs): \$\val{fixedhour} $\div$ (\val{nodegpus} $\times$ \$\val{rentrate} $-$ \$\val{energyhour}) = \val{nodebreakq}\%. Counting network, facility, and staff raises
-   $\BreakEvenUtilization$.}%
+  {Owning a node (server) is cheaper than renting it only if it does useful work for more than a share
+   $\BreakEvenUtilization$ of its lifetime. Example (\val{nodegpus} GPUs): \$\val{fixedhour} $\div$ (\val{nodegpus} $\times$ \$\val{rentrate} $-$ \$\val{energyhour}) = \val{nodebreakq}\%.}%
   {}{}
 \end{rightcol}
 
@@ -90,8 +93,8 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \backside
 \begin{answers}
 \ans{Finish}{$\val{fnumer} \div \val{fliftsq}$ = \val{fsamples} per version. At \val{stagemidpct}\%: \val{fsamples} $\div$
-  \val{stagemidrate}/h = \val{fmidh} h. With all traffic split evenly, each
-  needs \val{fallmin} minutes. $\MinimumDetectableEffect$ is \val{fdeltaratio}$\times$ smaller, so its square is
+  \val{stagemidrate}/h = \val{fmidh} h. With half of all traffic each: \val{fsamples} $\div$
+  \val{fallrate}/h = \val{fallh} h. $\MinimumDetectableEffect$ is \val{fdeltaratio}$\times$ smaller, so its square is
   \val{fsqratio}$\times$ smaller; the numerator is only \val{fnumratio}$\times$ smaller, so the sample is
   \val{fratio}$\times$ larger (Experiment sample).}
 \ans{1}{(a) \val{qmonitors} metrics $\times$ \val{qchecks} checks a day $\times$ \val{fprate} = \val{qdaily} false crossings a day.
@@ -103,27 +106,27 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \ans{3}{(a) Availability \val{qbavail}, latency \val{qblatency}, freshness \val{qbfresh}, quality \val{qbquality}.
   (b) No. Quality is above one, although the average is only \val{qbmean}. The model owner rolls back or
   routes to a validated baseline (Reliability budget vector).}
-\ans{4}{(a) Rebuild the training set using only values that were available at each prediction time, then retrain. If the
-  offline score falls toward the production score, leaked future values had raised it. (b) If the score stays high, compare recent inputs
-  with training inputs. A shift is input drift. Whether or not inputs shifted, score the model on fresh labels, because concept drift shows only there
-  (Key ideas: feature, drift).}
+\ans{4}{(a) Look for training values that became available after their prediction time. Remove them and retrain. If the
+  offline score falls toward the production score, the leak had raised it. (b) Compare recent inputs with training inputs. A
+  shift is input drift. Then compare recent labels with older labels for similar inputs. If they differ, the correct output
+  has changed, which is concept drift (Key ideas: feature, drift).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How long must a \val{stagemidpct}\% canary run to collect the sample for a \val{liftrel}\% lift?}
-The baseline click rate is $\BaselineConversionRate = \val{baseline}$. Detect a change of
-$\MinimumDetectableEffect = \val{lift}$ (\val{liftpoints} points, \val{liftrel}\% of the baseline). The service takes
+The baseline click rate is $\BaselineConversionRate = \val{baseline}$. A \val{liftrel}\% lift is
+a gain of \val{liftrel}\% of that rate, so $\MinimumDetectableEffect = \val{lift}$ (\val{liftpoints} percentage points). The service takes
 \val{ratemillion} million requests per hour.
 \begin{steps}
 \item Numerator terms: $(\val{zalpha} + \val{zbeta})^2 = \val{zsquared}$; $2 \times \val{baseline} \times (1-\val{baseline}) = \val{twovar}$.
 \item $\RequiredUsersPerVariant = \val{zsquared} \times \val{twovar} \div \val{liftsq} = $ \res{\val{samples}} per version.
-\item $\CanaryStageDuration = \val{samples} \div (\val{ratemillion}\text{ million} \times \val{stagemidpct}\%)
-  = \val{samples} \div \val{stagemidrate}$ = \res{\val{stagemidh} h}, about \val{stagemidmin} minutes.
-\item A guardrail sample only has to catch a large regression. With \val{guardsamples} observations per version, it
-  fills in \val{guardmin} minutes. The lift's sample takes \val{guardratio}$\times$ as long.
+\item $\CanaryStageDuration = \text{\val{samples}} \div (\val{ratemillion}\text{ million} \times \val{stagemidpct}\%)
+  = \text{\val{samples}} \div \text{\val{stagemidrate}}$ = \res{\val{stagemidh} h}, about \val{stagemidmin} minutes.
+\item A guardrail sample is a safety check that only has to catch a large regression. If it needs \val{guardsamples}
+  observations per version, it fills in \val{guardmin} minutes. The sample for the lift takes \val{guardratio}$\times$ as long.
 \end{steps}
-\takeaway{Size a canary stage by its guardrail sample. Use the full experiment to confirm a small lift.}
+\takeaway{Size a canary stage by its guardrail sample, and extend it if outcomes arrive late. Use the full experiment to confirm a small lift.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -140,16 +143,16 @@ the sample larger?\par\vspace{10pt}
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Operations load grows with model count; add staff to match.''}%
-  {At an assumed \val{linhours} h a month each, \val{linmodels} models need \val{linmonthly} h for per-model work alone.
+  {At an assumed \val{linhours} h a month each, \val{linmodels} models need \val{linmonthly} h for per-model work.
    They also form \val{linpairs} possible pairs, and shared dependencies add coordination work that
    a per-model staffing plan misses.}{}
-\mistake{``To catch regressions sooner, loosen every threshold.''}%
-  {At two sigma ($\AlertFalsePositiveRate = \val{twofprate}$), \val{twomodels} models $\times$ \val{twometrics} metrics
-   checked every \val{twointerval} minutes give \val{twodaily} false crossings a day (\val{threedaily} at three sigma).
+\mistake{``To catch regressions sooner, lower every alert threshold.''}%
+  {Lowering thresholds from three sigma to two raises $\AlertFalsePositiveRate$ to about \val{twofprate}. Then \val{twomodels} models $\times$ \val{twometrics} metrics
+   checked every \val{twointerval} minutes give \val{twodaily} false crossings a day, up from \val{threedaily}.
    Even with \val{dedup}\% merged or resolved, \val{twoleft} a day remain, and people may learn to ignore them.}{}
 \mistake{``At our size, owning accelerators always beats renting.''}%
   {In the chapter's \val{bigcluster}-GPU scenario, counting network, facility, and staff, owning is cheaper only above
-   \val{bigbreak}\% sustained use. A large cluster that is often idle can cost more than renting.}{}
+   \val{bigbreak}\% sustained use.}{}
 
 \vspace{4pt}
 \sheetsec{Check yourself}
@@ -160,11 +163,11 @@ the sample larger?\par\vspace{10pt}
 \item \assumed{} \val{qpmodels} models use a platform that costs \$\val{pcostk}K a month and saves
   \val{phours} h a month per model, at \$\val{prate}/h. (a) Find the BCR and net return. (b) How many models
   does the platform need to break even?
-\item \assumed{} the percentages of a new version's observations that miss target (allowed in parentheses) are availability \val{qvavail}\% (\val{qaavail}\%),
+\item \assumed{} a new version misses its targets this often (allowed rate in parentheses): availability \val{qvavail}\% (\val{qaavail}\%),
   latency \val{qvlatency}\% (\val{qalatency}\%), freshness \val{qvfresh}\% (\val{qafresh}\%), and quality \val{qvquality}\%
-  (\val{qaquality}\%). (a) How much of each budget is used? (b) Should it be promoted? If not, who acts, and how?
-\item A ranking model is retrained from the feature store. Its offline score jumps, but its score in production
-  falls. (a) How would you test for leaked future values? (b) If there is no leak, what evidence would show drift?
+  (\val{qaquality}\%). (a) How much of each budget is used? (b) Should it be promoted? If not, who does what?
+\item A ranking model is retrained on stored feature values. Its offline score (past data) jumps, but its production score
+  falls. (a) How would you test for leaked future values? (b) If nothing leaked, what would show drift?
 \end{qs}
 \end{rightcol}
 \end{document}

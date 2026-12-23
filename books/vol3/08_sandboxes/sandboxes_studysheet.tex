@@ -18,17 +18,17 @@ costs \hl{startup time, memory} and a \hl{verified reset} before reuse.
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Admitting a call does not contain it.}{The code it starts can still read credentials or open a network
+\idea{Admitting a call does not contain it.}{The code it starts can read credentials or open a network
   connection.}
-\idea{Removing names does not remove authority.}{Code inside the supervisor (the agent's controller) can
-  still reach its objects, and native libraries share its memory.}
+\idea{Hiding function names does not confine code.}{Code inside the supervisor (the agent's controller) can
+  reach its objects, and native libraries share its memory.}
 \idea{Capabilities limit what code can reach.}{Code holds only references it was given and cannot forge. A broker
   outside holds credentials and uses them only as granted.}
-\idea{An envelope is the enforced boundary around code.}{Choose it by the code, its authority and holding time. Check what it shares with the host, not its name.}
-\idea{Outbound traffic is limited from outside.}{A packet filter lets code reach only a mediator,
-  which resolves exact hostnames. Allowed calls and lookups can leak data.}
-\idea{Reuse only after a verified reset.}{Clear execution and memory, storage, network and broker authority, and
-  host services and devices. A file scan cannot certify this.}
+\idea{An envelope is the enforced boundary around code.}{Choose it by the code, its authority and holding time. Check what it shares with the host.}
+\idea{Outbound traffic is limited from outside.}{A packet filter lets code reach only a mediator
+  that checks calls and resolves exact hostnames. Calls or lookups can leak data.}
+\idea{Reset and verify before reuse.}{Clear four areas: execution and memory; storage; network and broker authority;
+  host services and devices. A file scan is not enough.}
 \end{ideas}
 
 \vspace{8pt}
@@ -37,10 +37,10 @@ costs \hl{startup time, memory} and a \hl{verified reset} before reuse.
    \land \ProposedAccess.\text{target}\sqsubseteq\CapabilityObjectScope\\
    \land\ \GrantCondition(\ProposedAccess) \land \AccessAttemptTime < \GrantExpiryTime,
    \qquad \ChildCapabilityGrant \sqsubseteq \ParentCapabilityGrant\end{gathered}}%
-  {A grant $\CapabilityGrant$ gives rights $\GrantRights$, objects $\CapabilityObjectScope$, a condition
+  {A grant $\CapabilityGrant$ has rights $\GrantRights$, objects $\CapabilityObjectScope$, condition
    $\GrantCondition$ and expiry $\GrantExpiryTime$. Request $\ProposedAccess$ at time $\AccessAttemptTime$
-   must pass every check. $\land$ means ``and''; $\sqsubseteq$ means ``within''; authentic means not forged.
-   An attenuated child may only drop rights, narrow objects, add conditions or expire earlier.}%
+   must pass every check. $\land$ means ``and''; $\sqsubseteq$ means ``within''; authentic means unforged and issued to this holder.
+   An attenuated child may only drop rights, narrow objects, add conditions or expire sooner.}%
   {The parent stays usable. Expiry blocks new opens, not files already open. To end access, withdraw the parent
    and close its files.}{}
 
@@ -51,21 +51,20 @@ costs \hl{startup time, memory} and a \hl{verified reset} before reuse.
   {Each of $\EnvelopeCallCount$ calls does $\CallUsefulWorkTime$ of useful work; setup takes $\EnvelopeSetupTime$. Fresh sets up an envelope per call;
    kept sets one up per trajectory (one whole task). The last line keeps setup's share of a fresh call,
    \mbox{$\EnvelopeSetupTime/(\EnvelopeSetupTime+\CallUsefulWorkTime)$}, at the cap $\SetupShareCap$ or less.}%
-  {Use a kept envelope within one task: its state carries over.}{}
+  {Keep an envelope only if its calls may share state.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Four envelopes}
 \begin{sheettable}{@{}l L l L@{}}
 \thead{Envelope} & \thead{A system call goes to} & \thead{Start} & \thead{Fits}\\ \midrule
-Container & host kernel, after a filter & ms to $<$ 1 s & reviewed code, no secrets\\
+Container & host kernel, after a filter & ms to $<$ 1 s & reviewed code, no secrets or shared state\\
 User-space kernel & an emulator & ms to $<$ 1 s & untrusted, few system calls\\
-MicroVM & own kernel, but not device I/O & ms (snapshot) & untrusted native code\\
+MicroVM & its own kernel, inside the VM & ms (snapshot) & untrusted native code\\
 Bytecode & nowhere; host functions only & \textmu s to ms & parsers, per-call tools\\
 \end{sheettable}
 \vspace{4pt}\noindent A system call is a request to the operating system. Untrusted builds make many.
 A user-space kernel emulates each, so a microVM (small virtual machine) fits better.\par\vspace{3pt}
-\noindent Copy-on-write shares a read-only base and stores only what each task writes. A first write copies the whole
-file (file-level overlay) or only the changed blocks (block-level).\par
+\noindent Copy-on-write shares a read-only base and stores only what each task writes.\par
 
 \vspace{8pt}
 \fcard{Sizing a pool}%
@@ -74,11 +73,12 @@ file (file-level overlay) or only the changed blocks (block-level).\par
    \Pr(\text{miss}) = 1-e^{-\ArrivalRate\InstanceReplenishTime}(1+\ArrivalRate\InstanceReplenishTime
    +(\ArrivalRate\InstanceReplenishTime)^2/2+\cdots)\end{gathered}}%
   {Tasks arrive at rate $\ArrivalRate$, and each leases a sandbox for $\LeaseHoldTime$, so
-   $\ActiveLeaseCount$ are active on average. Memory is one shared template,
+   $\ActiveLeaseCount$ are active on average. Average sandbox memory is one shared template,
    each lease's writes, and a little per standby (a clean sandbox kept ready). A miss is an arrival that finds no standby and waits.
    Keep the bracket's first $\StandbyReserveCount$ terms (the fourth is $(\ArrivalRate\InstanceReplenishTime)^3/6$).
    Pick the smallest reserve meeting the target.}%
-  {Assumes steady Poisson arrivals, unlimited parallel restores and a fixed restore time $\InstanceReplenishTime$.}{}
+  {Assumes steady Poisson (random) arrivals and no limits on restores or leases. Every arrival starts a restore
+   at once, taking $\InstanceReplenishTime$.}{}
 
 \vspace{8pt}
 {\centering
@@ -107,7 +107,7 @@ file (file-level overlay) or only the changed blocks (block-level).\par
 \begin{answers}
 \ans{Finish}{Two standbys (two terms in the bracket) miss \val{stwo}\%. Three miss \val{sthree}\%, still above \val{target}\%.
   Four miss \val{sfour}\%, so the reserve is \val{reserveslow}. The \val{addedreserve} extra standbys add
-  \val{addedreserve} $\times$ \val{standby} = \val{addedmb}~MB, and the pool stays about \val{poolslowgb}~GB (Sizing a pool).}
+  \val{addedreserve} $\times$ \val{standby} = \val{addedmb}~MB (Sizing a pool).}
 \ans{1}{(a) Fresh: \val{qcalls} $\times$ \val{qstep}~ms = \val{qfresh}~s. Kept: \val{restore}~ms + \val{qcalls} $\times$ \val{qwork}~ms
   = \val{qkept}~s, \val{qspeed}$\times$ faster. (b) \val{restore} $\div$ \val{qstep} = \val{qshare}\%. Work must reach
   \val{restore} $\times$ \val{qcapleft} $\div$ \val{qcapfrac} = \val{qwcap}~ms. (c) Fresh bytecode per page: it starts
@@ -119,7 +119,7 @@ file (file-level overlay) or only the changed blocks (block-level).\par
   resolve only listed, exact hostnames, not wildcards (key idea on outbound traffic).}
 \ans{4}{(a) Execution: the cron job can still run. Broker authority: the upload could run under the next lease. Host services
   and devices: the upload is queued and the device not reset. (b) No. A file scan does not check these three
-  domains, so destroy it (Reusing a sandbox).}
+  areas, so destroy it (Reusing a sandbox).}
 \end{answers}
 
 \begin{leftcol}
@@ -127,7 +127,7 @@ file (file-level overlay) or only the changed blocks (block-level).\par
 \begin{practicebox}\boxtitle{How large a pool for steady repair traffic?}
 Repair tasks arrive at $\ArrivalRate$ = \val{lam} per second, and each holds a sandbox for $\LeaseHoldTime$ = \val{hold}~s.
 A restore takes $\InstanceReplenishTime$ = \val{restore}~ms; the miss target is \val{target}\%. The template is
-\val{guestmib}~MiB (\val{guestgb}~GB). Each lease writes \val{dirty}~MB; each standby keeps \val{standby}~MB.\par\vspace{2pt}
+\val{guestmib}~MiB, or \val{guestgb}~GB (1~MiB is $2^{20}$ bytes). Each lease writes \val{dirty}~MB; each standby keeps \val{standby}~MB.\par\vspace{2pt}
 \begin{steps}
 \item Active leases: \val{lam} $\times$ \val{hold} = \res{\val{active}}.
 \item Arrivals during one restore: \val{lam} $\times$ \val{restoresec}~s = \val{mu}.
@@ -145,7 +145,7 @@ A restore takes $\InstanceReplenishTime$ = \val{restore}~ms; the miss target is 
     \draw[\sty] (72,\y) rectangle ({72+\v*\sc},\y+12);
     \node[note, anchor=west] at ({76+\v*\sc},\y+6) {\v{} GB};}
 \end{tikzpicture}\par}
-\takeaway{At a fixed arrival rate and memory per lease, longer tasks raise pool memory. Slower restores raise the reserve.}
+\takeaway{At a fixed arrival rate and memory per lease, longer tasks raise pool memory. Slower restores can raise the reserve.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -159,29 +159,29 @@ misses \val{sone}\%.\par
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``With empty \texttt{\_\_builtins\_\_} and one helper function, the script can reach nothing else.''}%
-  {The helper's \texttt{\_\_globals\_\_} exposes the supervisor's namespace. Run the script in a confined process or VM. A plain
-   child process can still inherit open files and credentials.}{}
+\mistake{``Without built-in functions, a Python script is contained.''}%
+  {A helper function the supervisor gives the script carries a reference, \texttt{\_\_globals\_\_}, to everything
+   its module defines. Run the script in a confined process or VM.}{}
 \mistake{``Copy-on-write is cheap, so a one-byte edit copies one byte.''}%
   {A file-level overlay first copies the whole file. If \val{ws} workspaces each change \val{modifiedbytes} byte of a
-   \val{fixture}~GB file, they copy \val{filecopy}~GB. With \val{block}~KB blocks they copy \val{blockcopy}~KB.}{}
+   \val{fixture}~GB file, they copy \val{filecopy}~GB. With \val{block}~KB blocks instead, they copy \val{blockcopy}~KB.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} an agent parses \val{qcalls} pages with \val{qwork}~ms of work each; restoring a microVM takes
-  \val{restore}~ms. (a) Find the total time with a fresh microVM per page, and with one kept for the task. (b) What share
+\item \assumed{} an agent parses \val{qcalls} pages one by one, with \val{qwork}~ms of work each; restoring a microVM takes
+  \val{restore}~ms. (a) Find the total time with a fresh microVM per page and with one kept microVM. (b) What share
   of a fresh call is setup? How much work per call would lower it to \val{qcap}\%? (c) The pages are hostile, need no system
-  calls, and must not see each other's state. Which envelope fits? Fresh or kept?
-\item \assumed{} a parent grant allows read and write on \texttt{repo/} for \val{gparent}~s. Three child grants start with it:
+  calls, and must not share state. Which envelope fits? Fresh or kept?
+\item \assumed{} a parent grant allows read and write on \texttt{repo/} for \val{gparent}~s. Three child grants start when it does:
   A, read and execute on \texttt{repo/tests/}, \val{gshort}~s; B, read on \texttt{repo/src/}, \val{glong}~s;
   C, read on \texttt{repo/src/pool.py}, \val{gshort}~s. (a) Which are valid attenuations? (b) A worker makes C but keeps the
-  parent and an open writable file. What can it write before and after the parent expires? What stops it?
+  parent and one file in \texttt{repo/} open for writing. What can it write before and after the parent expires? What ends its write access?
 \item A sandbox can reach only the mediator, whose name resolver answers any name under the package mirror's domain. Code
   looks up thousands of names, each with a new long label (the part before a dot). (a) What could it be
-  doing? (b) How would you fix it?
+  doing? (b) How would you stop it?
 \item A used sandbox passes a file scan, but its task scheduled a cron job (a command that runs later) and left an upload
-  queued in the host's broker. Its device was not reset. (a) Which reset domains are not clear? (b) May it return to standby?
+  queued in the host's broker. Its device was not reset. (a) Which areas in key idea 6 are not clear? (b) May it return to standby?
 \end{qs}
 \end{rightcol}
 \end{document}

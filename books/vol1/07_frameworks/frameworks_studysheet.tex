@@ -4,7 +4,7 @@
 \input{frameworks_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{7}{ML Frameworks}
-\sheetsources{Numbers from the mlsysim registry and the chapter's scenarios; per-operation costs are the chapter's model; assumed inputs are marked.}
+\sheetsources{Numbers from mlsysim and the chapter's scenarios; per-operation costs are the chapter's model; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
@@ -19,15 +19,15 @@ which kernel runs on which device. These choices can change \hl{speed or memory 
 \sheetsec{Key ideas}
 \begin{ideas}
 \idea{Frameworks solve three problems.}{Execution (when operations run) mainly sets overhead. Differentiation (gradients)
-  adds bytes $\DataVolume$ and operations $\Operations$. Abstraction (kernel, layout, precision) mainly sets efficiency.}
-\idea{A model has two modes.}{Evaluation mode turns off dropout (random zeroing) and makes batch norm use its stored running
-  statistics. No-grad, a separate setting, stops saving activations. Validation needs both.}
+  adds bytes $\DataVolume$ and operations $\Operations$. Abstraction (kernel, data layout, precision) mainly sets efficiency.}
+\idea{A model has two modes.}{Unlike training, evaluation stops dropout (random zeroing), and batch normalization (rescaling)
+  uses stored averages. A separate setting, no-grad, stops saving activations (layer outputs).}
 \idea{Every operation costs host time.}{Eager mode runs each operation as Python calls it. The host (CPU) takes
-  microseconds to issue each one. If kernels finish sooner than that, the accelerator waits.}
+  microseconds to issue (dispatch) each one. If kernels finish sooner than that, the accelerator waits.}
 \idea{Fusion cuts trips to memory.}{Fusion merges a chain of operations into one kernel, with one read, one write,
   one Python call and one launch. Training must still store what the backward pass reads.}
-\idea{Gradients cost memory.}{One backward pass gives every gradient but needs saved activations (layer outputs), which grow with batch size and
-  depth. Micro-batches or checkpointing (recomputing some) lower the peak.}
+\idea{Gradients cost memory.}{One backward pass from the loss gives all weight gradients. The saved activations it needs
+  grow with batch size and depth. A smaller batch or checkpointing (recomputing some) cuts them.}
 \idea{The host link is slow.}{CPU-to-accelerator copies can overlap compute if they use pinned memory (pages that never move)
   and a separate stream (work queue). On one stream, or if the host waits, they take turns.}
 \end{ideas}
@@ -53,7 +53,8 @@ which kernel runs on which device. These choices can change \hl{speed or memory 
 \end{tikzpicture}\par}
 \vspace{3pt}
 {\fontsize{8.6}{11}\selectfont GPT-2 XL generates one token at batch size \val{dbatchword}, using \val{dlayers} blocks $\times$ \val{dperblock}
-kernels. Replay records the launches once and submits them together. The step then takes about as long as the weight
+kernels. Replay records the launches once and submits them together, as long as
+tensor shapes and memory addresses stay fixed. The step then takes about as long as the weight
 read, plus the device's cost of running the kernels back to back.\par}
 \end{leftcol}%
 \begin{rightcol}
@@ -61,10 +62,10 @@ read, plus the device's cost of running the kernels back to back.\par}
 \fcard{Dispatch ratio}%
   {\text{ratio} = \frac{\HostSoftwareTime}{\IronLawComputeTime + \IronLawMemoryTime}}%
   {Host time $\HostSoftwareTime$ is Python calls $\times$ \val{pyus} $\mu$s $+$ kernel launches $\times$ \val{lnus} $\mu$s.
-   An eager forward operation needs one of each; one backward call launches many kernels. At best, $\IronLawComputeTime = \Operations/\PeakRate$ (operations over peak rate) and
+   Count one call and launch per eager forward operation; one backward call launches many kernels. At best, $\IronLawComputeTime = \Operations/\PeakRate$ (operations over peak rate) and
    $\IronLawMemoryTime = \DataVolume/\Bandwidth$ (bytes moved over memory bandwidth).}%
   {Without overlap, the host's share of the step (dispatch share) is ratio$/(1+$ratio$)$.
-   Above 1, the step is overhead-bound. Below 1, look at the larger device time.}{}
+   At a ratio above 1, the step is overhead-bound (host-limited). Below 1, the larger of $\IronLawComputeTime$ and $\IronLawMemoryTime$ limits the step.}{}
 \vspace{8pt}
 \begin{sheettable}{@{}l L@{}}
 \thead{Cost} & \thead{Rule}\\ \midrule
@@ -83,10 +84,10 @@ $\HostLinkBandwidth$ host-link bandwidth.\par}
 \sheetsec{Choosing a path}
 \begin{sheettable}{@{}L L@{}}
 \thead{If} & \thead{Then}\\ \midrule
-the code changes every few minutes & stay in eager mode\\
-the same graph, with the same shapes, will run more than $\CompilationBreakevenCount$ times & compile it (ahead of time if the target device is fixed)\\
+the code changes often & stay in eager mode\\
+the same operations on the same tensor shapes will run more than $\CompilationBreakevenCount$ times & compile it (ahead of time if the target device is fixed)\\
 the dispatch ratio is above 1 & fuse operations, replay launches, or use a bigger batch (more device work, same host cost)\\
-you are choosing a framework & rule out any that cannot export every operator to a runtime that fits the device; then weigh team expertise and migration cost\\
+you are choosing a framework & rule out any that cannot run every operation on the target device; then weigh team expertise and migration cost\\
 \end{sheettable}
 \end{rightcol}
 
@@ -102,8 +103,8 @@ you are choosing a framework & rule out any that cannot export every operator to
   \val{q2min} minutes. (b) No. \val{q2nb} runs do not repay a compile, so stay in eager mode.}
 \columnbreak
 \ans{3}{(a) \val{q3b} $\times$ \val{q3l} $\times$ \val{q3s} $\times$ \val{q3d} $\times$ \val{q3k} $\times$ \val{q3bytes} bytes
-  $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Add up gradients over \val{q3micro}
-  micro-batches of \val{q3b}, or use checkpointing (``Gradients cost memory'').}
+  $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Split the batch into \val{q3micro}
+  micro-batches of \val{q3b} and add up their gradients, or use checkpointing (``Gradients cost memory'').}
 \ans{4}{(a) The copy takes \val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. In turn: \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms.
   Overlapped: \val{q4ovl} ms, the longer of the two. (b) Copy and compute share one stream, or the host waits for each
   copy, for example because the batch is not in pinned memory (``The host link is slow'').}
@@ -138,25 +139,25 @@ Device time stays \val{wtdev}~$\mu$s.\par\vspace{4pt}
 \sheetsec{Common mistakes}
 \mistake{``Every framework runs the same model at the same speed.''}%
   {Frameworks differ in how they fuse and launch the same math. Issuing the eager decoding step takes the host \val{dhost} ms,
-   \val{dratio} times the \val{dread} ms weight read. Replay removes most of that host time.}{}
+   \val{dratio} times the \val{dread} ms weight read. Replay removes most host time.}{}
 \mistake{``Compilation is a one-time cost, so always turn it on.''}%
-  {Each code change needs a new compile. In an illustrative ResNet-50 run of \val{m2img} images, eager mode takes
+  {A code change can force a new compile. In an illustrative ResNet-50 run of \val{m2img} images, eager mode takes
    \val{m2eager} s. With \val{m2rec} compiles of \val{m2comp} s, compiled mode takes \val{m2compiled} s.}{}
 \mistake{``No-grad puts the model in evaluation mode.''}%
-  {No-grad only stops saving activations. Until you set evaluation mode, dropout still zeroes random values, so the same input
-   can give different predictions. Evaluation mode without no-grad still saves activations, which raises peak memory.}{}
+  {No-grad turns off gradient recording, so activations are not saved. Until you set evaluation mode, dropout still zeroes random values, so one input
+   can give different predictions.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a bias add, dropout and ReLU run one after another on \val{q1n} \val{q1bits}-bit values. Memory bandwidth is \val{wbw} TB/s; ignore values saved for backward.
-  (a) How many bytes move, and in how long, unfused and fused? (b) How much host time does fusion save? 
-\item \assumed{} one run of a model takes \val{q2te} ms in eager mode and \val{q2tc} ms compiled. Compiling takes \val{q2comp} s. Would you
-  compile it for (a) a service with \val{q2rps} runs per second, or (b) a notebook with \val{q2nb} runs between code edits?
+\item \assumed{} in eager mode, \val{q1kword} elementwise operations run one after another on \val{q1n} \val{q1bits}-bit values: a bias add, dropout, and ReLU (negatives become zero). Memory bandwidth is \val{wbw} TB/s; ignore values saved for backward.
+  (a) How many bytes move, and in how long, unfused and fused? (b) How much host time does fusion save?
+\item \assumed{} a model run takes \val{q2te} ms in eager mode and \val{q2tc} ms compiled. Compiling takes \val{q2comp} s. Would you
+  compile it for (a) a service with \val{q2rps} runs per second all day, or (b) a notebook that recompiles every \val{q2nb} runs?
 \item \assumed{} training uses $\BatchSize =$ \val{q3b}, $\LayerCount =$ \val{q3l}, $\SequenceLength =$ \val{q3s},
   $\HiddenDimension =$ \val{q3d}, and \val{q3k} saved tensors per layer, in \val{q3bits}-bit values. (a) How large are the saved activations? (b) Would batch \val{q3b2} fit in \val{q3free} GB of free memory? (c) If not, name two remedies.
 \item \assumed{} each step copies a \val{q4mb} MB batch over a \val{q4link} GB/s host link and computes for \val{q4c} ms.
-  (a) Once running, how long does each batch take if the two take turns, and if they overlap? Ignore startup.
+  (a) Once running, how long does each batch take if the two take turns, and if they overlap?
   (b) A timeline shows no overlap. Give two possible causes.
 \end{qs}
 \end{rightcol}

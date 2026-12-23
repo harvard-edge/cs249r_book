@@ -48,7 +48,7 @@ def numbers() -> dict:
     assert abs(roof.point_intensity.to("flop/byte").magnitude - inten) < 1e-9
     n.update(gparams=f"{params / 1e9:.1f}", gweightgb=f"{wbytes / 1e9:.1f}", gops=f"{ops / 1e9:.1f}",
              gintensity=f"{inten:.1f}", gattain=f"{attain / 1e12:.2f}", gshare=f"{attain / peak16 * 100:.2f}",
-             gfloorms=f"{floor_s * 1e3:.2f}", gtokens=c(round(1 / floor_s, -2)))
+             gfloorms=f"{floor_s * 1e3:.2f}")
 
     # ---- Your turn: same decode, INT8 weights on the INT8 path
     wbytes8 = gpt2.size_in_bytes(BYTES_INT8).to("byte").magnitude
@@ -81,12 +81,13 @@ def numbers() -> dict:
     bw_a, bw_t = a100.memory.bandwidth.to("GB/s").magnitude, t4.memory.bandwidth.to("GB/s").magnitude
     pk_a, pk_t = a100.compute.peak_flops.to("TFLOP/s").magnitude, t4.compute.peak_flops.to("TFLOP/s").magnitude
     cost_a, cost_t = a100.unit_cost.to("USD").magnitude, t4.unit_cost.to("USD").magnitude
-    n.update(abw=c(bw_a), tbw=c(bw_t), apeak=c(pk_a), tpeak=c(pk_t), bwratio=f"{bw_a / bw_t:.1f}",
+    n.update(bwratio=f"{bw_a / bw_t:.1f}",
              peakratio=f"{pk_a / pk_t:.1f}", costratio=f"{cost_a / cost_t:.1f}")
 
     # ---- Q1: ASSUMED 80% of baseline time accelerated, 40x path gain
     p, gain = 0.8, 40
-    n.update(qonefrac=c(p * 100), qoneserialfrac=f"{1 - p:.1f}", qonegain=c(gain), qoneserial=c((1 - p) * 100), qonepg=f"{p / gain:.2f}",
+    n.update(qonetotal=c(1.0),   # the original step time, normalized
+             qonefrac=c(p * 100), qoneserialfrac=f"{1 - p:.1f}", qonegain=c(gain), qoneserial=c((1 - p) * 100), qonepg=f"{p / gain:.2f}",
              qonespeed=f"{1 / ((1 - p) + p / gain):.1f}", qoneceiling=f"{1 / (1 - p):.0f}")
 
     # ---- Q2: the chapter's DRAM-streaming MAC model (Scenarios.SystolicArrayReuseEnergy: 4 accesses per MAC,

@@ -4,7 +4,7 @@
 \input{fault_tolerance_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{7}{Fault Tolerance}
-\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios; TB and GB are decimal; assumed inputs are marked.}
+\sheetsources{Numbers from the book's mlsysim library and the chapter's scenarios; TB and GB are decimal; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
@@ -18,18 +18,18 @@ failure, so that training keeps its progress and serving still answers in time.
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Scale makes failure routine.}{The mean time between failures (MTBF) falls as one over the device count
-  if failures are independent. A shared power, switch or software fault can stop many at once.}
-\idea{Liveness is not correctness.}{A device that answers heartbeats (``I am alive'' messages) may still be slow and
+\idea{Scale makes failure routine.}{If a job needs every device and failures are independent, the mean time between failures (MTBF) falls
+  as one over the device count. A shared power fault can stop many at once.}
+\idea{A responding device can still be faulty.}{A device that answers heartbeats (``I am alive'' messages) may be slow and
   delay every step, or compute wrong values.}
-\idea{Classify a failure on three axes.}{How long it lasts decides the repair (retry, stress-test, replace). How it shows (crash, slow, wrong values) decides
-  which check finds it. How far it reaches decides which spares help.}
-\idea{Checkpoint timing balances two costs.}{Each save takes time. Each failure loses, on average, half
-  an interval of work. The best interval shrinks only as $\sqrt{\SystemMtbf}$.}
-\idea{A checkpoint counts once committed.}{Every worker saves its part (shard) of the same step. The manifest, a list of
-  all shards, is written last and commits the checkpoint. Restart or resize a job only from a committed one.}
-\idea{Serving stays available through replicas.}{Place these copies in separate failure domains (racks, power). Keep each chat's history, so
-  another copy can rebuild its attention (KV) cache. If that is too slow, use a tested fallback.}
+\idea{Classify a failure on three axes.}{Its duration decides the repair: retry a one-time fault, stress-test a recurring one, replace a permanent one.
+  Its symptom decides which check finds it. Its reach decides which spares help.}
+\idea{Checkpoint timing balances two costs.}{Each save takes time. Each failure loses about half
+  an interval of work on average. The best interval shrinks only as $\sqrt{\SystemMtbf}$.}
+\idea{A checkpoint counts once committed.}{Every worker saves its part (shard) of the same step. Publishing the manifest, a list of
+  all stored shards, commits the checkpoint. Restart or resize a job only from a committed one.}
+\idea{Serving stays available through replicas.}{Place copies in separate failure domains (racks, power). Keep each chat's history so
+  a copy can rebuild its key-value (KV) attention cache. If that is too slow, use a tested fallback.}
 \end{ideas}
 
 \vspace{7pt}
@@ -37,8 +37,8 @@ failure, so that training keeps its progress and serving still answers in time.
 \begin{sheettable}{@{}>{\raggedright\arraybackslash}p{48pt} L L@{}}
 \thead{Failure} & \thead{Evidence} & \thead{First response}\\ \midrule
 Fail-stop & heartbeats stop, or a group operation times out & restart from the last committed checkpoint\\
-Gray (slow) & heartbeats arrive; one worker (rank) stays above the median step time & replace if expected time saved exceeds restart plus redone steps\\
-Silent data corruption & loss or gradient size jumps; no error, even with error-correcting memory & pause; rerun on good hardware. If results differ, remove device, roll back; if not, check data\\
+Gray (slow) & heartbeats arrive; one worker's compute time is far above the median & replace if expected time saved exceeds restart plus redone steps\\
+Silent data corruption & loss or gradient size jumps; no error, even with error-correcting memory & replay the step on good hardware. If results differ, remove device, roll back; if not, check data\\
 \end{sheettable}
 
 \vspace{7pt}
@@ -54,7 +54,7 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
   {\begin{aligned}\SystemFailureRate &= \sum \ComponentFailureRate_i\\[2pt]
    \SystemMtbf &= \frac{1}{\SystemFailureRate} = \frac{\ComponentMttf}{\RequiredComponentCount}\end{aligned}}%
   {A part's failure rate $\ComponentFailureRate_i$ is one over its mean time to failure (MTTF). If a job needs every part, independent failure
-   rates add. The last form is for $\RequiredComponentCount$ identical parts. If GPUs share a network card (NIC), divide its rate among them.}%
+   rates add. The last form is for $\RequiredComponentCount$ identical parts. For a rate per GPU, divide the rate of a shared network card (NIC) by the number of GPUs that share it.}%
   {}{}
 \fcard{Young-Daly interval}%
   {\begin{aligned}\OptimalCheckpointInterval &= \sqrt{2\,\CheckpointWriteTime\,\SystemMtbf}\\[2pt]
@@ -62,7 +62,7 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
   {Writing one checkpoint takes $\CheckpointWriteTime$; $\CheckpointInterval$ is the time between checkpoints. The waste
    $\CheckpointWasteFraction$ is the share of time spent writing and redoing lost work. At the best interval $\OptimalCheckpointInterval$ the two costs are equal, and
    $\CheckpointWasteFraction = \sqrt{2\CheckpointWriteTime/\SystemMtbf}$.}%
-  {A first estimate, for writes much shorter than the MTBF and without recovery time. The curve is for the worked example.}%
+  {This first estimate assumes a constant failure rate and writes much shorter than the MTBF. It omits recovery time. The curve is for the worked example.}%
   {\begin{tikzpicture}[sheet]
      \draw[dim] (24,0) -- (234,0);
      \draw[dim] (24,0) -- (24,64);
@@ -85,7 +85,7 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
   {\FailureRecoveryTime = \FailureDetectionTime + \JobRestartTime + \CheckpointLoadTime + \RecoveryWarmupTime}%
   {The terms are the times to detect the failure, restart the job, load the checkpoint and warm up. The other GPUs wait.
    Full (cold) restart: \val{tdetect} s + \val{trestart} min + \val{tload} s + \val{twarmup} min = \val{trecovery} min.}%
-  {If recovery and write times stay fixed, recovery's share of time grows as the GPU count $\RequiredComponentCount$, and the best $\CheckpointWasteFraction$ as $\sqrt{\RequiredComponentCount}$. Too short a timeout
+  {Too short a timeout
    restarts slow but healthy workers; too long a one leaves GPUs idle.}{}
 \end{rightcol}
 
@@ -99,10 +99,10 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
   (b) \val{savedper} min $\times$ \val{perday} failures = \val{savedmin} min saved a day. All \val{fleetgpus} GPUs wait: about
   \val{savedgpuh} GPU-hours, against \val{gpusnode} $\times$ \val{hoursday} = \val{sparegpuh} for the spare. Yes, if a new spare is ready before the next failure.}
 \columnbreak
-\ans{2}{(a) Replicas in parallel, since the service needs only one. (b) One gives \val{qoneavail}\%. Two give
-  one minus $\val{qmiss}^{\val{qreps}}$ = \val{qrepsavail}\%, enough if they share no rack or power.}
+\ans{2}{(a) Replicas in parallel, since the service needs only one. (b) One gives \val{qoneavail}\%. Two independent ones give
+  one minus $\val{qmiss}^{\val{qreps}}$ = \val{qrepsavail}\%, which is enough.}
 \ans{3}{(a) Its step takes \val{qstep} $\div$ \val{qspeedfrac} = \val{qslow} s, and every step waits for it. Throughput falls to \val{qspeed}\%, a \val{qlost}\% loss.
-  (b) The GPU still answers heartbeats. (c) Each rank's step time against the median of all ranks, over several steps.}
+  (b) The GPU still answers heartbeats. (c) Each GPU's own compute time against the median of all GPUs, over several steps.}
 \ans{4}{(a) Rerun the step on known-good hardware from the same saved state, batch and random seed, and compare within a tolerance. (b) If results differ,
   remove the device and roll back to a checkpoint from before the fault. If they match, check the batch, optimizer and synchronization.}
 \end{answers}
@@ -110,8 +110,8 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How often should \val{fleetgpus} GPUs checkpoint?}
-Three parts can stop a GPU's work: the GPU (MTTF \val{mttfgpu} h), its PCIe link (\val{mttfpcie} h), and one network card (NIC)
-shared by \val{gpusnode} GPUs (\val{mttfnic} h). Backed-up power supplies add no term. A checkpoint (weights and optimizer state) is \val{ckpttb} TB, written at \val{writebw} GB/s.
+Three parts can stop a GPU's work: the GPU (MTTF \val{mttfgpu} h), its PCIe link to the host (\val{mttfpcie} h), and one network card (NIC)
+shared by \val{gpusnode} GPUs (\val{mttfnic} h). A checkpoint (weights and optimizer state) is \val{ckpttb} TB, written at \val{writebw} GB/s.
 \begin{steps}
 \item Failures per million GPU-hours (one million $\div$ MTTF): GPU \val{rategpu}, link \val{ratepcie}, NIC share \val{ratenetnode} $\div$ \val{gpusnode} = \val{ratenet}. Sum:
   \res{\val{ratetotal}}.
@@ -141,7 +141,7 @@ Nothing else changes; failures stay independent.\par\vspace{4pt}
    (MTBF \val{onekmtbf} h from GPU failures alone) with a \val{onekwrite}-minute write, the best interval is \val{oneklong} min. Hourly saves are then too frequent, unless
    a limit on lost work requires them.}{}
 \mistake{``If recovery misses the latency budget, the service is down.''}%
-  {The service can use planned fallbacks: a smaller model, then cached or default features, then refusing
+  {The service can use planned fallbacks: a smaller model, then cached or default input features, then refusing
    low-priority requests. Test each in advance and report how often it runs, because uptime does not show lost quality.}{}
 \mistake{``The newest checkpoint directory is safe to resume from.''}%
   {Use only a checkpoint whose manifest was published after every shard was confirmed. If a worker dies during a save, the
@@ -150,11 +150,11 @@ Nothing else changes; failures stay independent.\par\vspace{4pt}
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} on the \val{fleetgpus}-GPU cluster, a hot spare (an idle node kept ready) cuts the restart term from \val{trestart} to \val{trestarthot} min.
-  (a) What is the new recovery time? (b) With \val{perday} failures a day, each stopping every GPU, does the spare save more GPU-hours a day than its \val{gpusnode} GPUs spend idle?
+\item \assumed{} the \val{fleetgpus}-GPU cluster has the front's recovery times. A hot spare (a ready, idle node) cuts restart from \val{trestart} to \val{trestarthot} min.
+  (a) What is the new recovery time? (b) At \val{perday} failures a day, each stopping every GPU, does it save more GPU-hours than its \val{gpusnode} GPUs spend idle?
 \item \assumed{} each serving replica is \val{qavail}\% available, and any one can carry the load. (a) Which formula applies, and why? (b) How many replicas reach
   \val{qtarget}\% if failures are independent?
-\item \assumed{} in a synchronous job, one of \val{qgpus} GPUs drops to \val{qspeed}\% speed. A normal step is \val{qstep} s of computation. (a) How much
+\item \assumed{} in a synchronous job, one of \val{qgpus} GPUs drops to \val{qspeed}\% speed. A normal step is \val{qstep} s, all computation. (a) How much
   throughput is lost? (b) Why do heartbeats miss it? (c) What measurement finds it?
 \item The training loss jumps mid-run with no error. (a) What test separates a faulty device from a bad batch? (b) What do you do after each result?
 \end{qs}

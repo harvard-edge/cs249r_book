@@ -108,7 +108,7 @@ def numbers() -> dict:
     near(ceil, math.exp(eps) * fpr, 1e-12)                       # the e^eps branch binds below the knee
     assert tpr > ceil and m.audit(fpr) <= ceil
     near(round(math.exp(eps), 2) * fpr * 100, round(100 * ceil, 1), 0.05)   # printed 2.72 x 10% -> printed 27.2%
-    n.update(epsone=f"{eps:.0f}", eone=fx(math.exp(eps), 2), knee=fx(knee, 2), kneepct=f"{100 * knee:.0f}",
+    n.update(epsone=f"{eps:.0f}", eone=fx(math.exp(eps), 2), knee=fx(knee, 2),
              auditfpr=f"{100 * fpr:.0f}", audittpr=f"{100 * tpr:.0f}", ceilpct=fx(100 * ceil, 1),
              # drawing: audit curve shape a in TPR = FPR + a FPR (1 - FPR)
              auditshape=fx(m.audit_shape, 2), expeps=fx(math.exp(eps), 4))
@@ -132,8 +132,6 @@ def numbers() -> dict:
     run = SC.Cifar10DpSgdRun
     n.update(sgdeps=f"{run.target_epsilon:.0f}")
 
-    # ---- Mistake: federated learning (chapter: secure aggregation needs at least two noncolluding clients)
-    n.update(noncolluding="two")
     return n
 
 

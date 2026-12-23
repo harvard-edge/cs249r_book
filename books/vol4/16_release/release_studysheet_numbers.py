@@ -55,7 +55,6 @@ def numbers() -> dict:
     reserve_ms = round(reserve / v, 1)
     room = round(brake + spare, 1)
     a_break = s.min_deceleration.to("m/s^2").magnitude  # break-even deceleration, jerk bound fixed
-    a_short = 100 * s.deceleration_shortfall
     assert abs(spare_ms - s.delay_spare.to("ms").magnitude) < 0.1
     assert abs(reserve_ms - disp.result.delay_spare.to("ms").magnitude) < 0.1
     assert abs(room - s.braking_room.to("mm").magnitude) < 0.1
@@ -64,7 +63,7 @@ def numbers() -> dict:
              clear=f(clear / 1e3, 2), clearmm=f(clear, 0), dda=f(dda, 1), react=f(react, 1), brake=f(brake, 1),
              total=f(total, 1), spare=f(spare, 1), sparems=f(spare_ms, 1), travelda=f(travel_da, 1),
              reserve=f(reserve, 1), reservems=f(reserve_ms, 1), room=f(room, 1),
-             abreak=f(a_break, 2), ashort=f(a_short, 0))
+             abreak=f(a_break, 2))
     # picture: to-scale bar, 1 mm = 0.19 pt
     sc = 0.19
     n.update(preact=f(react * sc, 2), pbrake=f(brake * sc, 2), pallow=f((loc + trk + mar) * sc, 2),
@@ -84,7 +83,9 @@ def numbers() -> dict:
     yreserve = round(yspare - travel_da, 1)
     exact = disp.variant(deceleration=a_t * aisle.a_brake.units).result.spare.to("mm").magnitude
     assert abs(yreserve - exact) < 0.2 and yreserve < 0 < yspare
-    n.update(atrial=f(a_t, 1), yquad=f(yquad, 1), yjerk=f(yjerk, 1), ybrake=f(ybrake, 1),
+    # the sheet shows the two braking terms in m, as the formula gives them, then converts the sum to mm
+    n.update(atrial=f(a_t, 1), yquadm=f(yquad / 1e3, 4), yjerkm=f(yjerk / 1e3, 4), ybrakem=f(ybrake / 1e3, 4),
+             ybrake=f(ybrake, 1),
              ytotal=f(ytotal, 1), yspare=f(yspare, 1), yshort=f(-yreserve, 1))
 
     # ---- Q1: ASSUMED stopping claim with six required premises at 0.97, then a seventh at 0.99
@@ -112,7 +113,7 @@ def numbers() -> dict:
 
     # ---- Q3: inspected-floor restricted mode (chapter: ReleaseEnvelope)
     restricted = Scenarios.WarehouseFinishedStopRestricted
-    n.update(mudry=f(aisle.mu_dry, 2), muinsp=f(aisle.mu_inspected_floor, 2), muoil=f(aisle.mu_oil_film, 2),
+    n.update(mudry=f(aisle.mu_dry, 2), muinsp=f(aisle.mu_inspected_floor, 2),
              vrestricted=f(restricted.speed.to("m/s").magnitude, 1))
 
     # ---- Mistake 1: the exposure wall at 95 percent confidence (chapter prose: ln 20, 1e-9 per hour)

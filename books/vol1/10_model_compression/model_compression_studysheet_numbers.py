@@ -57,11 +57,8 @@ def numbers() -> dict:
 
     # ---- Energy to know and the DRAM energy per token (chapter: PrecisionEnergy, 45 nm reference energies)
     from mlsysim import Hardware
-    en = Scenarios.Int8VsFp32OperationEnergy45nm
     pj_byte = Hardware.Tech.Memory.DRAM.energy_per_byte.to("pJ/B").magnitude
-    n.update(drampj=c(pj_byte),
-             macint=f"{en.narrow_mac.to('pJ/flop').magnitude:.1f}",
-             macratio=f"{en.mac_ratio:.0f}")
+    n.update(drampj=c(pj_byte))
     # energy per token from the printed MB and printed pJ/byte (J)
     mb16, mb4, mb8 = round((w16 + kv) * 1e3), round((w4 + kv) * 1e3), round((w8 + kv) * 1e3)
     pjb = round(pj_byte)
@@ -93,7 +90,7 @@ def numbers() -> dict:
     q = min(max(round(x / s + z), 0), steps)
     back = s * (q - z)
     n.update(qlo=f"{lo:.0f}", qhi=f"{hi:.0f}", qx=f"{x:.1f}", qsteps=c(steps), qrange=f"{hi - lo:.0f}",
-             qscale=f"{s:.5f}", qzexact=f"{-lo / round(s, 5):.2f}", qzero=c(z), qdiv=f"{x / s:.2f}", qcode=c(q),
+             qscale=f"{s:.5f}", qneglo=f"{-lo:.0f}", qzero=c(z), qdiv=f"{x / s:.2f}", qcode=c(q),
              qback=f"{back:.3f}", qerr=f"{abs(back - x):.3f}", qhalf=f"{s / 2:.3f}")
 
     # ---- Q3: ASSUMED INT8 values with 16-bit column indices, 60% unstructured sparsity

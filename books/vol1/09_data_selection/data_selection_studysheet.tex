@@ -4,14 +4,13 @@
 \input{data_selection_studysheet_numbers}
 \sheetvolume{1}
 \sheetchapter{9}{Data Selection}
-\sheetsources{Numbers from mlsysim and the chapter. Training times assume the host keeps up unless stated; assumed inputs are marked.}
+\sheetsources{Numbers from the book's data and the chapter's scenarios; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-Every example costs the same forward pass, backward pass and update, whether it teaches the model
-something new or repeats what it knows. Data selection decides \hl{which examples deserve a training step}. It is
+Every example costs the same training step, whether it teaches the model something new or repeats what it knows. Data selection decides \hl{which examples deserve a training step}. It is
 worth doing only when \hl{choosing costs less than it saves}, at the same quality and with the rare cases still covered.
 \end{bigidea}
 
@@ -19,49 +18,48 @@ worth doing only when \hl{choosing costs less than it saves}, at the same qualit
 \sheetsec{Key ideas}
 \begin{ideas}
 \idea{Measure learning per FLOP.}{The information-compute ratio (ICR) is the measured gain, such as accuracy, per training FLOP
-  (one arithmetic operation). Duplicates and mastered examples cost a full step but teach little.}
-\idea{Check for a data shortage first.}{For a fixed compute budget, the Chinchilla study's best balance was about \val{balance} tokens per
-  parameter. GPT-2 XL had \val{gpttpp} unique ones, each seen about \val{gptpasses} times, so it looks data-starved.}
-\idea{Selection must save more than it costs.}{The fraction kept limits the time saved. The scoring model's size and how often it runs
-  set the cost. Scoring once with the full model takes a third of an epoch (one training pass).}
-\idea{Set floors before ranking by score.}{One overall score can rank a whole slice, such as a rare class, below the cutoff.
-  First keep a minimum number from each (its floor). Then check each slice's accuracy on held-out data.}
+  (one floating-point operation). Duplicates cost a full step but teach little.}
+\idea{Check for a data shortage first.}{For a fixed compute budget, the Chinchilla study's best balance was about \val{balance} tokens (pieces of text) per
+  parameter. GPT-2 XL had \val{gpttpp} unique tokens per parameter, so it looks data-starved.}
+\idea{Selection must save more than it costs.}{The fraction kept limits the saving. Each scoring of all the data by the full
+  model (a forward pass, prediction only) takes a third of an epoch (one training pass).}
+\idea{Set floors before ranking by score.}{One score can rank a whole slice, such as a rare class, below the cutoff.
+  First keep a minimum number from each slice (its floor), then rank the rest. Test each slice on data held out of training.}
 \idea{Savings must reach the slowest stage.}{Saved FLOPs shorten a run only when compute sets the
   pace. Storage reads shrink only if the subset is rewritten as its own files (shards).}
-\idea{Count the full cost and every reuse.}{Compare active learning (choosing what to label) with random labels at the same budget, scoring cost included. Judge a pipeline over every run that reuses it.}
+\idea{Count the full cost and every reuse.}{Compare active learning (choosing what to label) with labeling random examples at the same budget, scoring cost included. Judge a pipeline over every run that reuses it.}
 \end{ideas}
 \vspace{12pt}
 \sheetsec{Where one epoch's time goes}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\u{0.6}
-  \foreach \lab/\v/\y/\sty in {storage read/\val{pstore}/64/nbox, copy to H100/\val{plink}/48/nbox, host decode/\val{phost}/32/hotbox, compute/\val{pepoch}/16/accbox, {compute, half kept}/\val{ppruned}/0/accbox}{
+  \foreach \lab/\v/\y/\sty in {storage read/\val{pstore}/48/nbox, host decode/\val{phost}/32/hotbox, compute/\val{pepoch}/16/accbox, {compute, half kept}/\val{ppruned}/0/accbox}{
     \node[lab, anchor=east] at (66,\y+6) {\lab};
     \draw[\sty] (70,\y) rectangle ({70+\v*\u},\y+12);
     \node[note, anchor=west] at ({73+\v*\u},\y+6) {\v{} s};}
 \end{tikzpicture}\par}
 \vspace{4pt}
 {\fontsize{8.6}{11}\selectfont Estimated time each stage needs for one ImageNet epoch of ResNet-50 on one H100
-accelerator. The stages overlap, so the slowest one sets the pace. The host CPUs decode \val{hostrate} images/s and the accelerator can train on \val{chdemand}, so it waits. Keeping half the images saves time here only if fewer are decoded.\par}
+accelerator. The stages overlap, so the slowest one sets the pace. Here the accelerator waits for the host CPUs to decode images, so keeping half of them saves time only if fewer are decoded.\par}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Selection inequality}%
   {\SelectionTime + \TrainingTime(\SubsetDatasetSize) < \TrainingTime(\FullDatasetSize)}%
   {Choosing the examples and training on the $\SubsetDatasetSize$ you keep must take less time than training on
    all $\FullDatasetSize$, at matched quality and rare-case coverage.}%
-  {$\SelectionTime$ is the time spent choosing: every scoring pass, any training of a smaller scoring model (proxy) for this run,
-   and coordination between workers. $\TrainingTime$ is training time.}{}
+  {$\SelectionTime$ is the time spent choosing: every scoring pass, any training of a smaller scoring model (proxy),
+   and coordination between accelerators. $\TrainingTime$ is training time.}{}
 \vspace{6pt}
 \sheetsec{Four more tests}
 \begin{sheettable}{@{}l L@{}}
 \thead{Question} & \thead{Test}\\ \midrule
 Data-starved? & A ratio of unique tokens to parameters, $\DatasetSize/\Parameters$, well below \val{balance} suggests too little data;
-  controlled runs confirm it. Training takes about \val{flopsper} FLOPs per parameter per token, so $\Operations$ FLOPs process $\Operations/(\val{flopsper}\Parameters)$ tokens;
-  passes $=$ processed $\div$ unique. If starved, replace repeats and weak tokens with new ones. Keep all unique, useful ones.\\
-Floors fit? & If slices do not overlap, the number you keep, $\CoresetBudget$, must be at least the sum of the floors. Fill the floors, then
-  the rest by score. A uniform random sample keeps on average (fraction kept) $\times$ (slice size).\\
-Host too slow? & $\InputPipelineRatio = \HostPreparationTime/\AcceleratorBatchTime$ is the time to prepare a batch over the time to train on it (demand $\div$ supply
-  in images/s). Above 1, the accelerator is busy $1/\InputPipelineRatio$ of the time. Repeating each batch $\EchoFactor\ge \InputPipelineRatio$ times (the echo factor) removes the wait, if repeats still teach.\\
+  controlled runs confirm it. Training a dense transformer takes about \val{flopsper} FLOPs per parameter per token, so $\Operations$ FLOPs process $\Operations/(\val{flopsper}\Parameters)$ tokens;
+  passes $=$ processed $\div$ unique. If starved, replace only repeats and low-quality tokens with new ones.\\
+Floors fit? & If slices do not overlap, the number you keep, $\CoresetBudget$, must be at least the sum of the floors.
+  A uniform random sample keeps on average (fraction kept) $\times$ (slice size).\\
+Host too slow? & $\InputPipelineRatio = \HostPreparationTime/\AcceleratorBatchTime$ is batch preparation time over batch training time (accelerator demand $\div$ host supply). Above 1, the accelerator is busy $1/\InputPipelineRatio$ of the time. Repeating each batch $\EchoFactor\ge \InputPipelineRatio$ times (the echo factor) removes the wait, if repeats still teach.\\
 Does it pay? & Return on investment (ROI) $=$ (saving over $\TrainingRunCount$ runs $-$ one-time cost) $\div$ one-time cost.
   Break-even: $\TrainingRunCount =$ one-time cost $\div$ saving per run.\\
 \end{sheettable}
@@ -81,17 +79,17 @@ Unlabeled data, used with few labels (semi-supervised) or none (self-supervised)
 \begin{answers}
 \ans{Finish}{Full data: \val{yfull} s. Score once: \val{wscore} $+$ \val{yepochs} $\times$ \val{ysubep}
   $=$ \val{ystatic} s, \val{ystaticsave}\% less. Rescore every epoch: \val{yepochs} $\times$ (\val{wscore} $+$ \val{ysubep})
-  $=$ \val{ydyn} s, only \val{ydynsave}\% less. Keeping half saves \val{ysavedep} s per epoch, but each rescore reads every image and uses up \val{wscore} s of that.}
+  $=$ \val{ydyn} s, only \val{ydynsave}\% less. Keeping half saves \val{ysavedep} s per epoch, but each rescore of all the images uses up \val{wscore} s of that.}
 \ans{1}{(a) \val{q1d}B $\div$ \val{q1p}B $=$ \val{q1have}, half the reference of \val{balance} (\val{q1need}B tokens), so it looks data-starved.
   (b) $\val{q1budget} \div$ (\val{flopsper} $\times$ \val{q1p}B) $=$ \val{q1proc}B tokens processed; $\div$ \val{q1d}B $=$ \val{q1passes} passes.
-  (c) No. Remove only repeats and weak tokens, and spend the FLOPs on new ones (Data-starved?).}
+  (c) No. Remove only repeats and low-quality tokens, and spend the FLOPs on new ones (Data-starved?).}
 \columnbreak
 \ans{2}{(a) Supply is \val{q2cores} $\times$ \val{q2worker} $=$ \val{q2supply} images/s, so $\InputPipelineRatio =$ \val{q2demand} $\div$ \val{q2supply} $=$ \val{q2r}.
   (b) \val{q2supply} $\div$ \val{q2demand} $\approx$ \val{q2util}\% of the time. (c) \val{q2e}, the next whole number, if repeats still teach (Host too slow?).}
 \ans{3}{(a) \val{q3share}\% $\times$ \val{q3pool} $=$ \val{q3rare} images are rare; \val{q3keep}\% of them is \val{q3exp}, below the floor.
-  (b) If every rare image scores below the cutoff, none is kept. (c) Keep the \val{q3floor} best rare images, then \val{q3budget} $-$ \val{q3floor} $=$ \val{q3rest} others by score. Check accuracy on held-out rare images (Floors fit?).}
+  (b) If every rare image scores below the cutoff, none is kept. (c) Keep the \val{q3floor} best rare images, then \val{q3budget} $-$ \val{q3floor} $=$ \val{q3rest} others by score. It worked if accuracy on held-out rare images meets its target (Floors fit?).}
 \ans{4}{(a) One-time cost \$\val{q4build} $+$ \$\val{q4once} $=$ \$\val{q4inv}; \val{q4inv} $\div$ \val{q4save} $=$ \val{q4even} runs.
-  (b) After one run: (\val{q4save} $-$ \val{q4inv}) $\div$ \val{q4inv} $=$ $\val{q4roione}$\%, a loss. After \val{q4n}: (\val{q4n} $\times$ \val{q4save} $-$ \val{q4inv}) $\div$ \val{q4inv}
+  (b) (\val{q4n} $\times$ \val{q4save} $-$ \val{q4inv}) $\div$ \val{q4inv}
   $=$ \val{q4roin}\% (Does it pay?).}
 \end{answers}
 
@@ -116,12 +114,12 @@ host keeps up. A coreset keeps \val{wkeep}\% of the images, chosen by a forward 
 \end{tikzpicture}\par}
 \begin{steps}
 \item Full data: \val{wepochs} $\times$ \val{wepoch} s $=$ \res{\val{wfull} min}.
-\item Score once: a forward pass is a third of a training step, so scoring is \val{wepoch} $\div$ 3 $=$ \val{wscore} s. Subset training takes \val{wepochs} $\times$ \val{wsubep} s $=$ \val{wsub} min. Total: \res{\val{wstatic} min}, about \val{wstaticsave}\% less. With unrounded times: \val{wfullexact} and \val{wstaticexact} min.
+\item Score once: a forward pass is a third of a training step, so scoring is \val{wepoch} $\div$ 3 $=$ \val{wscore} s. Subset training: \val{wepochs} $\times$ \val{wsubep} s $=$ \val{wsub} min. Total: \res{\val{wstatic} min}, \val{wstaticsave}\% less.
 \item Rescore every epoch: \val{wepochs} $\times$ \val{wscore} s $=$ \val{wresc} min of scoring, plus \val{wsub} min of training, is
   \res{\val{wdyn} min}, \val{wdynsave}\% less.
 \end{steps}
-\takeaway{The fraction kept sets the training time saved. Each rescore reads every image and uses up part of that saving.
-  Savings count only if accuracy matches and rare-slice floors are met.}
+\takeaway{The fraction kept sets the training time saved, and each rescore uses up part of it.
+  Savings count only if accuracy matches and the floors are met.}
 \end{practicebox}
 
 \vspace{12pt}
@@ -135,7 +133,7 @@ Now keep \val{ykeep}\% of the images for the same \val{yepochs} epochs. A full e
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A half-size coreset halves the storage read.''}%
-  {Only if the kept images are rewritten as their own shards (\val{materialized} GB). Streaming everything and discarding half still reads \val{archive} GB every epoch.}{}
+  {Only if the kept images are rewritten as their own shards (\val{materialized} GB). Streaming everything and discarding half still reads \val{archive} GB.}{}
 \mistake{``The half-size coreset has \val{icrratio}$\times$ the ICR, so it is as good.''}%
   {With the chapter's assumed gains, one epoch adds \val{gainsub} points of accuracy instead of \val{gainfull}: more per FLOP but less in total. Show that it reaches the same target accuracy, rare slices included.}{}
 \mistake{``Synthetic data is free, so train on it alone.''}%
@@ -154,7 +152,7 @@ Now keep \val{ykeep}\% of the images for the same \val{yepochs} epochs. A full e
   has a floor of \val{q3floor}. (a) How many rare images does a uniform random sample keep on average?
   (b) Why can ranking by score keep even fewer? (c) How do you fix this, and what evidence shows that it worked?
 \item \assumed{} a deduplication pipeline costs \$\val{q4build} to build and \$\val{q4once} to run once, and saves \$\val{q4save} on every training run.
-  (a) After how many runs does it break even? (b) What is the ROI after one run, and after \val{q4n}?
+  (a) After how many runs does it break even? (b) What is the ROI after \val{q4n} runs?
 \end{qs}
 \end{rightcol}
 \end{document}

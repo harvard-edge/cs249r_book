@@ -11,10 +11,10 @@
 \frontside
 \begin{bigidea}
 A robot often acts on things it can no longer see. Memory keeps the last measurement, but the hidden world keeps
-moving, so every remembered claim has a \hl{physical deadline}. It depends on the starting error, how fast
+moving, so every remembered claim has a \hl{physical deadline}, set by the starting error, how fast
 unseen things can move, and how much error the task
 allows. After the deadline, the claim may not authorize motion, because a command
-cannot be recalled once it crosses the \hl{causal boundary} and produces force.
+cannot be undone past the \hl{causal boundary}, where software output becomes force.
 \end{bigidea}
 
 \begin{leftcol}
@@ -22,15 +22,15 @@ cannot be recalled once it crosses the \hl{causal boundary} and produces force.
 \begin{ideas}
 \idea{A belief is a dated estimate that gets less certain.}{Its record holds a reference frame, the time $\EvidenceEpoch$
   of the last measurement, the starting error $\InitialTrackingError$, and how fast error can grow under stated conditions.}
-\idea{Prediction does not renew the evidence.}{Only a measurement moves $\EvidenceEpoch$ forward; predicting or
-  republishing does not. A loop closure (a map correction) moves remembered cells but does not renew their evidence.}
-\idea{A small reported spread can be wrong.}{In one example, stamping a range with its arrival time shifts a
-  moving robot's estimate \val{misshift}\,mm, yet the reported spread is \val{sigfused}\,mm. Apply late readings at their capture time.}
+\idea{Prediction does not renew the evidence.}{Only a measurement moves $\EvidenceEpoch$ forward. Predicting or
+  republishing the state leaves $\EvidenceEpoch$ unchanged.}
+\idea{A small reported spread can be wrong.}{Labeling a distance reading with its arrival time can shift a
+  moving robot's estimate by \val{misshift}\,mm, yet the reported spread is \val{sigfused}\,mm. Apply late readings at their capture time.}
 \idea{Occupied space counts before identity is known.}{A new detection restricts motion before tracking confirms
-  it. When a track is lost, its space becomes unknown, not free.}
-\idea{Old transforms (poses) misplace the tool.}{Joining a camera-to-slot pose of age $\FiniteChange\TimeInstant$ to the current wrist pose allows an error near
+  it. When a track is lost, its space is unknown, not free.}
+\idea{Old transforms misplace the tool.}{Joining a camera-to-slot transform (position and orientation) of age $\FiniteChange\TimeInstant$ to the current wrist pose can err by about
   $\InitialTrackingError + \DriftVelocityBound\FiniteChange\TimeInstant + \LeverArmLength\JointAngularSpeed\FiniteChange\TimeInstant$
-  (tip distance $\LeverArmLength$, turn rate $\JointAngularSpeed$). Join poses captured together.}
+  (tip distance $\LeverArmLength$, turn rate $\JointAngularSpeed$). Use poses of equal age.}
 \idea{Zero innovation does not mean zero error.}{Innovation is the reading minus the prediction. If a gauge reads force plus its own
   bias, no estimator can separate them from it alone. Add an independent sensor or a known force.}
 \end{ideas}
@@ -40,12 +40,12 @@ cannot be recalled once it crosses the \hl{causal boundary} and produces force.
   {\DistanceEstimateStandardDeviation_-^2 = \DistanceEstimateStandardDeviation^2 + \OdometryNoiseStandardDeviation^2,
    \quad \ScalarKalmanGain = \frac{\DistanceEstimateStandardDeviation_-^2}{\DistanceEstimateStandardDeviation_-^2 + \DepthStandardDeviation^2},
    \quad \DistanceEstimateStandardDeviation_+^2 = (1-\ScalarKalmanGain)\,\DistanceEstimateStandardDeviation_-^2}%
-  {The estimate's spread $\DistanceEstimateStandardDeviation$ is its standard deviation. Prediction ($-$) adds the odometry (wheel-motion)
-   spread $\OdometryNoiseStandardDeviation$. The update ($+$) moves the estimate a fraction $\ScalarKalmanGain$ (the gain) toward a
+  {The estimate's spread $\DistanceEstimateStandardDeviation$ is its standard deviation. Prediction ($-$) adds the variance
+   $\OdometryNoiseStandardDeviation^2$ of the odometry (wheel-motion) error. The update ($+$) moves the estimate a fraction $\ScalarKalmanGain$ (the gain) toward a
    reading of spread $\DepthStandardDeviation$. If errors are independent, the result is tighter than both.}%
-  {Online test: the innovation $\MeasurementInnovation$ has variance
-   \mbox{$\InnovationVariance = \DistanceEstimateStandardDeviation_-^2 + \DepthStandardDeviation^2$}. If the reported spreads
-   are right, $\MeasurementInnovation^2/\InnovationVariance$ averages near 1 over independent updates. Offline, compare with ground truth.}{}
+  {To test the spreads while running, use the innovation $\MeasurementInnovation$, whose variance is
+   \mbox{$\InnovationVariance = \DistanceEstimateStandardDeviation_-^2 + \DepthStandardDeviation^2$}. If errors are unbiased and the spreads
+   are right, $\MeasurementInnovation^2/\InnovationVariance$ averages near 1 over independent updates. Before deployment, compare estimates with true values.}{}
 
 \end{leftcol}%
 \begin{rightcol}
@@ -83,15 +83,15 @@ cannot be recalled once it crosses the \hl{causal boundary} and produces force.
 \fcard{Free-space erosion}%
   {\BeliefInvalidationHorizon = \frac{\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin}{\HumanWalkingSpeedBound}}%
   {$\FreeSpaceDepth$ is the distance from the hull (the robot's body) to the nearest space not seen to be empty. Subtract the localization
-   error bound $\LocalizationBound$ and the protective clearance $\ProtectiveClearanceMargin$. A hidden person can close the rest at
-   walking speed $\HumanWalkingSpeedBound$. Only a sensor ray through a map cell renews it.}%
-  {If the hull drives toward the hidden space at $\SpeedAtDetection$, divide by $\SpeedAtDetection + \HumanWalkingSpeedBound$.}{}
+   error bound $\LocalizationBound$ and the protective clearance $\ProtectiveClearanceMargin$. A hidden person walking at up to $\HumanWalkingSpeedBound$ can close the rest.
+   Only a new sensor ray can renew a map cell.}%
+  {A result of zero or less certifies nothing.}{}
 \fcard{Clearance query}%
-  {\begin{gathered}\text{cells it can check} = \text{time per query}\times\text{clock rate}\\[2pt]
+  {\begin{gathered}\text{cells it can check} \le \text{time per query}\times\text{clock rate}\\[2pt]
    \text{cells in an occupancy scan} \approx \tfrac43\pi\Big(\frac{\HullSphereRadius + \ProtectiveClearanceMargin}{\VoxelPitch}\Big)^3\end{gathered}}%
   {Assume at most one cell per clock cycle. An occupancy scan checks every cell of width $\VoxelPitch$
-   within reach of a hull sphere of radius $\HullSphereRadius$. A distance field stores the distance to the nearest obstacle, so it
-   needs only \val{trilinear} cells at any $\VoxelPitch$, plus a validity check.}%
+   within $\ProtectiveClearanceMargin$ of a hull sphere of radius $\HullSphereRadius$. In each cell, a distance field stores the distance to the
+   nearest obstacle, so a query reads only the \val{trilinear} cells around a point and checks the map's deadline.}%
   {The stored cells (volume $\div\, \VoxelPitch^3 \times$ bytes per cell) must fit in on-chip memory (SRAM).}{}
 
 \end{rightcol}
@@ -102,8 +102,8 @@ cannot be recalled once it crosses the \hl{causal boundary} and produces force.
 \ans{Finish}{(a) \val{tolahead}\,mm $\div$ \val{vclose}\,m/s = \res{\val{tmove}\,ms}. (b) \val{tmove} $-$ \val{age} =
   \res{\val{tmoveleft}\,ms}. (c) About \val{framesmove} (``Free-space erosion'').}
 \ans{1}{(a) $\InnovationVariance$ = \val{sigpred}$^2$ + \val{qsiglidar}$^2$ = \val{qinnovs}\,mm$^2$; $\ScalarKalmanGain$ = \val{sigpred}$^2$/$\InnovationVariance$ = \res{\val{qgain}};
-  new spread $\val{sigpred}\sqrt{\val{qgainc}}$ = \res{\val{qsigpost}\,mm}. (b) No. \val{qnutwo}/\val{qinnovs} $\approx$ \res{\val{qnis}}, not near one. The spreads are
-  too small or the readings are biased (``Predict and update'').}
+  new spread $\val{sigpred}\sqrt{\val{qgainc}}$ = \res{\val{qsigpost}\,mm}. (b) No. \val{qnutwo}/\val{qinnovs} $\approx$ \res{\val{qnis}}, not near one. The spreads may be
+  too small or the errors biased (``Predict and update'').}
 \ans{2}{(a) The quadratic, because $\DisturbanceAccelerationBound$ is not zero: \val{halfa}$\FiniteChange\TimeInstant^2$ +
   \val{vdrift}$\FiniteChange\TimeInstant$ = \val{qslack}, so $\BeliefInvalidationHorizon$ = ($-$\val{vdrift} + $\sqrt{\val{qdisc}}$)/\val{adist}\,s
   = \res{\val{qtlatch}\,ms}. (b) \val{qslack}/\val{vdrift}\,s = \val{qtcv}\,ms, \res{\val{qover}\,ms} too late (``Belief expiry'').}
@@ -111,7 +111,7 @@ cannot be recalled once it crosses the \hl{causal boundary} and produces force.
 \ans{3}{(a) \val{tquery}\,$\mu$s $\times$ \val{mcuclock}\,MHz = \res{\val{reads} cells}. The scan needs about \val{occfive}, so no. (b) At \val{pitchfivecm}\,cm, \val{slab} $\div$ \val{pitchfive}$^3$ $\times$
   \val{cellbytes}\,B = \res{\val{esdffive}\,kB} fits; \val{esdftwo}\,MB at \val{pitchtwocm}\,cm does not (``Clearance query'').}
 \ans{4}{(a) No. It is \val{freading}\,N if the bias is zero, but \res{\val{ftrue}\,N} if the bias rose by \val{frate} $\times$ \val{fspan} = \val{fshift}\,N.
-  The gauge reports only the sum. (b) With the part held in a fixture, open the grip. At zero force the reading is the bias. Or add a sensor without this drift, such as motor current (``Zero innovation'').}
+  The gauge reports only the sum. (b) With the part in a fixture, open the grip. At zero force the reading is the bias. Or add a sensor without this drift, such as motor current (``Zero innovation'').}
 \end{answers}
 
 \begin{leftcol}
@@ -136,9 +136,9 @@ $\ProtectiveClearanceMargin$ = \val{dmar}\,mm and $\HumanWalkingSpeedBound$ = \v
 \item Usable depth: \val{dclearmm} $-$ \val{dloc} $-$ \val{dmar} = \res{\val{tolahead}\,mm}.
 \item Deadline: $\BeliefInvalidationHorizon$ = \val{tolahead}\,mm $\div$ \val{vh}\,m/s = \res{\val{tahead}\,ms}.
 \item On arrival, \val{tahead} $-$ \val{age} = \res{\val{tleft}\,ms} is left, about \val{framesleft} frames. The age used \val{vh} $\times$ \val{age} = \val{eroded}\,mm.
-\item Beside the rack end, $\FreeSpaceDepth$ is the \val{side}\,mm side gap: \val{side} $-$ \val{dloc} $-$ \val{dmar} = \res{\val{tolabreast}\,mm}, certified for \val{tolabreast}\,ms.
+\item Beside the rack end, the side gap gives $\FreeSpaceDepth$ = \val{side}\,mm: \val{side} $-$ \val{dloc} $-$ \val{dmar} = \res{\val{tolabreast}\,mm}, certified for \val{tolabreast}\,ms.
 \end{steps}
-\takeaway{Memory sets a deadline but adds no clearance. Beside the rack end, use a sensor that sees the cross aisle, or keep people out.}
+\takeaway{Memory cannot add clearance. Beside the rack end there is none, so use a sensor that sees the cross aisle, or keep people out.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -153,10 +153,10 @@ $\ProtectiveClearanceMargin$ = \val{dmar}\,mm and $\HumanWalkingSpeedBound$ = \v
 \sheetsec{Common mistakes}
 \mistake{``The transform is fresh: every message is under \val{fresh}\,ms old.''}%
   {The camera has stopped, but software resends its last transform, newly stamped, at \val{repub}\,Hz. In \val{window}\,ms the
-   \val{vbelt}\,m/s belt carries the mug \val{frozenerr}\,mm, past the \val{grasptol}\,mm grasp tolerance. Compute age from the capture time.}{}
+   \val{vbelt}\,m/s belt carries the mug \val{frozenerr}\,mm, past the \val{grasptol}\,mm grasp tolerance. Compute age from capture time.}{}
 \mistake{``A more precise clock would fix the stale wrist transform.''}%
   {The error comes from motion. In one missed frame (\val{wframe}\,ms), drift at \val{vdrift}\,mm/s adds \val{drift}\,mm to the initial \val{ezero}\,mm.
-   The wrist, turning at \val{omega}\,rad/s, swings a fingertip \val{rarm}\,mm away by \val{lever}\,mm. The error can reach \val{etool}\,mm, past the
+   The wrist turns at \val{omega}\,rad/s, so a fingertip \val{rarm}\,mm from it moves \val{lever}\,mm. The error can reach \val{etool}\,mm, past the
    \val{rtol}\,mm slot tolerance. Joining transforms from one capture time leaves \val{esame}\,mm.}{}
 
 \vspace{2pt}
@@ -170,7 +170,7 @@ $\ProtectiveClearanceMargin$ = \val{dmar}\,mm and $\HumanWalkingSpeedBound$ = \v
 \item A safety controller has \val{tquery}\,$\mu$s per hull query and a \val{mcuclock}\,MHz clock. (a) Checking one cell per cycle, how many can it check? Is that enough for an occupancy scan
   with hull radius \val{rhull}\,m, $\ProtectiveClearanceMargin$ = \val{dmar}\,mm and \val{pitchfivecm}\,cm cells? (b) A distance field covers
   \val{slab}\,m$^3$ with \val{cellbytes}\,B per cell. Do its cells fit in \val{srammib}\,MiB (\val{srammb}\,MB) of SRAM at \val{pitchfivecm}\,cm? At \val{pitchtwocm}\,cm?
-\item A wrist gauge reads a steady \val{freading}\,N grip force for \val{fspan}\,min. The innovation is zero; the filter reports
+\item A wrist gauge reads a steady \val{freading}\,N grip force for \val{fspan}\,min. The innovation is zero; the estimator reports
   $\pm$\val{fsigma}\,N. Heat can make its bias drift by \val{frate}\,N/min. (a) Is the true force known? (b) What measurement would tell you?
 \end{qs}
 \end{rightcol}

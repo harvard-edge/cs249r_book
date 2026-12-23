@@ -33,7 +33,6 @@ def numbers() -> dict:
     assert f"{printed_sum:.1f}" == f"{loss * 100:.1f}"
     runtime = r.runtime_goodput
     n.update(runtimeloss=f"{loss * 100:.1f}", runtime=f"{runtime:.3f}",
-             mtbfhours=f"{r.mtbf.to('hour').magnitude:.0f}",
              mtbfdays=f"{r.mtbf.to('day').magnitude:.0f}",
              tpreempt=f"{r.preemption_cost.to('minute').magnitude:.1f}")
 
@@ -63,7 +62,7 @@ def numbers() -> dict:
              shares=f"{g.scheduling_share:.2f}", sharer=f"{g.runtime_share:.2f}", sharep=f"{g.program_share:.2f}",
              sharespct=f"{g.scheduling_share * 100:.0f}", sharerpct=f"{g.runtime_share * 100:.0f}",
              sharepppct=f"{g.program_share * 100:.0f}",
-             price=f"{price:.0f}", useful=f"{useful:.2f}", costmult=f"{float(f'{useful:.2f}') / price:.1f}")
+             price=f"{price:.0f}", useful=f"{useful:.2f}")
     assert abs(g.scheduling_share + g.runtime_share + g.program_share + mpg - 1) < 1e-12
     # Printed shares must reproduce from the printed factors.
     assert f"{float(n['sched']) * (1 - float(n['runtime'])):.2f}" == n["sharer"]

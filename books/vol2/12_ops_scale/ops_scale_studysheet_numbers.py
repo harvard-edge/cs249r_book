@@ -60,7 +60,8 @@ def numbers() -> dict:
     n.update(fbaseline=fx(f.baseline_rate, 2),
              flift=fx(f.lift, 4), fliftrel=f"{100 * f.lift / f.baseline_rate:.0f}",
              fnumer=fx(numer, 6), fliftsq=f"{f.lift ** 2:.8f}",
-             fsamples=f"{f.per_variant:,.0f}", fmidh=fx(f_mid, 1), fallmin=f"{f_all * 60:.0f}",
+             fsamples=f"{f.per_variant:,.0f}", fmidh=fx(f_mid, 1),
+             fallrate=f"{rate / 2:,.0f}", fallh=fx(f_all, 2),
              fratio=f"{f.per_variant / e.per_variant:.0f}",
              # why the sample grows: the squared change falls faster than the numerator
              fdeltaratio=f"{e.lift / f.lift:.0f}", fsqratio=f"{(e.lift / f.lift) ** 2:.0f}",

@@ -100,11 +100,13 @@ def numbers() -> dict:
     near(comm_, comm_after_exact, 0.005)
     near(after, after_exact, 0.005)
     assert round(stage_and_idle + comm_, 2) == after
-    assert pct(newcompute / after) == pct(comp_after_exact / after_exact) == "71"
+    # one decimal: the whole percent depends on whether the student rounds the step time first
+    parts_sum = newcompute + newbubble + comm_
+    assert fx(100 * newcompute / after, 1) == fx(100 * newcompute / parts_sum, 1) == fx(100 * comp_after_exact / after_exact, 1)
     n.update(accel=f"{accel}", newgrad=fx(newgrad, 2), commexposed=fx(comm_, 2),
              newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
              afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
-             afterfraction=pct(newcompute / after))
+             afterfraction=fx(100 * newcompute / after, 1))
 
     # ---- Mistakes: interruptions measured at Meta (chapter: Llama3PretrainingRecord), availability, linear scaling
     snapshot_days = float(Literature.TrainingRuns.Llama3_405B_SnapshotDays)

@@ -41,15 +41,13 @@ def numbers() -> dict:
     rm = Embodied.MobileManipulator.WarehouseMobileManipulator
     soc = rm.brain_soc
 
-    # ---- The running machine's processor (registry): peak and sustained bandwidth, FP16 peak, memory
+    # ---- The running machine's processor (registry): sustained bandwidth, FP16 peak, memory
     bw_peak = mag(soc.memory.bandwidth, "GB/s")
     eta_bus = rm.dram_efficiency
     bw = r(bw_peak * eta_bus, 1)                                     # printed 142.8 GB/s
     peak = mag(soc.compute.precision_flops["fp16"], "TFLOP/s")
     mem_gb = mag(soc.memory.capacity, "GB")                          # 64 GiB, printed in GB
-    ridge = peak * 1e12 / (bw_peak * 1e9)
-    n.update(bwpeak=fx(bw_peak, 0), buspct=pct(eta_bus), bw=fx(bw, 1), peak=fx(peak, 0),
-             ridge=fx(ridge, 0), memgb=fx(mem_gb, 1))
+    n.update(bw=fx(bw, 1), peak=fx(peak, 0), memgb=fx(mem_gb, 1))
 
     # ---- Worked example: one fresh intent-model evaluation (chapter: IntentModelLatency, nbk-brain-intent-model-latency)
     fp16, int4 = SC.IntentModelEvaluationFp16.result, SC.IntentModelEvaluationInt4.result
@@ -71,6 +69,7 @@ def numbers() -> dict:
     sweep4 = r(w_int4 / bw * 1e3, 1)                                 # 24.5 ms
     near(sweep16, mag(fp16.t_weight_sweep, "ms"), 0.05)
     near(sweep4, mag(int4.t_weight_sweep, "ms"), 0.05)
+    assert t_pre > sweep16                                           # arithmetic, not bandwidth, sets the prefill time
     dec16, dec4 = r(steps * sweep16, 0), r(steps * sweep4, 0)
     tot16, tot4 = t_pre + dec16, t_pre + dec4
     near(tot16, mag(fp16.t_total, "ms"), 0.5)
@@ -86,7 +85,7 @@ def numbers() -> dict:
              decfp=fx(dec16, 0), decint=fx(dec4, 0), totfp=fx(tot16, 0), totint=fx(tot4, 0),
              rate=fx(rate, 0), period=fx(period, 0),
              ratenext=fx(rate + 1, 0), periodnext=fx(1000 / (rate + 1), 0),
-             speedup=fx(tot16 / tot4, 1), lesstime=pct(1 - tot4 / tot16), preshare=pct(t_pre / tot4),
+             speedup=fx(tot16 / tot4, 1), lesstime=pct(1 - tot4 / tot16),
              ceiling=fx(1000 / t_pre, 1), mspersec=f"{1000:,}")
 
     # ---- Your turn: 8-bit weights (chapter: IntentQuantization, the 8-bit row of tbl-03-intent-quantization)
@@ -138,14 +137,11 @@ def numbers() -> dict:
     # the prefill emits the first token, so the binned decoder rereads the weights binned_tokens - 1 times
     near((mag(famr.t_binned, "ms") - mag(famr.t_prefill, "ms")) / mag(int4.t_weight_sweep, "ms"), famr.binned_tokens - 1, 1e-6)
     n.update(decsweeps=f"{famr.binned_tokens - 1}", decbinnedsec=fx(mag(famr.t_binned, "s"), 1),
-             decparallel=fx(mag(famr.t_parallel, "ms"), 0), decexpert=fx(mag(famr.t_expert, "ms"), 0),
+             decexpert=fx(mag(famr.t_expert, "ms"), 0),
              decsteps=f"{fam.expert_steps}")
 
     # ---- Mistake: even the fastest decoder misses the chunk renewal period (chapter: DecoderFamilies)
-    t_fastest = r(mag(famr.t_expert, "ms"), 0)
-    gap = t_fastest / renew
-    near(gap, mag(famr.t_expert, "ms") / renew, 0.02)
-    n.update(gap=fx(gap, 1))
+    assert mag(famr.t_expert, "ms") > renew
 
     # ---- Q1. ASSUMED: residual slip rises to 1.5 m/s^2; tolerance, error, step and inference as the chapter
     q_slip = 1.5

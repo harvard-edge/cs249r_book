@@ -42,8 +42,7 @@ def numbers() -> dict:
     rack = Systems.Racks.DGX_H100_4Node
     rack_kw = rack.total_power.to("kW").magnitude
     trad_kw = Infrastructure.Racks.Traditional.power_kw
-    n.update(rackkw=f"{rack_kw:.1f}", nodekw=f"{rack_kw / rack.nodes_per_rack:.1f}", tradkw=c(trad_kw),
-             liquidkw=c(Infrastructure.Racks.AI_High.power_kw))
+    n.update(rackkw=f"{rack_kw:.1f}", nodekw=f"{rack_kw / rack.nodes_per_rack:.1f}", tradkw=c(trad_kw))
 
     # Reliability (chapter: WscThroughput, fig-three-walls-grid)
     mttf = Systems.Reliability.Gpu.mttf_hours
@@ -82,7 +81,7 @@ def numbers() -> dict:
              modelbillions=c(Models.Language.GPT3.parameters.to("param").magnitude / 1e9),
              trainops=c(Literature.Chinchilla.ComputeConstant), tpword=fmt_word(step0.tensor_parallel))
     n.update(effone=f"{e1k:.2f}", effeight=f"{e8k:.2f}", hwratio=c(hw), speedup=f"{hw * e8k / e1k:.1f}",
-             lost=c((1 - e8k) * 100), gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
+             gpusone=c(Scenarios.DenseLLMPretrainingStep.fleet.total_accelerators),
              gpuseight=c(Systems.Clusters.Frontier_8K.total_accelerators))
 
     # ---- Q1: compute-only time on the 1,024-GPU reference cluster (chapter: PodTrainingMath, ReferenceClusterTrainingTime)

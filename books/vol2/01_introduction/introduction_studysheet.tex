@@ -4,7 +4,7 @@
 \input{introduction_studysheet_numbers}
 \sheetvolume{2}
 \sheetchapter{1}{Introduction}
-\sheetsources{Numbers from the mlsysim registry and the chapter's modeled scenarios; questions marked assumed use new inputs.}
+\sheetsources{Numbers from mlsysim (the book's modeling library) and the chapter's modeled scenarios; assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -24,32 +24,31 @@ estimates how long each training step takes, including communication, waiting an
   Asynchronous training keeps going, but uses updates computed on older copies of the model.}
 \idea{Scaling laws set the demand.}{Within the range studied, each halving of the loss above its floor
   multiplies the resource needed by the same factor.}
-\idea{C\textsuperscript{3} splits step time.}{Compute is arithmetic, communication moves data between devices,
-  and coordination is waiting and recovery. Easing one can expose another.}
-\idea{Failure is routine at scale.}{A job that needs thousands of devices at once will often find one
-  down, so recovery must be fast and automatic.}
-\idea{The fleet stack has four bands.}{Infrastructure, distribution and serving limit the bands
-  above. Governance, on top, decides what the fleet may optimize and deploy.}
+\idea{C\textsuperscript{3} splits a step.}{Compute is work on a device,
+  communication moves data between devices, and coordination is waiting and recovery. Easing one can expose another.}
+\idea{Failure is routine at scale.}{The more devices a job needs at once, the more often a failure
+  interrupts it, so recovery must be fast and automatic.}
+\idea{The fleet stack has four bands.}{Infrastructure, distribution (splitting work) and
+  serving (answering requests) limit the bands above. Governance, on top, sets what the fleet may optimize and deploy.}
 \end{ideas}
 
 \vspace{10pt}
 \sheetsec{What limits the step? Read the evidence}
 \begin{sheettable}{l L L}
 \thead{Limit, example} & \thead{Evidence} & \thead{What to do} \\ \midrule
-\parbox[t]{70pt}{Compute\\e.g.\ phone model} & arithmetic far below peak, memory busy & combine operations so that less data moves \\
-\parbox[t]{70pt}{Communication\\e.g.\ Llama-3} & links busy, exchanges slow & send fewer bytes, or overlap with compute \\
-\parbox[t]{70pt}{Coordination\\e.g.\ recommender} & workers wait for each other, or restart often & fix or replace the slow node, recover faster \\
+\parbox[t]{70pt}{Compute\\model on a phone} & arithmetic far below peak, memory busy & combine operations so that less data moves \\
+\parbox[t]{70pt}{Communication\\Llama 3 training} & links busy, exchanges slow & send fewer bytes, or overlap with compute \\
+\parbox[t]{70pt}{Coordination\\recommender} & workers wait for each other, or restart often & fix or replace the slow node, recover faster \\
 \end{sheettable}
-\vspace{2pt}{\fontsize{8.2}{10}\selectfont\color{muted}Examples only. How the work is split can change the limit.\par}
 
 \vspace{10pt}
-\fcard{Scaling law}%
+\fcard{Scaling law, within the range studied}%
   {\ScalingLawLoss(\ScaledResource) = \ScaleCoefficient\,\ScaledResource^{-\ScalingExponent} + \IrreducibleLoss}%
   {Loss falls toward a floor $\IrreducibleLoss$ as resource $\ScaledResource$ (compute, data or parameters)
    grows; $\ScaleCoefficient$ and $\ScalingExponent$ are fitted. Halving the part above the floor takes
-   $2^{1/\ScalingExponent}$ times the resource. Training a transformer takes $\TrainingCompute \approx
-   \val{flopsper}\,\Parameters\,\DatasetSize$ FLOPs (arithmetic operations) for $\Parameters$ parameters and $\DatasetSize$
-   tokens. For a fixed compute budget, loss is lowest near $\DatasetSize \approx \val{tokensper}\,\Parameters$.}%
+   $2^{1/\ScalingExponent}$ times the resource.
+   Training a dense transformer (every token uses all $\Parameters$ parameters) on $\DatasetSize$ tokens takes
+   $\TrainingCompute \approx \val{flopsper}\,\Parameters\,\DatasetSize$ FLOPs (operations). For a fixed compute budget, loss is lowest near $\DatasetSize \approx \val{tokensper}\,\Parameters$.}%
   {With too little data (data-limited), add data before accelerators.}{}
 \end{leftcol}%
 \begin{rightcol}
@@ -57,17 +56,18 @@ estimates how long each training step takes, including communication, waiting an
   {\DistributedStepTime(\DeviceCount) = \under{\frac{\IronLawComputeTime}{\DeviceCount}}{compute}
    + \under{\CommunicationTime(\DeviceCount)}{communication} + \under{\SynchronizationTime(\DeviceCount)}{coordination}
    - \under{\OverlappedTime}{hidden}}%
-  {For a fixed batch, $\DeviceCount$ devices divide the one-device compute time. Communication and waiting
-   remain, and a shorter compute time hides less of them (overlap).}{}{}
+  {For a fixed batch, $\DeviceCount$ devices ideally split the one-device compute time evenly. Communication and waiting
+   remain. Overlap, the part done during compute, shrinks with it.}{}{}
 \fcard{How much of the step is useful}%
   {\UsefulComputeFraction = \frac{\IronLawComputeTime/\DeviceCount}{\DistributedStepTime(\DeviceCount)},
    \qquad \ScalingEfficiency = \frac{\SingleDeviceRunTime}{\DeviceCount\,\MultiDeviceRunTime}}%
-  {The first is the share of a step spent on compute. The second is speedup per device, from the times on one device
-   ($\SingleDeviceRunTime$) and on $\DeviceCount$ ($\MultiDeviceRunTime$). Say which one you report.}{}{}
+  {The first, the compute-time fraction, is compute's share of a step. The second, scaling efficiency, is speedup per device, from the
+   times on one device ($\SingleDeviceRunTime$) and on $\DeviceCount$ ($\MultiDeviceRunTime$). They differ when compute
+   divides unevenly, so say which you report.}{}{}
 \fcard{Reliability gap}%
   {\JobAvailability = \ComponentAvailability^{\,\RequiredComponentCount}}%
   {The chance that all $\RequiredComponentCount$ devices are up at once, if each is up a fraction $\ComponentAvailability$ of the time, independently of the others.}%
-  {At \val{fournines}\%, the same fall comes at ten times as many devices.}%
+  {}%
   {\begin{tikzpicture}[sheet]
      \foreach \e/\t in {1/10,2/100,3/{1,000},4/{10,000}}{
        \draw[gridline] ({30+\e*50},0) -- ({30+\e*50},40);
@@ -114,11 +114,10 @@ estimates how long each training step takes, including communication, waiting an
 \begin{answers}
 \ans{Finish}{\val{stageandidle} + \val{commexposed} = \val{afterstep}~s; \val{smallstep} $\div$ \val{afterstep} =
   \val{afterspeedup}$\times$ faster; compute-time fraction \val{newcompute} $\div$ \val{afterstep} = \val{afterfraction}\%.
-  Only arithmetic got faster. The exchanges still take \val{commexposed}~s, and the bubble did not halve (Fleet Law).}
+  Only arithmetic got faster. The exchanges now take slightly longer, \val{commexposed}~s, and the bubble did not halve (Fleet Law).}
 \ans{1}{(a) \val{qavail}\% to the power \val{qnodes} $\approx$ \val{qallup}\%. (b) \val{qavailb}\% to the power
-  \val{qnodesb} $\approx$ \val{qallupb}\%. Better nodes allow a job ten times larger at the same chance, but the chance
-  still falls beyond that (Reliability gap).}
-\ans{2}{(a) Sending (\val{qlink}~s against \val{qmath}~s): $\val{qbytesfull} \div \val{qflop} = \val{qci}$ B/FLOP, above
+  \val{qnodesb} $\approx$ \val{qallupb}\%. Better nodes allow a job ten times larger at the same chance (Reliability gap).}
+\ans{2}{(a) Sending (\val{qlink}~s against \val{qmath}~s): $\val{qbytesfull} \div (\val{qflop}) = \val{qci}$ B/FLOP, above
   the \val{link} GB/s $\div$ \val{peak} TFLOP/s $= \val{balance}$ balance.
   (b) No, the same bytes are sent. (c) Yes: $\val{qcihalf}$ (Communication intensity).}
 \columnbreak
@@ -160,8 +159,8 @@ not hidden by compute \val{smallgrad}~s, and pipeline bubble (groups of layers w
 \item Add the four parts (Fleet Law): \res{\val{smallstep} s} and \res{\val{largestep} s}. The bubble counts as coordination.
 \item Speedup over \val{smallgpus} GPUs: \val{smallstep} $\div$ \val{largestep} = \res{\val{stepspeedup}$\times$}.
 \item Compute-time fraction: \val{smallcompute} $\div$ \val{smallstep} = \val{smallfraction}\%, then
-  \val{largecompute} $\div$ \val{largestep} = \res{\val{largefraction}\%}. Compute divides perfectly here, so \val{largefraction}\% is also the
-  scaling efficiency against one device.
+  \val{largecompute} $\div$ \val{largestep} = \res{\val{largefraction}\%}. This model divides compute evenly, so \val{largefraction}\% is also its
+  scaling efficiency.
 \end{steps}
 \takeaway{More devices shorten only the work that divides. The same bubble is now \val{largebubbleshare}\% of the step.}
 \end{practicebox}
@@ -183,7 +182,7 @@ Arithmetic is \val{accel}$\times$ faster; raw transfer times stay fixed. Shorter
 gradient exchange, so its exposed part rises from \val{smallgrad} to \val{newgrad}~s. Exchanges total
 \val{smalltensor} + \val{newgrad} = \val{commexposed}~s.\par\vspace{4pt}
 \textbf{Given:} compute is \val{newcompute}~s and the bubble \val{newbubble}~s, \val{stageandidle}~s in all.
-The bubble does not halve because the tensor exchanges inside each stage are unchanged.\par
+The bubble does not halve because the tensor exchanges inside each group of layers are no faster.\par
 \textbf{You:} find the new step time, the speedup and the new compute-time fraction. Why is the speedup not \val{accel}$\times$?
 \end{practicebox}
 
@@ -200,8 +199,8 @@ The bubble does not halve because the tensor exchanges inside each stage are unc
   longer at the barrier, where all must arrive before the next step. (a) What limits the step? (b) What do you do next?
   (c) Would asynchronous training remove the wait, and at what cost?
 \item \assumed{} a scaling law has exponent $\ScalingExponent = \val{qalpha}$. (a) What multiple of $\ScaledResource$ halves the loss above
-  the floor? (b) For $\val{qbudget}$ FLOPs, how many parameters and tokens give the lowest loss?
-  (c) Only \val{qhave} billion tokens exist. What limits the project, and what should you add first?
+  the floor? (b) For $\val{qbudget}$ FLOPs, what parameter and token counts give a dense transformer the lowest loss?
+  (c) Only \val{qhave} billion tokens exist. What limits the project? What do you add first?
 \end{qs}
 \end{rightcol}
 \end{document}

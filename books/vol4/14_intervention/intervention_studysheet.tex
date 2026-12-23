@@ -18,7 +18,7 @@ command has crossed the \hl{causal boundary} and become motion, it cannot be rec
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Taking over gives only the right to propose.}{An operator's role lists the channels (arm, base) it covers. The enforcer, a safety check, can alter or reject commands.}
+\idea{Taking over gives only the right to propose.}{An operator takes this right from the policy (the learned controller) on named channels, such as the arm. The enforcer, a safety check, can alter or reject commands.}
 \idea{The wait comes before the braking.}{No brake can recover the distance used while waiting. Plan
   for a slow response (a high percentile), not the mean.}
 \idea{The time allowed depends on speed and clearance.}{They set the latest moment for the machine to start
@@ -28,33 +28,32 @@ command has crossed the \hl{causal boundary} and become motion, it cannot be rec
 \idea{One writer per channel, shown on the console.}{Only the enforcer writes to the motors. A channel not taken over
   must hold unless the console shows who controls it.}
 \idea{The record shows who had control.}{Each tick (control cycle), log the commands proposed, admitted and
-  sent, the measured motion, and any gaps. For direct imitation, train only on stable, reviewed human recovery.}
+  sent, the measured motion, and any gaps. To train a policy to imitate operators, use only stable, reviewed recoveries.}
 \end{ideas}
 
 \vspace{8pt}
 \fcard{Bumpless transfer window}%
   {\BlendingTransitionWindow \ge \frac{\val{smax}\,|\FiniteChange\ChannelCommand|}{\CommandRateCeiling}}%
-  {To avoid a jolt, the enforcer blends between two fixed commands over the window $\BlendingTransitionWindow$.
-   $\FiniteChange\ChannelCommand$ is their difference and $\CommandRateCeiling$ the channel's rate limit.}%
-  {The blend's rate and its derivative are zero at both ends. The rate peaks at \val{smax} times its average.}{}
+  {To avoid a jolt, the enforcer moves between two fixed commands along a smooth curve (quintic smoothstep) over the window $\BlendingTransitionWindow$.
+   $\FiniteChange\ChannelCommand$ is their difference and $\CommandRateCeiling$ the rate limit.}%
+  {The rate is zero at both ends and peaks at \val{smax} times its average.}{}
 
 \vspace{8pt}
 \sheetsec{In-loop session at \val{vin}\,m/s: what must fit}
 \begin{sheettable}{@{}L r r@{}}
 \thead{Use of distance} & \thead{Travel, mm} & \thead{Left, mm}\\ \midrule
-Left after the machine's own stop & & \val{tspare}\\
+Left after the machine's stop, delay and allowances & & \val{tspare}\\
 In-loop takeover, \val{tin}\,ms & \val{ttake} & \val{tleft1}\\
-Dispatch to admission $\DispatchAdmissionInterval$, \val{wdda}\,ms & \val{tda} & \val{tleft2}\\
-Manual lease, \val{mlease}\,ms (policy: \val{chunk}\,ms) & \val{tlease} & \val{tleft3}\\
+Compute and admit $\DispatchAdmissionInterval$, \val{wdda}\,ms & \val{tda} & \val{tleft2}\\
+Extra \val{leaseextra}\,ms of manual lease & \val{tlease} & \val{tleft3}\\
 \end{sheettable}
-\par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}A braking blend would need up to \val{blendover}\,mm, so the base makes its own
-stop and only the arm blends. Console messages (heartbeats) renew
+\par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}The \val{mlease}\,ms manual lease replaces the policy's \val{chunk}\,ms lease, which $\PrebrakeDelay$ includes. Console messages (heartbeats) renew
 the manual lease, so it must outlast their spacing, jitter and one lost heartbeat.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Takeover delay}
-$\SupervisoryTakeoverLatency$ runs from camera image to confirmed takeover. In the loop (hands on the controls,
-expecting the cue): \val{tin}\,ms, drawn below. Out of the loop (only monitoring): \val{toolms}\,ms.\par\vspace{5pt}
+$\SupervisoryTakeoverLatency$ runs from the camera image to the confirmed start of the blend. In the loop (hands on controls,
+expecting a cue), it is \val{tin}\,ms. Out of the loop (only monitoring), it is \val{toolms}\,ms.\par\vspace{5pt}
 {\centering
   \begin{tikzpicture}[sheet]
      \pgfmathsetmacro\xa{\val{sv}}
@@ -88,9 +87,9 @@ expecting the cue): \val{tin}\,ms, drawn below. Out of the loop (only monitoring
 \fcard{Takeover speed ceiling}%
   {\begin{gathered}\SpeedBound = \CredibleBrakingDeceleration\left[\sqrt{\FullSpeedTravelTime^2 + \frac{2(\ClearDistance - \FixedClearanceAllowance)}{\CredibleBrakingDeceleration}} - \FullSpeedTravelTime\right]\\[2pt]
    \FullSpeedTravelTime = \PrebrakeDelay + \DispatchAdmissionInterval + \SupervisoryTakeoverLatency + \frac{\CredibleBrakingDeceleration}{2\JerkLimit}\end{gathered}}%
-  {The highest speed at which a takeover fits. $\FullSpeedTravelTime$ adds the delays and a term for
-   the gradual start of braking. In the loop, it is \val{ceilda}\,m/s, so the design slows to \val{vin}\,m/s.}%
-  {Exact above $\CredibleBrakingDeceleration^2/\JerkLimit$ = \val{vknee}\,m/s; below that, it is low but safe.}{}
+  {The highest speed at which a takeover fits the clear distance. $\FullSpeedTravelTime$ adds the delays and
+   a term for gradual braking. In the loop, $\SpeedBound$ is \val{ceilda}\,m/s, so the design uses \val{vin}\,m/s.}%
+  {Below $\CredibleBrakingDeceleration^2/\JerkLimit$ = \val{vknee}\,m/s, this and $\FallbackDeadline$ are slightly low.}{}
 
 \vspace{8pt}
 \sheetsec{Authority states, per channel}
@@ -106,7 +105,7 @@ expecting the cue): \val{tin}\,ms, drawn below. Out of the loop (only monitoring
   \foreach \x in {24,88,152,216}{\draw[arr] (\x,33.5) -- (\x,10);}
   \node[small, fill=white, inner sep=1pt] at (120,22) {lapse or timeout};
 \end{tikzpicture}\par}
-\vspace{2pt}{\fontsize{8.6}{11}\selectfont\color{muted}An operator's own takeover skips Pending. A hardwired protective stop overrides every state. Fallback ends only by a reset from rest.\par}
+\vspace{2pt}{\fontsize{8.6}{11}\selectfont\color{muted}An operator's own takeover skips Pending. A hardwired protective stop overrides every state. Only a reset from rest ends Fallback.\par}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -116,16 +115,15 @@ expecting the cue): \val{tin}\,ms, drawn below. Out of the loop (only monitoring
   Deadline: \val{yroom} $\div$ \val{yv} $-$ \val{wtau} = \res{\val{ydead}\,ms}. The takeover leaves \val{yafter}\,ms, but $\DispatchAdmissionInterval$ needs
   \val{wdda}\,ms. It does not fit, by \res{\val{yshort}\,ms}.}
 \ans{1}{(a) $\FullSpeedTravelTime$ = \val{qb}\,s, $\sqrt{\val{qrad}}$ = \val{qroot}, and \val{wa} $\times$ (\val{qroot} $-$ \val{qb}) =
-  \res{\val{qceil}\,m/s}. This is below \val{vknee}\,m/s, so the formula overstates the stop and the speed is safe (Takeover speed ceiling).
-  (b) About \val{qslow} times slower. Some responses take longer still, so stop before asking.}
-\ans{2}{(a) \val{smax} $\times$ \val{qdtorque} $\div$ \val{qrate} = \res{\val{qblend}\,ms} (Bumpless transfer window).
+  \res{\val{qceil}\,m/s}. This is below \val{vknee}\,m/s, so the formula overstates the stop and the true ceiling is slightly higher (Takeover speed ceiling).
+  (b) It is about \val{qslow} times lower. Some responses take longer still, so stop before asking.}
+\ans{2}{(a) \val{smax} $\times$ \val{qdtorque} $\div$ \val{qrate} = \val{qblends}\,s = \res{\val{qblend}\,ms} (Bumpless transfer window).
   (b) A ramp's rate jumps at both ends and jolts the drivetrain. The blend's rate is zero there.}
 \columnbreak
 \ans{3}{(a) No. The extra \val{qextra}\,ms uses \val{vin} $\times$ \val{qextra} = \res{\val{qtravel}\,mm}. Only \val{tleft2}\,mm is left,
-  so it misses by \val{qmiss}\,mm (In-loop session). (b) Heartbeat spacing, jitter and one lost heartbeat. (c) Improve
-  the link, or start from a crawl or standstill.}
-\ans{4}{(a) What the operator asked for, whether the enforcer changed it, and what the motors did, because a dispatched torque is only a
-  command. (b) The proposed and admitted commands, measured motor current and joint position (The record shows who had control).}
+  so it misses by \val{qmiss}\,mm (In-loop session). (b) Heartbeat spacing, jitter and one lost heartbeat.}
+\ans{4}{(a) What the operator asked for, whether the enforcer changed it, and what the motors did, because a sent torque is only a
+  command. (b) The proposed and admitted commands, the measured motion, and any gaps (The record shows who had control).}
 \end{answers}
 
 \begin{leftcol}
@@ -162,7 +160,7 @@ $\CredibleBrakingDeceleration/2\JerkLimit$ = \val{wramp}\,ms.
     White boxes: $\PrebrakeDelay$ and $\DispatchAdmissionInterval$ (left), $\FixedClearanceAllowance$ (right).};
 \end{tikzpicture}\par}\vspace{5pt}
 \begin{steps}
-\item The machine's own stop: $\val{wv}^2/(2\times\val{wa})$ = \val{wbrake}\,mm, plus \val{wv} $\times$ \val{wramp} = \val{wrampt}\,mm because braking builds up gradually: \res{\val{wres}\,mm}.
+\item The machine's own stop: $\val{wv}^2/(2\times\val{wa})$ = \val{wbrakem}\,m = \val{wbrake}\,mm, plus \val{wv} $\times$ \val{wramp} = \val{wrampt}\,mm because braking builds up gradually: \res{\val{wres}\,mm}.
 \item Distance left for waiting: \val{wclearmm} $-$ \val{wover} $-$ \val{wres} = \val{wroom}\,mm. At \val{wv}\,m/s this lasts \val{wper}\,ms. Subtract $\PrebrakeDelay$: \res{$\FallbackDeadline$ = \val{wdead}\,ms}.
 \item Subtract $\DispatchAdmissionInterval$: \val{wdead} $-$ \val{wdda} = \res{\val{wleft}\,ms} of waiting.
 \item The takeover needs \val{tin}\,ms, about \val{wratio} times that.
@@ -182,10 +180,10 @@ Everything else is unchanged.\par\vspace{4pt}
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A fixed \val{window}\,ms handover timeout is generous, so it is safe everywhere.''}%
-  {At \val{wv}\,m/s the machine travels \val{fwtravel}\,m during that wait. With its stop and
+  {At \val{wv}\,m/s the machine travels \val{fwtravel}\,m during that wait. With its stop, delays and
    allowances, it needs \val{fwovercomplete}\,m more than the clear distance. At \val{fwcrawl}\,m/s, the same wait leaves
-   \val{fwmargin}\,s before the machine must start its own stop. Recompute the deadline every tick.}{}
-\mistake{``Only the enforcer writes the actuators, so nobody can be confused about who drives.''}%
+   \val{fwmargin}\,s before the machine must start its own stop. Recompute the deadline every tick, but never extend it.}{}
+\mistake{``Only the enforcer writes to the motors, so nobody can be confused about who drives.''}%
   {One writer prevents two sources from commanding a channel at once. It does not tell the operator who is driving. If
    an operator spends \val{tin}\,ms aligning the arm and thinks the base is parked, while the policy still drives it at \val{wv}\,m/s, the base travels
    \val{m2travel}\,mm. That is \val{m2ratio} times the \val{m2spare}\,mm it had to spare.}{}
@@ -194,13 +192,13 @@ Everything else is unchanged.\par\vspace{4pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item The operator is only monitoring (out of the loop), so $\SupervisoryTakeoverLatency$ = \val{toolms}\,ms. Other values
-  are as in the worked example. (a) What is the speed ceiling with $\DispatchAdmissionInterval$ included? (b) Compare it
+  are as in the worked example. (a) What speed ceiling does the front's formula give? (b) Compare it
   with \val{ceilda}\,m/s in the loop. What should the design do?
 \item \assumed{} at a handover, the arm's torque command must change by \val{qdtorque}\,N$\cdot$m. Its rate limit is
-  \val{qrate}\,N$\cdot$m/s. (a) What is the shortest blend window? (b) Why is a linear ramp worse?
+  \val{qrate}\,N$\cdot$m/s. (a) What is the shortest window for the front's smooth blend? (b) Why is a linear ramp worse?
 \item \assumed{} a wireless link loses packets, so a site wants a \val{qlease}\,ms manual lease at \val{vin}\,m/s.
-  (a) In the In-loop session table (front), does its extra travel over the policy's \val{chunk}\,ms lease fit? (b) What sets the shortest usable lease? (c) What could the site do instead?
-\item A log keeps only the authority state and the dispatched torque each tick. Under manual control, the arm strikes
+  (a) In the In-loop session table (front), does the extra travel compared with the policy's \val{chunk}\,ms lease fit? (b) What sets the shortest usable lease?
+\item A log keeps only the authority state and the torque command sent each tick. Under manual control, the arm strikes
   a rack. (a) What can investigators not learn from it? (b) What else should it record?
 \end{qs}
 \end{rightcol}

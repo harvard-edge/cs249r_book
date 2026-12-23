@@ -50,6 +50,9 @@ def numbers() -> dict:
     assert abs(stop - (blind + brake)) < 1e-9
     a_tau, two_a_d, root = (q.magnitude for q in cell.root_terms)
     ceiling = r.speed_ceiling.to("m/s").magnitude
+    # three decimals: the chapter's two-decimal 0.55 rounds up to a speed whose stop exceeds the budget
+    ceiling_3 = round(round(root, 3) - round(a_tau, 2), 3)
+    assert ceiling_3 == round(ceiling, 3) and ceiling_3 <= ceiling
     vm = mode.speed.to("m/s").magnitude
     blind_m = rm.delay_travel.to("mm").magnitude
     brake_m = rm.braking_travel.to("mm").magnitude
@@ -59,8 +62,8 @@ def numbers() -> dict:
     assert abs(mode.remaining.to("mm").magnitude - (clear - stop_m)) < 1e-9
     n.update(cv=f(v, 1), ctau=f(tau * 1e3, 0), ca=f(a, 0), cclear=f(clear, 0), creserve=f(reserve, 0),
              cbudget=f(budget, 0), cblind=f(blind, 0), cbrake=f(brake, 0), cstop=f(stop, 0),
-             catau=f(a_tau, 2), ctwoad=f(two_a_d, 2), croot=f(root, 2),
-             cceiling=f(ceiling, 2), cvm=f(vm, 1), cblindm=f(blind_m, 0), cbrakem=f(brake_m, 1),
+             catau=f(a_tau, 2), ctwoad=f(two_a_d, 2), croot=f(root, 3),
+             cceiling=f(ceiling_3, 3), cvm=f(vm, 1), cblindm=f(blind_m, 0), cbrakem=f(brake_m, 1),
              cstopm=f(stop_m, 1))
     assert stop_m <= budget
     # picture: to-scale bars, 1 mm = 1.1 pt
@@ -77,8 +80,9 @@ def numbers() -> dict:
     twoad_y = round(2 * a_spring * budget / 1e3, 2)
     vmax_y = -atau_y + math.sqrt(atau_y ** 2 + twoad_y)
     assert total_y > budget and vmax_y < vm
+    assert round(vmax_y, 3) <= vmax_y  # the printed ceiling must itself fit the budget
     n.update(ya=f(a_spring, 0), ybrake=f(brake_y, 1), ytotal=f(total_y, 1), yover=f(total_y - budget, 1),
-             yatau=f(atau_y, 3), ytwoad=f(twoad_y, 2), yvmax=f(vmax_y, 2))
+             yatau=f(atau_y, 3), ytwoad=f(twoad_y, 2), yvmax=f(vmax_y, 3))
 
     # ---- Front: friction floor (chapter: OilFilm)
     a_brake = aisle.a_brake.to("m/s^2").magnitude

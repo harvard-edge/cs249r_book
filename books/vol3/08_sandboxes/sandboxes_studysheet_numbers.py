@@ -86,11 +86,9 @@ def numbers() -> dict:
     reserve_s = calc_poisson_reserve(mu_s, target)
     assert reserve_s == 4 and tails[2] > target > tails[3]
     near(tails[3], calc_poisson_tail(mu_s, 4), 1e-12)
-    pool_s = r(guest_gb, 3) + active_gb + reserve_s * standby_mb / 1000
     n.update(slow=fx(slow_ms, 0), slowsec=fx(slow_ms / 1000, 2), muslow=fx(mu_s, 2),
              sone=pct(tails[0], 1), stwo=pct(tails[1], 2), sthree=pct(tails[2], 2), sfour=pct(tails[3], 3),
-             reserveslow=f"{reserve_s}", addedreserve=f"{reserve_s - reserve}", addedmb=fx((reserve_s - reserve) * standby_mb, 0),
-             poolslowgb=fx(pool_s, 1))
+             reserveslow=f"{reserve_s}", addedreserve=f"{reserve_s - reserve}", addedmb=fx((reserve_s - reserve) * standby_mb, 0))
 
     # ---- Check yourself Q1. ASSUMED: 200 parser calls of 5 ms, the chapter's 15 ms setup, a 20 percent cap
     ea = SC.ParserCallsEnvelopeSetup

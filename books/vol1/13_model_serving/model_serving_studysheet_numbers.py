@@ -149,8 +149,7 @@ def numbers() -> dict:
     n.update(ct4price=f"{p_t4:.2f}", chprice=f"{p_h:.2f}", ct4rate=c(r_t4), chrate=c(r_h), cload=c(load), cmillions=f"{load * 3600 / 1e6:.1f}",
              cutil=f"{cap_util * 100:.0f}", ct4use=c(t4_use), ct4n=c(t4_n), ct4ratio=f"{load / t4_use:.2f}",
              ct4million=f"{t4_hour / (load * 3600) * 1e6:.2f}",
-             chmillion=f"{p_h / (load * 3600) * 1e6:.2f}", chbusy=f"{load / r_h * 100:.0f}",
-             chsat=f"{p_h / (r_h * 3600) * 1e6:.2f}")
+             chmillion=f"{p_h / (load * 3600) * 1e6:.2f}", chbusy=f"{load / r_h * 100:.0f}")
     return n
 
 

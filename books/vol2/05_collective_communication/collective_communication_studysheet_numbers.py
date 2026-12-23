@@ -109,7 +109,7 @@ def numbers() -> dict:
     near(round(rx_u, 3) / beta * 1000, bu, 0.2)
     near(round(round(rx_u, 3) * m.receive_skew, 2), round(rx_h, 2), 1e-9)   # printed hot volume from printed inputs
     near(round(rx_h, 2) / beta * 1000, bh, 0.2)
-    n.update(moegpus=f"{m.n_devices}", moeexperts=f"{m.n_experts}", skew=fx(m.receive_skew, 1),
+    n.update(skew=fx(m.receive_skew, 1),
              rxuniform=fx(rx_u, 3), rxhot=fx(rx_h, 2), bounduniform=f"{bu:.0f}", boundhot=f"{bh:.0f}")
 
     # ---- Mistake: overlap leaves a backlog (chapter: OverlapBudgetCalc)

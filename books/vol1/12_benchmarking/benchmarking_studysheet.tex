@@ -23,42 +23,44 @@ fail}. Then you check whether the result still holds in deployment.
 \idea{Match the scope to the question.}{Micro-benchmarks time one operation, macro-benchmarks
   a whole model, and end-to-end benchmarks all the user waits for.}
 \idea{A mean hides the slow requests.}{Report p99, a tail latency (99\% of requests are
-  at least this fast), and the request rate. A client that waits for each reply stops sending during a stall, so
-  no queue shows up.}
+  at least this fast), and the request rate. A client that waits for each reply stops sending during a stall,
+  which hides queueing delays.}
 \idea{Check that a difference is not noise.}{Repeat runs in random order; test both models on the same
   examples. ``Not significant'' does not mean ``equal.''}
 \idea{Check more than top-1 accuracy.}{Top-1 counts correct first guesses. Compression to 8-bit integers (INT8)
   can leave it almost unchanged, yet make confidence unreliable (poor calibration) or cause errors on rare inputs.}
-\idea{A passing score is evidence, never proof.}{It is an estimate from few of the possible
-  inputs (the verification gap). If accuracy must reach a minimum, the low end of its likely range (confidence interval) must too.}
+\idea{A passing score covers only inputs like those tested.}{A test
+  sees few of the possible inputs (the verification gap). If accuracy must reach a minimum, the low end of its
+  likely range (confidence interval) must reach it too.}
 \end{ideas}
 
 \vspace{6pt}
 \sheetsec{What a testable claim must state}
 \begin{sheettable}{@{}l L@{}}
 \thead{Item} & \thead{For ``INT8 ResNet-50 is faster''}\\ \midrule
-Inputs & Which images? Is timing from the JPEG file or an in-memory tensor?\\
-Quality floor & Top-1 accuracy is still at least \val{target}\%\\
+Inputs & Which images are classified? Does timing start from the JPEG file or the decoded array?\\
+Quality floor & Top-1 accuracy is at least \val{target}\%\\
 Metric & Images/s \emph{and} p99 latency, at a stated request rate\\
-Harness & The test program must warm up, send requests at independent times, and wait for the device to finish (the host CPU's call returns early)\\
-Run rules & Same libraries, seeds, clocks, power limit; repeats\\
+Harness & The test program warms up, sends requests as real users do, and waits for the accelerator to finish (the host CPU's call returns once work is queued)\\
+Run rules & Same software, clock speed and power limit\\
 \end{sheettable}
 
 \vspace{6pt}
 \sheetsec{Scenarios in MLPerf, a standard benchmark}
-\begin{sheettable}{@{}l L l@{}}
-\thead{Scenario} & \thead{Arrivals; what is scored} & \thead{Example}\\ \midrule
-SingleStream & one after each reply; tail latency & phone camera\\
-MultiStream & in groups; tail latency per group & several cameras\\
-Server & at random times (Poisson); queries/s within a tail-latency limit, often p99 & cloud API\\
-Offline & all at once; samples/s & batch jobs\\
+\begin{sheettable}{@{}l L@{}}
+\thead{Scenario} & \thead{How requests arrive; what is scored}\\ \midrule
+SingleStream & one after each reply; tail latency\\
+MultiStream & one group after each reply; tail latency per group\\
+Server & at random times (Poisson); queries/s within a tail-latency limit, often p99\\
+Offline & all at once; samples/s\\
 \end{sheettable}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Amdahl ceiling}%
   {\text{speedup} \le \frac{1}{1-\ParallelFraction}}%
   {$\ParallelFraction$ is the share of the total time the change speeds up. Here inference takes \val{aminf} of
-   \val{amtotal} ms. Making it \val{amspeed}$\times$ faster gives only \val{amtotal}\,$\div$\,\val{amopttotal} $=$ \val{amgain}$\times$ overall.
+   \val{amtotal} ms. Making it \val{amspeed}$\times$ faster (\val{amoptinf} ms) leaves
+   \val{ampre} + \val{amoptinf} $=$ \val{amopttotal} ms, a speedup of only \val{amtotal}\,$\div$\,\val{amopttotal} $=$ \val{amgain}$\times$.
    If it took no time, the speedup would be \val{amtotal}\,$\div$\,\val{ampre} $=$ \val{amceiling}$\times$.}%
   {A new cost, such as a data copy, adds to the time that stays.}%
   {\begin{tikzpicture}[sheet]
@@ -78,13 +80,13 @@ Offline & all at once; samples/s & batch jobs\\
   {$\BaselineOnlyCorrectCount$ counts the examples that only the baseline gets right, and
    $\CompressedOnlyCorrectCount$ those only the compressed model does. With
    $\BaselineOnlyCorrectCount > \CompressedOnlyCorrectCount$, a drop is significant at 95\% (unlikely to be chance) if $\McnemarTestStatistic > \val{mccrit}$.}%
-  {Examples that both get right, or both get wrong, do not count.}{}
+  {}{}
 \fcard{Average power over a duty cycle}%
   {\AveragePower = \InferenceDutyCycle\,\ActiveInferencePower + (1-\InferenceDutyCycle)\,\StandbyPower}%
   {$\InferenceDutyCycle$ is the share of time spent on inference; $\ActiveInferencePower$ and $\StandbyPower$ are
    the active and idle power. A keyword spotter at \val{kwsactive} W active and \val{kwsidle} mW idle, with
    \val{kwsms} ms of inference per second ($\InferenceDutyCycle = \val{kwsduty}\%$) averages \val{kwsavg} mW, \val{kwsidleshare}\% of it from idling.}%
-  {State which parts were measured, and over what time window.}{}
+  {State what was measured, the time window and the duty cycle.}{}
 \fcard{Training: time to quality and scaling}%
   {\text{Eff}_{\text{scaling}} = \frac{\Time(1)}{\AcceleratorCount\,\Time(\AcceleratorCount)}}%
   {Score a run by its time to reach the target validation quality: samples needed $\div$ samples/s.
@@ -101,14 +103,15 @@ Offline & all at once; samples/s & batch jobs\\
   models equivalent either, because the test does not show that. Test more examples against a stated tolerance. (Paired test)}
 \ans{1}{(a) Host \val{qpre} + \val{qhost} $=$ \val{qhoste2e} ms; accelerator \val{qpre} + \val{qacc} + \val{qlink} $=$
   \val{qacce2e} ms: \val{qe2e}$\times$. (b) Preprocessing and the copy remain:
-  \val{qhoste2e} $\div$ (\val{qpre} + \val{qlink}) $=$ \val{qcap}$\times$. (c) Yes, on these times; p99 in a long run must still be checked.
+  \val{qhoste2e} $\div$ (\val{qpre} + \val{qlink}) $=$ \val{qcap}$\times$. (c) Yes, but p99 in a long run must still be checked.
   (d) SingleStream. (Amdahl ceiling; Scenarios in MLPerf)}
 \columnbreak
 \ans{2}{Now \val{wavg} mW, \val{widleshare}\% of it from idling. Half the inference time ($\InferenceDutyCycle = \val{wfastduty}\%$):
   \val{wfast} mW. Half the idle power: \val{wlowidle} mW, so this helps more. It is idle \val{widletime}\% of the time. (Average power)}
-\ans{3}{The host call returns once work is queued, so the timer stops early: wait for the device. The client
+\ans{3}{The host call returns once work is queued, so the timer stops early: wait for the accelerator. The client
   sends nothing during a stall, which hides the queue: send requests at independent times. One run cannot separate a gain
-  from noise: repeat both versions in random order and report an interval. (Key ideas three and four; What a testable claim must state)}
+  from noise: repeat both versions in random order and report a
+  confidence interval. (Key ideas three, four and six; What a testable claim must state)}
 \ans{4}{(a) \val{ft1} $\div$ (\val{fdev} $\times$ \val{ftn}) $=$ \val{feff}\%. Perfect scaling would take \val{ft1} $\div$ \val{fdev} $=$ \val{fideal} h.
   (b) No. Twice the samples at twice the rate takes the same time. (Training)}
 \end{answers}
@@ -126,7 +129,7 @@ A baseline model scores \val{mcbase}\% and its INT8 version \val{mccand}\% on th
 \item \val{wkstat} $>$ \val{mccrit}, so \res{the drop is significant} at 95\%.
 \item With a gap of \val{mcgap} errors, the drop is significant only if the models disagree on at most \val{mcmax} images, because $\val{mcgap}^2 \div \val{mcmax} = \val{mcedge}$, just above \val{mccrit}.
 \end{steps}
-\takeaway{The two accuracies cannot settle the question alone. You also need the number of images on which the models disagree.}
+\takeaway{The two accuracies cannot settle the question alone. You also need to know how often the models disagree.}
 \end{practicebox}
 
 \vspace{12pt}
@@ -145,10 +148,10 @@ $\CompressedOnlyCorrectCount = \val{ytcomp}$.\par
   {That mean timed only the model, on evenly spaced inputs. Real requests come in bursts and queue. In the chapter's
    example, end-to-end p99 is \val{taillow}--\val{tailhigh} ms, \val{tailxlow}--\val{tailxhigh}$\times$ the mean.}{}
 \mistake{``INT8 kept top-1 within a point, so it is safe to ship.''}%
-  {In the chapter's example, top-1 fell \val{qdrop} points, but calibration error (the average gap between confidence and
-   accuracy) rose from \val{qecef} to \val{qecei}, and accuracy on unusual images fell \val{qedgedrop} points. The release rule allowed neither.}{}
+  {In the chapter's example, top-1 fell \val{qdrop} points, but calibration error (how far confidence is from
+   accuracy, on average) rose from \val{qecef} to \val{qecei}, and accuracy on unusual images fell \val{qedgedrop} points. The release rule allowed neither.}{}
 \mistake{``The datasheet says \val{dstops} TOPS at \val{dswatt} W, so \val{dseff} TOPS/W.''}%
-  {In the chapter's example, the watts were read at a lighter load. A long run, with the chip hot, gave \val{sutops} TOPS (trillion operations/s) at \val{suwatt} W: \val{sueff} TOPS/W, \val{effgap}$\times$ worse. Measure both together.}{}
+  {The vendor read the watts at a lighter load. In the chapter, a long run on a hot chip gave \val{sutops} TOPS (trillion operations/s) at \val{suwatt} W: \val{sueff} TOPS/W, \val{effgap}$\times$ worse. Measure both together.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -159,7 +162,7 @@ $\CompressedOnlyCorrectCount = \val{ytcomp}$.\par
   the \val{qbudget} ms per frame? (d) Which MLPerf scenario fits one camera, one frame at a time?
 \item \assumed{} a board that listens for a wake word draws \val{wact} W for one \val{wms} ms inference each second and
   \val{widle} mW while idle. Which lowers average power more: halving inference time or halving idle power?
-\item A teammate claims ``INT8 is 2$\times$ faster'' from one run, timing only the host call, with one client that
+\item A teammate claims ``INT8 is 2$\times$ faster'' from one run, timing only the host CPU's call, with one client that
   waits for each reply. Real users send requests independently. Name three flaws in this test and a fix for each.
 \item \assumed{} training takes \val{ft1} h on one GPU and \val{ftn} h on \val{fdev}. (a) Find the scaling
   efficiency. (b) A rival doubles samples/s with a bigger batch but needs twice the epochs (data passes) to reach the

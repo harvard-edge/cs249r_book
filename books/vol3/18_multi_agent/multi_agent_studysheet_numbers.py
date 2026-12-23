@@ -110,7 +110,7 @@ def numbers() -> dict:
     q_enough = sum(math.comb(q_n, j) * q_p ** j * (1 - q_p) ** (q_n - j) for j in range(q_k, q_n + 1))
     near(q_enough, q_all + q_one_late, 1e-12)
     n.update(qpfrac=fx(q_p, 2), qn=f"{q_n}", qk=f"{q_k}", qlatefrac=fx(1 - q_p, 2),
-             qninefrac=fx(q_p ** (q_n - 1), 3),
+             qothers=f"{q_n - 1}",
              qall=pct(q_all, 1), qonefrac=fx(q_one_late, 3),
              qenough=pct(r(q_all, 3) + r(q_one_late, 3), 1))
     near(r(q_all, 3) + r(q_one_late, 3), q_enough, 0.001)

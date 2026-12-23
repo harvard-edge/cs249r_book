@@ -77,7 +77,6 @@ def numbers() -> dict:
     n.update(roceal=f"{alpha_roce:.0f}", rocecross=f"{alpha_roce * 1e-6 * beta * 1e9 / 1e3:.0f}", handkb=f"{hand / 1e3:.0f}",
              handxfer=f"{hand / (beta * 1e9) * 1e6:.2f}", handroce=f"{t_us(hand, alpha_roce, beta):.2f}",
              handndr=f"{t_us(hand, alpha, beta):.2f}",
-             handratio=f"{t_us(hand, alpha_roce, beta) / t_us(hand, alpha, beta):.1f}",
              sharddiff=f"{t_us(shard, alpha_roce, beta) - t_shard:.1f}",
              sharddiffpct=f"{(t_us(shard, alpha_roce, beta) / t_shard - 1) * 100:.2f}")
 
@@ -117,7 +116,7 @@ def numbers() -> dict:
     n.update(qonegpus=c(q1n), qoneratio=c(q1ratio), qonecomm=f"{q1f * 100:.0f}", qoneside=c(q1n / 2),
              qonefull=f"{full:.1f}", qoneover=f"{full / q1ratio:.1f}",
              qonerel=f"{rel:.2f}", qoneloss=f"{(1 - rel) * 100:.0f}", qonekeep=f"{(1 - q1f):.2f}",
-             qonefrac=f"{q1f:.2f}")
+             qonefrac=f"{q1f:.2f}", qonestep=f"{(1 - q1f) + q1f * q1ratio:.2f}")
     # Q2: ASSUMED 6,000-GPU cluster; radix-64 vs radix-128 switches, two-tier non-blocking fat-tree
     q2n, kbig = 6000, 128
     n.update(qtwogpus=c(q2n), qtwobig=c(kbig), qtwosmallhosts=c(ft.radix ** 2 / 2), qtwobighosts=c(kbig ** 2 / 2))

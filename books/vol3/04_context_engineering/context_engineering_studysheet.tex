@@ -4,7 +4,7 @@
 \input{context_engineering_studysheet_numbers}
 \sheetvolume{3}
 \sheetchapter{4}{Context Engineering}
-\sheetsources{Numbers from mlsysim and the chapter's repair-agent scenarios (chosen token counts, not measurements).}
+\sheetsources{Numbers from the mlsysim simulator and the chapter's repair-agent scenarios (chosen token counts, not measurements).}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -12,7 +12,7 @@
 \begin{bigidea}
 The runtime (the program that calls the model) builds a new request for every call. Each request should carry a
 \hl{selected working set}: the evidence the next decision needs, labeled with the version it describes and ordered so
-cached work can be reused. Evidence that goes out of date must stop counting as current.
+cached (saved) work can be reused. Evidence that goes out of date must stop counting as current.
 \end{bigidea}
 
 \begin{leftcol}
@@ -20,16 +20,17 @@ cached work can be reused. Evidence that goes out of date must stop counting as 
 \begin{ideas}
 \idea{What fits is not always usable.}{The context window limits the tokens in a request. How many a model can use well
   must be measured for each model and workload, and every added token competes for attention.}
-\idea{Select for the next decision.}{Keep what is relevant, even if it is old. Store large outputs behind
-  a handle (a short reference); a checked tool call rereads them.}
+\idea{Select for the next decision.}{Keep what is relevant, even if old. Store large outputs behind
+  a handle (a short reference); a runtime-checked tool call
+  rereads them.}
 \idea{Order by change rate.}{Put what changes least first. The server can reuse cached work only up to the first
-  changed token. Never keep stale content just to reuse it.}
+  changed token. Never keep stale text to save the cache.}
 \idea{Every observation keeps its scope.}{Tool results support claims only for the version and run
   conditions that produced them. Labels guide the model; only runtime checks enforce rules.}
 \idea{Compact from raw records, then audit.}{To compact is to shorten the history. Keep the raw records and the runtime's own list
   of protected fields (facts that must survive), and check a model-written record against both.}
 \idea{Invalidate without deleting.}{When a file changes, mark observations of it as historical and recheck conclusions
-  built on them. A missing dependency record does not prove that an entry is current.}
+  built on them. If no record says what a conclusion was built on, do not assume it is current.}
 \end{ideas}
 
 \vspace{10pt}
@@ -37,20 +38,20 @@ cached work can be reused. Evidence that goes out of date must stop counting as 
 \begin{sheettable}{@{}l L L@{}}
 \thead{Choice} & \thead{Next request holds} & \thead{Cost}\\ \midrule
 Remove & all but the old text & later tokens reprocessed\\
-Replace & new text or a marker & later tokens reprocessed\\
+Replace & new text, or a marker saying it is stale & later tokens reprocessed\\
 Append notice & the old text plus a notice & cache is kept, but the old text stays\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.4}{10.4}\selectfont\color{muted}Replace text the next edit targets. Append notices only to background.\par}
+{\fontsize{8.4}{10.4}\selectfont\color{muted}Replace text that the next edit targets. Use notices for background.\par}
 
 \vspace{10pt}
 \fcard{Survival across compactions}%
   {\Pr(\text{constraint survives } \CompactionBoundaryCount \text{ passes}) = (1-\CompactionLossProbability)^{\CompactionBoundaryCount}}%
   {This is the chance that a constraint (such as ``do not deploy'') survives $\CompactionBoundaryCount$ compaction
    passes, if each pass loses it independently with probability $\CompactionLossProbability$. A run of
-   $\TurnHorizon$ turns makes $\CompactionBoundaryCount = \lfloor \TurnHorizon / \CompactionCycleTurnCount \rfloor$
-   passes, one every $\CompactionCycleTurnCount$ turns.}%
-  {Runtime code should check the protected fields at every pass.}{}
+   $\TurnHorizon$ turns that starts at length $\CompactionTargetLength$ makes $\CompactionBoundaryCount = \lfloor \TurnHorizon / \CompactionCycleTurnCount \rfloor$
+   passes.}%
+  {}{}
 
 \end{leftcol}%
 \begin{rightcol}
@@ -107,13 +108,12 @@ processes only the tokens from the first change on. The first call has no cache,
 \backside
 \begin{answers}
 \ans{Finish}{(a) \val{limit} $-$ \val{yfixed} = \val{ybudget}. $\lfloor$\val{ybudget} $\div$ \val{perturn}$\rfloor$ = \val{yfit}
-  results fit. Largest size: \val{ybudget} $\div$ \val{turns} = \val{ydigest} tokens.
-  (b) No: \val{limit} $-$ \val{ynofixed} = \val{ynotools} holds only \val{ynotoolsfit}.
-  (c) The observations (Input budget).}
+  results fit. Largest size: $\lfloor$\val{ybudget} $\div$ \val{turns}$\rfloor$ = \val{ydigest} tokens.
+  (b) No: \val{limit} $-$ \val{ynofixed} = \val{ynotools} holds only \val{ynotoolsfit}, so
+  results must shrink (Input budget).}
 \ans{1}{(a) Nothing is reused: \val{turns} $\times$ \val{request} = \val{total}. (b) The first call processes all,
   \val{rewrites} process trunk and leaf, and \val{warm} only the leaf:
-  \val{request} + \val{rewrites} $\times$ \val{suffix} + \val{warm} $\times$ \val{leaf} = \val{stable}. (a) is
-  \val{unstableratio}$\times$ (b).}
+  \val{request} + \val{rewrites} $\times$ \val{suffix} + \val{warm} $\times$ \val{leaf} = \val{stable}.}
 \ans{2}{(a) To \val{low}: $\lceil$\val{gap} $\div$ \val{perturn}$\rceil$ = \val{cycle} turns, \val{passes} passes,
   \val{qkeep}$^{\val{passes}}$ = \val{qwide}\%. To \val{alt}: $\lceil$\val{altgap} $\div$ \val{perturn}$\rceil$ = \val{altcycle} turns,
   \val{altpasses} passes, \val{qkeep}$^{\val{altpasses}}$ = \val{qnarrow}\%.
@@ -124,18 +124,17 @@ processes only the tokens from the first change on. The first call has no cache,
   every later call. A marker lacks the new code, so read \texttt{r18} before editing (three choices).
   (b) Keep the failure as evidence about \texttt{r17} only. Recheck the hypothesis
   (Invalidate without deleting).}
-\ans{4}{(a) Compare the request sent for that decision with the runtime's list of protected fields. If it is
-  missing or altered, check each pass's record to find where it was lost. If the rule is intact, the model
-  ignored it. (b) A runtime check that refuses the call (Every observation keeps its scope).}
+\ans{4}{(a) Compare the request sent for that decision with the runtime's list of protected fields. If the
+  rule is missing or altered, each pass's record shows where. If it is intact and the model
+  still proposed deploying, the model ignored it. (b) A runtime check that refuses the call (Every observation keeps its scope).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How long can the repair agent append raw results?}
-The repair agent's window is \val{window} tokens: \val{reserve} for the reply,
-\val{system} for instructions, \val{tools} for tools and \val{state} for task state. Each of the \val{turns} turns adds a
-\val{perturn}-token result, and call 1 already holds one. Selecting
-keeps \val{selected} tokens of results.\par\vspace{4pt}
+Its window is \val{window} tokens: \val{reserve} for the reply,
+\val{system} for instructions, \val{tools} for tools and \val{state} for task state. Each of the
+\val{turns} turns, including the first, adds a \val{perturn}-token result. Selecting keeps \val{selected} result tokens.\par\vspace{4pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \pgfmathsetmacro\sx{196/\val{turnsless}}
@@ -164,9 +163,10 @@ keeps \val{selected} tokens of results.\par\vspace{4pt}
   \res{\val{budget}}.
 \item \val{budget} $\div$ \val{perturn} gives \res{\val{fit} whole results}, so turn \val{overflow} overflows.
   To last \val{turns} turns, shorten each result to at most \val{budget} $\div$ \val{turns} = \res{\val{digest}}.
-\item If a \val{finalneed}-token window fit every request, appending would send \val{turns} $\times$ \val{first} + \val{perturn}
-  $\times$ \val{pairs} = \res{\val{appendbill}}. Selecting would send \val{turns} $\times$ \val{requestsize} = \val{selectbill}.
-  Appending sends \res{\val{billratio}$\times$} as much.
+\item Request 1 takes \val{fixed} + \val{perturn} = \val{first}. With a larger window,
+  appending sends \val{turns} $\times$ \val{first} + \val{perturn}
+  $\times$ \val{pairs} = \res{\val{appendbill}}. Selecting sends \val{turns} $\times$ \val{requestsize} = \val{selectbill},
+  so appending sends \res{\val{billratio}$\times$} as much.
 \end{steps}
 \takeaway{Add fewer observation tokens per turn. A larger window alone does not cut the input sent.}
 \end{practicebox}
@@ -174,11 +174,13 @@ keeps \val{selected} tokens of results.\par\vspace{4pt}
 \vspace{10pt}
 \sheetsec{Common mistakes}
 \mistake{``If every token fits, every fact is usable.''}%
-  {Tokens share a fixed total of attention. With fixed toy scores of \val{ztarget} for the needed token and
-   $\val{zback}$ for the rest, it gets \val{shortweight}\% among \val{shortkeys} tokens but \val{longweight}\% among \val{longkeys}, though all fit.}{}
+  {Tokens compete for a fixed total of attention. If the needed token scores \val{ztarget} and every other token scores
+   $\val{zback}$, its share among \val{shortkeys} tokens is
+   $e^{\val{ztarget}}/(e^{\val{ztarget}} + \val{shortothers}\,e^{\val{zback}})$ = \val{shortweight}\%.
+   Among \val{longkeys} tokens it is \val{longweight}\%.}{}
 \mistake{``The record passes the schema, so the constraints survived.''}%
-  {A schema checks that fields are present, not that they are right. If each pass independently loses a
-   constraint with probability \val{rho}\%, its chance of surviving \val{roundslong} passes is \val{survivelong}\%.}{}
+  {A schema checks that fields are present, not that they are right. A record with
+   a weakened rule can still pass.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Your turn: finish it}
@@ -186,27 +188,28 @@ keeps \val{selected} tokens of results.\par\vspace{4pt}
 \assumed{} tool declarations grow to \val{ytools} tokens. The rest stays the same.\par\vspace{4pt}
 \textbf{Given:} fixed parts \val{system} + \val{ytools} + \val{state} = \val{yfixed}.\par
 \textbf{You:} (a) Find the observation budget, how many raw results fit, and the largest result size that lasts
-\val{turns} turns. (b) Would \val{turns} raw results fit if tools took no tokens? (c) Which part of the
-input budget must shrink?
+\val{turns} turns. (b) If tools took no tokens, would \val{turns} raw results fit?
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item A request has a \val{root}-token root, a \val{trunk}-token trunk and an \val{leaf}-token leaf. Over \val{turns}
-  calls, the leaf changes every time and the trunk changes on \val{rewrites} calls after the first. The cache is kept.
+\item Use the sizes in the front table ``Root, trunk, leaf.'' Over \val{turns}
+  calls, the leaf changes every time and the trunk changes on \val{rewrites} calls after the first. Each
+  change starts at its zone's first token. The cache is kept.
   How many tokens are not reused if a per-call ID is (a) at the start, or (b) in the leaf?
 \item \assumed{} each compaction pass independently loses the no-deploy rule with probability \val{qrho}\%. Each turn adds
-  \val{perturn} tokens, and compaction starts at \val{high}. (a) For passes that shorten to \val{low} or \val{alt}, find the turns
-  between passes, the passes in \val{turns} turns, and the chance the rule survives. (b) \assumed{} policy A costs \$\val{qcosta}
+  \val{perturn} tokens, and compaction starts at \val{high}. (a) For runs that start at
+  \val{low} or \val{alt} tokens and compact back to that length, find the turns between passes, the passes in
+  \val{turns} turns, and the chance the rule survives. (b) Suppose policy A costs \$\val{qcosta}
   per attempt, with \val{qacca} of \val{qtrials} accepted. B costs \$\val{qcostb}, with \val{qaccb} of \val{qtrials}. Which costs
   less per accepted repair?
 \item A patch changes a file from version \texttt{r17} to \texttt{r18}. The trunk opens with an \val{excerpt}-token
   \texttt{r17} excerpt that the next edit targets. For this change alone, replacing it with a \val{marker}-token marker reprocesses
   \val{replsuffix} tokens; appending a notice, \val{notice}. (a) Which do you choose, and why?
   (b) What happens to a test failure seen on \texttt{r17} and the hypothesis built on it?
-\item An agent deployed a patch despite the no-deploy rule. (a) What evidence shows whether compaction
-  dropped the rule or the model ignored it? (b) What should have stopped it?
+\item An agent deployed a patch despite the no-deploy rule. (a) What shows whether compaction
+  dropped the rule or the model ignored it? (b) What should prevent this?
 \end{qs}
 \end{rightcol}
 \end{document}

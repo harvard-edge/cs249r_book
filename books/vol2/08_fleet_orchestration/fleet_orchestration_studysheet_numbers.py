@@ -141,7 +141,7 @@ def numbers() -> dict:
     n.update(yckpt=f"{mag(f.checkpoint_overhead, 'minute'):.0f}", yrestart=f"{mag(f.restart_overhead, 'minute'):.0f}",
              yint=f"{yint:.0f}", ylosth=fx(ylost, 2), ybilled=fx(ybilled, 2), yratio=fx(ybilled / yint, 3),
              yeff=fx(f.effective_rate, 2), ysavepct=f"{100 * f.effective_savings:.0f}",
-             gap=fx(od - sp, 2), beh=fx(be, 2), bemin=f"{be * 60:.0f}")
+             beh=fx(be, 2), bemin=f"{be * 60:.0f}")
 
     # ---- Mistake: half a gang (chapter: gang-scheduling definition and ClusterEconomicsContext)
     gang = SC.DenseLLMPretrainingReference.system.total_accelerators

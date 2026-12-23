@@ -26,8 +26,8 @@ otherwise the limit is often memory bandwidth, or work that the accelerator neve
   so the ridge (see the roofline) doubles. Compare a rate with the peak of the precision that ran.}
 \idea{Batch one reuses weights least.}{With one request, each new token (piece of text) uses a weight for 2 operations. In a dense layer,
   a batch of $\BatchSize$ uses it $\BatchSize$ times.}
-\idea{Mapping decides how many bytes move.}{Keep on chip the data reused most for its size, often a convolution's filters
-  or a dense layer's running sums. Tiling (working in blocks) and fusing operations also cut traffic.}
+\idea{Mapping decides how many bytes move.}{A mapping chooses which data to keep on chip, often the small filters
+  that a convolution reuses. Tiling (working in blocks) and fusing (merging) operations also cut traffic.}
 \idea{Profile before you buy hardware.}{The roofline limits one kernel (a program on the accelerator).
   Amdahl's law limits the whole job. A timed run shows which applies.}
 \end{ideas}
@@ -36,9 +36,9 @@ otherwise the limit is often memory bandwidth, or work that the accelerator neve
 \sheetsec{Find the limit, then choose the fix}
 \begin{sheettable}{@{}L L@{}}
 \thead{What you see} & \thead{What to do}\\ \midrule
-$\ArithmeticIntensity$ below the ridge, memory traffic near its peak, no gaps between kernels & Move fewer bytes per operation. In a dense layer, use a bigger batch or narrower weights.\\
-Element-wise or normalization kernel, low $\ArithmeticIntensity$ & Fuse it with a neighbor. A bigger batch does not help.\\
-$\ArithmeticIntensity$ above the ridge & Choose shapes and tile sizes that keep the matrix units full.\\
+$\ArithmeticIntensity$ below the ridge, memory traffic near its limit, no gaps between kernels & Move fewer bytes per operation. In a dense layer, use a bigger batch or lower-precision weights.\\
+Element-wise or normalization kernel, low $\ArithmeticIntensity$ & Fuse it with an adjacent kernel if possible. Batching leaves $\ArithmeticIntensity$ low.\\
+$\ArithmeticIntensity$ above the ridge & Choose dimensions and tile sizes that keep the matrix units full.\\
 Low memory traffic, with gaps between short kernels & Cut launch overhead: fuse kernels and compile the model.\\
 The job speeds up far less than the kernel & Speed up the work that is not accelerated (Amdahl's law).\\
 \end{sheettable}
@@ -73,7 +73,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   {Arithmetic intensity $\ArithmeticIntensity$ is the operations done per byte moved. Below the ridge $\RooflineRidgePoint$,
    memory bandwidth $\Bandwidth$ limits the attainable rate $\AttainableComputeRate$. Above it, the peak rate $\PeakRate$ of the precision in use does.}%
   {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run below this bound. For a dense layer at FP16, $\ArithmeticIntensity \approx \BatchSize$ while weights are most of the bytes.
-   When decoding (generating tokens) at batch one, time per token $\ge$ weight bytes $\div \Bandwidth$.\par
+   If decoding (generating) a token reads all weights from HBM, its time is at least weight bytes $\div$ $\Bandwidth$.\par
    H100 peaks, in trillions of operations per second: \val{hpeaksixteen} TFLOP/s at FP16 and \val{hpeakeight} TOPS at INT8. Bandwidth: \val{hbw} TB/s.}%
   {\begin{tikzpicture}[sheet]
      % x: log10(I) -0.3..3.7 -> 30..202 ; y: log10(TFLOP/s) 0..3.5 -> 0..105
@@ -112,7 +112,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   {\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \ParallelFraction/\AcceleratorGain} \;\le\; \frac{1}{1-\ParallelFraction}}%
   {$\ParallelFraction$ is the share of the original time that the accelerator speeds up, and $\AcceleratorGain$ is how
    many times faster it runs.}%
-  {Data loading, work on the host CPU, transfers and kernel launches stay in $1-\ParallelFraction$.}{}
+  {Work that the accelerator leaves unchanged, such as data loading or kernel launches, stays in $1-\ParallelFraction$.}{}
 \vspace{10pt}
 \sheetsec{Bandwidth of each data path (H100 server, GB/s)}
 {\centering
@@ -143,17 +143,17 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
 \ans{Finish}{\val{gops} billion $\div$ \val{yweightgb} GB $=$ \val{yintensity} op/byte, far below \val{ridgeeight}, so bandwidth
   is still the limit. Time: \val{yweightgb} GB $\div$ \val{hbw} TB/s $=$ \val{yfloorms} ms at best, \val{yspeedup}$\times$ faster
   (\val{ycut}\% less time). All of it comes from halving the bytes.}
-\ans{1}{(a) One over (\val{qoneserialfrac} $+$ \val{qonepg}) $=$ \val{qonespeed}$\times$. (b) One over \val{qoneserialfrac} $=$ \val{qoneceiling}$\times$.
+\ans{1}{(a) \val{qonetotal} $\div$ (\val{qoneserialfrac} $+$ \val{qonepg}) $=$ \val{qonespeed}$\times$. (b) \val{qonetotal} $\div$ \val{qoneserialfrac} $=$ \val{qoneceiling}$\times$.
   (c) Data loading, which sets that limit.}
 \ans{2}{(a) \val{edram} $\div$ \val{esram} $=$ \val{dramoversram} reads. (b) First design: \val{qtwonaiveacc} $\times$ \val{edram} $+$
-  \val{qtwomac} $=$ \val{qtwonaive} pJ. Array: \val{qtwosysacc} $\times$ \val{edram} $\div$ \val{qtwowidth} $+$ \val{qtwomac} $=$ \val{qtwosys} pJ, about
-  \val{qtworatio}$\times$ less. (c) Each read serves \val{qtwowidth} MACs.}
+  \val{qtwomac} $=$ \val{qtwonaive} pJ. Array: \val{qtwosysacc} $\times$ \val{edram} $\div$ \val{qtwowidth} $+$ \val{qtwomac} $=$ \val{qtwosys} pJ,
+  \val{qtworatio}$\times$ less. (c) Each operand serves \val{qtwowidth} MACs.}
 \columnbreak
 \ans{3}{(a) The ridge is \val{ridgesixteen} op/byte. LayerNorm and the classifier are below it (bandwidth). The convolution is above it (compute).
   (b) \val{hbw} $\times$ \val{qthreeln} $=$ \val{qthreelnrate}, \val{hbw} $\times$ \val{qthreehead} $=$ \val{qthreeheadrate}, and the peak, \val{qthreeconvrate} TFLOP/s.
-  (c) Fuse LayerNorm with a neighbor. Give the classifier a bigger batch ($\ArithmeticIntensity \approx \BatchSize$).
-  Tune the convolution's shapes and tiles.}
-\ans{4}{(a) HBM traffic near \val{hbw} TB/s and no gaps between kernels: move fewer bytes. (b) Low traffic and gaps between short
+  (c) Fuse LayerNorm with an adjacent kernel. Give the classifier a bigger batch ($\ArithmeticIntensity \approx \BatchSize$).
+  Tune the convolution's dimensions and tile sizes.}
+\ans{4}{(a) HBM traffic near its limit and no gaps between kernels: move fewer bytes. (b) Low traffic and gaps between short
   kernels: fuse them and compile the model. See ``Find the limit, then choose the fix.''}
 \end{answers}
 
@@ -168,7 +168,7 @@ GPT-2 XL (\val{gparams} billion parameters, \val{gweightgb} GB at FP16) generate
 \item Ridge: \val{hpeaksixteen} $\div$ \val{hbw} $=$ \res{\val{ridgesixteen} op/byte}. The intensity is far below it, so
   bandwidth is the limit.
 \item Highest rate: \val{hbw} TB/s $\times$ \val{gintensity} op/byte $=$ \val{gattain} TFLOP/s, only \res{\val{gshare}\% of peak}.
-\item Shortest time: \val{gweightgb} GB $\div$ \val{hbw} TB/s $=$ \res{\val{gfloorms} ms per token}, so at most about \val{gtokens} tokens/s.
+\item Shortest time per token, bytes $\div$ bandwidth: \val{gweightgb} GB $\div$ \val{hbw} TB/s $=$ \res{\val{gfloorms}~ms}.
 \end{steps}
 \takeaway{Compare intensity with the ridge first. If bandwidth is the limit, bytes $\div$ bandwidth gives the shortest time.}
 \end{practicebox}
@@ -190,12 +190,11 @@ Where does the speedup come from?
    running kernels. INT8 cuts the arithmetic from \val{rmathsixteen} to \val{rmatheight} \textmu s at peak rate, so the total barely changes.
    A bandwidth-bound layer gains only if it moves fewer bytes.}{}
 \mistake{``For batch-one serving, buy the chip with the bigger peak.''}%
-  {A dense layer at batch one is limited by bandwidth. An A100 GPU has \val{peakratio}$\times$ a T4's peak (\val{apeak} vs.\
-   \val{tpeak} TFLOP/s) and \val{bwratio}$\times$ its bandwidth (\val{abw} vs.\ \val{tbw} GB/s) at
-   \val{costratio}$\times$ the price. Modeled throughput per dollar is about equal.}{}
+  {Bandwidth sets the highest rate that a dense layer can reach at batch one. An A100 GPU has \val{peakratio}$\times$ the peak
+   and \val{bwratio}$\times$ the bandwidth of a T4 GPU at \val{costratio}$\times$ the price. Modeled throughput per dollar is about equal.}{}
 \mistake{``Weights that do not fit can sit in host memory at little cost.''}%
   {If all \val{gweightgb} GB cross PCIe for each token, the transfer takes at least \val{gweightgb} GB $\div$ \val{lpcie} GB/s $=$
-   \val{offms} ms. Reading them from HBM takes \val{gfloorms} ms, \val{offratio}$\times$ less. Keep weights on the device.}{}
+   \val{offms} ms. The same bound for HBM is \val{gfloorms} ms, \val{offratio}$\times$ less. Use a GPU that holds the weights.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -203,10 +202,10 @@ Where does the speedup come from?
 \item \assumed{} a new accelerator runs \val{qonefrac}\% of a training step's original time \val{qonegain}$\times$ faster. The other
   \val{qoneserial}\% is data loading, which does not change. (a) Find the speedup of the step. (b) What is the highest speedup any
   accelerator could give? (c) What would you fix first?
-\item Use the energy scale on the front. (a) How many 8 KB SRAM reads use as much energy as one DRAM access? (b) \assumed{} one design
-  makes \val{qtwonaiveacc} DRAM accesses for every multiply-accumulate (MAC): 3 reads and 1 write. A \val{qtwowidth}-wide systolic array reads
+\item Use the front's energy scale. (a) How many 8 KB SRAM reads use as much energy as one DRAM access? (b) \assumed{} one design
+  makes \val{qtwonaiveacc} DRAM accesses per multiply-accumulate (MAC). A \val{qtwowidth}-wide systolic array keeps sums on chip and reads
   2 operands from DRAM per \val{qtwowidth} MACs. Arithmetic adds \val{qtwomac} pJ per MAC. Find each design's energy per MAC. (c) Why is the array's lower?
-\item On the H100 at FP16, LayerNorm does \val{qthreeln} op/byte, ResNet-50's dense classifier \val{qthreehead} at batch
+\item On the H100 at FP16, LayerNorm (a normalization kernel) does \val{qthreeln} op/byte, ResNet-50's dense classifier \val{qthreehead} at batch
   \val{qthreebatch}, and its stage-3 convolution \val{qthreeconv}. For each, find (a) the limit (bandwidth or compute), (b) the highest rate, and (c) a fix to try.
 \item A batch-one kernel runs far below peak. What would a profile show, and what would you do, if the limit is (a) bandwidth or
   (b) launch overhead?

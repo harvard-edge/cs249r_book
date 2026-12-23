@@ -43,16 +43,12 @@ def numbers() -> dict:
              runsthreenines=f(runs["threenines"], 0), tgtninety=pct(t90, 0), tgtninetynine=pct(t99, 0),
              tgtthreenines=pct(t999, 1))
     cycle = camp.cycle.to("s").magnitude
-    n.update(runtime=f(camp.run.to("s").magnitude, 0), treset=f(camp.reset.to("s").magnitude, 0), tcycle=f(cycle, 0),
-             hthreenines=f(camp.campaign_time(runs["threenines"]).to("hour").magnitude, 1))
+    n.update(runtime=f(camp.run.to("s").magnitude, 0), treset=f(camp.reset.to("s").magnitude, 0), tcycle=f(cycle, 0))
     # ladder picture: x = 60 * log10(runs) pt, offset so 10 runs sits at x = 0
     for key, cnt in (("lxclean", n20), ("lxninety", runs["ninety"]), ("lxninetynine", runs["ninetynine"]),
                      ("lxthreenines", runs["threenines"])):
         n[key] = f(60 * (math.log10(cnt) - 1), 2)
     n.update(tickten=f(10, 0), tickhundred=f(100, 0), tickthousand=f(1000, 0))
-    # with failures: exact binomial (Clopper-Pearson) lower limit, chapter's BoundWithFailures
-    n.update(nwithfail=f(camp.clean_runs - camp.recorded_failures, 0), pfailpct=pct(camp.lower_bound_with_failures, 1))
-    assert camp.lower_bound_with_failures < p20
 
     # ---- Worked example: what twenty clean runs support, and what a 99 percent claim costs
     expo20 = round(ln_inv, 3) / n20
@@ -79,6 +75,7 @@ def numbers() -> dict:
     # ---- Mistake: twenty against sixteen of twenty (chapter: PolicyComparison)
     cmp_ = Scenarios.LatchCheckpointComparison
     n.update(armruns=f(cmp_.arm_runs, 0), armb=f(cmp_.successes_b, 0), fisherp=f(cmp_.fisher_p, 3),
+             failword=fmt_word(cmp_.arm_runs - cmp_.successes_b),
              phigh=pct(cmp_.p_high, 0), plow=pct(cmp_.p_low, 0), powerpct=pct(cmp_.power, 0),
              perarm=f(cmp_.runs_per_arm, 0))
 

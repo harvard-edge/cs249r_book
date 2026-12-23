@@ -4,7 +4,7 @@
 \input{enforcement_studysheet_numbers}
 \sheetvolume{4}
 \sheetchapter{12}{Safety Enforcement}
-\sheetsources{Numbers from the chapter's mlsysim scenarios for the warehouse mobile manipulator (illustrative profiles); questions marked assumed use new inputs.}
+\sheetsources{Numbers from the chapter's warehouse mobile manipulator (illustrative profiles); questions marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -22,18 +22,17 @@ one \hl{on every control tick}. It passes the command, makes the smallest safe c
   \val{ztick}\,ms, the enforcer checks the state actually reached.}
 \idea{The clear distance is a budget.}{Travel during delays grows with speed, and braking distance with speed
   squared. Tracking error, the gap from the planned position, is checked every tick.}
-\idea{Gravity uses up braking torque.}{As a loaded arm moves down, only the torque not used to hold the load
-  slows it. With half left, the stopping distance doubles.}
-\idea{A barrier must include the stopping distance.}{A barrier $\BarrierFunction$ is a quantity kept at or above
-  zero. If it is distance alone, it sets no limit on torque until contact.}
-\idea{Correct a proposal as little as possible.}{Refuse a broken one, such as a jump in position. Limiting each
-  joint separately can still break a limit they share.}
-\idea{The safety claim rests on rated functions.}{The filter that corrects commands is not safety rated.
-  The drive, scanner, arm and watchdog functions beneath it are.}
+\idea{Gravity uses up braking torque.}{As an arm moves down, only the torque not used to hold the load
+  slows it.}
+\idea{The barrier includes the stopping distance.}{A barrier $\BarrierFunction$ is a quantity kept at or above zero.
+  With the stopping distance in it, torque directly affects how fast it changes.}
+\idea{Correct a proposal as little as possible.}{Refuse a broken one, such as a jump in position.}
+\idea{The safety claim rests on certified functions.}{The filter that corrects commands is not certified for safety.
+  The drive, scanner, arm and watchdog (timeout) functions beneath it are.}
 \end{ideas}
 
 \vspace{8pt}
-\fcard{Finished stopping budget and speed ceiling}%
+\fcard{Stopping budget and speed ceiling}%
   {\begin{gathered}\SpeedAtDetection\PrebrakeDelay + \frac{\SpeedAtDetection^2}{2\CredibleBrakingDeceleration}
      + \SpeedAtDetection\frac{\CredibleBrakingDeceleration}{2\JerkLimit}
      + \LocalizationBound + \ProtectiveClearanceMargin + \TrackingErrorBound \le \ClearDistance\\[3pt]
@@ -45,8 +44,8 @@ one \hl{on every control tick}. It passes the command, makes the smallest safe c
    speed that fits the clear distance $\ClearDistance$, with $\EffectiveBrakingDelay = \PrebrakeDelay +
    \CredibleBrakingDeceleration/2\JerkLimit$ and $\InsetAvailableBrakingDistance$ = $\ClearDistance$ less allowances.}%
   {A proposal waits $\DispatchAdmissionInterval$ between sending and admission. Travel $\SpeedAtDetection\DispatchAdmissionInterval$ uses
-   spare distance; the rest is the reserve. For admission, add $\DispatchAdmissionInterval$ to $\EffectiveBrakingDelay$ and use the
-   unrounded ceiling.}%
+   spare distance; the rest is the reserve. For admission, add $\DispatchAdmissionInterval$ to $\EffectiveBrakingDelay$.
+   Both formulas assume a fixed obstacle and $\SpeedAtDetection > \CredibleBrakingDeceleration^2/\JerkLimit$.}%
   {\begin{tikzpicture}[sheet]
      \foreach \yy/\lab/\pb/\ps in {{24/{limit \val{vdrive}\,m/s}/\val{pdblind}/\val{pdstop}}, {4/{aisle \val{wv}\,m/s}/\val{pablind}/\val{pastop}}}{
        \node[lab, anchor=east] at (54,\yy+6) {\lab};
@@ -72,29 +71,28 @@ one \hl{on every control tick}. It passes the command, makes the smallest safe c
   {}{}
 \fcard{Kinetic barrier}%
   {\BarrierFunction = \AngularClearance - \frac{\JointAngularSpeed^2}{2\NetAngularBrakingDeceleration} \ge 0}%
-  {$\AngularClearance$ is the angle left before contact (tool clearance over $\LeverArmLength$). The second term is the
-   angle needed to stop. At $\BarrierFunction = 0$ the arm needs full braking; below 0 it cannot stop in time.}%
+  {$\AngularClearance$ is the angle to contact (tool clearance over $\LeverArmLength$). The second term is the
+   angle needed to stop. At $\BarrierFunction = 0$ an approaching arm must brake fully; below 0 it stops too late.}%
   {}{}
 \fcard{Least-change projection}%
   {\CertifiedControlAction = \NominalControlCommand - \BarrierProjectionMultiplier\BarrierConstraintNormal,
    \quad \BarrierProjectionMultiplier = \max\!\left(0, \frac{\BarrierConstraintNormal^\top\NominalControlCommand - \BarrierConstraintBound}{\|\BarrierConstraintNormal\|^2}\right)}%
-  {Torques $\ControlInput$ are safe if their sum, weighted by $\BarrierConstraintNormal$, is at most $\BarrierConstraintBound$:
-   $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$. A safe proposal $\NominalControlCommand$ is unchanged
-   ($\BarrierProjectionMultiplier = 0$); an unsafe one moves to the nearest safe point, $\CertifiedControlAction$.}%
-  {This holds only if the result is inside the actuator limits.}{}
+  {Torques $\ControlInput$ are safe if $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$, a weighted sum limited by the
+   control barrier function (cbf). A safe proposal $\NominalControlCommand$ is unchanged
+   ($\BarrierProjectionMultiplier = 0$); an unsafe one moves to the nearest safe point, $\CertifiedControlAction$, which must be inside the actuator limits.}%
+  {}{}
 
 \vspace{7pt}
 \sheetsec{Fallback ladder: pick the rung that fits}
 \begin{sheettable}{@{}l L@{}}
 \thead{Rung} & \thead{Selected when}\\ \midrule
-\texttt{PROJECT}: correct & the proposal is fresh and a safe torque exists\\
-\texttt{HOLD}: stay still & lease or heartbeat lost \emph{at standstill}\\
-\texttt{STOP}: brake & \emph{in motion}, lease or heartbeat lost, tracking error past $\TrackingErrorBound$, or no safe torque\\
+\texttt{PROJECT}: correct & a safe torque exists and no row below applies\\
+\texttt{HOLD}: stay still & \emph{at standstill}: lease or heartbeat lost\\
+\texttt{STOP}: brake & \emph{in motion}: lease or heartbeat lost, tracking error past $\TrackingErrorBound$, or no safe torque\\
 \texttt{INHIBIT}: cut torque & the enforcer's microcontroller (MCU) fails\\
 \end{sheettable}
 \par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}A lease limits how long a command stays valid; a heartbeat is
-the main computer's ``still running'' signal. \texttt{INHIBIT} is separate hardware; a moving base then coasts until its brakes set. The others
-need the MCU and working drives.\par}
+the main computer's ``still running'' signal. Only \texttt{INHIBIT} works without the MCU; a moving base then coasts until its brakes set.\par}
 \vspace{8pt}
 \sheetsec{What the barrier assumes}
 The barrier protects only while its model, sensing, torque and timing assumptions hold. Tracking error and $\BarrierFunction$ use one position estimate, so neither can reveal an error in it.
@@ -105,7 +103,7 @@ The barrier protects only while its model, sensing, torque and timing assumption
 \begin{answers}
 \ans{Finish}{\val{wblind} + \val{wstop} + \val{wlocmar} + \val{yeps} = \res{\val{ytotal}\,mm}. Spare \val{yspare} less dispatch
   travel \val{wdatravel} leaves \res{\val{yreserve}\,mm}. With $\InsetAvailableBrakingDistance$ = \val{yavail}\,mm and a \val{wteffd}\,ms delay,
-  $\val{yrootd} - \val{wataud} \approx$ \res{\val{yvmaxd}\,m/s}. (Omitting $\DispatchAdmissionInterval$ gives \val{yvmax}, too fast to admit.)
+  $\val{yrootd} - \val{wataud} \approx$ \res{\val{yvmaxd}\,m/s}.
   The enforcer checks $\TrackingErrorBound$; past it in motion, it selects \texttt{STOP} (Fallback ladder).}
 \ans{1}{Gravity takes $\val{qfracdec}\times\val{tmax}$ = \val{qbias}\,N$\cdot$m. (a) $(\val{tmax} - \val{qbias})/\val{jin}$ = \res{\val{qalpha}\,rad/s$^2$}.
   (b) $\val{lever} \times \val{omega}^2$ over twice \val{qalpha} = \res{\val{qtool}\,mm}. (c) \val{one}/\val{qremainfrac} = \res{\val{qratio}} times the
@@ -116,8 +114,8 @@ The barrier protects only while its model, sensing, torque and timing assumption
   unchanged (Least-change projection).}
 \ans{3}{(a) \texttt{HOLD}: it is already still. (b) \texttt{STOP}: it can still brake; \texttt{INHIBIT} would let it
   coast. (c) \texttt{INHIBIT}: the other three need the MCU (Fallback ladder).}
-\ans{4}{\res{$\LocalizationBound$}. Both checks use the same drifted position, so the error is in localization, not tracking. Size it
-  for the worst unnoticed drift, not this one gap (What the barrier assumes).}
+\ans{4}{\res{$\LocalizationBound$}. Both checks use the same drifted position, so the error is in localization. Size it
+  for the worst unnoticed drift (What the barrier assumes).}
 \end{answers}
 
 \begin{leftcol}
@@ -147,20 +145,20 @@ $\TrackingErrorBound$ = \val{weps}\,mm. Dispatch wait $\DispatchAdmissionInterva
 \assumed{} worn tires double $\TrackingErrorBound$ to \val{yeps}\,mm. Nothing else changes.\par\vspace{4pt}
 \textbf{Given:} delay travel \val{wblind}\,mm and stop \val{wstop}\,mm.\par
 \textbf{You:} find the total, the reserve after dispatch, and the admission ceiling. Which allowance does the enforcer check every
-tick, and what does it do if a moving base exceeds that allowance?\par\vspace{14pt}
+tick, and what does it do if a moving base exceeds it?\par\vspace{14pt}
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``The speed passed the force limit, so every handover is safe.''}%
+\mistake{``This speed meets the force limit, so every handover is safe.''}%
   {The modeled peak force is speed $\times\sqrt{\text{stiffness}\times\text{mass}}$, with \val{khand}\,kN/m for the hand. A free
-   \val{mhand}\,kg hand recoils, so use the reduced mass, (1/\val{mhand} + 1/\val{meff})$^{-1}$ = \val{mred}\,kg. At
+   \val{mhand}\,kg hand recoils from the \val{meff}\,kg arm, so use the reduced mass, (1/\val{mhand} + 1/\val{meff})$^{-1}$ = \val{mred}\,kg. At
    \val{vhand}\,m/s that gives \val{ffree}\,N, under the \val{crit}\,N limit. A hand trapped against a rack cannot recoil, so
-   the arm's full \val{meff}\,kg counts: \val{fclamp}\,N. The speed passes only where the hand cannot be trapped.}{}
+   the arm's full mass counts: \val{fclamp}\,N. The speed is acceptable only where the hand cannot be trapped.}{}
 \mistake{``Clearance is positive at every tick, so the base is safe.''}%
   {The base keeps moving while the drive holds each command for a \val{ztick}\,ms tick. At \val{zv}\,m/s and up to
    \val{za}\,m/s$^2$ it can travel speed $\times$ tick + acceleration $\times$ tick$^2$/2 = \val{zdrift}\,mm. Subtract this from the
-   checked clearance. A kinetic barrier needs its own bound on how far $\BarrierFunction$ can change in a tick.}{}
+   checked clearance.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -171,10 +169,10 @@ tick, and what does it do if a moving base exceeds that allowance?\par\vspace{14
 \item \assumed{} two joint torques must satisfy $\BarrierConstraintNormal^\top \ControlInput \le \BarrierConstraintBound$, with $\BarrierConstraintNormal$ = [\val{na}, \val{nb}] and
   $\BarrierConstraintBound$ = \val{bnd}\,N$\cdot$m. The motor limits are $\pm$\val{ulim}\,N$\cdot$m. What does the enforcer send for a proposal
   $\NominalControlCommand$ of (a) [\val{qua}, \val{qub}] and (b) [\val{qva}, \val{qvb}]\,N$\cdot$m?
-\item Which rung of the fallback ladder is selected, and why? (a) The \val{lease}\,ms lease runs out while the base is parked. (b) It runs out while the base moves at
-  \val{wv}\,m/s. (c) The MCU stops and misses its \val{watchdog}\,ms watchdog timer.
+\item Which fallback rung is selected, and why? (a) The \val{lease}\,ms lease runs out while the base is parked. (b) It runs out while the base moves at
+  \val{wv}\,m/s. (c) The MCU stalls, and its \val{watchdog}\,ms watchdog timer runs out.
 \item Tracking error stays within $\TrackingErrorBound$ and the barrier stays positive. Yet a safety lidar (laser range sensor) shows the base closer to the
-  rack than its wheel-based position estimate does. Which allowance must grow, and why not $\TrackingErrorBound$?
+  rack than its wheel-based position estimate does. Which allowance must cover this error, and why not $\TrackingErrorBound$?
 \end{qs}
 \end{rightcol}
 \end{document}

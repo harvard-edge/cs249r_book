@@ -1,7 +1,7 @@
 """Numbers for the Trajectory Fine-Tuning study sheet (Volume III, Chapter 16).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(SelectedTargetAccounting, PackingOccupancy, DistributionBounds,
+(SelectedTargetAccounting, DistributionBounds,
 PreferenceMargin, AdapterStateInventory), and written as \\setnum{key}{value} to
 fine_tuning_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
@@ -85,11 +85,6 @@ def numbers() -> dict:
     n.update(rh=f"{h}", reps=pct(eps), repsfrac=fx(eps, 2), ru=f"{u:.0f}", rref=fx(ref_bound, 0),
              rlrn=fx(lrn_bound, 1))
 
-    # ---- Mistake: packing (chapter: PackingOccupancy, EightExamplePackingBatch)
-    pk = SC.EightExamplePackingBatch.result
-    near(pk.padded_occupancy, pk.mean_length / pk.longest, 1e-12)
-    n.update(pkpad=pct(pk.padded_occupancy, 1), pkpack=pct(pk.packed_occupancy, 1))
-
     # ---- Mistake: the preference score (chapter: PreferenceMargin, RepairPreferencePair)
     pp, pp2 = SC.RepairPreferencePair, SC.RepairPreferencePairDoubledBeta
     dw = pp.policy_preferred - pp.reference_preferred
@@ -124,7 +119,7 @@ def numbers() -> dict:
     near(full_gb, run.full_state.to("GB").magnitude, 1e-9)
     kept = lora_gb / full_gb
     near(kept, run.adapter_kept_share, 0.001)
-    n.update(adbase=fx(base / 1e9, 0), adrank=f"{run.adapter_rank}", adfrac=pct(adapters / base, 2),
+    n.update(adbase=fx(base / 1e9, 0), adfrozenb=fx(frozen_b, 0), adtrainb=fx(trained_b, 0), adfrac=pct(adapters / base, 2),
              adbasegb=fx(base_gb, 0), adadaptgb=fx(adapter_gb, 2), adfull=fx(full_gb, 0), adkept=pct(kept, 1))
 
     # ---- Check yourself

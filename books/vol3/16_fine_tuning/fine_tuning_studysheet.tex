@@ -22,14 +22,15 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
   tool schemas (call formats) and permissions. The runtime software enforces what weights cannot guarantee.}
 \idea{Train only on selected responses.}{The rest stays in the input as context. Training on observations teaches the
   model to invent tool results. Never add a stop token (end marker) to a cut-off response.}
-\idea{Rebuild the input the model saw.}{Keep what was delivered, in arrival order, and nothing that arrived later. If old turns
-  are pruned or summarized, store the $\TurnHorizon$ model calls separately, at up to $(\TurnHorizon+1)/2$ times the tokens.}
+\idea{Rebuild the input the model saw.}{Keep exactly what it received, in order. If old turns are pruned or
+  summarized, store the $\TurnHorizon$ calls separately. If each call adds equally many tokens, storage grows up to
+  $(\TurnHorizon+1)/2$ times.}
 \idea{Three choices are independent.}{Choose the objective (imitation or preference), the behavior source (such as recordings
   or a teacher) and the artifact (all weights or a small adapter). Re-evaluate after changing any.}
-\idea{Where error is measured matters.}{Recordings can miss states the model reaches by its own actions. Train on
-  recoveries from injected faults, and have an expert label the states it visits (dataset aggregation, DAgger).}
-\idea{Release on closed-loop acceptance.}{Compare losses only under the same mask and data split. Test old and new
-  models on the same tasks for acceptance, cost per accepted task, calls to renamed tools, and retained skills.}
+\idea{Where error is measured matters.}{Recordings can miss states the model's own actions lead to. Train on
+  recoveries from injected faults, and have an expert label states the model visits (dataset aggregation, DAgger).}
+\idea{Release on closed-loop acceptance.}{Compare losses only on the same unseen tokens and mask. On the same tasks
+  and budgets, compare acceptance, valid calls, calls to renamed tools, cost per accepted task, and old skills.}
 \end{ideas}
 
 \vspace{10pt}
@@ -57,17 +58,17 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
 \fcard{Masked loss and dilution}%
   {\MaskedFinetuningLoss = -\frac{1}{\ActiveTargetTokenCount}\sum_{t} \PositionLossMask_{t}\log\Policy(\SequenceToken_t\mid\TokenPrefix)}%
   {This supervised fine-tuning (SFT) loss averages over the $\ActiveTargetTokenCount$ target tokens ($\PositionLossMask_{t}=1$) among $\SequenceLength$ stored tokens.
-   \mbox{$\Policy(\SequenceToken_t\mid\TokenPrefix)$} is the model's probability for token $\SequenceToken_t$ given the earlier tokens.
+   \mbox{$\Policy(\SequenceToken_t\mid\TokenPrefix)$} is the probability that the model with weights $\ModelParameters$ gives token $\SequenceToken_t$ after the earlier tokens.
    Without the mask, the average covers all $\SequenceLength-1$ predictions, and each target's weight is $(\SequenceLength-1)/\ActiveTargetTokenCount$ times smaller (dilution).}%
-  {Position $\TokenIndex-1$ predicts token $\TokenIndex$, so its output takes mask $\PositionLossMask_{t}$.}{}
+  {}{}
 \fcard{Imitation regret}%
   {\begin{gathered}
      \text{recorded states: extra cost} \le \min\{\TurnHorizon,\ \TurnHorizon^2\ReferenceStateDisagreementRate\}\\
      \text{model's own states: extra cost} \le \min\{\TurnHorizon,\ \DeviationDisadvantage\TurnHorizon\LearnerStateDisagreementRate\}
    \end{gathered}}%
-  {The model imitates an expert for $\TurnHorizon$ steps, each costing at most 1. It disagrees with the expert at rate
-   $\ReferenceStateDisagreementRate$ on recorded states and $\LearnerStateDisagreementRate$ on states it reaches itself.
-   One slip adds at most $\DeviationDisadvantage$ if the expert then takes over.}%
+  {The model imitates an expert for $\TurnHorizon$ steps, each costing 0 to 1. Regret is its expected extra cost over the expert's. It disagrees with the expert at rate
+   $\ReferenceStateDisagreementRate$ on states recorded from the expert and $\LearnerStateDisagreementRate$ on states it reaches itself.
+   One slip adds at most $\DeviationDisadvantage$ if the expert takes over.}%
   {At equal rates, below both caps, the first is $\TurnHorizon/\DeviationDisadvantage$ times the second. The first reaches its cap at
    $\TurnHorizon = 1/\ReferenceStateDisagreementRate$. If one slip can spoil the task, $\DeviationDisadvantage$ nears $\TurnHorizon$ and the second is no better.}%
   {\begin{tikzpicture}[sheet]
@@ -83,7 +84,7 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
      \node[lab, anchor=west] at ({35+\val{rh}*\xs},{1.5*\val{rlrn}+5}) {own: \val{rlrn}};
      \node[small, anchor=east] at (27,0) {0};
      \node[small, anchor=south west] at (33,44) {extra-cost bound};
-     \node[small, anchor=north east] at (185,-3) {horizon $\TurnHorizon$};
+     \node[small, anchor=north east] at (185,-3) {steps $\TurnHorizon$};
      \node[note, anchor=north west] at (30,-3) {\val{rh} steps, \val{reps}\% disagreement, $\DeviationDisadvantage=\val{ru}$};
    \end{tikzpicture}}
 \fcard{Direct preference optimization (DPO)}%
@@ -98,7 +99,7 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
 \backside
 \begin{answers}
 \ans{Finish}{Share: \val{wk} $\div$ \val{ystored} = \val{yshare}\%. Dilution: \val{ypred} $\div$ \val{wk} =
-  \val{ydil}$\times$. No: every token still runs through attention.}
+  \val{ydil}$\times$. No: the model still processes every token.}
 \ans{1}{(a) Recorded: \val{qhsq} $\times$ \val{qefrac} = \val{qref}. Own: \val{qu} $\times$ \val{qh} $\times$ \val{qefrac}
   = \val{qlrn}. Ratio: \val{qgap}$\times$, or $\TurnHorizon/\DeviationDisadvantage$. (b) \val{qlrn} $\div$ \val{qhsq} =
   \val{qmatch}\%. (c) When $\TurnHorizon\ReferenceStateDisagreementRate$ reaches one, at \val{qsat} steps. Beyond that the bound is just $\TurnHorizon$ and tells you nothing
@@ -110,8 +111,8 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
   \val{bex}\%. (b) Token: still \val{btok}\%, for the same targets. Example: \val{bpieces} of
   \val{bsplitn} = \val{bexsplit}\% (Weight of one record in a batch). (c) Half of \val{bpnext} (the calls plus one), or \val{bpexp}$\times$
   (Rebuild the input the model saw).}
-\ans{4}{(a) No. A's loss averages mostly observation tokens, B's only targets. (b) Recompute both on one held-out
-  split with the same mask and normalization. (c) Closed-loop trials on the same held-out tasks, scored on the four measures in Release on closed-loop acceptance.}
+\ans{4}{(a) No. A's loss averages all predicted tokens, B's only targets. (b) Recompute both on the same unseen
+  tokens with the same mask and averaging. (c) Closed-loop trials on the same unseen tasks and budgets, scored on the five measures in Release on closed-loop acceptance.}
 \end{answers}
 
 \begin{leftcol}
@@ -138,7 +139,7 @@ kept as context here), \val{wresp} response tokens (\val{wrefused} of them a ref
 \item Target share: \val{wk} $\div$ \val{wstored} = \res{\val{wshare}\%} of the input.
 \item Dilution without a mask: \val{wpred} $\div$ \val{wk} = \res{\val{wdil}$\times$}. Each target's weight would be \val{wdil} times smaller.
 \end{steps}
-\takeaway{The mask chooses which tokens the model learns to produce. It saves almost no compute, because every token still runs through attention.}
+\takeaway{The mask chooses which tokens the model learns to produce. It saves almost no computation, because the model still processes every token.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -146,21 +147,22 @@ kept as context here), \val{wresp} response tokens (\val{wrefused} of them a ref
 \begin{practicebox}\boxtitle{What if the observations double?}
 The tool output in the same record grows to \val{yobs} tokens. Nothing else changes.\par\vspace{4pt}
 \textbf{Given:} the record now stores \val{wstored} + \val{wobs} = \val{ystored} tokens, with \val{ypred} predictions.\par
-\textbf{You:} find the target share and the dilution without a mask. Does masking now save much compute? Why?\par\vspace{24pt}
+\textbf{You:} find the target share and the dilution without a mask. Does masking save much computation? Why?\par\vspace{24pt}
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Packing is just a speedup; it does not change what is learned.''}%
-  {Packing puts several examples in one row. It fills \val{pkpack}\% of the chapter's batch, against \val{pkpad}\% with padding. But an ordinary causal mask
-   lets later examples read earlier ones, which changes what is learned. Use block-diagonal attention (each example sees only itself),
-   reset labels and positions, and test outputs against an unpacked run.}{}
+  {Packing puts several examples in one row. With ordinary attention, a token also
+   reads the examples before its own, changing what is learned. Use block-diagonal attention (each example sees only itself),
+   restart position numbers in each, and never train one example to predict the next.}{}
 \mistake{``A pair score of \val{dpsig} means a \val{dpsigpct}\% chance of success.''}%
-  {With scores $\PreferredReferenceRelativeScore$ = \val{dpdw} and $\DispreferredReferenceRelativeScore$ = $\val{dpdl}$, $\PreferenceScale$ = \val{dpbeta} gives $\PreferenceMargin$ = \val{dpz} and
+  {With $\PreferredReferenceRelativeScore$ = \val{dpdw} and $\DispreferredReferenceRelativeScore$ = $\val{dpdl}$, $\PreferenceScale$ = \val{dpbeta} gives $\PreferenceMargin$ = \val{dpz} and
    $\SigmoidFunction(\PreferenceMargin)=\val{dpsig}$, but $\PreferenceScale$ = \val{dpbetatwo} gives \val{dpztwo} and \val{dpsigtwo}. A training setting ($\PreferenceScale$) changes the score, so it is not a success rate.}{}
 \mistake{``Training \val{adfrac}\% of the weights takes \val{adfrac}\% of the memory.''}%
-  {An adapter adds few weights, but the frozen base stays in memory. An \val{adbase}-billion-parameter model with rank-\val{adrank} adapters
-   keeps \val{adbasegb} GB of base and \val{adadaptgb} GB of adapter state, \val{adkept}\% of the \val{adfull} GB of parameter state in full training.}{}
+  {The frozen base stays in memory. In an \val{adbase}-billion-weight model, a frozen weight takes \val{adfrozenb} bytes and a trained
+   one takes \val{adtrainb}, with its gradient and optimizer values. The base (\val{adbasegb}~GB) and adapters (\val{adadaptgb}~GB) take \val{adkept}\% of
+   full training's \val{adfull}~GB.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -171,9 +173,9 @@ The tool output in the same record grows to \val{yobs} tokens. Nothing else chan
   (c) At \val{qe}\%, at what $\TurnHorizon$ is the first capped?
 \item A repair agent should (i) inspect the failing test before editing, (ii) call \texttt{read\_file} with its renamed
   argument \texttt{target\_uri}, and (iii) never write outside the workspace. Which of the three homes fits each? Why?
-\item \assumed{} a batch holds one repair trace (\val{batchlong} targets) and \val{batchcount} separate lookup records (\val{batchshort} targets each).
+\item \assumed{} a batch has one repair trace (\val{batchlong} targets) and \val{batchcount} lookup records (\val{batchshort} each).
   (a) What is the trace's loss share under token and example averaging? (b) What if it is split into \val{bpieces} per-call records
-  of \val{bpiece} targets? (c) If each call adds equally many tokens and drops none, by what factor does storage grow?
+  of \val{bpiece} targets? (c) If each call adds equally many tokens and drops none, by what factor does the trace's storage grow?
 \item Checkpoint A was trained with loss on all tokens, B with a mask. A shows the lower training loss.
   (a) Does that show A is better? (b) How would you compare the losses fairly? (c) What evidence decides the release?
 \end{qs}

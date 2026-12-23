@@ -4,32 +4,33 @@
 \input{planning_studysheet_numbers}
 \sheetvolume{4}
 \sheetchapter{11}{Trajectory Planning}
-\sheetsources{Numbers from the chapter's mlsysim scenarios for the warehouse mobile manipulator and its Panda-class seam joint (illustrative profiles); questions marked assumed use new inputs.}
+\sheetsources{Numbers from the chapter's illustrative arm and seam joint; questions marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
 A target position does not tell a moving robot how to get there. A plan also needs \hl{timing}, a smooth join
-to the motion already under way, and a \hl{stop that runs without the planner} if the next plan is late. Motion
-cannot be undone, so a plan is admitted only if its stop fits in the free distance ahead.
+to the motion already under way, and a \hl{stop that runs without the planner} if the next plan is late. A moving robot cannot stop
+instantly, so a plan is admitted (allowed to run) only if its stop fits in the free distance.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Generators only propose.}{A searched path has no timing, an optimizer may not finish in time, and a learned
-  chunk (a short run of joint targets) needs limit and seam checks. The safety microcontroller (MCU) decides.}
-\idea{Plan requests overlap.}{On this arm, a new plan takes longer than the renewal period. Its
-  camera data must still be valid at handoff. The lease, permission to follow a plan, ends unless a new plan renews it.}
+\idea{Planners only propose.}{A searched path has no timing, an optimizer may finish late, and a learned
+  chunk (a short run of joint targets) needs limit checks. The safety
+  microcontroller (MCU) decides what runs.}
+\idea{Plan requests overlap.}{On this arm, preparing a plan takes longer than the time between plans. The lease is
+  permission to follow a plan, and only a newly admitted plan renews it.}
 \idea{A tool speed limit does not limit joint speed.}{Near a singularity, such as a straight elbow, a modest tool
   speed along the arm needs fast joints. Damping caps the joint rate but makes the tool less accurate.}
 \idea{Join chunks smoothly at the seam.}{Where one chunk replaces another, match position, velocity and acceleration
   (C$^2$). Plan from the state projected to the seam, because the joint keeps moving during computation.}
 \idea{Smooth stops are longer.}{A limit on jerk, the rate of change of acceleration, makes braking build up
-  gradually. At the same peak deceleration the robot travels farther, as if it reacted later.}
-\idea{Each deadline has its own stop.}{If the lease runs out, the arm stops from its measured state. The stop stored
-  with the plan begins at the commitment time, unless a new plan is admitted by the earlier admission cutoff.}
+  gradually. At equal peak deceleration, the stop is longer.}
+\idea{Each deadline has its own stop.}{If the lease runs out, the arm stops from its measured state. Otherwise its
+  stored stop begins at the commitment time, when braking is due, unless a new plan is admitted by an earlier cutoff.}
 \end{ideas}
 
 \vspace{5pt}
@@ -37,7 +38,8 @@ cannot be undone, so a plan is admitted only if its stop fits in the free distan
   {\ReplacementLatency = \DispatchObservationAge + \DispatchAdmissionInterval,
    \qquad \HandoffExceedanceProbability \le \frac{\MissionExceedanceBudget}{\MissionHandoffCount}}%
   {$\ReplacementLatency$ runs from camera capture to admission: $\DispatchObservationAge$ before the request is dispatched and
-   $\DispatchAdmissionInterval$ after it. Divide $\ReplacementLatency$ by the renewal period (the time between new plans) and round up to get the requests in flight (being worked on at once).\par\vspace{2pt}
+   $\DispatchAdmissionInterval$ after it. Divide $\ReplacementLatency$ by the time between plans and round up to get the
+   requests in flight (being worked on at once).\par\vspace{2pt}
    A mission has $\MissionHandoffCount$ handoffs. If each is late with probability at most $\HandoffExceedanceProbability$,
    the chance of any late handoff stays within $\MissionExceedanceBudget$.}%
   {}%
@@ -48,7 +50,7 @@ cannot be undone, so a plan is admitted only if its stop fits in the free distan
      \node[small] at ({\val{pxage}+\val{pxadmit}/2},6) {\val{admitms}};
      \node[note, anchor=west] at ({\val{pxage}+\val{pxadmit}+2},6) {\val{latms}\,ms};
      \draw[dim, dashed] (\val{pxrenew},-4) -- (\val{pxrenew},20);
-     \node[small, anchor=south] at (\val{pxrenew},20) {renewal \val{renewms}\,ms};
+     \node[small, anchor=south] at (\val{pxrenew},20) {a new plan every \val{renewms}\,ms};
      \draw[dim, dashed] (\val{pxlease},-4) -- (\val{pxlease},20);
      \node[small, anchor=north west] at ({\val{pxlease}-3},-6) {lease \val{leasems}\,ms};
      \node[note, anchor=north west] at (0,-4) {age};
@@ -58,55 +60,47 @@ cannot be undone, so a plan is admitted only if its stop fits in the free distan
 \begin{rightcol}
 \fcard{Joint rate near a singularity}%
   {\begin{gathered}\|\GeneralizedVelocities\| = \frac{\ToolSpeedLimit}{\SmallestJacobianSingularNumber}\\[2pt]
-   \text{damped: } \|\GeneralizedVelocities\| = \frac{\SmallestJacobianSingularNumber\,\ToolSpeedLimit}{\SmallestJacobianSingularNumber^2+\InverseKinematicsDamping^2}
-   \le \frac{\ToolSpeedLimit}{2\InverseKinematicsDamping}\end{gathered}}%
-  {$\|\GeneralizedVelocities\|$ is the size of the joint-rate vector. $\ToolSpeedLimit$ is the tool speed in the weakest
-   direction, where the joints move it least. $\SmallestJacobianSingularNumber$ is the smallest singular value of the Jacobian, the
-   matrix that turns joint rates into tool velocity. $\InverseKinematicsDamping$ is the chosen damping. With two joints, one turns at
+   \text{damped: } \|\GeneralizedVelocities\| = \frac{\SmallestJacobianSingularNumber\,\ToolSpeedLimit}{\SmallestJacobianSingularNumber^2+\InverseKinematicsDamping^2}\end{gathered}}%
+  {$\|\GeneralizedVelocities\|$ is the size of the joint-rate vector. $\ToolSpeedLimit$ is the speed of the tool center
+   point (TCP) in the direction where the joints move it least. $\SmallestJacobianSingularNumber$, the smallest singular value of the Jacobian (the matrix from joint rates to tool velocity), is near zero at a singularity. $\InverseKinematicsDamping$ is the damping. With two joints, one turns at
    $\|\GeneralizedVelocities\|/\sqrt{2}$ or more.}%
-  {A capped rate can still exceed the joint limit, \val{qdmax}\,rad/s.}{}
+  {The joint speed limit is \val{qdmax}\,rad/s.}{}
 \fcard{Seam torque and the C$^2$ bridge}%
   {\begin{gathered}\SeamStepTorque = \EffectiveJointInertia\,\frac{\FiniteChange\JointVelocity}{\SamplingPeriod}\\[2pt]
    \JointAcceleration_{\text{peak}} = \frac{1.5\,\FiniteChange\JointVelocity}{\SeamBridgeDuration}, \qquad
    |\JointJerk|_{\text{peak}} = \frac{6\,\FiniteChange\JointVelocity}{\SeamBridgeDuration^2}\end{gathered}}%
-  {The first line closes a velocity gap $\FiniteChange\JointVelocity$ in one control tick $\SamplingPeriod$. The second uses a
+  {Torque $\SeamStepTorque$ closes a velocity gap $\FiniteChange\JointVelocity$ in one control tick $\SamplingPeriod$. The second line uses a
    symmetric quintic (fifth-degree) bridge lasting $\SeamBridgeDuration$, with zero acceleration at both ends.\par\vspace{2pt}
-   Acceleration times the joint's inertia $\EffectiveJointInertia$ gives torque. Jerk $\JointJerk$ times $\EffectiveJointInertia$ gives
-   torque rate, which must not exceed $\TorqueRateLimit$. In $\EffectiveJointInertia = \LoadInertia + \GearReductionRatio^2\RotorInertia$,
-   the gear ratio $\GearReductionRatio$ multiplies the rotor's inertia by its square.}%
+   Joint inertia $\EffectiveJointInertia$ times acceleration gives torque, and times jerk $\JointJerk$ gives torque rate, limited to $\TorqueRateLimit$.}%
   {Seam joint: $\EffectiveJointInertia$ = \val{jeff}\,kg$\cdot$m$^2$ (rotor only), rated torque \val{rated}\,N$\cdot$m,
-   $\TorqueRateLimit$ = \val{taudmax}\,N$\cdot$m/s. Halving $\SeamBridgeDuration$ quadruples the torque rate.}{}
-\fcard{Jerk-limited stop and the stall runway}%
+   $\TorqueRateLimit$ = \val{taudmax}\,N$\cdot$m/s. }{}
+\fcard{Jerk-limited stop}%
   {\begin{gathered}\StoppingDistance = \frac{\SpeedAtDetection^2}{2\ProfileAccelerationBound} + \frac{\SpeedAtDetection\,\ProfileAccelerationBound}{2\JerkLimit}\\[2pt]
    \SpeedAtDetection \times (\ChunkLease + \text{response delay}) + \StoppingDistance \le \ClearDistance\end{gathered}}%
-  {The first term is braking from steady speed $\SpeedAtDetection$ at the peak deceleration $\ProfileAccelerationBound$. The
-   second is extra travel, because the jerk limit $\JerkLimit$ makes deceleration ramp up and down.\par\vspace{2pt}
-   If the planner stalls, the arm keeps its speed until the lease $\ChunkLease$ runs out and the brakes respond (MCU tick, bus, brake onset).
+  {The first line is the shortest stop within both limits. Its first term is braking from steady speed $\SpeedAtDetection$ at peak deceleration $\ProfileAccelerationBound$. The second is extra travel, because the jerk limit $\JerkLimit$ makes deceleration ramp up and down.\par\vspace{2pt}
+   If the planner stalls, the arm keeps its speed until the lease $\ChunkLease$ runs out and the brakes respond.
    All the travel must fit in the free path $\ClearDistance$.}%
-  {The first line holds when $\SpeedAtDetection \ge \ProfileAccelerationBound^2/\JerkLimit$, so that the stop reaches $\ProfileAccelerationBound$.}{}
+  {The first line holds when $\SpeedAtDetection \ge \ProfileAccelerationBound^2/\JerkLimit$, so the stop reaches $\ProfileAccelerationBound$.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
 \ans{Finish}{(a) Stop \val{mbrake} + \val{mramp} = \res{\val{mstop}\,mm}. Adding \val{wtravel}\,mm gives \res{\val{mtotal}\,mm},
-  \val{mover}\,mm too far, so refuse. Without the jerk term the total is \val{mnojerk}\,mm, which
-  appears to fit. (b) No. Removing the whole lease saves only \val{leasemm}\,mm.
-  (c) Yes, barely. Response travel falls to \val{mftravel}\,mm, and \val{mftravel} + \val{mfbrake} + \val{mframp} = \res{\val{mftotal}\,mm}.
-  Nothing is left for sensing and model errors. See Jerk-limited stop and the stall runway.}
+  \val{mover}\,mm too far, so refuse.  (b) Yes, barely. The total is \val{mftravel} + \val{mfbrake} + \val{mframp} = \res{\val{mftotal}\,mm}.
+  Almost nothing is left for sensing and model errors. See Jerk-limited stop.}
 \ans{1}{(a) Peak acceleration is \val{qacc}\,rad/s$^2$, so torque is \val{jeff} $\times$ \val{qacc} = \res{\val{qpeak}\,N$\cdot$m}. Peak jerk is
   \val{qjerk}\,rad/s$^3$, so torque rate is \val{jeff} $\times$ \val{qjerk} = \res{\val{qrate}\,N$\cdot$m/s}. (b) No. The torque is under \val{rated}\,N$\cdot$m, but the
-  rate is \val{qratio}$\times$ its limit. (c) Set the torque rate to its limit:
-  $\SeamBridgeDuration = \sqrt{\val{six}\,\EffectiveJointInertia\,\FiniteChange\JointVelocity/\TorqueRateLimit}$ = \res{\val{qshortest}\,ms}. See Seam torque and the C$^2$ bridge.}
+  rate is \val{qratio}$\times$ its limit. See Seam torque and the C$^2$ bridge.}
 \columnbreak
 \ans{2}{(a) \val{qtool}\,m/s $\div$ \val{sigmam}\,m = \res{\val{qundamped}\,rad/s}. (b) $\val{sigmam}\times\val{qtool}/(\val{sigmam}^2+\val{lambdam}^2)$ = \res{\val{qdamped}\,rad/s}.
-  (c) Yes, in both cases. Divide by $\sqrt{\val{two}}$: one joint turns at \val{qundone} or \val{qdampone}\,rad/s or faster, and the limit is \val{qdmax}.
+  (c) Yes, both times. One joint turns at $\|\GeneralizedVelocities\|/\sqrt{\val{two}}$ or more, about \val{qundone} or \val{qdampone}\,rad/s,
+  and the limit is \val{qdmax}.
   The planner must slow the tool. See Joint rate near a singularity.}
 \ans{3}{(a) \val{qshiftmin}\,min $\times$ \val{minsec}\,s/min $\times$ \val{qhz}\,Hz = \res{\val{qhandoffs}}. (b) $\val{qmission}$ $\div$ \val{qhandoffs} $\approx$ \res{$\val{qeps}$}.
-  (c) \val{latms} $\div$ \val{renewms}\,ms, rounded up, is \res{\val{inflight}}. See Replacement latency.}
-\ans{4}{(a) \val{lspeed}\,rad/s $\times$ \val{ldelay}\,ms = \val{lgap}\,rad, so the plan started from an old position. Plan from the state projected
-  to the seam. (b) Acceleration does not match. Torque steps by \val{jeff} $\times$ \val{ljump} = \res{\val{ltorque}\,N$\cdot$m}.
-  Fit a C$^2$ bridge and check its limits. See the key idea on joining chunks.}
+  (c) \val{latms}\,ms $\div$ \val{renewms}\,ms (one period at \val{qhz}\,Hz), rounded up, is \res{\val{inflight}}. See Replacement latency.}
+\ans{4}{\val{lspeed}\,rad/s $\times$ \val{ldelay}\,ms = \val{lgap}\,rad, so the plan started from an old position. Plan from the state projected
+  to the seam. See key idea \val{seamidea}.}
 \end{answers}
 
 \begin{leftcol}
@@ -123,13 +117,13 @@ $\ProfileAccelerationBound$ = \val{wa}\,m/s$^2$ and $\JerkLimit$ = \val{wj}\,m/s
   \node[small, anchor=south] at ({\val{ptravel}+\val{pstop}/2},13) {jerk-limited stop};
   \draw[dim, dashed] (\val{pclear},-4) -- (\val{pclear},24);
   \node[small, anchor=south] at (\val{pclear},24) {obstacle at \val{wclear}\,mm};
-  \node[note, anchor=north] at (93,-4) {to scale; spare \val{wmargin}\,mm};
+  \node[note, anchor=north] at (93,-4) {to scale};
 \end{tikzpicture}\par}\vspace{3pt}
 \begin{steps}
 \item Response: \val{leasems} + \val{wtick} + \val{wbus} + \val{wonset} = \val{wresp}\,ms. At \val{wv}\,m/s the arm travels \res{\val{wtravel}\,mm}.
 \item Check the formula: $\ProfileAccelerationBound^2/\JerkLimit$ = \val{wthresh}\,m/s. The arm is faster, so it reaches $\ProfileAccelerationBound$ and the formula holds.
-\item Stop: $\val{wv}^2/(2\times\val{wa})$ + $\val{wv}\times\val{wa}/(2\times\val{wj})$ = \val{wbrake} + \val{wramp} = \res{\val{wstop}\,mm}.
-\item Total: \val{wtravel} + \val{wstop} = \res{\val{wtotal}\,mm}. This fits in \val{wclear}\,mm, so admit the plan. The spare \val{wmargin}\,mm must still cover sensing and model errors.
+\item Stop: $\val{wv}^2/(2\times\val{wa})$ + $\val{wv}\times\val{wa}/(2\times\val{wj})$ = \val{wbrakem} + \val{wrampm}\,m = \res{\val{wstop}\,mm}.
+\item Total: \val{wtravel} + \val{wstop} = \res{\val{wtotal}\,mm}. This fits in \val{wclear}\,mm, so the plan passes this check. The spare \val{wmargin}\,mm must cover sensing and model errors.
 \end{steps}
 \takeaway{At \val{wv}\,m/s, each extra millisecond of lease uses one more millimeter of clearance.}
 \end{practicebox}
@@ -137,11 +131,12 @@ $\ProfileAccelerationBound$ = \val{wa}\,m/s$^2$ and $\JerkLimit$ = \val{wj}\,m/s
 \vspace{8pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{The same stall, carrying an open mug}
-Speed, response and clearance are unchanged, but the liquid allows only $\ProfileAccelerationBound$ = \val{ma}\,m/s$^2$ and
+Speed, response and clearance are unchanged, but to reduce
+spilling the stop is limited to $\ProfileAccelerationBound$ = \val{ma}\,m/s$^2$ and
 $\JerkLimit$ = \val{mj}\,m/s$^3$.\par\vspace{3pt}
 \textbf{Given:} $\ProfileAccelerationBound^2/\JerkLimit$ = \val{mthresh}\,m/s,
 so the formula holds.\par
-\textbf{You:} (a) Find the stop and the total. Admit or refuse? (b) Could a shorter lease alone make it fit? (c) Would it fit at \val{mfit}\,m/s?
+\textbf{You:} (a) Find the stop and the total. Admit or refuse? (b) Would it fit at \val{mfit}\,m/s?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
@@ -150,23 +145,20 @@ so the formula holds.\par
   {The drive must reach that torque within \val{tickms}\,ms. That is \val{steprate}\,N$\cdot$m/s, \val{stepratio}$\times$ the
    \val{taudmax}\,N$\cdot$m/s limit.}{}
 \mistake{``The next plan is nearly ready, so admit it just after the cutoff.''}%
-  {On a schedule with a longer lease, braking is due at the \val{commitms}\,ms commitment and takes \val{commitresp}\,ms to start, so admission closes at
-   \val{cutoffms}\,ms. Each later millisecond uses a millimeter at \val{vtcp}\,m/s. The arm can enter an inevitable collision
-   state, where no allowed control avoids a crash.}{}
+  {On a schedule with a longer lease, braking must begin by the \val{commitms}\,ms commitment time. The MCU, bus and brakes take \val{commitresp}\,ms to respond, so
+   admission closes at \val{cutoffms}\,ms. If braking begins late, the arm can enter an inevitable collision state, where no allowed control avoids a crash.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} a late plan leaves \val{qbridge}\,ms for a symmetric quintic bridge across a \val{domega}\,rad/s velocity gap on the
-  seam joint (its values are on the front). (a) Find the peak torque and torque rate. (b) Should the MCU admit it? (c) What is the shortest bridge the rate limit allows?
-\item \assumed{} the tool is asked to move at \val{qtool}\,m/s along the arm with the elbow at \val{elbowbad}\textdegree{}, nearly straight
-  ($\SmallestJacobianSingularNumber$ = \val{sigmam}\,m). Find the joint rate $\|\GeneralizedVelocities\|$ (a) without damping and (b) with
+  seam joint (its values are on the front). (a) Find the peak torque and torque rate. (b) Should the MCU admit it?
+\item \assumed{} the tool of a two-joint arm is asked to move at \val{qtool}\,m/s along the arm with the elbow at \val{elbowbad}\textdegree{}, nearly straight
+  ($\SmallestJacobianSingularNumber$ = \val{sigmam}\,m). Find $\|\GeneralizedVelocities\|$ (a) without damping and (b) with
   $\InverseKinematicsDamping$ = \val{lambdam}\,m. (c) In each case, does a joint exceed the limit given on the front?
-\item \assumed{} plans renew at \val{qhz}\,Hz for a \val{qshiftmin}-minute shift. The probability of any late handoff may be at most
-  $\val{qmission}$. (a) How many handoffs are there? (b) What is the largest probability of being late that each may have? (c) One replacement takes \val{latms}\,ms. How many requests are in flight?
-\item \assumed{} give the cause and fix for each seam fault. (a) New chunks start \val{lgap}\,rad behind a joint turning at
-  \val{lspeed}\,rad/s, and computing takes \val{ldelay}\,ms. (b) On the seam joint, position and velocity match but acceleration jumps by
-  \val{ljump}\,rad/s$^2$. Find the torque step.
+\item \assumed{} plans renew at \val{qhz}\,Hz for a \val{qshiftmin}-minute shift. The probability of any late handoff may be at most \mbox{$\val{qmission}$}. (a) How many handoffs are there? (b) If that probability is divided equally among the handoffs, what is each one's share? (c) One replacement takes \val{latms}\,ms. How many requests are in flight?
+\item \assumed{} new chunks start \val{lgap}\,rad behind a joint turning at
+  \val{lspeed}\,rad/s, and computing a chunk takes \val{ldelay}\,ms. What causes the gap, and how is it fixed?
 \end{qs}
 \end{rightcol}
 \end{document}

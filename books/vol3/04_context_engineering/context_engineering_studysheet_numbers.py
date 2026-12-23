@@ -92,6 +92,7 @@ def numbers() -> dict:
     near(short_w, d.result.short_weight, 1e-12)
     near(long_w, d.result.long_weight, 1e-12)
     n.update(ztarget=f"{zt:.0f}", zback=f"{zb:.0f}", shortkeys=c(d.short_keys), longkeys=c(d.long_keys),
+             shortothers=c(d.short_keys - 1),
              shortweight=pct(short_w), longweight=pct(long_w))
 
     # ---- Prefix layout (chapter: ContextLayoutPrice); Q1 asks where reuse ends.
@@ -102,13 +103,12 @@ def numbers() -> dict:
     assert req == fixed + selected == lr.request_tokens
     warm = lp.turns - 1 - rewrites
     total = lp.turns * req
-    unstable = total                                               # ASSUMED in Q1: request ID first
     stable = req + rewrites * (trunk + leaf) + warm * leaf         # ID in the leaf (chapter layout)
     assert stable == lr.uncached_tokens and total == lr.total_input and warm == lr.warm_calls
     near(total / stable, lr.prefill_ratio, 1e-9)
     n.update(root=c(root), trunk=c(trunk), leaf=c(leaf), rewrites=f"{rewrites}", warm=f"{warm}",
              request=c(req), suffix=c(trunk + leaf), total=c(total),
-             stable=c(stable), unstableratio=f"{unstable / stable:.1f}")
+             stable=c(stable))
 
     # ---- Compaction spacing (chapter: CompactionCadence); Q2 changes the loss rate.
     cc = SC.RepairCompactionWatermarks
@@ -125,14 +125,10 @@ def numbers() -> dict:
              cycle=f"{cyc}", altcycle=f"{alt_cyc}",
              passes=f"{passes}", altpasses=f"{alt_passes}")
 
-    # ---- Survival across compactions (chapter: ConstraintRetention)
+    # ---- Survival across compactions (chapter: ConstraintRetention). The formula is checked on the
+    # chapter's own case; the sheet prints only Q2's rate.
     cs = SC.CompactionConstraintRetention
-    rho = 1 - cs.step_success
-    s_short, s_long = cs.step_success ** cs.short_horizon, cs.step_success ** cs.long_horizon
-    near(s_short, cs.result.success[cs.short_horizon], 1e-12)
-    near(s_long, cs.result.success[cs.long_horizon], 1e-12)
-    n.update(rho=f"{rho * 100:.0f}", roundslong=f"{cs.long_horizon}",
-             survivelong=pct(s_long))
+    near(cs.step_success ** cs.long_horizon, cs.result.success[cs.long_horizon], 1e-12)
     # Q2 ASSUMED: a better summarizer loses each constraint with probability 0.03 per pass
     qrho = 0.03
     qkeep = 1 - qrho

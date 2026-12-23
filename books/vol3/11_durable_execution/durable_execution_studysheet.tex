@@ -19,17 +19,17 @@ the request is sent), and rebuilds its state from the log without asking the mod
 \sheetsec{Key ideas}
 \begin{ideas}
 \idea{Durability is relative to a failure.}{A saved record survives only the faults its storage survives.
-  Declare those faults (the failure domain) first.}
+  Declare those faults (failure domain) first.}
 \idea{The log is the lasting record.}{A reducer applies logged events in order (a fold) to rebuild the control state,
-  calling no model or tool. The model's context is only a view.}
+  calling no model or tool. The model sees only some events.}
 \idea{Save intent before dispatch.}{The request, permission and budget reservation must be durable first.
   Otherwise a crash can leave a phantom (unrecorded) effect.}
 \idea{Resuming needs permission to act.}{The new worker proves the log is complete, takes ownership, restores state,
   and reconciles before it admits new work.}
 \idea{Evidence settles an operation in doubt.}{To reconcile, ask the endpoint (outside service) what happened, using the operation identity.
   Repeat only if its contract makes that safe (idempotency).}
-\idea{Replay uses the recording.}{A rerun samples a new trajectory. Keep the bytes your recovery and replay
-  promises need; a digest (hash) cannot restore them.}
+\idea{Replay uses the recording.}{A rerun samples a new trajectory. Keep the bytes that recovery and replay
+  need; a digest (hash) cannot restore them.}
 \end{ideas}
 
 \vspace{8pt}
@@ -48,10 +48,10 @@ mismatch shows where they diverge, but does not prove why.\par}
 \fcard{Resume budget}%
   {\ResumeTime = \OwnershipAcquisitionTime + \CheckpointSuffixReadTime + \SuffixFoldTime
    + \WorkspaceRestoreTime + \OperationReconciliationTime + \PrefillTime}%
-  {In order: take ownership, read the checkpoint and later events, fold them, restore the workspace, reconcile,
-   prefill the context. If stages overlap, count only the longest chain.}%
-  {Ownership brings a new epoch number. The log, dispatch gateway and participating resources reject the old one.
-   Prefill processes any uncached context, at least about \val{coldprefill}~s for \val{coldtokens} tokens (modeled).}{}
+  {The stages, run in sequence, take ownership, read the checkpoint and later events,
+   fold them, restore the workspace, reconcile, and prefill the context.}%
+  {The new owner gets a higher epoch (ownership number). Once the log, dispatch gateway and participating resources
+   have it, they reject the old one. Prefill processes any uncached context.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Where the crash falls}
@@ -74,26 +74,26 @@ mismatch shows where they diverge, but does not prove why.\par}
 {\fontsize{8.6}{11}\selectfont The ack (acknowledgment) means the intent is saved. A saved intent does not show whether the request left.
 Only durable evidence that meets the endpoint's contract establishes the outcome; a timeout
 or pending result does not. A missing intent proves that nothing was sent only in the \hl{complete authoritative prefix}
-(the full committed log), never in a lagging replica.\par}
+(full committed log), never in a lagging replica.\par}
 
 \vspace{8pt}
 \sheetsec{What each acknowledgment survives}
 \begin{sheettable}{@{}l L@{}}
 \thead{Failure} & \thead{Acknowledgment that survives it}\\ \midrule
-Process crash & \texttt{write()} returns; data is in the page cache\\
-Power loss, host crash & \texttt{fdatasync()} returns, drive cache flushed\\
-Loss of the volume & a quorum (majority) off that volume saved it\\
+Process crash & \texttt{write()} returns; data is in OS memory\\
+Power loss, host crash & \texttt{fdatasync()} returns; data is on the disk\\
+Storage volume lost & a quorum (majority) off that volume saved it\\
 \end{sheettable}
 
 \vspace{8pt}
-\fcard{Checkpoint stride}%
+\fcard{Checkpoint stride (turns between checkpoints)}%
   {\begin{gathered}\CheckpointRecoveryOverheadTime = \StrideCheckpointCount\,\CheckpointWriteTime
    + \TraceCrashCount\,\CheckpointRestoreTime + \TurnReconstructionTime \cdot \text{lost turns}\\
    \CheckpointStride^* = \sqrt{2\,\CheckpointWriteTime/(\TurnFailureRate\,\TurnReconstructionTime)}\end{gathered}}%
   {A checkpoint saves the record, workspace and required artifacts at one committed log position. It is usable
    once its bytes, and then its manifest (contents list), are durable.\par\vspace{2pt}
    Overhead is $\StrideCheckpointCount$ pauses of $\CheckpointWriteTime$, $\TraceCrashCount$ crash restores of
-   $\CheckpointRestoreTime$, and $\TurnReconstructionTime$ per turn lost since the last checkpoint. $\TurnFailureRate$ is crashes per turn; $\CheckpointStride^*$ is the best spacing in turns, on average.}%
+   $\CheckpointRestoreTime$, and a rebuild time of $\TurnReconstructionTime$ per turn lost since the last checkpoint. $\TurnFailureRate$ is crashes per turn. $\CheckpointStride^*$ is the best stride if a crash loses half a stride on average.}%
   {Without a log, a lost turn costs re-execution, $\TurnReexecutionTime$. Logging makes the best stride
    $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$ times as long.}{}
 
@@ -109,17 +109,17 @@ Loss of the volume & a quorum (majority) off that volume saved it\\
 \begin{answers}
 \ans{Finish}{Stride \val{stridequarter}: \val{slowcapquarter} + \val{recoveryquarter} = \val{slowtotalquarter}~s. Stride \val{stridehalf}: \val{slowcaphalf} +
   \val{recoveryhalf} = \val{slowtotalhalf}~s. \val{stridequarter} is still best. $\CheckpointStride^* =
-  \sqrt{\val{slowinside}} \approx$ \val{kslow} turns: \val{pausefactor} times the pause gives $\sqrt{\val{pausefactor}} = \val{strideratio}$ times the stride. The formula is an average; on one trace another stride can win.}
+  \sqrt{\val{slowinside}} \approx$ \val{kslow} turns: \val{pausefactor} times the pause gives $\sqrt{\val{pausefactor}} = \val{strideratio}$ times the stride. The formula describes the average case, so one trace can differ.}
 \ans{1}{(a) First \val{qtimer} + \val{qflush} = \val{qfirst}~ms; last \val{qlast}~ms; work
   \val{qflush} $\div$ \val{qbatch} = \val{qwork}~ms each. (b) Only a process crash. A power loss can
   erase the intent after its request has left (What each acknowledgment survives).}
 \ans{2}{(a) No, dispatch waits for the ack. But the log looks as in (b), so treat it as in doubt.
-  (b) Keep the reservation, hold dependent work and reconcile. (c) No. The timeout shows only that the wait ended.
-  (d) No. A replica may lag, so its gap proves nothing (Where the crash falls).}
+  (b) Treat it as in doubt: hold dependent work and reconcile. (c) No. The timeout shows only that the wait ended.
+  (d) No. A replica may lag, so a missing intent proves nothing (Where the crash falls).}
 \columnbreak
 \ans{3}{(a) The new epoch. The log, dispatch gateway and participating resources reject the old one (Resume budget).
   (b) No. Reconcile by operation identity first (Key ideas). (c) Prefill.}
-\ans{4}{(a) Harness regression. The mismatch is in context assembly, before the model call.
+\ans{4}{(a) Harness regression. The mismatch comes before the call, where the harness assembles the context.
   (b) That the missing note caused the claim. (c) Run a counterfactual from the saved state, putting only the note back (Three uses of a recording).}
 \end{answers}
 
@@ -154,7 +154,7 @@ Which stride costs least: \val{strideten}, \val{stridequarter} or \val{stridehal
   \approx$ \res{\val{klog} turns}. Without a log, each lost turn is re-executed at \val{reexec}~s: $\sqrt{2 \times \val{pause} / (\val{rate} \times \val{reexec})} =
   \sqrt{\val{execinside}} \approx$ \val{kexec} turns.\par}
 \end{steps}
-\takeaway{Rebuilding a logged turn is cheaper than re-executing it, so the stride can be about \val{gain} times as long.}
+\takeaway{A logged turn is cheaper to rebuild than to re-execute, so the stride can be about \val{gain} times as long.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -168,27 +168,24 @@ Which stride costs least: \val{strideten}, \val{stridequarter} or \val{stridehal
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``To reproduce the failure, rerun it at temperature zero.''}%
-  {Model serving is not numerically deterministic. If each call independently matches its recording \val{rerunq}\% of the time,
-   all \val{rerunh} match $\val{rerunqfrac}^{\val{rerunh}} \approx$ \val{rerunall}\% of the time. Replay the log.}{}
+  {Even without random sampling, model serving is not numerically deterministic. If each call independently matches its recording \val{rerunq}\% of the time,
+   all \val{rerunh} calls in a run match $\val{rerunqfrac}^{\val{rerunh}} \approx$ \val{rerunall}\% of the time. Replay the log.}{}
 \mistake{``Checkpoint after every turn to be safe.''}%
-  {If every turn is logged, recovery is cheap. On the worked trace, this policy
+  {Recovery is already cheap when every turn's events and file changes are logged. On the worked trace, this policy
    costs \val{everyturn}~s; every \val{best} turns costs \val{totalquarter}~s.}{}
-\mistake{``Prune the log to save storage.''}%
-  {Keeping all recovery and replay inputs for \val{retmonths} months costs about \val{retcents} cents, \val{retshare}\% of a modeled
-   \$\val{retattempt} attempt. Deleting them gives up both uses.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} a \val{qtimer}~ms timer, a \val{qflush}~ms flush, \val{qbatch} intents per batch. The last intent arrives as the timer ends.
   (a) Find the first and last waits and storage work per intent.
-  (b) Which failures does an intent acknowledged from the page cache survive?
+  (b) Which failures does an intent survive after \texttt{write()} alone?
 \item (a) A worker saves an intent and crashes before it gets the ack. Did the request leave? What must recovery assume if it finds the intent?
   (b) It crashes after the ack, before any result. What should recovery do? (c) A timeout is durably recorded. Is the outcome known? (d) A replica lacks the intent. May recovery resend?
 \item A new worker takes over a repair with one test in doubt. The old worker was only disconnected and tries to append to the log.
   (a) What stops it? (b) May the new worker resend the test at once? (c) If none of the context is cached, which resume term is added?
-\item You change the harness and replay an old run. The next model input no longer says
-  ``regression suite skipped.'' A live model given this input claims success. (a) Which use of a recording is this? Where is the first mismatch? (b) What does the mismatch not prove, and (c) how would you test it?
+\item You replay a recording through a changed harness. It matches until one model input no longer says
+  ``regression suite skipped.'' In a separate run, a live model given that input claims success. (a) Which use of a recording is the replay? Does the first mismatch come before or after the model call? (b) What does the mismatch not prove, and (c) how would you test that?
 \end{qs}
 \end{rightcol}
 \end{document}

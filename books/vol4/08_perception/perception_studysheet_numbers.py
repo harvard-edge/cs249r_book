@@ -63,13 +63,12 @@ def numbers() -> dict:
     arrivaltravel = age.arrival_travel.to("mm").magnitude
     shear = Scenarios.WarehouseNavCameraRollingShutter.result
     skew = shear.skew.to("mm").magnitude
-    trigger = age.trigger_travel.to("mm").magnitude
     loc = aisle.delta_loc.to("mm").magnitude
-    n.update(arrival=f(arrival, 1), arrivaltravel=f(arrivaltravel, 1), skew=f(skew, 1), trigger=f(trigger, 1),
+    n.update(arrival=f(arrival, 1), arrivaltravel=f(arrivaltravel, 1), skew=f(skew, 1),
              loc=f(loc, 0), frameperiod=f(age.frame_period.to("ms").magnitude, 1),
              fps=f(cam.frame_rate.to("Hz").magnitude, 0))
     # picture: slips against the localization allowance, 1 mm = 1.9 pt
-    for k, val in (("btravel", travel), ("barrival", arrivaltravel), ("bskew", skew), ("btrigger", trigger), ("barallow", loc)):
+    for k, val in (("btravel", travel), ("barrival", arrivaltravel), ("bskew", skew), ("barallow", loc)):
         n[k] = f(val * 1.9, 2)
 
     # ---- Your turn: the same pipeline batching four frames (chapter: TemporalBatching)

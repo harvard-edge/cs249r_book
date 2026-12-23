@@ -11,7 +11,7 @@
 \frontside
 \begin{bigidea}
 When training is split across GPUs, they must exchange data. A \hl{collective} is a group exchange
-defined by what each GPU (\emph{rank}) holds afterward. Its \hl{schedule}, the order of sends, sets the time it takes.
+defined by what each \emph{rank} (usually one GPU) holds afterward. Its \hl{schedule}, the order of sends, determines its time.
 \end{bigidea}
 
 \begin{leftcol}
@@ -19,27 +19,26 @@ defined by what each GPU (\emph{rank}) holds afterward. Its \hl{schedule}, the o
 \begin{ideas}
 \idea{Choose a collective by its result.}{AllReduce leaves the full sum on every rank. It is ReduceScatter
   (one summed piece, or \emph{shard}, per rank), then AllGather, each half the bytes. Call only what the next step needs.}
-\idea{Price each round by its chunk.}{A round costs a startup plus the time to send its chunk. A
+\idea{Estimate each round's time from its chunk.}{Every round adds a startup to its transfer. A
   large ring sends small chunks, so startup can dominate even for large tensors.}
 \idea{Rings save bytes; trees save rounds.}{A ring needs more rounds as the group grows. The simple tree
   needs few rounds but resends the whole tensor at each level.}
-\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast NVLink, send one shard per GPU across nodes,
-  then gather. Shards sharing a port take turns.}
-\idea{The slowest part limits AllToAll.}{Each rank sends different data to every other. Startup, sending,
-  receiving, or the network's narrowest cut sets the minimum time. Under uneven load, it can be the busiest receiver.}
+\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast links (NVLink), send one shard per GPU across nodes,
+  then gather. Shards that share one port take turns.}
+\idea{The slowest part limits AllToAll.}{Each rank sends different data to every other. The slowest of startup,
+  sending, receiving, and the network's busiest links sets the minimum time. Uneven load can overload one receiver.}
 \idea{Judge savings by time to target quality.}{Compression cuts bytes, not startup, and may add training
-  steps. Overlap (sending while computing) can hide network time, not processor overhead.}
+  steps. \emph{Overlap} cuts delay by sending while computing.}
 \end{ideas}
 
 \vspace{10pt}
 \sheetsec{Which primitive does each split use?}
 \begin{sheettable}{@{}L l@{}}
-\thead{Split (what moves)} & \thead{Primitive (operation)}\\ \midrule
+\thead{Split (what moves)} & \thead{Primitive}\\ \midrule
 Data parallel (full gradient) & AllReduce\\
-Fully sharded, FSDP (weights, gradients) & AllGather, ReduceScatter\\
+Fully sharded data parallel, FSDP (weights, gradients) & AllGather, ReduceScatter\\
 Tensor parallel (partial activations) & AllReduce, AllGather\\
-Pipeline (activations) & Send/Recv\\
-Mixture of experts (tokens), embeddings (lookups) & AllToAll\\
+Mixture of experts (tokens) & AllToAll\\
 \end{sheettable}
 
 \vspace{10pt}
@@ -47,24 +46,25 @@ Mixture of experts (tokens), embeddings (lookups) & AllToAll\\
   {\CodecOverheadTime < \CommunicationTime(\DeviceCount)\left(1-\frac{1}{\CompressionRatio}\right),
    \qquad \ErrorFeedbackResidual_{\OptimizerStepIndex+1} = \LocalGradient_{\OptimizerStepIndex}
    + \ErrorFeedbackResidual_{\OptimizerStepIndex} - \CompressedGradientUpdate_{\OptimizerStepIndex}}%
-  {Encoding and decoding ($\CodecOverheadTime$) must cost less than the communication time removed when
-   $\CommunicationTime(\DeviceCount)$ shrinks by the factor $\CompressionRatio$.}%
+  {Encoding and decoding ($\CodecOverheadTime$) must cost less than the time removed when
+   $\CommunicationTime(\DeviceCount)$, the communication time without startup, is divided by $\CompressionRatio$.}%
   {Error feedback: at step $\OptimizerStepIndex$, a rank compresses its gradient
    $\LocalGradient_{\OptimizerStepIndex}$ plus the residual $\ErrorFeedbackResidual_{\OptimizerStepIndex}$, sends
    $\CompressedGradientUpdate_{\OptimizerStepIndex}$, and keeps the rest for the next step.}{}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Ring AllReduce}%
-  {\RingAllReduceCompletionTime = \under{2(\DeviceCount-1)\MessageStartupLatency}{rounds}
-   + \under{2\frac{\DeviceCount-1}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth}}{bytes}}%
+  {\RingAllReduceCompletionTime = \under{2(\DeviceCount-1)\MessageStartupLatency}{startup}
+   + \under{2\frac{\DeviceCount-1}{\DeviceCount}\frac{\CollectivePayloadSize}{\LinkBandwidth}}{transfer}}%
   {$\DeviceCount$ ranks each hold $\CollectivePayloadSize$ bytes. A round costs a startup
    $\MessageStartupLatency$ plus a chunk $\CollectivePayloadSize/\DeviceCount$ at bandwidth $\LinkBandwidth$.
-   Chunks below $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth$ are \emph{latency bound}
-   (mostly startup), others \emph{bandwidth bound}.}%
-  {NDR InfiniBand port: $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s, $\LinkBandwidth = \val{beta}$~GB/s,
+   Below $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth$, a chunk is \emph{latency bound}
+   (mostly startup); above it, \emph{bandwidth bound}.}%
+  {An NDR InfiniBand port (between nodes) has $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s, $\LinkBandwidth = \val{beta}$~GB/s,
    $\LatencyBandwidthCrossoverSize = \val{nstar}$~KB. Measure $\MessageStartupLatency$ and
-   $\LinkBandwidth$ with a benchmark matching the job's operation, size, ranks, algorithm and placement. With the wrong
-   network card (NIC), a shard can leave its path (\emph{rail}) and lose bandwidth.}{}
+   $\LinkBandwidth$ with a benchmark matching the job's operation, size, ranks, algorithm and placement: each rank's
+   GPU, node, network card (NIC) and \emph{rail} (the path joining matching GPUs across nodes). A shard
+   off its rail can be slower.}{}
 \fcard{Simple tree and the crossover}%
   {\TreeAllReduceCompletionTime \approx 2\log_2\DeviceCount\left(\MessageStartupLatency
    + \frac{\CollectivePayloadSize}{\LinkBandwidth}\right), \qquad
@@ -78,13 +78,12 @@ Mixture of experts (tokens), embeddings (lookups) & AllToAll\\
   {Each of a node's $\AcceleratorsPerNode$ GPUs sends its shard ($\CollectivePayloadSize/\AcceleratorsPerNode$) on its own port around a
    ring of $\ClusterNodeCount$ nodes. Each of two NVLink phases moves
    $(\AcceleratorsPerNode-1)/\AcceleratorsPerNode$ of $\CollectivePayloadSize$ per GPU.}%
-  {One flat ring over all GPUs fills one port: about $2\CollectivePayloadSize/\LinkBandwidth$. A flat ring
-   per port fills all, but needs more startup rounds.}%
+  {One \emph{flat ring} over all GPUs is limited by one port: about $2\CollectivePayloadSize/\LinkBandwidth$.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sc{200/\val{drawflat}}
-     \node[note, anchor=west] at (0,40) {one flat ring};
-     \draw[nbox] (44,34) rectangle ({44+\val{drawflat}*\sc},46);
-     \node[lab] at ({44+\val{drawflat}*\sc/2},40) {\val{flat} ms, one NDR port};
+     \node[note, anchor=west] at (0,37) {one flat ring};
+     \draw[nbox] (44,31) rectangle ({44+\val{drawflat}*\sc},43);
+     \node[lab] at ({44+\val{drawflat}*\sc/2},37) {\val{flat} ms, one port};
      \pgfmathsetmacro\a{44+\val{drawrs}*\sc} \pgfmathsetmacro\b{\a+\val{drawinter}*\sc}
      \pgfmathsetmacro\c{\b+\val{drawag}*\sc}
      \node[note, anchor=west] at (0,16) {hierarchical};
@@ -93,12 +92,12 @@ Mixture of experts (tokens), embeddings (lookups) & AllToAll\\
      \draw[accbox] (\b,10) rectangle (\c,22);
      \node[lab, anchor=west] at ({\c+4},16) {\val{hiertotal} ms, \val{hiergain}$\times$ faster};
      \node[small, anchor=north west] at (44,6) {NVLink \val{hierrs} + all ports \val{hierinter} + NVLink \val{hierag} ms};
-     \node[note, anchor=south west] at (44,50) {\val{hiergb} GB on \val{hiernodes} nodes of \val{hiergpus} GPUs};
+     \node[note, anchor=south west] at (44,47) {\val{hiergb} GB on \val{hiernodes} nodes of \val{hiergpus} GPUs};
    \end{tikzpicture}}
 \fcard{Overlap: what stays exposed}%
-  {\OverlappedBackwardCommunicationTime = \BackwardPassTime + \LayerAllReduceTime
+  {\under{\OverlappedBackwardCommunicationTime}{total time} = \BackwardPassTime + \LayerAllReduceTime
    + (\LayerCount-1)\,\LayerExposedCommunicationTime}%
-  {Each of $\LayerCount$ equal layers starts its reduction ($\LayerAllReduceTime$) once its gradient is ready. Any excess over the backward time,
+  {$\BackwardPassTime$ covers all $\LayerCount$ equal layers. Reductions ($\LayerAllReduceTime$ each) run one at a time. Any excess over one layer's backward time,
    $\LayerExposedCommunicationTime = \max(0,\,\LayerAllReduceTime-\LayerBackwardTime)$, adds up. The last
    reduction has nothing to overlap.}{}{}
 \end{rightcol}
@@ -116,14 +115,14 @@ Mixture of experts (tokens), embeddings (lookups) & AllToAll\\
   Each NVLink phase: \val{qnvfrac} of \val{qgb} GB at \val{nvlink} GB/s $\approx$ \val{qrs} ms. Total: \val{qtotal} ms,
   \val{qgain}$\times$ faster than (a).
   (c) The shards take turns: \val{hiergpus} $\times$ \val{qinter} $\approx$ \val{qshared} ms, about
-  \val{qsharedtotal} ms in all, no better than (a) (Hierarchical AllReduce card).}
+  \val{qsharedtotal} ms total, no better than (a) (Hierarchical AllReduce card).}
 \columnbreak
 \ans{3}{(a) Yes: \val{qcomm} $\div$ \val{qratio} + \val{qcodec} = \val{qnew} ms, \val{qspeedup}$\times$ faster.
   (b) No: \val{qfast} $\div$ \val{qratio} + \val{qcodec} = \val{qfastnew} ms, \val{qfastslow}$\times$ as long.
-  (c) The \val{qcodec} ms overhead must be less than the time removed: \val{qremoved} ms in (a), only
+  (c) The \val{qcodec} ms overhead must be less than the time removed: \val{qremoved} ms in (a),
   \val{qfastremoved} ms in (b) (Compression card).}
-\ans{4}{(a) Its GPU, NIC, node and rail. (b) Rerun the matched benchmark, changing only the placement to
-  the job's. A slowdown means placement contributes. Otherwise, check message sizes, overlap and other traffic (Ring AllReduce card).}
+\ans{4}{(a) Its GPU, node, NIC and rail (Ring AllReduce card). (b) Rerun the benchmark, changing only its placement to
+  the job's. A slowdown means placement contributes. Otherwise, check message sizes, overlap and competing traffic.}
 \end{answers}
 
 \begin{leftcol}
@@ -156,33 +155,33 @@ A bucket is a group of gradients sent together. A ring sums one over NDR ports, 
 \item Startup $2(\DeviceCount-1)\MessageStartupLatency$: \val{stepssmall} $\times$ \val{alpha}\,$\MicroUnitPrefix$s = \val{startupsmall} ms
   and \val{stepslarge} $\times$ \val{alpha}\,$\MicroUnitPrefix$s = \val{startuplarge} ms.
 \item Transfer adds \val{bytessmall} and \val{byteslarge} ms. Ring totals: \res{\val{ringsmall} ms} and
-  \res{\val{ringlarge} ms}, \val{ringslowdown}$\times$ as long for almost the same bytes.
+  \res{\val{ringlarge} ms}, \val{ringslowdown}$\times$ as long for nearly equal bytes.
 \end{steps}
-\takeaway{Compare the chunk with the knee, not the bucket. With many ranks, use fewer rounds or larger buckets.}
+\takeaway{Compare the chunk, not the bucket, with the knee. Fewer rounds or larger buckets reduce the startup share, but larger buckets start later.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Would the simple tree beat the ring on \val{large} ranks?}
 \textbf{Given:} the same bucket and ports. Crossover: \val{large} $\times$ \val{alpha}\,$\MicroUnitPrefix$s
-$\times$ \val{beta} GB/s $\div$ \val{log2large} = \val{crossover} MB. Each of the tree's \val{treerounds} rounds sends all
-\val{bucket} MB in \val{perround} ms; startups add \val{treestartup} ms in all.\par
+$\times$ \val{beta} GB/s $\div$ \val{log2large} = \val{crossover} MB. Each of \val{treerounds} tree rounds sends the whole bucket in
+\val{perround} ms; startups total \val{treestartup} ms.\par
 \textbf{You:} (a) Find the tree's total time. (b) Compare it with the ring's \val{ringlarge} ms. Does the crossover predict
-this? (c) Estimate the time of a double binary tree.
+this? (c) Estimate a double binary tree's time.
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``An expert exchange takes as long as its average traffic.''}%
-  {With \val{moeexperts} experts on \val{moegpus} GPUs and even routing, each GPU receives \val{rxuniform} MB, which takes at least
-   \val{bounduniform}\,$\MicroUnitPrefix$s on an NDR port. If one GPU receives \val{skew}$\times$ as much (\val{rxhot} MB), the
-   whole exchange takes at least \val{boundhot}\,$\MicroUnitPrefix$s.}{}
+  {With even routing, suppose each GPU receives \val{rxuniform} MB of tokens from the others. That takes at least
+   \val{bounduniform}\,$\MicroUnitPrefix$s on an NDR port. If one receives \val{skew}$\times$ as much (\val{rxhot} MB), the
+   exchange takes at least \val{boundhot}\,$\MicroUnitPrefix$s.}{}
 \mistake{``Asynchronous AllReduce hides all communication.''}%
   {Take \val{layers} layers, each with a \val{bwdlayer} ms backward pass and a \val{commlayer} ms reduction. Overlap cuts the total from
    \val{sequential} ms to \val{bwdtotal} + \val{commlayer} + \val{layersless} $\times$ \val{exposed} =
    \val{overlapped} ms, still above the \val{bwdtotal} ms of computation.}{}
-\mistake{``Error feedback is optional for compression.''}%
-  {If the gradients \val{efgrads} are each rounded to a whole number, \val{efnaive} of the true total \val{eftrue} is sent.
+\mistake{``Compression can safely drop small gradients.''}%
+  {If a gradient is \val{efgrads} over five steps and each is rounded to a whole number, \val{efnaive} of the total \val{eftrue} is sent.
    With error feedback, \val{efsent} is sent and a residual of $\val{efresidual}$ is kept.}{}
 
 \sheetsec{Check yourself}
@@ -192,11 +191,11 @@ this? (c) Estimate the time of a double binary tree.
 \item \assumed{} AllReduce \val{qgb} GB on \val{qnodes} nodes of \val{hiergpus} GPUs, with \val{nvlink} GB/s NVLink and one
   \val{beta} GB/s port per GPU. Ignore startup. (a) How long does one flat ring take? (b) Find the shard size, the cross-node
   time, and the hierarchical total. (c) What is the total if a node's GPUs share one such port?
-\item \assumed{} a synchronization takes \val{qcomm} ms. Compression makes the transfer \val{qratio}$\times$ faster but adds
-  \val{qcodec} ms to encode and decode. (a) Does it save time? (b) Does it save time on NVLink, where the synchronization takes
+\item \assumed{} Sending the gradients takes \val{qcomm} ms, ignoring startup. Compression makes sending \val{qratio}$\times$ faster but adds
+  \val{qcodec} ms to encode and decode. (a) Does it save time? (b) Does it save time on NVLink, where sending takes
   \val{qfast} ms? (c) What condition decides?
-\item An AllReduce benchmark reaches full bandwidth, but the job gets only a fraction of it. (a) What do you record
-  about each rank? (b) How do you test whether placement contributes?
+\item An AllReduce benchmark reaches full bandwidth, but the job gets a fraction of it. (a) Which placement
+  details do you record for each rank? (b) How do you test whether placement contributes?
 \end{qs}
 \end{rightcol}
 \end{document}

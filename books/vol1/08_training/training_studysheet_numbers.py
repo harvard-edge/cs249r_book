@@ -125,9 +125,10 @@ def numbers() -> dict:
     t_ar = r(factor * grad / link * 1e3)
     per_rep = amp.batch_size // nacc
     eta_ch = Scenarios.Gpt2XlRunOnOneH100.efficiency
-    t_c = r((fwd + bwd) * p_b * 1e9 * per_rep * acts.sequence / (peak * 1e12 * eta_ch) * 1e3)
+    rep_tflop = r((fwd + bwd) * p_b * 1e9 * per_rep * acts.sequence / 1e12)
+    t_c = r(rep_tflop / (peak * eta_ch) * 1e3, 0)
     n.update(q4n=c(nacc), q4link=c(link), q4grad=f"{grad:.0f}", q4factor=f"{factor:.1f}", q4ring=f"2({nacc}-1)/{nacc}", q4ar=f"{t_ar:.1f}",
-             q4per=c(per_rep), q4eta=f"{eta_ch * 100:.0f}", q4comp=f"{t_c:.0f}", q4share=f"{t_ar / (t_c + t_ar) * 100:.1f}")
+             q4per=c(per_rep), q4tflop=f"{rep_tflop:.1f}", q4eta=f"{eta_ch * 100:.0f}", q4comp=f"{t_c:.0f}", q4share=f"{t_ar / (t_c + t_ar) * 100:.1f}")
 
     # ---- Activation checkpointing recompute cost (chapter: GPT2WalkthroughCalc, recompute_overhead =
     # one extra forward pass over a three-forward-pass step), printed as the fraction the chapter states

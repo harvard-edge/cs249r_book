@@ -18,19 +18,19 @@ its first mistake can take it into situations the data never showed. Collecting 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{A policy's actions choose its data.}{One error can take a policy (learned controller) to states no
-  demonstration covers. More successful runs do not fill that gap.}
-\idea{Cloning errors compound.}{Behavioral cloning copies an expert's actions. Its worst-case cost grows with episode
-  length squared, or linearly if an expert also labels the states the learner reaches and mistakes can be undone.}
-\idea{Log each command at four points.}{Save the request, the mapped command (joint targets), what the
-  permission path (safety checks) allowed, and the measured motion. Copy an expert's mapped command only if unchanged.}
-\idea{Date each image at its exposure midpoint.}{This is halfway through the time the camera gathers light. A wrong time pairs
+\idea{A policy's actions decide which states it sees.}{One error can take a policy (learned controller) to states no
+  demonstration covers. Repeating the same successful run does not fill that gap.}
+\idea{Cloning errors compound.}{Behavioral cloning copies an expert. Its worst-case extra cost grows with episode
+  length squared, or linearly if an expert also labels the learner's states and each mistake has a limited cost.}
+\idea{Log each command at four points.}{Save the request, its mapped joint targets, what the
+  permission path (safety checks) allowed, and the measured motion and effort. Train on an expert's targets only if allowed unchanged.}
+\idea{Timestamp each image at its exposure midpoint.}{This is halfway through the time the camera gathers light. A wrong time pairs
   the action with the wrong position.}
 \idea{Measure coverage against required conditions.}{List them in a table before collecting, then count
   demonstrations per cell. The latch-door archive (dataset) fills
   \val{supported} of \val{cells} cells (plate position by speed).}
 \idea{Action labels depend on the robot.}{Gripper opening = normalized command $\times$ stroke (full travel). The
-  target-label check passes what the new robot can do and sense, relabels what converts validly, and rejects the rest.}
+  target-label check keeps labels a new robot can follow and sense, relabels what it can, and rejects the rest.}
 \end{ideas}
 
 \vspace{6pt}
@@ -38,13 +38,11 @@ its first mistake can take it into situations the data never showed. Collecting 
 \begin{sheettable}{@{}>{\hsize=.62\hsize}L >{\hsize=.93\hsize}L >{\hsize=1.45\hsize}L@{}}
 \thead{Cause} & \thead{Evidence} & \thead{Response}\\ \midrule
 Never visited & no entry in the trajectory log & collect demonstrations there\\
-Intercepted & barrier trip in the permission log & keep refusing unsafe contact; collect recoverable approaches\\
-Taken over & human takeover in the authority record & exclude the learner's commands; relabel the states it reached; keep the reviewed recovery after control is steady\\
-Censored & exclusion codes; raw runs left out & fix the data pipeline\\
+Intercepted & safety stop (barrier trip) in the permission log & keep refusing unsafe contact; collect expert recoveries that avoid it\\
+Taken over & human takeover in the authority record & exclude the learner's failing commands; have an automated expert relabel the states it reached; keep the reviewed recovery once control is steady\\
+Censored & exclusion codes for dropped runs & fix the data pipeline\\
 \end{sheettable}
-\par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}All four counts are zero; the provenance record (how the data was collected) tells them apart.
-After maintenance, test the camera by reprojection (does the arm appear where
-predicted?) and the joints by replaying one fixed motion.\par}
+\par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}All four causes leave a zero count; the provenance record (how the data was collected) tells them apart.\par}
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Collection budget}%
@@ -55,7 +53,7 @@ predicted?) and the joints by replaying one fixed motion.\par}
    $\DemonstrationRetentionRate$ = (1 $-$ failure share)(1 $-$ filter share) the share kept. To keep a target number on average, plan
    $\lceil$target$/\DemonstrationRetentionRate\rceil$ attempts.
    Right: cable life used, at $\CableFlexCycleCount$ bends per attempt out of $\CableRatedFatigueLife$ rated.}%
-  {Every attempt wears the cable, kept or not. A higher $\DemonstrationRetentionRate$ cuts time and wear; a faster reset cuts
+  {A higher $\DemonstrationRetentionRate$ cuts time and wear; a faster reset cuts
    only time. $\lfloor\,\rfloor$ rounds down, $\lceil\,\rceil$ up.}%
   {\begin{tikzpicture}[sheet]
      \draw[nbox] (0,0) rectangle (\val{baroverhead},14);
@@ -72,19 +70,19 @@ predicted?) and the joints by replaying one fixed motion.\par}
 \fcard{Pairing lag}%
   {|\SyncPairingDisplacement| \approx \ApproachSpeed\,\ObservationPairingLag \le \LatchClearance,
    \qquad \PairingLagCeiling = \frac{\LatchClearance}{\ApproachSpeed}}%
-  {An action paired with an image taken $\ObservationPairingLag$ earlier is off by speed $\ApproachSpeed$ times
-   that lag, which must fit the clearance $\LatchClearance$. With \val{lag}\,ms lag and \val{clearance}\,mm clearance, \val{vguarded}\,m/s fits
+  {An action paired with an image taken $\ObservationPairingLag$ earlier is off by $|\SyncPairingDisplacement|$, the speed $\ApproachSpeed$ times
+   that lag. This must fit the clearance $\LatchClearance$; $\PairingLagCeiling$ is the largest lag that fits. With \val{lag}\,ms lag and \val{clearance}\,mm clearance, \val{vguarded}\,m/s fits
    (\val{dxguarded}\,mm) and \val{vfast}\,m/s does not (\val{dxfast}\,mm).}%
-  {Midpoint stamping removes this lag, but a rolling shutter still reads the bottom image row \val{skewlow}--\val{skewhigh}\,ms after the top.}{}
+  {Pairing by exposure midpoint corrects this lag.}{}
 \fcard{Compounding bound}%
   {\text{excess cost} \le \BehaviorCloningHorizon^2\SingleStepImitationError
    \quad\text{vs.}\quad \DeviationDisadvantage\,\BehaviorCloningHorizon\,\AggregatedSurrogateLoss}%
-  {Excess cost is cost above the expert's. $\BehaviorCloningHorizon$ is the number of control steps (duration $\times$ control rate). Left: cloning, error
-   $\SingleStepImitationError$ per step on the expert's states. Right: the main term for aggregation (expert labels on the learner's
-   states), error $\AggregatedSurrogateLoss$ there; $\DeviationDisadvantage$ is the most one wrong action adds to the expert's
+  {Excess cost is cost above the expert's. $\BehaviorCloningHorizon$ is the number of control steps (duration $\times$ control rate). Left: cloning, where
+   $\SingleStepImitationError$ is the chance of a wrong action per step on the expert's states. Right: the main term for aggregation, where
+   an expert labels the learner's states over $\AggregationRoundCount$ rounds and $\AggregatedSurrogateLoss$ is the loss of the best single policy on those states; $\DeviationDisadvantage$ is the most one wrong action adds to the expert's
    later cost. For \val{episode}\,s at \val{ctrl}\,Hz, $\SingleStepImitationError$ = $\AggregatedSurrogateLoss$ = \val{eps} and
    $\DeviationDisadvantage$ = \val{urec}: \val{clone} vs.\ \val{agg}.}%
-  {Both are worst cases. Cost is at most 1 per step, or $\BehaviorCloningHorizon$ in total, so the cloning bound
+  {Cost is at most 1 per step, or $\BehaviorCloningHorizon$ in total, so the cloning bound
    is uninformative once $\SingleStepImitationError \ge 1/\BehaviorCloningHorizon$. If a mistake cannot be undone,
    $\DeviationDisadvantage$ grows with $\BehaviorCloningHorizon$; the permission path must prevent it.}{}
 \end{rightcol}
@@ -96,20 +94,19 @@ predicted?) and the joints by replaying one fixed motion.\par}
   \val{campaign}, so \val{campaign} $\div$ \val{tattempts} = \res{\val{thours}\,h}, \val{tsaved}\,h less. Cable wear
   stays \res{\val{cablepct}\%}. Only time fell; wear depends on attempts (Collection budget).}
 \ans{1}{(a) No: \val{qspeed}\,m/s $\times$ \val{lag}\,ms = \res{\val{qdx}\,mm}, more than \val{clearance}\,mm.
-  (b) \val{clearance}\,mm $\div$ \val{qspeed}\,m/s = \res{\val{qceil}\,ms}. (c) Yes, barely: \val{qspeed}\,m/s $\times$ \val{skewhigh}\,ms =
-  \res{\val{qskewdx}\,mm} (Pairing lag).}
-\ans{2}{(a) $\BehaviorCloningHorizon$ = \val{qhorizon} steps, so from \res{\val{qvacuous}} up, the reciprocal of $\BehaviorCloningHorizon$.
+  (b) \val{clearance}\,mm $\div$ \val{qspeed}\,m/s = \res{\val{qceil}\,ms} (Pairing lag).}
+\ans{2}{(a) $\BehaviorCloningHorizon$ = \val{qhorizon} steps, so once $\SingleStepImitationError$ reaches \res{\val{qvacuous}}, the reciprocal of $\BehaviorCloningHorizon$.
   (b) Cloning \res{\val{qclone}} (maximum \val{qhorizon}); aggregation \res{\val{qagg}}. (c) A bent latch cannot be undone, so
   $\DeviationDisadvantage$ grows with $\BehaviorCloningHorizon$ and the linear advantage is lost. The permission path must
   prevent it (Compounding bound).}
 \columnbreak
 \ans{3}{(a) Keep refusing the unsafe contact. The cell is still required, so collect
-  reviewed recoveries where an expert reseats the gripper. (b) If the authority record shows a takeover,
-  relabel the states the learner reached and keep the steady recovery. If exclusion codes show dropped runs, fix the pipeline. If the
+  reviewed recoveries where an expert backs away and realigns the gripper. (b) If the authority record shows a takeover,
+  exclude the learner's failing commands, have an automated expert relabel the states it reached, and keep the reviewed, steady recovery. If exclusion codes show dropped runs, fix the pipeline. If the
   trajectory log shows no visit, collect demonstrations (Why is a table cell empty?).}
 \ans{4}{(a) No: \val{gcommand} $\times$ \val{stroketarget}\,mm = \res{\val{opentarget}\,mm}, less than \val{part}\,mm.
   (b) Relabel it. The first gripper opened to \val{opendonor}\,mm, which the second reaches at
-  \val{opendonor} $\div$ \val{stroketarget} = \res{\val{relabel}}. Force, command rate and sensing need checking (key idea on action labels).}
+  \val{opendonor} $\div$ \val{stroketarget} $\approx$ \res{\val{relabel}}. Also check what it can do and sense (key idea on action labels).}
 \end{answers}
 
 \begin{leftcol}
@@ -118,17 +115,15 @@ predicted?) and the joints by replaying one fixed motion.\par}
 An operator guides a robot to record door-latch openings. Each \val{sched}\,min session leaves
 \val{motion}\,min of robot motion. An opening takes \val{attempt}\,s and the
 fixture reset \val{reset}\,s. Of the attempts, \val{failpct}\% fail, and quality filtering drops \val{qapct}\% of the rest. The team wants to keep
-\val{target} demonstrations. Each attempt bends the wrist cable \val{cableper} times (rated for \val{cablelife}) and
-reverses the gear's load \val{gearper} times (rated for \val{gearlife}).
+\val{target} demonstrations. Each attempt bends the wrist cable \val{cableper} times, and the cable is rated for \val{cablelife} bends.
 \begin{steps}
 \item Attempts: $\lfloor$\val{motionsec}\,s $\div$ \val{cycle}\,s$\rfloor$ = \res{\val{attempts}} per session.
 \item Share kept: (1 $-$ \val{failshare})(1 $-$ \val{qashare}) = \val{retention}, so \val{attempts} $\times$ \val{retention} $\approx$ \res{\val{kept}} per session on average.
 \item Campaign: $\lceil$\val{target} $\div$ \val{retention}$\rceil$ = \val{campaign} attempts. At \val{attempts} per hour, that is
-  \res{\val{hours}\,h}, counting a partial last session.
-\item Wear: \val{campaign} $\times$ \val{cableper} = \val{cablecycles} bends, \res{\val{cablepct}\%} of the cable's rated life, and
-  \val{gearcycles} reversals, \val{gearpct}\% of the gear's.
+  \res{\val{hours}\,h}, counting a partial last hour.
+\item Wear: \val{campaign} $\times$ \val{cableper} = \val{cablecycles} bends, \res{\val{cablepct}\%} of the cable's rated life.
 \end{steps}
-\takeaway{Less than a quarter of each hour is kept, and the cable uses more of its rated life than the gear.}
+\takeaway{Less than a quarter of each hour is kept (\val{kept} $\times$ \val{attempt}\,s), but every attempt wears the cable.}
 \end{practicebox}
 
 \vspace{10pt}
@@ -141,19 +136,19 @@ reverses the gear's load \val{gearper} times (rated for \val{gearlife}).
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
-\mistake{``We changed the gripper pads and re-tightened the camera bracket, but every file passes its checks, so keep pooling.''}%
-  {File checks confirm only array shapes and types. If reprojection shows the camera moved, earlier images
-   are invalid. New pads make old force and tactile labels invalid. Keep both out until tests show the robot behaves as before.}{}
+\mistake{``We fitted stiffer gripper pads and re-tightened the camera bracket, but every file passes its checks, so keep pooling.''}%
+  {File checks confirm only array shapes and types. If the arm no longer appears where the camera model predicts, the camera moved and earlier images
+   are invalid. Stiffer pads change the contact, so old force and tactile labels are invalid too. Leave that data out of training until tests show the robot behaves as before.}{}
 \mistake{``Held-out loss is tiny, so the policy is ready.''}%
   {Held-out loss is error on recordings kept out of training. A cautious archive scores lower (\val{cautiousloss}\,rad)
    than an exploratory one (\val{exploratoryloss}\,rad) because narrow data is easier to fit, but it covers \val{cautiouscells} of \val{gridcells} force-and-angle cells
-   against \val{exploratorycells}. Held-out recordings share its gaps, so test the policy on the robot.}{}
+   against \val{exploratorycells}. Held-out recordings share its gaps, so test on the robot.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} the robot approaches the latch at \val{qspeed}\,m/s with \val{lag}\,ms lag and
-  \val{clearance}\,mm clearance. (a) Does the pairing error fit the clearance? (b) What is the largest lag that fits? (c) With no lag, the bottom image row is read \val{skewhigh}\,ms after the top. Does that error alone fit?
+  \val{clearance}\,mm clearance. (a) Does the pairing error fit the clearance? (b) What is the largest lag that fits?
 \item \assumed{} a grasp lasts \val{qepisode}\,s at \val{ctrl}\,Hz. (a) At what $\SingleStepImitationError$ does the cloning bound
   become uninformative? (b) Find the cloning bound and the aggregation term for $\SingleStepImitationError$ = $\AggregatedSurrogateLoss$ =
   \val{qeps} and $\DeviationDisadvantage$ = \val{urec}. (c) What changes if one wrong action bends the latch?
@@ -161,7 +156,7 @@ reverses the gear's load \val{gearper} times (rated for \val{gearlife}).
   trips there. What should the team do? (b) In the second, it shows none. Which records would you check, and what would
   each finding call for?
 \item \assumed{} a gripper with a \val{strokedonor}\,mm stroke opens to a normalized command of \val{gcommand} around a
-  \val{part}\,mm part. The command is replayed on a \val{stroketarget}\,mm gripper. (a) Does it clear the part? (b) What should the
+  \val{part}\,mm part. The command is then replayed on a gripper with a \val{stroketarget}\,mm stroke. (a) Does it clear the part? (b) What should the
   target-label check do?
 \end{qs}
 \end{rightcol}

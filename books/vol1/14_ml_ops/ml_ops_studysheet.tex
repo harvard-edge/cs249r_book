@@ -10,8 +10,8 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-A deployed model can be \hl{perfectly available and perfectly wrong}: every health check stays green while the
-world changes and predictions get worse. For as long as the model serves, operations repeats a loop: detect a change, diagnose its cause,
+A deployed model can \hl{answer every request on time and still be wrong}. Health checks keep passing while
+the world changes and predictions get worse. For as long as the model serves, operations repeats a loop: detect a change, diagnose its cause,
 decide what to do, release a new version, and recover if that version fails. Each step uses a \hl{machine resource}, such as accelerator time
 for retraining or memory for a second copy of the model.
 \end{bigidea}
@@ -21,13 +21,13 @@ for retraining or memory for a second copy of the model.
 \begin{ideas}
 \idea{Input checks can only warn.}{The population stability index (PSI) measures how far inputs have moved from the
   training data (covariate shift). Investigate at about \val{psiwarn} and escalate at \val{psicrit}, with limits set per feature.}
-\idea{Only labels confirm a loss.}{Labels are the true outcomes. Only they confirm concept drift, where the right answer for the same input changes.
+\idea{Only labels confirm an accuracy drop.}{Labels (the true outcomes) also confirm concept drift, where the right answer for the same input changes.
   Days to wait = labels needed $\div$ labels per day: \val{budget} at \val{ratelow} a day take \val{dayslow} days.}
 \idea{Compare features by request.}{In training-serving skew, serving computes a different value than training for the same input. Replay recorded
   requests through both and compare by ID. Matching histograms can hide skew.}
 \idea{Diagnose before retraining, data first.}{Check the data pipeline, then skew, user groups, timing, and the model.
   A sudden drop suggests a recent change; a gradual one suggests drift or a seasonal pattern.}
-\idea{Safe releases need memory.}{When memory is the limit, each release control holds a full second copy, whatever its traffic share. A rollback must restore weights, feature schema (input format) and cache together.}
+\idea{Safe releases need memory.}{When memory is the limit, every release control holds a full second copy. To roll back the ranking model, restore its old weights and feature schema (input format), and drop the new cache.}
 \idea{The weakest test suite sets readiness.}{The ML Test Score is the lowest of the data, model, infrastructure and
   monitoring scores (0 to \val{suitemax}). Raise the lowest first.}
 \end{ideas}
@@ -38,14 +38,13 @@ for retraining or memory for a second copy of the model.
 \thead{Pattern} & \thead{Symptom} & \thead{Guard}\\ \midrule
 Boundary erosion & one change has effects in unexpected places & modular interfaces\\
 Correction cascade & an upstream fix breaks the models built on it & versioning; redesign instead of more patches\\
-Undeclared consumer & an update silently breaks an unknown user & access control, interface contracts\\
 Feedback loop & outputs shape training data and can hide decay & quality tracked by user group (cohort), canaries\\
 \end{sheettable}
 
 \vspace{10pt}
-\sheetsec{The running case: DLRM, a ranking model}
-One copy of DLRM's \val{tablegb} GB of embedding tables (vectors it looks up) needs \val{percopy} H100 accelerators, which hold
-\val{hbmgib} GiB (\val{hbmgb} GB) each. The node (server) has \val{node} H100s; a retraining run uses \val{runaccels} for \val{runhours} hours.
+\sheetsec{The running case: a ranking service}
+The ranking service runs DLRM (Deep Learning Recommendation Model). One copy of its \val{tablegb} GB of embedding tables (vectors it looks up) needs \val{percopy} H100 accelerators, which hold
+\val{hbmgb} GB each. The node (server) has \val{node} H100s; a retraining run uses \val{runaccels} of them.
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
@@ -63,13 +62,13 @@ One copy of DLRM's \val{tablegb} GB of embedding tables (vectors it looks up) ne
    The second is the average daily loss from a stale model. $\DailyQueryVolume$ is queries per day, and $\AccuracyPayoffPerQuery$ the value per query of
    a full unit of accuracy (0 to 1).}%
   {Valid while $\AccuracyDecayRate\RetrainingInterval$ is small and each run restores $\InitialAccuracy$. A fourfold change in any input changes $\RetrainingInterval^*$
-   only twofold. Retrain only when the value you expect to recover exceeds $\RetrainingRunCost$.}{}
+   only twofold. Retrain only when you have fresh validation data and expect to recover more than $\RetrainingRunCost$.}{}
 
 \vspace{10pt}
 \sheetsec{Release controls}
 \begin{sheettable}{@{}>{\raggedright\arraybackslash}p{43pt} >{\raggedright\arraybackslash}p{62pt} >{\raggedright\arraybackslash}p{56pt} L@{}}
 \thead{Control} & \thead{Users exposed} & \thead{Extra memory} & \thead{Benefit}\\ \midrule
-Shadow & none; gets copied requests & full copy & compares outputs and latency (scores every request twice)\\
+Shadow & none; gets copied requests & full copy & compares outputs and latency\\
 Canary & small share & full copy & quality evidence from live users\\
 A/B test & split between versions & full copy & statistically valid outcome comparison\\
 \mbox{Blue-green} & all, after the switch & full second environment & rollback by one routing change\\
@@ -90,7 +89,7 @@ Hot standby & none until rollback & full copy of the previous version & immediat
 \columnbreak
 \ans{3}{(a) The new feature code: the drop was sudden and followed its release. (b) Replay the affected requests through
   the training and serving code and compare values by request ID. If they differ, the feature is broken; drift
-  alone leaves them equal. (c) Not if they differ: retraining would teach the model the defect. Roll back the code and its cache.}
+  alone cannot cause that. (c) Not if they differ: retraining would teach the model the defect. Roll back the code and clear its cache.}
 \ans{4}{(a) \val{suitemin}, the lowest of the four. (b) No. Monitoring would still be \val{suitemin}, so add monitoring tests first.
   (c) A feedback loop (Technical debt table). Track quality by user group; use canaries.}
 \end{answers}
@@ -127,12 +126,12 @@ requests a day, $\AccuracyPayoffPerQuery$ = \$\val{value} per query for a full u
 \begin{steps}
 \item Decay rate: $\AccuracyDecayRate$ = ln(\val{accstart} $\div$ \val{accweek}) $\div$ \val{slidedays} = \val{lnratio} $\div$ \val{slidedays}
   = \res{\val{gamma} per day}.
-\item The staleness loss grows daily by $\DailyQueryVolume\AccuracyPayoffPerQuery\InitialAccuracy\AccuracyDecayRate$ =
-  \val{queries} $\times$ \val{value} $\times$ \val{accstart} $\times$ \val{gamma} = \res{\$\val{slope}}.
+\item The daily staleness loss rises by $\DailyQueryVolume\AccuracyPayoffPerQuery\InitialAccuracy\AccuracyDecayRate$ =
+  \val{queries} $\times$ \val{value} $\times$ \val{accstart} $\times$ \val{gamma} = \res{\$\val{slope} a day}.
 \item Best interval: $\RetrainingInterval^*$ = $\sqrt{\val{two} \times \text{\val{runcost}} \div \text{\val{slope}}}$ = \res{\val{tstar} days}. Here the
   plot's two daily costs are equal.
 \end{steps}
-\takeaway{Because of the square root, rough inputs still give an interval of the right scale. Four times the traffic only halves it, to \val{tstarfour} days.}
+\takeaway{Because of the square root, rough inputs still give a useful interval. Four times the traffic only halves it, to \val{tstarfour} days.}
 \end{practicebox}
 
 \vspace{12pt}
@@ -155,13 +154,13 @@ One run uses \val{runaccels} H100s $\times$ \val{runhours} h = \val{accelhours} 
    \val{sessionserve} and \val{sessiontrain}. The histograms match, but both requests get wrong values. Comparing by request ID shows this.}{}
 \mistake{``The drift alert fired, so retrain now.''}%
   {A change in the inputs does not prove that accuracy fell. If a broken feature caused the alert, retraining teaches the model the
-   defect. Diagnose first, and retrain only if the expected gain exceeds the run cost.}{}
+   defect. Diagnose first. Retrain only with fresh validation data and an expected gain above the run cost.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} a fraud team needs \val{budget} labels to confirm a drop in accuracy. The labels are chargebacks (payments that
-  customers dispute), and \val{fraudrate} arrive each day. (a) How long must the team wait? (b) What can it monitor until then?
+\item \assumed{} a fraud team needs \val{budget} labels to confirm a drop in accuracy. Each label says whether a past payment
+  was fraud, and \val{fraudrate} arrive each day. (a) How long must the team wait? (b) What can it monitor until then?
   (c) What can that signal not show?
 \item The node in the running case (front) starts a retraining run. The live version and the previous one (for rollback) stay loaded.
   (a) How many H100s are free during the run? (b) Can a canary run then? (c) If not, when?

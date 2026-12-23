@@ -54,7 +54,7 @@ def numbers() -> dict:
     mm_per_ms = v  # m/s == mm/ms
     n.update(speed=f(v, 1), decel=f(a, 1), clear=f(dclear_mm, 0), clearm=f(dclear_mm / 1e3, 2), over=f(over_mm, 0),
              tick=f(tick, 0), bus=f(bus, 0), onset=f(onset, 0), lease=f(t_lease, 0), renew=f(renew, 0),
-             jitter=f(jitter, 0), agedispatch=f(age_dispatch, 1), dispatchadmit=f(t_da, 1), ageadmit=f(age_admit, 1),
+             jitter=f(jitter, 0), ageadmit=f(age_admit, 1),
              mmperms=f(mm_per_ms, 1), fixedpath=f(tick + bus + onset, 0))
     # response after admission with a stalled proposer (chapter: tbl-04-event-timing), checked against the registry
     resp = t_lease + tick + bus + onset
@@ -72,7 +72,7 @@ def numbers() -> dict:
     assert abs(floor - lr.lease_floor.to("ms").magnitude) < 1e-9
     cost = t_lease * mm_per_ms
     spare = upper - t_lease
-    n.update(wbrake=f(brake_mm, 1), wceiling=f(ceiling, 1), wupper=f(upper, 1), wfloor=f(floor, 0),
+    n.update(wbrakem=f(brake_mm / 1e3, 4), wbrake=f(brake_mm, 1), wceiling=f(ceiling, 1), wupper=f(upper, 1), wfloor=f(floor, 0),
              wcost=f(cost, 0), wspare=f(spare, 1))
     # front picture: the pre-brake ceiling split (age at admission | lease | tick+bus+onset | spare), 1 ms = 0.9 pt
     sc = 0.9
@@ -86,15 +86,7 @@ def numbers() -> dict:
     brake2 = v ** 2 / (2 * a2) * 1e3
     ceiling2 = (dclear_mm - over_mm - round(brake2, 1)) / v
     upper2 = round(ceiling2, 1) - tick - bus - onset - round(age_admit, 1)
-    # highest speed that keeps the chosen 60 ms lease, printed rounded down so the printed speed fits:
-    # (avail - v^2/(2 a2)) / v = need60  ->  v^2/(2 a2) + need60 v - avail = 0
-    avail = (dclear_mm - over_mm) / 1e3  # m
-    qa = 1 / (2 * a2)
-    need60 = (t_lease + tick + bus + onset + round(age_admit, 1)) / 1e3
-    vkeep = (-need60 + math.sqrt(need60 ** 2 + 4 * qa * avail)) / (2 * qa)
-    vkeep_print = math.floor(vkeep * 100) / 100
-    assert ((dclear_mm - over_mm) / 1e3 - vkeep_print ** 2 / (2 * a2)) / vkeep_print >= need60
-    n.update(ydecel=f(a2, 1), ykeep=f(vkeep_print, 2), ybrake=f(brake2, 1), yceiling=f(ceiling2, 1), yupper=f(upper2, 1))
+    n.update(ydecel=f(a2, 1), ybrakem=f(brake2 / 1e3, 4), ybrake=f(brake2, 1), yceiling=f(ceiling2, 1), yupper=f(upper2, 1))
     assert upper2 < floor < upper
 
     # ---- Q1: response-time bound (chapter: TickResponseBudget); ASSUMED new 45 us interrupt, 210 us bench maximum
@@ -133,8 +125,7 @@ def numbers() -> dict:
 
     # ---- Mistake: doubling the lease (each ms costs v of clearance)
     long_lease = 2 * t_lease
-    n.update(longlease=f(long_lease, 0), longcost=f((long_lease - t_lease) * mm_per_ms, 0),
-             longleft=f(upper - long_lease, 1))
+    n.update(longlease=f(long_lease, 0), longcost=f((long_lease - t_lease) * mm_per_ms, 0))
     return n
 
 

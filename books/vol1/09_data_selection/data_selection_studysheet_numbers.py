@@ -23,7 +23,7 @@ def numbers() -> dict:
     wall = Scenarios.Gpt2XlWebTextCorpus
     tpp = wall.tokens_per_param                                     # fitted balance, about 20
     n.update(balance=c(tpp), flopsper=c(wall.flops_per_param_token),
-             gpttpp=f"{wall.unique_tokens_per_param:.1f}", gptpasses=c(round(wall.passes)))
+             gpttpp=f"{wall.unique_tokens_per_param:.1f}")
 
     # ---- ICR: half-size coreset, one epoch (chapter: IcrCoresetComparison)
     icr = Scenarios.ResNet50HalfImageNetIcr
@@ -34,11 +34,9 @@ def numbers() -> dict:
     t_epoch = round(ep.epoch_time.to("s").magnitude)                  # 126 s
     t_pruned = round(ep.pruned_epoch_time.to("s").magnitude)
     t_store = round(ep.storage_time.to("s").magnitude)
-    t_link = round(ep.link_time.to("s").magnitude)
     t_host = round(ep.host_epoch_time.to("s").magnitude)
-    n.update(pepoch=c(t_epoch), ppruned=c(t_pruned), pstore=c(t_store), plink=c(t_link), phost=c(t_host),
-             archive=c(ep.archive_bytes.to("GB").magnitude), materialized=c(ep.materialized_bytes.to("GB").magnitude),
-             hostrate=c(ep.host_rate.to("count/s").magnitude))
+    n.update(pepoch=c(t_epoch), ppruned=c(t_pruned), pstore=c(t_store), phost=c(t_host),
+             archive=c(ep.archive_bytes.to("GB").magnitude), materialized=c(ep.materialized_bytes.to("GB").magnitude))
 
     # ---- Worked example: 10% coreset, 100 epochs, one H100 (chapter: SelectionInequalityCalc, SelectionBottleneckAnchor)
     cs = Scenarios.ResNet50TenPercentCoresetH100
@@ -56,14 +54,12 @@ def numbers() -> dict:
     n.update(wepochs=c(E), wkeep=f"{keep * 100:.0f}", wepoch=c(t_ep), wsubep=f"{t_sub_ep:.1f}", wscore=c(t_score),
              wfull=c(full_min), wsub=c(sub_min), wstatic=f"{static_min:.1f}",
              wstaticsave=f"{(1 - static_min / full_min) * 100:.0f}", wresc=c(resc_min), wdyn=c(dyn_min),
-             wdynsave=f"{(1 - dyn_min / full_min) * 100:.0f}",
-             wfullexact=c(cs.full_time.to("min").magnitude),
-             wstaticexact=f"{(E * cs.epoch_time * keep + cs.score_time()).to('min').magnitude:.1f}")
+             wdynsave=f"{(1 - dyn_min / full_min) * 100:.0f}")
     # The sheet multiplies the printed 126 s epoch (210 min); the chapter rounds the unrounded
-    # run, 100 x 126.3 s = 210.5 min, to 211 min. The sheet prints both so the two reconcile.
+    # run, 100 x 126.3 s = 210.5 min, to 211 min.
     # The rescoring saving agrees at whole percent (57 percent) either way.
     # Score once follows the same pattern: 21.7 min from the printed epoch, 21.8 min (the chapter's
-    # Option A) unrounded, so the sheet prints both.
+    # Option A) unrounded. The sheet prints only the values a student can rework from the page.
     assert abs(cs.full_time.to("min").magnitude - full_min) < 1
     assert abs(cs.rescoring_saving_fraction - (1 - dyn_min / full_min)) < 0.01
 
@@ -100,8 +96,7 @@ def numbers() -> dict:
     supply = cores * worker
     r = round(demand / supply, 2)
     n.update(q2demand=c(demand), q2worker=c(worker), q2cores=c(cores), q2supply=c(supply),
-             q2r=f"{r:.2f}", q2e=c(math.ceil(r)), q2util=f"{supply / demand * 100:.0f}",
-             chdemand=c(demand))
+             q2r=f"{r:.2f}", q2e=c(math.ceil(r)), q2util=f"{supply / demand * 100:.0f}")
 
     # ---- Q3: ASSUMED pool of 500K images, 0.2% rare, 5% coreset, rare floor 300
     pool, rare_share, keep3, floor = 500_000, 0.002, 0.05, 300
@@ -115,7 +110,7 @@ def numbers() -> dict:
     build, once, save = 40_000, 8_000, 6_000
     inv = build + once
     n.update(q4build=c(build), q4once=c(once), q4inv=c(inv), q4save=c(save),
-             q4even=c(inv / save), q4roione=f"{(save - inv) / inv * 100:.1f}",
+             q4even=c(inv / save),
              q4n=c(20), q4roin=c((20 * save - inv) / inv * 100))
     return n
 

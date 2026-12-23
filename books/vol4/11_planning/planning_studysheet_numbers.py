@@ -101,8 +101,7 @@ def numbers() -> dict:
     tmin = math.sqrt(6 * jref * dw / taudmax)
     assert abs(tmin * 1e3 - res.shortest_bridge.to("ms").magnitude) < 1e-9
     n.update(qbridge=f(t1 * 1e3, 0), qacc=f(1.5 * dw / t1, 0), qpeak=f(jref * 1.5 * dw / t1, 2),
-             qjerk=f(6 * dw / t1 ** 2, 0), qrate=f(rate1, 0), qratio=f(rate1 / taudmax, 2),
-             qshortest=f(tmin * 1e3, 2), six="6")
+             qjerk=f(6 * dw / t1 ** 2, 0), qrate=f(rate1, 0), qratio=f(rate1 / taudmax, 2))
 
     # ---- Worked example: the stall runway (chapter: PlanningLeaseRule, PlanningStallRunway)
     stall = Scenarios.WarehouseArmStallStop
@@ -124,6 +123,7 @@ def numbers() -> dict:
     n.update(wv=f(v, 1), wa=f(a, 1), wj=f(j_print, 1), wthresh=f(a ** 2 / j_print, 3),
              wtick=f(tickw, 0), wbus=f(bus, 0), wonset=f(onset, 0), wresp=f(resp, 0),
              wtravel=f(travel, 0), wbrake=f(brake, 1), wramp=f(ramp, 1), wstop=f(stop, 1),
+             wbrakem=f(brake / 1e3, 4), wrampm=f(ramp / 1e3, 4),
              wtotal=f(total, 1), wclear=f(clear, 0), wmargin=f(clear - total, 1))
     # picture: 1 mm = 0.62 pt
     k = 0.62
@@ -152,17 +152,15 @@ def numbers() -> dict:
     assert abs(vfit - mug.carry_speed.to("m/s").magnitude) < 2e-3
     assert vfit >= am ** 2 / jm
     n.update(ma=f(am, 3), mj=f(jm, 2), mthresh=f(am ** 2 / jm, 3), mbrake=f(bm, 1), mramp=f(rmp, 1),
-             mstop=f(stopm, 1), mnojerk=f(travel + r(bm, 1), 1), mtotal=f(totalm, 1), mover=f(totalm - clear, 1))
+             mstop=f(stopm, 1),  mtotal=f(totalm, 1), mover=f(totalm - clear, 1))
     # the slower carry the chapter reports, term by term from the printed speed (reserves not deducted)
     vf = r(vfit, 3)
     ftravel, fbrake, framp = r(vf * resp, 1), r(vf ** 2 / (2 * am) * 1e3, 1), r(vf * am / (2 * jm) * 1e3, 1)
     ftotal = r(ftravel + fbrake + framp, 1)
     assert vf * resp + vf ** 2 / (2 * am) * 1e3 + vf * am / (2 * jm) * 1e3 <= clear
     assert travel + bm < clear < totalm  # leaving out the jerk term would wrongly admit the plan
-    leasetravel = v * lease
-    assert leasetravel < totalm - clear  # even a zero lease leaves the mug stop over the clearance
     n.update(mfit=f(vf, 3), mftravel=f(ftravel, 1), mfbrake=f(fbrake, 1), mframp=f(framp, 1),
-             mftotal=f(ftotal, 1), leasemm=f(leasetravel, 0), two="2")
+             mftotal=f(ftotal, 1), two="2")
 
     # ---- Q3: ASSUMED 30-minute shift at the running renewal rate, mission target from the chapter
     shift = 30 * 60
@@ -173,10 +171,10 @@ def numbers() -> dict:
     n.update(minsec=f(60, 0), qshiftmin=f(shift / 60, 0), qhz=f(rate, 0), qmission=sci(eps_m, 0),
              qhandoffs=f(handoffs, 0), qeps=sci(eps, 2))
 
-    # ---- Q4: ASSUMED two seam logs on the seam joint
-    w4, d4, acc4 = 0.6, 70.0, 4.0
-    n.update(lspeed=f(w4, 1), ldelay=f(d4, 0), lgap=f(w4 * d4 / 1e3, 3), ljump=f(acc4, 0),
-             ltorque=f(jref * acc4, 2))
+    # ---- Q4: ASSUMED seam log: chunks planned from the state at dispatch
+    w4, d4 = 0.6, 70.0
+    n.update(lspeed=f(w4, 1), ldelay=f(d4, 0), lgap=f(w4 * d4 / 1e3, 3),
+             seamidea="4")  # number of the front key idea on joining chunks
     return n
 
 

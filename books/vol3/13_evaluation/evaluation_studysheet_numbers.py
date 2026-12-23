@@ -82,10 +82,10 @@ def numbers() -> dict:
     lo2, hi2 = r(dhat * 100, 1) - hw2_pt, r(dhat * 100, 1) + hw2_pt
     assert -tol * 100 < lo2 < 0 < hi2                                 # gate passes, still not superior
     n.update(pairstwo=f"{N2}", baselineonlytwo=f"{b2}", candidateonlytwo=f"{c2}", vartwo=fx(var2, 6), setwo=fx(se2, 4),
-             hwtwopt=fx(hw2_pt, 1), lotwopt=signed(lo2, 1), hitwopt=signed(hi2, 1))
+             hwtwo=fx(zr * se2, 3), hwtwopt=fx(hw2_pt, 1), lotwopt=signed(lo2, 1), hitwopt=signed(hi2, 1))
 
-    # ---- Mistake: pairing share of variance (chapter: SampleSizeScale.paired_share, independent_multiple)
-    n.update(pairedshare=pct(round(pres.paired_share, 2)), indepmult=fx(pres.independent_multiple, 1))
+    # ---- Mistake: pairing share of variance (chapter: SampleSizeScale.paired_share)
+    n.update(pairedshare=pct(round(pres.paired_share, 2)))
 
     # ---- Front: repeated-run consistency (chapter: PassPowK, Scenarios.RecurringTaskConsistency)
     rc = SC.RecurringTaskConsistency
@@ -105,6 +105,10 @@ def numbers() -> dict:
     near(u80, z ** 2 / (q_n + z ** 2), 1e-4)
     n.update(qn=f"{q_n}", qtasks=f"{q_tasks}", qruns=f"{q_runs}", qneighty=fx(q_n + zr ** 2, 2),
              qntwenty=fx(q_tasks + zr ** 2, 2), quhigh=pct(u20, 1), qulow=pct(u80, 1))
+
+    wald0 = iv.result.wald[0]                                         # Wald limits at zero accepted
+    assert wald0[0] == wald0[1]
+    n.update(waldzero=fx(wald0[1], 0))
 
     # Q2 ASSUMED: a support answer correct on 96 percent of single runs, asked in 6 sessions; pool of 3
     q2p, q2k, q2pool, q2t = 0.96, 6, 3, 0.90

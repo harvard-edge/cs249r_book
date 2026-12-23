@@ -133,7 +133,7 @@ def numbers() -> dict:
     cres = cp.result
     near(cres.final_length_efficiency, cp.mean_final / cp.cap, 1e-12)
     n.update(cap=f"{cp.cap:,}", meanfinal=f"{cp.mean_final:,}", efficiency=pct(cres.final_length_efficiency, 2),
-             reservations=f"{cres.reservations}", pagedfit=f"{cres.paged_fit}", pagedgain=f"{round(cres.paged_gain)}")
+             reservations=f"{cres.reservations}", pagedfit=f"{cres.paged_fit}")
     assert cres.reservations == fit
 
     # ---- Mistake: a hit is not freshness (chapter: PrefixHit)

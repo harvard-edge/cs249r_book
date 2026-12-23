@@ -59,12 +59,11 @@ def numbers() -> dict:
 
     # ---- Release memory (chapter: OpsRunningCases, ReleaseControlFootprint)
     copy_gb = rk.copy_bytes.to("GB").magnitude
-    hbm_gib = rk.device.memory.capacity.to("GiB").magnitude
     hbm_gb = rk.device.memory.capacity.to("GB").magnitude
     per_copy = rk.accelerators_per_copy
     node = rk.node_accelerators
     free = node - 2 * per_copy - accels                  # Q2: live copy, hot standby, training run
-    n.update(tablegb=c(copy_gb), hbmgib=c(hbm_gib), hbmgb=f"{hbm_gb:.1f}", percopy=c(per_copy),
+    n.update(tablegb=c(copy_gb), hbmgb=f"{hbm_gb:.1f}", percopy=c(per_copy),
              twocopies=c(rk.accelerators_for(2)), canarypct=c(rk.canary_share * 100),
              canaryshare=c(1 / rk.canary_share), node=c(node), freeaccels=c(free))
 
@@ -72,7 +71,7 @@ def numbers() -> dict:
     conf = Scenarios.LabeledOutcomeDriftConfirmation
     budget = conf.evidence_budget
     lo = conf.label_rates["low"].to("1/day").magnitude
-    fraud_rate = 40                                      # ASSUMED Q1: chargeback labels per day
+    fraud_rate = 40                                      # ASSUMED Q1: labeled payments per day
     n.update(budget=c(budget), ratelow=c(lo), dayslow=c(budget / lo), fraudrate=c(fraud_rate),
              frauddays=c(budget / fraud_rate))
 

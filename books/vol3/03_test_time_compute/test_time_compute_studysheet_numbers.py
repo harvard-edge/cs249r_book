@@ -129,7 +129,7 @@ def numbers() -> dict:
     q3_nodes = sum(q3_b * q3_eff ** (j - 1) for j in range(1, q3_d + 1))
     q3_full = sum(q3_b ** j for j in range(1, q3_d + 1))
     n.update(qkids=f"{q3_b}", qreject=pct(q3_rej), qdepth=f"{q3_d}",
-             qeff=fx(q3_eff, 1), qcritical=pct(1 - 1 / q3_b),
+             qeff=fx(q3_eff, 1), qcritical=pct(1 - 1 / q3_b, 1), qcritnum=f"{q3_b - 1}",
              qnodes=fx(q3_nodes, 1), qfull=f"{q3_full}")
     n.update(qkeepfrac=fx(1 - q3_rej, 2), qlevelone=f"{q3_b}", qleveltwo=fx(q3_b * q3_eff, 1),
              qlevelthree=fx(q3_b * q3_eff ** 2, 1))

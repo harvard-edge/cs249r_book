@@ -10,8 +10,8 @@
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-The Fleet Law for the time of a training step has no term for waiting on data. It assumes that the
-\hl{next batch is already in accelerator memory}. Storage must make that true, and save training state that \hl{can be restored}.
+The Fleet Law, the equation for training step time, has no term for waiting on data. It assumes the
+\hl{next batch is already in accelerator memory}. Storage must make that true and save training state that \hl{can be restored}.
 \end{bigidea}
 
 \begin{leftcol}
@@ -21,14 +21,14 @@ The Fleet Law for the time of a training step has no term for waiting on data. I
   Loading batches ahead (prefetching) hides uneven delays, but not a supply that is too slow on average.}
 \idea{Size storage from demand.}{The slowest stage must deliver the bytes per second the job needs. GPUDirect
   Storage skips a copy in host memory, which helps only if that copy or its CPU time is the limit.}
-\idea{Small files are a metadata problem.}{Every file needs its own lookup on a metadata server. Too many files
-  overload it while data servers sit idle. Pack thousands of samples per shard file.}
-\idea{A checkpoint is safe only once committed.}{It is committed when the manifest, the list of its parts, is
-  published, after all parts reach shared storage. Until then, a node failure can lose it, so keep the old one.}
+\idea{Small files are a metadata problem.}{Opening a file takes a lookup on a metadata server. Too many
+  opens per second overload it while data servers sit idle. Pack thousands of samples per shard file.}
+\idea{A checkpoint is safe only once committed.}{Once all parts reach shared storage and pass checksums, their list
+  (the manifest) is published in one step. Until then, a node failure can lose the save, so keep the old one.}
 \idea{Total delivery cost decides placement.}{Count storage, requests, transfers out of a region (egress), and idle
   accelerators. Keep a local copy if it costs less.}
-\idea{Serving reads storage differently.}{When a new model rolls out, all serving copies (replicas) load it at once. Searching a
-  graph index on disk takes many small random reads before the response deadline.}
+\idea{Serving reads storage differently.}{In a rollout, all serving copies (replicas) of a new model may load it at once. Searching an
+  index on disk for similar items takes many small random reads before the response deadline.}
 \end{ideas}
 
 \vspace{16pt}
@@ -55,19 +55,18 @@ The Fleet Law for the time of a training step has no term for waiting on data. I
 \vspace{3pt}
 {\fontsize{8.4}{10.4}\selectfont\color{muted}Each gridline is ten times the last. HBM is
 accelerator memory, and host DRAM is the node's. An NVMe stripe reads \val{drivecount} flash drives as one.
-The \val{clusternodes} nodes share a \val{pfsaggregate} TB/s file system. Size the input path from the job's needs, not from HBM, which
-also carries weights and activations. Over a \val{params}B-parameter run, checkpoints move far more bytes than an epoch of input.\par}
+The \val{clusternodes} nodes share a \val{pfsaggregate} TB/s file system. Size the input path from the job's needs, not from the speed of HBM.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
-\fcard{Input demand and the service chain}%
+\fcard{Input demand and pipeline rate}%
   {\begin{gathered}\RequiredInputBandwidth = \InputConsumerAcceleratorCount \, \TargetComputeTimeFraction \,
    \frac{\BatchDataVolume}{\IronLawComputeTime}\\[2pt]
    \InputPipelineServiceRate = \min_{\InputPipelineStageIndex} \InputStageServiceRate_{\InputPipelineStageIndex} \geq \RequiredInputBandwidth\end{gathered}}%
   {Each of $\InputConsumerAcceleratorCount$ accelerators reads its own batch of $\BatchDataVolume$ bytes, computes on it for
    $\IronLawComputeTime$, and should be busy a fraction $\TargetComputeTimeFraction$ of the time. Stage
-   $\InputPipelineStageIndex$, such as decoding, runs at rate $\InputStageServiceRate_{\InputPipelineStageIndex}$. The slowest stage must meet $\RequiredInputBandwidth$.}%
-  {Convert compressed to decoded bytes before comparing stages.}{}
+   $\InputPipelineStageIndex$, such as decoding, runs at rate $\InputStageServiceRate_{\InputPipelineStageIndex}$. The slowest stage sets $\InputPipelineServiceRate$.}%
+  {Compare all stages in the same units, compressed or decoded bytes.}{}
 \fcard{Tier as a cache}%
   {\mathbb{E}[\TieredRequestServiceTime] = \HotTierHitProbability\,\HotTierServiceTime
    + (1-\HotTierHitProbability)\,\MissPathServiceTime}%
@@ -79,15 +78,15 @@ also carries weights and activations. Over a \val{params}B-parameter run, checkp
   {\MinimumPrefetchBufferCount = \left\lceil \frac{\TailStepIoTime}{\IronLawComputeTime} \right\rceil}%
   {Keep $\MinimumPrefetchBufferCount$ batches ready to cover a slow read of $\TailStepIoTime$ (p99: 1 read in 100 is slower).
    Host memory per node $=$ depth $\times$ batch bytes $\times$ accelerators per node.}%
-  {If reads are slower than compute on average, no queue is deep enough. When reading overlaps compute, the step takes
+  {If reads are slower than compute on average, no queue is deep enough. If reading overlaps compute, the step then takes
    the read time, and the waiting share is (read $-$ compute)$\,/\,$read.}{}
 \fcard{Checkpoint size and pause}%
   {\text{bytes} = \val{bytesperparam}\,\Parameters, \qquad
    \CheckpointWriteTime = \frac{\text{bytes} / \text{nodes}}{\text{local bandwidth}}}%
-  {Each of $\Parameters$ parameters needs a 16-bit weight (\val{halfbytes} bytes), a 32-bit master weight (\val{singlebytes}), and two
-   Adam optimizer averages (\val{singlebytes} each). $\CheckpointWriteTime$ is the shortest possible pause.}%
-  {The pause adds to the Fleet Law's $\SynchronizationTime$ (synchronization). The later copy costs time only if it competes with communication
-   or input.}{}
+  {Each of $\Parameters$ parameters needs a 16-bit weight (\val{halfbytes} bytes), a more precise 32-bit copy (\val{singlebytes}), and two
+   Adam optimizer averages (\val{singlebytes} each). A pause for this write lasts at least $\CheckpointWriteTime$.}%
+  {The later copy to shared storage costs time only if it falls behind the saves
+   or slows communication or input.}{}
 \end{rightcol}
 
 % ===================================================================== BACK
@@ -95,19 +94,18 @@ also carries weights and activations. Over a \val{params}B-parameter run, checkp
 \begin{answers}
 \ans{Finish}{$\val{ckptgb}$ GB $\div$ \val{sharebw} GB/s $=$ \val{directs} s, or \val{directpct}\% of the
   \val{intervals} s interval and \val{directratio}$\times$ the worked example's \val{writes} s. With local drives first, the pause is
-  \val{writes} s and the \val{directs} s copy runs in the background.}
+  \val{writes}~s and the \val{directs}~s copy runs in the background.}
 \ans{1}{(a) One batch is $\val{qimages} \times \val{qkb}$ KB $=$ \val{qbatch} MB, so the job needs $\val{qgpus} \times \val{qeta} \times
   \val{qbatch}$ MB $\div$ \val{qms} ms $=$ \val{qneed} GB/s. (b) No. The file system gives $\val{qnodes} \times \val{pershare} \approx
   \val{qfair}$ GB/s, which is enough, but decoding gives only \val{qdecode} GB/s.}
 \ans{2}{(a) $\mathbb{E}[\TieredRequestServiceTime] = (\val{hit} + \val{missshare} \times \val{missx})\,\HotTierServiceTime = \val{meanservice}\,\HotTierServiceTime$,
-  so about \val{allhotpct}\%. (b) Half the rate means $\mathbb{E}[\TieredRequestServiceTime] = \val{halfmean}\,\HotTierServiceTime$. With
-  $\MissPathServiceTime = \val{missx}\,\HotTierServiceTime$, the cache formula gives $\HotTierHitProbability = \val{halfnum}/\val{halfden} \approx \val{halfhit}$\%.}
+  so about \val{allhotpct}\%. (b) Half the rate means $\mathbb{E}[\TieredRequestServiceTime] = \val{halfmean}\,\HotTierServiceTime$. With misses at $\val{missx}\,\HotTierServiceTime$, solving
+  $\val{missx} - \val{halfden}\,\HotTierHitProbability = \val{halfmean}$ gives $\HotTierHitProbability = \val{halfnum}/\val{halfden} \approx \val{halfhit}$\%.}
 \columnbreak
 \ans{3}{(a) $\lceil \val{pnine} / \val{pms} \rceil = \val{depth}$ batches per GPU; $\val{depth} \times \val{pmb}$ MB
-  $\times\, \val{pgpus} = \val{pbuffer}$ MB. (b) No. Reads are slower than compute on average, so any queue drains. Each GPU waits
+  $\times\, \val{pgpus} = \val{pbuffer}$ MB. (b) No. Every read is slower than compute, so any queue drains. Each GPU waits
   $(\val{slowms} - \val{pms}) \div \val{slowms} = \val{stallpct}$\% of the step (Prefetch depth card).}
-\ans{4}{(a) Metadata. The evidence is metadata operations at their limit while data servers sit mostly idle, with time lost
-  waiting for input, not communication. Pack the images into shards: \val{filesper}$\times$ fewer files.
+\ans{4}{(a) Metadata. The evidence is metadata operations at their limit while data servers sit mostly idle. Pack the images into shards: \val{filesper}$\times$ fewer files.
   (b) $\val{roreplicas} \times \val{roweights}$ GB $=$ \val{rototal} GB: \val{roobjtime} s from the object store,
   \val{ropfstime} s from the file system, which would starve training jobs sharing it. Total bandwidth is the limit.}
 \end{answers}
@@ -140,7 +138,7 @@ The shared file system can take in \val{durablebw} TB/s. The job runs on \val{cl
   $=$ \res{\val{writes} s}, or \val{pausepct}\% of the interval.
 \item Background copy: \val{ckptgb} GB $\div$ \val{durablebw} TB/s $=$ \res{\val{drains} s}, while training continues.
 \end{steps}
-\takeaway{Training pauses only for the local write. The new checkpoint is safe only once the copy is complete and the manifest is published.}
+\takeaway{Training pauses only for the local write. The new checkpoint is safe only once the copy is checked and the manifest is published.}
 \end{practicebox}
 
 \vspace{12pt}
@@ -157,22 +155,22 @@ interval. What changes if it writes to local drives first?
 \mistake{``If a pipeline worker crashes, just replay its work.''}%
   {If the worker already saved an event's row, appending it again counts that event twice in training. With a
    stable key (feature version, event ID), a replay overwrites it.}{}
-\mistake{``Object storage is cheap, so stream from it every epoch.''}%
+\mistake{``Object storage is cheap, so stream from it on every pass.''}%
   {Reads that cross a region or cloud boundary are billed per byte. At \$\val{egress}/GB, reading a \val{corpustb} TB corpus \val{epochs} times
-   costs \$\val{perrun} per run; storing it for a year costs \$\val{storeyear}. Reads within one region may be free.}{}
+   costs \$\val{perrun} per run, while a year of object storage costs \$\val{storeyear}.}{}
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} \val{qgpus} GPUs each read \val{qimages} images of \val{qkb} KB per \val{qms} ms of compute;
+\item \assumed{} \val{qgpus} GPUs each read \val{qimages} compressed images of \val{qkb} KB per \val{qms} ms of compute;
   $\TargetComputeTimeFraction = \val{qeta}$. (a) What input bandwidth does the job need? (b) Each of its \val{qnodes} nodes gets the
   file-system share shown on the front. Decoding handles \val{qdecode} GB/s of compressed bytes in total. Are both enough?
 \item \assumed{} \val{hitpct}\% of reads hit local NVMe, and misses take \val{missx}$\times$ as long. Reads run one at a time.
-  (a) What share of the all-hot rate (every read hits) is delivered? (b) What hit rate gives half of it?
+  (a) What share of the all-hot rate (every read hits) is delivered? (b) What hit rate gives half of the all-hot rate?
 \item \assumed{} compute takes \val{pms} ms per batch, a p99 read takes \val{pnine} ms, a decoded batch is \val{pmb} MB, and a node has
-  \val{pgpus} GPUs. Reading overlaps compute. (a) How many ready batches per GPU cover a p99 read? How much host memory per node? (b) If reads
-  average \val{slowms} ms per batch, does a deeper queue help? What share of each step is spent waiting?
+  \val{pgpus} GPUs. Reading overlaps compute. (a) How many ready batches per GPU cover a p99 read? How much host memory per node? (b) If every
+  read takes \val{slowms} ms instead, does a deeper queue help? What share of each step is spent waiting?
 \item What limits each job? (a) Training goes from \val{shards} shards to \val{files} million
-  single-image files and gets under one percent of the file system's \val{ratedbw} GB/s. What evidence would confirm this?
+  single-image files and gets under one percent of the file system's \val{ratedbw} GB/s. What evidence would confirm your answer?
   What is the fix? (b) \assumed{} a rollout loads \val{roweights} GB of weights into each of \val{roreplicas} replicas at once. How long
   does it take from an object store serving \val{roobject} GB/s in total? From all of a \val{ropfs} TB/s file system?
 \end{qs}

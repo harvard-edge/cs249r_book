@@ -43,6 +43,7 @@ def numbers() -> dict:
     correct_all = a["tp"] + a["tn"] + b["tp"] + b["tn"]
     total_all = sum(a.values()) + sum(b.values())
     tpr_gap = 100 * (credit.tpr("A") - credit.tpr("B"))
+    n.update(tpall=c(a["tp"] + b["tp"]), tnall=c(a["tn"] + b["tn"]))
     n.update(correctall=c(correct_all), totalall=c(total_all), accuracyall=pct(credit.overall_accuracy, 1),
              paritygap=f"{100 * (credit.positive_rate('A') - credit.positive_rate('B')):.0f}",
              tprgap=f"{tpr_gap:.0f}", fprgap=f"{100 * (credit.fpr('A') - credit.fpr('B')):.0f}",

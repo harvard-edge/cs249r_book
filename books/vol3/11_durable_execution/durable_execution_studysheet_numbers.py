@@ -1,7 +1,7 @@
 """Numbers for the Durable Execution study sheet (Volume III, Chapter 11).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(CheckpointCadence, GroupCommit, RerunReproduction, RetentionCost), and written as
+(CheckpointCadence, GroupCommit, RerunReproduction), and written as
 \\setnum{key}{value} to durable_execution_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -115,21 +115,6 @@ def numbers() -> dict:
     p_all = rr.result.success[h]
     near(p_all, q ** h, 1e-12)
     n.update(rerunq=pct(q), rerunh=f"{h}", rerunall=pct(p_all), rerunqfrac=fx(q, 2))
-
-    # ---- Mistake: pruning the log (chapter: RetentionCost, Scenarios.RepairTrajectoryRetention)
-    rt = SC.RepairTrajectoryRetention
-    rres = rt.result
-    cost_usd = rres.cost.to("USD").magnitude
-    attempt = rt.attempt_cost.to("USD").magnitude
-    near(rres.attempt_share, cost_usd / attempt, 1e-12)
-    n.update(retcents=fx(cost_usd * 100, 1), retmonths=fx(rt.period.to("month").magnitude, 0),
-             retattempt=fx(attempt, 2), retshare=pct(rres.attempt_share, 1))
-
-    # ---- Resume budget: the cold prefill floor (chapter: ResumePrefill, Scenarios.ResumedContextColdPrefill)
-    cp = SC.ResumedContextColdPrefill
-    t_cold = cp.result.prefill_time.to("second").magnitude
-    assert 2.0 < t_cold < 2.7                                          # the chapter's guard: about 2.3 s
-    n.update(coldtokens=f"{cp.prompt_tokens:,}", coldprefill=fx(t_cold, 1))
     return n
 
 

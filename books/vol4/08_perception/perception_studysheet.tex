@@ -4,7 +4,7 @@
 \input{perception_studysheet_numbers}
 \sheetvolume{4}
 \sheetchapter{8}{Sensor Perception}
-\sheetsources{Numbers from the chapter's mlsysim scenarios for the warehouse mobile manipulator (illustrative stage allocations and stereo rig); questions marked assumed use new inputs.}
+\sheetsources{Numbers from the chapter's warehouse robot scenarios (illustrative stage budgets and stereo rig); questions marked assumed use new inputs.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -13,17 +13,17 @@
 A camera can name an obstacle correctly and still report where it stood before the robot moved.
 Each observation must state \hl{when it was captured, where it was measured from, and how far to trust it}.
 The \hl{permission path}, which approves or refuses each proposed motion, can refuse only what it can check. Once a command
-crosses the \hl{causal boundary} and becomes motion, it cannot be recalled.
+crosses the \hl{causal boundary}, the point where it becomes physical motion, it cannot be undone.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
 \idea{Match the sensor to the quantity.}{A camera gives direction and class; LiDAR (laser ranging) gives distance.}
-\idea{Date a frame at capture, not at arrival.}{Use the middle of the exposure. The frame reaches memory \val{arrival}\,ms later.}
+\idea{Date a frame at capture, not at arrival.}{Use the middle of the top row's exposure, the oldest row. The example frame reaches memory \val{arrival}\,ms later.}
 \idea{The robot moves while a frame is processed.}{At speed $\SpeedAtDetection$, it covers $\SpeedAtDetection\DispatchObservationAge$ before the result is sent out, and no later stage recovers that distance.}
-\idea{Correct the geometry before interpreting the image.}{A larger network cannot fix rows read at different times or a shifted mount.}
-\idea{Measure the error you claim.}{A model's own error estimate (a covariance or a network's spread) can miss bias and outliers. Compare its positions with true ones.}
+\idea{Correct the geometry before interpreting the image.}{A larger network cannot fix rows read at different times (rolling shutter) or a shifted mount.}
+\idea{Measure the error against true positions.}{A model's own error estimate can miss consistent offsets (bias) and rare large errors (outliers).}
 \idea{A wrong timestamp is worse than a lost frame.}{A misdated frame can pass the transport checks and make the robot more confident in a wrong position.}
 \end{ideas}
 
@@ -34,10 +34,10 @@ crosses the \hl{causal boundary} and becomes motion, it cannot be recalled.
 Travel during age & $\SpeedAtDetection\DispatchObservationAge$ & speed and the time of every stage\\
 Rolling-shutter skew & $\SpeedAtDetection\FrameReadoutTime$ & speed; can be removed\\
 Misdated frame & $\SpeedAtDetection\,\FiniteChange\TimeInstant$ & speed; along travel, zero at rest\\
-Mount angle & $\CameraFrameDepth\ExtrinsicMisalignmentAngle$ & distance; sideways, present at rest\\
+Mount angle & $\approx\CameraFrameDepth\ExtrinsicMisalignmentAngle$ & distance; sideways, present at rest\\
 Stereo depth & $\DepthStandardDeviation$ & distance squared\\
 \end{sheettable}
-\par\vspace{2pt}{\fontsize{8.6}{11}\selectfont\color{muted}$\SpeedAtDetection$: robot speed; $\FrameReadoutTime$: time to read all rows; $\FiniteChange\TimeInstant$: timestamp error; $\CameraFrameDepth$: distance to the object; $\ExtrinsicMisalignmentAngle$: mount angle error.}\par
+\par\vspace{2pt}{\fontsize{8.6}{11}\selectfont\color{muted}$\SpeedAtDetection$: steady robot speed; $\FrameReadoutTime$: time to read all rows; $\FiniteChange\TimeInstant$: timestamp error; $\CameraFrameDepth$: distance to the object; $\ExtrinsicMisalignmentAngle$: sideways angle error (radians).}\par
 
 \vspace{9pt}
 \global\firstcardtrue
@@ -47,43 +47,41 @@ Stereo depth & $\DepthStandardDeviation$ & distance squared\\
   {$\DepthStandardDeviation$ is one standard deviation of depth error for a two-camera (stereo) rig, with image-matching
    error $\DisparityStandardDeviation$ (px), focal length $\FocalLength$ (px) and camera spacing
    $\StereoBaseline$. Keep $\ClearanceInset$ away from the estimated obstacle: the required clearance
-   $\RequiredClearance$ plus the measured p99 position error.}%
-  {Up to one error in a hundred can exceed the 99th percentile (p99).}{}
+   $\RequiredClearance$ plus the p99 position error, which 99 in 100 measured errors stay within.}{}{}
 
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Observation age}%
   {\DispatchObservationAge = \tfrac{1}{2}\ExposureDuration + \FrameReadoutTime + \SensorLinkTransportTime + \DmaQueueTime
      + \IspProcessingTime + \VisionBackboneTime + \PerceptionDispatchTime}%
-  {$\DispatchObservationAge$ runs from the middle of the exposure to dispatch, when perception sends out its result. The terms are half the exposure, reading the rows,
+  {$\DispatchObservationAge$ runs from the middle of the top row's exposure to dispatch, when perception sends out its result. The terms are half the exposure, reading the rows,
    the camera link, the copy to memory (DMA), the image signal processor (ISP), the vision network (backbone), and the
-   hand-off to other programs (IPC). Add stages that run one after another; if they overlap, measure the whole interval.}%
-  {At dispatch, a frame is refused if its age plus the clock bound $\ClockConversionBound$ (largest clock-conversion error) exceeds
+   hand-off to other programs (IPC). The sum assumes no stages overlap.}%
+  {At dispatch, a frame is refused if its age plus the clock bound $\ClockConversionBound$ (largest error in converting between clocks) exceeds
    \val{threshold}\,ms, the age budget plus that bound. At admission, when the permission path receives the proposed motion, it computes
-   $\CurrentMonotonicTime - \CaptureTimestamp + \ClockConversionBound$ (time now minus capture time, plus the bound) on its own clock, against a later limit.}%
+   $\CurrentMonotonicTime - \CaptureTimestamp + \ClockConversionBound$ (time now minus capture time, plus the bound) on its own monotonic clock, which never runs backward, against a later limit.}%
   {\begin{tikzpicture}[sheet]
 
-     \foreach \lab/\v/\y/\sty in {{age at dispatch}/\val{btravel}/45/hotbox, {arrival stamp}/\val{barrival}/30/nbox,
-        {row skew}/\val{bskew}/15/nbox, {exposure-start stamp}/\val{btrigger}/0/nbox}{
+     \foreach \lab/\v/\y/\sty in {{age at dispatch}/\val{btravel}/30/hotbox, {arrival stamp}/\val{barrival}/15/nbox,
+        {row skew}/\val{bskew}/0/nbox}{
        \node[lab, anchor=east] at (78,\y+5) {\lab};
        \draw[\sty] (82,\y) rectangle ({82+\v},\y+10);}
-     \node[note, anchor=west] at ({85+\val{btravel}},50) {\val{travel}};
-     \node[note, anchor=west] at ({85+\val{barrival}},35) {\val{arrivaltravel}};
-     \node[note, anchor=west] at ({85+\val{bskew}},20) {\val{skew}};
-     \node[note, anchor=west] at ({85+\val{btrigger}},5) {\val{trigger}};
-     \draw[dim, dashed] ({82+\val{barallow}},-4) -- ({82+\val{barallow}},60);
-     \node[small, anchor=south] at ({82+\val{barallow}},60) {$\LocalizationBound$ = \val{loc}\,mm};
+     \node[note, anchor=west] at ({85+\val{btravel}},35) {\val{travel}};
+     \node[note, anchor=west] at ({85+\val{barrival}},20) {\val{arrivaltravel}};
+     \node[note, anchor=west] at ({85+\val{bskew}},5) {\val{skew}};
+     \draw[dim, dashed] ({82+\val{barallow}},-4) -- ({82+\val{barallow}},44);
+     \node[small, anchor=south] at ({82+\val{barallow}},47) {$\LocalizationBound$ = \val{loc}\,mm};
      \node[note, anchor=north west] at (82,-6) {mm at \val{speed}\,m/s; open bars: uncorrected timing errors};
-   \end{tikzpicture}\par\vspace{5pt}\raggedright{\fontsize{8.6}{11}\selectfont\color{muted}$\LocalizationBound$ is the localization allowance, the stopping distance reserved for error in the estimated position. An exposure-start stamp is early by half the exposure. To remove row skew, correct each row with the robot's pose at that instant, from its motion and wheel sensors.\par}}
+   \end{tikzpicture}\par\vspace{5pt}\raggedright{\fontsize{8.6}{11}\selectfont\color{muted}$\LocalizationBound$, the localization allowance, is the stopping distance reserved for position error. The stopping budget counts the solid bar separately. To remove row skew, correct each row with the robot's pose (position and heading) at its capture.\par}}
 \vspace{14pt}
 \sheetsec{Check before reading the data}
 \begin{steps}
-\item The checksum matches, and no health flag is set (such as lost clock sync or a saturated image).
+\item The checksum matches, frames arrive in order, and no safety-critical health flag is set (such as lost clock sync or a saturated image).
 \item The clock conversion has not expired and states its bound $\ClockConversionBound$.
 \item The current age, on the receiving program's clock, is within the limit for this use.
-\item The sensor frame and calibration are identified and valid.
+\item The sensor's coordinate frame and calibration are identified and valid.
 \end{steps}
-\vspace{2pt}If one fails, refuse the frame and use a qualified fallback.\par
+\vspace{2pt}If one fails, refuse the frame and switch to a tested fallback.\par
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -108,9 +106,9 @@ Stereo depth & $\DepthStandardDeviation$ & distance squared\\
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{How old is the frame, and does the stop fit?}
-The base drives at \val{speed}\,m/s toward a rack end \val{clearmm}\,mm away. Camera stage budgets, in ms: half exposure \val{expohalf}, readout \val{readout}, link \val{transport}, DMA \val{dma}, ISP \val{isp},
+The robot drives at \val{speed}\,m/s toward a rack end \val{clearmm}\,mm away. Camera stage budgets, in ms: half exposure \val{expohalf}, readout \val{readout}, link \val{transport}, DMA \val{dma}, ISP \val{isp},
 backbone \val{backbone}, IPC \val{ipc}. The clock bound is \val{sync}\,ms. Braking, fixed
-margins, and travel until the current motion's time limit (its lease) expires need \val{before}\,mm.\par\vspace{5pt}
+margins, and travel until the current motion's time limit expires need \val{before}\,mm.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
   \draw[accbox] (\val{pzero},0) rectangle (\val{pexp},12);
@@ -128,38 +126,38 @@ margins, and travel until the current motion's time limit (its lease) expires ne
 \begin{steps}
 \item Add the stages: $\DispatchObservationAge$ = \res{\val{age}\,ms}.
 \item Travel: \val{speed}\,m/s $\times$ \val{age}\,ms = \res{\val{travel}\,mm}.
-\item Dispatch limit: \val{age} + \val{sync} = \res{\val{threshold}\,ms}. A frame using the full budget only just passes.
-\item Stopping so far: \val{before} + \val{travel} = \res{\val{after}\,mm}. The \val{remain}\,mm left must
-  still cover the wait for admission, the gradual onset of braking, and the tracking inset, a margin for straying from the planned path.
+\item Dispatch limit: \val{age} + \val{sync} = \res{\val{threshold}\,ms}. With no clock error, a frame using the full budget just passes.
+\item Stopping so far: \val{before} + \val{travel} = \res{\val{after}\,mm}. The stop fits only if the \val{remain}\,mm left
+  covers the wait for admission, gradual braking onset, and a margin for straying from the planned path.
 \end{steps}
-\takeaway{Exposure and readout take \val{expread}\,ms before any computing starts.}
+\takeaway{Half the exposure and the readout take \val{expread}\,ms before any computing starts.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Same pipeline, batched frames}
-Perception now batches \val{batch} camera frames at \val{fps}\,Hz.\par\vspace{4pt}
+Perception now batches \val{batch} frames at \val{fps}\,Hz.\par\vspace{4pt}
 \textbf{Given:} the oldest frame waits \val{waitperiods} frame periods (\val{wait}\,ms), so its age is
 \val{age} + \val{wait} = \val{batched}\,ms.\par
-\textbf{You:} (a) How far does the base travel in that time? (b) Is it refused at dispatch? (c) What share of the
-\val{remain}\,mm left in the worked example does the extra travel use?
+\textbf{You:} (a) How far does the robot travel in that time? (b) Is the frame refused at dispatch? (c) What share of the
+worked example's remaining \val{remain}\,mm does the extra travel use?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``The scene model is confident the patch ahead is a shadow, so the LiDAR return there can be dropped.''}%
-  {Confidence describes a past image; it does not measure clearance. If a qualified LiDAR return lies
+  {Confidence rates the model's guess about an older image. It does not measure distance. If a valid LiDAR return lies
    inside the stopping envelope (the space needed to stop), the robot must slow or halt.}{}
 \mistake{``The camera driver reports no errors, so the frame is good.''}%
   {A driver cannot see a wrong timestamp. Stamping at arrival dates the frame \val{arrival}\,ms late. At \val{speed}\,m/s the obstacle is then \val{arrivaltravel}\,mm
-   off, and the estimate grows more confident. After a dropped frame, the last image is \val{frameperiod}\,ms older, but correctly dated.}{}
+   off. After a dropped frame at \val{fps}\,Hz, the last image is \val{frameperiod}\,ms older, but correctly dated.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} the base slows to \val{slow}\,m/s, and readout still takes \val{readout}\,ms. (a) How far does the base move between
+\item \assumed{} the robot slows to \val{slow}\,m/s, and readout still takes \val{readout}\,ms. (a) How far does the robot move between
   the top and bottom rows? (b) What share of $\LocalizationBound$ (\val{loc}\,mm) is that? (c) Why is slowing down not a full fix?
-\item \assumed{} corrugated siding doubles a stereo rig's matching error $\DisparityStandardDeviation$ to \val{disptwo}\,px. The rig has
+\item \assumed{} an evenly ribbed wall doubles a stereo rig's matching error $\DisparityStandardDeviation$ to \val{disptwo}\,px. The rig has
   $\FocalLength\StereoBaseline$ = \val{focal}\,px $\times$ \val{baseline}\,m = \val{fb}\,px$\cdot$m. (a) What is $\DepthStandardDeviation$ at the
   rack end, \val{rack}\,m away? (b) At what range does $\DepthStandardDeviation$ alone equal $\LocalizationBound$? (c) What is wrong with
   setting $\ClearanceInset = \RequiredClearance + \DepthStandardDeviation$?

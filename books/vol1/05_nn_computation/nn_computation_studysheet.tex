@@ -11,7 +11,7 @@
 \frontside
 \begin{bigidea}
 A neural network replaces hand-written rules with \hl{arithmetic}: matrix products and activation
-functions. Layer sizes, batch size and number format fix its work and memory before any code runs. Training also
+functions. Layer sizes, batch size and number format determine its work and memory before any code runs. Training also
 keeps \hl{state that inference does not need}, and it can fail even in correct code when numbers leave their range.
 \end{bigidea}
 
@@ -38,15 +38,15 @@ keeps \hl{state that inference does not need}, and it can fail even in correct c
 \end{tikzpicture}\par}
 \vspace{5pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}The input is an image of a handwritten digit. Each hidden unit adds its weighted inputs and a bias, then ReLU sets negative
-sums to zero. Softmax turns the \val{nout} scores into probabilities. Each weight takes one multiply-accumulate (MAC) per digit, so
-\val{weights} weights need \val{macs} MACs. Adding \val{biases} biases gives \val{params} parameters (\val{wkb}~KB).\par}
+sums to zero. Softmax turns the \val{nout} scores into probabilities. Each of the
+\val{weights} weights takes one multiply-accumulate (MAC) per digit. Adding \val{biases} biases gives \val{params} parameters (\val{wkb}~KB).\par}
 
 \vspace{8pt}
 \fcard{Counting a dense network (per example)}%
   {\Parameters = \sum_{\LayerIndex} (\PreviousLayerWidth + 1)\,\CurrentLayerWidth \qquad
    \Operations = 2\sum_{\LayerIndex} \PreviousLayerWidth\,\CurrentLayerWidth}%
   {$\Parameters$ counts parameters: each unit has one weight per input and one bias. $\Operations$ counts floating-point
-   operations (FLOPs) in the matrix products, two per MAC. Layer $\LayerIndex$ has $\CurrentLayerWidth$ units.}%
+   operations (FLOPs) in the matrix products, two per MAC. Layer $\LayerIndex$ has $\CurrentLayerWidth$ units. Layer 0 is the input.}%
   {An FP32 (32-bit) value takes \val{bpv} bytes.}{}
 
 \vspace{6pt}
@@ -54,12 +54,12 @@ sums to zero. Softmax turns the \val{nout} scores into probabilities. Each weigh
 \begin{ideas}
 \idea{A layer is a matrix product plus an activation.}{From inputs $\ActivationMatrix$, one example per row, it computes
   $\PreactivationMatrix = \ActivationMatrix\WeightMatrix + \BiasVector$, then applies the activation $\ActivationFunction$. Without $\ActivationFunction$, stacked layers could do no more than one layer.}
-\idea{Layer sizes fix the cost.}{Doubling two neighboring layers' widths gives four times the weights between
-  them. Adding equal-width layers raises cost in proportion, but they must run in sequence.}
+\idea{Layer sizes determine the cost.}{Doubling two neighboring layers' widths gives four times the weights between
+  them. Adding equal-width layers raises cost in proportion, and each one adds delay.}
 \idea{Learning can fail when numbers leave their range.}{Sigmoid's slope is at most \val{sigslope}, so gradients can vanish over many layers.
-  ReLU's is 1 for positive and 0 for negative inputs. Overflow gives infinity or NaN (not a number).}
-\idea{A threshold sends unsure items to people.}{Items scoring below it are reviewed. Use the cheapest threshold that is fast enough: share reviewed
-  $\times$ review cost $+$ share accepted $\times$ their error rate $\times$ error cost.}
+  ReLU's slope is 1 for positive inputs. A value too large for its number format becomes infinity.}
+\idea{A threshold sends unsure items to people.}{Items scoring lower are reviewed. Use the cheapest threshold within the time limit. Cost is share reviewed
+  $\times$ review cost $+$ share accepted $\times$ error rate among accepted $\times$ error cost.}
 \end{ideas}
 \end{leftcol}%
 \begin{rightcol}
@@ -67,16 +67,16 @@ sums to zero. Softmax turns the \val{nout} scores into probabilities. Each weigh
 \fcard{Backward pass of one dense layer}%
   {\frac{\partial \LossFunction}{\partial \WeightMatrix^{(\LayerIndex)}} = {\ActivationMatrix^{(\LayerIndex-1)}}^{T} \frac{\partial \LossFunction}{\partial \PreactivationMatrix^{(\LayerIndex)}}
    \qquad \frac{\partial \LossFunction}{\partial \ActivationMatrix^{(\LayerIndex-1)}} = \frac{\partial \LossFunction}{\partial \PreactivationMatrix^{(\LayerIndex)}} {\WeightMatrix^{(\LayerIndex)}}^{T}}%
-  {The first product gives the weight gradients of loss $\LossFunction$ from the saved input. The second, the input gradient, carries the error
-   back one layer. Each is as much work as the forward product, so a step costs about 3 forward passes, or less here because layer 1 skips the second.}%
-  {Update of parameters $\ModelParameters$ at learning rate $\LearningRate$: $\ModelParameters \leftarrow \ModelParameters - \LearningRate\,\nabla_{\ModelParameters}\LossFunction$.}{}
+  {The superscript $(\LayerIndex)$ marks the layer. The first product gives the weight gradients of loss $\LossFunction$ from the saved input. The second, the input gradient, carries the error
+   back one layer. Each is as much work as the forward product, so a training step costs about 3 forward passes.}%
+  {Gradient descent: $\ModelParameters \leftarrow \ModelParameters - \LearningRate\,\nabla_{\ModelParameters}\LossFunction$ (parameters $\ModelParameters$, learning rate $\LearningRate$).}{}
 \fcard{Training and inference memory}%
   {\begin{aligned}\text{training} &\approx \text{parameters} + \text{gradients} + \text{Adam} + \text{saved}\\
-   \text{inference} &\approx \text{parameters} + \text{widest pair of outputs}\end{aligned}}%
+   \text{inference} &\approx \text{parameters} + \text{widest neighboring pair}\end{aligned}}%
   {Each parameter has one gradient and two more values kept by the Adam optimizer. Training saves the input and
    every layer's output: $\BatchSize \times \sum \CurrentLayerWidth$ values for batch size $\BatchSize$.}%
-  {Inference frees each output once the next layer reads it, so it needs $\BatchSize(\PreviousLayerWidth + \CurrentLayerWidth)$ values for the widest neighboring pair.}{}
-\fcard{Cross-entropy and its gradient}%
+  {Inference frees each layer's values after the next layer reads them, so it needs $\BatchSize(\PreviousLayerWidth + \CurrentLayerWidth)$ values for the widest pair.}{}
+\fcard{Softmax cross-entropy (one example)}%
   {\LossFunction = -\ln \CorrectClassProbability \qquad
    \frac{\partial \LossFunction}{\partial \NeuronPreactivation_{\ClassIndex}} = \PredictedOutputComponent_{\ClassIndex} - \TrueLabelComponent_{\ClassIndex}}%
   {$\CorrectClassProbability$ is the correct class's probability. The gradient for score $\NeuronPreactivation_{\ClassIndex}$ is the predicted
@@ -84,7 +84,7 @@ sums to zero. Softmax turns the \val{nout} scores into probabilities. Each weigh
   {If softmax rounds $\CorrectClassProbability$ to zero, the loss is infinite. Subtract the largest score from all scores and compute the loss directly from them.}{}
 \fcard{Arithmetic intensity of a batch}%
   {\ArithmeticIntensity = \frac{\BatchSize\,\Operations}{\DataVolume}}%
-  {$\ArithmeticIntensity$ is FLOPs per byte moved. $\DataVolume$ counts the parameters once per batch and, per example, the input
+  {$\ArithmeticIntensity$ is FLOPs per byte. $\DataVolume$ is the bytes moved: parameters once per batch and, per example, input
    and output once and each hidden value twice (written, then read).}%
   {In a larger batch, each weight read serves more examples: about \val{i1} FLOP/byte at batch 1 and \val{i32} at batch \val{batch} (modeled).}{}
 \end{rightcol}
@@ -98,11 +98,11 @@ sums to zero. Softmax turns the \val{nout} scores into probabilities. Each weigh
 \ans{1}{\val{q1w1} $+$ \val{q1w2} $+$ \val{q1w3} $=$ \val{q1w} weights, and as many MACs per digit.
   Adding \val{q1b} biases gives \val{q1p} parameters, or \val{q1mb} MB at \val{bpv} bytes each. The first layer has \val{q1share}\% of the weights. [Counting a dense network]}
 \ans{2}{(a) $-\ln \val{q2pbad} = \val{q2lbad}$. (b) $-\ln \val{q2pok} = \val{q2lok}$, so the ratio is about \val{q2lx}.
-  (c) Seven: $\val{q2pbad} - \val{q2target} = \val{q2gtrue}$, pushed up. Three: $\val{q2pwrong} - \val{q2other} = \val{q2gwrong}$, pushed down. [Cross-entropy and its gradient]}
+  (c) Seven: $\val{q2pbad} - \val{q2target} = \val{q2gtrue}$, pushed up. Three: $\val{q2pwrong} - \val{q2other} = \val{q2gwrong}$, pushed down. [Softmax cross-entropy]}
 \columnbreak
 \ans{3}{(a) The gradients vanish (shrink toward zero): the sigmoid slopes alone scale them by at most \val{sigslope}$^{\val{sigdepth}} \approx \val{sigsurv}$.
   Change the hidden activations to ReLU. (b) The correct class's probability has rounded to zero, so its loss is infinite. No update has happened, so the learning
-  rate is not the cause. Compute the loss directly from the scores, after subtracting the largest one. [Key ideas, on number range; Cross-entropy and its gradient]}
+  rate is not the cause. Compute the loss directly from the scores, after subtracting the largest one. [Key ideas, on number range; Softmax cross-entropy]}
 \ans{4}{Per \val{q4per} items, A: \val{q4an} reviews $\times$ \$\val{q4cr} $+$ \val{q4aw} errors (\val{q4aerr}\% of \val{q4aacc}) $\times$ \$\val{q4ce}
   $=$ \$\val{q4acost}. B: \val{q4bn} $\times$ \$\val{q4cr} $+$ \val{q4bw} (\val{q4berr}\% of \val{q4bacc}) $\times$ \$\val{q4ce} $=$ \$\val{q4bcost}. B costs less: its extra
   reviews cost less than A's extra errors. [Key ideas, on thresholds]}
@@ -125,12 +125,12 @@ Take the network on the front, in FP32 at batch \val{batch}, trained with Adam.\
   \draw[hotbox] (\pc,24) rectangle (\pd,38);
   \node[small, anchor=south] at ({(\pc+\pd)/2},40) {saved};
   \node[lab, anchor=west] at ({\pd+4},31) {\val{trainkb} KB};
-  \node[note, anchor=west] at (0,8) {inference};
-  \draw[nbox] (50,1) rectangle (\pa,15); \node[lab] at ({(50+\pa)/2},8) {params};
-  \draw[accbox] (\pa,1) rectangle (\qb,15);
-  \node[small, anchor=south] at ({(\pa+\qb)/2},17) {buffers};
-  \node[lab, anchor=west] at ({\qb+4},8) {\val{inferkb} KB};
-\end{tikzpicture}\par}
+  \node[note, anchor=west] at (0,1) {inference};
+  \draw[nbox] (50,-6) rectangle (\pa,8); \node[lab] at ({(50+\pa)/2},1) {params};
+  \draw[accbox] (\pa,-6) rectangle (\qb,8);
+  \node[small, anchor=south] at ({(\pa+\qb)/2},10) {buffers};
+  \node[lab, anchor=west] at ({\qb+4},1) {\val{inferkb} KB};
+\end{tikzpicture}\par}\vspace{4pt}
 \begin{steps}
 \item Parameters: \val{params} $\times$ \val{bpv} bytes $=$ \val{wkb} KB. Gradients take another \val{gkb} KB and Adam \val{okb} KB.
   This parameter state totals \res{\val{statekb} KB}.
@@ -138,10 +138,10 @@ Take the network on the front, in FP32 at batch \val{batch}, trained with Adam.\
 \item The inference buffers hold the widest pair, the input and layer 1: \val{batch} $\times$ (\val{inputs}$+$\val{nh1}) $=$ \val{infvals} values, or \val{ikb} KB. With the
   parameters, inference needs \res{\val{inferkb} KB}, so training needs \res{\val{memratio}$\times$} as much.
 \end{steps}
-\takeaway{At this small batch, most of the extra memory is gradients and Adam's values. Saved values add little.}
+\takeaway{At this small batch, gradients and Adam's values are most of the extra memory. Saved values add little.}
 \end{practicebox}
 
-\vspace{12pt}
+\vspace{8pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Raise the batch to \val{bbatch}}
 The same network now runs with \val{bgrow}$\times$ the batch.\par\vspace{4pt}
@@ -156,10 +156,10 @@ $=$ \val{bactvals} values. The inference buffers hold \val{bbatch} $\times$ \val
   {The budget covers the whole pipeline. With \val{ppre} ms before the model and \val{ppost} ms after, a request takes
    \val{ptotal} ms. Even an instant model would leave \val{prest} ms, a speedup of only \val{pmax}$\times$.}{}
 \mistake{``The backward pass runs the network in reverse, so it costs one forward pass.''}%
-  {Most layers need two products of that size, for the weight and input gradients. This network's whole step
-   costs \val{trainratio}$\times$ the forward work instead of about 3$\times$, only because layer 1 needs no input gradient.}{}
+  {Most layers need two products of that size, for the weight and input gradients. A whole step
+   takes about 3$\times$ the forward matrix work, but \val{trainratio}$\times$ here because layer 1 needs no input gradient.}{}
 \mistake{``A batch of \val{batch} digits does \val{batch}$\times$ the work, so it moves \val{batch}$\times$ the bytes.''}%
-  {Parameters are read once per batch. The work grows from \val{work1} to \val{work32} million FLOPs, but the bytes moved
+  {By the front's count, parameters are read once per batch. The work grows from \val{work1} to \val{work32} million FLOPs, but the bytes moved
    grow only from \val{traffic1} to \val{traffic32} KB (\val{trafficgrow}$\times$),
    so intensity rises from \val{i1} to \val{i32} FLOP/byte.}{}
 
@@ -174,7 +174,7 @@ $=$ \val{bactvals} values. The inference buffers hold \val{bbatch} $\times$ \val
   (a) In run A, the loss is flat and gradients shrink toward the first layers.
   (b) In run B, a wrong digit's score is huge and the loss is infinite before the first update.
 \item \assumed{} a review costs \$\val{q4cr} and an accepted error \$\val{q4ce}. Threshold A reviews \val{q4arev}\% of items
-  and errs on \val{q4aerr}\% of accepted items; B reviews \val{q4brev}\% and errs on \val{q4berr}\%. Both are fast enough. Which costs less per \val{q4per} items?
+  and errs on \val{q4aerr}\% of accepted items; B reviews \val{q4brev}\% and errs on \val{q4berr}\%. Both meet the time limit. Which costs less per \val{q4per} items?
 \end{qs}
 \end{rightcol}
 \end{document}

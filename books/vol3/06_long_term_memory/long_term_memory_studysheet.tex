@@ -20,28 +20,27 @@ model, decides what is saved, returned or retired; the model does not.
 \begin{ideas}
 \idea{Records have roles.}{Check a claim at its source of record, its designated origin, such as the code at one commit.
   Logs hold observations, agent notes hold derived claims, and an index only locates records.}
-\idea{Every read has a contract.}{The request sets limits. The reply gives source, version and status (complete or
-  partial). An empty reply proves absence only after a complete, exhaustive search of that scope and version.}
-\idea{Admit, then deduplicate.}{Check owner, scope, kind and evidence first, because a revision can look
-  like a repeat. In the same scope, a revision replaces the old record. If the scopes differ, both stay.}
+\idea{Every read has a contract.}{Requests set limits. Replies give source, version and status (complete,
+  partial or unavailable). An empty reply proves absence only after a complete, exhaustive search of that scope and version.}
+\idea{Admit, then deduplicate.}{First check owner, scope, kind and evidence (admission), because a revision can look
+  like a repeat. Within one scope, a revision replaces the old record. If the scopes differ, both stay.}
 \idea{Repetition is not evidence.}{Reuse adds no support. If a claim is retracted, withdraw the records that rest only on
   it. Flag those with other support and re-derive them.}
 \idea{Entries are valid for some versions.}{Entry $\DerivedMemoryEntry$ may answer a query about version
   $\QueryWorkspaceGeneration$ only if
   $\MemoryEntryBirthGeneration(\DerivedMemoryEntry) \le \QueryWorkspaceGeneration < \MemoryEntryDeathGeneration(\DerivedMemoryEntry)$.
   The death version stays open ($\infty$) until an edit changes the source.}
-\idea{Exclude now, rebuild or purge later.}{A tombstone, a lasting mark, hides a withdrawn or outdated record at once, but cannot reach
-  backups or sent calls. During a rebuild, read the source or report an incomplete result.}
+\idea{Hide now, rebuild or purge later.}{A marker (tombstone) hides an old or withdrawn record and its copies at once, except backups and model calls already sent. Until the index is rebuilt, read the source or report a partial result.}
 \end{ideas}
 
 \vspace{8pt}
 \fcard{Evidence budget}%
   {\begin{gathered}\text{records} = \left\lfloor \frac{\text{allowance} - \text{envelope}}{\text{body} + \text{metadata}} \right\rfloor\\[3pt]
    \text{nodes} = \frac{\text{children}^{\,\text{depth}+1} - 1}{\text{children} - 1}\end{gathered}}%
-  {Allowance = window $-$ output reserve $-$ other input. A record's body is its text. Its
+  {Allowance = context window $-$ output reserve $-$ other input. A record's body is its text. Its
    metadata (source, version) and the envelope around the reply use tokens too. $\lfloor\ \rfloor$ rounds down. The node count is for a full tree of linked records with
    more than one child per node.}%
-  {Limit link types, direction, depth and nodes visited, and keep nodes that connect others. A walk that stops at a limit is partial.}%
+  {Limit link types, direction, depth and nodes visited, and keep nodes that connect others. A walk cut short must say it is partial, and why.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sc{236/\val{windowk}}% thousands of tokens
      \pgfmathsetmacro\xa{\val{otherink}*\sc}
@@ -60,11 +59,12 @@ model, decides what is saved, returned or retired; the model does not.
 \fcard{Exact-scan floor}%
   {\text{scan time} \ge \frac{\EligibleVectorCount\,\EmbeddingDimension\,\ElementStorageSize}{\Bandwidth},
    \qquad \text{intensity} = \frac{2}{\ElementStorageSize}\ \text{FLOP/byte}}%
-  {An exact scan compares the query with all $\EligibleVectorCount$ eligible vectors, each of $\EmbeddingDimension$ components of
-   $\ElementStorageSize$ bytes, read at memory bandwidth $\Bandwidth$. The floor is the least time it can take. At FP16 (\val{scanb} bytes) it does \val{intensity} floating-point operation (FLOP) per
+  {An exact scan compares one query with all $\EligibleVectorCount$ eligible vectors, each of $\EmbeddingDimension$ components of
+   $\ElementStorageSize$ bytes, read at memory bandwidth $\Bandwidth$. The floor is the least time it can take. Intensity counts two
+   floating-point operations (FLOPs) per component, so 16-bit numbers (FP16, \val{scanb} bytes) give \val{intensity} FLOP per
    byte. The chapter's host can do \val{ridge} per byte (its ridge, peak FLOP/s $\div$ $\Bandwidth$), so bandwidth sets the floor.}%
   {If the floor fits, measure the full request. To lower it, use fewer bytes per vector or fewer vectors: a
-   filter, or an approximate index, which can miss matches and so cannot prove absence.}%
+   filter, or an approximate index, which can miss matches and cannot prove absence.}%
   {\begin{tikzpicture}[sheet]
      % x: log10 eligible vectors, 3..8 -> 30..230; y: log10 ms, -2..4 -> 0..90
      \foreach \e/\l in {3/{1K},4/{10K},5/{100K},6/{1M},7/{10M},8/{100M}}{
@@ -91,17 +91,16 @@ model, decides what is saved, returned or retired; the model does not.
 a path or pinned note & direct read\\
 a predictable set, not named & pre-staging (load before the call)\\
 a chain of dependent items & model-directed search, one model round per dependent item\\
-an exact identifier or text & literal or lexical (word) search\\
+an exact identifier or text & literal search (exact characters)\\
 callers, an enclosing function & structural index of parsed code\\
-a symptom in other words & dense search (vector similarity), fused with lexical by rank\\
+a symptom in your words & dense (vector similarity) and lexical (word) searches, merged by rank\\
 \end{sheettable}
 
 \fcard{Judging a memory policy}%
   {\CostPerAcceptedTask = \frac{\mathbb{E}[\AttemptCost]}{\AcceptanceProbability}}%
   {The cost per accepted task, $\CostPerAcceptedTask$, is the average cost of an attempt, background indexing included,
    divided by the acceptance probability $\AcceptanceProbability$.}%
-  {Report how often searches return outdated records together with recall (the share of relevant records found). A policy
-   that returns nothing has no outdated returns, but finds nothing.}{}
+  {Report recall (the share of relevant records found) and how often searches for the current state return outdated records.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -109,15 +108,15 @@ a symptom in other words & dense search (vector similarity), fused with lexical 
 \begin{answers}
 \ans{Finish}{(a) Depth \val{shdepth}: \val{ytwo} $\times$ \val{ytok} + \val{edgetok} = \val{ytwoneed} tokens, fits. Depth
   \val{depth}: \val{ytwo} + \val{ylevelthree} = \val{ythree} nodes need \val{ythreeneed}, does not fit. (b) $\lfloor$\val{fitroom} $\div$
-  \val{ytok}$\rfloor$ = \val{yfit}. (c) That it is partial, whether you stop at depth \val{shdepth} or
-  pack \val{yfit} connected nodes (Evidence budget).}
+  \val{ytok}$\rfloor$ = \val{yfit}. (c) That it is partial, because the
+  full walk exceeds the allowance (Evidence budget).}
 \ans{1}{(a) \val{qvec} $\times$ \val{qvecbytes} B = \val{qgb} GB; $\div$ \val{hostbw} GB/s = \val{qfloor} ms, over
   budget. (b) \val{qbudget} ms $\times$ \val{hostbw} GB/s $\div$ \val{qvecbytes} B $\approx$ \val{qceil} vectors, before
   query encoding and record fetches. (c) \val{qfloorfour} ms. No: \val{qintensityfour} FLOP/byte is far below the ridge (Exact-scan floor).}
-\ans{2}{(a) No (Repetition is not evidence). (b) Tombstone it and withdraw records that rest only on it. Flag and re-derive those with other support. (c) The record and all derived copies: index entries, vectors, summaries, cached prompts. Hide them now and purge them later. It can promise that the runtime no longer uses them, not that backups or sent calls are erased (Exclude now, rebuild or purge later).}
+\ans{2}{(a) No (Repetition is not evidence). (b) Tombstone it and withdraw records that rest only on it. Flag and re-derive those with other support. (c) The record and all derived copies: index entries, vectors, summaries, cached prompts. Hide them now and purge them later. The runtime can promise to stop using them, but it cannot erase backups or model calls already sent (Hide now, rebuild or purge later).}
 \ans{3}{(a) r18: only e2, because e1 ends before r18. r17: both. (b) \texttt{pool.py}: direct read
   of r18. Helper: model-directed search, since its name comes from the last read. Callers: structural
-  index. Log line: literal search. Symptom: dense search fused with lexical (Which read for which need). (c) Nothing about
+  index. Log line: literal search. Symptom: dense and lexical searches, merged by rank (Which read for which need). (c) Nothing about
   absence, because the search was partial (Every read has a contract).}
 \ans{4}{(a) A: \$\val{pacost} $\div$ \val{paaccfrac} = \$\val{paeff}. B: \$\val{pbcost} $\div$ \val{pbaccfrac} =
   \$\val{pbeff}, lower. (b) \$\val{pbcost} $\div$ \$\val{paeff} = \val{pbeven}\% (Judging a memory policy).}
@@ -165,7 +164,7 @@ takes \val{nodetok} tokens. Link text and the envelope add \val{edgetok}.\par\vs
   {They look alike, but the rule changed. Match owner, scope and kind first. For one calendar, 11:00 replaces
    10:00, which stays in history. If 11:00 is only for Fridays, both stand.}{}
 \mistake{``Fill the allowance by counting record bodies.''}%
-  {That count admits \val{bodyonly} records of \val{body} tokens. With \val{meta} tokens of metadata each and a
+  {That count fits \val{bodyonly} bodies of \val{body} tokens into \val{allowance}. With \val{meta} tokens of metadata each and a
    \val{envelope}-token envelope, they take \val{bodyonlyused} tokens, \val{overshoot} over the allowance. Only \val{records} fit.}{}
 
 \vspace{2pt}
@@ -175,11 +174,11 @@ takes \val{nodetok} tokens. Link text and the envelope add \val{edgetok}.\par\vs
   \val{qbudget} ms budget to scan \val{qvec} vectors of \val{qdim} FP16 components. (a) What is the scan-time floor, and does it fit? (b) What is the largest set whose floor fits?
   (c) What is the floor at FP32 (\val{qbfour} bytes)? Would faster arithmetic lower it?
 \item A support agent's summary repeats a wrong refund answer, and later sessions reuse it. (a) Is it now better supported? (b) The answer is retracted. What happens to the summary and records derived from it? (c) A customer withdraws consent to keep a
-  record. Which copies must go? What can a deletion receipt promise?
+  record. Which copies must go? What can the runtime promise?
 \item Index entry e1 (\texttt{pool.py}) is valid over $[\text{r17}, \text{r18})$ and e2 (\texttt{helper.py}) over
   $[\text{r15}, \infty)$. (a) Which may answer a query about r18? About r17? (b) The r18 \texttt{pool.py} is not indexed yet. Which
   read suits each need: that file, a helper it names, the helper's callers, the log line \texttt{pool exhausted}, and
-  ``why do waiters hang?'' (c) A search stops early with no hits. What can you conclude?
+  ``why do requests stall?'' (c) A search stops early with no hits. What can you conclude?
 \item \assumed{} policy A costs \$\val{pacost} per attempt and \val{paacc}\% are accepted. B adds \$\val{pbadd} of
   maintenance per attempt and reaches \val{pbacc}\%. (a) What is each cost per accepted task? (b) What acceptance rate for B makes them equal?
 \end{qs}

@@ -11,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Embodied, Scenarios as SC
+from mlsysim.physics.robotics.stopping import calc_c2_stop_suffix, calc_scurve_stop_distance
 from mlsysim.core.units import Q_
 from mlsysim.embodied.datasheet import data_sheet_lookup, machine_card
 
@@ -66,12 +67,17 @@ def numbers() -> dict:
     near(spare_mm, res.spare.to("mm").magnitude, 1e-6)
     near(vstar, res.crossover_speed.to("m/s").magnitude, 1e-9)
     assert vstar < v and spare_mm > 0
+    # Takeaway: the allowances the elementary budget omits exceed the spare here, but not at the aisle speed.
+    def finished(speed):
+        jerk = calc_c2_stop_suffix(speed, stop.deceleration)["peak_jerk"].to("m/s**3")
+        return (calc_scurve_stop_distance(speed, stop.deceleration, jerk) + speed * aisle.tau_delay
+                + aisle.delta_loc + aisle.delta_margin + aisle.eps_track).to("mm").magnitude
+    assert finished(aisle.v_aisle) < clear < finished(stop.speed)
     per_ms = v                                                       # mm of travel per ms of delay at v m/s
     n.update(speed=fx(v, 1), speedsq=fx(v ** 2, 2), decel=fx(a, 1), twodecel=fx(2 * a, 1), clear=fx(clear / 1000, 2),
              clearmm=fx(clear, 0), clearmmc=f"{r(clear, 0):,.0f}", delaytravel=fx(delay_mm, 1), braketravel=fx(brake_mm, 1), stopmm=fx(stop_mm, 1),
              spare=fx(spare_mm, 1), crossover=fx(vstar, 2), permm=fx(per_ms, 1),
-             brakeratio=fx(brake_mm / delay_mm, 1),
-             backbonemm=fx(backbone * per_ms, 0), leasemm=fx(lease * per_ms, 0))
+             leasemm=fx(lease * per_ms, 0))
 
     # ---- Your turn. ASSUMED: a more accurate perception backbone takes 80 ms instead of the card's 22 ms
     big = 80.0
@@ -123,9 +129,10 @@ def numbers() -> dict:
     ceil = r(mu_oil * r(g, 2), 2)                                    # printed 0.05 x 9.81 = 0.49 m/s^2
     near(ceil, tr.traction_ceiling.to("m/s**2").magnitude, 0.005)
     brake_slick = v ** 2 / (2 * ceil)
+    assert fx(brake_slick, 1) == fx(v ** 2 / (2 * mu_oil * g), 1)    # same answer with or without rounding the deceleration
     assert not tr.premise_holds and brake_slick * 1000 > clear
     n.update(mudry=fx(mu_dry, 2), muoil=fx(mu_oil, 2), muneed=fx(mu_need, 3), gravity=fx(g, 2),
-             tractionceiling=fx(ceil, 2), twoceiling=fx(2 * ceil, 2), brakeslick=fx(brake_slick, 2))
+             tractionceiling=fx(ceil, 2), twoceiling=fx(2 * ceil, 2), brakeslick=fx(brake_slick, 1))
     return n
 
 

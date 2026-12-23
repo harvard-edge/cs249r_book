@@ -62,8 +62,7 @@ def numbers() -> dict:
     yflop = 2 * yw * batch
     yi = yflop / ybytes
     n.update(ybatch=c(batch), yw=f"{yw / 1e6:.1f}M", ymb=f"{ybytes / 1e6:.1f}",
-             yflop=f"{yflop / 1e9:.2f}", yi=f"{yi:.0f}", ytmem=f"{ybytes / bw * 1e6:.1f}",
-             ytcmp=f"{yflop / peak * 1e6:.1f}", ybal=f"{bal:.0f}")
+             yflop=f"{yflop / 1e9:.2f}", yi=f"{yi:.0f}", ybal=f"{bal:.0f}")
 
     # ---- Q3 uses the chapter's KV-cache scenario: Llama 2 7B, 16-bit (Scenarios.Llama2_7BKvAt2048Tokens)
     kv = Scenarios.Llama2_7BKvAt2048Tokens
