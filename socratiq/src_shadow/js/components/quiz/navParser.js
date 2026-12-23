@@ -1,5 +1,5 @@
 // Builds the chapter list with quiz progress and caches it in localStorage under
-// chapter_progress_data, where the progress chart in showQuizStats.js looks for it.
+// chapter_progress_data, where showQuizStats.js looks when there is no chapter map.
 import {getChapterProgress} from './quiz-storage.js'
 import {STORAGE_KEY_CHAPTERS} from '../../../configs/env_configs.js'
 

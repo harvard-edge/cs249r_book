@@ -273,8 +273,9 @@ export class CustomAPIAdapter {
         const line = rawLine.trim();
         if (!line) checkComplete();
         const isEvent = line.startsWith('data:');
-        // Ollama sends JSON objects without a "data:" prefix.
-        if (!isEvent && !(provider === 'ollama' && line.startsWith('{'))) continue;
+        // Ollama sends one JSON object per line, without a "data:" prefix.
+        const isObject = !isEvent && provider === 'ollama' && line;
+        if (!isEvent && !isObject) continue;
         const data = isEvent ? line.slice(5).trim() : line;
         if (data === '[DONE]') { checkComplete(); return; }
         if (!data) continue;
@@ -282,7 +283,10 @@ export class CustomAPIAdapter {
         // One event can span several data lines. A blank line ends it.
         pending += (pending ? '\n' : '') + data;
         let parsed;
-        try { parsed = JSON.parse(pending); } catch { continue; }
+        try { parsed = JSON.parse(pending); } catch {
+          if (isObject) throw this._incompleteError();
+          continue;
+        }
         pending = '';
         if (!parsed) continue;
         const content = this._extractContentFromStreamingResponse(parsed, provider);

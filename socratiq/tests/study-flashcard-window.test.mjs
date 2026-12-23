@@ -423,16 +423,95 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     assert.doesNotMatch(mail, /latency|network|easeFactor/);
   });
 
+  const unreadable = [null, {}, 'corrupt', {front: 'Q', back: 'A'}, {question: 'Constructed question only'}];
   check('recovered decks keep their names, and a card that cannot be read stays where it is', async ({page}) => {
     await expect(deck(page, 33)).toContainText('Constructed named deck');
     await expect(deck(page, 44)).toContainText('Constructed empty deck');
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('chapter_card_sets')));
-    assert.deepEqual(kept, [{chapter: 33, title: 'Constructed named deck', cards: [null]}]);
-    assert.ok((await readStore(page, 'cards')).some(row => row.question === 'Constructed card without an ID'));
+    assert.deepEqual(kept, [{chapter: 33, title: 'Constructed named deck', cards: unreadable}, {chapter: 55, cards: {broken: true}}]);
+    const cards = await readStore(page, 'cards');
+    for (const question of ['Constructed card without an ID', 'Constructed second list']) assert.ok(cards.some(row => row.question === question), question);
+    assert.ok(cards.every(row => row.question));
+    // This deck had its name in another key.
+    await expect(deck(page, 66)).toContainText('Constructed chapter name');
+    await expect(deck(page, 77)).toHaveCount(0);
   }, {local: {chapter_card_sets: [
-    {chapter: 33, title: 'Constructed named deck', cards: [{question: 'Constructed card without an ID', answer: 'Constructed answer', tags: null, reviewHistory: null}, null]},
+    {chapter: 33, title: 'Constructed named deck', cards: [{question: 'Constructed card without an ID', answer: 'Constructed answer', tags: null, reviewHistory: null}, ...unreadable]},
     {chapter: 44, title: 'Constructed empty deck', cards: []},
-  ]}});
+    {chapter: 33, cards: [{question: 'Constructed second list', answer: 'Constructed answer'}]},
+    {chapter: 55, cards: {broken: true}},
+    {chapter: '66', cards: [{question: 'Constructed chapter card', answer: 'Constructed answer'}]},
+    {chapter: 77, cards: []},
+  ], chapter_progress_data: [{chapter: 66, title: 'Constructed chapter name'}]}});
+
+  check('a card saved by an older tab during recovery is recovered too', async ({page}) => {
+    await page.evaluate(async () => {
+      const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
+      const save = (...cards) => localStorage.setItem('chapter_card_sets', JSON.stringify([{chapter: 5, cards: cards.map(id => ({id, question: `Constructed ${id}`, answer: 'A'}))}]));
+      save('first');
+      const store = new FlashcardStore(), run = store.transaction;
+      store.transaction = async function(...args) {
+        store.transaction = run;
+        const result = await run.apply(store, args);
+        save('first', 'second');
+        return result;
+      };
+      await store.recoverLocalCards();
+    });
+    assert.deepEqual((await readStore(page, 'cards')).filter(row => row.chapter === 5).map(row => row.id).sort(), ['first', 'second']);
+    assert.equal(await page.evaluate(() => localStorage.getItem('chapter_card_sets')), null);
+  });
+
+  check('decks whose number was stored as text join the numbered ones', async ({page}) => {
+    await expect(deck(page, 11)).toHaveCount(1);
+    await deck(page, 11).click();
+    await expect(grid(page, 'Constructed cache question')).toBeVisible();
+    await expect(grid(page, 'Constructed text deck question')).toBeVisible();
+    await expect(deck(page, 88)).toContainText('Constructed text deck');
+    const rows = [...await readStore(page, 'chapters'), ...await readStore(page, 'cards')];
+    assert.ok(rows.every(row => typeof row.chapter === 'number'));
+  }, {data: {
+    chapters: [...library.chapters, {chapter: '11', title: 'Constructed copy', is_current: 0}, {chapter: '88', title: 'Constructed text deck', is_current: 0}],
+    cards: [...library.cards, card('text', '11', 'Constructed text deck question')],
+  }});
+
+  check('a backup keeps a selection that only current_chapter holds', async ({page}) => {
+    const selected = await page.evaluate(async () => {
+      const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
+      const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+      const db = await getDBInstance();
+      for (const row of await db.getAll('chapters')) await db.put('chapters', {...row, is_current: 0});
+      await new Promise(resolve => {
+        const tx = db.db.transaction('current_chapter', 'readwrite');
+        tx.objectStore('current_chapter').clear();
+        tx.objectStore('current_chapter').put({chapter: 22, title: 'Constructed network deck'});
+        tx.oncomplete = resolve;
+      });
+      return (await new FlashcardStore().exportToJSON()).current_chapter?.chapter;
+    });
+    assert.equal(selected, 22);
+  });
+
+  check('selecting a deck that another tab deleted does not bring it back', async ({page}) => {
+    await page.evaluate(async () => {
+      const {FlashcardStore} = await import('/js/components/spaced_repetition/flashcard-store.js');
+      const store = new FlashcardStore();
+      await store.deleteDeck(22);
+      await store.selectDeck({chapter: 22, title: 'Constructed network deck'});
+    });
+    assert.deepEqual((await readStore(page, 'chapters')).map(row => row.chapter), [11]);
+  });
+
+  check('deleting the last card with a tag leaves the tag view', async ({page}) => {
+    const state = await page.evaluate(async () => {
+      const {SpacedRepetitionModal} = await import('/js/components/spaced_repetition/spaced-repetition-modal-handler.js');
+      const modal = SpacedRepetitionModal.instance;
+      modal.showTag('single');
+      await modal.confirmDeleteCard(modal.visibleCards()[0]);
+      return [modal.tag, modal.visibleCards().length];
+    });
+    assert.deepEqual(state, [null, 2]);
+  }, {data: {...library, cards: [...library.cards, card('eeeee', 22, 'Constructed tagged question', undefined, ['single'])]}});
 
   // Puts the quiz buttons on a constructed quiz and presses the flashcard one.
   const quizFlashcards = page => page.evaluate(async () => {
@@ -477,6 +556,8 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
     await deck(page, 0).click();
     await expect(grid(page, 'Constructed stranded question')).toBeVisible();
     assert.equal((await storedCard(page, 'a')).question, 'Constructed cache question');
+    // The other card with this ID is kept as well.
+    assert.equal((await storedCard(page, 'a-recovered-1')).question, 'Constructed outdated copy');
     await deck(page, 0).hover();
     await page.locator('[data-delete-chapter="0"]').click();
     await expect(deck(page, 0)).toHaveCount(0);

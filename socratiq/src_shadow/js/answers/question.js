@@ -128,6 +128,7 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
   }
 
   updateCloneAttributes(clone, text, "query");
+  const unlock = lockMessage(clone);
 
   const progress = injectProgress(clone);
 
@@ -144,7 +145,10 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
 
   let new_ans = "";
 
-  const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
+  const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3).catch(error => {
+    unlock();
+    throw error;
+  });
 
   let backgroundContext = "";
   if (relevantParagraphs.length > 0) {
@@ -173,7 +177,6 @@ export async function answerQuestion(text, ele = "", difficulty, diagramId = "")
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-  const unlock = lockMessage(clone);
   try {
     for await (let chunk of query_agent(params)) {
       if (count === 0) {

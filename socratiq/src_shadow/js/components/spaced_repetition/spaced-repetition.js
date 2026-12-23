@@ -2,7 +2,7 @@ import { MAX_INTERVAL_DAYS } from './utils/import-validation.js';
 
 // Reads a date from text, a number or a Date. Returns null if it is none of these.
 function readDate(value) {
-    const date = value == null ? null : new Date(value);
+    const date = ['string', 'number'].includes(typeof value) || value instanceof Date ? new Date(value) : null;
     return date && Number.isFinite(date.getTime()) ? date : null;
 }
 

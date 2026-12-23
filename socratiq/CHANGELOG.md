@@ -51,6 +51,7 @@ Compared with the build of November 24, 2026:
 - Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer with a note instead of reporting a network error. Copied and saved text carries the same note. It also no longer repeats a quiz request that was declined or cut off. A quiz request that fails for another reason is repeated only at the same service.
 - Repeat a rate-limited question automatically only with the service that was busy. If you connect, change or turn off a personal model while the reader waits, press Retry to ask the current one.
 - Keep Ollama working in Study Tools after the page reloads.
+- Mark an Ollama answer as incomplete when part of it arrived damaged.
 - Say so when your key could not be erased from this browser, instead of reporting that it is gone.
 - Send your last progress evaluation only to the AI service that wrote it.
 
@@ -61,6 +62,8 @@ Compared with the build of November 24, 2026:
 - Clear a chat from the screen when you delete it, so a late answer or diagram cannot save it again. "Reset SocratiQ" right after an answer no longer brings that chat back.
 - Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
 - Keep the messages of both tabs when the same chat is open in two. The second tab saves its version as a new chat.
+- Keep the part of an answer that has arrived when you leave a chat before it is finished, with a note that says so.
+- Never delete a newer chat from a list that another tab has made out of date.
 - Keep a chat on screen, and say so, when it cannot be saved before you open another one or start a new one. The chat you chose last is always the one that opens.
 - List saved chats under a readable title, and show no chats when none matches a search.
 - Scroll to the passage when a source link opens another page.
@@ -75,9 +78,13 @@ Compared with the build of November 24, 2026:
 - Keep quiz results separate for each volume, and keep flashcard decks when you import cards or change pages.
 - Save a card from a quiz to the selected deck. Such cards used to be stored where the flashcard window could not find them. It now recovers them.
 - Save each rating, edit, move and deletion of a flashcard as you make it. If one cannot be saved, the window says so and shows the card as it was. Two tabs no longer undo each other's ratings and edits.
-- Load flashcards from earlier versions that have unusual fields or keep their tags in a separate place.
+- Load flashcards from earlier versions that have unusual fields, keep their tags in a separate place or store deck numbers as text.
 - Keep `<`, `>` and `&` as typed in flashcard text files. Cards that start with `#` are no longer skipped in comma-separated files.
 - Schedule reviews at most ten years ahead, so a well-known card no longer makes a downloaded library impossible to import. Import cards whose text begins with `#`.
+
+### Removed
+
+- The setting **Push content when menu opens** and the separate tour of the Study tools panel. The reader's own tour and **Guides** remain.
 
 ### Releases
 

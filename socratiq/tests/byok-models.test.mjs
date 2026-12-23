@@ -268,8 +268,10 @@ test('two services on one host have different names, and a name holds no key', (
       enabled: true, provider: 'openai', model: 'constructed', apiKey: KEY, endpoint: `https://user:secret@constructed.example${path}` } }) });
     return serviceName();
   };
-  assert.equal(name('/one/v1/?key=secret'), 'openai constructed.example/one/v1');
-  assert.equal(name('/two/v1'), 'openai constructed.example/two/v1');
+  const names = ['/one/v1', '/two/v1', '/v1?tenant=one', '/v1?tenant=two', '/secret/v1'].map(name);
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(name('/one/v1'), names[0]);
+  for (const text of names) assert.match(text, /^openai constructed\.example [0-9a-z]+$/);
 });
 
 test('an address with a code is left alone unless a sign-in was started', async () => {
@@ -541,4 +543,18 @@ test('Study Tools reads the text after a thinking block and rejects a cut-off an
   let seen = '';
   await assert.rejects(async () => { for await (const chunk of tryMultipleProvidersStream({ prompt: 'Task' })) seen += chunk; }, /stopped before the answer was complete/);
   assert.equal(seen, 'Partial');
+});
+
+test('a damaged line in an Ollama answer marks the answer as incomplete', async () => {
+  const good = JSON.stringify({ response: 'Text', done: false });
+  const end = JSON.stringify({ response: '', done: true, done_reason: 'stop' });
+  const read = async body => {
+    let text = '';
+    for await (const chunk of CustomAPIAdapter._parseStreamingResponse(new Response(body), 'ollama')) text += chunk;
+    return text;
+  };
+  assert.equal(await read(`${good}\n${end}\n`), 'Text');
+  for (const damaged of ['{"response":"lost"', 'garbage']) {
+    await assert.rejects(read(`${good}\n${damaged}\n${end}\n`), { incomplete: true });
+  }
 });

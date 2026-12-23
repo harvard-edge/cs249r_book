@@ -386,15 +386,27 @@ function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
 }
 
-// Names the service that the next request would use, without its key, so the name can
-// be stored.
+// A short number for a text, from which the text cannot be read back (cyrb53).
+function fingerprint(text) {
+  let high = 0xdeadbeef, low = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    high = Math.imul(high ^ code, 2654435761);
+    low = Math.imul(low ^ code, 1597334677);
+  }
+  high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
+  low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
+  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
+}
+
+// Names the service that the next request would use, so that the name can be stored.
 export function serviceName() {
   const { enabled, provider, endpoint } = getCurrentSettings().customAPI ?? {};
   if (!enabled) return 'shared';
   if (!URL.canParse(endpoint)) return provider;
-  // One host can offer several services. A key in the address is left out.
-  const { host, pathname } = new URL(endpoint);
-  return `${provider} ${host}${pathname.replace(/\/$/, '')}`;
+  // One host can offer several services, told apart by the rest of the address. That
+  // part can hold a key, so only its fingerprint is kept.
+  return `${provider} ${new URL(endpoint).host} ${fingerprint(endpoint)}`;
 }
 
 // Identifies the service that the next request would use. The result holds the

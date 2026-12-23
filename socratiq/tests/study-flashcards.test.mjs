@@ -100,7 +100,7 @@ test('legacy study reviews, deck ownership, backups, and saved-message export', 
       const helpers=await import('/js/libs/utils/utils.js');
       element.innerHTML='<div class="ai-message-chat"><div class="text-sm text-zinc-800">Constructed history regression fixture</div></div>';
       helpers.add_copy_paste_share_buttons(root,element.firstElementChild,null,'Constructed history regression fixture');
-      const id=await storage.determineAndSaveChat(root,null,'Constructed history');
+      const {id}=await storage.saveMessages(root.querySelector('#message-container'),null);
       element.innerHTML='';
       return {loaded:await storage.loadChat(root,id),text:element.textContent};
     });

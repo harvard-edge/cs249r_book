@@ -109,7 +109,7 @@ test('a new chat with the number of a deleted one is not overwritten', {timeout:
   const write = (tab, html) => tab.evaluate(async html => { container.innerHTML = html; await storage.saveOpenChat(root); }, html);
   await write(one, '<p>Deleted.</p>');
   assert.equal(await two.evaluate(() => storage.loadChat(root, 1)), true);
-  await one.evaluate(() => storage.deleteChat(1, root));
+  await one.evaluate(async () => storage.deleteChat(1, root, (await db.getByKey('tinyMLDB_chats', 1)).date));
   await write(one, '<p>Newer.</p>');
   await write(two, '<p>Deleted.</p><p>Second tab.</p>');
   assert.deepEqual((await chats(one)).map(row => row.html_content), ['<p>Newer.</p>', '<p>Deleted.</p><p>Second tab.</p>']);
@@ -176,6 +176,73 @@ test('opening the same chat right after an answer does not copy it', {timeout: 6
     await storage.saveOpenChat(root);
   });
   assert.deepEqual((await chats(tab)).map(row => row.html_content), ['<p>One.</p><p>Answer.</p><p>More.</p>']);
+}));
+
+test('an out-of-date list does not delete the chat that took a number', {timeout: 60000}, () => withTabs(2, async (one, two) => {
+  await put(one, {id: 1, title: 'Constructed old chat', html_content: '<p>Old.</p>', date: '2026-01-01T00:00:00.000Z'});
+  await two.locator('#new-chat-btn').click();
+  await one.evaluate(async () => {
+    await storage.deleteChat(1, root, '2026-01-01T00:00:00.000Z');
+    container.innerHTML = '<p>Newer.</p>';
+    await storage.saveOpenChat(root);
+  });
+  await two.locator('#delete-chat-1').click({force: true});
+  await expect(two.locator('#list-container')).toContainText('newer', {ignoreCase: true});
+  assert.deepEqual((await chats(one)).map(row => row.html_content), ['<p>Newer.</p>']);
+}));
+
+test('leaving a chat keeps the part of an answer that has arrived', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'}, {id: 2, title: 'Two', html_content: '<p>Two.</p>'});
+  await tab.evaluate(async () => {
+    await storage.loadChat(root, 1);
+    for (const kind of ['answering', 'preparing']) {
+      container.insertAdjacentHTML('beforeend', `<div class="ai-message-chat"><p>Constructed ${kind} part</p><div id="progress">Steps</div><div class="skeleton-loader"></div></div>`);
+      container.lastElementChild[kind] = {};
+    }
+    await storage.loadChat(root, 2);
+  });
+  assert.equal(await tab.evaluate(() => container.textContent), 'Two.');
+  const [{html_content: html}] = await chats(tab);
+  assert.match(html, /Constructed answering part.*not finished.*Constructed preparing part.*not finished/s);
+  assert.doesNotMatch(html, /progress|skeleton/);
+}));
+
+test('leaving waits for a save that starts during another one', {timeout: 60000}, () => withTabs(1, async tab => {
+  await put(tab, {id: 1, title: 'One', html_content: '<p>One.</p>'});
+  await tab.evaluate(async () => {
+    await storage.loadChat(root, 1);
+    container.insertAdjacentHTML('beforeend', '<p>Answer.</p>');
+    const saving = storage.saveOpenChat(root);
+    // Hold the first write until the pause of the save above has ended.
+    const real = db.db.transaction;
+    let held = false;
+    Object.defineProperty(db.db, 'transaction', {configurable: true, value(...args) {
+      const transaction = real.apply(db.db, args);
+      if (args[1] === 'readwrite' && !held) {
+        held = true;
+        const end = Date.now() + 2600;
+        const store = transaction.objectStore('tinyMLDB_chats');
+        const spin = () => { if (Date.now() < end) store.count().onsuccess = spin; };
+        spin();
+      }
+      return transaction;
+    }});
+    await storage.loadChat(root, 1);
+    await saving;
+    delete db.db.transaction;
+    container.insertAdjacentHTML('beforeend', '<p>More.</p>');
+    await storage.saveOpenChat(root);
+  });
+  assert.deepEqual((await chats(tab)).map(row => row.html_content), ['<p>One.</p><p>Answer.</p><p>More.</p>']);
+}));
+
+test('pressing New Chat twice leaves the dialog closed', {timeout: 60000}, () => withTabs(1, async tab => {
+  await tab.evaluate(() => { container.innerHTML = '<p>Constructed answer.</p>'; void storage.saveOpenChat(root); });
+  await tab.locator('#new-chat-btn').click();
+  await tab.evaluate(() => { for (let i = 0; i < 2; i++) root.querySelector('#new-chat').click(); });
+  await expect.poll(() => tab.evaluate(() => container.textContent)).toBe('');
+  await tab.waitForTimeout(300);
+  await expect(tab.locator('#popover-container')).toBeHidden();
 }));
 
 test('the chat chosen last is the one that opens', {timeout: 60000}, () => withTabs(1, async tab => {

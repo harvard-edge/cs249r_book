@@ -150,7 +150,7 @@ function addItem(shadowEle, entry) {
 
   deleteButton.addEventListener("click", async (e) => {
     e.stopPropagation(); // Do not also open the chat.
-    await deleteChat(entry.id, shadowEle);
+    await deleteChat(entry.id, shadowEle, entry.date);
     showChats(shadowEle);
   });
 
@@ -184,7 +184,7 @@ async function rowClicked(shadowEle, id) {
     if (result === null) return; // The reader has chosen another chat.
     if (result) {
       alert(shadowEle, "Loading chat " + id, "success");
-      toggleModal(shadowEle);
+      closeModal(shadowEle);
       scrollToBottomSmooth(shadowEle);
     } else {
       alert(shadowEle, "Failed to load chat " + id, "error");
@@ -193,6 +193,11 @@ async function rowClicked(shadowEle, id) {
     console.error('Failed to load chat:', error);
     alert(shadowEle, "Error loading chat", "error");
   }
+}
+
+// The reader may have closed the dialog while a chat was being saved or opened.
+function closeModal(shadowEle) {
+  if (shadowEle.querySelector("#popover-container").style.display === "block") toggleModal(shadowEle);
 }
 
 const toggleModal = async (shadowEle) => {
@@ -263,8 +268,7 @@ export function setupModal_loadchats(shadowEle) {
   enableTooltip(newChatsBtn, "Start a new chat or load a previous chat", shadowEle);
 
   newChatsBtn.addEventListener("click", async () => {
-    await clearMessageContainer(shadowEle);
-    toggleModal(shadowEle);
+    if (await clearMessageContainer(shadowEle)) closeModal(shadowEle);
   });
 
   initiateLoadChatsBtn?.addEventListener("click", async () => {

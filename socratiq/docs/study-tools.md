@@ -50,17 +50,20 @@ change its key.
 ## Saved chats
 
 `libs/utils/save_chats.js` saves the messages on screen as one record per chat.
-It remembers which chat is open and always saves to that one. Three rules keep
+It remembers which chat is open and always saves to that one. These rules keep
 chats from overwriting each other or coming back after they are deleted:
 
 - Switching to another chat or pressing **New Chat** saves the open one first. If
   that fails, the open chat stays on screen and the reader sees a message.
+- An answer that is still being written is saved as far as it has come, with a note.
+  The rest is not added after the reader has left the chat.
 - Deleting a chat also clears it from the screen, so a late answer cannot save it
   again.
 - Opening a chat waits for running deletions and checks again if a new one starts.
 
 Every save gives the chat a new `version`. If another tab has changed the chat, this
-tab saves its messages as a new chat, so neither tab loses any.
+tab saves its messages as a new chat, so neither tab loses any. A chat can get the
+number of a deleted one, so deleting also compares the date it was created.
 
 ## Quizzes
 
@@ -104,7 +107,8 @@ not undo each other's work.
 
 Before 0.4.0, the flashcard button on a quiz saved to `chapter_card_sets` in
 local storage, where the window never looked. The store moves those decks into
-the database the next time the library loads. A card it cannot read stays there.
+the database the next time the library loads. What it cannot read stays there. If a
+different card already has the same ID, both are kept.
 
 After a review the reader picks one of four ratings, stored as 0, 2, 3 or 5. The
 first successful review schedules the card three days later, and the second a week

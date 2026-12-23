@@ -12,7 +12,7 @@ import { currentService } from "../libs/agents/cloudflareAgent.js";
 import { get_message_element } from "../libs/messaging/messages.js";
 import { injectOfflineWarning, scrollToTopSmooth, updateCloneAttributes } from "../libs/utils/utils.js";
 import { saveChatHistory, session } from "../session.js";
-import { loaderMarkdown } from "./shared.js";
+import { loaderMarkdown, markPreparing } from "./shared.js";
 
 const quizConfig = getConfigs("quiz");
 const summativeConfig = getConfigs("summative");
@@ -72,25 +72,30 @@ export async function makeQuiz({text, title, ele, tempDifficultyLevel, type, qui
   const clone = get_message_element(session.root, 'ai', ele);
   quizCaptures.set(clone, capture);
   updateCloneAttributes(clone, passage, type, title);
-  clone.querySelector('.offline-warning')?.remove();
-  const progress = injectProgress(clone);
-  addProgress(QUIZAGENTPROCESS, progress);
-  showProgressItem(progress, 0);
-  await updateMarkdownPreview(loaderMarkdown, clone);
-  showProgressItem(progress, 1);
-  showProgressItem(progress, 2);
+  const prepared = markPreparing(clone);
+  try {
+    clone.querySelector('.offline-warning')?.remove();
+    const progress = injectProgress(clone);
+    addProgress(QUIZAGENTPROCESS, progress);
+    showProgressItem(progress, 0);
+    await updateMarkdownPreview(loaderMarkdown, clone);
+    showProgressItem(progress, 1);
+    showProgressItem(progress, 2);
 
-  const {questions, offline} = await generateQuiz(params, passage);
-  showProgressItem(progress, 3);
-  if (validQuiz(questions)) {
-    showQuiz(clone);
-    if (!ele) scrollToTopSmooth(session.root);
-    await ini_quiz(clone, questions, title, {sources: capture.sources, context: capture.context, quizType});
-    if (offline) injectOfflineWarning(clone);
-  } else {
-    // Do not render a submit button or record an empty quiz as an attempt.
-    await updateMarkdownPreview('Could not build a quiz from this passage. Try a longer paragraph or reconnect and try again.', clone);
+    const {questions, offline} = await generateQuiz(params, passage);
+    showProgressItem(progress, 3);
+    if (validQuiz(questions)) {
+      showQuiz(clone);
+      if (!ele) scrollToTopSmooth(session.root);
+      await ini_quiz(clone, questions, title, {sources: capture.sources, context: capture.context, quizType});
+      if (offline) injectOfflineWarning(clone);
+    } else {
+      // Do not render a submit button or record an empty quiz as an attempt.
+      await updateMarkdownPreview('Could not build a quiz from this passage. Try a longer paragraph or reconnect and try again.', clone);
+    }
+    await removeElementById(clone, 'progress');
+  } finally {
+    prepared();
   }
-  await removeElementById(clone, 'progress');
   await saveChatHistory();
 }

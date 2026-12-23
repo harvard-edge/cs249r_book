@@ -101,8 +101,9 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         for(const id of [1,2,3]) await manager.put('tinyMLDB_chats',{id,title:`Constructed chat ${id}`,html_content:`<p>Constructed original ${id}</p>`});
         await manager.delete('tinyMLDB_chats',2);
         const storage=await import('/js/libs/utils/save_chats.js');
-        const ids=await Promise.all([storage.determineAndSaveChat(document,null,'Constructed new one'),storage.determineAndSaveChat(document,null,'Constructed new two')]);
-        await storage.determineAndSaveChat(document,String(ids[0]),'Constructed update');
+        const container=document.querySelector('#message-container');
+        const ids=(await Promise.all([storage.saveMessages(container,null),storage.saveMessages(container,null)])).map(saved=>saved.id);
+        await storage.saveMessages(container,String(ids[0]));
         const rows=await (await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         const malformed=['3junk','NaN','-1','0','Infinity','{}','1.5'].map(value=>{localStorage.setItem('mostRecentID',value);return storage.retrieveRecentIDFromLocal();});
         return {ids,rows,malformed};
@@ -122,13 +123,13 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const list=async()=>(await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         container.innerHTML='<p>Constructed deleted chat</p>';
         await storage.saveOpenChat(document);
-        const [{id}]=await list();
+        const [{id,date}]=await list();
         // While the next save writes, another one waits, and the reader deletes the chat and starts a new one.
         const put=IDBObjectStore.prototype.put;
         let deleted;
         IDBObjectStore.prototype.put=function(...args){
           IDBObjectStore.prototype.put=put;
-          deleted=storage.deleteChat(id);
+          deleted=storage.deleteChat(id,document,date);
           setTimeout(()=>storage.clearMessageContainer(document),0);
           return put.apply(this,args);
         };
@@ -251,7 +252,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         finally {IDBObjectStore.prototype.add=originalAdd;}
         const afterAbort=await dump();
         await store.updateCard('constructed-old',{question:'Constructed updated question',answer:'Constructed updated answer'});
-        await store.selectDeck(deck);
+        await store.createDeck(deck);
         const afterSave=await dump();
         await store.updateCard('constructed-old',{question:'Constructed editor update'});
         const afterEdit=await dump();

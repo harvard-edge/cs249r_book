@@ -4,7 +4,7 @@
 import DOMPurify from 'dompurify';
 import { getTopics } from "../agents/key_terms_summary.js"; 
 import { getDBInstance } from './indexDb.js';
-import { alert } from './utils.js';
+import { alert, removeSkeletonLoaders } from './utils.js';
 import { reinitializeButtonListeners } from '../../components/quiz/create_quiz_button_grp.js';
 import { initializeAllMessageButtons } from '../../components/settings/copy_download.js'
 import { reinitializeEditableInputs } from '../../components/markdown/streamdown_markdown.js';
@@ -16,7 +16,8 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
     const store = transaction.objectStore(storeName);
     let id;
     const version = crypto.randomUUID();
-    transaction.oncomplete = () => resolve({ id, version });
+    const date = new Date().toISOString();
+    transaction.oncomplete = () => resolve({ id, version, date });
     transaction.onabort = () => reject(transaction.error || new Error('Chat save aborted'));
     transaction.onerror = () => reject(transaction.error);
     // Choose the next numeric key inside the same write transaction. Counting
@@ -33,7 +34,7 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
         transaction.abort();
         return;
       }
-      store.add({ id, title, html_content: htmlContent, date: new Date().toISOString(), version });
+      store.add({ id, title, html_content: htmlContent, date, version });
     };
   });
 }
@@ -63,12 +64,13 @@ function extractVisibleText(element) {
 
 // The chat in #message-container. Opening or starting a chat replaces this object,
 // so a save that is still waiting cannot write one chat over another.
-// version is the one this tab last read or wrote. requests counts calls of
+// version is the one this tab last read or wrote. date is when the chat was created:
+// it tells a chat from a later one with the same id. requests counts calls of
 // saveOpenChat, and waiting those still in their pause.
 let openChat = newChat();
 
-function newChat(id = null, version = null) {
-  return { id, version, requests: 0, waiting: 0, saved: null, failed: false };
+function newChat(id = null, version = null, date) {
+  return { id, version, date, requests: 0, waiting: 0, saved: null, failed: false };
 }
 
 // Every save gives a chat a new version. Chats from earlier versions have only a date.
@@ -83,9 +85,30 @@ let deleting = Promise.resolve();
 // the reader has chosen another.
 let choices = 0;
 
+// Answers that are still being written, in document order.
+function unfinishedAnswers(container) {
+  return [...container.querySelectorAll(".ai-message-chat")].map(message => Boolean(message.answering || message.preparing));
+}
+
+// Copies the messages. In the copy, an unfinished answer says so, because an answer
+// that ends after the reader has left the chat is not added to it.
+function copyMessages(container) {
+  const copy = container.cloneNode(true);
+  const unfinished = unfinishedAnswers(container);
+  copy.querySelectorAll(".ai-message-chat").forEach((message, index) => {
+    if (!unfinished[index]) return;
+    removeSkeletonLoaders(message);
+    message.querySelector("#progress")?.remove();
+    const note = document.createElement("blockquote");
+    note.textContent = "This answer was not finished when you left the chat.";
+    (message.querySelector(".streamdown-wrapper") || message).append(note);
+  });
+  return copy;
+}
+
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
-  const messages = shadowEle.querySelector("#message-container").cloneNode(true);
+  const messages = copyMessages(shadowEle.querySelector("#message-container"));
   if (chat.id === null && !messages.firstElementChild) return Promise.resolve();
   const previous = chat.saved;
   chat.saved = (async () => {
@@ -115,24 +138,28 @@ export async function saveOpenChat(shadowEle) {
 
 // Saves the open chat, then runs work, which may read the database. Starts again if a
 // new save began meanwhile, so the caller can replace the chat at once afterwards.
-// Resolves with work's result, or with false, after telling the reader, if the chat
-// could not be saved.
-async function saveBeforeLeaving(shadowEle, work = () => true) {
-  while (true) {
+// Resolves with work's result, with false, after telling the reader, if the chat could
+// not be saved, or with null if the reader has made another choice meanwhile.
+async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
+  while (choice === choices) {
     const chat = openChat;
     const { requests } = chat;
-    const save = chat.waiting || chat.failed ? saveNow(shadowEle, chat) : chat.saved;
+    const unsaved = chat.waiting || chat.failed || unfinishedAnswers(shadowEle.querySelector("#message-container")).includes(true);
+    const save = unsaved ? saveNow(shadowEle, chat) : chat.saved;
+    // Read now: another save can start while this one is awaited.
+    const { saved } = chat;
     try {
       await save;
     } catch (error) {
+      if (choice !== choices) return null;
       console.error("Could not save the chat:", error);
       alert(shadowEle, "The last messages could not be saved, so this chat stays open.", "error");
       return false;
     }
-    const { saved } = chat;
     const result = await work();
-    if (chat === openChat && chat.requests === requests && chat.saved === saved) return result;
+    if (choice === choices && chat.requests === requests && chat.saved === saved) return result;
   }
+  return null;
 }
 
 // CSS that would load a file from another site. url(#name) points into the chat itself.
@@ -213,7 +240,7 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
-    const data = await saveBeforeLeaving(shadowEle, async () => {
+    const data = await saveBeforeLeaving(shadowEle, choice, async () => {
       let stored;
       let deletionsBefore;
       do {
@@ -232,7 +259,7 @@ export async function loadChat(shadowEle, id) {
     }
 
     const messages = safeMessages(data.html_content);
-    openChat = newChat(validId, versionOf(data));
+    openChat = newChat(validId, versionOf(data), data.date);
     element.replaceChildren(messages);
     saveRecentIDToLocal(validId);
 
@@ -265,9 +292,20 @@ function deleteChats(shadowEle, remove, isDeleted) {
   return work;
 }
 
-export async function deleteChat(key, shadowEle) {
+// date is when the chat was created. Another tab may have deleted it since and given its
+// id to a new chat, which is left alone.
+export async function deleteChat(key, shadowEle, date) {
   try {
-    await deleteChats(shadowEle, db => db.delete('tinyMLDB_chats', key), chat => chat.id === key);
+    await deleteChats(shadowEle, ({ db }) => new Promise((resolve, reject) => {
+      const transaction = db.transaction('tinyMLDB_chats', 'readwrite');
+      const store = transaction.objectStore('tinyMLDB_chats');
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error('Chat deletion aborted'));
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result && request.result.date === date) store.delete(key);
+      };
+    }), chat => chat.id === key && chat.date === date);
     return true;
   } catch (error) {
     console.error(`Error deleting chat with key ${key}:`, error);
@@ -287,20 +325,15 @@ export async function clearAllRows(shadowEle) {
   }
 }
 
-// Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
-// Returns the id that was used. topic is the title of a new chat.
-export async function determineAndSaveChat(shadowEle, id, topic = null) {
-  return (await saveMessages(shadowEle.querySelector("#message-container"), id, { topic })).id;
-}
-
 // The words a chat is listed under.
 function chatTitle(element) {
   return getTopics(extractVisibleText(element)).slice(0, 5).join(", ").slice(0, 80) || "Untitled conversation";
 }
 
-// Returns { id, version }. With a version, a chat that another tab has changed since is
+// Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
+// Returns { id, version }, and the date of a new chat. With a version, a chat that another tab has changed since is
 // left alone, and these messages are saved as a new chat.
-async function saveMessages(element, id, { topic = null, version } = {}) {
+export async function saveMessages(element, id, { version } = {}) {
   try {
     if (!element) {
       throw new Error("Element '#message-container' not found.");
@@ -314,15 +347,15 @@ async function saveMessages(element, id, { topic = null, version } = {}) {
     }
     
     if (typeof id === "undefined" || id === null) {
-      return await firstTimeSaveHtmlContent(topic || chatTitle(element), htmlContent);
+      return await firstTimeSaveHtmlContent(chatTitle(element), htmlContent);
     }
     
     const actualId = validateAndConvertId(id);
     const result = await saveChatWithId(actualId, htmlContent, version);
     if (result.success) return { id: result.id, version: result.version };
-    return await firstTimeSaveHtmlContent(topic || chatTitle(element), htmlContent);
+    return await firstTimeSaveHtmlContent(chatTitle(element), htmlContent);
   } catch (error) {
-    console.error("Error in determineAndSaveChat:", error);
+    console.error("Could not save the messages:", error);
     throw error;
   }
 }
@@ -364,10 +397,11 @@ export function retrieveRecentIDFromLocal() {
 }
 
 // Starts a new, unsaved chat once the open one is saved. If that fails, the open chat
-// stays.
+// stays. Resolves with true if a new chat was started.
 export async function clearMessageContainer(shadowEle) {
   const choice = ++choices;
-  if (!await saveBeforeLeaving(shadowEle) || choice !== choices) return;
+  if (!await saveBeforeLeaving(shadowEle, choice) || choice !== choices) return false;
   openChat = newChat();
   shadowEle.querySelector("#message-container").replaceChildren();
+  return true;
 }

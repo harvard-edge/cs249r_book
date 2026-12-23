@@ -30,8 +30,8 @@ const spinner = `<svg class="animate-spin h-5 w-5 inline" xmlns="http://www.w3.o
 // This class holds the only copy of the library in memory: decks, chapterSets (cards
 // by deck number), currentChapter (the selected deck) and tag (set while the cards
 // of one tag are shown). An action saves through FlashcardStore first and then
-// changes the copy here, so a failed save changes nothing. Typing in a card is the
-// exception: see CardGrid.edit.
+// changes the copy here, so a failed save changes nothing. There are two exceptions:
+// typing in a card (see CardGrid.edit) and selecting a deck.
 export class SpacedRepetitionModal {
   static instance = null;
 
@@ -100,12 +100,17 @@ export class SpacedRepetitionModal {
     this.chapterSets = new Map([...library.chapterSets].map(([chapter, cards]) => [chapter, cards.map(refresh)]));
     // Another tab may have selected a different deck. This tab stays where it is.
     this.currentChapter = this.decks.find(deck => deck.chapter === this.currentChapter?.chapter) || library.currentChapter;
-    if (!this.allCards().some(card => card.tags.includes(this.tag))) this.tag = null;
+    this.clearUnusedTag();
     if (!this.decks.length) {
       this.decks = [FIRST_DECK];
       this.currentChapter = FIRST_DECK;
     }
     this.render();
+  }
+
+  // Leaves the tag view when no card has the tag any more.
+  clearUnusedTag() {
+    if (!this.allCards().some(card => card.tags.includes(this.tag))) this.tag = null;
   }
 
   // Gives a reader without decks a few cards about the open chapter, once per chapter.
@@ -116,7 +121,8 @@ export class SpacedRepetitionModal {
     let seeded = {};
     try { seeded = JSON.parse(localStorage.getItem(STARTER_DECKS_KEY)) || {}; } catch { /* Start over. */ }
     if (seeded[starter.slug] || seeded[`${starter.volume}:0`]) return false;
-    await this.store.addCards(starter.cards, starter.deck, { onlyIfEmpty: true });
+    // Another tab may have added a deck first.
+    if (!await this.store.addCards(starter.cards, starter.deck, { onlyIfEmpty: true })) return true;
     try { localStorage.setItem(STARTER_DECKS_KEY, JSON.stringify({ ...seeded, [starter.slug]: true })); } catch { /* It may be offered again. */ }
     return true;
   }
@@ -146,7 +152,7 @@ export class SpacedRepetitionModal {
 
   async createDeck(title) {
     const deck = { chapter: Date.now(), title };
-    await this.store.selectDeck(deck);
+    await this.store.createDeck(deck);
     this.currentChapter = deck;
     this.tag = null;
     await this.loadLibrary();
@@ -154,6 +160,7 @@ export class SpacedRepetitionModal {
 
   async confirmDeleteDeck(chapter) {
     const deck = this.decks.find(other => other.chapter === chapter);
+    if (!deck) return;
     const count = this.cardsIn(chapter).length;
     if (!confirm(`Delete "${deck.title}" and its ${count} card${count === 1 ? "" : "s"}?\n\nThis cannot be undone.`)) return;
     await this.attempt("The deck could not be deleted", async () => {
@@ -168,6 +175,7 @@ export class SpacedRepetitionModal {
     return this.attempt("The card could not be deleted", async () => {
       await this.store.deleteCard(card.id);
       this.chapterSets.set(card.chapter, this.cardsIn(card.chapter).filter(other => other.id !== card.id));
+      this.clearUnusedTag();
       this.render();
       showPopover(this.shadowRoot, "Card deleted", "success");
     });

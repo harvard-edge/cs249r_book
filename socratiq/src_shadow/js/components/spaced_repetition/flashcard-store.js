@@ -2,11 +2,13 @@ import { jsonrepair } from 'jsonrepair';
 import { getDBInstance } from '../../libs/utils/indexDb.js';
 import { DuckAI } from '../../libs/agents/duck-ai-cloudflare.js';
 import { putCardTag, replaceCardTags } from './utils/card-tag-storage.js';
-import { validateFlashcardImport } from './utils/import-validation.js';
+import { deckNumber, validateFlashcardImport } from './utils/import-validation.js';
 import { FlashCard } from './spaced-repetition.js';
 
 // Where earlier versions put the cards made from a quiz. See recoverLocalCards.
 const LOCAL_DECKS_KEY = 'chapter_card_sets';
+// Where they put the names of those decks.
+const LOCAL_NAMES_KEY = 'chapter_progress_data';
 
 const done = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -23,6 +25,23 @@ async function readCards(tx) {
   return cards.map(card => ({
     ...card, tags: [...new Set([...(Array.isArray(card.tags) ? card.tags : []), ...(tagsById.get(card.id) || [])])],
   }));
+}
+
+// The selected deck. Some earlier versions recorded it only in current_chapter.
+const selectedOf = (chapters, current) => chapters.find(deck => deck.is_current === 1) || current[0];
+
+const needsNumber = ({ chapter }) => typeof chapter === 'string' && deckNumber(chapter) !== null;
+
+const sameText = (a, b) => a.question === b.question && a.answer === b.answer;
+
+// Reads JSON from local storage. Returns null if there is none or it cannot be read.
+function readLocal(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch (error) {
+    console.warn(`Could not read ${key} in local storage:`, error);
+    return null;
+  }
 }
 
 // The review_history key for a day, in the reader's time zone.
@@ -70,6 +89,7 @@ export class FlashcardStore {
   // there is no deck.
   async loadLibrary() {
     await this.recoverLocalCards();
+    await this.numberDecks();
     return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readonly', async tx => {
       const [chapters, current, cards] = await Promise.all([
         done(tx.objectStore('chapters').getAll()), done(tx.objectStore('current_chapter').getAll()), readCards(tx)]);
@@ -83,22 +103,28 @@ export class FlashcardStore {
         chapterSets.get(card.chapter).push(card);
       }
       // Cards that the reader has moved have a position. The rest follow by age.
-      const place = card => card.position ?? Infinity;
+      const place = card => (Number.isFinite(card.position) ? card.position : Infinity);
       const age = card => Date.parse(card.created) || 0;
       for (const set of chapterSets.values()) {
         set.sort((a, b) => place(a) === place(b) ? age(a) - age(b) : place(a) - place(b));
       }
-      // Some earlier versions recorded the selected deck only in current_chapter.
-      const selected = chapters.find(deck => deck.is_current === 1) || current[0];
+      const selected = selectedOf(chapters, current);
       return { decks, chapterSets, currentChapter: decks.find(deck => deck.chapter === selected?.chapter) || decks[0] || null };
     });
   }
 
-  // Makes the deck current, creating it if needed.
-  async selectDeck(deck) {
+  async createDeck(deck) {
     return this.transaction(['chapters', 'current_chapter'], 'readwrite', tx => this.#select(tx, deck));
   }
 
+  // Makes a stored deck current. One that another tab has deleted is not created again.
+  async selectDeck(deck) {
+    return this.transaction(['chapters', 'current_chapter'], 'readwrite', async tx => {
+      if (await done(tx.objectStore('chapters').get(deck.chapter))) await this.#select(tx, deck);
+    });
+  }
+
+  // Makes the deck current, creating it if needed.
   async #select(tx, { chapter, title }) {
     const chapters = tx.objectStore('chapters');
     const stored = await done(chapters.getAll());
@@ -115,17 +141,18 @@ export class FlashcardStore {
   }
 
   // Adds new cards. The deck is created and selected if it is not stored yet. With
-  // onlyIfEmpty, nothing is added once any deck exists.
+  // onlyIfEmpty, nothing is added once any deck exists. Returns whether cards were added.
   async addCards(cards, deck, { onlyIfEmpty = false } = {}) {
     return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readwrite', async tx => {
       const chapters = tx.objectStore('chapters');
-      if (onlyIfEmpty && await done(chapters.count())) return;
+      if (onlyIfEmpty && await done(chapters.count())) return false;
       if (!await done(chapters.get(deck.chapter))) await this.#select(tx, deck);
       for (const card of cards) {
         const tags = [...new Set(card.tags ?? [])];
         tx.objectStore('cards').add({ ...card, chapter: deck.chapter, tags });
         replaceCardTags(tx.objectStore('card_tags'), card.id, tags);
       }
+      return true;
     });
   }
 
@@ -231,15 +258,16 @@ export class FlashcardStore {
   // Returns all stored decks in the import/export format, ready for JSON. Cards from
   // earlier versions are tidied, so that the import accepts the file.
   async exportToJSON() {
-    return this.transaction(['chapters', 'cards', 'card_tags'], 'readonly', async tx => {
-      const [chapters, cards] = await Promise.all([done(tx.objectStore('chapters').getAll()), readCards(tx)]);
+    return this.transaction(['chapters', 'current_chapter', 'cards', 'card_tags'], 'readonly', async tx => {
+      const [chapters, currentRows, cards] = await Promise.all([
+        done(tx.objectStore('chapters').getAll()), done(tx.objectStore('current_chapter').getAll()), readCards(tx)]);
       const named = ({ chapter, title }) => ({ chapter, title: title || `Deck ${chapter}` });
       const decks = new Map(chapters.map(deck => [deck.chapter, { ...named(deck), cards: [] }]));
       for (const card of cards) {
         if (!decks.has(card.chapter)) decks.set(card.chapter, { ...named(card), title: `Deck ${card.chapter}`, cards: [] });
         decks.get(card.chapter).cards.push(FlashCard.fromData(card));
       }
-      const current = chapters.find(deck => deck.is_current === 1);
+      const current = selectedOf(chapters, currentRows);
       return JSON.parse(JSON.stringify({
         chapter_card_sets: [...decks.values()],
         current_chapter: current ? { ...current, ...named(current) } : null,
@@ -265,56 +293,105 @@ export class FlashcardStore {
     return cards;
   }
 
-  // Before 0.4.0 the flashcard button on a quiz saved to local storage,
-  // which the flashcard window never read. Moves those decks into the database. A
-  // card whose ID is already stored is left alone, and one that cannot be read stays
-  // in local storage.
+  // Some earlier versions stored deck numbers as text, which the database keeps apart
+  // from the same number. Rewrites them as numbers.
+  async numberDecks() {
+    const names = ['chapters', 'current_chapter', 'cards'];
+    const found = await this.transaction(names, 'readonly', async tx =>
+      (await Promise.all(names.map(name => done(tx.objectStore(name).getAll())))).flat().some(needsNumber));
+    if (!found) return;
+    await this.transaction(names, 'readwrite', async tx => {
+      for (const name of ['chapters', 'current_chapter']) {
+        const store = tx.objectStore(name);
+        for (const row of (await done(store.getAll())).filter(needsNumber)) {
+          const chapter = deckNumber(row.chapter);
+          const existing = await done(store.get(chapter));
+          store.delete(row.chapter);
+          store.put({ ...row, ...existing, chapter });
+        }
+      }
+      const cards = tx.objectStore('cards');
+      for (const card of (await done(cards.getAll())).filter(needsNumber)) {
+        cards.put({ ...card, chapter: deckNumber(card.chapter) });
+      }
+    });
+  }
+
+  // Before 0.4.0 the flashcard button on a quiz saved to local storage, which the
+  // flashcard window never read. Moves those decks into the database. What cannot be
+  // read stays in local storage.
   async recoverLocalCards() {
-    let saved;
-    try {
-      saved = JSON.parse(localStorage.getItem(LOCAL_DECKS_KEY));
-    } catch (error) {
-      console.warn('Could not read the flashcards in local storage:', error);
+    while (true) {
+      let before;
+      try { before = localStorage.getItem(LOCAL_DECKS_KEY); } catch { return; }
+      if (before === null) return;
+      const saved = readLocal(LOCAL_DECKS_KEY);
+      if (!Array.isArray(saved)) return;
+      const { decks, unreadable } = this.#readLocalDecks(saved);
+      if (decks.length) await this.#storeLocalDecks(decks);
+      try {
+        // A tab with an earlier version may have saved another card meanwhile.
+        if (localStorage.getItem(LOCAL_DECKS_KEY) !== before) continue;
+        if (unreadable.length) localStorage.setItem(LOCAL_DECKS_KEY, JSON.stringify(unreadable));
+        else localStorage.removeItem(LOCAL_DECKS_KEY);
+      } catch (error) {
+        console.warn('Could not clear the flashcards in local storage:', error);
+      }
+      return;
     }
-    if (!Array.isArray(saved)) return;
-    const readable = [];
+  }
+
+  // Splits the saved decks into those that can be stored and the rest.
+  #readLocalDecks(saved) {
+    const names = readLocal(LOCAL_NAMES_KEY);
+    const decks = [];
     const unreadable = [];
     for (const set of saved) {
-      const chapter = set?.chapter;
+      const chapter = deckNumber(set?.chapter);
+      if (chapter === null || !Array.isArray(set.cards)) {
+        unreadable.push(set);
+        continue;
+      }
       const cards = [];
       const rest = [];
-      for (const [index, card] of (Array.isArray(set?.cards) ? set.cards : []).entries()) {
+      for (const [index, card] of set.cards.entries()) {
         try {
+          if (typeof card.question !== 'string' || typeof card.answer !== 'string') throw new Error('Not a card');
           // A fixed ID, so that two tabs do not both add the card.
           const tidy = JSON.parse(JSON.stringify(FlashCard.fromData({ ...card, id: card.id ?? `recovered-${chapter}-${index}`, chapter })));
           cards.push(...validateFlashcardImport({ chapter_card_sets: [{ chapter, cards: [tidy] }] }).chapter_card_sets[0].cards);
         } catch { rest.push(card); }
       }
-      if (cards.length || (set?.title && Number.isSafeInteger(chapter))) readable.push({ chapter, title: set.title, cards });
+      // Every chapter that a reader visited got an entry. Without cards or a title of
+      // its own, there is nothing to keep.
+      if (cards.length || set.title) {
+        const name = set.title || (Array.isArray(names) && names.find(row => deckNumber(row?.chapter) === chapter)?.title);
+        decks.push({ chapter, title: String(name || 'Cards from quizzes'), cards });
+      }
       if (rest.length) unreadable.push({ ...set, cards: rest });
     }
-    if (readable.length) await this.transaction(['chapters', 'cards', 'card_tags'], 'readwrite', async tx => {
+    return { decks, unreadable };
+  }
+
+  async #storeLocalDecks(decks) {
+    await this.transaction(['chapters', 'cards', 'card_tags'], 'readwrite', async tx => {
       const chapters = tx.objectStore('chapters');
       const store = tx.objectStore('cards');
-      for (const { chapter, title, cards } of readable) {
-        const missing = [];
+      for (const { chapter, title, cards } of decks) {
+        if (!await done(chapters.get(chapter))) chapters.put({ chapter, title, is_current: 0 });
         for (const card of cards) {
-          if (!await done(store.get(card.id))) missing.push(card);
-        }
-        if ((missing.length || title) && !await done(chapters.get(chapter))) {
-          chapters.put({ chapter, title: title ? String(title) : 'Cards from quizzes', is_current: 0 });
-        }
-        for (const card of missing) {
-          store.put(card);
-          for (const tag of card.tags) putCardTag(tx.objectStore('card_tags'), card.id, tag);
+          // Another card can have the same ID. Both are kept.
+          let id = card.id;
+          let stored = await done(store.get(id));
+          for (let copy = 1; stored && !sameText(stored, card); copy++) {
+            id = `${card.id}-recovered-${copy}`;
+            stored = await done(store.get(id));
+          }
+          if (stored) continue;
+          store.put({ ...card, id });
+          for (const tag of card.tags) putCardTag(tx.objectStore('card_tags'), id, tag);
         }
       }
     });
-    try {
-      if (unreadable.length) localStorage.setItem(LOCAL_DECKS_KEY, JSON.stringify(unreadable));
-      else localStorage.removeItem(LOCAL_DECKS_KEY);
-    } catch (error) {
-      console.warn('Could not clear the flashcards in local storage:', error);
-    }
   }
 }

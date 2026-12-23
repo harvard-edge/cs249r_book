@@ -19,12 +19,13 @@ import {
   updateCloneAttributes,
 } from "../libs/utils/utils.js";
 import { saveChatHistory, session } from "../session.js";
-import { loaderMarkdown } from "./shared.js";
+import { loaderMarkdown, markPreparing } from "./shared.js";
 
 const reportConfig = getConfigs("progress_report");
 
 // Evaluates the quiz results in text and adds the two charts, if there are any.
 export async function reportProgress(text, xyChart, quadrantChart) {
+  let prepared;
   try {
     const dbManager = await getDBInstance();
     if (!dbManager || !dbManager.db) {
@@ -34,6 +35,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     const clone = get_message_element(session.root, "ai");
 
     updateCloneAttributes(clone, text, "query");
+    prepared = markPreparing(clone);
 
     let lastReport;
     try {
@@ -140,6 +142,7 @@ export async function reportProgress(text, xyChart, quadrantChart) {
     assignUniqueIdsToElementAndChildren(clone);
     scrollToTopSmooth(session.root);
     replaceElementsWithErrorNotice("skeleton-loader", session.root);
+    prepared();
     await saveChatHistory();
   } catch (error) {
     console.error("Could not write the progress report:", error);
@@ -148,6 +151,8 @@ export async function reportProgress(text, xyChart, quadrantChart) {
       "An error occurred while processing the progress report",
       "error"
     );
+  } finally {
+    prepared?.();
   }
 }
 

@@ -88,3 +88,17 @@ test('Anki cards that start with # survive import and a round trip', () => {
   input.chapter_card_sets[0].cards[0].question = 'a < b && c';
   assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['a < b && c']);
 });
+
+test('import reads deck numbers stored as text and ignores a position that is no number', () => {
+  const card = {id: 'a', question: 'Q', answer: 'A', chapter: '7', position: {toString: null, valueOf: null}};
+  const result = validateFlashcardImport({chapter_card_sets: [{chapter: '7', title: 'Constructed', cards: [card]}],
+    current_chapter: {chapter: '7', title: 'Constructed'}});
+  assert.deepEqual([result.chapter_card_sets[0].chapter, result.chapter_card_sets[0].cards[0].chapter, result.current_chapter.chapter], [7, 7, 7]);
+  assert.ok(!('position' in result.chapter_card_sets[0].cards[0]));
+  // The window checks a file, and the store checks it again.
+  assert.deepEqual(validateFlashcardImport(result), result);
+  const bare = validateFlashcardImport({chapter_card_sets: [{chapter: 1, cards: [{question: 'Q', answer: 'A'}]}]});
+  assert.deepEqual(validateFlashcardImport(bare), bare);
+  assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: '7', cards: []}, {chapter: 7, cards: []}]}));
+  assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: 'seven', cards: []}]}));
+});

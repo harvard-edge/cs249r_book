@@ -22,8 +22,17 @@ export async function showIncompleteAnswer(answer, message, clone, userInput) {
 }
 
 // One answer at a time writes to a message. The lock is a property, so it is
-// never saved with the chat, and an older answer cannot release a newer one.
+// not copied with the message, and an older answer cannot release a newer one.
+// save_chats.js also reads it, to mark an answer that the reader does not wait for.
 export function lockMessage(message) {
   const lock = message.answering = {};
   return () => { if (message.answering === lock) message.answering = null; };
+}
+
+// Marks a message that is still being filled in, for save_chats.js. Unlike the lock, it
+// does not keep the reader from asking for the message again. Returns a function that
+// removes the mark.
+export function markPreparing(message) {
+  const mark = message.preparing = {};
+  return () => { if (message.preparing === mark) message.preparing = null; };
 }
