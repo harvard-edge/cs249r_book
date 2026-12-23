@@ -260,8 +260,9 @@ export async function loadChat(shadowEle, id) {
 
     // First, so that opening the current chat again shows its latest answer.
     await saveBeforeLeaving(shadowEle);
-    await deleting;
+    // Count first: another deletion can start while this one is awaited.
     const deletionsBefore = deletions;
+    await deleting;
     const data = await dbManager.getByKey('tinyMLDB_chats', validId);
     if (deletions !== deletionsBefore) return loadChat(shadowEle, validId);
     if (!data || !data.html_content) {

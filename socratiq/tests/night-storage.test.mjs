@@ -166,20 +166,50 @@ test('legacy storage preserves constructed records through repairs and saves', {
         const container=document.getElementById('message-container');
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
         const manager=await getDBInstance();
-        const run=async(remove,openFirst)=>{
+        const run=async(remove,openFirst,opensItself)=>{
           const id=42;
           await manager.put('tinyMLDB_chats',{id,title:'Constructed chat',html_content:'<p>Constructed chat</p>'});
           storage.clearMessageContainer(document);
           // The reader clicks the row just before or just after deleting it.
-          const steps=openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
+          const steps=opensItself ? [remove(id)] : openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
           await Promise.all(steps);
           await storage.saveOpenChat(document);
           return {rows:(await storage.listAllRows('socratiqDB','tinyMLDB_chats')).length,shown:container.textContent};
         };
         const one=id=>storage.deleteChat(id,document), all=()=>storage.clearAllRows(document);
-        return [await run(one,false),await run(one,true),await run(all,false),await run(all,true)];
+        // The reader deletes another chat, opens this one, then deletes it as well.
+        const queued=async id=>{
+          await manager.put('tinyMLDB_chats',{id:41,title:'Constructed other chat',html_content:'<p>Constructed other chat</p>'});
+          const remove=IDBObjectStore.prototype.delete;
+          let deleted;
+          const started=new Promise(resolve=>{
+            IDBObjectStore.prototype.delete=function(...args){
+              IDBObjectStore.prototype.delete=remove;
+              // Let the opened chat start waiting; the first deletion cannot finish before a new task.
+              (async()=>{for(let i=0;i<50;i++) await null; deleted=storage.deleteChat(id,document); resolve();})();
+              return remove.apply(this,args);
+            };
+          });
+          const other=storage.deleteChat(41,document), opened=storage.loadChat(document,id);
+          await started;
+          return Promise.all([other,opened,deleted]);
+        };
+        // The deletion starts while the chat is being read from the database.
+        const midRead=id=>{
+          const get=IDBObjectStore.prototype.get;
+          let deleted;
+          IDBObjectStore.prototype.get=function(...args){
+            if(args[0]!==id) return get.apply(this,args);
+            IDBObjectStore.prototype.get=get;
+            deleted=storage.deleteChat(id,document);
+            return get.apply(this,args);
+          };
+          return storage.loadChat(document,id).then(()=>{if(!deleted) throw new Error('The chat was never read'); return deleted;});
+        };
+        return [await run(one,false),await run(one,true),await run(all,false),await run(all,true),
+          await run(queued,false,true),await run(midRead,false,true)];
       });
-      assert.deepEqual(result,Array(4).fill({rows:0,shown:''}));
+      assert.deepEqual(result,Array(6).fill({rows:0,shown:''}));
     }));
 
     await t.test('corrupt recent preferences restore latest chat through sanitized HTML', () => withPage(async page => {
