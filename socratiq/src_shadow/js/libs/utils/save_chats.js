@@ -9,20 +9,6 @@ import { reinitializeButtonListeners } from '../../components/quiz/create_quiz_b
 import { initializeAllMessageButtons } from '../../components/settings/copy_download.js'
 import { reinitializeEditableInputs } from '../../components/markdown/streamdown_markdown.js';
 
-async function openDB(dbName = "socratiqDB", storeName = "tinyMLDB_chats") {
-  if (dbName === 'socratiqDB') return (await getDBInstance()).db;
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(dbName);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(storeName)) {
-        request.result.createObjectStore(storeName, { keyPath: 'id' });
-      }
-    };
-  });
-}
-
 async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLDB_chats") {
   const manager = await getDBInstance();
   return new Promise((resolve, reject) => {
@@ -72,31 +58,6 @@ function extractVisibleText(element) {
     text += node.textContent + ' ';
   }
   return text.trim();
-}
-
-// Returns every row of a store. The socratiqDB database uses the shared connection.
-export async function listAllRows(dbName, storeName) {
-  const db = await openDB(dbName);
-  const transaction = db.transaction([storeName], "readonly");
-  const objectStore = transaction.objectStore(storeName);
-  const request = objectStore.openCursor();
-  const entries = [];
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (cursor) {
-        entries.push(cursor.value);
-        cursor.continue();
-      } else {
-        resolve(entries);
-      }
-    };
-
-    request.onerror = (event) => {
-      reject("Error in listing rows: " + event.target.errorCode);
-    };
-  });
 }
 
 // The chat in #message-container. Opening or starting a chat replaces this object,
@@ -278,32 +239,6 @@ export async function clearAllRows(shadowEle) {
   }
 }
 
-// Opens the chat used last, or the newest saved one. Never rejects. Resolves to
-// { id }, where id is null if no chat was opened.
-export async function loadLastSavedRowIntoElement(shadowEle) {
-  try {
-    const recentId = retrieveRecentIDFromLocal();
-    if (recentId !== null) {
-      if (await loadChat(shadowEle, recentId)) return { id: recentId };
-    }
-
-    const db = await openDB();
-    const transaction = db.transaction(["tinyMLDB_chats"], "readonly");
-    const objectStore = transaction.objectStore("tinyMLDB_chats");
-    const request = objectStore.openCursor(null, "prev");
-
-    const latest = await new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result?.value || null);
-      request.onerror = () => reject(request.error);
-    });
-    if (latest && await loadChat(shadowEle, latest.id)) return { id: latest.id };
-    return { id: null };
-  } catch (error) {
-    console.error("Error loading last saved row:", error);
-    return { id: null };
-  }
-}
-
 // Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
 // Returns the id that was used. topic is the title of a new chat.
 export async function determineAndSaveChat(shadowEle, id, topic = null) {
@@ -366,7 +301,7 @@ async function saveChatWithId(id, htmlContent, version) {
 }
 
 // Remembers which chat to open next time, in localStorage under mostRecentID.
-export function saveRecentIDToLocal(id) {
+function saveRecentIDToLocal(id) {
   if (id !== null && id !== undefined) {
     try { localStorage.setItem("mostRecentID", id.toString()); }
     catch (error) { console.warn('Could not save recent chat preference:', error); }
@@ -390,5 +325,3 @@ export function clearMessageContainer(shadowEle) {
     console.error('Message container not found');
   }
 }
-
-export {listAllRows as listAllRows_search};

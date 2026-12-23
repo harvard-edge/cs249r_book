@@ -18,7 +18,7 @@ test('legacy study reviews, deck ownership, backups, and saved-message export', 
     const failures=[];
     page.on('pageerror',error=>failures.push(error.message));
     page.on('console',message=>{if(/Could not read the imported file|could not be imported/.test(message.text())) failures.push(message.text());});
-    await page.goto('http://127.0.0.1:4187/test_website/encryption_textbook/index.html?socratiq=true');
+    await page.goto('http://127.0.0.1:4187/test_website/encryption_textbook/index.html');
     const click=async selector=>{await page.locator(selector).evaluate(element=>element.click());await page.waitForTimeout(700);};
     await page.locator('#flashcards-button').waitFor({state:'attached'});
     await page.waitForTimeout(3000);

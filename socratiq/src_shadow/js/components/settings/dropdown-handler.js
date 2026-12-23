@@ -7,7 +7,7 @@ export class DropdownHandler {
     this.shadowRoot = shadowRoot;
   }
 
-  handleDifficultySelection(dropdownElement, selectedIndex, ele) {
+  handleDifficultySelection(dropdownElement, selectedIndex) {
     const aiMessage = dropdownElement.closest('.ai-message-chat');
     if (!aiMessage) {
       console.error('Could not find parent AI message');

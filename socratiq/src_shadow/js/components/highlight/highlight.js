@@ -20,7 +20,7 @@ import {
   getAllCopyContainerText,
   isCopyContainerHidden,
   clearCopyContainer,
-} from "../highlight_menu/send_text_highlight.js";
+} from "../highlight_menu/quoted-passages.js";
 
 import { SIZE_LIMIT_LLM_CALL } from "../../../configs/env_configs.js";
 import { reduceTextSize } from "../../libs/utils/textUtils.js";

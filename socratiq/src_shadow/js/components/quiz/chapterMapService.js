@@ -108,7 +108,7 @@ function normalizeUrlForCumulativeQuiz(url) {
 }
 
 // Returns the visited chapters in the form the statistics dialog uses.
-export async function getChaptersFromChapterMap() {
+async function getChaptersFromChapterMap() {
     try {
         const chapterMapEntries = await getAllChapterMapEntries();
         

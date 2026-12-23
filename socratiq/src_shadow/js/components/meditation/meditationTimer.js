@@ -25,7 +25,7 @@ export function openMeditationTimer(shadowRoot) {
   _wire(shadowRoot, modal);
 }
 
-export function closeMeditationTimer(shadowRoot) {
+function closeMeditationTimer(shadowRoot) {
   const modal = shadowRoot.querySelector('#' + MODAL_ID);
   if (modal) {
     if (typeof modal._cleanup === 'function') {

@@ -400,6 +400,6 @@ export class SpacedRepetitionModal {
 
 // A tag is "#" followed by letters, digits, "_" or "-". It must start the text or
 // follow whitespace, so the end of a web address is not a tag.
-export function extractTags(content) {
+function extractTags(content) {
   return [...content.matchAll(/(?:^|\s)#([a-zA-Z0-9_-]+)/g)].map(match => match[1]);
 }

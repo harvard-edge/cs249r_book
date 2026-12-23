@@ -746,7 +746,7 @@ export function getQuizStreak() {
     return parseInt(localStorage.getItem('quizStreak') || '0');
 }
 
-export function getTotalQuizzesTaken() {
+function getTotalQuizzesTaken() {
     return parseInt(localStorage.getItem('totalQuizzes') || '0');
 }
 

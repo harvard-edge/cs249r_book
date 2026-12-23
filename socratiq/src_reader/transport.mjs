@@ -97,11 +97,6 @@ function makeUserContent(source, question, history, learnerPreferences, contextB
   ].join('\n\n');
 }
 
-/** Compatibility wrapper: the follow-up mode at the default level. */
-export function buildSystemPrompt(urlOrPath = '') {
-  return buildTutorSystemPrompt({ mode: 'followup', url: urlOrPath });
-}
-
 // The check state is application state, but it holds model-written text (the
 // question and its key), so it is bounded and normalized before use.
 const CHECK_HELP_LABELS = ['Simplify', 'an example', 'the taxonomy map'];

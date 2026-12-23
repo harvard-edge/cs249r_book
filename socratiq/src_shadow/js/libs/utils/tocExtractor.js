@@ -24,7 +24,7 @@ let lastTOCExtractionTime = 0;
  * running or started less than a second ago. Options: contentSelector,
  * headingSelector, waitTime (ms) and maxRetries.
  */
-export async function extractPageTOC(options = {}) {
+async function extractPageTOC(options = {}) {
   const now = Date.now();
   if (tocExtractionInProgress || (now - lastTOCExtractionTime < 1000)) {
     return window.pageTOC || [];

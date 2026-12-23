@@ -35,15 +35,6 @@ const copy_buttons = `
 </button>
 </div>`;
 
-export function debounce(func, wait) {
-  let timeout;
-  return function (...args) {
-    const context = this;
-    clearTimeout(timeout);
-    timeout = setTimeout(() => func.apply(context, args), wait);
-  };
-}
-
 // Picks the learner's question out of longer text, for a heading or a search.
 // Returns the text up to the first question mark, or all of it if there is none.
 export function extractQuestion(text) {
@@ -200,7 +191,7 @@ export function cloneElementById(shadowEle, originalElementId, newId = "", targe
   return cloneInto(shadowEle, originalElementId, newId, targetContainerId, true);
 }
 
-export function generateHighPrecisionUniqueId() {
+function generateHighPrecisionUniqueId() {
   const perfTime = performance.now().toString().replace(".", "");
   const randomPortion = Math.random().toString(36).substring(2, 15);
   return `id-${perfTime}-${randomPortion}`;

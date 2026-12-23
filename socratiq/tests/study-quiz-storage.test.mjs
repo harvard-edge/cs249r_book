@@ -37,6 +37,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       await db.add('quizHighScores',legacyHigh);
       await db.add('quizHistory',legacyHistory);
       for(const url of urls) await db.add('chapterMap',{url,title:'Introduction',toc:{headers:[]}});
+      const pageRecord=url=>db.getByKey('cumulativeQuizScores',url);
       let successCallbacks=0;
       let lastCommitted=false;
       let precommitSuccess=false;
@@ -67,11 +68,11 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       const damaged=(await api.getAllHighScores()).find(row=>row.quizTitle==='Damaged restored scope');
       const concurrentScores=[2,0,1,0,2,1];
       const attemptsBefore=(await db.getAll('quizAttempts'))[0].attempts;
-      const enhancedBefore=(await api.getCumulativeQuizRecord(urls[0]))?.quizHistory.length || 0;
+      const enhancedBefore=(await pageRecord(urls[0]))?.quizHistory.length || 0;
       await Promise.all(concurrentScores.map(correct=>submit(urls[0],'Concurrent attempts',correct)));
       const concurrent={
         scores:concurrentScores,
-        enhancedDelta:((await api.getCumulativeQuizRecord(urls[0]))?.quizHistory.length || 0)-enhancedBefore,
+        enhancedDelta:((await pageRecord(urls[0]))?.quizHistory.length || 0)-enhancedBefore,
         high:await api.getHighScore('Concurrent attempts',urls[0]),
         history:await api.getQuizHistory('Concurrent attempts',urls[0]),
         attemptsDelta:(await db.getAll('quizAttempts'))[0].attempts-attemptsBefore
@@ -79,14 +80,14 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       const raceUrl=`${location.origin}/books/vol4/concurrency.html`;
       await db.add('chapterMap',{url:raceUrl,title:'Concurrent page',toc:[]});
       await Promise.all([submit(raceUrl,'Cumulative Quiz - concurrent pass',2),submit(raceUrl,'Concurrent section',0)]);
-      const enhancedRace=await api.getCumulativeQuizRecord(raceUrl);
+      const enhancedRace=await pageRecord(raceUrl);
       const post={
         unassigned,unassignedHistory:unassigned?.quizId ? await api.getQuizHistory(unassigned) : [],
-        high:await api.getHighScore(title,urls[2]),completion:await api.isPageCompletedByCumulativeQuiz(urls[2]),
-        mixedRecord:await api.getCumulativeQuizRecord(urls[3]),
-        hostAmongSourcesRecord:await api.getCumulativeQuizRecord(urls[0]),
+        high:await api.getHighScore(title,urls[2]),completion:(await pageRecord(urls[2]))?.completedByCumulativeQuiz,
+        mixedRecord:await pageRecord(urls[3]),
+        hostAmongSourcesRecord:await pageRecord(urls[0]),
         mixedStats:(await db.getAll('quizStats')).find(row=>row.title==='Cumulative Quiz - selected material'),
-        questions:await api.getIncorrectQuestions(),
+        questions:(await db.getByKey('ongoingIncorrectQuestions','current'))?.questions ?? [],
         historyCounts:await Promise.all(urls.map(async url=>(await api.getQuizHistory(title,url)).length))
       };
       const stores=['quizHighScores','quizHistory','quizStats','quizAttempts','ongoingIncorrectQuestions','cumulativeQuizScores','pageCompletions','chapterMap'];

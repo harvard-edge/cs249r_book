@@ -3,7 +3,7 @@
 
 export const BYOK_SESSION_KEY = 'socratiq_byok_session_v1';
 export const BYOK_PERSISTED_KEY = 'socratiq_byok_persisted_v1';
-export const BYOK_PKCE_STATE_KEY = 'socratiq_pkce_state_v1';
+const BYOK_PKCE_STATE_KEY = 'socratiq_pkce_state_v1';
 
 export const BYOK_PROVIDERS = Object.freeze({
   openrouter: Object.freeze({
@@ -227,7 +227,7 @@ function getLocalStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-export function isSharedPublicOrigin(win = globalThis.window) {
+function isSharedPublicOrigin(win = globalThis.window) {
   try {
     const hostname = String(win?.location?.hostname || '').toLowerCase();
     return hostname.endsWith('.github.io');
@@ -333,7 +333,7 @@ export function validateByokEndpoint(endpoint, provider = '') {
   return { valid: true, url: parsed.toString(), host, isLocal: false };
 }
 
-export function normalizeByokConfig(raw = {}) {
+function normalizeByokConfig(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
       enabled: false,

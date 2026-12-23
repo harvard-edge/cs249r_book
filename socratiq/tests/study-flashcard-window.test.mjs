@@ -63,7 +63,7 @@ test('flashcard window', {timeout: 180000, concurrency: 4}, async t => {
         for (const [key, value] of Object.entries(local)) localStorage.setItem(key, JSON.stringify(value));
       }, {data, local});
       const open = async () => {
-        await page.goto(`${origin}/test_website/encryption_textbook/index.html?socratiq=true`);
+        await page.goto(`${origin}/test_website/encryption_textbook/index.html`);
         await page.locator('#flashcards-button').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#newDeckBtn').waitFor({state: 'attached', timeout: 60000});
         await page.locator('#flashcards-button').evaluate(button => button.click());

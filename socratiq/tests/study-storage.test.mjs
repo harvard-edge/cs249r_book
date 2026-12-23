@@ -64,7 +64,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         });
         const storage=await import('/js/libs/utils/indexDb.js');
         const managers=await Promise.all([storage.getDBInstance(),storage.getDBInstance(),storage.getDBInstance()]);
-        const repaired=await storage.forceInitializeSocratiqDB();
+        const repaired=await storage.initializeSocratiqDB();
         return {same:managers.every(manager=>manager===managers[0]), record:await repaired.get('future-user-data',1)};
       });
       assert.ok(result.same);
@@ -103,7 +103,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const storage=await import('/js/libs/utils/save_chats.js');
         const ids=await Promise.all([storage.determineAndSaveChat(document,null,'Constructed new one'),storage.determineAndSaveChat(document,null,'Constructed new two')]);
         await storage.determineAndSaveChat(document,String(ids[0]),'Constructed update');
-        const rows=await storage.listAllRows('socratiqDB','tinyMLDB_chats');
+        const rows=await (await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         const malformed=['3junk','NaN','-1','0','Infinity','{}','1.5'].map(value=>{localStorage.setItem('mostRecentID',value);return storage.retrieveRecentIDFromLocal();});
         return {ids,rows,malformed};
       });
@@ -119,7 +119,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const storage=await import('/js/libs/utils/save_chats.js');
         const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const container=document.getElementById('message-container');
-        const list=()=>storage.listAllRows('socratiqDB','tinyMLDB_chats');
+        const list=async()=>(await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         container.innerHTML='<p>Constructed deleted chat</p>';
         await storage.saveOpenChat(document);
         const [{id}]=await list();
@@ -156,7 +156,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
           const steps=opensItself ? [remove(id)] : openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
           await Promise.all(steps);
           await storage.saveOpenChat(document);
-          return {rows:(await storage.listAllRows('socratiqDB','tinyMLDB_chats')).length,shown:container.textContent};
+          return {rows:(await (await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats')).length,shown:container.textContent};
         };
         const one=id=>storage.deleteChat(id,document), all=()=>storage.clearAllRows(document);
         // The reader deletes another chat, opens this one, then deletes it as well.
@@ -194,7 +194,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
       assert.deepEqual(result,Array(6).fill({rows:0,shown:''}));
     }));
 
-    await t.test('corrupt recent preferences restore latest chat through sanitized HTML', () => withPage(async page => {
+    await t.test('a damaged or missing chat id opens nothing, and a saved chat opens as sanitized HTML', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
         const manager=await getDBInstance();
@@ -202,9 +202,9 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('tinyMLDB_chats',{id:7,title:'Constructed corrupted chat fixture',html_content:html});
         const storage=await import('/js/libs/utils/save_chats.js');
         localStorage.setItem('mostRecentID','missing-not-an-id');
-        const first=await storage.loadLastSavedRowIntoElement(document);
+        const first=[storage.retrieveRecentIDFromLocal(), await storage.loadChat(document,'missing-not-an-id')];
         localStorage.setItem('mostRecentID','999');
-        const stale=await storage.loadLastSavedRowIntoElement(document);
+        const stale=[storage.retrieveRecentIDFromLocal(), await storage.loadChat(document,999), await storage.loadChat(document,7)];
         await new Promise(resolve=>setTimeout(resolve,50));
         const container=document.getElementById('message-container');
         return {first,stale,text:container.textContent,script:window.constructedStoredScript,
@@ -213,8 +213,8 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
           svg:!!container.querySelector('svg circle'), saved:(await manager.get('tinyMLDB_chats',7)).html_content};
       });
       if (process.env.STUDY_STORAGE_SCREENSHOT) await page.screenshot({path:process.env.STUDY_STORAGE_SCREENSHOT,fullPage:true});
-      assert.equal(result.first.id,7);
-      assert.equal(result.stale.id,7);
+      assert.deepEqual(result.first,[null,false]);
+      assert.deepEqual(result.stale,[999,false,true]);
       assert.ok(result.text.includes('Constructed restored message'));
       assert.equal(result.script,undefined);
       assert.equal(result.unsafe,0);

@@ -25,7 +25,7 @@ async function saveIndexChatHistory() {
     }
 }
 
-export function createIconButton(iconPath, title, id) {
+function createIconButton(iconPath, title, id) {
     const button = document.createElement('button');
     button.className = 'w-6 h-6 flex items-center justify-center hover:text-blue-700 transition-colors duration-200';
     button.id = id;
@@ -43,7 +43,7 @@ export function createIconButton(iconPath, title, id) {
 }
 
 // Shows a check mark on the button for a moment.
-function showCheckmark(button, originalPath) {
+function showCheckmark(button) {
     const checkmarkPath = "M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
     const originalSvg = button.innerHTML;
     
@@ -301,8 +301,7 @@ export function createButtonGroup(shadowRoot) {
             const content = markdownPreview.innerText || markdownPreview.textContent;
             await navigator.clipboard.writeText(content);
             
-            const originalPath = highlightButton.querySelector('path').getAttribute('d');
-            showCheckmark(highlightButton, originalPath);
+            showCheckmark(highlightButton);
             
         } catch (err) {
             console.error('Failed to copy content:', err);

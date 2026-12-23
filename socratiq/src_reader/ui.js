@@ -788,7 +788,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   retryButton.addEventListener('click', () => {
     if (!lastFailedQuestion || !activeSource) return;
     errorBox.hidden = true;
-    void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isRetry: true });
+    void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn });
   });
 
   composer.addEventListener('submit', (event) => {
@@ -1196,7 +1196,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (!stillWaiting) return;
       autoRetryUsed = true;
       errorBox.hidden = true;
-      void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isRetry: true, isAutoRetry: true });
+      void submitQuestion(lastFailedQuestion, { mode: lastFailedMode, reuseUserTurn: failedUserTurn, isAutoRetry: true });
     }, 1000);
   }
 
@@ -1229,7 +1229,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     return answer;
   }
 
-  async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null, isRetry = false, isAutoRetry = false } = {}) {
+  async function submitQuestion(question, { mode = 'followup', initial = false, reuseUserTurn = null, isAutoRetry = false } = {}) {
     if (!activeSource || activeController) return;
     cancelRetryCountdown();
     if (!isAutoRetry) autoRetryUsed = false;

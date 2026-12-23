@@ -430,18 +430,6 @@ export async function getQuizStats() {
     }
 }
 
-export async function getIncorrectQuestions() {
-    try {
-        const dbManager = await initDB();
-        const incorrectQuestions = await dbManager.getByKey('ongoingIncorrectQuestions', 'current');
-        
-        return incorrectQuestions ? incorrectQuestions.questions : [];
-    } catch (error) {
-        console.error('Error getting incorrect questions:', error);
-        throw error;
-    }
-}
-
 export async function getChapterProgress() {
     try {
         const { getChapterProgress } = await import('./chapterMapService.js');
@@ -617,32 +605,6 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
     } catch (error) {
         console.error('Error updating page completion from cumulative quiz:', error);
         if (storage) throw error;
-    }
-}
-
-// Returns undefined if the page has no quiz record, and false on a database error.
-export async function isPageCompletedByCumulativeQuiz(pageUrl) {
-    try {
-        const dbManager = await initDB();
-        const normalizedUrl = normalizeUrlForCumulativeQuiz(pageUrl);
-        const record = await dbManager.getByKey('cumulativeQuizScores', normalizedUrl);
-        return record && record.completedByCumulativeQuiz;
-    } catch (error) {
-        console.error('Error checking cumulative quiz completion:', error);
-        return false;
-    }
-}
-
-// Returns the page's quiz history record, undefined if there is none, or null on a
-// database error.
-export async function getCumulativeQuizRecord(pageUrl) {
-    try {
-        const dbManager = await initDB();
-        const normalizedUrl = normalizeUrlForCumulativeQuiz(pageUrl);
-        return await dbManager.getByKey('cumulativeQuizScores', normalizedUrl);
-    } catch (error) {
-        console.error('Error getting cumulative quiz record:', error);
-        return null;
     }
 }
 

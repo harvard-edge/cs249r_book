@@ -75,11 +75,6 @@ export class IndexDBManager {
     }
 
     async update(storeName, data) {
-
-        if (storeName === 'chapterSummaries' && !data.chapterId) {
-            throw new Error('Missing required chapterId for chapterSummaries store');
-        }
-
         return this.performTransaction(storeName, 'readwrite', (store) => {
             return store.put(data);
         });
@@ -222,30 +217,14 @@ export async function initializeSocratiqDB() {
     return initializationPromise;
 }
 
-// Opens the database if needed. There is only one, so dbName is not used.
-export async function getDBInstance(dbName = 'socratiqDB') {
+// Opens the database if needed.
+export async function getDBInstance() {
     if (!dbInstances.socratiqDB) {
         console.warn('Database instance not found, initializing...');
         return await initializeSocratiqDB();
     }
     if (!dbInstances.socratiqDB.db) await dbInstances.socratiqDB.reconnectDB();
     return dbInstances.socratiqDB;
-}
-
-// Replaces the shared connection. dbName is not used.
-export function setDBInstance(instance, dbName = 'socratiqDB') {
-    dbInstances.socratiqDB = instance;
-    return instance;
-}
-
-// Returns the names of the stores that exist.
-export async function verifyStores() {
-    const dbManager = await getDBInstance();
-    if (dbManager && dbManager.db) {
-        const storeNames = Array.from(dbManager.db.objectStoreNames);
-        return storeNames;
-    }
-    return [];
 }
 
 // Stays pending while another tab keeps the database open.
@@ -273,12 +252,6 @@ async function deleteDatabase(dbName) {
             }
         };
     });
-}
-
-// Legacy startup callers use this name for schema repair. Repair in place so
-// stores belonging to older or newer releases remain intact, including unknown stores.
-export async function forceInitializeSocratiqDB() {
-    return initializeSocratiqDB();
 }
 
 // Deletes all SocratiQ data in this browser's database and creates empty stores.

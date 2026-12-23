@@ -175,12 +175,8 @@ function getTargetUrl(provider) {
   return urls[provider];
 }
 
-// Returns the whole answer. token and json are not used.
-async function tryMultipleProvidersSingle(
-  params,
-  token,
-  json = false,
-) {
+// Returns the whole answer.
+async function tryMultipleProvidersSingle(params) {
   // An explicitly selected custom service is a privacy boundary. Never send its
   // failed request to the hosted service without the learner changing settings.
   const settings = getCurrentSettings();
@@ -226,12 +222,8 @@ async function tryMultipleProvidersSingle(
   throw new Error(`All providers failed. Last error: ${lastError.message}`);
 }
 
-// Yields the answer in chunks. token and json are not used.
-async function* tryMultipleProvidersStream(
-  params,
-  token,
-  json = false,
-) {
+// Yields the answer in chunks.
+async function* tryMultipleProvidersStream(params) {
   // A custom API failure must not forward the learner's prompt to another service.
   const settings = getCurrentSettings();
   if (settings?.customAPI?.enabled) {
@@ -296,20 +288,6 @@ async function* tryMultipleProvidersStream(
   throw new Error(`All providers failed. Last error: ${lastError?.message || 'No response'}`);
   } finally {
     clearTimeout(timeoutId);
-  }
-}
-
-async function* callCloudflareAgent(
-  params,
-  token,
-  stream = true,
-  json = false,
-) {
-  if (stream) {
-    yield* tryMultipleProvidersStream(params, token, json);
-  } else {
-    const result = await tryMultipleProvidersSingle(params, token, json);
-    yield result;
   }
 }
 
@@ -428,7 +406,6 @@ export {
   callProviderStream, 
   tryMultipleProvidersSingle, 
   tryMultipleProvidersStream,
-  callCloudflareAgent,
   translateLegacyQuizFormat,
   callCloudflareWithLegacyFormat
 };

@@ -154,7 +154,7 @@ const md = markdownit({
 
 // Model-derived HTML may use Markdown structure and our container markup, but
 // nothing that loads remote resources or collects input (beacons, phishing forms).
-export const MODEL_HTML_POLICY = Object.freeze({
+const MODEL_HTML_POLICY = Object.freeze({
   FORBID_TAGS: ['style', 'img', 'form', 'input', 'textarea', 'select', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'video', 'audio', 'source'],
   FORBID_ATTR: ['srcset', 'background', 'formaction'],
 });
@@ -171,7 +171,7 @@ md.use(markdownItContainer, 'spoiler', {
   validate: function(params) {
     return params.trim().match(/^spoiler\s+(.*)$/);
   },
-  render: function(tokens, idx, options, env, self) {
+  render: function(tokens, idx) {
     const m = tokens[idx].info.trim().match(/^spoiler\s+(.*)$/);
     
     if (tokens[idx].nesting === 1) {
@@ -377,7 +377,7 @@ md.use(function(md) {
     return true;
   });
   
-  md.renderer.rules.custom_ref = function(tokens, idx, options, env, self) {
+  md.renderer.rules.custom_ref = function(tokens, idx) {
     const token = tokens[idx];
     const targetId = token.targetId;
     const displayText = token.displayText;
@@ -475,7 +475,7 @@ function initializeCustomReferenceInteractions(root) {
   });
   root.addEventListener('mouseout', event => {
     const link = referenceFrom(event);
-    if (link && !link.contains(event.relatedTarget)) hideCustomReferenceTooltip(link.dataset.targetId);
+    if (link && !link.contains(event.relatedTarget)) hideCustomReferenceTooltip();
   });
 }
 
@@ -679,7 +679,7 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
 }
 
 // Hides after a delay, so the pointer can move into the tooltip.
-function hideCustomReferenceTooltip(targetId) {
+function hideCustomReferenceTooltip() {
   window.customTooltipHideTimeout = setTimeout(() => {
     const container = shadowEle || document;
     const tooltip = container.querySelector('#global-custom-reference-tooltip');
@@ -905,7 +905,7 @@ function createUserInputBox(question) {
 
 // Renders text into the chat message. userInput is the question to show above the
 // answer.
-export async function updateMarkdownPreview(text, clone, isResearch = 0, markdownPreviewId = '', userInput = '') {
+export async function updateMarkdownPreview(text, clone, markdownPreviewId = '', userInput = '') {
   initializeCustomReferenceInteractions(clone.getRootNode());
   let preview;
   if (markdownPreviewId) {
@@ -1144,7 +1144,7 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
 }
 
 // Turns the editable spoiler fields into plain-text inputs that can be submitted.
-export function initializeSpoilerEditing(preview) {
+function initializeSpoilerEditing(preview) {
   const editableContainers = preview.querySelectorAll('.editable-container');
   
   editableContainers.forEach(container => {
@@ -1245,7 +1245,7 @@ function addQuestionsToPreview(preview, questions, contentToRender, userInput = 
     button.style.marginBottom = '5px';
     button.style.color = "royalblue";
     button.style.textAlign = "left";
-    button.addEventListener('click', function(event) {
+    button.addEventListener('click', () => {
       // An answer can depend on its question, so send both.
       const prompt = `Use this question: ${question} to expand upon this content ${userInput}\n\n${contentToRender}`;
       general_agent(prompt);

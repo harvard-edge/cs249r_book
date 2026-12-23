@@ -2,14 +2,9 @@
  * Entry point of the Study tools (study.js): the chat, quizzes, flashcards, stats
  * and knowledge map that open beside a chapter.
  *
- * It runs in one of two modes:
- * - Embedded: the reader (src_reader/study.js) sets window.__SOCRATIQ_EMBEDDED__,
- *   loads this file, and calls window.SocratiqStudy. Nothing starts until the page
- *   calls open() or reads `ready`. Making a reading-report PDF does neither, so it
- *   never starts the chat or opens its database. This is how the book uses it.
- * - Standalone: the page loads this file itself. checkWidgetAccess() decides from
- *   the address or a cookie whether it starts at once. Otherwise a
- *   #socratiq-toggle on the page can start it.
+ * The reader (src_reader/study.js) loads this file and calls window.SocratiqStudy.
+ * Nothing starts until the page calls open() or reads `ready`. Making a
+ * reading-report PDF does neither, so it never starts the chat or opens its database.
  */
 import { getCurrentPageUrl } from "./utils/textExtractor.js";
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
@@ -18,7 +13,6 @@ import { styles } from "../cssStyles.js";
 import {
   updateMarkdownPreview,
   initiateMarkdown,
-  reinitializeEditableInputs,
 } from "./components/markdown/streamdown_markdown.js";
 import { highlight, showQuiz } from "./components/highlight/highlight.js";
 import {
@@ -50,7 +44,7 @@ import {
 } from "../configs/client.config.js";
 import { query_agent } from "./libs/agents/chat_agent_yield.js";
 import { query_agent_groq_serverless } from "./libs/agents/chat_agent_json_serverless.js";
-import { ini_quiz, reinitializeQuizButtons } from "./components/quiz/load_quiz.js";
+import { ini_quiz } from "./components/quiz/load_quiz.js";
 import { SettingsManager, setupModal } from "./components/settings/settings.js";
 import {
   loadChat,
@@ -72,12 +66,10 @@ import { injectFeedback, openFeedback } from "./components/feedback/openFeedback
 import { showHelpModal } from "./components/help_modal/showHelpModal.js";
 import { replaceElementsWithErrorNotice } from "./libs/utils/cleanup.js";
 import { getThemeManager } from "./libs/utils/theme-manager.js";
-import { injectSvgButtons, indexPageSections } from "./components/quizBtns/injectQuizBtn.js";
+import { indexPageSections } from "./components/quizBtns/page-sections.js";
 import { initStatsDisplay } from "./components/quiz/showQuizStats.js";
 import { parseNavigation } from "./components/quiz/navParser.js";
-import { highlight_click } from "./components/highlight_menu/send_text_highlight.js";
 import { insertContextButton } from "./components/highlight_menu/context-button.js";
-import { initializeMenuSlide, shortcutKeys, menu_slide_on } from "./components/menu/open_close_menu.js";
 import { get_text_ref } from "./components/quizBtns/create_text_ref.js";
 import { setupAtMentions } from "./components/quizBtns/smartInput.js";
 import { initializeAllMessageButtons } from "./components/settings/copy_download.js";
@@ -97,13 +89,11 @@ import {
 } from "./libs/agents/cloudflareAgent.js";
 import { quizTypeOf } from "./components/quiz/quiz-storage.js";
 import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
-import { initializeSocratiqDB, setDBInstance, verifyStores, getDBInstance } from "./libs/utils/indexDb.js";
+import { initializeSocratiqDB, getDBInstance } from "./libs/utils/indexDb.js";
 import { SpacedRepetitionModal } from "./components/spaced_repetition/spaced-repetition-modal-handler.js";
 import { initializeImageZoom } from "./components/img_modals/imageModal.js";
-import { initializeOnboarding } from "./components/onboarding/socratiq-onboarding.js";
 import { enableTooltip } from "./components/tooltip/tooltip.js";
 import { removeFromAddress, scrollToLinkedPassage } from "./components/tooltip/followed-link.js";
-import { reinitializeButtonListeners } from "./components/quiz/create_quiz_button_grp.js";
 import { extractTOCWithDebug, getTOCFromChapterMap, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
 import { reportPDF } from "./reports/reading-pdf.js";
 
@@ -127,26 +117,12 @@ let tempQuizTitle = "";
 let mermaidCache = new Map();
 const diagramElementMap = new Map();
 
-let dbInstance = null;
-
-async function initializeDatabase() {
-  // indexDb.js handles schema upgrades. Do not clear the database when a setting
-  // changes, or readers lose their saved chats, quizzes and flashcards.
-  dbInstance = await initializeSocratiqDB();
-  setDBInstance(dbInstance);
-  await verifyStores();
-  return dbInstance;
-}
-
 // main() runs once. Calls made while it is starting share one promise.
 let mainExecuted = false;
-let toggleInitialized = false;
 let initializationPromise = null;
-const embeddedMode = window.__SOCRATIQ_EMBEDDED__ === true;
-let embeddedVisible = false;
+let visible = false;
 let listenersInitialized = false;
 
-// Opening Study tools from the reader never sets or clears the standalone cookie.
 const studyAPI = {
   reportPDF,
   version: import.meta.env.SOCRATIQ_STUDY_VERSION,
@@ -159,8 +135,7 @@ const studyAPI = {
     const host = document.getElementById("widget-chat-container");
     if (!host?.shadowRoot) throw new Error("SocratiQ Study did not initialize");
     host.hidden = false;
-    menu_slide_on(shadowRoot, true);
-    embeddedVisible = true;
+    visible = true;
     window.dispatchEvent(new CustomEvent("socratiq:open"));
     window.dispatchEvent(new CustomEvent("socratiq:study-open"));
     const readerHost = document.getElementById("socratiq-reader");
@@ -173,83 +148,18 @@ const studyAPI = {
   close() {
     const host = document.getElementById("widget-chat-container");
     if (host) host.hidden = true;
-    if (embeddedVisible) {
-      embeddedVisible = false;
+    if (visible) {
+      visible = false;
       window.dispatchEvent(new CustomEvent("socratiq:close"));
     }
   },
 };
-if (embeddedMode) {
-  window.SocratiqStudy = studyAPI;
-  window.SocratiQStudyTools = studyAPI;
-}
+window.SocratiqStudy = studyAPI;
 
-function showSocratiqLoader() {
-  const loader = document.createElement("div");
-  loader.id = "socratiq-init-loader";
-  loader.style.cssText = `
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(255, 255, 255, 0.8);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    z-index: 999999;
-    font-family: Inter, system-ui, -apple-system, sans-serif;
-  `;
-
-  const spinner = document.createElement("div");
-  spinner.style.cssText = `
-    width: 50px;
-    height: 50px;
-    border: 5px solid #f3f3f3;
-    border-top: 5px solid var(--socratiq-accent, #8e1537);
-    border-radius: 50%;
-    animation: socratiq-spin 1s linear infinite;
-    margin-bottom: 20px;
-  `;
-
-  const style = document.createElement("style");
-  style.textContent = `
-    @keyframes socratiq-spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-  `;
-  document.head.appendChild(style);
-
-  const text = document.createElement("div");
-  text.textContent = "Initializing SocratiQ...";
-  text.style.cssText = `
-    font-size: 18px;
-    font-weight: 600;
-    color: #1f2328;
-  `;
-
-  loader.appendChild(spinner);
-  loader.appendChild(text);
-  document.body.appendChild(loader);
-}
-
-function hideSocratiqLoader() {
-  const loader = document.querySelector("#socratiq-init-loader");
-  if (loader) {
-    loader.remove();
-  }
-}
-
-async function main(isReEntry = false) {
+async function main() {
   if (mainExecuted) return;
   if (initializationPromise) return initializationPromise;
-  if (!embeddedMode) {
-    initializeSocratiqToggle();
-    if (!checkWidgetAccess()) return;
-  }
-  initializationPromise = initializeApplication(isReEntry);
+  initializationPromise = initializeApplication();
   try {
     await initializationPromise;
     mainExecuted = true;
@@ -258,11 +168,9 @@ async function main(isReEntry = false) {
   }
 }
 
-async function initializeApplication(isReEntry) {
+async function initializeApplication() {
   try {
-    if (isReEntry) showSocratiqLoader();
-    await initializeDatabase();
-
+    await initializeSocratiqDB();
 
     setTimeout(async () => {
       try {
@@ -301,101 +209,14 @@ async function initializeApplication(isReEntry) {
     shadowRoot = null;
     console.error("Failed to initialize application:", error);
     throw error;
-  } finally {
-    if (isReEntry) hideSocratiqLoader();
   }
-}
-
-if (!embeddedMode) main().catch(() => {});
-
-function initializeSocratiqToggle() {
-  if (toggleInitialized) return;
-  toggleInitialized = true;
-  // Returns false while the page has no toggle button yet.
-  const setupButton = () => {
-    const toggleButton = document.querySelector("#socratiq-toggle");
-
-    if (!toggleButton) {
-      return false;
-    }
-
-    if (checkWidgetAccess()) {
-      toggleButton.classList.add("on");
-    } else {
-      toggleButton.classList.remove("on");
-    }
-
-    toggleButton.addEventListener("click", () => {
-      // The page's own click handler changes the button first; read its state afterward.
-      setTimeout(() => {
-        const isEnabled = toggleButton.classList.contains("on") || toggleButton.textContent.toLowerCase().includes("on");
-
-        if (isEnabled) {
-          document.cookie =
-            "socratiq=true; path=/; max-age=" + 60 * 60 * 24 * 365;
-
-          const existingHost = document.querySelector("#widget-chat-container");
-          if (existingHost) {
-            existingHost.hidden = false;
-          } else {
-            main(true).catch(() => {});
-          }
-        } else {
-          document.cookie = "socratiq=true; path=/; max-age=0";
-          const widgetContainer = document.querySelector(
-            "#widget-chat-container"
-          );
-          if (widgetContainer) {
-            widgetContainer.hidden = true;
-          }
-        }
-      }, 100);
-    });
-
-    return true;
-  };
-
-  if (!setupButton()) {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", setupButton);
-    } else {
-      let attempts = 0;
-      const checkInterval = setInterval(() => {
-        attempts++;
-        if (setupButton() || attempts >= 5) {
-          clearInterval(checkInterval);
-        }
-      }, 1000);
-    }
-  }
-}
-
-function checkWidgetAccess() {
-  if (embeddedMode) return true;
-  const params = new URLSearchParams(window.location.search);
-
-  const widgetAccess = params.get("widget_access");
-  const socratiqAccess = params.get("socratiq");
-
-  // The address wins over the cookie. True is remembered for a year, and false
-  // deletes the cookie.
-  if (widgetAccess === "true" || socratiqAccess === "true") {
-    document.cookie = "socratiq=true; path=/; max-age=" + 60 * 60 * 24 * 365;
-    return true;
-  } else if (widgetAccess === "false" || socratiqAccess === "false") {
-    document.cookie = "socratiq=true; path=/; max-age=0";
-    return false;
-  }
-
-  const cookies = document.cookie.split("; ");
-  return cookies.some((cookie) => cookie.trim().startsWith("socratiq=true"));
 }
 
 async function inject() {
   try {
     const hostElement = document.createElement("div");
     hostElement.id = "widget-chat-container";
-    hostElement.hidden = embeddedMode;
+    hostElement.hidden = true;
     hostElement.style.position = "fixed";
     hostElement.style.zIndex = "9999";
     document.body.appendChild(hostElement);
@@ -417,104 +238,99 @@ async function inject() {
     highlight(shadowRoot);
     initiateMarkdown(shadowRoot);
     setupModal(shadowRoot);
-    if (embeddedMode) {
-      shadowRoot.getElementById("toggleButton").style.display = "none";
-      const closeStudyButton = document.createElement("button");
-      closeStudyButton.id = "socratiq-study-close";
-      closeStudyButton.type = "button";
-      closeStudyButton.className = "w-9 h-9 min-w-[38px] min-h-[38px] inline-flex items-center justify-center";
-      closeStudyButton.setAttribute("aria-label", "Close study tools");
-      closeStudyButton.title = "Return to reading";
-      closeStudyButton.textContent = "×";
-      closeStudyButton.style.cssText = "font-size:24px;line-height:24px;width:38px;height:38px;min-width:38px;min-height:38px;color:inherit;cursor:pointer;flex-shrink:0";
-      closeStudyButton.addEventListener("click", () => studyAPI.close());
-      shadowRoot.querySelector("#text-selection-menu h2")?.parentElement.appendChild(closeStudyButton);
-      // Escape closes one thing at a time: the first open dialog or menu in this list,
-      // and Study tools only when none is open.
-      document.addEventListener(
-        "keydown",
-        (e) => {
-          if (e.key !== "Escape" || !embeddedMode || hostElement.hidden ||
-              document.querySelector("dialog[data-sq-ui][open]")) return;
-          // The flashcard window covers everything else and closes its own dialogs.
-          if (SpacedRepetitionModal.instance?.closeTopLayer()) {
-            e.preventDefault();
-            e.stopPropagation();
+    const closeStudyButton = document.createElement("button");
+    closeStudyButton.id = "socratiq-study-close";
+    closeStudyButton.type = "button";
+    closeStudyButton.className = "w-9 h-9 min-w-[38px] min-h-[38px] inline-flex items-center justify-center";
+    closeStudyButton.setAttribute("aria-label", "Close study tools");
+    closeStudyButton.title = "Return to reading";
+    closeStudyButton.textContent = "×";
+    closeStudyButton.style.cssText = "font-size:24px;line-height:24px;width:38px;height:38px;min-width:38px;min-height:38px;color:inherit;cursor:pointer;flex-shrink:0";
+    closeStudyButton.addEventListener("click", () => studyAPI.close());
+    shadowRoot.querySelector("#text-selection-menu h2")?.parentElement.appendChild(closeStudyButton);
+    // Escape closes one thing at a time: the first open dialog or menu in this list,
+    // and Study tools only when none is open.
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Escape" || hostElement.hidden ||
+            document.querySelector("dialog[data-sq-ui][open]")) return;
+        // The flashcard window covers everything else and closes its own dialogs.
+        if (SpacedRepetitionModal.instance?.closeTopLayer()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        const overlaySelectors = [
+          "#modal1",
+          "#helpModalContainer",
+          "#helpModalOverlay",
+          "#myModal",
+          "#quizModal",
+          "#conversationHistoryModal",
+          "#load_chats #popover-container",
+          ".image-modal-overlay",
+          "#socratiq-meditation-modal",
+          ".stats-modal",
+          "#socratiq-knowledge-graph-modal",
+          "#context-menu",
+          ".at-mentions-dropup",
+        ];
+        const isVisibleOverlay = (el) => {
+          if (!el || el.hidden || el.classList.contains("hidden")) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 2 && rect.height > 2;
+        };
+        let openOverlay = null;
+        for (const selector of overlaySelectors) {
+          const match = Array.from(shadowRoot.querySelectorAll(selector)).find(isVisibleOverlay);
+          if (match) {
+            openOverlay = match;
+            break;
+          }
+        }
+        if (openOverlay) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (openOverlay.id === "context-menu") {
+            openOverlay.classList.remove("show", "open", "active", "hidden");
+            openOverlay.style.display = "none";
             return;
           }
-          const overlaySelectors = [
-            "#modal1",
-            "#helpModalContainer",
-            "#helpModalOverlay",
-            "#myModal",
-            "#quizModal",
-            "#conversationHistoryModal",
-            "#load_chats #popover-container",
-            ".image-modal-overlay",
-            "#socratiq-meditation-modal",
-            ".stats-modal",
-            "#socratiq-knowledge-graph-modal",
-            "#context-menu",
-            ".at-mentions-dropup",
-          ];
-          const isVisibleOverlay = (el) => {
-            if (!el || el.hidden || el.classList.contains("hidden")) return false;
-            const style = window.getComputedStyle(el);
-            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
-              return false;
-            }
-            const rect = el.getBoundingClientRect();
-            return rect.width > 2 && rect.height > 2;
-          };
-          let openOverlay = null;
-          for (const selector of overlaySelectors) {
-            const match = Array.from(shadowRoot.querySelectorAll(selector)).find(isVisibleOverlay);
-            if (match) {
-              openOverlay = match;
-              break;
-            }
-          }
-          if (openOverlay) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (openOverlay.id === "context-menu") {
-              openOverlay.classList.remove("show", "open", "active", "hidden");
-              openOverlay.style.display = "none";
-              return;
-            }
-            if (openOverlay.classList.contains("at-mentions-dropup")) {
-              openOverlay.classList.remove("show", "open", "active");
-              openOverlay.classList.add("hidden");
-              openOverlay.style.display = "";
-              return;
-            }
-            const closeBtn =
-              openOverlay.id === "socratiq-knowledge-graph-modal"
-                ? openOverlay.querySelector(":scope > div > button")
-                : openOverlay.querySelector(
-                    "#close-btn, #close-btn2, #closeModal, #close-quiz-modal, #closeButtonHelpModal, #closeHelpModal, #closeQuizModal, .close-button, .close-modal, .modal-close, [data-close-modal], .close-modal-btn, .close"
-                  );
-            if (closeBtn && typeof closeBtn.click === "function") {
-              closeBtn.click();
-            }
+          if (openOverlay.classList.contains("at-mentions-dropup")) {
             openOverlay.classList.remove("show", "open", "active");
             openOverlay.classList.add("hidden");
-            openOverlay.style.display = "none";
-            if (openOverlay.id === "modal1") {
-              const settingsOverlay = shadowRoot.querySelector(".settings-modal-overlay");
-              if (settingsOverlay) settingsOverlay.style.display = "none";
-            }
-            document.body.style.overflow = "";
+            openOverlay.style.display = "";
             return;
           }
-          e.preventDefault();
-          studyAPI.close();
-        },
-        true
-      );
-    } else {
-      initializeMenuSlide(shadowRoot);
-    }
+          const closeBtn =
+            openOverlay.id === "socratiq-knowledge-graph-modal"
+              ? openOverlay.querySelector(":scope > div > button")
+              : openOverlay.querySelector(
+                  "#close-btn, #close-btn2, #closeModal, #close-quiz-modal, #closeButtonHelpModal, #closeHelpModal, #closeQuizModal, .close-button, .close-modal, .modal-close, [data-close-modal], .close-modal-btn, .close"
+                );
+          if (closeBtn && typeof closeBtn.click === "function") {
+            closeBtn.click();
+          }
+          openOverlay.classList.remove("show", "open", "active");
+          openOverlay.classList.add("hidden");
+          openOverlay.style.display = "none";
+          if (openOverlay.id === "modal1") {
+            const settingsOverlay = shadowRoot.querySelector(".settings-modal-overlay");
+            if (settingsOverlay) settingsOverlay.style.display = "none";
+          }
+          document.body.style.overflow = "";
+          return;
+        }
+        e.preventDefault();
+        studyAPI.close();
+      },
+      true
+    );
     parseNavigation();
 
     injectFeedback(shadowRoot);
@@ -527,15 +343,10 @@ async function inject() {
     // The flashcard window uses this same theme manager.
     shadowRoot.themeManager = getThemeManager(shadowRoot);
 
-    if (embeddedMode) indexPageSections();
-    else injectSvgButtons(shadowRoot);
+    indexPageSections();
     get_text_ref();
     initStatsDisplay(shadowRoot);
-    if (!embeddedMode) {
-      highlight_click(shadowRoot);
-    }
     insertContextButton(shadowRoot);
-    if (!embeddedMode) shortcutKeys(shadowRoot);
     setupAtMentions(shadowRoot);
     ensureButtonsInitialized();
     injectLoad_chats(shadowRoot);
@@ -544,7 +355,6 @@ async function inject() {
 
     SpacedRepetitionModal.initialize(shadowRoot);
     initializeImageZoom(shadowRoot);
-    if (!embeddedMode) initializeOnboarding(shadowRoot);
 
     addToolTips();
 
@@ -577,12 +387,6 @@ async function loadContentAndRetrieveDetails(shadowEle) {
 
     if (lastSavedID !== null) {
       await loadChat(shadowEle, lastSavedID)
-        .then(() => {
-          reinitializeQuizButtons(shadowRoot);
-          initializeAllMessageButtons(shadowRoot);
-          reinitializeEditableInputs(shadowRoot);
-          reinitializeButtonListeners(shadowRoot);
-        })
         .catch((error) => console.error("Error loading chat:", error));
     }
   } catch (error) {
@@ -605,7 +409,6 @@ async function loadContentAndRetrieveDetails(shadowEle) {
 
       await new Promise((resolve) => setTimeout(resolve, 500));
 
-      menu_slide_on(shadowRoot, true);
       scrollToBottom(shadowRoot);
     } catch (error) {
       console.error("Error handling shared message:", error);
@@ -624,7 +427,7 @@ function withIncompleteNote(answer, message) {
 // On screen the note is added after rendering, because Markdown that stops
 // halfway, such as an open link or image, can swallow text that follows it.
 async function showIncompleteAnswer(answer, message, clone, userInput) {
-  await updateMarkdownPreview(answer, clone, 0, '', userInput);
+  await updateMarkdownPreview(answer, clone, '', userInput);
   const note = document.createElement("blockquote");
   note.textContent = message;
   clone.querySelector(".streamdown-wrapper")?.append(note);
@@ -696,7 +499,7 @@ async function handleGeneralAction(
   try {
     for await (let chunk of query_agent(params, token)) {
       accumulatedResponse += chunk;
-      updateMarkdownPreview(accumulatedResponse, clone, 0, '', userInput);
+      updateMarkdownPreview(accumulatedResponse, clone, '', userInput);
     }
 
     accumulatedResponse += "\n\n---\n---\n---\n\n";
@@ -751,7 +554,6 @@ function appendNewMessage(text) {
   removeElementById(clone, "progress");
   assignUniqueIdsToElementAndChildren(clone);
   make_links_load_new_page(clone);
-  menu_slide_on(shadowRoot, true);
   scrollToBottom(shadowRoot);
   replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
 
@@ -878,7 +680,7 @@ async function handleQueryActionStream(
       }
       count += 1;
       new_ans += chunk;
-      updateMarkdownPreview(new_ans, clone, 0, '', text);
+      updateMarkdownPreview(new_ans, clone, '', text);
     }
 
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
@@ -906,7 +708,7 @@ async function handleQueryActionStream(
 
         accumulatedResponse = updatedContent;
 
-        await updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0], text);
+        await updateMarkdownPreview(accumulatedResponse, clone, idsTracked[0], text);
 
         const messageContent = `
           ${diagramData.result}
@@ -924,7 +726,7 @@ async function handleQueryActionStream(
           loaderMarkdown +
           "\n\n---\n---\n---\n";
 
-        await updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
+        await updateMarkdownPreview(tempAccumulatedResponse, clone, idsTracked[0], text);
 
         // The diagram may have arrived, or failed, during that render.
         const late = mermaidCache.get(diagramId);
@@ -1400,7 +1202,7 @@ async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, qu
   await saveChatHistory();
 }
 
-export function setListeners() {
+function setListeners() {
   if (listenersInitialized) return;
   listenersInitialized = true;
   window.addEventListener("resetAIChat", (e) => {
@@ -1755,10 +1557,6 @@ export function setListeners() {
 
         if (!capturedText) return;
 
-        import('./components/menu/open_close_menu.js').then(({ menu_slide_on }) => {
-          menu_slide_on(shadowRoot, true);
-        });
-
         window.dispatchEvent(new CustomEvent('aiActionCompleted', {
           detail: {
             type: 'query',
@@ -1804,7 +1602,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, 0, '', text);
+    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, '', text);
 
     const similarParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
 
@@ -1822,7 +1620,7 @@ We are currently unable to connect to our servers. Showing relevant content from
 
     offlineResponse += "\n\n---\n---\n---\n";
 
-    updateMarkdownPreview(offlineResponse, clone, 0, '', text);
+    updateMarkdownPreview(offlineResponse, clone, '', text);
 
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
     add_copy_paste_share_buttons(

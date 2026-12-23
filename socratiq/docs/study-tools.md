@@ -27,8 +27,7 @@ The interface lives in a shadow root, so book styles do not affect it. The parts
 talk through window events. The main one is `aiActionCompleted`, which asks
 `index.js` to answer a question, make a quiz or draw a diagram.
 
-`npm run dev` serves Study tools without the reader. In that mode the page
-address (`?socratiq=true`) or a cookie turns them on.
+`npm run dev` opens Study tools on a small sample page, without the reader.
 
 ## Database
 

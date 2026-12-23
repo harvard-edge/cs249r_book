@@ -13,7 +13,7 @@ const done = request => new Promise((resolve, reject) => {
 });
 
 // The review_history key for a day, in the reader's time zone.
-export function activityDate(date = new Date()) {
+function activityDate(date = new Date()) {
   const pad = value => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

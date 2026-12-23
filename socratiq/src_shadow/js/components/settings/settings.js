@@ -27,8 +27,6 @@ export class SettingsManager {
         sliderValue: 1,
         selectedDropdownValue: "",
         checkboxes: {},
-        modalDisplayed: false,
-        pushContent: false,
         customAPI: {
           provider: "",
           endpoint: "",
@@ -39,7 +37,6 @@ export class SettingsManager {
         }
       };
       this.loadSettings();
-      this.initializeMenuBehavior();
     }
     this.isInitializing = false;
   }
@@ -299,9 +296,6 @@ export class SettingsManager {
         if (["number", "string"].includes(typeof saved.sliderValue) && saved.sliderValue !== "" && Number.isInteger(slider) && slider >= 0 && slider <= 3) {
           this.settings.sliderValue = slider;
         }
-        for (const key of ["modalDisplayed", "pushContent"]) {
-          if (typeof saved[key] === "boolean") this.settings[key] = saved[key];
-        }
         if (typeof saved.selectedDropdownValue === "string" && saved.selectedDropdownValue.length <= 1024) {
           this.settings.selectedDropdownValue = saved.selectedDropdownValue;
         }
@@ -355,9 +349,6 @@ export class SettingsManager {
 
   initializeDifficultyDropdown() {
     const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
-    difficultyDropdowns.forEach(dropdown => {
-    });
-    
     difficultyDropdowns.forEach(dropdown => {
       if (!dropdown.dataset.initialized) {
         const currentLevel = dropdown.querySelector('.current-difficulty-level');
@@ -438,7 +429,7 @@ export class SettingsManager {
           return;
         }
 
-        dropdownHandler.handleDifficultySelection(dropdown, index, aiMessageComponent);
+        dropdownHandler.handleDifficultySelection(dropdown, index);
       });
     });
 
@@ -449,58 +440,6 @@ export class SettingsManager {
         options.classList.add('hidden');
       }
     });
-  }
-
-  updatePushContent(isPushed) {
-    this.settings.pushContent = isPushed;
-    this.saveSettings();
-    
-    const menu = this.allShadow.querySelector('#text-selection-menu');
-    const isMenuOpen = menu && menu.classList.contains('translate-x-0');
-    
-    if (isMenuOpen) {
-      if (isPushed && window.innerWidth >= 1180) {
-        document.body.style.marginRight = '400px';
-      } else {
-        document.body.style.marginRight = '0';
-      }
-      document.body.style.transition = 'margin-right 0.3s ease-in-out';
-    } else if (window.innerWidth < 1180) {
-      document.body.style.marginRight = '0';
-    }
-  }
-
-  initializeMenuBehavior() {
-    const toggle = this.shadowEle.querySelector('#push-content-toggle');
-    
-    if (!toggle) {
-      console.warn('Push content toggle not found');
-      return;
-    }
-    
-    const isPushEnabled = this.settings.pushContent || false;
-    
-    toggle.checked = isPushEnabled;
-    document.body.classList.toggle('push-content-enabled', isPushEnabled);
-    document.body.classList.toggle('push-content-disabled', !isPushEnabled);
-    
-    toggle.addEventListener('change', (e) => {
-      const isPushed = e.target.checked;
-      this.updatePushContent(isPushed);
-    });
-    
-    window.addEventListener('menuDisplayModeChanged', (e) => {
-      const isPushed = e.detail.pushContent;
-      document.body.classList.toggle('push-content-enabled', isPushed);
-      document.body.classList.toggle('push-content-disabled', !isPushed);
-    });
-    
-    const menuToggle = this.allShadow.querySelector('#menu-toggle');
-    if (menuToggle) {
-      menuToggle.addEventListener('change', (e) => {
-        document.body.classList.toggle('menu-open', e.target.checked);
-      });
-    }
   }
 
   initializeDifficultyDropdownToggle() {

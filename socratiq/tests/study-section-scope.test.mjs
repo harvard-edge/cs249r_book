@@ -34,7 +34,7 @@ test('Section Quiz uses the visible section once and preserves technical notatio
       <details open class="quiz-reveal"><summary>Answer</summary><p>PRIVATE_ANSWER</p></details>
       <div data-socratiq-ignore><p>PRIVATE_CONTROL</p></div>
       <p style="margin-top:120vh">PRIVATE_BELOW</p></section></main></div>
-      <script type="module">window.__SOCRATIQ_EMBEDDED__=true;import('/js/index.js').then(()=>window.SocratiqStudy.open());</script>`});
+      <script type="module">import('/js/index.js').then(()=>window.SocratiqStudy.open());</script>`});
   });
   await page.goto(origin + '/vol1/serving/?PRIVATE_QUERY#PRIVATE_FRAGMENT');
   const study = page.locator('#widget-chat-container');

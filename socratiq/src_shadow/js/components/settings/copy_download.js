@@ -117,7 +117,6 @@ export function copy_download(shadowEle, clone) {
                 
                 const params = new URLSearchParams(window.location.search);
                 params.set('shared_messages', encodedContent);
-                params.set('widget_access', 'true');
                 
                 const shareURL = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
                 
